@@ -4,6 +4,8 @@
 //! source has no data for is never read as zero. The comparison itself is a pure function of what a source measured,
 //! so retained engine intervals and Culprit's own scan history go through the same rules and the same wording.
 
+use std::ops::{Add, Div, Mul, Sub};
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -64,9 +66,56 @@ impl ChangeRequest {
 }
 
 pub fn iso(seconds: f64) -> String {
-    chrono::DateTime::from_timestamp(seconds.floor() as i64, 0)
+    iso_second(seconds.floor() as i64)
+}
+
+fn iso_second(seconds: i64) -> String {
+    chrono::DateTime::from_timestamp(seconds, 0)
         .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
         .unwrap_or_default()
+}
+
+const MIN_RECENT_SECONDS: u32 = 15 * 60;
+const MAX_RECENT_SECONDS: u32 = 24 * 60 * 60;
+
+/// The same default window for interactive epoch seconds and exact native nanoseconds.
+/// Compare the full span before halving it, so a half tick cannot cross a limit.
+fn default_starts<T>(first: T, end: T, ticks_per_second: T) -> (T, T)
+where
+    T: Copy + PartialOrd + From<u32> + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T>,
+{
+    let two = T::from(2_u32);
+    let minimum = T::from(MIN_RECENT_SECONDS) * ticks_per_second;
+    let maximum = T::from(MAX_RECENT_SECONDS) * ticks_per_second;
+    let span = end - first;
+    let length = if span < minimum * two {
+        minimum
+    } else if span > maximum * two {
+        maximum
+    } else {
+        return (first, first + span / two);
+    };
+    (end - length * two, end - length)
+}
+
+/// Native observations retain their full clock until the requested whole seconds are known.
+/// The selected native boundaries themselves keep the exact timestamps of their owners.
+pub fn resolve_native_default(
+    first: chrono::DateTime<chrono::FixedOffset>,
+    end: chrono::DateTime<chrono::FixedOffset>,
+) -> Result<(Period, Period)> {
+    if first >= end {
+        return Err(Error::invalid(t!("engine.changes.recent_empty")));
+    }
+    const NANOS: i128 = 1_000_000_000;
+    // i128 covers the full calendar. Euclidean division also floors dates before 1970 correctly.
+    let ticks = |at: chrono::DateTime<chrono::FixedOffset>| {
+        i128::from(at.timestamp()) * NANOS + i128::from(at.timestamp_subsec_nanos())
+    };
+    let (baseline, recent) = default_starts(ticks(first), ticks(end), NANOS);
+    let baseline = iso_second(baseline.div_euclid(NANOS) as i64);
+    let recent = iso_second(recent.div_euclid(NANOS) as i64);
+    Ok((Period { start: baseline, end: recent.clone() }, Period { start: recent, end: iso_second(end.timestamp()) }))
 }
 
 fn parse_request_time(field: &str, value: &Option<String>) -> Result<Option<f64>> {
@@ -86,6 +135,7 @@ fn parse_request_time(field: &str, value: &Option<String>) -> Result<Option<f64>
 pub fn resolve(request: &ChangeRequest, history: (f64, f64)) -> Result<(Period, Period)> {
     let (first, now) = history;
     let recent_end = parse_request_time("recent_end", &request.recent_end)?.unwrap_or(now).min(now);
+    let (default_baseline, default_recent) = default_starts(first, recent_end, 1.0);
     let recent_start = match (
         parse_request_time("since", &request.since)?,
         parse_request_time("recent_start", &request.recent_start)?,
@@ -93,11 +143,7 @@ pub fn resolve(request: &ChangeRequest, history: (f64, f64)) -> Result<(Period, 
         (Some(since), _) => since,
         (None, Some(start)) => start,
         (None, None) => {
-            let hours = request.recent_hours.filter(|h| *h > 0.0).unwrap_or_else(|| {
-                let span = (recent_end - first).max(0.0) / 3600.0;
-                (span / 2.0).clamp(0.25, 24.0)
-            });
-            recent_end - hours * 3600.0
+            request.recent_hours.filter(|h| *h > 0.0).map_or(default_recent, |hours| recent_end - hours * 3600.0)
         }
     };
     if recent_start >= recent_end {
@@ -106,8 +152,8 @@ pub fn resolve(request: &ChangeRequest, history: (f64, f64)) -> Result<(Period, 
     let length = recent_end - recent_start;
     let baseline_end =
         parse_request_time("baseline_end", &request.baseline_end)?.unwrap_or(recent_start).min(recent_start);
-    let baseline_start =
-        parse_request_time("baseline_start", &request.baseline_start)?.unwrap_or(baseline_end - length);
+    let baseline_start = parse_request_time("baseline_start", &request.baseline_start)?
+        .unwrap_or_else(|| if request.is_default() { default_baseline } else { baseline_end - length });
     if baseline_start >= baseline_end {
         return Err(Error::invalid(t!("engine.changes.baseline_empty")));
     }
@@ -560,7 +606,7 @@ fn summarize(
     use crate::format::duration;
     let per_hour = |total_ms: f64, p: &Period| if p.hours() > 0.0 { total_ms / p.hours() } else { 0.0 };
     // Rates per hour are only honest when the periods are at least that long; otherwise say what was measured.
-    let short = baseline.hours() < 1.0 || recent.hours() < 1.0;
+    let short = baseline.hours() < crate::time::RATE_MIN_HOURS || recent.hours() < crate::time::RATE_MIN_HOURS;
     let count = |status: ChangeStatus| queries.iter().filter(|q| q.status == status).count();
     let (slower, new, faster) =
         (count(ChangeStatus::Regressed), count(ChangeStatus::New), count(ChangeStatus::Improved));
@@ -724,7 +770,55 @@ pub fn range_times(start: &str, end: &str) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::range_times;
+    use super::{ChangeRequest, default_starts, epoch, range_times, resolve, resolve_native_default};
+
+    #[test]
+    fn native_and_interactive_defaults_share_the_same_period_limits() {
+        let until = "2020-01-03T12:00:00Z";
+        let time = |text| chrono::DateTime::parse_from_rfc3339(text).unwrap();
+        for from in [
+            "2020-01-03T11:50:00Z",
+            "2020-01-03T11:30:00Z",
+            "2020-01-03T06:00:00Z",
+            "2020-01-01T12:00:00Z",
+            "2019-12-25T00:00:00Z",
+        ] {
+            let native = resolve_native_default(time(from), time(until)).unwrap();
+            let interactive =
+                resolve(&ChangeRequest::default(), (epoch(from).unwrap(), epoch(until).unwrap())).unwrap();
+            assert_eq!(native, interactive, "{from}");
+        }
+        assert!(resolve_native_default(time(until), time(until)).is_err());
+    }
+
+    #[test]
+    fn default_period_limits_apply_before_rounding_the_half_span() {
+        let second = 1_000_000_000_i128;
+        let quarter_hour = 15 * 60 * second;
+        let day = 24 * 60 * 60 * second;
+        assert_eq!(default_starts(0, 2 * quarter_hour - 1, second), (-1, quarter_hour - 1));
+        assert_eq!(default_starts(0, 2 * quarter_hour, second), (0, quarter_hour));
+        assert_eq!(default_starts(0, 2 * day - 1, second), (0, day - 1));
+        assert_eq!(default_starts(0, 2 * day, second), (0, day));
+        assert_eq!(default_starts(0, 2 * day + 1, second), (1, day + 1));
+    }
+
+    #[test]
+    fn explicit_ranges_override_default_hour_limits_and_keep_their_own_boundaries() {
+        let history = (epoch("2020-01-01T06:00:00Z").unwrap(), epoch("2020-01-01T12:00:00Z").unwrap());
+        let request = ChangeRequest {
+            baseline_start: Some("2020-01-01T07:01:00Z".into()),
+            baseline_end: Some("2020-01-01T08:02:00Z".into()),
+            recent_end: Some("2020-01-01T11:00:00Z".into()),
+            recent_hours: Some(5.0 / 60.0),
+            ..Default::default()
+        };
+        let (baseline, recent) = resolve(&request, history).unwrap();
+        assert_eq!(Some(baseline.start), request.baseline_start);
+        assert_eq!(Some(baseline.end), request.baseline_end);
+        assert_eq!(recent.start, "2020-01-01T10:55:00Z");
+        assert_eq!(Some(recent.end), request.recent_end);
+    }
 
     #[test]
     fn ranges_longer_than_a_day_carry_dates() {

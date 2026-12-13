@@ -9,9 +9,9 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_model::{Error, ErrorCode, NativeActivityIdentity};
+use culprit_model::{Error, ErrorCode};
 use culprit_mssql_knowledge::request_work::workers::WorkerStarvationEvidence;
-use culprit_protocol::{CollectionBudget, LocalResourceReadScope, SourceShutdown, activity::ActivityIndex};
+use culprit_protocol::{CollectionBudget, LocalResourceReadScope, SourceShutdown};
 
 pub(crate) fn authority(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
     if edition == 5 {
@@ -175,11 +175,7 @@ async fn changed_generation_statement_or_missing_request_keeps_raw_assignment_an
         let captured = reader.capture_worker_starvation(&expected).await.unwrap();
         assert!(!captured.point.requests[0].is_qualified());
         assert!(!captured.point.requests[0].observation.statement.is_available());
-        let evidence = WorkerStarvationEvidence::from_point(&captured.point, || {
-            let index = ActivityIndex::new(captured.point.requests.iter().map(|row| &row.observation))?;
-            Ok(move |session: &NativeActivityIdentity| index.has_session_generation_authority(session))
-        })
-        .unwrap();
+        let evidence = WorkerStarvationEvidence::from_point(&captured.point).unwrap();
         assert_eq!(evidence.assigned_workers, 1);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }

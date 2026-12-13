@@ -1,6 +1,6 @@
 use super::{
     CapturedManagedInstanceResourceRead, CollectionDescription, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-    SourceObservation, SourcePartition, managed_instance_observation,
+    SourceObservation, managed_instance_observation,
 };
 use crate::telemetry::{CapturedSnapshotPosition, ExportedRecord, ResourceSampleRecord, TelemetryRecord};
 use culprit_model::{
@@ -16,11 +16,11 @@ use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceHist
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_mssql_portable::reports::managed_instance::MssqlManagedInstanceResourceLayout;
-use culprit_protocol::SampleHistoryHeader;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
     SampleHistoryDescription,
 };
+use culprit_protocol::{SampleHistoryHeader, SourcePartition};
 
 fn layout() -> MssqlManagedInstanceResourceLayout {
     let value = MssqlCatalogAvailability::Available;
@@ -412,4 +412,29 @@ fn partial_body_keeps_original_metadata_and_no_unauthenticated_native_values() {
     assert_eq!(history.coverage.records, 1);
     read.read_complete = true;
     assert!(!read.is_valid());
+}
+
+#[test]
+fn managed_history_admission_and_publication_require_all_native_header_fields() {
+    let original = source();
+    super::super::assert_history_binding(&original, true);
+    for field in ["from", "until", "observed_at", "coverage"] {
+        let mut changed = original.clone();
+        let SourceObservation::SampleHistory {
+            header: SampleHistoryHeader::BoundedSource { from, until, observed_at, coverage },
+            ..
+        } = &mut changed.observation
+        else {
+            panic!()
+        };
+        match field {
+            "from" => *from = "2020-01-01T05:59:00Z".into(),
+            "until" => *until = "2020-01-01T06:02:00Z".into(),
+            "observed_at" => *observed_at = "2020-01-01T06:11:00Z".into(),
+            "coverage" => coverage.records += 1,
+            _ => unreachable!(),
+        }
+        super::super::assert_history_binding(&changed, false);
+        assert!(changed.resource_sample_records().is_none());
+    }
 }

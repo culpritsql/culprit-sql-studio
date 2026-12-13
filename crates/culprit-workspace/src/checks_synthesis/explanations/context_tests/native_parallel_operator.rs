@@ -10,6 +10,7 @@
 //!    conditional lock remedy, and explicit non-skew / independent-endpoint caveats).
 
 use culprit_mssql::request_work::execution_profile::{ExecutionTaskWaitKind, ParallelOperatorContextGap};
+use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 
 use super::*;
 use crate::collector::{
@@ -103,7 +104,7 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Collect
     else {
         panic!()
     };
-    let report = culprit_core::analysis::current_execution_profile::explain(&answer, point)?;
+    let report = answer.explain(point)?;
     assert!(
         !report.parallel_context.observations.is_empty(),
         "real parallel operator observations expected; gaps={:?}",
@@ -321,8 +322,7 @@ fn build_profile_answer(
         b_orig.records().iter().find(|r| r.row().record.native_identity() == focus.basis.native_key).unwrap().row();
     let r_orig = result.verified_original()?;
     let r_ref = r_orig.reference(0)?;
-    CurrentExecutionProfileAnswer::from_originals(
-        focus,
+    focus.current_execution_profile_answer(
         b_orig.source(),
         b_row,
         r_orig.source(),

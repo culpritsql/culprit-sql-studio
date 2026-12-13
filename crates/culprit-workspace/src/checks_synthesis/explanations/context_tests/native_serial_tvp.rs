@@ -2,6 +2,7 @@
 //! The answer is manually recorded; no cost receipt, automatic controller admission or harmful-reuse claim exists.
 
 use culprit_mssql::request_work::execution_profile::{ExecutionInputRows, ExecutionProfileAvailability};
+use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 
 use super::*;
 use crate::collector::{
@@ -279,8 +280,7 @@ fn profile_answer(
         basis.records.iter().find(|row| row.record.native_identity() == focus.basis.native_key).ok_or_else(invalid)?;
     let [row] = captured.records.as_slice() else { return Err(invalid()) };
     let reference = captured.reference(0)?;
-    CurrentExecutionProfileAnswer::from_originals(
-        focus,
+    focus.current_execution_profile_answer(
         basis.source()?,
         original,
         captured.source()?,
@@ -433,7 +433,7 @@ fn verify_gold(
     else {
         return Err(invalid());
     };
-    let report = culprit_core::analysis::current_execution_profile::explain(answer, point)?;
+    let report = answer.explain(point)?;
     if report.mechanisms.iter().any(|line| !incident.mechanism.as_ref().unwrap().contains(line))
         || !incident.developer_action.contains(report.investigation.as_str())
         || !incident.verification.contains(report.verify.as_str())

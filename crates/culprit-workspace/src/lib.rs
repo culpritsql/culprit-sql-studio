@@ -73,28 +73,6 @@ pub mod notify;
 mod operation;
 pub mod presentation;
 mod private_fs;
-#[cfg(test)]
-mod process {
-    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
-    pub(crate) fn test_child(test: &str) -> tokio::process::Command {
-        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
-        command.args(["--exact", test, "--nocapture"]);
-        // These fixtures emulate external programs and are deliberately killed. They must not leave truncated LLVM
-        // profiles in the parent suite's coverage directory; the parent still records the process-management code.
-        command.env("LLVM_PROFILE_FILE", if cfg!(windows) { "NUL" } else { "/dev/null" });
-        command
-    }
-
-    pub(crate) fn test_process_command(test: &str) -> culprit_process::Command {
-        let mut command = culprit_process::command_with_env_sets(
-            std::env::current_exe().unwrap(),
-            &[culprit_process::BASE_ENV, &["PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"]],
-        );
-        command.args(["--exact", test, "--nocapture"]);
-        command.env("LLVM_PROFILE_FILE", if cfg!(windows) { "NUL" } else { "/dev/null" });
-        command
-    }
-}
 mod program;
 mod progress_presentation;
 mod provider_registration;
@@ -142,9 +120,7 @@ pub use culprit_core::analysis::{query_runtime_fragments, query_wait_fragments, 
 pub use culprit_protocol::connection::SshConfig;
 
 pub use discover::{Cloud, DiscoveredDatabase, DiscoveryResult};
-pub use import::{
-    ImportCandidate, ImportRequest, ImportScan, ImportSelection, ImportSkipReason, ImportSource, SkippedImport,
-};
+pub use import::{ImportCandidate, ImportScan, ImportSelection, ImportSkipReason, ImportSource, SkippedImport};
 pub use marks::Mark;
 pub use operation::BlockingPool;
 mod request_operation;
@@ -230,7 +206,7 @@ pub struct Workspace {
     store: Store,
     saved: saved::SavedQueries,
     pending_imports: import::PendingImports,
-    pending_discoveries: connection_preview::PendingPreview<store::StoredConnection>,
+    pending_discoveries: connection_preview::PendingPreview,
     secrets: Arc<dyn SecretStore>,
     secret_binding: SecretBinding,
     authentication: credentials::AuthenticationRegistry,
@@ -813,7 +789,7 @@ pub mod capture_fixtures;
 #[doc(hidden)]
 pub mod fixture_admission;
 
-#[cfg(all(test, feature = "evidence"))]
+#[cfg(all(test, feature = "collector"))]
 pub(crate) fn capture_fixture_roster() -> std::sync::Arc<culprit_model::Roster> {
     std::sync::Arc::new(culprit_portable_roster::builtin_roster())
 }

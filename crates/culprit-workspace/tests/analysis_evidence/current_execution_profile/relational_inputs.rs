@@ -10,7 +10,7 @@ use culprit_protocol::SourcePartition;
 fn serial_tvp_and_table_variable_use_same_execution_counts_with_conditional_action_and_no_cause_verdict() {
     for case in [Case::TableValuedParameter, Case::LocalTableVariable, Case::Spill] {
         let fixture = current_execution_profile_relational_fixture(case);
-        let report = explain(&fixture.answer, point(&fixture)).unwrap();
+        let report = fixture.answer.explain(point(&fixture)).unwrap();
         assert!(report.mechanisms.iter().any(|line| line.contains("10000") && line.contains("1")));
         assert!(report.evidence.nodes[0].input_rows.as_ref().unwrap().exceeds_estimate());
         assert_eq!(report.investigation, t!("view.execution_profile.input.action"));
@@ -40,7 +40,7 @@ fn zero_unknown_kind_repeated_parallel_limited_and_missing_bodies_keep_distinct_
         Case::ReusedPlan,
     ] {
         let fixture = current_execution_profile_relational_fixture(case);
-        let report = explain(&fixture.answer, point(&fixture)).unwrap();
+        let report = fixture.answer.explain(point(&fixture)).unwrap();
         match case {
             Case::Healthy => {
                 assert!(!report.evidence.nodes[0].input_rows.as_ref().unwrap().exceeds_estimate());
@@ -71,19 +71,19 @@ fn selected_native_estimate_or_serial_denominator_tamper_cannot_override_the_aut
     let mut fixture = current_execution_profile_relational_fixture(Case::TableValuedParameter);
     fixture.answer.evidence.nodes[0].input_rows =
         Some(ExecutionInputRows::SerialScan { returned: "1".into(), estimated: "10000".into() });
-    assert!(explain(&fixture.answer, point(&fixture)).is_err());
+    assert!(fixture.answer.explain(point(&fixture)).is_err());
     let fixture = current_execution_profile_relational_fixture(Case::TableValuedParameter);
     let mut changed = point(&fixture).clone();
     let MssqlExecutionProfiles::Observed { rows, .. } = &mut changed.profiles else { panic!() };
     rows[0].counters.rewinds = Some("1".into());
-    assert!(explain(&fixture.answer, &changed).is_err());
+    assert!(fixture.answer.explain(&changed).is_err());
 }
 
 #[test]
 fn lightweight_output_stays_cumulative_and_keeps_native_type_unknown_kind_and_existing_conditional_guidance() {
     for case in [Case::Lightweight, Case::LightweightRepeated, Case::LightweightUnknownKind] {
         let fixture = current_execution_profile_relational_fixture(case);
-        let report = explain(&fixture.answer, point(&fixture)).unwrap();
+        let report = fixture.answer.explain(point(&fixture)).unwrap();
         assert_eq!(report.evidence.nodes[0].output_so_far.as_ref().unwrap().returned, "512");
         assert!(matches!(
             report.evidence.nodes[0].input_rows,
@@ -108,13 +108,13 @@ fn lightweight_output_stays_cumulative_and_keeps_native_type_unknown_kind_and_ex
 #[test]
 fn partial_lightweight_output_and_foreign_or_tampered_answers_cannot_supply_pure_success() {
     let fixture = current_execution_profile_relational_fixture(Case::LightweightLimited);
-    let report = explain(&fixture.answer, point(&fixture)).unwrap();
+    let report = fixture.answer.explain(point(&fixture)).unwrap();
     assert!(report.evidence.nodes[0].output_so_far.is_none());
     let mut fixture = current_execution_profile_relational_fixture(Case::Lightweight);
     fixture.answer.evidence.nodes[0].output_so_far.as_mut().unwrap().returned = "511".into();
-    assert!(explain(&fixture.answer, point(&fixture)).is_err());
+    assert!(fixture.answer.explain(point(&fixture)).is_err());
     let fixture = current_execution_profile_relational_fixture(Case::Lightweight);
     let mut foreign = point(&fixture).clone();
     foreign.context.partition = SourcePartition::Target;
-    assert!(explain(&fixture.answer, &foreign).is_err());
+    assert!(fixture.answer.explain(&foreign).is_err());
 }

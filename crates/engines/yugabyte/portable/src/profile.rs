@@ -93,7 +93,13 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     entra_allowed_host_suffixes: &[],
     allows_redirect_target: None,
     azure_database_label: "YugabyteDB on Azure",
-    azure_resource_type: None,
+    #[cfg(feature = "native-profile")]
+    cloud_discovery: Some(&culprit_model::profile::CloudDiscovery {
+        azure: Err(culprit_model::catalog_key!("engine.connection.yugabyte_not_azure")),
+        rds: Err(culprit_model::catalog_key!("engine.connection.yugabyte_not_rds")),
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    cloud_discovery: None,
     read_safety: &READ_SAFETY,
 };
 
@@ -304,6 +310,7 @@ pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
 };
 
 pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
+    query_log_status: None,
     index_write_accounting: IndexWriteAccounting::Changes,
     uuid_storage: Some(UuidStorage { data_type: "uuid", cost_context: "yugabyte" }),
     evidence_presentation: EvidenceValues {
@@ -379,7 +386,6 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         query_plans_or_regression: true,
         failing_query: false,
         large_rows_or_log_or_planning: false,
-        untrusted_or_query_family: true,
     },
     preserves_generated_index_name_case: PRESERVES_INDEX_NAME_CASE,
     requires_sharding_for_index_catalog: REQUIRES_SHARDING_FOR_INDEX_CATALOG,
@@ -389,6 +395,15 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     tracks_heap_hot_updates: false,
     compresses_large_values_out_of_line: false,
     character_types_share_fk_text_family: true,
+};
+
+#[cfg(feature = "native-profile")]
+static CONSTRAINT_GUIDANCE: culprit_model::profile::ConstraintGuidance = culprit_model::profile::ConstraintGuidance {
+    title: catalog_key!("check.untrusted_constraint.title.deferred"),
+    title_many: catalog_key!("check.untrusted_constraint.title.deferred_many"),
+    summary: |_| catalog_key!("check.untrusted_constraint.summary.deferred"),
+    fix: catalog_key!("check.untrusted_constraint.fix.validate_ysql"),
+    cost: catalog_key!("check.untrusted_constraint.fix.cost_ysql"),
 };
 
 pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
@@ -419,9 +434,13 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     signal_scope,
     #[cfg(feature = "native-profile")]
     native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        constraints: Some(&CONSTRAINT_GUIDANCE),
         scoped_signal_label: family::scoped_signal_label,
         storage_file_label: profile::storage_file_name,
         wait_report_scope_and_source,
+        missing_storage_latency_reason: profile::no_storage_latency_samples,
+        missing_connection_signal_reason: profile::default_missing_connection_signal_reason,
+        missing_unfinished_runs_reason: profile::default_missing_unfinished_runs_reason,
         retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
         retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
         retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
@@ -436,9 +455,6 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         catalog_key!("core.engines.yugabyte.limitation.sharding"),
     ],
     wait_not_per_statement,
-    missing_storage_latency_reason: profile::no_storage_latency_samples,
-    missing_connection_signal_reason: profile::default_missing_connection_signal_reason,
-    missing_unfinished_runs_reason: profile::default_missing_unfinished_runs_reason,
     workload_window_start_is_exact_reset: false,
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,

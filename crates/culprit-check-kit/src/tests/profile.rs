@@ -134,7 +134,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     entra_allowed_host_suffixes: &[],
     allows_redirect_target: None,
     azure_database_label: "",
-    azure_resource_type: None,
+    cloud_discovery: None,
     read_safety: &READ_SAFETY,
 };
 
@@ -227,6 +227,7 @@ static CAPABILITIES: CapabilityProfile = capabilities(false);
 const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityProfile {
     CapabilityProfile {
         capability_labels: &[],
+        query_log_status: None,
         index_write_accounting: IndexWriteAccounting::Changes,
         uuid_storage: None,
         evidence_presentation: EvidenceValues {
@@ -279,7 +280,6 @@ const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityPr
             query_plans_or_regression: false,
             failing_query: false,
             large_rows_or_log_or_planning: false,
-            untrusted_or_query_family: false,
         },
         preserves_generated_index_name_case: false,
         requires_sharding_for_index_catalog,
@@ -322,9 +322,13 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
         wait_sampling: None,
         signal_scope: |_, _| MeasurementScope::Database,
         native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+            constraints: None,
             scoped_signal_label: |_, _| None,
             storage_file_label: |_, _, _| unreachable!(),
             wait_report_scope_and_source: |_, _| unreachable!(),
+            missing_storage_latency_reason: |_, _, _| unreachable!(),
+            missing_connection_signal_reason: |_| unreachable!(),
+            missing_unfinished_runs_reason: |_, _, _| unreachable!(),
             retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
             retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
             retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
@@ -332,9 +336,6 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
         page_size_kb: None,
         limitation_keys: &[],
         wait_not_per_statement: |_, _| unreachable!(),
-        missing_storage_latency_reason: |_, _, _| unreachable!(),
-        missing_connection_signal_reason: |_| unreachable!(),
-        missing_unfinished_runs_reason: |_, _, _| unreachable!(),
         workload_window_start_is_exact_reset: false,
         strips_bracketed_database_prefix: false,
         rounds_windowed_workload_to_intervals: false,

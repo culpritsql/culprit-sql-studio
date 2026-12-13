@@ -120,67 +120,41 @@ fn terminal_error() -> Error {
 }
 
 #[cfg(unix)]
+use nix::sys::termios::{self, LocalFlags, SetArg, Termios};
+
+#[cfg(unix)]
 struct EchoGuard {
-    mode: String,
+    terminal: std::os::fd::OwnedFd,
+    saved: Termios,
     restore_help: String,
 }
 
 #[cfg(unix)]
-fn is_executable_file(path: &std::path::Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(unix)]
-fn resolve_stty_in(inherited_path: Option<&std::ffi::OsStr>, fixed_dirs: &[std::path::PathBuf]) -> std::path::PathBuf {
-    let mut dirs: Vec<std::path::PathBuf> = fixed_dirs.iter().filter(|dir| dir.is_absolute()).cloned().collect();
-    for dir in inherited_path.into_iter().flat_map(std::env::split_paths).filter(|dir| dir.is_absolute()) {
-        if !dirs.contains(&dir) {
-            dirs.push(dir);
-        }
-    }
-    dirs.into_iter()
-        .map(|dir| dir.join("stty"))
-        .find(|candidate| is_executable_file(candidate))
-        .unwrap_or_else(|| std::path::PathBuf::from("/usr/bin/stty"))
-}
-
-#[cfg(unix)]
 impl EchoGuard {
-    #[allow(clippy::disallowed_types, reason = "synchronous TTY echo toggle in Drop cannot run async culprit-process")]
-    fn stty() -> std::process::Command {
-        use std::process::{Command, Stdio};
-        let inherited = std::env::var_os("PATH");
-        let fixed = [std::path::PathBuf::from("/bin"), std::path::PathBuf::from("/usr/bin")];
-        let program = resolve_stty_in(inherited.as_deref(), &fixed);
-        let mut command = Command::new(program);
-        command.env_clear();
-        command.stdin(Stdio::inherit()).stderr(Stdio::null());
-        command
+    fn hide(error: &Error, restore_help: String) -> Result<Self> {
+        Self::hide_on(io::stdin(), restore_help).map_err(|_| error.clone())
     }
 
-    fn hide(error: &Error, restore_help: String) -> Result<Self> {
-        let saved = Self::stty().arg("-g").output().map_err(|_| error.clone())?;
-        if !saved.status.success() {
-            return Err(error.clone());
-        }
-        let mode = String::from_utf8(saved.stdout).map_err(|_| error.clone())?;
-        let guard = Self { mode: mode.trim_end().to_owned(), restore_help };
-        if !Self::set("-echo") {
-            return Err(error.clone());
+    fn hide_on(input: impl std::os::fd::AsFd, restore_help: String) -> io::Result<Self> {
+        // Keep the original terminal open even if the input descriptor is replaced before cancellation.
+        let terminal = input.as_fd().try_clone_to_owned()?;
+        let saved = termios::tcgetattr(&terminal)?;
+        let mut hidden = saved.clone();
+        let echo = LocalFlags::ECHO | LocalFlags::ECHONL;
+        hidden.local_flags.remove(echo);
+        let guard = Self { terminal, saved, restore_help };
+        termios::tcsetattr(&guard.terminal, SetArg::TCSANOW, &hidden)?;
+        if termios::tcgetattr(&guard.terminal)?.local_flags.intersects(echo) {
+            return Err(io::ErrorKind::PermissionDenied.into());
         }
         Ok(guard)
-    }
-
-    fn set(mode: &str) -> bool {
-        Self::stty().arg(mode).stdout(std::process::Stdio::null()).status().is_ok_and(|status| status.success())
     }
 }
 
 #[cfg(unix)]
 impl Drop for EchoGuard {
     fn drop(&mut self) {
-        if !Self::set(&self.mode) {
+        if termios::tcsetattr(&self.terminal, SetArg::TCSANOW, &self.saved).is_err() {
             let _ = writeln!(io::stderr(), "{}", self.restore_help);
         }
     }
@@ -271,18 +245,25 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn stty_command_uses_absolute_path_and_does_not_forward_path() {
-        let command = EchoGuard::stty();
-        assert!(
-            std::path::Path::new(command.get_program()).is_absolute(),
-            "stty must resolve to an absolute path, got {:?}",
-            command.get_program()
-        );
-        assert!(command.get_envs().all(|(key, _)| key != "PATH"), "stty must not inherit PATH");
+    fn echo_is_hidden_on_the_original_terminal_and_restored_when_the_prompt_is_cancelled() {
+        let tty = nix::pty::openpty(None, None).unwrap();
+        let mut original = termios::tcgetattr(&tty.slave).unwrap();
+        let echo = LocalFlags::ECHO | LocalFlags::ECHONL;
+        for enabled in [true, false] {
+            original.local_flags.set(echo, enabled);
+            termios::tcsetattr(&tty.slave, SetArg::TCSANOW, &original).unwrap();
+            let saved = termios::tcgetattr(&tty.slave).unwrap();
+            let guard = EchoGuard::hide_on(tty.slave.try_clone().unwrap(), String::new()).unwrap();
+            assert!(!termios::tcgetattr(&tty.slave).unwrap().local_flags.intersects(echo));
+            drop(guard);
+            assert_eq!(termios::tcgetattr(&tty.slave).unwrap(), saved);
+        }
+    }
 
-        let relative =
-            std::env::join_paths([std::path::PathBuf::from("."), std::path::PathBuf::from("relative-bin")]).unwrap();
-        let resolved = resolve_stty_in(Some(&relative), &[]);
-        assert!(resolved.is_absolute(), "relative PATH entries must never yield a relative stty path");
+    #[cfg(unix)]
+    #[test]
+    fn a_nonterminal_refuses_to_prompt_without_opening_a_replacement() {
+        let file = tempfile::tempfile().unwrap();
+        assert!(EchoGuard::hide_on(&file, String::new()).is_err());
     }
 }

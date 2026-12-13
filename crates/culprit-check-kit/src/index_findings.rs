@@ -234,6 +234,11 @@ pub fn drop_index_for_table_in(
     profile.table_dialect(table_kind).drop_index_advice(schema, table, index)
 }
 
+/// Inserts establish the row counter. Some sources report only that value.
+pub fn table_row_writes(inserts: Option<f64>, updates: Option<f64>, deletes: Option<f64>) -> Option<f64> {
+    Some(inserts? + updates.unwrap_or(0.0) + deletes.unwrap_or(0.0))
+}
+
 /// Inserts, updates and deletes on a table since its counters started, and the days they cover (at least an hour).
 pub fn measured_table_writes(
     primary_index_writes: Option<f64>,
@@ -246,14 +251,8 @@ pub fn measured_table_writes(
 }
 
 /// Inserts, updates and deletes a day on a table, over at least 20 hours of counters.
-pub fn table_writes_per_day(
-    primary_index_writes: Option<f64>,
-    table_row_writes: Option<f64>,
-    uptime_hours: Option<f64>,
-) -> Option<f64> {
-    let writes = primary_index_writes.or(table_row_writes)?;
-    let days = crate::settings::counter_days(uptime_hours).filter(|d| crate::settings::per_day_is_measured(*d))?;
-    Some(writes / days)
+pub fn table_writes_per_day(total: f64, days: f64) -> Option<f64> {
+    crate::settings::per_day_is_measured(days).then(|| total / days)
 }
 
 /// Whether a statement on the child table goes through the foreign key: it names a key column, deletes from or

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use culprit_core::ResolvedConnection;
-use culprit_core::connection_security::ConnectionReview;
+use culprit_model::connection_security::ConnectionReview;
 use culprit_model::{
     AuthKind, EngineId, Environment,
     error::{Error, Result},
@@ -22,9 +22,9 @@ use crate::{connstr, discover, store};
 
 mod pending;
 mod tls;
+pub use crate::connection_preview::ImportSelection;
 use crate::json::Json;
 pub(crate) use pending::PendingImports;
-pub use pending::{ImportRequest, ImportSelection};
 use tls::SourceTls;
 #[cfg(test)]
 mod preview_tests;
@@ -169,8 +169,7 @@ fn is_zero_u32(v: &u32) -> bool {
 }
 
 /// A connection found in another tool, ready to save under `alias`.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize, TS, Clone, Debug, PartialEq)]
 pub struct ImportCandidate {
     pub alias: String,
     pub source: ImportSource,
@@ -189,22 +188,22 @@ pub struct ImportCandidate {
     /// TLS settings carried over (`encrypt`, `trustServerCertificate`, `sslmode`, `ssl-mode`, …).
     pub options: BTreeMap<String, String>,
     /// Safe key names of source options that were not imported (names only, never values).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub options_not_imported: Vec<String>,
     /// Count of additional non-imported source option keys whose names were omitted as unsafe or overlong.
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    #[serde(skip_serializing_if = "is_zero_u32")]
     #[ts(as = "Option<u32>", optional)]
     pub unnamed_options_not_imported: u32,
     /// Something the person should know before importing it, in plain language.
     pub note: Option<String>,
     /// The saved connection that already points at the same database, if any.
     pub saved_as: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub review: Option<ConnectionReview>,
     /// Opaque selection identifier issued for the desktop's current preview.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub candidate_id: Option<String>,
 }
@@ -1356,11 +1355,7 @@ fn prepare_with_tls(
     let mut spec = stored.spec();
     let policy = tls.apply_for_profile(&mut spec, admitted.spec());
     stored.options = spec.options.clone();
-    let review = ConnectionReview::from_preview_in(
-        ResolvedConnection::open(&spec, admitted)?,
-        policy.imported_mode,
-        policy.omitted,
-    )?;
+    let review = ResolvedConnection::open(&spec, admitted)?.review(policy.imported_mode, policy.omitted)?;
     Ok((stored, review))
 }
 

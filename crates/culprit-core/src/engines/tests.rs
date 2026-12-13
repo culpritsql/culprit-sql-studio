@@ -342,6 +342,8 @@ fn constraint_semantics_are_explicit_for_every_engine() {
     for (engine, constraints) in cases {
         let spec = crate::test_support::engine(&roster, &engine).spec();
         assert_eq!(spec.constraint_validation(), constraints, "{engine:?}");
+        let guidance = spec.reporting.native_readings.and_then(|readings| readings.constraints);
+        assert_eq!(guidance.is_some(), constraints != Unsupported, "{engine:?}");
         let facts = crate::test_support::engine(&roster, &engine).facts();
         assert_eq!(facts.constraint_validation, constraints);
     }
@@ -1069,6 +1071,57 @@ fn evidence_presentation_has_explicit_native_semantics_for_every_engine() {
             assert_ne!(say(key, &[]), *key, "missing presentation message for {engine:?}");
         }
     }
+}
+
+#[test]
+fn dashboard_gaps_keep_their_native_coverage_reasons() {
+    use culprit_model::t;
+    use culprit_portable_roster::engine_ids;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let profile = owner.spec();
+        let family = profile.label();
+        let engine = owner.id();
+        assert!(profile.reporting.native_readings.is_some(), "{engine:?}");
+        assert_eq!(
+            profile.missing_storage_latency_reason(false, true, family),
+            t!("view.dashboard.storage.none"),
+            "{engine:?}"
+        );
+        let connection = if engine == engine_ids::SQLITE {
+            t!("view.dashboard.connections.serverless", engine = family)
+        } else {
+            t!("view.dashboard.connections.none")
+        };
+        assert_eq!(profile.missing_connection_signal_reason("14.0"), connection, "{engine:?}");
+        let failure = if engine == engine_ids::POSTGRES {
+            t!("view.dashboard.failures.postgres")
+        } else {
+            t!("view.dashboard.failures.none_reported", family = family)
+        };
+        assert_eq!(profile.missing_unfinished_runs_reason(false, None, family), failure, "{engine:?}");
+    }
+    let postgres = crate::test_support::engine(&roster, &engine_ids::POSTGRES).spec();
+    assert_eq!(postgres.missing_connection_signal_reason("13.9"), t!("view.dashboard.connections.postgres_old"));
+    assert_eq!(
+        postgres.missing_storage_latency_reason(true, false, postgres.label()),
+        t!("view.dashboard.storage.postgres_untimed")
+    );
+    let mysql = crate::test_support::engine(&roster, &engine_ids::MYSQL).spec();
+    assert_eq!(
+        mysql.missing_storage_latency_reason(false, false, mysql.label()),
+        t!("view.dashboard.storage.no_performance_schema", family = mysql.label())
+    );
+    assert_eq!(
+        mysql.missing_unfinished_runs_reason(true, None, mysql.label()),
+        t!("view.dashboard.failures.slow_log", family = mysql.label())
+    );
+    let sqlite = crate::test_support::engine(&roster, &engine_ids::SQLITE).spec();
+    assert_eq!(
+        sqlite.missing_unfinished_runs_reason(false, Some("queries"), sqlite.label()),
+        t!("view.dashboard.failures.app_log", log = "queries")
+    );
 }
 
 #[test]

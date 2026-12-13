@@ -311,7 +311,7 @@ fn transaction(id: &str) -> MssqlLockTransaction {
         active_local_user_transaction: Some(true),
     }
 }
-fn point(
+pub(crate) fn point(
     waiter: &ActivityObservation,
     blocker: &ActivityObservation,
     mode: MssqlObjectLockMode,

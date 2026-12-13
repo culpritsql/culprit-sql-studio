@@ -7,7 +7,7 @@ use culprit_mssql::operations::full_text_populations::{FullTextPopulationReport,
 
 pub(crate) fn explain(snapshot: &Snapshot) -> Option<Vec<FullTextPopulationReport>> {
     super::recorded_operational::explain(
-        &crate::facts::mssql::full_text_populations(snapshot),
+        crate::facts::mssql::FULL_TEXT_POPULATIONS.iter(snapshot),
         |original| match original {
             RecordedOperationalRead::Captured { read } => full_text_populations_from_capture(read),
             RecordedOperationalRead::Unavailable { reason } => Ok(unavailable(reason)),

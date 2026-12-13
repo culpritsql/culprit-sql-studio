@@ -12,11 +12,13 @@ use culprit_model::dialect::{
 use culprit_model::dialect::{CreateIndexGrammar, MaintenanceGrammar, MaintenanceKind, SqlToken as Token};
 use culprit_model::profile::{
     CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, EvidenceValues, PlanProfile, RefusalKeys,
-    ReportingProfile, StatementMetricValues, TlsModeValues, TlsValues, TypeParameters,
-    default_missing_connection_signal_reason, default_missing_unfinished_runs_reason, validate_numeric_session_id,
+    ReportingProfile, StatementMetricValues, TlsModeValues, TlsValues, TypeParameters, validate_numeric_session_id,
 };
 #[cfg(feature = "native-profile")]
-use culprit_model::profile::{WaitPolicyPeriod, storage_file_name, wait_per_unit};
+use culprit_model::profile::{
+    WaitPolicyPeriod, default_missing_connection_signal_reason, default_missing_unfinished_runs_reason,
+    storage_file_name, wait_per_unit,
+};
 use culprit_model::{
     Ability, Capability, CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
     ConstraintValidation, CounterResetBasis, CoverageInput, DateCastIndexUse, EngineAbilities, Fix, HistogramStrategy,
@@ -228,7 +230,27 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     ],
     allows_redirect_target: None,
     azure_database_label: "Azure Database for MySQL",
-    azure_resource_type: Some("Microsoft.DBforMySQL/flexibleServers"),
+    #[cfg(feature = "native-profile")]
+    cloud_discovery: Some(&culprit_model::profile::CloudDiscovery {
+        azure: Ok(culprit_model::profile::AzureDiscovery {
+            resource_type: "Microsoft.DBforMySQL/flexibleServers",
+            host_suffix: "mysql.database.azure.com",
+            flexible: Some(culprit_model::profile::FlexibleServerDiscovery {
+                api_version: "2023-12-30",
+                entra: culprit_model::profile::FlexibleEntraSource::Administrators,
+                hidden_databases: &[],
+                skip_default: false,
+            }),
+        }),
+        rds: Ok(&[
+            culprit_model::profile::RdsTag::Exact("mysql"),
+            culprit_model::profile::RdsTag::Exact("mariadb"),
+            culprit_model::profile::RdsTag::Exact("aurora-mysql"),
+            culprit_model::profile::RdsTag::Exact("aurora"),
+        ]),
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    cloud_discovery: None,
     read_safety: &READ_SAFETY,
 };
 
@@ -341,6 +363,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
 
 static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     capability_labels: &[(Capability::PerformanceSchema, catalog_key!("core.model.capability.performance_schema"))],
+    query_log_status: None,
     index_write_accounting: IndexWriteAccounting::Changes,
     uuid_storage: Some(UuidStorage { data_type: "binary(16)", cost_context: "mysql" }),
     evidence_presentation: EvidenceValues {
@@ -408,7 +431,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         query_plans_or_regression: true,
         failing_query: true,
         large_rows_or_log_or_planning: false,
-        untrusted_or_query_family: false,
     },
     preserves_generated_index_name_case: PLAN_POLICY.preserves_generated_index_name_case,
     requires_sharding_for_index_catalog: PLAN_POLICY.requires_sharding_for_index_catalog,
@@ -448,9 +470,13 @@ static REPORTING: ReportingProfile = ReportingProfile {
     signal_scope,
     #[cfg(feature = "native-profile")]
     native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        constraints: None,
         scoped_signal_label,
         storage_file_label: storage_file_name,
         wait_report_scope_and_source,
+        missing_storage_latency_reason,
+        missing_connection_signal_reason: default_missing_connection_signal_reason,
+        missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
         retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
         retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
         retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
@@ -464,9 +490,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         catalog_key!("core.engines.mysql.limitation.products"),
     ],
     wait_not_per_statement,
-    missing_storage_latency_reason,
-    missing_connection_signal_reason: default_missing_connection_signal_reason,
-    missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
     workload_window_start_is_exact_reset: false,
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,
@@ -750,6 +773,7 @@ fn wait_not_per_statement(server: ServerPolicyInput<'_>, category: &str) -> Stri
     }
 }
 
+#[cfg(feature = "native-profile")]
 fn missing_storage_latency_reason(_: bool, has_performance_schema: bool, family: &str) -> String {
     if !has_performance_schema {
         t!("view.dashboard.storage.no_performance_schema", family = family)

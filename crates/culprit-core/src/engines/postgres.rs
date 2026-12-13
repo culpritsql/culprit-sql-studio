@@ -350,6 +350,19 @@ impl NativeEngineSpec for Postgres {
         culprit_postgres_knowledge::connection_outcomes::profile(source, counters)
     }
 
+    fn table_ddl_source(&self, table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {
+        culprit_postgres_knowledge::timescale::table_ddl_source(table.kind.as_deref())
+    }
+
+    fn permits_drift_index(&self, target: Option<&crate::TableStat>, source: &crate::IndexStat) -> bool {
+        culprit_postgres_knowledge::timescale::permits_drift_index(
+            target.and_then(|table| table.kind.as_deref()),
+            target.and_then(|table| table.storage.as_ref()?.hypertable.as_ref()),
+            source.is_unique,
+            &source.key_names(),
+        )
+    }
+
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         if !change.index.is_disabled {
             return change.separate_index(|| t!("common.widen_index.postgres", index = &change.index.name));

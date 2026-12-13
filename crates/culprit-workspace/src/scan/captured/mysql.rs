@@ -7,12 +7,12 @@ use culprit_portable_roster::engine_ids;
 pub(in crate::scan) const GROUP_REPLICATION: Operational = Operational {
     engine: engine_ids::MYSQL,
     validate: |read, _| analysis::group_replication::explain_captured(read).map(drop),
-    append: facts::append_group_replication,
+    append: |snapshot, read| facts::GROUP_REPLICATION.append(snapshot, read),
 };
 pub(in crate::scan) const GALERA: Operational = Operational {
     engine: engine_ids::MYSQL,
     validate: |read, _| analysis::galera::explain_captured(read).map(drop),
-    append: facts::append_galera,
+    append: |snapshot, read| facts::GALERA.append(snapshot, read),
 };
 
 impl ScanAttachment {

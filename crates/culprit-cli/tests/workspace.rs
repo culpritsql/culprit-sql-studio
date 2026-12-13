@@ -1,21 +1,17 @@
-#[path = "../../../dev/test_workspace.rs"]
-mod isolation;
+pub(crate) use culprit_process::fixture::{Home, home};
 
-pub(crate) use isolation::{Home, home};
-
-#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
-pub(crate) fn cli(home: &Home) -> std::process::Command {
+pub(crate) fn cli(home: &Home) -> culprit_process::fixture::Fixture {
     home.command(env!("CARGO_BIN_EXE_culprit"))
 }
 
 #[test]
 fn fixtures_with_the_same_tag_own_distinct_directories() {
     let first = home("identical-test-tag");
-    let sentinel = first.0.join("sentinel");
+    let sentinel = first.path().join("sentinel");
     std::fs::write(&sentinel, b"belongs to the first fixture").unwrap();
     let second = home("identical-test-tag");
-    assert_ne!(first.0, second.0);
-    let second_path = second.0.clone();
+    assert_ne!(first.path(), second.path());
+    let second_path = second.path().to_owned();
     drop(second);
     assert!(!second_path.exists());
     assert_eq!(std::fs::read(sentinel).unwrap(), b"belongs to the first fixture");
@@ -31,8 +27,8 @@ async fn admission_acknowledgement_reports_one_observation_with_another_still_pe
     use std::sync::Arc;
 
     let home = home("admission-summary");
-    let ws = Workspace::open_in(home.0.clone(), Arc::new(culprit_portable_roster::builtin_roster()));
-    let journal = home.0.join("source-admission");
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
+    let journal = home.path().join("source-admission");
     let first = "a".repeat(32);
     let second = "b".repeat(32);
     for (name, id) in [("customers", &first), ("orders", &second)] {

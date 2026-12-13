@@ -4,8 +4,7 @@ use culprit_check_kit::Tense;
 use culprit_model::finding::{
     Actionability, ElapsedTimeExplanation, FindingRole, IndexAdviceRole, NothingToCheck, QueryRef, WorkloadDependency,
 };
-use culprit_model::plan::{PlanRelationName, PortablePlan};
-use culprit_model::workload::QueryStat;
+use culprit_model::plan::PlanRelationName;
 use filter_groups::{ScanGroup, same_keys};
 use wording::{BetweenScans, IndexWriteCost};
 
@@ -15,12 +14,11 @@ pub struct QueryImpact {
 }
 
 pub trait Measurements<'a>: Send + Sync {
-    fn groups(&self) -> Vec<ScanGroup<'a, QueryStat>>;
-    fn plan(&self, query: &QueryStat) -> Option<&'a PortablePlan>;
-    fn impact(&self, queries: &[&QueryStat]) -> Option<QueryImpact>;
-    fn severity(&self, queries: &[&QueryStat], time_ms: f64, share: f64) -> Severity;
-    fn history(&self, query: &QueryStat) -> bool;
-    fn disabled(&self, group: &ScanGroup<'_, QueryStat>) -> Option<&'a IndexStat>;
+    fn groups(&self) -> Vec<ScanGroup<'a>>;
+    fn impact(&self, group: &ScanGroup<'_>) -> Option<QueryImpact>;
+    fn severity(&self, group: &ScanGroup<'_>, time_ms: f64, share: f64) -> Severity;
+    fn history(&self, position: usize) -> bool;
+    fn disabled(&self, group: &ScanGroup<'_>) -> Option<usize>;
     fn relation_target(&self, relation: &PlanRelationName) -> Option<(String, String)>;
     fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<Message>;
     fn create_sql(
@@ -30,7 +28,7 @@ pub trait Measurements<'a>: Send + Sync {
         keys: &[String],
         include: &[String],
     ) -> Option<culprit_model::AdviceSql>;
-    fn restore(&self, index: &IndexStat, include: &[String]) -> Fix;
+    fn restore(&self, position: usize, include: &[String]) -> Fix;
     fn write_cost(&self, schema: &str, table: &str) -> Option<IndexWriteCost>;
     fn engine_cost(&self) -> Option<Message>;
 }
@@ -83,31 +81,34 @@ impl<'a, M: Measurements<'a>> culprit_check_kit::Check for FilteredCheck<'a, M> 
     }
 }
 
-fn qualify<'a>(
-    base: &'a SnapshotBase,
-    host: &dyn Measurements<'a>,
-    group: ScanGroup<'a, QueryStat>,
-) -> Option<FilteredScan<'a>> {
-    let queries: Vec<_> = group.queries.iter().map(|(query, _)| *query).collect();
-    let impact = host.impact(&queries)?;
-    let time_ms = group
-        .queries
-        .iter()
-        .map(|(query, node)| {
-            let part = host.plan(query).filter(|plan| plan.weighed()).and_then(|plan| {
-                let total = plan.total_cost.max(plan.root.subtree_cost);
-                let node = plan.nodes().into_iter().find(|row| row.id == *node)?;
-                (total > 0.0).then(|| (node.subtree_cost.max(node.self_cost) / total).clamp(0.0, 1.0))
-            });
-            query.total_time_ms * part.unwrap_or(1.0)
-        })
-        .sum::<f64>();
+fn qualify<'a>(base: &'a SnapshotBase, host: &dyn Measurements<'a>, group: ScanGroup<'a>) -> Option<FilteredScan<'a>> {
+    let impact = host.impact(&group)?;
+    let mut time_ms = 0.0;
+    for scan in &group.queries {
+        let query = base.queries().get(scan.position)?;
+        if query.id != scan.query_id {
+            return None;
+        }
+        let total = scan.plan.total_cost.max(scan.plan.root.subtree_cost);
+        let part = if scan.plan.weighed() && total > 0.0 {
+            (scan.node.subtree_cost.max(scan.node.self_cost) / total).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        time_ms += query.total_time_ms * part;
+    }
     let fields = base.fields();
     let total = fields.workload.as_ref().map_or(0.0, |w| w.total_time_ms);
     let share = if total > 0.0 { (time_ms / total).min(impact.share) } else { impact.share };
-    let severity = host.severity(&queries, time_ms, share);
-    let history = queries.iter().all(|query| host.history(query));
-    let disabled = host.disabled(&group);
+    let severity = host.severity(&group, time_ms, share);
+    let history = group.positions().all(|position| host.history(position));
+    let disabled = match host.disabled(&group) {
+        Some(position) => {
+            let index = fields.indexes.get(position).filter(|index| index.is_disabled)?;
+            Some((position, index.name.as_str()))
+        }
+        None => None,
+    };
     let foreign_key = fields.foreign_keys.iter().find(|fk| {
         fk.schema.eq_ignore_ascii_case(&group.schema)
             && fk.table.eq_ignore_ascii_case(&group.table)
@@ -119,7 +120,7 @@ fn qualify<'a>(
         && !fields.tables.iter().any(|row| row.name.eq_ignore_ascii_case(&group.table));
     let dropped = group.keys.first().and_then(|first| dropped_index(base, &group.schema, &group.table, first));
     let mut include = Vec::new();
-    for hint in queries.iter().filter_map(|query| host.plan(query)).flat_map(|plan| &plan.index_hints) {
+    for hint in group.queries.iter().flat_map(|scan| &scan.plan.index_hints) {
         let Some((schema, table)) = hint.target.as_ref().and_then(|name| host.relation_target(name)) else { continue };
         let keys: Vec<_> = hint.equality.iter().chain(&hint.inequality).map(ToString::to_string).collect();
         if schema.eq_ignore_ascii_case(&group.schema)
@@ -217,14 +218,14 @@ pub struct FilteredScan<'s> {
     create_sql: Option<culprit_model::AdviceSql>,
     index_cost: Option<IndexWriteCost>,
     engine_cost: Option<Message>,
-    group: ScanGroup<'s, QueryStat>,
+    group: ScanGroup<'s>,
     impact: QueryImpact,
     severity: Severity,
     confidence: Confidence,
     /// The statements stopped (or ran once): told in the past.
     history: bool,
     /// A disabled index that would lead with the keys: the fix brings it back.
-    disabled: Option<&'s IndexStat>,
+    disabled: Option<(usize, &'s str)>,
     /// The foreign key whose columns the keys are.
     foreign_key: Option<&'s ForeignKey>,
     /// The table is no longer in the catalog: its plans speak for it.
@@ -267,8 +268,11 @@ fn decision<'s>(s: FilteredScan<'s>) -> Decision<IndexCase<FilteredScan<'s>>> {
         decision.facts.nothing_to_check = Some(NothingToCheck::Gone);
     }
     decision.facts.advice.running_totals_explained = s.between_scans.applies();
-    decision.evidence.queries =
-        g.queries.iter().map(|(q, node)| QueryRef { id: q.id.clone(), plan_node: Some(*node), note: None }).collect();
+    decision.evidence.queries = g
+        .queries
+        .iter()
+        .map(|scan| QueryRef { id: scan.query_id.to_owned(), plan_node: Some(scan.node.id), note: None })
+        .collect();
     decision.metrics.push(IndexMetric::said(key!("common.metric.share_of_db_time"), s.impact.share, Unit::Ratio));
     if let Some(per_day_ms) = s.impact.per_day_ms {
         decision.metrics.push(IndexMetric::said(key!("common.metric.db_time_per_day"), per_day_ms, Unit::Ms));
@@ -305,7 +309,9 @@ fn word_filtered_scan<'a>(s: &FilteredScan<'a>, host: &dyn Measurements<'a>) -> 
         ),
         g.row_basis(s.catalog_rows),
         match s.disabled {
-            Some(i) => t!("check.filtered_scan.summary.disabled", index = &i.name, keys = &key_text, tense = tense),
+            Some((_, name)) => {
+                t!("check.filtered_scan.summary.disabled", index = name, keys = &key_text, tense = tense)
+            }
             None if s.gone => t!("check.filtered_scan.summary.gone_plans", n = &n, keys = &key_text),
             None => t!("check.filtered_scan.summary.no_index", keys = &key_text, tense = tense),
         },
@@ -350,7 +356,7 @@ fn word_filtered_scan<'a>(s: &FilteredScan<'a>, host: &dyn Measurements<'a>) -> 
     words.impact_label = format::database_time_share(s.impact.share);
     words.impact_label_key = key!("support.impact.share").into();
     words.fix = Some(match s.disabled {
-        Some(index) => host.restore(index, &s.include),
+        Some((position, _)) => host.restore(position, &s.include),
         None if s.gone => {
             Fix { summary: t!("common.new_index.table_gone", table = &table_name), sql: None, cost: None }
         }
@@ -369,7 +375,7 @@ fn word_filtered_scan<'a>(s: &FilteredScan<'a>, host: &dyn Measurements<'a>) -> 
     } else {
         vec![
             match s.disabled {
-                Some(i) => t!("check.filtered_scan.verify.plan_index", n = &n, table = &g.table, index = &i.name),
+                Some((_, name)) => t!("check.filtered_scan.verify.plan_index", n = &n, table = &g.table, index = name),
                 None => t!("check.filtered_scan.verify.plan_new", n = &n, table = &g.table),
             },
             // On running totals the share holds every run from before the index: What changed shows the runs since.
@@ -532,9 +538,9 @@ pub fn mark_measured_kept_plans<F: culprit_model::plan::NativePlanFacts, C, V, W
     }
 }
 
-pub fn filtered_scan_finding_id<Q>(
+pub fn filtered_scan_finding_id(
     id: &culprit_model::CheckId,
-    group: &ScanGroup<'_, Q>,
+    group: &ScanGroup<'_>,
 ) -> Option<culprit_model::FindingId> {
     let table = format!("{}.{}", group.schema, group.table);
     culprit_model::FindingId::new(id, &culprit_check_kit::index_columns_subject_key(&table, &group.keys)).ok()

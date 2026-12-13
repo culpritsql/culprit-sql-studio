@@ -4,16 +4,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_check_kit::statement_handle::query_handle;
+use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::digest::{
     Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern, DigestDeadlocks, DigestFinding,
     DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery, PlanBaseline,
 };
 use culprit_model::{
-    CheckId, Environment, Severity, SnapshotBase, UtcInstant,
+    Environment, Severity, SnapshotBase, UtcInstant,
     deadlock::{Deadlock, DeadlockPattern, DeadlockReport},
     dialect::GrammarProfile,
-    finding::{Actionability, SubjectKind, VerificationBasis},
-    format, sql, t,
+    finding::{Finding, SubjectKind, VerificationBasis},
+    format,
+    identity::ScanReference,
+    sql, t,
     time::MeasurementContext,
     workload::{QueryStat, Workload},
 };
@@ -25,58 +28,119 @@ const DAY: f64 = 24.0 * 3600.0;
 /// The history starts on a bucket boundary, so a "2-day" window can begin a little after two days ago.
 const SLACK: f64 = 1800.0;
 
-/// Portable summary of a finding supplied by the caller.
-pub struct DigestFindingInput<'a> {
-    pub id: &'a str,
-    pub title: &'a str,
-    pub severity: Severity,
-    pub actionability: Actionability,
-    pub verification_basis: VerificationBasis,
-    pub inactive: bool,
-    pub subject_kind: SubjectKind,
-    pub subject_name: &'a str,
-    pub db_time_share: Option<f64>,
-    pub impact_label: &'a str,
-    pub check: &'a CheckId,
-    pub queries: Vec<&'a str>,
+/// Compare and group using the original evidence. Only the projected words can enter the digest.
+pub struct DigestFindingInput<'a, Facts> {
+    pub evidence: &'a Finding<Facts>,
+    pub display_title: &'a str,
+    pub display_impact: &'a str,
     pub event_count: Option<f64>,
     pub plan_baseline: Option<&'a PlanBaseline>,
 }
 
-impl DigestFindingInput<'_> {
-    pub fn is_actionable(&self) -> bool {
-        !self.inactive && self.actionability.is_actionable()
-    }
-}
-
-/// Caller-verified comparison outcomes against an established prior scan.
-#[derive(Default)]
-pub struct ComparisonEvidence {
-    pub assessed_absences: BTreeSet<usize>,
-    pub repeated_events: BTreeMap<usize, f64>,
-}
-
 pub struct DigestBaseline {
-    taken_at: String,
+    reference: ScanReference,
     findings: Vec<DigestFinding>,
 }
 
 impl DigestBaseline {
-    /// Keep the evidence for comparison. Only the current scan can supply display details.
-    pub fn new(taken_at: String, mut findings: Vec<DigestFinding>) -> Self {
+    pub fn from_scan<'a, Facts: 'a>(
+        reference: ScanReference,
+        findings: impl Iterator<Item = DigestFindingInput<'a, Facts>>,
+    ) -> Self {
+        Self {
+            reference,
+            findings: findings
+                .filter(|input| !input.evidence.inactive)
+                .map(|input| finding_item(&input, None))
+                .collect(),
+        }
+    }
+
+    /// Imported digests have no private scan ID. Never reuse their display details for a later scan.
+    pub fn published(previous: &Digest) -> Self {
+        let reference =
+            ScanReference { id: None, taken_at: previous.taken_at.clone(), database: previous.identity.clone() };
+        Self::import(reference, previous.findings.clone())
+    }
+
+    fn import(reference: ScanReference, mut findings: Vec<DigestFinding>) -> Self {
         for finding in &mut findings {
             finding.detail = None;
         }
-        Self { taken_at, findings }
+        Self { reference, findings }
+    }
+
+    pub fn observed_at(&self) -> Option<UtcInstant> {
+        UtcInstant::parse(&self.reference.taken_at).ok()
+    }
+
+    fn changes<Facts>(
+        &self,
+        current: &[DigestFindingInput<'_, Facts>],
+        active: &[&DigestFindingInput<'_, Facts>],
+        top: usize,
+        absence_assessed: impl Fn(&DigestFinding) -> bool,
+        event_increase: impl Fn(&Finding<Facts>, &ScanReference) -> Option<f64>,
+    ) -> DigestChanges {
+        let mut previous = BTreeMap::new();
+        for finding in &self.findings {
+            previous.entry(finding.id.as_str()).or_insert(finding);
+        }
+        // A stopped or informational finding is still present in the new scan.
+        let present: BTreeSet<_> = current.iter().map(|input| input.evidence.id.as_str()).collect();
+        DigestChanges {
+            taken_at: self.reference.taken_at.clone(),
+            new: active
+                .iter()
+                .filter(|input| {
+                    previous
+                        .get(input.evidence.id.as_str())
+                        .is_none_or(|prior| !prior.actionability.is_actionable() && input.event_count.is_none())
+                })
+                .take(top)
+                .map(|input| finding_item(input, None))
+                .collect(),
+            fixed: self
+                .findings
+                .iter()
+                .filter(|prior| {
+                    prior.actionability.is_actionable()
+                        && prior.verification_basis != VerificationBasis::CounterChange
+                        && prior.count.is_none()
+                        && !present.contains(prior.id.as_str())
+                        && absence_assessed(prior)
+                })
+                .take(top)
+                .cloned()
+                .collect(),
+            worse: active
+                .iter()
+                .filter(|input| input.event_count.is_none())
+                .filter_map(|input| {
+                    let prior = previous.get(input.evidence.id.as_str())?;
+                    (prior.actionability.is_actionable() && input.evidence.severity > prior.severity)
+                        .then(|| finding_item(input, Some(prior.severity)))
+                })
+                .take(top)
+                .collect(),
+            again: active
+                .iter()
+                .filter(|input| previous.contains_key(input.evidence.id.as_str()))
+                .filter_map(|input| {
+                    let since = event_increase(input.evidence, &self.reference)?;
+                    (since > 0.0).then(|| DigestFinding { count_since: Some(since), ..finding_item(input, None) })
+                })
+                .take(top)
+                .collect(),
+        }
     }
 }
 
-pub struct DigestComposeInput<'a> {
+pub struct DigestComposeInput<'a, Facts> {
     pub base: &'a SnapshotBase,
-    pub findings: &'a [DigestFindingInput<'a>],
+    pub findings: &'a [DigestFindingInput<'a, Facts>],
     pub headline: &'a str,
     pub measurement: Option<MeasurementContext>,
-    pub comparison: ComparisonEvidence,
     pub baseline: Option<DigestBaseline>,
     pub top_queries: Vec<DigestTopQuery>,
     pub index_advice: DigestIndexAdvice,
@@ -92,53 +156,18 @@ pub struct DigestQueryCandidate<'a, P, C, V, W> {
     pub statement_mean_ms: f64,
 }
 
-pub fn compose(input: DigestComposeInput<'_>) -> Digest {
+pub fn compose<Facts>(
+    input: DigestComposeInput<'_, Facts>,
+    absence_assessed: impl Fn(&DigestFinding) -> bool,
+    event_increase: impl Fn(&Finding<Facts>, &ScanReference) -> Option<f64>,
+) -> Digest {
     let base = input.base.fields();
     let day = base.workload.as_ref().and_then(day_over_day);
-    let active: Vec<&DigestFindingInput<'_>> = input.findings.iter().filter(|f| f.is_actionable()).collect();
-    let count = |s: Severity| active.iter().filter(|f| f.severity == s).count() as u32;
-    let since = input.baseline.map(|baseline| {
-        let before = baseline.findings;
-        let was = |id: &str| before.iter().find(|f| f.id == id);
-        DigestChanges {
-            taken_at: baseline.taken_at,
-            new: active
-                .iter()
-                .filter(|f| {
-                    was(f.id).is_none_or(|before| !before.actionability.is_actionable() && f.event_count.is_none())
-                })
-                .take(input.top)
-                .map(|f| finding_item(f, None))
-                .collect(),
-            fixed: before
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| input.comparison.assessed_absences.contains(index))
-                .take(input.top)
-                .map(|(_, f)| f.clone())
-                .collect(),
-            // Native-qualified event increases are reported separately in `again`.
-            worse: active
-                .iter()
-                .filter(|f| f.event_count.is_none())
-                .filter_map(|f| {
-                    was(f.id)
-                        .filter(|b| b.actionability.is_actionable() && f.severity > b.severity)
-                        .map(|b| finding_item(f, Some(b.severity)))
-                })
-                .take(input.top)
-                .collect(),
-            again: active
-                .iter()
-                .enumerate()
-                .filter_map(|(index, f)| {
-                    let since = *input.comparison.repeated_events.get(&index)?;
-                    Some(DigestFinding { count_since: Some(since), ..finding_item(f, None) })
-                })
-                .take(input.top)
-                .collect(),
-        }
-    });
+    let active: Vec<_> = input.findings.iter().filter(|input| input.evidence.is_actionable()).collect();
+    let count = |s: Severity| active.iter().filter(|input| input.evidence.severity == s).count() as u32;
+    let since = input
+        .baseline
+        .map(|baseline| baseline.changes(input.findings, &active, input.top, absence_assessed, event_increase));
     Digest {
         identity: base.identity.clone(),
         measurement: input.measurement,
@@ -159,11 +188,11 @@ pub fn compose(input: DigestComposeInput<'_>) -> Digest {
             high: count(Severity::High),
             medium: count(Severity::Medium),
             low: count(Severity::Low),
-            stopped: input.findings.iter().filter(|f| f.inactive).count() as u32,
+            stopped: input.findings.iter().filter(|f| f.evidence.inactive).count() as u32,
         },
         since,
         top: grouped(&active, input.top),
-        findings: input.findings.iter().filter(|f| !f.inactive).map(|f| finding_item(f, None)).collect(),
+        findings: input.findings.iter().filter(|f| !f.evidence.inactive).map(|f| finding_item(f, None)).collect(),
         top_queries: input.top_queries,
         index_advice: Some(input.index_advice),
         deadlocks: Some(input.deadlocks),
@@ -176,9 +205,9 @@ pub fn one_line(text: &str, grammar: &GrammarProfile) -> String {
 }
 
 /// The `n` application queries that use the most database time, ranked active-first then by share.
-pub fn heaviest_queries<P, C, V, W>(
+pub fn heaviest_queries<P, C, V, W, Facts>(
     mut candidates: Vec<DigestQueryCandidate<'_, P, C, V, W>>,
-    active: &[&DigestFindingInput<'_>],
+    findings: &[DigestFindingInput<'_, Facts>],
     total_time_ms: f64,
     grammar: &GrammarProfile,
     n: usize,
@@ -201,31 +230,64 @@ pub fn heaviest_queries<P, C, V, W>(
                 runs: q.executions,
                 mean_ms: c.statement_mean_ms,
                 stopped: c.stopped,
-                findings: active
+                findings: findings
                     .iter()
-                    .filter(|f| {
-                        (f.subject_kind == SubjectKind::Query && f.subject_name == q.id)
-                            || f.queries.iter().any(|id| *id == q.id)
+                    .map(|input| input.evidence)
+                    .filter(|finding| finding.is_actionable())
+                    .filter(|finding| {
+                        (finding.subject.kind == SubjectKind::Query && finding.subject.name == q.id)
+                            || finding.queries.iter().any(|reference| reference.id == q.id)
                     })
-                    .map(|f| f.id.to_string())
+                    .map(|finding| finding.id.to_string())
                     .collect(),
             }
         })
         .collect()
 }
 
-/// Cap index creation and drop lists at `top`, preserving total counts before truncation.
+/// Native recommendations follow the advisor’s ranked lists. Count every recommendation before capping each list.
 pub fn compose_index_advice(
-    mut create: Vec<DigestIndexCreate>,
-    mut drop: Vec<DigestIndexDrop>,
-    counters: String,
-    notes: Vec<String>,
+    advice: IndexAdvice,
+    native_creates: Vec<DigestIndexCreate>,
+    native_drops: Vec<DigestIndexDrop>,
     top: usize,
 ) -> DigestIndexAdvice {
-    let (create_total, drop_total) = (create.len() as u32, drop.len() as u32);
-    create.truncate(top);
-    drop.truncate(top);
-    DigestIndexAdvice { create, create_total, drop, drop_total, counters, notes }
+    let create_total = (advice.candidates.len() + native_creates.len()) as u32;
+    let drop_total = (advice.cleanups.len() + native_drops.len()) as u32;
+    let create = advice
+        .candidates
+        .into_iter()
+        .map(|candidate| DigestIndexCreate {
+            table: format!("{}.{}", candidate.schema, candidate.table),
+            keys: candidate.keys,
+            include: candidate.include,
+            source: culprit_model::wire_name(&candidate.source),
+            reason: candidate.reason,
+            db_time_share: candidate.db_time_share,
+            sql: candidate.sql,
+            finding: candidate.finding_id,
+        })
+        .chain(native_creates)
+        .take(top)
+        .collect();
+    let drop = advice
+        .cleanups
+        .into_iter()
+        .map(|cleanup| DigestIndexDrop {
+            kind: culprit_model::wire_name(&cleanup.kind),
+            table: format!("{}.{}", cleanup.schema, cleanup.table),
+            index: cleanup.index,
+            keys: cleanup.keys,
+            other: cleanup.other,
+            size_bytes: cleanup.size_bytes,
+            reason: cleanup.reason,
+            sql: cleanup.sql,
+            finding: cleanup.finding_id,
+        })
+        .chain(native_drops)
+        .take(top)
+        .collect();
+    DigestIndexAdvice { create, create_total, drop, drop_total, counters: advice.counters, notes: advice.notes }
 }
 
 pub fn pattern_name(p: DeadlockPattern) -> &'static str {
@@ -284,7 +346,7 @@ pub fn projected_deadlocks(
     // Database membership belongs to the original source scope, never to participant labels.
     let ours: Vec<&Deadlock> = d.deadlocks.iter().collect();
     // Most recent first, so each group's first deadlock is its latest.
-    let mut group_index = std::collections::BTreeMap::new();
+    let mut group_index = BTreeMap::new();
     for (index, dl) in ours.iter().enumerate() {
         let source = original.and_then(|source| source.deadlocks.get(index)).unwrap_or(dl);
         let mut identities: Vec<_> = source.objects.iter().collect();
@@ -351,14 +413,15 @@ pub fn projected_deadlocks(
 
 /// The `top` most important findings, one per query, table or index: a query that is both chatty and waiting on locks
 /// is one thing to look at, with the other finding's title in `also`.
-fn grouped(active: &[&DigestFindingInput<'_>], top: usize) -> Vec<DigestFinding> {
+fn grouped<Facts>(active: &[&DigestFindingInput<'_, Facts>], top: usize) -> Vec<DigestFinding> {
     type Group<'a> = (Option<(SubjectKind, &'a str)>, DigestFinding);
     let mut out: Vec<Group<'_>> = Vec::new();
     for f in active {
-        let k = matches!(f.subject_kind, SubjectKind::Query | SubjectKind::Table | SubjectKind::Index)
-            .then_some((f.subject_kind, f.subject_name));
+        let subject = &f.evidence.subject;
+        let k = matches!(subject.kind, SubjectKind::Query | SubjectKind::Table | SubjectKind::Index)
+            .then_some((subject.kind, subject.name.as_str()));
         if let Some(group) = out.iter_mut().find(|(other, _)| k.is_some() && *other == k) {
-            group.1.also.push(f.title.to_string());
+            group.1.also.push(f.display_title.to_string());
         } else if out.len() < top {
             out.push((k, finding_item(f, None)));
         }
@@ -442,22 +505,23 @@ pub fn environment_name(environment: Environment) -> &'static str {
     }
 }
 
-pub fn finding_item(f: &DigestFindingInput<'_>, was: Option<Severity>) -> DigestFinding {
+fn finding_item<Facts>(input: &DigestFindingInput<'_, Facts>, was: Option<Severity>) -> DigestFinding {
+    let evidence = input.evidence;
     DigestFinding {
         detail: None,
-        plan_baseline: f.plan_baseline.cloned(),
-        check: f.check.to_string(),
-        queries: f.queries.iter().map(|id| (*id).to_string()).collect(),
-        id: f.id.to_string(),
-        title: f.title.to_string(),
-        severity: f.severity,
-        actionability: f.actionability,
-        verification_basis: f.verification_basis,
-        db_time_share: f.db_time_share,
-        impact: f.impact_label.to_string(),
+        plan_baseline: input.plan_baseline.cloned(),
+        check: evidence.check.to_string(),
+        queries: evidence.queries.iter().map(|query| query.id.clone()).collect(),
+        id: evidence.id.to_string(),
+        title: input.display_title.to_string(),
+        severity: evidence.severity,
+        actionability: evidence.actionability,
+        verification_basis: evidence.verification_basis,
+        db_time_share: evidence.impact.db_time_share,
+        impact: input.display_impact.to_string(),
         was,
         also: Vec::new(),
-        count: f.event_count,
+        count: input.event_count,
         count_since: None,
     }
 }
@@ -465,7 +529,101 @@ pub fn finding_item(f: &DigestFindingInput<'_>, was: Option<Severity>) -> Digest
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::workload::Timeline;
+    use culprit_model::{finding::Actionability, workload::Timeline};
+
+    fn evidence(subject: &str) -> Finding<()> {
+        use culprit_model::finding::{Category, Confidence, Impact, Subject};
+        let check = culprit_model::CheckId::parse("test").unwrap();
+        Finding {
+            id: culprit_model::FindingId::new(&check, subject).unwrap(),
+            check,
+            category: Category::Queries,
+            severity: Severity::Medium,
+            actionability: Actionability::NeedsAttention,
+            confidence: Confidence::High,
+            title: "PRIVATE_TITLE".into(),
+            summary: "PRIVATE_SUMMARY".into(),
+            subject: Subject { kind: SubjectKind::Query, name: subject.into() },
+            impact: Impact { label: "PRIVATE_IMPACT".into(), ..Default::default() },
+            metrics: vec![],
+            queries: vec![],
+            fix: None,
+            verify: vec![],
+            verification_basis: VerificationBasis::Rescan,
+            caveats: vec![],
+            last_seen: None,
+            inactive: false,
+            facts: (),
+        }
+    }
+
+    fn projected(finding: &Finding<()>) -> DigestFindingInput<'_, ()> {
+        DigestFindingInput {
+            evidence: finding,
+            display_title: "shared title",
+            display_impact: "shared impact",
+            event_count: None,
+            plan_baseline: None,
+        }
+    }
+
+    #[test]
+    fn recovery_needs_assessed_absence_and_never_uses_counter_or_stopped_rows() {
+        let before = [
+            evidence("confirmed"),
+            evidence("unknown"),
+            evidence("present"),
+            Finding { verification_basis: VerificationBasis::CounterChange, ..evidence("counter") },
+            Finding { actionability: Actionability::Information, ..evidence("context") },
+        ];
+        let prior =
+            DigestBaseline::from_scan(ScanReference::dated("2026-01-01T00:05:00Z"), before.iter().map(projected));
+        let stopped = Finding { inactive: true, ..evidence("present") };
+        let changes = prior.changes(
+            &[projected(&stopped)],
+            &[],
+            5,
+            |finding| {
+                assert!(matches!(finding.id.as_str(), "test:confirmed" | "test:unknown"));
+                finding.id == "test:confirmed"
+            },
+            |_, _| panic!("inactive evidence cannot authorize event deltas"),
+        );
+        assert_eq!(changes.fixed.len(), 1);
+        assert_eq!(changes.fixed[0].id, "test:confirmed");
+        assert_eq!(changes.fixed[0].title, "shared title");
+        assert_eq!(changes.fixed[0].impact, "shared impact");
+    }
+
+    #[test]
+    fn event_growth_uses_the_matching_scan_and_active_finding_even_after_reordering() {
+        let before = [evidence("rising"), evidence("flat")];
+        let reference = ScanReference { id: Some("previous".into()), ..ScanReference::dated("2026-01-01T00:05:00Z") };
+        let prior = DigestBaseline::from_scan(reference.clone(), before.iter().map(projected));
+        let now = [evidence("new"), evidence("flat"), evidence("rising")];
+        let current = now.each_ref().map(projected);
+        let active = current.iter().collect::<Vec<_>>();
+        let changes = prior.changes(
+            &current,
+            &active,
+            3,
+            |_| panic!("both original events are present"),
+            |finding, selected| {
+                assert_eq!(selected, &reference);
+                match finding.subject.name.as_str() {
+                    "rising" => Some(3.0),
+                    "flat" => Some(0.0),
+                    _ => panic!("a new finding has no earlier observation"),
+                }
+            },
+        );
+        assert_eq!(changes.new.len(), 1);
+        assert_eq!(changes.new[0].id, "test:new");
+        assert_eq!(changes.again.len(), 1);
+        assert_eq!(changes.again[0].id, "test:rising");
+        assert_eq!(changes.again[0].count_since, Some(3.0));
+        assert_eq!(changes.again[0].title, "shared title");
+    }
 
     #[test]
     fn a_baseline_keeps_recovery_evidence_but_never_carries_prior_display_details() {
@@ -501,7 +659,7 @@ mod tests {
             caveats: Vec::new(),
         });
 
-        let prior = DigestBaseline::new("2026-01-01T00:05:00Z".into(), vec![submitted]);
+        let prior = DigestBaseline::import(ScanReference::dated("2026-01-01T00:05:00Z"), vec![submitted]);
         assert_eq!(prior.findings, vec![finding]);
     }
 

@@ -35,14 +35,15 @@ to the PDB (a snapshot describes one database).
 
 ## Fitting the architecture
 
-- **A provider crate**, `crates/culprit-oracle`, behind the `oracle` cargo feature in `culprit-workspace/src/registry.rs`,
-  implementing `culprit_core::Provider`. Each source keeps its account in a `Coverage`: a missing privilege
-  (`SELECT_CATALOG_ROLE`) is a missing capability with its GRANT, never a failed scan.
-- **`Engine::Oracle`** in core, with its file in `crates/culprit-core/src/engines/` (`oracle.rs`: its `EngineSpec` and `Dialect`): quoting, `CREATE INDEX …
-  ONLINE` where the edition has it, `DBMS_STATS.GATHER_TABLE_STATS`, `ALTER SYSTEM KILL SESSION 'sid,serial#'`. The
-  dialect already carries that spelling for the three engines, the way `Platform` carries the cloud names. What remains
-  of the 106 places that branch on the engine is engine-specific advice and thresholds, which each check states for
-  the engines it opts into.
+- **Portable support** would add a profile, grammar and plan facts under `crates/engines/oracle/portable`.
+  The profile would record quoting, supported editions of online index creation, `DBMS_STATS.GATHER_TABLE_STATS`
+  and the spelling of `ALTER SYSTEM KILL SESSION 'sid,serial#'`. Follow the [engine checklist](../ARCHITECTURE.md#adding-an-engine).
+- **Knowledge** would declare the reads, evidence and its interpretation. A source missing `SELECT_CATALOG_ROLE`
+  records a coverage gap, the capability it cannot deliver and the grant needed.
+- **The driver** would own session setup, source reads and deadlines in `crates/engines/oracle/provider`.
+  A Workspace adapter would implement `culprit_core::ProviderReads` and `culprit_core::Provider`,
+  selected by the `oracle` Cargo feature.
+
 - **Checks opt in.** Each check's `engines` list gains Oracle only after its evidence rules hold for Oracle's numbers
   (for example, index usage being sampled). The first set: heavy queries, plan changes between scans, stale
   statistics, missing and unused indexes from plans and `DBA_INDEX_USAGE`, waits.

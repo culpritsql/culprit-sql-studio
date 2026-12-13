@@ -4,14 +4,14 @@ use crate::dialect::{Postgres, RESERVED_IDENTIFIERS};
 use crate::timescale::Timescale;
 use culprit_model::{
     Ability, CapabilityProfile, CatalogProfile, CheckSupport, CleanupEvidence, ConnectValues, ConnectionChurnDetail,
-    ConnectionChurnFix, ConnectionChurnSpec, ConnectionProfile, ConnectionSignalInput, ConstraintValidation,
-    CounterResetBasis, DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix, GrammarProfile,
-    IndexWriteAccounting, LockCapture, LockHistory, ParallelWorkerRows, ParallelWorkerUnit, PartitionTail,
-    PlanCatalogNumbers, PlanCostInput, PlanCoverageWording, PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor,
-    Profile, QueryFamilyGrouping, ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind,
-    ReportingProfile, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatementMetricValues,
-    StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage,
-    WaitSampling, WriteLog, WriteRows, catalog_key,
+    ConnectionChurnFix, ConnectionChurnSpec, ConnectionProfile, ConstraintValidation, CounterResetBasis,
+    DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix, GrammarProfile, IndexWriteAccounting, LockCapture,
+    LockHistory, ParallelWorkerRows, ParallelWorkerUnit, PartitionTail, PlanCatalogNumbers, PlanCostInput,
+    PlanCoverageWording, PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor, Profile, QueryFamilyGrouping,
+    ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind, ReportingProfile,
+    ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatementMetricValues, StatisticsFreshness,
+    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
+    WriteRows, catalog_key,
     dialect::{
         Backslash::{Escapes, Literal},
         DashCommentRule,
@@ -21,7 +21,7 @@ use culprit_model::{
     key, profile, t,
 };
 #[cfg(feature = "native-profile")]
-use culprit_model::{CreateIndexGrammar, MaintenanceGrammar, WaitPolicyPeriod};
+use culprit_model::{ConnectionSignalInput, CreateIndexGrammar, MaintenanceGrammar, WaitPolicyPeriod};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -157,7 +157,25 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     ],
     allows_redirect_target: None,
     azure_database_label: "Azure Database for PostgreSQL",
-    azure_resource_type: Some("Microsoft.DBforPostgreSQL/flexibleServers"),
+    #[cfg(feature = "native-profile")]
+    cloud_discovery: Some(&culprit_model::profile::CloudDiscovery {
+        azure: Ok(culprit_model::profile::AzureDiscovery {
+            resource_type: "Microsoft.DBforPostgreSQL/flexibleServers",
+            host_suffix: "postgres.database.azure.com",
+            flexible: Some(culprit_model::profile::FlexibleServerDiscovery {
+                api_version: "2024-08-01",
+                entra: culprit_model::profile::FlexibleEntraSource::ServerProperty,
+                hidden_databases: &["azure_maintenance", "azure_sys"],
+                skip_default: true,
+            }),
+        }),
+        rds: Ok(&[
+            culprit_model::profile::RdsTag::Exact("postgres"),
+            culprit_model::profile::RdsTag::Exact("aurora-postgresql"),
+        ]),
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    cloud_discovery: None,
     read_safety: &READ_SAFETY,
 };
 
@@ -408,6 +426,7 @@ pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
 };
 
 pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
+    query_log_status: None,
     index_write_accounting: IndexWriteAccounting::NonHotRows,
     uuid_storage: Some(UuidStorage { data_type: "uuid", cost_context: "postgres" }),
     evidence_presentation: EvidenceValues {
@@ -476,7 +495,6 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         query_plans_or_regression: true,
         failing_query: false,
         large_rows_or_log_or_planning: true,
-        untrusted_or_query_family: true,
     },
     preserves_generated_index_name_case: PRESERVES_INDEX_NAME_CASE,
     requires_sharding_for_index_catalog: REQUIRES_SHARDING_FOR_INDEX_CATALOG,
@@ -486,6 +504,23 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     tracks_heap_hot_updates: true,
     compresses_large_values_out_of_line: true,
     character_types_share_fk_text_family: true,
+};
+
+#[cfg(feature = "native-profile")]
+static CONSTRAINT_GUIDANCE: culprit_model::profile::ConstraintGuidance = culprit_model::profile::ConstraintGuidance {
+    title: catalog_key!("check.untrusted_constraint.title.not_valid"),
+    title_many: catalog_key!("check.untrusted_constraint.title.not_valid_many"),
+    summary: |context| {
+        if context.inheritance_child {
+            catalog_key!("check.untrusted_constraint.summary.planner_child")
+        } else if context.exclusion_on {
+            catalog_key!("check.untrusted_constraint.summary.planner_on")
+        } else {
+            catalog_key!("check.untrusted_constraint.summary.data_only")
+        }
+    },
+    fix: catalog_key!("check.untrusted_constraint.fix.validate"),
+    cost: catalog_key!("check.untrusted_constraint.fix.cost_reads"),
 };
 
 pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
@@ -516,9 +551,13 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     signal_scope,
     #[cfg(feature = "native-profile")]
     native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        constraints: Some(&CONSTRAINT_GUIDANCE),
         scoped_signal_label: family::scoped_signal_label,
         storage_file_label,
         wait_report_scope_and_source,
+        missing_storage_latency_reason,
+        missing_connection_signal_reason,
+        missing_unfinished_runs_reason,
         retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
         retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
         retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
@@ -532,9 +571,6 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         catalog_key!("core.engines.postgres.limitation.logs"),
     ],
     wait_not_per_statement,
-    missing_storage_latency_reason,
-    missing_connection_signal_reason,
-    missing_unfinished_runs_reason,
     workload_window_start_is_exact_reset: true,
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,
@@ -739,10 +775,12 @@ fn storage_file_label(kind: culprit_model::FileKind, _: Option<&str>, _: &str) -
     }
 }
 
+#[cfg(feature = "native-profile")]
 fn missing_storage_latency_reason(track_io_timing_off: bool, _: bool, _: &str) -> String {
     if track_io_timing_off { t!("view.dashboard.storage.postgres_untimed") } else { t!("view.dashboard.storage.none") }
 }
 
+#[cfg(feature = "native-profile")]
 fn missing_connection_signal_reason(input: ConnectionSignalInput<'_>) -> String {
     if !culprit_model::version_at_least(input.version, [14, 0, 0]) {
         t!("view.dashboard.connections.postgres_old")
@@ -751,6 +789,7 @@ fn missing_connection_signal_reason(input: ConnectionSignalInput<'_>) -> String 
     }
 }
 
+#[cfg(feature = "native-profile")]
 fn missing_unfinished_runs_reason(_: bool, _: Option<&str>, _: &str) -> String {
     t!("view.dashboard.failures.postgres")
 }

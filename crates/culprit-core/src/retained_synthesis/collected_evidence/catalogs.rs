@@ -54,6 +54,9 @@ impl CatalogContext {
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
         let selection = selection::heads(primary, originals, engine)?;
+        for (_, original) in &selection.originals {
+            validate_rows(*original)?;
+        }
         let mut context = Self::project_selection(primary, selection, engine)?;
         if !context.inputs.is_empty() {
             context.issue(culprit_model::derived_diagnosis::DerivedContextIssue::AcquisitionCatalogOnly);
@@ -98,8 +101,10 @@ impl CatalogContext {
         selection::CatalogSelection { originals: mut heads, mut issues }: selection::CatalogSelection<'_>,
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
+        // Both admission paths have validated the native payloads. Require the exact
+        // corresponding receipts before a selected clock may supply context.
         for (_, original) in &heads {
-            validate_rows(*original)?;
+            crate::retained_synthesis::original_projection::verified_range(*original)?;
         }
         for (_, original) in &heads {
             culprit_evidence::original_projection::admit_records_in(

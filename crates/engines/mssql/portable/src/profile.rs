@@ -9,11 +9,13 @@ use culprit_model::profile::{
     CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, DateCastIndexUse, EvidenceValues,
     ParallelWorkerRows, ParallelWorkerUnit, PlanCostInput, PlanCoverageWording, PlanProfile, RefusalKeys,
     ReportingProfile, ServerPolicyInput, StatementMetricValues, TlsModeValues, TlsValues, TypeParameters,
-    default_missing_connection_signal_reason, default_missing_unfinished_runs_reason, no_storage_latency_samples,
     validate_numeric_session_id,
 };
 #[cfg(feature = "native-profile")]
-use culprit_model::profile::{WaitPolicyPeriod, wait_per_unit};
+use culprit_model::profile::{
+    WaitPolicyPeriod, default_missing_connection_signal_reason, default_missing_unfinished_runs_reason,
+    no_storage_latency_samples, wait_per_unit,
+};
 use culprit_model::{
     Capability, CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
     ConstraintValidation, CounterResetBasis, EngineAbilities, Fix, IndexState, IndexWriteAccounting, LockCapture,
@@ -237,7 +239,17 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     entra_allowed_host_suffixes: crate::redirect::CLOUD_HOST_SUFFIXES,
     allows_redirect_target: Some(crate::redirect::allows_redirect_target),
     azure_database_label: "Azure SQL",
-    azure_resource_type: Some("Microsoft.Sql/servers"),
+    #[cfg(feature = "native-profile")]
+    cloud_discovery: Some(&culprit_model::profile::CloudDiscovery {
+        azure: Ok(culprit_model::profile::AzureDiscovery {
+            resource_type: "Microsoft.Sql/servers",
+            host_suffix: "database.windows.net",
+            flexible: None,
+        }),
+        rds: Ok(&[culprit_model::profile::RdsTag::Prefix("sqlserver")]),
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    cloud_discovery: None,
     read_safety: &READ_SAFETY,
 };
 
@@ -384,6 +396,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
 
 static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     capability_labels: &[(Capability::IntervalHistory, catalog_key!("core.model.capability.query_store"))],
+    query_log_status: None,
     index_write_accounting: IndexWriteAccounting::Statements,
     uuid_storage: Some(UuidStorage { data_type: "uniqueidentifier", cost_context: "mssql" }),
     evidence_presentation: EvidenceValues {
@@ -436,7 +449,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         query_plans_or_regression: true,
         failing_query: true,
         large_rows_or_log_or_planning: true,
-        untrusted_or_query_family: true,
     },
     preserves_generated_index_name_case: PLAN_POLICY.preserves_generated_index_name_case,
     requires_sharding_for_index_catalog: PLAN_POLICY.requires_sharding_for_index_catalog,
@@ -446,6 +458,15 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     tracks_heap_hot_updates: false,
     compresses_large_values_out_of_line: false,
     character_types_share_fk_text_family: false,
+};
+
+#[cfg(feature = "native-profile")]
+static CONSTRAINT_GUIDANCE: culprit_model::profile::ConstraintGuidance = culprit_model::profile::ConstraintGuidance {
+    title: catalog_key!("check.untrusted_constraint.title.untrusted"),
+    title_many: catalog_key!("check.untrusted_constraint.title.untrusted_many"),
+    summary: |_| catalog_key!("check.untrusted_constraint.summary.nocheck"),
+    fix: catalog_key!("check.untrusted_constraint.fix.check"),
+    cost: catalog_key!("check.untrusted_constraint.fix.cost_reads"),
 };
 
 static REPORTING: ReportingProfile = ReportingProfile {
@@ -476,9 +497,13 @@ static REPORTING: ReportingProfile = ReportingProfile {
     signal_scope,
     #[cfg(feature = "native-profile")]
     native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        constraints: Some(&CONSTRAINT_GUIDANCE),
         scoped_signal_label,
         storage_file_label,
         wait_report_scope_and_source,
+        missing_storage_latency_reason: no_storage_latency_samples,
+        missing_connection_signal_reason: default_missing_connection_signal_reason,
+        missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
         retained_interval_coverage,
         retained_interval_incomplete,
         retained_interval_plan_switch,
@@ -492,9 +517,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         catalog_key!("core.engines.mssql.limitation.host"),
     ],
     wait_not_per_statement,
-    missing_storage_latency_reason: no_storage_latency_samples,
-    missing_connection_signal_reason: default_missing_connection_signal_reason,
-    missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
     workload_window_start_is_exact_reset: false,
     strips_bracketed_database_prefix: true,
     rounds_windowed_workload_to_intervals: true,

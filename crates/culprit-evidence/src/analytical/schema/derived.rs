@@ -2,6 +2,8 @@
 //! Details is the whole bounded, redacted typed DTO, not a destination-specific reconstruction or native fact.
 use super::*;
 
+mod details;
+
 columns! {
     Diagnosis {
         change_evaluations => "ChangeEvaluations": required JsonContainer,

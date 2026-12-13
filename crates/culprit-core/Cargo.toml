@@ -8,6 +8,7 @@ publish.workspace = true
 
 [features]
 default = ["locales"]
+test-support = []
 locales = ["culprit-model/locales"]
 native-plan-codecs = ["culprit-portable-roster/plan-codecs", "culprit-mssql/plan-codecs"]
 

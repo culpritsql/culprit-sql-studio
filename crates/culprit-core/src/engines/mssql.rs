@@ -5,6 +5,7 @@ use super::{
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_model::SettingChange;
+use culprit_mssql::sources::RETAINED_PLANS;
 use culprit_mssql_portable as portable;
 pub(super) use portable::PRIMARY_PRODUCT;
 
@@ -23,7 +24,7 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::OBJECTS,
     crate::source_id::TRIGGERS,
     crate::source_id::PARTITIONS,
-    culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE,
+    RETAINED_PLANS.name,
     culprit_mssql::agent_jobs::JOBS,
     culprit_mssql::agent_jobs::STEPS,
     culprit_mssql::agent_jobs::HISTORY,
@@ -125,7 +126,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         id: &portable::ID,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
-        non_config_settings: &["query_store_options.current_storage_size_mb"],
+        non_config_settings: &[culprit_mssql::agent_jobs::query_store::SIZE_MB],
         short_plan_rule_labels: culprit_mssql::plan_labels::SHORT_PLAN_RULE_LABELS,
         connection_detail_signals: &[
             culprit_model::resources::signal_id::SESSION_LENGTH,
@@ -383,6 +384,9 @@ impl NativeEngineSpec for Mssql {
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         ARCHIVE_PLACEHOLDERS
     }
+    fn archive_retained_plan_source(&self) -> Option<culprit_model::Source> {
+        Some(RETAINED_PLANS)
+    }
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::{SnapshotOptIn::*, source_id};
         use culprit_mssql::{
@@ -458,6 +462,13 @@ impl NativeEngineSpec for Mssql {
         })
     }
 
+    fn statistics_storage_warning(
+        &self,
+        settings: &[culprit_model::catalog::Setting],
+    ) -> Option<culprit_model::i18n::Message> {
+        culprit_mssql::agent_jobs::query_store::storage_warning(settings)
+    }
+
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: culprit_model::reports::dashboard::TileStatus::Good,
@@ -493,6 +504,18 @@ impl NativeEngineSpec for Mssql {
 
     fn client_result_output_wait_type(&self) -> Option<&'static str> {
         Some(culprit_mssql::activity::waits::CLIENT_RESULT_OUTPUT_WAIT)
+    }
+
+    fn focused_lock_guidance(
+        &self,
+        head: &culprit_model::ActivityKey,
+        wait_type: &str,
+        lock: &crate::blocking::LockWait,
+    ) -> Option<(culprit_model::i18n::Message, culprit_model::i18n::Message)> {
+        culprit_mssql::activity::locks::focused_lock_guidance(head, wait_type, lock, |native| match native {
+            crate::blocking::NativeLockEvidence::MssqlObject(point) => Some(point.as_ref()),
+            _ => None,
+        })
     }
 
     fn native_wait_mechanism(&self, native_type: &str) -> Option<culprit_model::waits::WaitMechanism> {

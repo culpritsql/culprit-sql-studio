@@ -17,9 +17,9 @@ from boundary_driver_reads import verify_driver_reads
 from boundary_pgwire import verify_pgwire_drivers
 from boundary_rust import (
     ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, TEST_ATTR, USE,
-    RustNames, RustSources, after_balanced, blank_ranges, comma_separated, containing_block, import_paths, item_end,
-    manifest_site, mask_tokens, module_item_surface, module_surface, modules_in_file, path_parts, production_source,
-    rust_ascii_string, rust_string_literals, without_doc_attributes,
+    RustNames, RustSources, after_balanced, blank_ranges, cfg_without_tests, comma_separated, containing_block,
+    import_paths, item_end, manifest_site, mask_tokens, module_item_surface, module_surface, modules_in_file,
+    path_parts, production_source, rust_ascii_string, rust_string_literals, without_doc_attributes,
 )
 from boundary_secrets import ACCESS_METHODS, GRAPH_LIMIT, secret_access_ceilings, verify_secret_holders
 from boundary_test_home import verify_test_workspaces
@@ -116,7 +116,7 @@ PROCESS_HELPER_CRATES = {"duct", "xshell", "async-process", "cmd_lib"}
 PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
                       DATABASE_DRIVERS | NATIVE_IO | PROCESS_HELPER_CRATES |
                       {"culprit-core", "culprit-auth", "culprit-http", "culprit-process", "process-wrap", "culprit-read", "culprit-admission", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
-WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
+WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error",
                     "PlanFormat", "PlanRule", "PortablePlan", "AnyNativePlan",
                     "TablePreviewOptions", "PreparedEditorSql", "CapturedEditorQuery", "EditorPreview"}
@@ -137,7 +137,9 @@ ALL_FEATURES = object()
 
 FINAL_SERVICES = COLLECTION_HOSTS | {"culprit-evidence", "culprit-checks", "culprit-synthesis", "culprit-warehouse"}
 FINAL_LOWER = {"culprit-http", "culprit-process", "culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
-FINAL_ROOTS = FINAL_SERVICES | FINAL_LOWER
+ENGINE_NEUTRAL_ROOTS = FINAL_SERVICES | FINAL_LOWER | {"culprit-querylog"}
+# Cloud adapters map actual vendor product identifiers to portable engine IDs.
+FINAL_ROOTS = ENGINE_NEUTRAL_ROOTS | CLOUD
 ISOLATED_PROVIDERS = {
     "culprit-clickhouse-provider": {
         "culprit-clickhouse-knowledge", "culprit-clickhouse-portable",
@@ -276,7 +278,9 @@ def default_rules():
     )
     rules["culprit-collector"] = collector_forbidden | {"culprit-collector-host"}
     rules["culprit-collector-host"] = collector_forbidden
-    rules["culprit-cloud"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
+    discovery_forbidden = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis | {"culprit-core"}
+    rules["culprit-cloud"] = discovery_forbidden
+    rules["culprit-querylog"] = discovery_forbidden | CLOUD | {"culprit-auth", "culprit-process", "process-wrap"}
     rules["culprit-evidence"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | {"culprit-auth", "culprit-http", "culprit-process", "process-wrap"} | lower_than_synthesis
     notify_forbidden = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | LOCAL_DATABASE_FILES | DATABASE_DRIVERS |
                         {"culprit-evidence", "culprit-checks", "culprit-http", "culprit-process", "process-wrap", "ureq", "reqwest", "hyper", "roxmltree"} | lower_than_synthesis)
@@ -372,11 +376,19 @@ def final_knowledge_rules(root):
         yield owner, package, allowed, consumers
 
 
+# Concrete adapters link at composition roots. Archive Web shares Workspace's
+# store registry, which alone also composes readers and their authentication.
+STORE_REGISTRY = "culprit-store-registry"
+READER_ADAPTER_PREFIXES = ("culprit-store-", "culprit-blob-", "culprit-auth-")
+
+
 def verify_direct_owner_dependencies(workspace, knowledge_rules):
     allowed_consumers = {package: consumers for _, package, _, consumers in knowledge_rules}
     for owner in workspace.packages:
         if owner in SOURCES or owner.startswith("culprit-notify-"):
             allowed_consumers[owner] = {"culprit-workspace"}
+        elif owner != STORE_REGISTRY and owner.startswith(READER_ADAPTER_PREFIXES):
+            allowed_consumers[owner] = {"culprit-workspace", STORE_REGISTRY}
     for consumer in workspace.packages:
         for alias, declarations in workspace.dependencies(consumer).items():
             for dependency in declarations:
@@ -529,7 +541,7 @@ def verify_warehouse_target(guard, target):
 def verify_final_engine_sources(root, rust):
     for path in sorted((root / "crates").rglob("Cargo.toml")):
         manifest = tomllib.loads(path.read_text())
-        if manifest.get("package", {}).get("name") in FINAL_ROOTS | {"culprit-plans"}:
+        if manifest.get("package", {}).get("name") in ENGINE_NEUTRAL_ROOTS | {"culprit-plans"}:
             if sites := list(foundation_engine_sites(root, path.parent, rust)):
                 raise RuntimeError("\n".join(sites))
 
@@ -793,6 +805,27 @@ def wasm_package_files(package):
     return files
 
 
+def verify_wasm_model_closure(files, names):
+    """Follow the shipped declarations even when every individual digest matches."""
+    pending = list(WASM_MODEL_ROOTS)
+    reached = set()
+    while pending:
+        name = pending.pop()
+        if name in reached:
+            continue
+        if name not in names:
+            raise RuntimeError(f"missing Wasm model: {name}")
+        reached.add(name)
+        declaration = files[f"models/{name}.d.ts"].read_text()
+        for match in TS_FROM_IMPORT.finditer(declaration):
+            dependency = re.fullmatch(r"\./([A-Za-z_][A-Za-z_0-9]*)\.js", match[2])
+            if not dependency:
+                raise RuntimeError(f"unexpected Wasm model import in {name}: {match[2]}")
+            pending.append(dependency[1])
+    if extra := names - reached:
+        raise RuntimeError(f"unreachable Wasm models: {', '.join(sorted(extra))}")
+
+
 def verify_wasm_report(root, files):
     report = json.loads(files["build-report.json"].read_text())
     if (report.get("target") != WASM_TARGET or report.get("profile") != "release"
@@ -828,6 +861,7 @@ def verify_wasm_report(root, files):
         if (not source.is_file() or row.get("source_sha256") != hashlib.sha256(source.read_bytes()).hexdigest()
                 or row.get("package_sha256") != hashlib.sha256(files[f"models/{row['name']}.d.ts"].read_bytes()).hexdigest()):
             raise RuntimeError("Wasm declaration/source digest mismatch")
+    verify_wasm_model_closure(files, set(names))
 
 
 WASM_CATALOG_MARKER = b"\x1eculprit-browser-catalog.v2\0"
@@ -1057,11 +1091,30 @@ RETIRED_MODEL_TYPES = (
 RETIRED_MODEL_RE = re.compile(r"\b(?:" + "|".join(RETIRED_MODEL_TYPES) + r")\b")
 
 
+def tag_variant(tag):
+    return "".join(word.capitalize() for word in tag.split("-"))
+
+
+def tag_spellings(tag):
+    return {tag, tag.replace("-", "_"), tag_variant(tag)}
+
+
 ENGINE_DIRS = {owner.tag for owner in BUILTIN_MANIFEST.owners}
-ENGINE_VARIANTS = {"".join(word.capitalize() for word in tag.split("-")) for tag in ENGINE_DIRS}
-# Product and legacy type spellings supplement canonical enum names.
-ENGINE_NAMES = ENGINE_VARIANTS | {alias for alias in {"ClickHouse"} if alias.lower() in ENGINE_DIRS}
-PRODUCT_NAMES = {"PostgreSql", "Timescale", "Mariadb", "Galera", "Ysql", "Docdb"}
+ENGINE_MODULES = {tag.replace("-", "_") for tag in ENGINE_DIRS}
+ENGINE_VARIANTS = {tag_variant(tag) for tag in ENGINE_DIRS}
+ENGINE_NAMES = ENGINE_VARIANTS | {owner.native_variant for owner in BUILTIN_MANIFEST.owners if owner.native_plan_facts}
+# A wire tag, Rust module, and type name can all denote the same registered owner.
+ENGINE_BY_SPELLING = {
+    spelling.lower(): owner.tag
+    for owner in BUILTIN_MANIFEST.owners
+    for spelling in tag_spellings(owner.tag) | ({owner.native_variant} if owner.native_plan_facts else set())
+}
+PRODUCT_TAGS = {product for owner in BUILTIN_MANIFEST.owners for product in owner.products}
+PRODUCT_NAMES = {tag_variant(tag) for tag in PRODUCT_TAGS} | {"PostgreSql", "Galera", "Ysql", "Docdb"}
+
+
+def engine_tag(name):
+    return ENGINE_BY_SPELLING.get(name.lower(), name.lower())
 
 
 def alternatives(names):
@@ -1836,7 +1889,7 @@ def verify_dataset_owners(root, rust=None):
     variants = _extract_pub_enum_variants(model.read_text(), "SnapshotDataset") or set()
     if rust.strict and not variants:
         raise RuntimeError(f"cannot identify production SnapshotDataset in {model}")
-    portable = {variant for variant in variants if variant.lower() not in ENGINE_DIRS}
+    portable = {variant for variant in variants if engine_tag(variant) not in ENGINE_DIRS}
     if rust.strict:
         registry = root / "crates/culprit-workspace/src/registry.rs"
         verify_runtime_dataset_inventory(registry.read_text(), portable)
@@ -1890,7 +1943,9 @@ PORTABLE_FIELD_CEILING = 0
 CLI_DIRECT_STORE_CEILING = 0
 
 ENGINE_REFERENCE = re.compile(r"\bEngine\s*::\s*(?!ALL\b|engines_where\b)\w+")
-ENGINE_NAME = re.compile(alternatives(ENGINE_NAMES), re.IGNORECASE)
+# Match a longer compound owner before a previously registered prefix.
+ENGINE_PATTERN = "|".join(re.escape(name) for name in sorted(ENGINE_BY_SPELLING, key=lambda n: (-len(n), n)))
+ENGINE_NAME = re.compile(ENGINE_PATTERN, re.IGNORECASE)
 CORE_MODEL_CRATES = ("culprit-core", "culprit-model")
 CALL_ARGUMENTS = r"\s*(?:::\s*<[^;{}()]+>\s*)?\("
 LEGACY_CHECK_SWITCH = re.compile(r"\.\s*check\s*(?:[!=]=|\.\s*as_str\s*\(\s*\))")
@@ -2275,8 +2330,23 @@ def engine_reference_sites(root, directory, rust):
                         yield location(path.relative_to(root), body, literal.start() + match.start(), match[0])
 
 
-def engine_owned(path):
-    return any(part in ENGINE_DIRS for part in (*path.parts[:-1], path.stem))
+def engine_path_owner(path):
+    for part in reversed((*path.parts[:-1], path.stem)):
+        tag = part.replace("_", "-")
+        if tag in ENGINE_DIRS:
+            return tag
+    return None
+
+
+def engine_fact_pattern(except_owner=None):
+    names = {name for name in ENGINE_NAMES if engine_tag(name) != except_owner}
+    tags = ENGINE_DIRS - {except_owner}
+    modules = tags | {tag.replace("-", "_") for tag in tags} | {name.lower() for name in names}
+    return re.compile(
+        rf"\b(?:{alternatives(names)})(?:Fact|OperationalFact|SourceObservation)\b"
+        rf"|\bEngineFact::(?:{alternatives(names)})\b"
+        rf"|\bfacts::(?:{alternatives(modules)})\b"
+    )
 
 
 def collector_journal_spans(relative, code):
@@ -2323,7 +2393,7 @@ def foundation_engine_sites(root, directory, rust, *, owner=None, owners=None):
         # filenames never identify a target database.
         wire_names = (*collector_journal_spans(relative, code), *pgwire_driver_spans(relative, code))
         for match in ENGINE_NAME.finditer(code):
-            if match[0].lower() not in allowed and not any(start <= match.start() < end for start, end in wire_names):
+            if engine_tag(match[0]) not in allowed and not any(start <= match.start() < end for start, end in wire_names):
                 yield location(relative, body, match.start(), match[0])
 
 
@@ -2364,10 +2434,10 @@ def native_helper_sites(root, rust, package, modules, sources):
 
     def is_engine_helper(identity):
         crate, item = source_item(sources, package, identity)
-        return item and sources[crate].items.get(item) == "fn" and ENGINE_DIRS.intersection(item[:-1])
+        return item and sources[crate].items.get(item) == "fn" and ENGINE_MODULES.intersection(item[:-1])
 
     for module in modules:
-        if engine_owned(module.path.relative_to(root / "crates" / package / "src")) or ENGINE_DIRS.intersection(module.name):
+        if engine_path_owner(module.path.relative_to(root / "crates" / package / "src")) or ENGINE_MODULES.intersection(module.name):
             continue
         syntax = module.syntax
         local_uses = []
@@ -2416,7 +2486,7 @@ FUNCTION_OPERAND = re.compile(rf"(?P<path>{PATH.pattern})(?:{CALL_ARGUMENTS}|(?P
 MODEL_ITEM = re.compile(r"\b(enum|struct)\s+([A-Z]\w*)\s*(?:<[^;{]*?>\s*)?(?:where\b[^{;]*\s*)?([({])")
 MEMBER_START = re.compile(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:r#)?(\w+)")
 # Serialized field names may use snake_case, kebab-case or camelCase.
-ENGINE_FIELD = re.compile(rf"(?i:{alternatives(ENGINE_DIRS)})(?=[_-]|[A-Z])")
+ENGINE_FIELD = re.compile(rf"(?i:{ENGINE_PATTERN})(?=[_-]|[A-Z])")
 RETURN_ARROW = re.compile(r"\s*->\s*")
 RUST_FUNCTION = re.compile(r"\bfn\s+(?:r#)?(\w+)\s*(?=[<(])")
 TYPE_ALIAS = re.compile(r"\btype\s+(?:r#)?(\w+)\b")
@@ -2434,6 +2504,7 @@ PROFILE_SURFACE_TYPES = {
     "LeadingWildcardAdvice", "MeasurementScope", "Message", "NonSargableAdviceInput", "OnlineIndexDdlKind",
     "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail", "PlanSpillAdvice",
     "StatisticsAdviceFn", "StatisticsAdviceInput", "ValidateSessionGeneration", "AllowsRedirectTarget", "BlockingLockKind",
+    "QueryLogDecoder",
     "PlanCatalogNumbers", "PlanCoverageWording", "PlanFlavorLabel", "PlanQueryWork", "QueryFamilyGrouping", "Refusal",
     "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionActivity", "SessionIdFormat", "SettingChange", "SettingValue",
     "SignalScope", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage", "WaitScope",
@@ -2668,7 +2739,7 @@ def spec_and_field_sites(root, rust, crate_modules, sources):
         model = module.name
         path = module.path.relative_to(root)
         source_root = Path("crates") / package / "src"
-        portable = not engine_owned(path.relative_to(source_root)) and not ENGINE_DIRS.intersection(model)
+        portable = not engine_path_owner(path.relative_to(source_root)) and not ENGINE_MODULES.intersection(model)
         if trait_name := SPEC_RESULT_TRAITS.get(model):
             for trait in re.finditer(rf"\btrait\s+{trait_name}\b[^{{]*\{{", module.surface):
                 returned.extend((package, model, result, ())
@@ -2816,6 +2887,8 @@ PROFILE_RECORDS = {
         "Profile", "ConnectionProfile", "PlanProfile", "XmlPlanRedaction", "CatalogProfile", "CapabilityProfile", "ReportingProfile",
         "ConnectValues", "FileConnection", "EvidenceValues", "TlsValues", "TlsModeValues", "StatementMetricValues", "RefusalKeys",
         "ConnectionAuthentication", "ConnectionDisplay", "TableDdlProfile", "NativeReadingPresentation",
+        "CloudDiscovery", "AzureDiscovery", "FlexibleServerDiscovery",
+        "ConstraintGuidance", "ConstraintContext",
     )
 } | {
     ("dialect", "grammar", name) for name in (
@@ -2829,7 +2902,7 @@ PROFILE_SURFACE_TYPES |= PROFILE_PORTABLE_INPUTS | {identity[-1] for identity in
     "IdentifierQuote", "PredicateCase", "DashCommentRule", "HashLineComment", "LineCommentEnd", "SettingTextLiteral", "PreviewLimit", "Backslash",
     "DollarQuote", "UnicodeQuotes", "DoubleQuote", "SqlToken", "MaintenanceKind", "HistogramStrategy", "IndexVisibility", "LineCommentKind",
     "ImplicitBoundaryException", "RedactCutClause",
-    "RegularIdentifier", "IdentifierChars", "EmptyIdentifier", "EngineRefusal",
+    "RegularIdentifier", "IdentifierChars", "EmptyIdentifier", "EngineRefusal", "RdsTag", "FlexibleEntraSource",
 }
 
 PROFILE_STATIC_TYPES = {
@@ -3278,7 +3351,10 @@ RETIRED_RENDERER_DIRECTORIES = (
 
 
 NATIVE_ENGINE_OR_PRODUCT = re.compile(
-    alternatives(ENGINE_NAMES | PRODUCT_NAMES | {"SQL Server", "CockroachDB", "Percona", "Aurora", "HypoPG", "Kusto"}),
+    alternatives(
+        set(ENGINE_BY_SPELLING) | PRODUCT_NAMES | {name for tag in PRODUCT_TAGS for name in tag_spellings(tag)}
+        | {"SQL Server", "CockroachDB", "Percona", "Aurora", "HypoPG", "Kusto"}
+    ),
     re.IGNORECASE,
 )
 
@@ -3569,17 +3645,15 @@ COLLECTOR_TABLE_REFERENCE = re.compile(
     r"[\s(]+(?:(?:main|temp)\s*\.\s*)?(" + "|".join(sorted(COLLECTOR_CAPTURE_TABLES)) + r")\b",
     re.I,
 )
-# Justified synchronous production exceptions outside crates/culprit-process/src:
-# 1. crates/culprit-cli/src/conn_cmd/password.rs: synchronous TTY `stty` inside Drop
-# 2. app/src-tauri/src/sign_in_page.rs: synchronous desktop browser opener (`open`/`explorer`/`xdg-open`)
-RAW_PROCESS_SPAWN_CEILING = 2
+# Process ownership includes standalone tools, build scripts and every test configuration.
+RAW_PROCESS_SPAWN_CEILING = 0
 LIBC_PROCESS_FNS = (
     "fork", "vfork", "posix_spawn", "posix_spawnp", "execve", "execv", "execvp",
     "execvpe", "execl", "execlp", "execle", "fexecve", "system", "popen",
 )
 LIBC_PROCESS_SET = frozenset(LIBC_PROCESS_FNS)
 RAW_PROCESS_CALL = re.compile(
-    r"\bCommand\s*::\s*new\b|\btokio\s*::\s*process\b|\bprocess_wrap\s*::|\bCommandWrap\s*::"
+    r"\bCommand\s*::\s*new\b|\bstd\s*::\s*process\s*::\s*Command\b|\btokio\s*::\s*process\b|\bprocess_wrap\s*::|\bCommandWrap\s*::"
     r"|\btype\s+[A-Za-z_]\w*[^;]*\b(?:(?:std|tokio)\s*::\s*process\s*::\s*Command|process_wrap\s*::\s*(?:std|tokio)\s*::\s*CommandWrap)\b"
     rf"|\blibc\s*::\s*(?:{'|'.join(LIBC_PROCESS_FNS)})\b"
 )
@@ -3590,12 +3664,8 @@ REQUIRED_CLIPPY_DISALLOWED_TYPES = frozenset({
     "process_wrap::tokio::CommandWrap",
 })
 REQUIRED_CLIPPY_DISALLOWED_METHODS = frozenset(f"libc::{name}" for name in LIBC_PROCESS_FNS)
-ALLOWED_PROCESS_DISALLOW_PATHS = frozenset({
-    "crates/culprit-cli/src/conn_cmd/password.rs",
-    "app/src-tauri/src/sign_in_page.rs",
-})
 DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(?:types|methods)\b")
-CORE_CUT_BRIDGE_CEILING = 65
+CORE_CUT_BRIDGE_CEILING = 0
 CORE_CUT_BRIDGE = re.compile(r"\bbridge\s*\(\s*core-cut\s*\)")
 
 HTTP_AGENT_CONSTRUCTION = re.compile(
@@ -3739,20 +3809,42 @@ def _non_unit_test_workspace_files(root, rust):
     return files
 
 
+def process_boundary_sources(root, rust):
+    """Scan all configurations, including tests and standalone Rust helpers."""
+    cached = getattr(rust, "_process_boundary_sources", None)
+    if cached is not None:
+        return cached
+    root = root.resolve()
+    owner = root / "crates/culprit-process/src"
+    candidates = set(root.glob("*.rs"))
+    for directory in ("crates", "app/src-tauri", "dev", "tests", "examples", "benches"):
+        candidates.update((root / directory).rglob("*.rs"))
+    sources = {}
+    for path in sorted(candidates):
+        if {"target", "node_modules"}.intersection(path.relative_to(root).parts):
+            continue
+        if path.is_relative_to(owner) and path.resolve().is_relative_to(owner):
+            continue
+        code = path.read_text(encoding="utf-8")
+        if not any(term in code for term in ("process", "Command", "libc", "disallowed_")):
+            continue
+        syntax = mask_tokens(code, literals=True)
+        sources[path] = re.sub(r"\br#(?=\w)", "  ", syntax)
+    rust._process_boundary_sources = sources
+    return sources
+
+
 def raw_process_spawn_sites(root, rust):
     root_resolved = root.resolve()
     sites = []
-    for path, code in sorted(_non_unit_test_workspace_files(root, rust).items()):
+    for path, syntax in process_boundary_sources(root, rust).items():
         rel = path.relative_to(root_resolved)
-        if rel.as_posix().startswith("crates/culprit-process/src/"):
-            continue
-        syntax = mask_tokens(code, literals=True)
         seen_lines = set()
         for match in RAW_PROCESS_CALL.finditer(syntax):
-            line = code.count("\n", 0, match.start()) + 1
+            line = syntax.count("\n", 0, match.start()) + 1
             if line not in seen_lines:
                 seen_lines.add(line)
-                sites.append(location(rel, code, match.start(), match[0]))
+                sites.append(location(rel, syntax, match.start(), match[0]))
         for decl in USE.finditer(syntax):
             end = syntax.find(";", decl.end())
             if end < 0:
@@ -3763,15 +3855,36 @@ def raw_process_spawn_sites(root, rust):
                     parts[:2] == ("tokio", "process")
                     or parts[:1] == ("process_wrap",)
                     or (parts == ("std", "process") and (alias != "process" or is_pub))
-                    or (parts == ("std", "process", "Command") and (alias != "Command" or is_pub))
+                    or parts == ("std", "process", "Command")
                     or (parts[:2] == ("std", "process") and parts[-1] == "*")
                     or (parts[:1] == ("libc",) and len(parts) >= 2 and (parts[1] in LIBC_PROCESS_SET or parts[-1] == "*"))
                 ):
-                    line = code.count("\n", 0, decl.start()) + 1
+                    line = syntax.count("\n", 0, decl.start()) + 1
                     if line not in seen_lines:
                         seen_lines.add(line)
-                        sites.append(location(rel, code, decl.start(), f"use {'::'.join(parts)} as {alias}"))
+                        sites.append(location(rel, syntax, decl.start(), f"use {'::'.join(parts)} as {alias}"))
     return sites
+
+
+def verify_process_fixture_features(manifest, relative, inherited):
+    """The test launcher can only be enabled by development dependencies."""
+    workspace = manifest.get("workspace", {}).get("dependencies", {})
+    entries = [(f"workspace.dependencies.{alias}", "workspace", alias, spec) for alias, spec in workspace.items()]
+    entries.extend(dependency_entries(manifest))
+    for site, section, alias, declaration in entries:
+        spec = declaration if isinstance(declaration, dict) else {}
+        shared = inherited.get(alias) if spec.get("workspace") else None
+        name = shared.get("package", alias) if isinstance(shared, dict) else spec.get("package", alias)
+        if name != "culprit-process":
+            continue
+        if relative == "crates/culprit-core/Cargo.toml":
+            raise RuntimeError(f"{relative} [{site}]: culprit-core cannot depend on {name!r}")
+        if section != "dev-dependencies" and "test-support" in spec.get("features", []):
+            raise RuntimeError(f"{relative} [{site}]: process test-support is reserved for dev-dependencies")
+        toggles = {f"{alias}/test-support", f"{alias}?/test-support"}
+        for feature, activation in manifest.get("features", {}).items():
+            if toggles.intersection(activation):
+                raise RuntimeError(f"{relative} [features.{feature}]: process test-support is reserved for dev-dependencies")
 
 
 def verify_process_spawn_boundary(root, rust):
@@ -3788,8 +3901,11 @@ def verify_process_spawn_boundary(root, rust):
         raise RuntimeError("missing workspace clippy.toml enforcing disallowed-types/disallowed-methods")
 
     manifests = []
+    inherited = {}
     if (root / "Cargo.toml").is_file():
         manifests.append(root / "Cargo.toml")
+        workspace = tomllib.loads(manifests[0].read_text(encoding="utf-8"))
+        inherited = workspace.get("workspace", {}).get("dependencies", {})
     if (root / "crates").is_dir():
         manifests.extend(sorted((root / "crates").rglob("Cargo.toml")))
     if (root / "app/src-tauri/Cargo.toml").is_file():
@@ -3799,6 +3915,7 @@ def verify_process_spawn_boundary(root, rust):
             continue
         rel = manifest_path.relative_to(root).as_posix()
         manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        verify_process_fixture_features(manifest, rel, inherited)
         for site, _, alias, spec in dependency_entries(manifest):
             pkg = spec.get("package", alias) if isinstance(spec, dict) else alias
             if pkg in PROCESS_HELPER_CRATES:
@@ -3807,8 +3924,6 @@ def verify_process_spawn_boundary(root, rust):
                 raise RuntimeError(f"{rel} [{site}]: renamed tokio dependency {alias!r} cannot bypass process boundary")
             if pkg == "process-wrap" and rel != "crates/culprit-process/Cargo.toml":
                 raise RuntimeError(f"{rel} [{site}]: process-wrap dependency is reserved for culprit-process")
-            if rel == "crates/culprit-core/Cargo.toml" and pkg == "culprit-process":
-                raise RuntimeError(f"{rel} [{site}]: culprit-core cannot depend on {pkg!r}")
         for alias, spec in manifest.get("workspace", {}).get("dependencies", {}).items():
             pkg = spec.get("package", alias) if isinstance(spec, dict) else alias
             if pkg in PROCESS_HELPER_CRATES:
@@ -3816,20 +3931,15 @@ def verify_process_spawn_boundary(root, rust):
             if pkg == "tokio" and alias != "tokio":
                 raise RuntimeError(f"{rel} [workspace.dependencies.{alias}]: renamed tokio dependency {alias!r}")
 
-    root_resolved = root.resolve()
-    for path, code in sorted(_non_unit_test_workspace_files(root, rust).items()):
-        rel = path.relative_to(root_resolved)
-        rel_posix = rel.as_posix()
-        if rel_posix.startswith("crates/culprit-process/src/") or rel_posix in ALLOWED_PROCESS_DISALLOW_PATHS:
-            continue
-        syntax = mask_tokens(code, literals=True)
+    for path, syntax in process_boundary_sources(root, rust).items():
+        rel = path.relative_to(root.resolve())
         for attr in ATTR.finditer(syntax):
             end = after_balanced(syntax, attr.end(), BRACKETS, "[")
             body = syntax[attr.end():end - 1]
-            if re.search(r"\ballow\s*\(", body) and DISALLOWED_PROCESS_ALLOW_ATTR.search(body):
+            if re.search(r"\b(?:allow|expect)\s*\(", body) and DISALLOWED_PROCESS_ALLOW_ATTR.search(body):
                 raise RuntimeError(
-                    location(rel, code, attr.start(),
-                             "production #[allow(clippy::disallowed_types|methods)] is reserved for culprit-process and justified sites")
+                    location(rel, syntax, attr.start(),
+                             "only culprit-process may suppress clippy::disallowed_types or disallowed_methods")
                 )
 
 
@@ -5185,23 +5295,28 @@ def verify_browser_catalog_sources(root=ROOT):
                 raise RuntimeError(f"{relative}: unchecked browser catalog access {sorted(extra.elements())}; use a literal key")
 
 
+def browser_cfg_value(predicate):
+    if re.fullmatch(r'feature\s*=\s*"native-profile"', predicate):
+        return False
+    if predicate == "culprit_browser_catalog":
+        return True
+    return None
+
+
 def without_native_browser_items(code):
     syntax = mask_tokens(code, literals=True)
-    non_browser = r'feature\s*=\s*"native-profile"|not\(\s*culprit_browser_catalog\s*\)'
     ranges = []
     for attr in ATTR.finditer(syntax):
         if ranges and attr.start() < ranges[-1][1]:
             continue
         end = after_balanced(syntax, attr.end(), BRACKETS, "[")
-        if not re.fullmatch(rf'\s*cfg\(\s*(?:{non_browser})\s*\)\s*', code[attr.end():end - 1]):
+        cfg = re.fullmatch(r"\s*cfg\s*\((.*)\)\s*", code[attr.end():end - 1], re.S)
+        if not cfg or cfg_without_tests(cfg[1], resolve=browser_cfg_value) is not False:
             continue
         while other := FOLLOWING_ATTRIBUTE.match(syntax, end):
             end = after_balanced(syntax, other.end(), BRACKETS, "[")
         ranges.append((attr.start(), item_end(syntax, end)))
     return blank_ranges(code, ranges)
-
-
-BROWSER_KEY_CALL = re.compile(r"\b(?:t\s*!?|(?:catalog_)?key\s*!|message\s*!)\s*[({\[]")
 
 
 def named_browser_catalog_keys(root, paths=None):
@@ -5214,26 +5329,18 @@ def named_browser_catalog_keys(root, paths=None):
         active = without_native_browser_items(production_source(code))
         literals = {rust_ascii_string(match[0]) for match in RUST_TOKENS.finditer(active)
                     if match[0].startswith(('"', "r"))}
-        # Preserve marked literals across compiler-read files, including
-        # feature-gated and inline test code. Bare keys are checked in the
-        # production code, even when passed through a table or helper.
-        marked = set()
-        for call in BROWSER_KEY_CALL.finditer(mask_tokens(code, literals=True)):
-            start = call.end()
-            start += len(code[start:]) - len(code[start:].lstrip())
-            literal = RUST_TOKENS.match(code, start)
-            if literal and literal[0].startswith(('"', "r")):
-                marked.add(rust_ascii_string(literal[0]))
-        yield relative, literals & english, (literals | marked) & english
+        # Catalog macros and bare lookups follow the same production boundary.
+        # An inline test or a native-only item cannot retain a browser message.
+        yield relative, literals & english
 
 
 def verify_named_browser_catalog_keys(root=ROOT, paths=None):
     manifest = set(BrowserInputs(root).path("wasm", "catalog_keys").read_text().splitlines())
     referenced = set()
-    for relative, literals, candidates in named_browser_catalog_keys(root, paths):
+    for relative, literals in named_browser_catalog_keys(root, paths):
         if missing := literals - manifest:
             raise RuntimeError(f"{relative}: named English keys missing from browser catalog: {', '.join(sorted(missing))}")
-        referenced.update(candidates)
+        referenced.update(literals)
     if stale := manifest - referenced:
         raise RuntimeError(f"browser catalog keys with no reference in compiler inputs: {', '.join(sorted(stale))}")
 
@@ -5785,35 +5892,20 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
                 if "Engine::" in line:
                     raise RuntimeError(f"Engine:: branch forbidden in {zero_engine_file}:{lineno}; use the engine profile")
 
-    engine_fact_re = re.compile(
-        rf"\b(?:{alternatives(ENGINE_NAMES)})(?:Fact|OperationalFact|SourceObservation)\b"
-        rf"|\bEngineFact::(?:{alternatives(ENGINE_NAMES)})\b"
-        rf"|\bfacts::(?:{alternatives(ENGINE_DIRS)})\b"
-    )
-    other_engine_fact_res = {
-        owner: re.compile(
-            r"\b(?:"
-            + "|".join(re.escape(tok) for name in sorted(ENGINE_NAMES) if name.lower() != owner
-                       for tok in (f"{name}Fact", f"EngineFact::{name}", f"facts::{name.lower()}"))
-            + r")\b"
-        )
-        for owner in ENGINE_DIRS
-    }
+    engine_fact_re = engine_fact_pattern()
+    other_engine_fact_res = {owner: engine_fact_pattern(owner) for owner in ENGINE_DIRS}
     for checks_src, path in ((source, path) for source in analysis_sources(root / "crates")
                              for path in legacy_rust_files(source)):
         body = rust_line_source(rust, path)
         rel_checks = path.relative_to(checks_src)
         rel = path.relative_to(root).as_posix()
-        owners = [part for part in rel_checks.parts if part in ENGINE_DIRS]
-        if path.stem in ENGINE_DIRS:
-            owners.append(path.stem)
-        if owners:
-            foreign_re = other_engine_fact_res[owners[-1]]
+        if owner := engine_path_owner(rel_checks):
+            foreign_re = other_engine_fact_res[owner]
             for lineno, line in enumerate(body.splitlines(), 1):
                 match = foreign_re.search(line)
                 if match:
                     raise RuntimeError(
-                        f"{rel}:{lineno} ({owners[-1]}) references foreign engine fact {match.group(0)}"
+                        f"{rel}:{lineno} ({owner}) references foreign engine fact {match.group(0)}"
                     )
             continue
         for lineno, code in enumerate(body.splitlines(), 1):
@@ -5841,15 +5933,14 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         for path in legacy_rust_files(source):
             body = rust_line_source(rust, path)
             relative = path.relative_to(source)
-            owners = [name for name in (*relative.parts[:-1], path.stem) if name in ENGINE_DIRS]
-            owner = owners[-1] if owners else None
+            owner = engine_path_owner(relative)
             # Catalog patterns may span lines. Check the original joined tokens too when a
             # recovered literal suffix would separate tokens that were adjacent in that view.
             historical = re.sub(r"//[^\n]*", "", rust.read(path).raw)
             for view in (historical, body) if historical != body else (body,):
                 for pattern in patterns:
                     for match in pattern.finditer(view):
-                        engine, kind = (part.lower() for part in match.groups())
+                        engine, kind = engine_tag(match[1]), match[2].lower()
                         if engine != owner:
                             line_number = view.count("\n", 0, match.start()) + 1
                             raise RuntimeError(f"{path.relative_to(root)}:{line_number} inspects {engine} {kind} outside {engine}/")
@@ -5860,16 +5951,13 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         body = rust_line_source(rust, path)
         rel_core = path.relative_to(core_src)
         rel = path.relative_to(root).as_posix()
-        owners = [part for part in rel_core.parts if part in ENGINE_DIRS]
-        if path.stem in ENGINE_DIRS:
-            owners.append(path.stem)
-        if owners:
-            foreign_re = other_engine_fact_res[owners[-1]]
+        if owner := engine_path_owner(rel_core):
+            foreign_re = other_engine_fact_res[owner]
             for lineno, line in enumerate(body.splitlines(), 1):
                 match = foreign_re.search(line)
                 if match:
                     raise RuntimeError(
-                        f"{rel}:{lineno} ({owners[-1]}) references foreign engine fact {match.group(0)}"
+                        f"{rel}:{lineno} ({owner}) references foreign engine fact {match.group(0)}"
                     )
             continue
         if rel == "crates/culprit-core/src/engines/mod.rs":
@@ -5986,7 +6074,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         "engines/yugabyte/DocdbWork.tsx": 'plan?.native?.engine === "yugabyte" ? plan.native.facts : undefined',
         "engines/mssql/PlanTypeSchema.tsx": 'plan.native?.engine === "mssql" ? plan.native.facts.current_type_schema : undefined',
     }
-    native_prefixes = alternatives(ENGINE_DIRS | {"timescale", "mariadb", "hyperscale"})
+    native_prefixes = alternatives(ENGINE_DIRS | PRODUCT_TAGS | {"hyperscale"})
     ui_engine_fact = re.compile(
         rf"\b(?:{alternatives(ENGINE_NAMES)})(?:Fact|OperationalFact|SourceObservation)\b"
         rf"""|fact\??\.kind\s*(?:===|!==)\s*['"](?:{native_prefixes})-"""
@@ -6117,7 +6205,7 @@ if __name__ == "__main__":
         verify_named_browser_catalog_keys()
         verify_browser_filters(compiled=True)
     elif options.browser_catalog_keys:
-        keys = set().union(*(candidates for _, _, candidates in named_browser_catalog_keys(ROOT)))
+        keys = set().union(*(literals for _, literals in named_browser_catalog_keys(ROOT)))
         print("\n".join(sorted(keys)))
     elif options.plan_viewer_artifacts:
         verify_plan_viewer_artifacts()

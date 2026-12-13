@@ -1,24 +1,14 @@
 //! A named filter of one original census; the window selects sessions, never one hour of query work.
 use super::{
-    ActivityFrameEvidence, ClientSession, GroupDetails, MAX_PRESENTED_CLIENT_GROUPS, SessionCensusClientGroups,
-    SessionClientDatabase, entry, format, groups, t,
+    ActivityFrameEvidence, ClientSession, GroupDetails, MAX_PRESENTED_CLIENT_GROUPS, RecentSession,
+    SessionCensusClientGroups, SessionClientDatabase, entry, format, groups, t,
+};
+use culprit_mssql::activity::session_context::census::recent::{
+    COMPLETION_WINDOW_MS, Disposition, REPORTED_LABEL_POLICY,
 };
 use culprit_protocol::ActivityPopulation;
 use culprit_protocol::reports::session_census_report::{RecentClientPopulationCoverage, SessionCensusRecentClients};
-mod context;
-pub(super) use context::SessionContext;
-pub(super) use context::fields;
 
-const COMPLETION_WINDOW_MS: u32 = 3_600_000;
-const REPORTED_LABEL_POLICY: &str = "culprit-reported-client-tools-v1";
-const EXCLUDED_PROGRAM_PREFIXES: [&str; 3] = ["microsoft sql server management studio", "sqlserverextension", "azdata"];
-
-enum Disposition {
-    Recent,
-    OutsideWindow,
-    Excluded,
-    Unknown,
-}
 #[derive(Default)]
 struct SelectedSessions<'source, 'session> {
     selected: Vec<&'session ClientSession<'source>>,
@@ -30,7 +20,7 @@ impl<'source: 'session, 'session> SelectedSessions<'source, 'session> {
     fn from_sessions(sessions: &'session [ClientSession<'source>], observed: u32) -> Self {
         let mut selection = Self { unknown: observed - sessions.len() as u32, ..Default::default() };
         for session in sessions {
-            match disposition(session) {
+            match session.recent.as_ref().map_or(Disposition::Unknown, RecentSession::disposition) {
                 Disposition::Recent => selection.selected.push(session),
                 Disposition::OutsideWindow => selection.outside_window += 1,
                 Disposition::Excluded => selection.excluded += 1,
@@ -39,22 +29,6 @@ impl<'source: 'session, 'session> SelectedSessions<'source, 'session> {
         }
         selection
     }
-}
-fn disposition(session: &ClientSession<'_>) -> Disposition {
-    let Some(native) = &session.recent else { return Disposition::Unknown };
-    let program = session.facts.key.application.as_deref();
-    if program.is_some_and(excluded_label) {
-        return Disposition::Excluded;
-    }
-    match native.last_end_age_ms.and_then(|age| age.parse::<u64>().ok()) {
-        Some(age) if age >= u64::from(COMPLETION_WINDOW_MS) => Disposition::OutsideWindow,
-        Some(_) if program.is_some() => Disposition::Recent,
-        _ => Disposition::Unknown,
-    }
-}
-fn excluded_label(program: &str) -> bool {
-    let folded = program.to_ascii_lowercase();
-    EXCLUDED_PROGRAM_PREFIXES.iter().any(|prefix| folded.starts_with(prefix))
 }
 pub(super) fn explain(
     frame: &ActivityFrameEvidence<'_>,
@@ -194,11 +168,4 @@ fn view_source(
         state,
         reason: Some(culprit_model::LocalizedText::new(reason)),
     })
-}
-
-#[cfg(test)]
-#[test]
-fn management_tool_labels_match_prefixes_only() {
-    assert!(excluded_label("MICROSOFT SQL SERVER MANAGEMENT STUDIO - Query"));
-    assert!(!excluded_label("customer-SqlServerExtension"));
 }

@@ -1,23 +1,19 @@
 //! The digest: one report, compared with the previous one when there is one, in the few facts a scheduled job posts.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
 
-use crate::analysis::checks::identities::{tuning_create_index_finding_id, tuning_drop_index_finding_id};
 use crate::{Finding, Report};
 use culprit_checks::views::digest::{
-    self as portable, ComparisonEvidence, DigestBaseline, DigestComposeInput, DigestFindingInput, DigestQueryCandidate,
+    self as portable, DigestBaseline, DigestComposeInput, DigestFindingInput, DigestQueryCandidate,
 };
+use culprit_model::Profile;
 #[cfg(test)]
 use culprit_model::Severity;
 use culprit_model::engine_access::{CheckPlans, EngineAccess};
 #[cfg(test)]
 use culprit_model::finding::SubjectKind;
-use culprit_model::reports::advice::{CleanupKind, IndexAdvice};
-use culprit_model::reports::digest::{
-    Digest, DigestDeadlocks, DigestFinding, DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery,
-};
-use culprit_model::{Profile, t};
+use culprit_model::reports::advice::IndexAdvice;
+use culprit_model::reports::digest::{Digest, DigestDeadlocks, DigestFinding, DigestTopQuery};
 
 pub fn digest_in(
     report: &Report,
@@ -103,8 +99,14 @@ impl<'a> DigestView<'a> {
         &self.findings
     }
 
-    fn inputs(&self) -> impl Iterator<Item = DigestFindingInput<'_>> {
-        self.report.findings.iter().zip(self.findings()).map(|(raw, display)| finding_input(raw, display))
+    fn inputs(&self) -> impl Iterator<Item = DigestFindingInput<'_, crate::FindingFacts>> {
+        self.report.findings.iter().zip(self.findings()).map(|(raw, display)| DigestFindingInput {
+            evidence: &raw.base,
+            display_title: &display.title,
+            display_impact: &display.impact.label,
+            event_count: event_count(raw),
+            plan_baseline: raw.facts.plan_baseline.as_ref(),
+        })
     }
 
     pub fn digest(
@@ -118,8 +120,7 @@ impl<'a> DigestView<'a> {
         let baseline = previous
             .filter(|p| p.report.snapshot.report_comparison(&self.report.snapshot).allows_comparison())
             .map(|p| {
-                let findings = p.inputs().filter(|f| !f.inactive).map(|f| portable::finding_item(&f, None)).collect();
-                (culprit_model::identity::ScanReference::of(&p.report.snapshot), findings)
+                DigestBaseline::from_scan(culprit_model::identity::ScanReference::of(&p.report.snapshot), p.inputs())
             });
         build(self, baseline, top, top_queries, engine, plans)
     }
@@ -132,54 +133,18 @@ impl<'a> DigestView<'a> {
         engine: EngineAccess,
         plans: CheckPlans<'_>,
     ) -> culprit_model::error::Result<Digest> {
-        // An imported digest can only carry the published identity.
-        let baseline = self.snapshot().digest_comparison(previous).allows_comparison().then(|| {
-            (
-                culprit_model::identity::ScanReference {
-                    id: None,
-                    taken_at: previous.taken_at.clone(),
-                    database: previous.identity.clone(),
-                },
-                previous.findings.clone(),
-            )
-        });
+        let baseline = self
+            .snapshot()
+            .digest_comparison(previous)
+            .allows_comparison()
+            .then(|| DigestBaseline::published(previous));
         build(self, baseline, top, top_queries, engine, plans)
     }
 }
 
-type Baseline = (culprit_model::identity::ScanReference, Vec<DigestFinding>);
-
-fn select_comparison_evidence(report: &Report, baseline: Option<&Baseline>) -> ComparisonEvidence {
-    let Some((reference, previous)) = baseline else { return ComparisonEvidence::default() };
-    let assessed_absences: BTreeSet<usize> = previous
-        .iter()
-        .enumerate()
-        .filter(|(_, finding)| {
-            finding.actionability.is_actionable()
-                && finding.verification_basis != culprit_model::finding::VerificationBasis::CounterChange
-                && finding.count.is_none()
-                && !report.findings.iter().any(|current| *current.id == *finding.id)
-                && absence_assessed(report, finding)
-        })
-        .map(|(index, _)| index)
-        .collect();
-    let repeated_events: BTreeMap<usize, f64> = report
-        .findings
-        .iter()
-        .filter(|current| current.is_actionable())
-        .enumerate()
-        .filter(|(_, current)| previous.iter().any(|finding| *finding.id == *current.id))
-        .filter_map(|(index, finding)| {
-            let since = event_count_since(report, finding, reference)?;
-            (since > 0.0).then_some((index, since))
-        })
-        .collect();
-    ComparisonEvidence { assessed_absences, repeated_events }
-}
-
 fn build(
     view: &DigestView<'_>,
-    baseline: Option<Baseline>,
+    baseline: Option<DigestBaseline>,
     top: usize,
     top_queries: usize,
     engine: EngineAccess,
@@ -189,48 +154,35 @@ fn build(
     let mut advice = crate::analysis::index_advice_in(report, engine, plans)?;
     (view.project_advice_messages)(&mut advice);
     let finding_inputs: Vec<_> = view.inputs().collect();
-    let active_inputs: Vec<&DigestFindingInput<'_>> = finding_inputs.iter().filter(|f| f.is_actionable()).collect();
-    let active_core: Vec<&Finding> = report.findings.iter().filter(|f| f.is_actionable()).collect();
-    let previous_at =
-        baseline.as_ref().and_then(|(reference, _)| culprit_model::UtcInstant::parse(&reference.taken_at).ok());
+    let previous_at = baseline.as_ref().and_then(DigestBaseline::observed_at);
     let paired = view.snapshot.checked_pair()?;
-    let comparison = select_comparison_evidence(report, baseline.as_ref());
-    let baseline = baseline.map(|(reference, findings)| DigestBaseline::new(reference.taken_at, findings));
-    let top_queries = heaviest_queries(view, &active_inputs, top_queries, engine.profile())?;
-    let index_advice = index_advice(report, advice, &active_core, top);
+    let top_queries = heaviest_queries(view, &finding_inputs, top_queries, engine.profile())?;
+    let (native_creates, native_drops) = report
+        .snapshot
+        .tuning
+        .as_ref()
+        .map(|tuning| {
+            tuning.digest_indexes(&paired.base().fields().indexes, report.findings.iter().map(|finding| &finding.base))
+        })
+        .unwrap_or_default();
+    let index_advice = portable::compose_index_advice(advice, native_creates, native_drops, top);
     let deadlocks = deadlocks(view, previous_at.as_ref().map(culprit_model::UtcInstant::as_str), top, engine.profile());
 
-    Ok(portable::compose(DigestComposeInput {
-        base: paired.base(),
-        findings: &finding_inputs,
-        headline: &view.headline,
-        measurement: view.snapshot.identified_measurement(),
-        comparison,
-        baseline,
-        top_queries,
-        index_advice,
-        deadlocks,
-        top,
-    }))
-}
-
-fn finding_input<'a>(f: &'a Finding, display: &'a Finding) -> DigestFindingInput<'a> {
-    DigestFindingInput {
-        id: f.id.as_str(),
-        title: &display.title,
-        severity: f.severity,
-        actionability: f.actionability,
-        verification_basis: f.verification_basis,
-        inactive: f.inactive,
-        subject_kind: f.subject.kind,
-        subject_name: &f.subject.name,
-        db_time_share: f.impact.db_time_share,
-        impact_label: &display.impact.label,
-        check: &f.check,
-        queries: f.queries.iter().map(|q| q.id.as_str()).collect(),
-        event_count: event_count(f),
-        plan_baseline: f.facts.plan_baseline.as_ref(),
-    }
+    Ok(portable::compose(
+        DigestComposeInput {
+            base: paired.base(),
+            findings: &finding_inputs,
+            headline: &view.headline,
+            measurement: view.snapshot.identified_measurement(),
+            baseline,
+            top_queries,
+            index_advice,
+            deadlocks,
+            top,
+        },
+        |finding| absence_assessed(report, finding),
+        |finding, previous| event_count_since(report, finding, previous),
+    ))
 }
 
 fn absence_assessed(report: &Report, finding: &DigestFinding) -> bool {
@@ -246,7 +198,7 @@ fn absence_assessed(report: &Report, finding: &DigestFinding) -> bool {
 
 fn heaviest_queries(
     view: &DigestView<'_>,
-    active: &[&DigestFindingInput<'_>],
+    findings: &[DigestFindingInput<'_, crate::FindingFacts>],
     n: usize,
     profile: &Profile,
 ) -> culprit_model::error::Result<Vec<DigestTopQuery>> {
@@ -268,91 +220,7 @@ fn heaviest_queries(
             statement_mean_ms: w.statement_mean_ms(q),
         });
     }
-    Ok(portable::heaviest_queries(candidates, active, w.total_time_ms, profile.grammar(), n))
-}
-
-/// The index advisor's plan, capped at `top` per list, with Azure SQL's own recommendations after it.
-fn index_advice(report: &Report, advice: IndexAdvice, active: &[&Finding], top: usize) -> DigestIndexAdvice {
-    let mut create: Vec<DigestIndexCreate> = advice
-        .candidates
-        .iter()
-        .map(|c| DigestIndexCreate {
-            table: format!("{}.{}", c.schema, c.table),
-            keys: c.keys.clone(),
-            include: c.include.clone(),
-            source: culprit_model::wire_name(&c.source),
-            reason: c.reason.clone(),
-            db_time_share: c.db_time_share,
-            sql: c.sql.clone(),
-            finding: c.finding_id.clone(),
-        })
-        .collect();
-    let mut drop: Vec<DigestIndexDrop> = advice
-        .cleanups
-        .iter()
-        .map(|c| DigestIndexDrop {
-            kind: match c.kind {
-                CleanupKind::Unused => "unused",
-                CleanupKind::Duplicate => "duplicate",
-                CleanupKind::Prefix => "prefix",
-                CleanupKind::Overlap => "overlap",
-            }
-            .to_string(),
-            table: format!("{}.{}", c.schema, c.table),
-            index: c.index.clone(),
-            keys: c.keys.clone(),
-            other: c.other.clone(),
-            size_bytes: c.size_bytes,
-            reason: c.reason.clone(),
-            sql: c.sql.clone(),
-            finding: c.finding_id.clone(),
-        })
-        .collect();
-    let kept = |id: Option<culprit_model::FindingId>| {
-        let id = id?;
-        active.iter().find(|f| f.id == id)
-    };
-    let recommendations = report.snapshot.tuning.iter().flat_map(|t| &t.recommendations);
-    for r in recommendations {
-        let Some(ix) = &r.index else { continue };
-        let table = format!("{}.{}", ix.schema, ix.table);
-        let score = r.score.map(|s| t!("view.digest.azure_score", score = format!("{s:.0}"))).unwrap_or_default();
-        if r.kind.eq_ignore_ascii_case("CreateIndex") {
-            let Some(f) = kept(tuning_create_index_finding_id(&table, &ix.columns)) else {
-                continue;
-            };
-            create.push(DigestIndexCreate {
-                table,
-                keys: ix.columns.clone(),
-                include: ix.include.clone(),
-                source: "azure".into(),
-                reason: t!("view.digest.azure_create", score = &score),
-                db_time_share: None,
-                sql: f.fix.as_ref().and_then(|fix| fix.sql.clone()),
-                finding: Some(f.id.to_string()),
-            });
-        } else if r.kind.eq_ignore_ascii_case("DropIndex") {
-            let Some(name) = &ix.name else { continue };
-            let Some(f) = kept(tuning_drop_index_finding_id(&table, name)) else { continue };
-            let existing = report.snapshot.indexes.iter().find(|i| {
-                i.schema.eq_ignore_ascii_case(&ix.schema)
-                    && i.table.eq_ignore_ascii_case(&ix.table)
-                    && i.name.eq_ignore_ascii_case(name)
-            });
-            drop.push(DigestIndexDrop {
-                kind: "azure".into(),
-                table,
-                index: name.clone(),
-                keys: existing.map(|i| i.key_names().into_iter().map(String::from).collect()).unwrap_or_default(),
-                other: None,
-                size_bytes: existing.and_then(|i| i.size_bytes),
-                reason: t!("view.digest.azure_drop", score = &score),
-                sql: f.fix.as_ref().and_then(|x| x.sql.clone()),
-                finding: Some(f.id.to_string()),
-            });
-        }
-    }
-    portable::compose_index_advice(create, drop, advice.counters, advice.notes, top)
+    Ok(portable::heaviest_queries(candidates, findings, w.total_time_ms, profile.grammar(), n))
 }
 
 fn deadlocks(view: &DigestView<'_>, previous_at: Option<&str>, top: usize, profile: &Profile) -> DigestDeadlocks {
@@ -389,7 +257,7 @@ fn event_count(f: &Finding) -> Option<f64> {
 /// Reuse the native per-index comparison only for the exact prior scan selected by this digest.
 fn event_count_since(
     report: &Report,
-    finding: &Finding,
+    finding: &culprit_model::finding::Finding<crate::FindingFacts>,
     previous: &culprit_model::identity::ScanReference,
 ) -> Option<f64> {
     if finding.facts.refine_role != Some(culprit_model::finding::FindingRole::LockEscalations)
@@ -1108,6 +976,14 @@ mod tests {
         .unwrap();
         let native = reduced.create.iter().find(|entry| entry.source == "azure").unwrap();
         assert!(native.sql.is_none(), "raw native scripts cannot restore withheld executable advice");
+
+        let recommendation = report.snapshot.tuning.as_ref().unwrap();
+        let paired = report.snapshot.checked_pair().unwrap();
+        let linked = report.findings.iter_mut().find(|f| Some(f.id.as_str()) == native.finding.as_deref()).unwrap();
+        linked.inactive = true;
+        let (creates, drops) =
+            recommendation.digest_indexes(&paired.base().fields().indexes, report.findings.iter().map(|f| &f.base));
+        assert!(creates.is_empty() && drops.is_empty(), "inactive findings cannot authorize native recommendations");
     }
 
     fn deadlock(at: &str, pattern: &str, objects: &[&str]) -> culprit_model::deadlock::Deadlock {

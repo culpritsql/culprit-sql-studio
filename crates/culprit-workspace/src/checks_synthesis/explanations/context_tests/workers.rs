@@ -1,10 +1,12 @@
 //! Actual neutral capture/proof/EOF then the same pure synthesizer, without Collector or source credentials.
 
 use culprit_mssql::request_work::task_space::TaskRequestState;
+use culprit_mssql::request_work::workers::report::MAX_PRESENTED_WORKER_ACTORS;
 
 use super::*;
 use crate::capture_fixtures::worker_starvation::{worker_starvation_basis, worker_starvation_result};
 use culprit_core::evidence::NativeProjection;
+use culprit_core::telemetry::{ExportedRecord, SourceReadFocus};
 use culprit_model::{
     ActivityScopeBasis,
     coverage::StateSourceCoverage,
@@ -59,11 +61,11 @@ async fn basis(shared: bool, sequence: u64) -> (EvidenceCapture, DiagnosticEpiso
     drop(original);
     (capture, episode)
 }
-async fn answered(
+async fn captured_worker_point(
     shared: bool,
     sequence: u64,
     mutate: impl FnOnce(&mut MssqlWorkerStarvationPoint),
-) -> (EvidenceCapture, EvidenceCapture, EvidenceCapture) {
+) -> (EvidenceCapture, DiagnosticEpisode, SourceReadFocus, EvidenceCapture) {
     let (original, episode) = basis(shared, sequence).await;
     let focus = episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).unwrap().unwrap();
     let execution =
@@ -80,18 +82,27 @@ async fn answered(
     mutate(point);
     row.key = point.key().unwrap();
     let result = retained(source, records, sequence + 1).await;
+    (original, episode, focus, result)
+}
+
+async fn answered(
+    shared: bool,
+    sequence: u64,
+    mutate: impl FnOnce(&mut MssqlWorkerStarvationPoint),
+) -> (EvidenceCapture, EvidenceCapture, EvidenceCapture) {
+    let (original, episode, focus, result) = captured_worker_point(shared, sequence, mutate).await;
     let input = original.verified_original().unwrap();
     let output = result.verified_original().unwrap();
     let reference = output.reference(0).unwrap();
-    let answer = WorkerStarvationAnswer::from_originals(
-        &focus,
-        input.source(),
-        input.records()[0].row(),
-        output.source(),
-        output.original(),
-        &[(&reference, output.records()[0].row())],
-    )
-    .unwrap();
+    let answer = focus
+        .worker_starvation_answer(
+            input.source(),
+            input.records()[0].row(),
+            output.source(),
+            output.original(),
+            &[(&reference, output.records()[0].row())],
+        )
+        .unwrap();
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()
@@ -109,6 +120,56 @@ async fn answered(
     let history = history(episode, sequence + 2).await;
     (original, result, history)
 }
+#[tokio::test]
+async fn worker_answer_rejects_an_identical_point_in_a_foreign_capture() {
+    let (original, _, focus, result) = captured_worker_point(false, 870_061, |_| {}).await;
+    let input = original.verified_original().unwrap();
+    let output = result.verified_original().unwrap();
+    let reference = output.reference(0).unwrap();
+    let admit = |row: &ExportedRecord| {
+        focus.worker_starvation_answer(
+            input.source(),
+            input.records()[0].row(),
+            output.source(),
+            output.original(),
+            &[(&reference, row)],
+        )
+    };
+    let row = output.records()[0].row();
+    assert!(admit(row).is_ok());
+    let mut foreign = row.clone();
+    foreign.capture = input.records()[0].row().capture.clone();
+    assert_ne!(row.capture, foreign.capture);
+    assert!(admit(&foreign).is_err());
+    let mut wrong_batch = row.clone();
+    wrong_batch.batch_id = input.records()[0].row().batch_id.clone();
+    assert_ne!(row.batch_id, wrong_batch.batch_id);
+    assert!(admit(&wrong_batch).is_err());
+    let mut wrong_identity = row.clone();
+    wrong_identity.record_id = None;
+    assert!(admit(&wrong_identity).is_err());
+}
+
+#[tokio::test]
+async fn detached_worker_answer_requires_the_only_position_in_its_capture() {
+    let (original, _, focus, result) = captured_worker_point(false, 870_071, |_| {}).await;
+    let input = original.verified_original().unwrap();
+    let output = result.verified_original().unwrap();
+    let reference = output.reference(0).unwrap();
+    let mut answer = focus
+        .worker_starvation_answer(
+            input.source(),
+            input.records()[0].row(),
+            output.source(),
+            output.original(),
+            &[(&reference, output.records()[0].row())],
+        )
+        .unwrap();
+    assert!(answer.is_valid());
+    answer.point.row_ordinal = 1;
+    assert!(!answer.is_valid());
+}
+
 #[tokio::test]
 async fn worker_question_uses_canonical_originals_and_keeps_victim_blocker_parallel_and_external_roles_distinct() {
     let (original, result, history) = answered(false, 870_001, |_| {}).await;

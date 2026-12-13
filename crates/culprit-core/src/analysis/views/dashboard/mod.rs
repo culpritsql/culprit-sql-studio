@@ -8,7 +8,7 @@ use culprit_checks::views::dashboard::{
 };
 #[cfg(test)]
 use culprit_model::Severity;
-use culprit_model::reports::advice::{CandidateSource, IndexAdvice};
+use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::dashboard::{Dashboard, Tile, TileKey};
 use culprit_model::{Capability, Profile, t};
 
@@ -86,13 +86,13 @@ fn dashboard_with(
         portable_now::not_read(profile),
         health_tile,
         deadlocks::deadlocks(report, profile, &refusal),
-        indexes_tile(report, advice),
+        portable_indexes::indexes(advice, s.workload.is_some()),
         plans_tile(s, owner, profile, admitted, policies),
         signal_tiles::storage(report, profile),
         signal_tiles::connections(report, owner, profile, policies),
         replication_tile,
         signal_tiles::failures(report, profile),
-        signal_tiles::statistics(report, profile, admitted.map(|(_, plans)| plans)),
+        signal_tiles::statistics(report, owner, admitted.map(|(_, plans)| plans)),
     ];
     let mut d = Dashboard {
         connection: s.connection.clone(),
@@ -230,41 +230,6 @@ fn top_queries_tile(s: &Snapshot, profile: &Profile) -> Tile {
     portable_top_queries::top_queries(s.workload.as_ref(), candidates)
 }
 
-fn indexes_tile(report: &Report, advice: &IndexAdvice) -> Tile {
-    let candidates: Vec<portable_indexes::IndexTileCandidate<'_>> = advice
-        .candidates
-        .iter()
-        .map(|c| portable_indexes::IndexTileCandidate {
-            schema: &c.schema,
-            table: &c.table,
-            keys: &c.keys,
-            is_foreign_key: c.source == CandidateSource::ForeignKey,
-            db_time_share: c.db_time_share,
-            queries: c.queries.iter().map(|q| portable_indexes::IndexTileQuery { id: &q.id, share: q.share }).collect(),
-            finding_id: c.finding_id.as_deref(),
-        })
-        .collect();
-    let cleanups: Vec<portable_indexes::IndexTileCleanup<'_>> = advice
-        .cleanups
-        .iter()
-        .map(|c| portable_indexes::IndexTileCleanup {
-            schema: &c.schema,
-            table: &c.table,
-            index: &c.index,
-            size_bytes: c.size_bytes,
-            finding_id: c.finding_id.as_deref(),
-        })
-        .collect();
-    portable_indexes::indexes(portable_indexes::IndexesTileInput {
-        has_workload: report.snapshot.workload.is_some(),
-        candidates: &candidates,
-        cleanups: &cleanups,
-        tables_count: advice.tables.len(),
-        counters: &advice.counters,
-        first_note: advice.notes.first().map(String::as_str),
-    })
-}
-
 fn plans_tile(
     s: &Snapshot,
     owner: culprit_model::ResolvedEngine,
@@ -314,8 +279,4 @@ fn plans_tile(
 
 pub(super) fn missing_reason(s: &Snapshot, capability: Capability) -> Option<&culprit_model::MissingCapability> {
     s.server.missing.iter().find(|m| m.capability == capability)
-}
-
-pub(super) fn setting<'a>(s: &'a Snapshot, name: &str) -> Option<&'a str> {
-    s.setting(name).map(|setting| setting.value.as_str())
 }

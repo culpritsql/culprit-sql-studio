@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.untrusted_constraint.title.deferred": "69f170c580a6c11c20dfcd3e33d048fabe255087bc32eec1893a554d2ccfc9fc",
+      "check.untrusted_constraint.title.deferred_many": "7954ce64ef910121a8e8fcc8953bbc096f4078af05182abccf19a6099b926029",
       "core.engines.yugabyte.accepts": "2504f56fd85057b1ea1b198a31dffb7b4844aec82cd2420e84983f497f391e28",
       "core.engines.yugabyte.change_setting": "ee520608e466f1a28a4bbcfdef0d411eeb7399ac40532b02237b41d856281d61",
       "core.engines.yugabyte.database_setting": "96c266ab662040452f480fe7571b79bebeb38da62abc20142475fe943cacffd1",
@@ -34,6 +36,8 @@
       "ui.waits_panel.no_history.yugabyte": "c6359789f999ed57c671d728c07ddf9ae288e3aa04c454477b648a63cec1d92a"
     }
   },
+  "check.untrusted_constraint.title.deferred": "{table}의 {kind, select, foreign_key {외래 키} other {CHECK 제약 조건}} {name}에 대한 검증이 한 번도 수행되지 않았습니다",
+  "check.untrusted_constraint.title.deferred_many": "{table}의 제약 조건 {count}개에 대한 검증이 한 번도 수행되지 않았습니다",
   "core.engines.yugabyte.accepts": "YSQL postgres:// 또는 yugabyte:// URL, libpq 매개변수, 또는 host:port/database 형식을 지원합니다.",
   "core.engines.yugabyte.change_setting": "YugabyteDB 관리 도구를 통해 지원되는 YSQL 또는 DocDB 매개변수 {name} 항목을 구성하고 적용 범위와 재시작 필요 여부를 확인하세요.",
   "core.engines.yugabyte.database_setting": "이 데이터베이스에 대한 새 YSQL 연결에 {name} 항목을 설정하세요.",

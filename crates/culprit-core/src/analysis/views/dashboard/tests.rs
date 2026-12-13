@@ -303,6 +303,37 @@ fn admitted_clickhouse_dashboard_distinguishes_empty_replication_from_unreadable
 }
 
 #[test]
+fn query_store_capacity_warning_requires_the_settings_owner() {
+    use culprit_model::catalog::Setting;
+    use culprit_mssql::agent_jobs::query_store::{CLEANUP_MODE, MAX_SIZE_MB, SIZE_MB};
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+
+    let warning = t!("view.dashboard.statistics.query_store_full", share = culprit_model::format::percent(0.9));
+    for (id, warns) in [(MSSQL, true), (POSTGRES, false)] {
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
+        let owner = roster.require(&id).unwrap();
+        let access = culprit_model::engine_access::EngineAccess::admitted(owner);
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let snapshot = crate::analysis::waits::snapshot_with(id);
+        let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        report.findings.clear();
+        // The dashboard has storage evidence alone. A configuration finding also requires an operation mode.
+        report.snapshot.settings = [(SIZE_MB, "90"), (MAX_SIZE_MB, "100"), (CLEANUP_MODE, "OFF")]
+            .into_iter()
+            .map(|(name, value)| Setting {
+                name: name.into(),
+                value: value.into(),
+                default_value: None,
+                scope: "database".into(),
+            })
+            .collect();
+        let dashboard = dashboard_in(&report, access, plans).unwrap();
+        let statistics = dashboard.tiles.iter().find(|tile| tile.key == TileKey::Statistics).unwrap();
+        assert_eq!(statistics.takeaway == warning, warns, "{}", report.snapshot.server.product);
+    }
+}
+
+#[test]
 fn missing_terminal_history_uses_the_admitted_owners_label_and_stays_visible() {
     let owner_id = culprit_portable_roster::engine_ids::CLICKHOUSE;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner_id)).unwrap();
@@ -313,14 +344,14 @@ fn missing_terminal_history_uses_the_admitted_owners_label_and_stays_visible() {
     snapshot.server.missing =
         vec![culprit_model::MissingCapability::new(Capability::TerminalQueryLog, "History is unavailable.")];
     let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
-    let tile = signal_tiles::statistics(&report, owner.spec(), None);
+    let tile = signal_tiles::statistics(&report, owner, None);
     assert_eq!(tile.status, TileStatus::Bad);
     assert_eq!(tile.items.len(), 1);
     assert_eq!(tile.items[0].label, "ClickHouse query log");
     assert_eq!(report.summary.no_workload_capability, Some(Capability::TerminalQueryLog));
 
     report.snapshot.server.missing[0].capability = Capability::QueryLog;
-    let tile = signal_tiles::statistics(&report, owner.spec(), None);
+    let tile = signal_tiles::statistics(&report, owner, None);
     assert_eq!(tile.status, TileStatus::Unavailable);
     assert!(tile.items.is_empty());
 }

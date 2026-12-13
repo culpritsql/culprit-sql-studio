@@ -426,7 +426,7 @@ impl CollectionDescription {
                 (history.from.as_str(), history.until.as_str())
             }
             (SourceObservation::SampleHistory { header, scope: Some(scope) }, TelemetryCollection::ResourceHistory) => {
-                require_rule(scope.is_valid_sample_scope(self, header), || {
+                require_rule(scope.source_history(self, header).is_some(), || {
                     locate_error!(invalid_page(), "telemetry.request.scoped_resource_history_valid")
                 })?;
                 require_rule(header.expected_records() <= request.budget.max_snapshot_rows, || {

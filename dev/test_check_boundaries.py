@@ -13,8 +13,10 @@ from pathlib import Path
 from unittest.mock import call, patch
 
 
+from test_architecture_metrics import ArchitectureMetricsTests, DependencyAtlasTests
 from test_boundary_driver_reads import DriverReadTests
 from test_boundary_pgwire import PgwireBoundaryTests
+from test_seventh_engine_touchpoints import SeventhEngineTouchpoints, append_fixture_owner
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
 
 SPEC = importlib.util.spec_from_file_location("check_boundaries", Path(__file__).with_name("check-boundaries.py"))
@@ -34,12 +36,14 @@ def check_wasm_catalog_types():
     )
     artifacts = [entry for line in cargo.stdout.splitlines()
                  if (entry := json.loads(line))["reason"] == "compiler-artifact"]
-    model, = (file for entry in artifacts if entry["target"]["name"] == "culprit_model"
-             for file in entry["filenames"] if file.endswith(".rmeta"))
     dependencies = sorted({str(Path(file).parent) for entry in artifacts for file in entry["filenames"]
                            if Path(file).suffix in {".rmeta", ".rlib", ".dylib", ".so", ".dll"}})
     command = ["rustc", "--target", target, "--edition=2024", "--crate-type=lib", "--emit=metadata",
-               "--error-format=json", "--extern", f"culprit_model={model}"]
+               "--error-format=json"]
+    for library in ("culprit_model", "culprit_mssql_portable"):
+        metadata, = (file for entry in artifacts if entry["target"]["name"] == library
+                     for file in entry["filenames"] if file.endswith(".rmeta"))
+        command.extend(["--extern", f"{library}={metadata}"])
     for path in dependencies:
         command.extend(["-L", f"dependency={path}"])
 
@@ -60,6 +64,19 @@ def check_wasm_catalog_types():
     '''
     shadowed_core = 'extern crate self as core;\n#[macro_export]\n' + shadowed_macros
     probes = (
+        ("standalone_statement", '''
+            let _ = culprit_mssql_portable::plan::StatementOrigin::Original { namespace: None };
+            let _ = culprit_mssql_portable::plan::parse;
+        ''', None, None),
+        ("retained_statement", '''
+            let _ = culprit_mssql_portable::plan::StatementOrigin::StoredRedacted { bindings: None };
+        ''', "E0599", "StoredRedacted"),
+        ("retained_parameters", '''
+            let _ = culprit_mssql_portable::plan::restore_parameter_context;
+        ''', "E0425", "restore_parameter_context"),
+        ("native_delivery_error", '''
+            let _ = culprit_model::error_detail::DeliveryProblem::Integrity.error();
+        ''', "E0599", "error"),
         ("checked_literally", '''
             let key = culprit_model::catalog_key!("engine.plans.empty");
             let _ = i18n::t(i18n::CatalogKey::KEY_engine__plans__empty, &[]);
@@ -206,14 +223,28 @@ class BrowserCatalogTests(unittest.TestCase):
             (root / "keys").write_text("browser.used\n")
             (root / "en.json").write_text('{"browser.used": "Used", "native.only": "Native"}')
             source = root / "plan.rs"
-            for predicate in ('feature = "native-profile"', 'not(culprit_browser_catalog)'):
-                with self.subTest(predicate=predicate):
+            excluded = ('feature = "native-profile"', 'not(culprit_browser_catalog)', 'test',
+                        'any(feature = "native-profile", test)', 'all(feature = "native-profile", feature = "plan-codecs")',
+                        'not(any(culprit_browser_catalog, test))')
+            for predicate in excluded:
+                for item in ('const NATIVE: &str = "native.only";', 'fn unused() { t!("native.only"); }'):
+                    with self.subTest(predicate=predicate, item=item):
+                        source.write_text('const USED: &str = key!("browser.used");\n'
+                                          f'#[cfg({predicate})]\n{item}')
+                        (root / "keys").write_text("browser.used\n")
+                        BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
+                        (root / "keys").write_text("browser.used\nnative.only\n")
+                        with self.assertRaisesRegex(RuntimeError, r"no reference in compiler inputs: native\.only"):
+                            BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
+            for predicate in ('any(feature = "native-profile", feature = "plan-codecs")',
+                              'not(any(test, feature = "native-profile"))', 'all(culprit_browser_catalog, not(test))'):
+                with self.subTest(active=predicate):
                     source.write_text('const USED: &str = key!("browser.used");\n'
-                                      f'#[cfg({predicate})]\nconst NATIVE: &str = "native.only";')
-                    (root / "keys").write_text("browser.used\n")
-                    BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
+                                      f'#[cfg({predicate})]\nfn lookup() {{ t!("native.only"); }}')
                     (root / "keys").write_text("browser.used\nnative.only\n")
-                    with self.assertRaisesRegex(RuntimeError, r"no reference in compiler inputs: native\.only"):
+                    BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
+                    (root / "keys").write_text("browser.used\n")
+                    with self.assertRaisesRegex(RuntimeError, r"missing from browser catalog: native\.only"):
                         BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
             (root / "keys").write_text("browser.used\n")
             source.write_text('const ALSO_USED: &str = r#"native.only"#;')
@@ -1026,6 +1057,29 @@ class FinalArchitectureTests(unittest.TestCase):
             (root / "Cargo.toml").write_text('[workspace.dependencies]\nculprit-core = "1"\n')
             return self.guard["Workspace"](root)
 
+    def test_cloud_and_query_log_cannot_import_native_reports_under_any_feature(self):
+        for package in ("culprit-cloud", "culprit-querylog"):
+            with self.subTest(package=package):
+                self.assertIn(package, BOUNDARIES.FINAL_ROOTS)
+                self.assertIn("culprit-core", BOUNDARIES.default_rules()[package])
+                workspace = self.fixture()
+                workspace.packages[package] = {
+                    "dependencies": {"reports": {"package": "culprit-core", "optional": True}},
+                    "features": {"restore": ["dep:reports"]},
+                }
+                with self.assertRaisesRegex(RuntimeError, rf"{package} .*forbidden manifest dependencies culprit-core"):
+                    BOUNDARIES.verify_final_manifest_graphs(workspace, {package}, [])
+
+    def test_query_log_reads_dialects_without_selecting_an_engine(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            crate = root / "crates/culprit-querylog"
+            (crate / "src").mkdir(parents=True)
+            (crate / "Cargo.toml").write_text('[package]\nname = "culprit-querylog"\n')
+            (crate / "src/lib.rs").write_text('const OWNER: &str = "sqlite";\n')
+            with self.assertRaisesRegex(RuntimeError, r"culprit-querylog/src/lib\.rs:1"):
+                BOUNDARIES.verify_final_engine_sources(root, BOUNDARIES.RustSources(root, strict=True))
+
     def test_collector_journals_stay_independent_of_native_owners_under_all_features(self):
         for package in ("culprit-collector", "culprit-collector-host"):
             self.assertIn(package, BOUNDARIES.FINAL_SERVICES)
@@ -1104,7 +1158,11 @@ class FinalArchitectureTests(unittest.TestCase):
                         BOUNDARIES.verify_final_manifest_graphs(workspace, generic_root, knowledge_root)
 
     def test_direct_owner_edges_include_external_workspace_members_and_inherited_target_aliases(self):
-        for owner in ("culprit-postgres-provider", "culprit-postgres-knowledge", "culprit-notify-webhook"):
+        for owner in (
+            "culprit-postgres-provider", "culprit-postgres-knowledge", "culprit-notify-webhook",
+            "culprit-auth-aws", "culprit-blob-azure", "culprit-store-adx",
+            "culprit-auth-example", "culprit-blob-example", "culprit-store-example", "culprit-notify-example",
+        ):
             with self.subTest(owner=owner), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 (root / "Cargo.toml").write_text(
@@ -1123,6 +1181,23 @@ class FinalArchitectureTests(unittest.TestCase):
                     manifest.write('[target."cfg(windows)".build-dependencies]\n' + declaration)
                 with self.assertRaisesRegex(RuntimeError, f"desktop directly depends on {owner}"):
                     BOUNDARIES.verify_direct_owner_dependencies(self.guard["Workspace"](root), rules)
+
+    def test_store_registry_composes_adapters_without_acquiring_driver_or_notification_ownership(self):
+        workspace = self.fixture()
+        registry = "culprit-store-registry"
+        adapters = {"culprit-store-example", "culprit-blob-example", "culprit-auth-example"}
+        workspace.packages.update({name: {} for name in adapters})
+        workspace.packages[registry] = {"dependencies": {name: {} for name in adapters}}
+        workspace.packages["culprit-workspace"] = {"dependencies": {name: {} for name in adapters | {registry}}}
+        workspace.packages["culprit-archive-web"] = {"dependencies": {registry: {}}}
+        BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
+        for forbidden in ("culprit-postgres-provider", "culprit-notify-example"):
+            with self.subTest(forbidden=forbidden):
+                workspace.packages[forbidden] = {}
+                dependencies = workspace.packages[registry]["dependencies"]
+                dependencies["foreign"] = {"package": forbidden}
+                with self.assertRaisesRegex(RuntimeError, f"{registry} directly depends on {forbidden}"):
+                    BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
 
     def test_all_features_includes_implicit_optional_edges(self):
         workspace = self.fixture()
@@ -1422,13 +1497,21 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
                        "artifacts": {name: {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
                                      for name, body in files.items() if name.endswith((".js", ".wasm"))}, "models": []}
         for name in sorted(BOUNDARIES.WASM_MODEL_ROOTS):
-            source = self.root / "app/src/gen" / f"{name}.ts"
-            source.write_text(f"export type {name} = unknown;\n")
-            target = self.output / "models" / f"{name}.d.ts"
-            target.write_bytes(source.read_bytes())
-            self.report["models"].append({"name": name, "source_sha256": self.digest(source),
-                                           "package_sha256": self.digest(target)})
+            self.declare_model(name)
         self.save_report()
+
+    def declare_model(self, name, dependency=None):
+        def declaration(extension):
+            imports = f'import type {{ {dependency} }} from "./{dependency}{extension}";\n' if dependency else ""
+            return imports + f"export type {name} = {{ field: {dependency or 'unknown'} }};\n"
+
+        source = self.root / "app/src/gen" / f"{name}.ts"
+        source.write_text(declaration(""))
+        target = self.output / "models" / f"{name}.d.ts"
+        target.write_text(declaration(".js"))
+        models = [model for model in self.report["models"] if model["name"] != name]
+        models.append({"name": name, "source_sha256": self.digest(source), "package_sha256": self.digest(target)})
+        self.report["models"] = models
 
     @staticmethod
     def digest(path):
@@ -1443,6 +1526,32 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
         with patch.object(BOUNDARIES, "verify_wasm_catalog") as catalog, redirect_stdout(StringIO()):
             BOUNDARIES.verify_wasm_artifacts(self.root)
         catalog.assert_called_once_with(self.root, b"\x00asm\x01\x00\x00\x00")
+
+    def test_manifest_and_digests_cannot_authorize_unreachable_models(self):
+        self.declare_model("Orphan", "Extra")
+        self.declare_model("Extra", "Orphan")
+        self.save_report()
+        with self.assertRaisesRegex(RuntimeError, "unreachable Wasm models"):
+            BOUNDARIES.verify_wasm_report(self.root, BOUNDARIES.wasm_package_files(self.package))
+
+        self.declare_model("Plan", "Extra")
+        self.save_report()
+        BOUNDARIES.verify_wasm_report(self.root, BOUNDARIES.wasm_package_files(self.package))
+
+    def test_reachable_import_requires_its_declaration_in_the_package(self):
+        self.declare_model("Plan", "Missing")
+        self.save_report()
+        with self.assertRaisesRegex(RuntimeError, "missing Wasm model: Missing"):
+            BOUNDARIES.verify_wasm_report(self.root, BOUNDARIES.wasm_package_files(self.package))
+
+    def test_model_imports_stay_within_the_generated_package(self):
+        plan = self.output / "models/Plan.d.ts"
+        plan.write_text('import type { Shared } from "../Shared.js";\nexport type Plan = { field: Shared };\n')
+        model = next(row for row in self.report["models"] if row["name"] == "Plan")
+        model["package_sha256"] = self.digest(plan)
+        self.save_report()
+        with self.assertRaisesRegex(RuntimeError, "unexpected Wasm model import"):
+            BOUNDARIES.verify_wasm_report(self.root, BOUNDARIES.wasm_package_files(self.package))
 
     def test_verified_wasm_cannot_link_native_connection_profile_data(self):
         name = "native/culprit_wasm_bg.wasm"
@@ -1839,12 +1948,17 @@ class ArchitectureCeilingTests(unittest.TestCase):
         )
         caller = self.write(
             "crates/culprit-workspace/src/runner.rs",
-            "#[cfg(test)]\nmod tests { fn t() { let _ = std::process::Command::new(\"test-only\"); } }\n"
+            "// std::process::Command::new in a comment\n"
+            '#[cfg(test)]\nmod tests { const EXAMPLE: &str = r#"std::process::Command::new"#; }\n'
             "pub fn pid() -> u32 { std::process::id() }\n",
         )
         self.assertEqual(BOUNDARIES.raw_process_spawn_sites(self.root, BOUNDARIES.RustSources(self.root)), [])
         for bad in (
             "pub fn a() { let _ = std::process::Command::new(\"sh\"); }\n",
+            "#[cfg(test)]\nmod tests { fn t() { let _ = std::process::Command::new(\"test-only\"); } }\n",
+            "use std::{process::{Command, Stdio}};\n",
+            "use std::process::r#Command as Fixture;\n",
+            "fn unowned() -> std::process::Command { todo!() }\n",
             "use std::process as proc;\npub fn b() { let _ = proc::id(); }\n",
             "use std::process::Command as Cmd;\npub fn c() { let _ = Cmd::new(\"sh\"); }\n",
             "use tokio::{io, process};\npub fn d() { let _ = process::Command::new(\"sh\"); }\n",
@@ -1867,10 +1981,43 @@ class ArchitectureCeilingTests(unittest.TestCase):
             "pub fn b() { let _ = std::process::Command::new(\"b\"); }\n"
             "pub fn c() { let _ = std::process::Command::new(\"c\"); }\n"
         )
-        with self.assertRaisesRegex(RuntimeError, r"workspace: 3 raw process spawn \(ratchet ceiling 2\)"):
+        with self.assertRaisesRegex(RuntimeError, r"workspace: 3 raw process spawn \(ratchet ceiling 0\)"):
             BOUNDARIES.verify_ceilings(self.root)
         caller.unlink()
         owner.unlink()
+
+    def test_process_boundary_covers_standalone_build_and_fixture_sources(self):
+        for relative in (
+            "dev/test_workspace_runner.rs",
+            "tests/support/fixture.rs",
+            "crates/culprit-cli/build.rs",
+            "crates/culprit-cli/src/conn_cmd/password.rs",
+            "crates/culprit-cli/tests/all.rs",
+            "crates/culprit-cli/examples/example.rs",
+            "app/src-tauri/src/sign_in_page.rs",
+        ):
+            with self.subTest(path=relative):
+                path = self.write(relative, 'fn run() { let _ = std::process::Command::new("x"); }')
+                sites = BOUNDARIES.raw_process_spawn_sites(self.root, BOUNDARIES.RustSources(self.root))
+                self.assertEqual(len(sites), 1)
+                self.assertIn(relative, sites[0])
+                path.unlink()
+
+    def test_only_dev_dependencies_can_enable_the_process_fixture(self):
+        inherited = {"runner": {"package": "culprit-process"}}
+        for manifest in (
+            {"workspace": {"dependencies": {"culprit-process": {"features": ["test-support"]}}}},
+            {"dependencies": {"runner": {"workspace": True, "features": ["test-support"]}}},
+            {"dependencies": {"runner": {"workspace": True}}, "features": {"launch": ["runner/test-support"]}},
+            {"dependencies": {"runner": {"workspace": True}}, "features": {"launch": ["runner?/test-support"]}},
+        ):
+            with self.subTest(manifest=manifest):
+                with self.assertRaisesRegex(RuntimeError, r"process test-support is reserved"):
+                    BOUNDARIES.verify_process_fixture_features(manifest, "Cargo.toml", inherited)
+        with self.assertRaisesRegex(RuntimeError, r"culprit-core cannot depend on"):
+            BOUNDARIES.verify_process_fixture_features(
+                {"dev-dependencies": {"runner": {"workspace": True}}}, "crates/culprit-core/Cargo.toml", inherited
+            )
 
     def test_process_spawn_compiler_and_manifest_bypasses_fail_closed(self):
         self.assertIn("culprit-process", BOUNDARIES.default_rules()["culprit-core"])
@@ -1933,15 +2080,32 @@ class ArchitectureCeilingTests(unittest.TestCase):
             BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
         core_manifest.unlink()
 
-        # 4. Production and feature-gated allow attributes outside culprit-process and justified sites are forbidden.
+        # 4. The fixture API is unavailable through regular or build dependencies.
+        for section in ("dependencies", "build-dependencies", "target.'cfg(unix)'.dependencies"):
+            with self.subTest(section=section):
+                ws_manifest.write_text(
+                    f'[package]\nname = "culprit-workspace"\n[{section}]\n'
+                    'runner = { package = "culprit-process", features = ["test-support"] }\n'
+                )
+                with self.assertRaisesRegex(RuntimeError, r"process test-support is reserved"):
+                    BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        ws_manifest.write_text(
+            '[package]\nname = "culprit-workspace"\n[dev-dependencies]\n'
+            'culprit-process = { workspace = true, features = ["test-support"] }\n'
+        )
+        BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        # Lint suppressions are forbidden in every configuration outside the owner.
         for bad_allow in (
+            '#[cfg(test)]\nmod tests { #[allow(clippy::disallowed_types)] fn run() {} }\n',
+            '#![cfg_attr(test, expect(clippy::disallowed_methods))]\n',
             '#[allow(clippy::disallowed_types)]\npub fn sneak() {}\n',
             '#[cfg(any(test, feature = "test-support"))]\npub mod t { #[allow(clippy::disallowed_types)] pub fn sneak() {} }\n',
             '#[cfg(feature = "native-test-support")]\npub mod t { #[allow(clippy::disallowed_types)] pub fn sneak() {} }\n',
         ):
             with self.subTest(bad_allow=bad_allow):
                 prod.write_text(bad_allow)
-                with self.assertRaisesRegex(RuntimeError, r"production #\[allow\(clippy::disallowed_types\|methods\)\]"):
+                with self.assertRaisesRegex(RuntimeError, r"only culprit-process may suppress clippy::disallowed_types"):
                     BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
 
         # 4b. process_wrap:: and CommandWrap:: calls/imports outside culprit-process are caught.
@@ -1955,7 +2119,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 sites = BOUNDARIES.raw_process_spawn_sites(self.root, BOUNDARIES.RustSources(self.root))
                 self.assertGreaterEqual(len(sites), 1)
 
-        prod.write_text('#[cfg(test)]\nmod tests { #[allow(clippy::disallowed_types)] fn ok() {} }\n')
+        prod.write_text('#[cfg(test)]\nmod tests { fn fixture() { let _ = culprit_process::fixture::command("x"); } }\n')
         BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
 
         # 5. Missing clippy.toml entries fail closed.
@@ -2172,24 +2336,16 @@ class ArchitectureCeilingTests(unittest.TestCase):
                     BOUNDARIES.verify_ui_component_layer(self.root)
         bad_component.unlink()
 
-    def test_core_cut_bridge_ceiling_ratchets_at_measured_count(self):
-        markers = "".join(f"// bridge(core-cut): item {i}\n" for i in range(BOUNDARIES.CORE_CUT_BRIDGE_CEILING))
-        bridge_file = self.write("crates/culprit-core/src/bridges.rs", markers)
+    def test_even_one_core_cut_bridge_is_forbidden(self):
         BOUNDARIES.verify_no_core_cut_bridges(self.root)
         BOUNDARIES.verify_ceilings(self.root)
-
-        bridge_file.write_text(markers + "// bridge(core-cut): one too many\n")
-        with self.assertRaisesRegex(
-            RuntimeError,
-            rf"workspace: {BOUNDARIES.CORE_CUT_BRIDGE_CEILING + 1} core-cut bridge \(ratchet ceiling {BOUNDARIES.CORE_CUT_BRIDGE_CEILING}\)",
-        ):
-            BOUNDARIES.verify_no_core_cut_bridges(self.root)
-        with self.assertRaisesRegex(
-            RuntimeError,
-            rf"workspace: {BOUNDARIES.CORE_CUT_BRIDGE_CEILING + 1} core-cut bridge \(ratchet ceiling {BOUNDARIES.CORE_CUT_BRIDGE_CEILING}\)",
-        ):
-            BOUNDARIES.verify_ceilings(self.root)
-        bridge_file.unlink()
+        bridge = self.write("crates/culprit-core/src/bridges.rs", "// bridge(core-cut): compatibility facade\n")
+        for verify in (BOUNDARIES.verify_no_core_cut_bridges, BOUNDARIES.verify_ceilings):
+            with self.subTest(verify=verify.__name__), self.assertRaisesRegex(
+                RuntimeError, r"workspace: 1 core-cut bridge \(ratchet ceiling 0\)",
+            ):
+                verify(self.root)
+        bridge.unlink()
 
     def write_window_owners(self):
         for relative in (
@@ -2821,6 +2977,26 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, r"Profile::legacy:.*Snapshot.*outside the profile type allow-list"):
                     self.measured("Profile", "engine-named spec result variant")
 
+    def test_cloud_discovery_profiles_exclude_capture_evidence_at_every_level(self):
+        model = "crates/culprit-model/src/"
+        self.write(model + "lib.rs", "pub mod profile; pub struct Snapshot;")
+        source = self.write(model + "profile.rs", """
+            pub struct Profile { connection: ConnectionProfile }
+            pub struct ConnectionProfile { cloud: Option<CloudDiscovery> }
+            pub struct CloudDiscovery { rds: RdsTag, azure: AzureDiscovery }
+            pub struct AzureDiscovery { flexible: FlexibleServerDiscovery }
+            pub struct FlexibleServerDiscovery { source: FlexibleEntraSource }
+            pub enum RdsTag { Exact(&'static str) }
+            pub enum FlexibleEntraSource { ServerProperty }
+        """)
+        original = source.read_text()
+        self.assertEqual(self.measured("Profile", "engine-named spec result variant"), [])
+        for field in ("rds: RdsTag", "flexible: FlexibleServerDiscovery", "source: FlexibleEntraSource"):
+            with self.subTest(field=field):
+                source.write_text(original.replace(field, "captured: crate::Snapshot"))
+                with self.assertRaisesRegex(RuntimeError, r"Snapshot.*outside the profile type allow-list"):
+                    self.measured("Profile", "engine-named spec result variant")
+
     def test_profile_walks_fields_callback_types_aliases_and_accessor_results(self):
         core = "crates/culprit-model/src/"
         self.write(core + "lib.rs", """
@@ -2836,7 +3012,9 @@ class ArchitectureCeilingTests(unittest.TestCase):
             }
             pub type AllowsRedirectTarget = fn(&str, &str, u16, &[(&str, &str)]) -> bool;
             pub struct PlanProfile { callback: fn(TypeParameters) -> Option<CheckSupport>, redirect: AllowsRedirectTarget }
-            pub struct ReportingProfile { activity: fn(&str, bool) -> SessionActivity }
+            pub type QueryLogDecoder = fn(&str) -> QueryLogStatus;
+            pub enum QueryLogStatus { Success, Failure(&'static str), Unknown }
+            pub struct ReportingProfile { activity: fn(&str, bool) -> SessionActivity, log: Option<QueryLogDecoder> }
             pub enum SessionActivity { Idle, Running }
             pub struct ServerPolicyInput<'a> { name: &'a str }
             pub type TypeParameters = Option<(u32, Option<u32>)>;
@@ -2854,6 +3032,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         for old, new, diagnostic in (
             ("witness: &str", "witness: &crate::Snapshot", "Snapshot is outside the profile type allow-list"),
             ("fn(TypeParameters)", "fn(crate::Snapshot)", "PlanProfile:.*Snapshot"),
+            ("fn(&str) -> QueryLogStatus", "fn(&str) -> crate::Snapshot", "profile type graph reaches crate::Snapshot"),
             ("fn(&str, &str, u16,", "fn(crate::Snapshot, &str, u16,", "profile type graph reaches crate::Snapshot"),
             ("Option<CheckSupport> { None }",
              "([u8; { 2 }], Option<crate::Snapshot>) { ([0; 2], None) }", "Profile::check:.*Snapshot"),
@@ -3367,6 +3546,50 @@ class ArchitectureCeilingTests(unittest.TestCase):
             cli.write_text(cli.read_text() + '\n[build-dependencies]\nsecond = { package = "culprit-store-second", version = "1" }')
             with self.assertRaisesRegex(RuntimeError, r"(?s)2 direct concrete store.*culprit-store-first.*culprit-store-second"):
                 BOUNDARIES.verify_ceilings(self.root)
+
+    def checker_with_seventh_engine(self):
+        # Load the checker exactly as CI would after an owner registers, without
+        # modifying the checkout or overriding any derived lists or patterns.
+        manifest = BOUNDARIES.ROOT / BOUNDARIES.ROSTER_PATH / "engines.toml"
+        expanded = self.write("engines.toml", manifest.read_text())
+        append_fixture_owner(expanded)
+        read = Path.read_text
+
+        def read_with_fixture(path, *args, **kwargs):
+            return read(expanded if path == manifest else path, *args, **kwargs)
+
+        checker = importlib.util.module_from_spec(SPEC)
+        with patch.object(Path, "read_text", read_with_fixture):
+            SPEC.loader.exec_module(checker)
+        return checker
+
+    def test_seventh_engine_cannot_escape_boundaries_by_spelling_its_tag_differently(self):
+        checker = self.checker_with_seventh_engine()
+        foundation = self.root / "crates/culprit-protocol"
+        self.write("crates/culprit-protocol/src/lib.rs", (
+            'const ID: &str = "fixture-seventh";\n'
+            'use fixture_seventh::Source;\n'
+            'type Native = FixtureSeventhPlanFacts;\n'
+        ))
+        rust = checker.RustSources(self.root)
+
+        def sites(owner=None):
+            return list(checker.foundation_engine_sites(self.root, foundation, rust, owner=owner))
+
+        self.assertEqual(len(sites()), 3)
+        self.assertEqual(len(sites("postgres")), 3)
+        self.assertEqual(sites("fixture-seventh"), [])
+        self.assertTrue(checker.ENGINE_FIELD.match("fixture_seventh_rows"))
+        self.assertTrue(checker.ENGINE_FIELD.match("fixtureSeventhRows"))
+        for path in ("fixture_seventh.rs", "fixture-seventh/items.rs", "registry/fixture_seventh/items.rs"):
+            self.assertEqual(checker.engine_path_owner(Path(path)), "fixture-seventh")
+        for fact in ("FixtureSeventhFact", "EngineFact::FixtureSeventh", "facts::fixture_seventh"):
+            self.assertIsNotNone(checker.engine_fact_pattern("postgres").fullmatch(fact))
+            self.assertIsNone(checker.engine_fact_pattern("fixture-seventh").fullmatch(fact))
+        for spelling in ("fixture-seventh", "fixture_seventh", "FixtureSeventh",
+                         "fixture-db", "fixture_db", "FixtureDb"):
+            with self.subTest(spelling=spelling):
+                self.assertIsNotNone(checker.NATIVE_ENGINE_OR_PRODUCT.fullmatch(spelling))
 
     def test_manifest_owner_drives_directory_type_and_fact_rules(self):
         self.write("crates/culprit-checks/src/example/rule.rs", "type Native = ExampleFact;")
@@ -5174,7 +5397,7 @@ class SemanticBoundaryTests(unittest.TestCase):
         registry = (BOUNDARIES.ROOT / "crates/culprit-workspace/src/registry.rs").read_text()
         model = (BOUNDARIES.ROOT / "crates/culprit-core/src/telemetry/state.rs").read_text()
         variants = BOUNDARIES._extract_pub_enum_variants(model, "SnapshotDataset")
-        shared = {name for name in variants if name.lower() not in BOUNDARIES.ENGINE_DIRS}
+        shared = {name for name in variants if BOUNDARIES.engine_tag(name) not in BOUNDARIES.ENGINE_DIRS}
         BOUNDARIES.verify_runtime_dataset_inventory(registry, shared)
         for mutation in ("", "SnapshotDataset::Other,", "SnapshotDataset::Tables, SnapshotDataset::Tables,"):
             with self.subTest(replacement=mutation), self.assertRaisesRegex(RuntimeError, "dataset inventory"):

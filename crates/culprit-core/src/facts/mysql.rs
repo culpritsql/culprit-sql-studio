@@ -3,7 +3,6 @@
 use culprit_mysql_knowledge::{
     capture_dataset::MysqlCaptureDataset as MysqlDataset,
     group_replication::MYSQL_GROUP_REPLICATION_SOURCE,
-    jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
     native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
     session_memory::SessionMemorySnapshot,
     source_question::MysqlQuestion,
@@ -17,7 +16,10 @@ use culprit_protocol::{
     ActivitySnapshotDescription, DefinitionContentKind, DefinitionReference, NativeReadContext, SourceReadHeader,
 };
 
-use crate::facts::EngineFact;
+use crate::facts::{
+    EngineFact,
+    recorded::{RecordedReads, recorded_reads},
+};
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
 use culprit_model::{MeasurementScope, error::Result};
@@ -404,65 +406,10 @@ pub fn set_cluster_health(snapshot: &mut Snapshot, value: Option<ClusterHealth>)
     );
 }
 
-pub fn group_replication(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
-    snapshot
-        .observations
-        .iter()
-        .filter_map(|obs| match &obs.body {
-            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::GroupReplication(v))) => Some(v.clone()),
-            _ => None,
-        })
-        .collect()
-}
+pub const GROUP_REPLICATION: RecordedReads =
+    recorded_reads!(Mysql, MysqlFact::GroupReplication, MYSQL_GROUP_REPLICATION_SOURCE, Server);
 
-pub fn set_group_replication(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot
-        .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mysql(MysqlFact::GroupReplication(_)))));
-    for read in list {
-        snapshot.observations.push(Observation::server(
-            MYSQL_GROUP_REPLICATION_SOURCE,
-            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::GroupReplication(read))),
-        ));
-    }
-}
-
-pub fn append_group_replication(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    let mut list = group_replication(snapshot);
-    append_recorded_operational_read(&mut list, read)?;
-    set_group_replication(snapshot, list);
-    Ok(())
-}
-
-pub fn galera(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
-    snapshot
-        .observations
-        .iter()
-        .filter_map(|obs| match &obs.body {
-            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::Galera(v))) => Some(v.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-pub fn set_galera(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot
-        .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mysql(MysqlFact::Galera(_)))));
-    for read in list {
-        snapshot.observations.push(Observation::server(
-            source_id::CLUSTER_HEALTH,
-            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::Galera(read))),
-        ));
-    }
-}
-
-pub fn append_galera(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    let mut list = galera(snapshot);
-    append_recorded_operational_read(&mut list, read)?;
-    set_galera(snapshot, list);
-    Ok(())
-}
+pub const GALERA: RecordedReads = recorded_reads!(Mysql, MysqlFact::Galera, source_id::CLUSTER_HEALTH, Server);
 
 pub fn scheduled_events(snapshot: &Snapshot) -> Option<(&MysqlEventsSnapshot, bool)> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
@@ -473,38 +420,9 @@ pub fn scheduled_events(snapshot: &Snapshot) -> Option<(&MysqlEventsSnapshot, bo
     })
 }
 
-pub fn set_scheduled_events(snapshot: &mut Snapshot, value: Option<(Box<MysqlEventsSnapshot>, bool)>) {
-    set_singleton(
-        snapshot,
-        MYSQL_SCHEDULED_EVENTS_SOURCE,
-        MeasurementScope::Database,
-        |f| matches!(f, MysqlFact::ScheduledEvents { .. }),
-        value.map(|(snapshot, read_complete)| MysqlFact::ScheduledEvents { snapshot, read_complete }),
-    );
-}
-
-pub fn take_scheduled_events(snapshot: &mut Snapshot) -> Option<(Box<MysqlEventsSnapshot>, bool)> {
-    let idx = snapshot.observations.iter().position(|obs| {
-        matches!(&obs.body, ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ScheduledEvents { .. })))
-    })?;
-    match snapshot.observations.remove(idx).body {
-        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete })) => {
-            Some((snapshot, read_complete))
-        }
-        _ => None,
-    }
-}
-
 pub fn error_log(snapshot: &Snapshot) -> Option<&MysqlErrorLogSnapshot> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
         ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ErrorLog(v))) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-pub fn error_log_mut(snapshot: &mut Snapshot) -> Option<&mut MysqlErrorLogSnapshot> {
-    snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ErrorLog(v))) => Some(v.as_mut()),
         _ => None,
     })
 }
@@ -523,13 +441,6 @@ pub fn set_error_log(snapshot: &mut Snapshot, value: Option<MysqlErrorLogSnapsho
 pub fn session_memory(snapshot: &Snapshot) -> Option<&SessionMemorySnapshot> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
         ObservationBody::Engine(EngineFact::Mysql(MysqlFact::SessionMemorySnapshot(v))) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-pub fn session_memory_mut(snapshot: &mut Snapshot) -> Option<&mut SessionMemorySnapshot> {
-    snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::SessionMemorySnapshot(v))) => Some(v.as_mut()),
         _ => None,
     })
 }

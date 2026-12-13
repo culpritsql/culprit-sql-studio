@@ -1,8 +1,13 @@
-//! Choose catalog heads only from already qualified originals.
+//! Select a single catalog head per dataset at the acquisition cutoff. Native scope
+//! qualification comes from the source owner and never follows from the clock alone.
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{
+    Result,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, StatisticsInfo, TableStat},
+    derived_diagnosis::DerivedContextIssue as Issue,
+    error_detail::DeliveryProblem,
     finding::CatalogObjectRef,
+    locate_error,
     resources::SequenceCapacity,
 };
 
@@ -14,17 +19,61 @@ pub struct CatalogCandidate<'a, Original: ?Sized, Dataset> {
 }
 
 pub struct CatalogHeads<'a, Original: ?Sized, Dataset> {
+    as_of: DateTime<FixedOffset>,
+    primary: Option<Dataset>,
     entries: Vec<(CatalogCandidate<'a, Original, Dataset>, bool)>,
+    issues: Vec<Issue>,
 }
 
-impl<Original: ?Sized, Dataset> Default for CatalogHeads<'_, Original, Dataset> {
-    fn default() -> Self {
-        Self { entries: Vec::new() }
+impl<'a, Original: ?Sized, Dataset: Eq + Copy> CatalogHeads<'a, Original, Dataset> {
+    /// A supplemental catalog must have finished by the beginning of the primary observation.
+    pub fn as_of(clock: &str) -> Result<Self> {
+        let as_of =
+            DateTime::parse_from_rfc3339(clock).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+        Ok(Self { as_of, primary: None, entries: Vec::new(), issues: Vec::new() })
     }
-}
 
-impl<'a, Original: ?Sized, Dataset: Eq> CatalogHeads<'a, Original, Dataset> {
-    pub fn offer(&mut self, candidate: CatalogCandidate<'a, Original, Dataset>) {
+    /// A standalone catalog is itself the requested head. Its companions may include
+    /// simultaneous observations, but they cannot substitute for or displace it.
+    pub fn with_primary(original: &'a Original, dataset: Dataset, until: &str) -> Result<Self> {
+        let mut heads = Self::as_of(until)?;
+        heads.primary = Some(dataset);
+        heads.offer(CatalogCandidate { original, dataset, input: 0, until: heads.as_of });
+        Ok(heads)
+    }
+
+    pub fn consider(
+        &mut self,
+        original: &'a Original,
+        dataset: Dataset,
+        input: usize,
+        until: &str,
+        same_scope: bool,
+    ) -> Result<()> {
+        if !same_scope {
+            self.issue(Issue::UnqualifiedCatalogScope);
+            return Ok(());
+        }
+        let Ok(until) = DateTime::parse_from_rfc3339(until) else {
+            self.issue(Issue::UnknownCatalogClock);
+            return Ok(());
+        };
+        if until > self.as_of {
+            self.issue(Issue::CatalogNotRetainedAsOf);
+        } else if self.primary != Some(dataset) {
+            let input = input.try_into().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+            self.offer(CatalogCandidate { original, dataset, input, until });
+        }
+        Ok(())
+    }
+
+    fn issue(&mut self, issue: Issue) {
+        if !self.issues.contains(&issue) {
+            self.issues.push(issue);
+        }
+    }
+
+    fn offer(&mut self, candidate: CatalogCandidate<'a, Original, Dataset>) {
         use std::cmp::Ordering;
 
         if let Some((head, ambiguous)) = self.entries.iter_mut().find(|(head, _)| head.dataset == candidate.dataset) {
@@ -41,8 +90,12 @@ impl<'a, Original: ?Sized, Dataset: Eq> CatalogHeads<'a, Original, Dataset> {
         }
     }
 
-    pub fn finish(self) -> impl Iterator<Item = (CatalogCandidate<'a, Original, Dataset>, bool)> {
-        self.entries.into_iter()
+    pub fn finish(mut self) -> (Vec<CatalogCandidate<'a, Original, Dataset>>, Vec<Issue>) {
+        if self.entries.iter().any(|(_, ambiguous)| *ambiguous) {
+            self.issue(Issue::AmbiguousCatalog);
+        }
+        let selected = self.entries.into_iter().filter_map(|(head, ambiguous)| (!ambiguous).then_some(head)).collect();
+        (selected, self.issues)
     }
 }
 
@@ -154,23 +207,39 @@ mod tests {
 
     #[test]
     fn only_a_newer_head_clears_an_ambiguous_clock() {
-        let clock = |second| DateTime::parse_from_rfc3339(&format!("2026-01-01T00:00:0{second}Z")).unwrap();
-        let candidate =
-            |input, second| CatalogCandidate { dataset: "tables", original: &(), input, until: clock(second) };
-        let mut heads = CatalogHeads::default();
-        for row in [candidate(0, 3), candidate(1, 3), candidate(2, 2)] {
-            heads.offer(row);
-        }
-        let (head, ambiguous) = heads.finish().next().unwrap();
-        assert_eq!(head.input, 0);
-        assert!(ambiguous);
+        let select = |last| {
+            let mut heads = CatalogHeads::as_of("2026-01-01T00:00:04Z").unwrap();
+            for (input, second) in [3, 3, last].into_iter().enumerate() {
+                let until = format!("2026-01-01T00:00:0{second}Z");
+                heads.consider(&(), "tables", input, &until, true).unwrap();
+            }
+            heads
+        };
+        let ambiguous = select(2);
+        assert_eq!(ambiguous.entries[0].0.input, 0);
+        let (selected, issues) = ambiguous.finish();
+        assert!(selected.is_empty());
+        assert_eq!(issues, [Issue::AmbiguousCatalog]);
 
-        let mut heads = CatalogHeads::default();
-        for row in [candidate(0, 3), candidate(1, 3), candidate(2, 4)] {
-            heads.offer(row);
-        }
-        let (head, ambiguous) = heads.finish().next().unwrap();
-        assert_eq!(head.input, 2);
-        assert!(!ambiguous);
+        let (selected, issues) = select(4).finish();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].input, 2);
+        assert!(issues.is_empty());
+    }
+
+    #[test]
+    fn catalog_primary_is_pinned_and_companion_clocks_keep_input_positions_and_reasons() {
+        let cutoff = "2026-01-01T00:00:04Z";
+        let mut heads = CatalogHeads::with_primary("chosen", "tables", cutoff).unwrap();
+        heads.consider("same time", "tables", 1, cutoff, true).unwrap();
+        heads.consider("foreign", "columns", 2, cutoff, false).unwrap();
+        heads.consider("unknown", "columns", 3, "invalid", true).unwrap();
+        heads.consider("future", "columns", 4, "2026-01-01T00:00:04.000000001Z", true).unwrap();
+        heads.consider("foreign", "columns", 5, "invalid", false).unwrap();
+        heads.consider("companion", "columns", 6, "2026-01-01T03:00:04+03:00", true).unwrap();
+        let (selected, issues) = heads.finish();
+        let identities = selected.iter().map(|head| (head.input, head.original)).collect::<Vec<_>>();
+        assert_eq!(identities, [(0, "chosen"), (6, "companion")]);
+        assert_eq!(issues, [Issue::UnqualifiedCatalogScope, Issue::UnknownCatalogClock, Issue::CatalogNotRetainedAsOf]);
     }
 }

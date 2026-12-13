@@ -10,11 +10,13 @@ use culprit_model::dialect::Dialect;
 use culprit_model::profile::{
     CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, DateCastIndexUse, EvidenceValues,
     PlanCoverageWording, PlanProfile, RefusalKeys, ReportingProfile, ServerPolicyInput, StatementMetricValues,
-    default_missing_connection_signal_reason, default_missing_unfinished_runs_reason, no_storage_latency_samples,
     validate_numeric_session_id,
 };
 #[cfg(feature = "native-profile")]
-use culprit_model::profile::{WaitPolicyPeriod, storage_file_name};
+use culprit_model::profile::{
+    WaitPolicyPeriod, default_missing_connection_signal_reason, default_missing_unfinished_runs_reason,
+    no_storage_latency_samples, storage_file_name,
+};
 use culprit_model::{
     Ability, CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
     ConstraintValidation, CounterResetBasis, EngineAbilities, Fix, IndexState, IndexWriteAccounting, LockCapture,
@@ -106,7 +108,13 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     entra_allowed_host_suffixes: &[],
     allows_redirect_target: None,
     azure_database_label: "SQLite",
-    azure_resource_type: None,
+    #[cfg(feature = "native-profile")]
+    cloud_discovery: Some(&culprit_model::profile::CloudDiscovery {
+        azure: Err(culprit_model::catalog_key!("engine.connstr.sqlite_path")),
+        rds: Err(culprit_model::catalog_key!("engine.connstr.sqlite_path")),
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    cloud_discovery: None,
     read_safety: &READ_SAFETY,
 };
 
@@ -221,6 +229,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
 
 static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     capability_labels: &[],
+    query_log_status: Some(crate::query_log::status),
     index_write_accounting: IndexWriteAccounting::Changes,
     uuid_storage: None,
     evidence_presentation: EvidenceValues {
@@ -338,7 +347,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         query_plans_or_regression: false,
         failing_query: false,
         large_rows_or_log_or_planning: false,
-        untrusted_or_query_family: false,
     },
     preserves_generated_index_name_case: PLAN_POLICY.preserves_generated_index_name_case,
     requires_sharding_for_index_catalog: PLAN_POLICY.requires_sharding_for_index_catalog,
@@ -378,9 +386,13 @@ static REPORTING: ReportingProfile = ReportingProfile {
     signal_scope: |_, _| MeasurementScope::Database,
     #[cfg(feature = "native-profile")]
     native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        constraints: None,
         scoped_signal_label: |_, _| None,
         storage_file_label: storage_file_name,
         wait_report_scope_and_source,
+        missing_storage_latency_reason: no_storage_latency_samples,
+        missing_connection_signal_reason: default_missing_connection_signal_reason,
+        missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
         retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
         retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
         retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
@@ -395,9 +407,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         catalog_key!("core.engines.sqlite.limitation.wal"),
     ],
     wait_not_per_statement,
-    missing_storage_latency_reason: no_storage_latency_samples,
-    missing_connection_signal_reason: default_missing_connection_signal_reason,
-    missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
     workload_window_start_is_exact_reset: false,
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,

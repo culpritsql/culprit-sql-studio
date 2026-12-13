@@ -17,7 +17,9 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_model::{NativeActivityIdentity, error::Result, identity::FocusedRequestMembership};
 use culprit_model::{blocking::OutputBlockingStatus, limits::OperationGuard};
+use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mssql_portable::reports::memory::OutputGrantRetentionStatus;
 use culprit_mssql_provider::native_test_support::{self, OUTPUT_STREAM_ROWS, OutputRetentionFixture, SourceEndpoint};
 use culprit_protocol::{CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
 use culprit_read::cancellation::CollectionCancellation;
@@ -348,8 +350,7 @@ fn build_grant_answer(
     let r_orig = result.verified_original()?;
     let refs = (0..r_orig.records().len()).map(|i| r_orig.reference(i)).collect::<Result<Vec<_>>>()?;
     let pairs = refs.iter().zip(r_orig.records()).map(|(r, row)| (r, row.row())).collect::<Vec<_>>();
-    OutputGrantRetentionAnswer::from_originals(
-        focus,
+    focus.output_grant_answer(
         b_orig.source(),
         b_orig.records()[b_pos].row(),
         r_orig.source(),

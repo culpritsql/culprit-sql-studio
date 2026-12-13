@@ -114,7 +114,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     entra_allowed_host_suffixes: &[],
     allows_redirect_target: None,
     azure_database_label: "",
-    azure_resource_type: None,
+    cloud_discovery: None,
     read_safety: &READ_SAFETY,
 };
 
@@ -201,6 +201,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
 
 static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     capability_labels: &[],
+    query_log_status: None,
     index_write_accounting: IndexWriteAccounting::Changes,
     uuid_storage: None,
     evidence_presentation: EvidenceValues {
@@ -253,7 +254,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         query_plans_or_regression: false,
         failing_query: false,
         large_rows_or_log_or_planning: false,
-        untrusted_or_query_family: false,
     },
     preserves_generated_index_name_case: false,
     requires_sharding_for_index_catalog: false,
@@ -295,9 +295,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     page_size_kb: None,
     limitation_keys: &[],
     wait_not_per_statement: |_, _| unreachable!(),
-    missing_storage_latency_reason: |_, _, _| unreachable!(),
-    missing_connection_signal_reason: |_| unreachable!(),
-    missing_unfinished_runs_reason: |_, _, _| unreachable!(),
     workload_window_start_is_exact_reset: false,
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,

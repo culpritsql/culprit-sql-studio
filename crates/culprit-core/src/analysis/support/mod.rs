@@ -179,15 +179,8 @@ pub(crate) fn fits_index_filter(
 }
 
 pub(crate) fn writes_per_day(snapshot: &Snapshot, schema: &str, table: &str) -> Option<f64> {
-    let base = snapshot.indexes_on(schema, table).find(|i| i.is_clustered || i.is_primary_key).and_then(|i| i.writes);
-    let row_writes = snapshot
-        .table(schema, table)
-        .and_then(|t| Some(t.inserts? + t.updates.unwrap_or(0.0) + t.deletes.unwrap_or(0.0)));
-    culprit_check_kit::index_findings::table_writes_per_day(
-        base,
-        row_writes,
-        snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
-    )
+    let (total, days) = crate::analysis::indexes::measured_writes(snapshot, schema, table)?;
+    culprit_check_kit::index_findings::table_writes_per_day(total, days)
 }
 
 use culprit_mssql::included_columns::LargeIncludes;
@@ -257,17 +250,6 @@ pub fn create_filtered_index_sql_in(
         filter,
         profile,
     )
-}
-
-pub fn drop_index_for_snapshot_in(
-    snapshot: &Snapshot,
-    schema: &str,
-    table: &str,
-    index: &str,
-    profile: &culprit_model::Profile,
-) -> Option<culprit_model::AdviceSql> {
-    let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
-    culprit_check_kit::index_findings::drop_index_for_table_in(kind, schema, table, index, profile)
 }
 
 pub fn counter_days(snapshot: &Snapshot) -> Option<f64> {

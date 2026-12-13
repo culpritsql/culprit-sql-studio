@@ -252,7 +252,6 @@ pub struct CheckSupport {
     pub query_plans_or_regression: bool,
     pub failing_query: bool,
     pub large_rows_or_log_or_planning: bool,
-    pub untrusted_or_query_family: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

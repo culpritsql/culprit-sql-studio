@@ -11,6 +11,7 @@
       "check.sqlite_wal.info.title": "53d47cace3f4ea6ed2acd70845c378d0ef258886caec31a2754d4569805e83b4",
       "check.sqlite_wal.title": "3cac3231cedfc9ff701031795133fa907d28f09368217cd36a01eb0fefa9beba",
       "common.bring_back.sqlite": "f1c9e930043b37b84dda7f1644024798b21fd9ffcbfe51dd4384a6c49f025327",
+      "ui.schema_model.virtual_missing": "5c327710ef8740d0c2b55020fddf41fd19fb1b13b9ade58d1079a036ad7806dd",
       "view.dashboard.replication.none_sqlite": "5b718db3693abe72657d3f433c79c3cc59284e71f653600ec6836f4a7c68a676",
       "view.dashboard.waits.sqlite": "61bec10b3847e52680a985efcd98052c06a70f95cf5e48f210d022c5b6592fac",
       "view.waits.source.sqlite": "cafa80b397636cf3b9b8bb5ffe5cc63840ea2a1eefcfc80a9ebc9e214a85fa41"
@@ -26,6 +27,7 @@
   "check.sqlite_wal.info.title": "SQLite WAL 文件大小与增长",
   "check.sqlite_wal.title": "SQLite WAL 文件占用 {size}",
   "common.bring_back.sqlite": "{index} 已包含这些键列，在 SQLite 中只能通过重建索引来恢复；如果此前是因为无查询读取而将其搁置，那么下方的查询现在将会用到它。",
+  "ui.schema_model.virtual_missing": "未采集虚拟表的原始定义。重建前请先从数据库中读取其定义。",
   "view.dashboard.replication.none_sqlite": "SQLite 文件没有副本，不会发生复制滞后。",
   "view.dashboard.waits.sqlite": "SQLite 不记录等待事件：它没有服务器进程，等待锁的写入操作会在应用端收到 SQLITE_BUSY。",
   "view.waits.source.sqlite": "SQLite 不记录等待"

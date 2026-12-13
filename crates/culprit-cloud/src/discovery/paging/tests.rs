@@ -265,6 +265,105 @@ fn flexible() -> Value {
     json!({"id":SERVER,"name":"pg-demo","type":"microsoft.dbforpostgresql/flexibleservers",
         "location":"west","resourceGroup":"rg","subscriptionId":"s","entra":"Enabled","state":"Ready"})
 }
+static ALTERNATE: EngineId = EngineId::from_static("alternate-owner");
+
+fn alternate_roster(also_builtin: bool) -> Roster {
+    let builtin = culprit_portable_roster::builtin_roster();
+    let pg = builtin.require(&engine_ids::POSTGRES).unwrap().spec();
+    let alternate: &'static Profile = Box::leak(Box::new(Profile { id: &ALTERNATE, ..*pg }));
+    Roster::new([alternate].into_iter().chain(also_builtin.then_some(pg)), &[]).unwrap()
+}
+
+#[tokio::test]
+async fn discovery_policy_follows_the_admitted_resource_owner_and_skips_hidden_databases() {
+    let roster = alternate_roster(false);
+    let fake = Fake::default();
+    fake.graph.lock().unwrap().push_back(Ok(json!({"data":[flexible()]})));
+    let names = json!({"value":[{"name":"postgres"},{"name":"azure_sys"},{"name":"orders"}]});
+    fake.arm.lock().unwrap().extend([Ok(names.clone()), Ok(names)]);
+    let result = azure_with(&fake, &[], deadline(), DiscoveryScope::Preview(&roster)).await.unwrap();
+    assert_eq!(*fake.arm_calls.lock().unwrap(), [format!("{MANAGEMENT}{SERVER}/databases?api-version=2024-08-01")]);
+    assert_eq!(result.items.len(), 1);
+    let row = &result.items[0];
+    assert_eq!(row.engine, ALTERNATE);
+    assert_eq!(row.host, "pg-demo.postgres.database.azure.com");
+    assert_eq!(row.database, "orders");
+    assert_eq!(row.auth, AuthKind::ENTRA);
+    assert!(!result.has_more);
+}
+
+#[tokio::test]
+async fn discovery_policy_never_picks_the_first_of_two_azure_owners() {
+    let roster = alternate_roster(true);
+    let fake = Fake::default();
+    fake.graph.lock().unwrap().push_back(Ok(json!({"data":[flexible()]})));
+    fake.arm.lock().unwrap().extend([Ok(json!({"value":[]})), Ok(json!({"value":[]}))]);
+    let result = azure_with(&fake, &[], deadline(), DiscoveryScope::Preview(&roster)).await.unwrap();
+    assert!(result.items.is_empty());
+    assert!(result.has_more);
+    assert!(fake.arm_calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn discovery_policy_uses_rds_tags_only_when_one_owner_claims_them() {
+    for ambiguous in [false, true] {
+        let roster = alternate_roster(ambiguous);
+        let fake = Fake::default();
+        let mut writer = instance(1);
+        writer["Endpoint"]["Address"] = json!("writer.abc123.us-east-1.rds.amazonaws.com");
+        writer["IAMDatabaseAuthenticationEnabled"] = json!(true);
+        fake.aws.lock().unwrap().extend([
+            identity(),
+            Ok(json!({"DBInstances":[writer]})),
+            Ok(json!({"DBClusters":[{
+                "DBClusterIdentifier":"cluster", "Engine":"Aurora-PostgreSQL",
+                "Endpoint":"cluster.abc123.us-east-1.rds.amazonaws.com", "Port":5432,
+            }]})),
+        ]);
+        let result = aws_with(&fake, &region(), &[], deadline(), DiscoveryScope::Preview(&roster)).await.unwrap();
+        assert_eq!(result.has_more, ambiguous);
+        if ambiguous {
+            assert!(result.items.is_empty());
+        } else {
+            assert_eq!(result.items.len(), 2);
+            assert!(result.items.iter().all(|row| row.engine == ALTERNATE));
+            assert_eq!(result.items[0].auth, AuthKind::AWS_IAM);
+            assert_eq!(result.items[1].auth, AuthKind::PASSWORD);
+        }
+    }
+}
+
+#[tokio::test]
+async fn discovery_policy_keeps_administrator_lookup_and_default_host_with_the_declaring_owner() {
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+    let id = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.DBforMySQL/flexibleServers/orders";
+    let mut server = flexible();
+    server["type"] = json!("Microsoft.DBforMySQL/flexibleServers");
+    server["name"] = json!("orders");
+    server["id"] = json!(id);
+    for (administrators, auth) in [(vec![], AuthKind::PASSWORD), (vec![json!({"name":"reader"})], AuthKind::ENTRA)] {
+        let fake = Fake::default();
+        fake.graph.lock().unwrap().push_back(Ok(json!({"data":[server]})));
+        fake.arm
+            .lock()
+            .unwrap()
+            .extend([Ok(json!({"value":administrators})), Ok(json!({"value":[{"name":"mysql"},{"name":"shop"}]}))]);
+        let result = azure_with(&fake, &[], deadline(), DiscoveryScope::Preview(&roster)).await.unwrap();
+        assert_eq!(
+            *fake.arm_calls.lock().unwrap(),
+            [
+                format!("{MANAGEMENT}{id}/administrators?api-version=2023-12-30"),
+                format!("{MANAGEMENT}{id}/databases?api-version=2023-12-30"),
+            ]
+        );
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].host, "orders.mysql.database.azure.com");
+        assert_eq!(result.items[0].database, "shop");
+        assert_eq!(result.items[0].auth, auth);
+        assert!(!result.has_more);
+    }
+}
+
 #[tokio::test]
 async fn flexible_server_and_database_pages_reach_later_matches() {
     let fake = Fake::default();
@@ -417,9 +516,10 @@ fn database_case_is_preserved_and_provider_sized_pages_are_enforced() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut search = Search::new(&[], deadline(), DiscoveryScope::Preview(&roster));
     let profile = roster.require(&engine_ids::POSTGRES).unwrap().spec();
+    let azure = profile.azure_discovery().unwrap();
     search.accept([
-        flexible_database(&server, &engine_ids::POSTGRES, profile, "Reports".into(), true),
-        flexible_database(&server, &engine_ids::POSTGRES, profile, "reports".into(), true),
+        flexible_database(&server, profile, azure, "Reports".into(), true).unwrap(),
+        flexible_database(&server, profile, azure, "reports".into(), true).unwrap(),
     ]);
     assert_eq!(search.result.items.len(), 2, "Distinct PostgreSQL databases must not collapse");
     assert!(graph_entries(&json!({"data":vec![Value::Null;PAGE_SIZE+1]})).is_err());

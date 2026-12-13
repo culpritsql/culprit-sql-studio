@@ -36,6 +36,12 @@ impl GrantRoster<'_> {
                 .all(|identity| identity.is_valid() && Some(identity) != self.subject && identities.insert(identity))
     }
 
+    fn covers(self, count: usize, contains: impl Fn(&NativeIdentity) -> bool) -> bool {
+        count == self.peers.len() + usize::from(self.subject.is_some())
+            && self.subject.is_none_or(&contains)
+            && self.peers.iter().all(contains)
+    }
+
     fn contains<Request>(self, role: GrantRole, row: &ExecutionGrantObservation<Request>) -> bool {
         self.resource == row.resource.as_ref()
             && match role {
@@ -163,11 +169,46 @@ impl<'a> GrantPoint<'a> {
         if let Some(roster) = self.roster
             && (roster.subject != subject.map(|(_, row)| &row.identity)
                 || roster.resource != subject.and_then(|(_, row)| row.resource.as_ref())
-                || identities.len() != roster.peers.len() + usize::from(roster.subject.is_some())
-                || !roster.peers.iter().all(|id| identities.contains(id)))
+                || !roster.covers(identities.len(), |id| identities.contains(id)))
         {
             return Err(invalid());
         }
         Ok(subject.map(|(index, _)| index))
+    }
+}
+
+/// Cross-page membership for previously validated grants. A per-row check
+/// cannot prove that the declared subject and every peer were retained.
+#[derive(Default)]
+pub struct GrantReferences {
+    identities: BTreeSet<NativeIdentity>,
+    point: Option<String>,
+    source: Option<String>,
+    invalid: bool,
+}
+
+impl GrantReferences {
+    pub fn record<Request>(&mut self, row: &ExecutionGrantObservation<Request>) {
+        let Ok(point) = culprit_protocol::canonical_time(&row.observed_at) else {
+            self.invalid = true;
+            return;
+        };
+        if self.identities.len() >= MAX_REQUEST_MEMORY_OBSERVATIONS
+            || !self.identities.insert(row.identity.clone())
+            || self.point.as_ref().is_some_and(|previous| previous != &point)
+            || self.source.as_ref().is_some_and(|previous| previous != &row.source)
+        {
+            self.invalid = true;
+        }
+        self.point = Some(point);
+        self.source = Some(row.source.clone());
+    }
+
+    pub fn complete(&self, point: &GrantPoint<'_>, records: u32) -> bool {
+        !self.invalid
+            && self.identities.len() == records as usize
+            && point.roster.is_some_and(|roster| {
+                roster.covers(self.identities.len(), |identity| self.identities.contains(identity))
+            })
     }
 }

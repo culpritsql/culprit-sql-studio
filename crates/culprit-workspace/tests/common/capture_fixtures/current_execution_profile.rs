@@ -1,9 +1,9 @@
 //! Controlled native-shaped originals. Only the ordinary canonical writer/EOF reader produces proof handles.
 use super::{
-    ActivityRequestFocus, ActivityWait, CollectionDescription, CurrentExecutionProfileAnswer, DiagnosticEpisode,
-    DiagnosticReport, DiagnosticScope, DiagnosticSignal, ExportedRecord, FocusedSnapshotHeader,
-    MssqlCurrentExecutionProfilePoint, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
+    ActivityRequestFocus, ActivityWait, CollectionDescription, DiagnosticEpisode, DiagnosticReport, DiagnosticScope,
+    DiagnosticSignal, ExportedRecord, FocusedSnapshotHeader, MssqlCurrentExecutionProfilePoint, SnapshotCaptureHeader,
+    SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence};
 use culprit_evidence::original_projection::OriginalProjection;
@@ -25,6 +25,7 @@ use culprit_mssql::request_work::{
     original::MssqlCurrentRequestPlan,
     workers::{MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait},
 };
+use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
@@ -454,15 +455,9 @@ fn fixture_from_basis(
     let reference =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled-profile-result"), &row, 0).unwrap();
     let capture = reference.capture_ref();
-    let answer = CurrentExecutionProfileAnswer::from_originals(
-        &focus,
-        &basis_source,
-        &basis,
-        &source,
-        &capture,
-        &[(&reference, &row)],
-    )
-    .unwrap();
+    let answer = focus
+        .current_execution_profile_answer(&basis_source, &basis, &source, &capture, &[(&reference, &row)])
+        .unwrap();
     ExecutionProfileFixture {
         basis_source,
         basis,

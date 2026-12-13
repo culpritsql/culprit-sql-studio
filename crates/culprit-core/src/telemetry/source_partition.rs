@@ -92,7 +92,7 @@ impl CollectionDescription {
             return self.has_qualified_instance_activity();
         }
         if let SourceObservation::SampleHistory { header, scope: Some(scope) } = &self.observation {
-            return scope.is_valid_sample_scope(self, header);
+            return scope.source_history(self, header).is_some();
         }
         if self.source == MSSQL_READABLE_RESOURCE_HISTORY_SOURCE
             || self.source == MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE

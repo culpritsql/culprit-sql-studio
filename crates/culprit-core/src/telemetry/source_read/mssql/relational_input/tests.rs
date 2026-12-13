@@ -1,7 +1,4 @@
-use super::{
-    MssqlAnswer, MssqlPrerequisite, RelationalInputAnswer, RelationalInputGap, RelationalInputSelection,
-    TelemetryRecord,
-};
+use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DIAGNOSTIC_CONTROLLER_VERSION,
     DiagnosticCheckpoint, DiagnosticCurrentRequestWorkRow, DiagnosticEpisode, DiagnosticFocusPlan, DiagnosticReport,
@@ -19,6 +16,9 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
+};
+use culprit_mssql::source_read::relational_input::{
+    RelationalInputAnswer, RelationalInputGap, RelationalInputSelection,
 };
 use culprit_mssql::{
     plan_cache::{
@@ -309,15 +309,15 @@ fn result(
 }
 fn answer(f: &Fixture, generation: Option<&str>) -> RelationalInputAnswer {
     let (source, capture, rows) = result(f, generation);
-    RelationalInputAnswer::from_originals(
-        &f.focus,
-        &f.basis_source,
-        &f.basis,
-        &source,
-        &capture,
-        &rows.iter().map(|(reference, row)| (reference, row)).collect::<Vec<_>>(),
-    )
-    .unwrap()
+    f.focus
+        .relational_input_answer(
+            &f.basis_source,
+            &f.basis,
+            &source,
+            &capture,
+            &rows.iter().map(|(reference, row)| (reference, row)).collect::<Vec<_>>(),
+        )
+        .unwrap()
 }
 #[test]
 fn adverse_original_and_exact_current_plan_share_local_scope_without_manufactured_global_incarnation() {
@@ -477,6 +477,33 @@ fn selected_unavailable_body_remains_answered_context_without_runtime_or_harm_cl
     assert!(!SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(Box::new(answer))).matches_focus(&foreign));
 }
 #[test]
+fn relational_input_history_distinguishes_unavailable_absent_and_replaced_plans() {
+    use culprit_model::message;
+    let f = fixture();
+    for (generation, expected) in [
+        (Some("9007199254740993"), message!("view.relational_input_question.plan_unavailable")),
+        (None, message!("view.relational_input_question.not_observed")),
+        (Some("2"), message!("view.relational_input_question.changed")),
+    ] {
+        let answer = answer(&f, generation);
+        let reasons = answer.incident_history_words();
+        assert_eq!(reasons[0], expected);
+        assert_eq!(reasons[2], message!("view.relational_input_question.execution_limit"));
+        assert_eq!(
+            reasons[3..],
+            [
+                message!("view.relational_input_question.gap.plan"),
+                message!("view.relational_input_question.gap.values"),
+                message!("view.relational_input_question.gap.rows"),
+                message!("view.relational_input_question.gap.work"),
+                message!("view.relational_input_question.gap.waits"),
+                message!("view.relational_input_question.gap.statistics")
+            ]
+        );
+    }
+}
+
+#[test]
 fn completed_absence_and_changed_incarnation_are_distinct_and_neither_substitutes_originals() {
     let f = fixture();
     assert!(matches!(answer(&f, None).selection, RelationalInputSelection::NotObserved));
@@ -491,15 +518,15 @@ fn completed_absence_and_changed_incarnation_are_distinct_and_neither_substitute
     };
     execution.observed_from = "2020-01-01T11:00:00Z".into();
     assert!(
-        RelationalInputAnswer::from_originals(
-            &f.focus,
-            &f.basis_source,
-            &f.basis,
-            &source,
-            &capture,
-            &rows.iter().map(|(reference, row)| (reference, row)).collect::<Vec<_>>()
-        )
-        .is_err()
+        f.focus
+            .relational_input_answer(
+                &f.basis_source,
+                &f.basis,
+                &source,
+                &capture,
+                &rows.iter().map(|(reference, row)| (reference, row)).collect::<Vec<_>>()
+            )
+            .is_err()
     );
 }
 

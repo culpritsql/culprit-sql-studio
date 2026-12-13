@@ -1,0 +1,136 @@
+//! The saved execution profile is valid only for the original request, current-work receipt and observed point.
+use crate::request_work::execution_profile::{
+    CURRENT_EXECUTION_PROFILE_SOURCE, CurrentExecutionProfileEvidence, ExecutionFocus, ExecutionProfileAvailability,
+    MssqlCurrentExecutionProfilePoint, ParallelOperatorContext,
+};
+use culprit_model::{
+    ObservationBounds, Result,
+    i18n::{Message, ReportText},
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    locate_error,
+};
+use culprit_protocol::{
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
+    NativeRecordIdentity, TelemetryStream,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Shared source-free report used by the persisted answer, developer fields and ordinary local consumers.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+pub struct CurrentExecutionProfileReport {
+    pub context: NativeReadContext,
+    pub source_state: culprit_model::coverage::SourceState,
+    pub evidence: CurrentExecutionProfileEvidence,
+    /// Exact operator work and independently checked task state; never an exclusive active-operator verdict.
+    pub parallel_context: ParallelOperatorContext,
+    pub summary: String,
+    pub mechanisms: Vec<String>,
+    pub investigation: ReportText,
+    pub verify: ReportText,
+    pub limitations: Vec<ReportText>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct CurrentExecutionProfileAnswer {
+    pub basis: DiagnosticEvidenceRef,
+    pub basis_context: NativeReadContext,
+    pub current_work: DiagnosticEvidenceRef,
+    pub prerequisite_observed_until: String,
+    pub result: DiagnosticCaptureRef,
+    pub result_context: NativeReadContext,
+    pub observation: DiagnosticEvidenceRef,
+    pub observed_at: String,
+    pub checked_until: String,
+    pub binding: FocusedRequestBinding,
+    pub membership: FocusedRequestMembership,
+    pub source_state: culprit_model::coverage::SourceState,
+    pub evidence: CurrentExecutionProfileEvidence,
+    pub profiles: ExecutionProfileAvailability,
+}
+impl CurrentExecutionProfileAnswer {
+    pub fn is_valid(&self) -> bool {
+        self.basis.is_valid()
+            && self.basis.stream == TelemetryStream::ActivityObservations
+            && self.current_work.is_valid()
+            && self.current_work.capture != self.basis.capture
+            && matches!(&self.current_work.native_key,NativeRecordIdentity::Operational{source,..} if source==crate::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id)
+            && self.result.is_valid()
+            && self.result.capture != self.basis.capture
+            && self.result.capture != self.current_work.capture
+            && self.observation.is_valid()
+            && self.observation.capture_ref() == self.result
+            && matches!(&self.observation.native_key,NativeRecordIdentity::Operational{source,..} if source==CURRENT_EXECUTION_PROFILE_SOURCE)
+            && LocalResourceReadScope::from_context(&self.result_context)
+                .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
+            && self.result_context.target.engine() == crate::ID
+            && ObservationBounds::new(&self.basis_context.observed_until, &self.prerequisite_observed_until).is_some()
+            && ObservationBounds::new(&self.prerequisite_observed_until, &self.result_context.observed_from).is_some()
+            && ObservationBounds::new(&self.observed_at, &self.checked_until).is_some()
+            && ObservationBounds::new(&self.result_context.observed_from, &self.result_context.observed_until)
+                .is_some_and(|bounds| bounds.contains(&self.observed_at) && bounds.contains(&self.checked_until))
+            && matches!(
+                self.source_state,
+                culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
+            )
+            && self.observation.row_ordinal == 0
+            && self.evidence.is_valid()
+            && match self.profiles {
+                ExecutionProfileAvailability::Observed => self.evidence.profile_rows > 0,
+                _ => self.evidence.profile_rows == 0,
+            }
+            && (self.evidence.profile_rows == 0
+                || self.membership == FocusedRequestMembership::Observed
+                    && self.binding == FocusedRequestBinding::Matched)
+    }
+    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        [&self.basis, &self.current_work, &self.observation].into_iter()
+    }
+
+    pub fn incident_history_words(&self) -> impl Iterator<Item = Message> {
+        self.evidence.incident_history_words(self.profiles, self.source_state)
+    }
+
+    /// Reopen only the exact point selected by this answer.
+    pub fn explain<Focus: ExecutionFocus>(
+        &self,
+        point: &MssqlCurrentExecutionProfilePoint<Focus>,
+    ) -> Result<CurrentExecutionProfileReport> {
+        Ok(self.explain_recorded(point)?.0)
+    }
+
+    /// The report and the original catalog paragraph that renders its summary and mechanisms.
+    pub fn explain_recorded<Focus: ExecutionFocus>(
+        &self,
+        point: &MssqlCurrentExecutionProfilePoint<Focus>,
+    ) -> Result<(CurrentExecutionProfileReport, Message)> {
+        if !self.is_valid()
+            || point.context != self.result_context
+            || point.observed_at != self.observed_at
+            || point.checked_until != self.checked_until
+            || point.binding != self.binding
+            || point.membership != self.membership
+            || self.profiles != point.profiles.availability()
+        {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let explanation = self.evidence.explain(point, self.source_state)?;
+        let report = CurrentExecutionProfileReport {
+            context: point.context.clone(),
+            source_state: self.source_state,
+            evidence: self.evidence.clone(),
+            parallel_context: explanation.parallel_context,
+            summary: explanation.summary.render(),
+            mechanisms: explanation.mechanisms.iter().map(Message::render).collect(),
+            investigation: explanation.investigation,
+            verify: explanation.verify,
+            limitations: explanation.limitations.into_iter().map(ReportText::from).collect(),
+        };
+        let paragraph =
+            Message::paragraph(std::iter::once(explanation.summary).chain(explanation.mechanisms).collect());
+        Ok((report, paragraph))
+    }
+}

@@ -72,7 +72,7 @@ pub(crate) fn metadata(engine: ResolvedEngine, name: &str, host: &str, database:
         cache_engine_label: engine.label(),
         host_policy: CloudHostPolicy {
             entra_suffixes: profile.entra_allowed_host_suffixes(),
-            azure_resource_type: profile.connection.azure_resource_type,
+            azure_resource_type: profile.azure_discovery().map(|azure| azure.resource_type),
         },
         host: host.into(),
         database: database.map(str::to_string),

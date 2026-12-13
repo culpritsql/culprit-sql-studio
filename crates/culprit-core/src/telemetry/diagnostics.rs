@@ -48,10 +48,9 @@ mod tasks;
 pub(super) use originals::OriginalCaptureClassifier;
 pub use originals::{
     DiagnosticInputIneligibility, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation,
-    DiagnosticSourceKind, OriginalIncidentDetail, OriginalObservationVerdict, PostgresCleanupPin, ProviderIncident,
-    ProviderIncidentSource, ReplicationIncident, diagnostic_original_input_qualification,
-    diagnostic_original_observed_until, diagnostic_original_source_kind, mysql_purged_gtids_from_observation,
-    original_revision,
+    DiagnosticSourceKind, OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource,
+    ReplicationIncident, diagnostic_original_input_qualification, diagnostic_original_observed_until,
+    diagnostic_original_source_kind, mysql_purged_gtids_from_observation, original_revision,
 };
 mod transition;
 

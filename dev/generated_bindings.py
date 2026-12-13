@@ -30,7 +30,7 @@ PLAN_MODEL = frozenset(name + ".ts" for name in """
     RelationalInputProvenance TriggerTiming WorkerSkew
 """.split())
 PLANS = frozenset(name + ".ts" for name in """
-    ChangeKind CompareContext HypotheticalIndexVerification NodeMatch PlanChange PlanDiff PlanRegion Scenario ScenarioKind
+    ChangeKind HypotheticalIndexVerification NodeMatch PlanChange PlanDiff PlanRegion Scenario ScenarioKind
 """.split())
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
@@ -42,6 +42,7 @@ NATIVE_PLAN = {
         PageWaitActivityReference PageWaitBlockingBasis PageWaitBlockingContext PageWaitBlockingIssue
         PageWaitBlockingParticipation PageWaitExplanation PageWaitObject PageWaitRecordedIncident
         PageWaitRecordedRequest PageWaitReport PageWaitTargetKind PageWaitTaskReference
+        OutputGrantRetentionStatus OutputGrantRetentionReport
         BackupHistoryEntry BackupHistoryReport MssqlAzureSqlBackup MssqlBackupFlags MssqlBackupHistoryProfile
         MssqlBackupHistoryScope MssqlBackupLsns MssqlBackupRecord MssqlBackupSoftware MssqlBackupType
         MssqlMsdbBackup
@@ -112,7 +113,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ConnectionOutcomeObservation NativeReplicationSample MeasurementValue CounterNature NativeCounterSample NativeCounterSet CounterRatioGap CounterRatioIssue CounterRatioKind CounterRatioSupport NativeCounterRatio
     CounterUnit
     EngineFacts ProductFacts ServerInfo EngineAbilities Ability Capability MissingCapability
-    CapabilityAction Platform CloudProvider ConnectionSecurityMode ConnectionSecuritySpec
+    CapabilityAction Platform CloudProvider ConnectionSecurityMode ConnectionSecuritySpec ConnectionReview ReviewedTlsMode
     BlockingRequestState FocusedRequestBinding FocusedRequestMembership
     SessionAction SessionIdFormat SessionLifecycle IndexState MaintenanceKind StatementMaintenance PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
@@ -122,7 +123,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
     Error ErrorCode ErrorDetail NamedRule StatementProblem LexError OutboxProblem DeliveryProblem CollectionStop
     CheckId ConnectionName FindingId MetricKey SourceId StoreKind Comparison ComparisonReason MeasurementContext
-    MeasurementPeriod MeasurementSource ObservationWindow ResetMarker SourceContinuity TelemetryInterval WorkloadKind
+    MeasurementPeriod MeasurementSource ObservationWindow ResetMarker SourceContinuity TelemetryInterval WorkloadKind LoggedFailure
     CountBaseline SizeBaseline Counter AuthKind Environment ScanRequestSummary PopulationIntent RedactionToken SensitiveValue ComponentVersion
     NativeCatalogCounters NativeCatalogDefinition CatalogExpression PartitionExpiryFacts StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
     ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource NoRemoteReads PlanVariant QueryTrend Spread
@@ -297,7 +298,7 @@ def binding_owners():
             MaintenanceCommand MaintenanceProgressSnapshot
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
-            HypertableChunk HypertableStorage PostgresFact
+            HypertableChunk HypertableStorage PostgresCleanupPin PostgresFact
             PostgresErrorInterval PostgresErrorReading
             PostgresReadableSecondaryRecoveryPoint PostgresRecoveryEndpoint PostgresRecoveryProcess
             PostgresRecoveryRelationEdge PostgresRelationLockMode PostgresRelationLockTag PostgresLockPoint PostgresLockBlocker
@@ -388,6 +389,8 @@ def binding_owners():
             MssqlColumnstoreRowgroup
             MemoryFailureJsonDocument MemoryFailureJsonQualification MemoryFailureSnapshot MssqlOutOfMemoryObservation
             SharedResourceReadScope
+            CurrentExecutionProfileAnswer CurrentExecutionProfileReport OutputGrantRetentionAnswer WorkerStarvationAnswer
+            RelationalInputAnswer RelationalInputGap RelationalInputSelection
             QueryCompilationAnswer QueryCompilationGap QueryCompilationSelection
             TemporaryResourceAnswer TemporaryResourceContribution TemporaryResourceMechanism
             ConfiguredLogRateLimits ConfiguredLogRateRead

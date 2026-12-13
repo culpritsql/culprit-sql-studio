@@ -82,7 +82,7 @@ const SIZE_UNITS: &[&str] = &["B", "kB", "KB", "MB", "GB", "TB", "K", "M", "G", 
 
 const SORT_METHODS: &[&str] = &["quicksort", "top-N heapsort", "external sort", "external merge", "still in progress"];
 
-/// Closed portable fallback vocabulary used only by legacy grammar-only callers without a [`PlanProfile`].
+/// The redaction vocabulary declared by the plan owner.
 struct PlanVocab<'a> {
     operators: &'a [&'a str],
     text_labels: &'a [&'a str],
@@ -117,108 +117,7 @@ impl<'a> PlanVocab<'a> {
             object_labels: profile.plan_object_labels,
         }
     }
-
-    const fn portable_default() -> Self {
-        Self {
-            operators: DEFAULT_OPERATORS,
-            text_labels: DEFAULT_TEXT_LABELS,
-            text_measures: DEFAULT_TEXT_MEASURES,
-            trailing_metric_keys: DEFAULT_TRAILING_METRIC_KEYS,
-            json_keys: DEFAULT_JSON_KEYS,
-            json_enums: &[],
-            ident_keep_parts: 2,
-            text_syntax: codes::TEXT_SYNTAX_COSTED_TREE,
-            sensitive_operators: &[],
-            synthetic_targets: &[],
-            table_operators: &[],
-            safe_descriptions: &[],
-            object_labels: &[],
-        }
-    }
 }
-
-const DEFAULT_TRAILING_METRIC_KEYS: &[&str] = &["cost", "rows", "width", "time", "loops"];
-
-const DEFAULT_OPERATORS: &[&str] = &[
-    "Aggregate",
-    "Filter",
-    "Gather",
-    "Gather Merge",
-    "Hash",
-    "Hash Join",
-    "Index Only Scan",
-    "Index Scan",
-    "Limit",
-    "Merge Join",
-    "Nested Loop",
-    "Result",
-    "Seq Scan",
-    "Sort",
-    "Table Scan",
-];
-
-const DEFAULT_TEXT_LABELS: &[&str] = &[
-    "Filter",
-    "Group Key",
-    "Hash Cond",
-    "Index Cond",
-    "Join Filter",
-    "Merge Cond",
-    "Output",
-    "Recheck Cond",
-    "Sort Key",
-];
-
-const DEFAULT_TEXT_MEASURES: &[(&str, u8)] = &[
-    ("Batches", codes::MEASURE_BATCHES),
-    ("Buckets", codes::MEASURE_BATCHES),
-    ("Buffers", codes::MEASURE_BUFFERS),
-    ("Cache Evictions", codes::MEASURE_COUNT),
-    ("Cache Hits", codes::MEASURE_COUNT),
-    ("Cache Misses", codes::MEASURE_COUNT),
-    ("Disk Usage", codes::MEASURE_SIZE),
-    ("Evictions", codes::MEASURE_COUNT),
-    ("Execution Time", codes::MEASURE_TIME_MS),
-    ("Functions", codes::MEASURE_COUNT),
-    ("Heap Blocks", codes::MEASURE_HEAP_BLOCKS),
-    ("Heap Fetches", codes::MEASURE_COUNT),
-    ("Hits", codes::MEASURE_CACHE_STATS),
-    ("I/O Timings", codes::MEASURE_IO_TIMINGS),
-    ("JIT", codes::MEASURE_EMPTY),
-    ("Memory Usage", codes::MEASURE_SIZE),
-    ("Misses", codes::MEASURE_COUNT),
-    ("Options", codes::MEASURE_JIT_OPTIONS),
-    ("Overflows", codes::MEASURE_COUNT),
-    ("Peak Memory Usage", codes::MEASURE_SIZE),
-    ("Planning", codes::MEASURE_EMPTY),
-    ("Planning Time", codes::MEASURE_TIME_MS),
-    ("Query Identifier", codes::MEASURE_SIGNED_INT),
-    ("Rows Removed by Filter", codes::MEASURE_COUNT),
-    ("Rows Removed by Index Recheck", codes::MEASURE_COUNT),
-    ("Rows Removed by Join Filter", codes::MEASURE_COUNT),
-    ("Sort Method", codes::MEASURE_SORT_METHOD),
-    ("Timing", codes::MEASURE_JIT_TIMING),
-    ("Triggers", codes::MEASURE_EMPTY),
-    ("WAL", codes::MEASURE_WAL),
-    ("Workers Launched", codes::MEASURE_COUNT),
-    ("Workers Planned", codes::MEASURE_COUNT),
-];
-
-const DEFAULT_JSON_KEYS: &[(&str, u8)] = &[
-    ("Cost", codes::METRIC_DECIMAL),
-    ("Filter", codes::JSON_EXPR),
-    ("Hash Cond", codes::JSON_EXPR),
-    ("Index Cond", codes::JSON_EXPR),
-    ("Join Filter", codes::JSON_EXPR),
-    ("Merge Cond", codes::JSON_EXPR),
-    ("Node Type", codes::JSON_ENUM_OP),
-    ("Output", codes::JSON_EXPR),
-    ("Plan", codes::JSON_CONTAINER),
-    ("Plan Rows", codes::METRIC_UINT),
-    ("Plans", codes::JSON_CONTAINER),
-    ("Rows", codes::METRIC_UINT),
-    ("Time", codes::METRIC_DURATION),
-];
 
 /// Recognition for existing consumers. An individual plan field must also match its role.
 pub fn is_measurement(value: &str) -> bool {
@@ -265,11 +164,6 @@ pub fn redact_json_plan_for_profile(raw: &str, plan: &PlanProfile, grammar: &Gra
 /// using an explicit [`PlanProfile`] and [`GrammarProfile`].
 pub fn redact_json_prop_for_profile(raw: &str, plan: &PlanProfile, grammar: &GrammarProfile) -> Option<String> {
     redact_json_plan_with(raw, grammar, &PlanVocab::from_profile(plan), false)
-}
-
-/// Mask literal text in a valid JSON plan using the minimal portable default vocabulary.
-pub fn redact_json_plan(raw: &str, grammar: &GrammarProfile) -> Option<String> {
-    redact_json_plan_with(raw, grammar, &PlanVocab::portable_default(), true)
 }
 
 fn redact_json_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>, pretty: bool) -> Option<String> {
@@ -649,11 +543,6 @@ pub fn redact_text_plan_for_policy(raw: &str, policy: &PlanPolicy) -> String {
 /// Redact an EXPLAIN text plan using an explicit [`PlanProfile`] and [`GrammarProfile`].
 pub fn redact_text_plan_for_profile(raw: &str, plan: &PlanProfile, grammar: &GrammarProfile) -> String {
     redact_text_plan_with(raw, grammar, &PlanVocab::from_profile(plan))
-}
-
-/// Redact an EXPLAIN text plan using the minimal portable default vocabulary.
-pub fn redact_text_plan(raw: &str, grammar: &GrammarProfile) -> String {
-    redact_text_plan_with(raw, grammar, &PlanVocab::portable_default())
 }
 
 /// Validate a schema/table/index/column/alias token using the canonical SQL scanner for `grammar`.
@@ -2350,7 +2239,7 @@ fn redact_costed_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab:
     if body.is_empty() {
         return None;
     }
-    // Tree-prefixed expression labels (e.g. `-> Filter: (o.note = 'x')` in portable default mode).
+    // Tree-prefixed expression labels (e.g. `-> Filter: (o.note = 'x')`).
     if prefix.contains("->")
         && let Some((key, value)) = body.split_once(": ")
         && vocab.text_labels.iter().any(|known| known.eq_ignore_ascii_case(key.trim()))

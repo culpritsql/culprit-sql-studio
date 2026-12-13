@@ -1,18 +1,34 @@
 //! Whole logs as frameworks write them, read the way a scan reads them: the format told from the lines, repeats of one
 //! statement shape added up.
 
-use culprit_core::Workload;
+use culprit_model::workload::Workload;
 use culprit_portable_roster::engine_ids;
 use culprit_querylog::{Aggregator, Reader};
 
 fn read_sample<'a>(lines: impl IntoIterator<Item = &'a str> + Clone) -> Option<(&'static str, Aggregator)> {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
-    let mut reader =
-        Reader::detect_with_grammar(lines.clone(), roster.require(&engine_ids::SQLITE).unwrap().grammar())?;
+    let mut reader = Reader::detect_for(lines.clone(), roster.require(&engine_ids::SQLITE).unwrap())?;
     for line in lines {
         reader.line(line);
     }
     Some((reader.format(), reader.finish()))
+}
+
+#[test]
+fn log_failure_codes_belong_to_the_engine_that_recorded_them() {
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE, engine_ids::POSTGRES]).unwrap();
+    let failure = |id, code: &str| {
+        let line = format!(r#"{{"sql":"SELECT 1","ms":1.5,"error_code":{code}}}"#);
+        let mut reader = Reader::detect_for([line.as_str()], roster.require(&id).unwrap()).unwrap();
+        reader.line(&line);
+        let failures = reader.finish().failures();
+        assert_eq!(failures.len(), 1);
+        failures[0].code.clone()
+    };
+    for code in ["7", r#""SQLITE_NOMEM""#] {
+        assert_eq!(failure(engine_ids::SQLITE, code), "SQLITE_NOMEM");
+        assert_eq!(failure(engine_ids::POSTGRES, code), "Logged SQL error");
+    }
 }
 
 fn read(name: &str) -> (&'static str, Workload) {
@@ -74,7 +90,7 @@ fn another_database_s_statements_leave_the_totals_too() {
     let left_out = aggregator.retain(|text| !text.contains("\"color\""));
     assert_eq!(left_out, 1);
     assert_eq!(aggregator.entries(), before - 1);
-    let w = aggregator.workload("Rails", 50);
+    let w: Workload = aggregator.workload("Rails", 50);
     assert!(w.queries.iter().all(|q| !q.text.contains("\"color\"")));
     assert_eq!(w.total_executions, (before - 1) as f64);
 }
@@ -97,7 +113,7 @@ fn structured_errors_without_durations_keep_evidence_without_inventing_fast_runs
     assert!(failures.iter().any(|e| e.code == "SQLITE_CONSTRAINT"));
     let exported = serde_json::to_string(&failures).unwrap();
     assert!(!exported.contains("private-value") && !exported.contains("secret"));
-    let w = aggregator.workload(format, 50);
+    let w: Workload = aggregator.workload(format, 50);
     assert_eq!((w.total_executions, w.total_time_ms), (2.0, 5.0));
     assert_eq!(w.queries.len(), 1);
 }
@@ -116,7 +132,7 @@ fn request_counts_need_explicit_nonempty_ids_and_never_export_them() {
         lines.push(r#"{"sql":"SELECT * FROM items WHERE id = 1","ms":1,"request_id":""}"#.into());
     }
     let (format, aggregator) = read_sample(lines.iter().map(String::as_str)).unwrap();
-    let w = aggregator.workload(format, 50);
+    let w: Workload = aggregator.workload(format, 50);
     let r = w.queries[0].requests.as_ref().unwrap();
     assert_eq!((r.requests, r.repeated_requests, r.most_calls), (3, 3, 12));
     assert!(!serde_json::to_string(&w).unwrap().contains("private-request"));
@@ -135,7 +151,7 @@ fn unrelated_trace_fields_do_not_establish_request_repetition_or_change_observed
         .collect();
     let plain: Vec<_> = records.iter().map(serde_json::Value::to_string).collect();
     let (format, aggregator) = read_sample(plain.iter().map(String::as_str)).unwrap();
-    let baseline = aggregator.workload(format, 50);
+    let baseline: Workload = aggregator.workload(format, 50);
     assert_eq!((baseline.total_executions, baseline.total_time_ms, baseline.queries.len()), (12.0, 78.0, 1));
     assert!(baseline.queries[0].requests.is_none());
 
@@ -151,7 +167,7 @@ fn unrelated_trace_fields_do_not_establish_request_repetition_or_change_observed
         let (format, aggregator) = read_sample(decorated.iter().map(String::as_str)).unwrap();
         assert_eq!(aggregator.entries(), 12);
         assert!(!aggregator.limited());
-        let observed = aggregator.workload(format, 50);
+        let observed: Workload = aggregator.workload(format, 50);
         assert!(observed.queries.iter().all(|query| query.requests.is_none()), "{trace_key}");
         assert_eq!(serde_json::to_value(&observed).unwrap(), serde_json::to_value(&baseline).unwrap(), "{trace_key}");
     }
@@ -169,7 +185,7 @@ fn span_only_json_is_unrecognized_and_cannot_add_work_to_an_ordinary_log() {
     assert_eq!(format, "JSON lines");
     assert_eq!(aggregator.entries(), 1);
     assert!(aggregator.failures().is_empty());
-    let workload = aggregator.workload(format, 50);
+    let workload: Workload = aggregator.workload(format, 50);
     assert_eq!((workload.total_executions, workload.total_time_ms), (1.0, 2.0));
     assert_eq!(workload.queries.len(), 1);
 }
@@ -191,7 +207,7 @@ fn explicit_request_aliases_keep_repetition_counts_when_a_trace_is_also_present(
             }
         }
         let (format, aggregator) = read_sample(lines.iter().map(String::as_str)).unwrap();
-        let workload = aggregator.workload(format, 50);
+        let workload: Workload = aggregator.workload(format, 50);
         assert_eq!((workload.total_executions, workload.total_time_ms, workload.queries.len()), (36.0, 36.0, 1));
         let evidence = workload.queries[0].requests.as_ref().unwrap();
         assert_eq!((evidence.requests, evidence.repeated_requests, evidence.most_calls), (3, 3, 12), "{request_key}");
@@ -210,7 +226,7 @@ fn tagged_statements_do_not_contribute_to_the_application_workload() {
     ];
     let (_, log) = read_sample(lines).unwrap();
     assert_eq!(log.entries(), 1);
-    let workload = log.workload("fixture", 10);
+    let workload: Workload = log.workload("fixture", 10);
     assert_eq!(workload.queries.len(), 1);
     assert_eq!(workload.total_executions, 1.0);
     assert_eq!(workload.total_time_ms, 2.0);

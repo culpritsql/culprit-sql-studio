@@ -1,20 +1,10 @@
 //! Concrete union binding for the SQL Server managed-instance history source.
 use super::{CollectionDescription, SourceObservation};
-use culprit_protocol::SourcePartition;
 
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceHistory;
 
 pub const MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE: &str =
     culprit_mssql::read_sources::resources::MANAGED_INSTANCE_RESOURCES.id;
-
-pub(crate) fn managed_instance_history_matches(
-    history: &MssqlManagedInstanceResourceHistory,
-    source: &CollectionDescription,
-) -> bool {
-    source.source == MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE
-        && source.partition == SourcePartition::Target
-        && history.matches_target(&source.target)
-}
 
 pub fn managed_instance_observation(history: MssqlManagedInstanceResourceHistory) -> SourceObservation {
     SourceObservation::bounded_samples(

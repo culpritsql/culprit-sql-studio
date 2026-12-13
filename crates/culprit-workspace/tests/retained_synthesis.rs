@@ -10,7 +10,7 @@ use culprit_core::retained_synthesis::collected_evidence::{
     analyze_in, analyze_window_with_in, window::analyze_originals,
 };
 use culprit_core::{telemetry::*, *};
-use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::analytical::evidence::{EvidenceFamily, EvidenceReadBudget, RecoveryPayloadBudget};
 use culprit_model::{
     MeasurementScope,
     coverage::StateSourceCoverage,
@@ -20,8 +20,8 @@ use culprit_model::{
     },
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
-    plan::DefinitionPayload,
-    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
+    plan::{DefinitionPayload, PayloadUnavailable},
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     time::canonical_time,
     waits::WaitClass,
 };
@@ -44,7 +44,16 @@ fn analyze_window(
 }
 
 async fn capture(source: CollectionDescription, rows: Vec<TelemetryRecord>, sequence: u64) -> EvidenceCapture {
-    ReadOnlyFixture::capture_selected(
+    read_interval(source, rows, sequence, EvidenceReadBudget::default()).await
+}
+
+async fn read_interval(
+    source: CollectionDescription,
+    rows: Vec<TelemetryRecord>,
+    sequence: u64,
+    budget: EvidenceReadBudget,
+) -> EvidenceCapture {
+    ReadOnlyFixture::capture_selected_with_budget(
         source,
         rows,
         sequence,
@@ -55,9 +64,16 @@ async fn capture(source: CollectionDescription, rows: Vec<TelemetryRecord>, sequ
             EvidenceFamily::QueryDefinitions,
             EvidenceFamily::PlanDefinitions,
         ],
+        budget,
     )
     .await
 }
+
+async fn recover_plans(source: CollectionDescription, rows: Vec<TelemetryRecord>, sequence: u64) -> EvidenceCapture {
+    let budget = EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() };
+    read_interval(source, rows, sequence, budget).await
+}
+
 async fn standard(hour: u32, sequence: u64) -> EvidenceCapture {
     let (source, rows) = case(hour, Some("controlled-native-database-epoch"));
     capture(source, rows, sequence).await
@@ -109,6 +125,7 @@ async fn contiguous_native_intervals_feed_one_real_weighted_workload_and_the_exi
     assert_eq!(canonical_time(&first_endpoint).unwrap(), canonical_time("2020-01-01T06:01:00Z").unwrap());
     assert_eq!(canonical_time(&last_endpoint).unwrap(), canonical_time("2020-01-01T07:59:00Z").unwrap());
     let result = analyze_window(&[&next, &first], &window(6, 8)).unwrap();
+    assert_eq!(result.rules_version, "native-window-3");
     let [section] = result.sections.as_slice() else { panic!() };
     assert!(result.gaps.is_empty());
     assert_eq!(section.inputs.len(), 2);
@@ -132,6 +149,98 @@ async fn contiguous_native_intervals_feed_one_real_weighted_workload_and_the_exi
     assert_ne!(section.inputs[0].original, section.inputs[1].original);
     assert_eq!(section.inputs[0].queries[0].measurements.len(), 3);
 }
+
+#[tokio::test]
+async fn retained_plan_coverage_belongs_to_the_declaring_engine_without_losing_plan_capability() {
+    use culprit_core::retained_synthesis::collected_evidence::{
+        analyze_original_for_findings, catalogs::CatalogContext,
+    };
+    use culprit_model::{Capability, coverage::SourceState};
+    use culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE;
+    use culprit_portable_roster::engine_ids;
+
+    for (engine, expected) in [(engine_ids::MSSQL, Some(SourceState::Partial)), (engine_ids::POSTGRES, None)] {
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+        let (mut source, mut rows) = case(6, Some("controlled-native-database-epoch"));
+        let CollectionTarget::Database(database) = &mut source.target else { panic!() };
+        database.engine = engine.clone();
+        let native_plan = if engine == engine_ids::MSSQL {
+            include_str!("insights/mssql-loops.sqlplan")
+        } else {
+            include_str!("insights/pg-heap-fetches.json")
+        };
+        let owner = roster.require(&engine).unwrap();
+        for row in &mut rows {
+            if let TelemetryRecord::PlanDefinition(plan) = row {
+                plan.plan = culprit_core::telemetry::plan_in(native_plan, owner.plan_policy());
+                assert!(plan.plan.is_available(), "{engine:?}");
+            }
+        }
+        rebind(&source, &mut rows);
+        // Full plan text is stored in recovery. A projection-only read cannot exercise plan coverage.
+        let capture = recover_plans(source, rows, 1).await;
+        assert!(capture.is_read_complete(), "{engine:?}: {:?}", capture.gaps());
+        let mut inspected = false;
+        analyze_original_for_findings(
+            &capture.verified_original().unwrap(),
+            capture.range_id(),
+            &culprit_core::analysis::Pipeline::builtin(),
+            &CatalogContext::default(),
+            &roster,
+            &mut |report| {
+                let snapshot = &report.snapshot;
+                assert_eq!(snapshot.server.engine, engine);
+                let selected = snapshot.workload.as_ref().unwrap().queries[0].plan.as_ref().unwrap();
+                assert_eq!(selected.engine, engine);
+                assert!(snapshot.server.capabilities.contains(&Capability::QueryPlans));
+                assert_eq!(snapshot.source_outcome(RETAINED_PLANS_SOURCE).map(|row| row.state), expected);
+                inspected = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(inspected);
+    }
+}
+
+#[tokio::test]
+async fn retained_plan_provenance_follows_measured_variants_in_either_interval_order() {
+    for (with_plans, without_plans) in [(7, 6), (6, 7)] {
+        let measured = standard(with_plans, u64::from(with_plans)).await;
+        let original = analyze_in(
+            &measured,
+            None,
+            &culprit_core::analysis::Pipeline::builtin(),
+            crate::fixture_admission::fixture_roster(),
+        )
+        .unwrap();
+        let selected = original.analyses[0].workload.as_ref().unwrap().queries[0].plan_history.as_ref().unwrap();
+        assert_eq!(selected.kind, culprit_model::workload::PlanHistoryKind::Workload);
+        assert!(selected.captured_plan_id.is_some());
+
+        let (source, mut rows) = case(without_plans, Some("controlled-native-database-epoch"));
+        rows.retain(|row| !matches!(row, TelemetryRecord::PlanDefinition(_)));
+        for row in &mut rows {
+            let key = match row {
+                TelemetryRecord::QueryRuntime(row) => &mut row.key,
+                TelemetryRecord::QueryWaits(row) => &mut row.key,
+                _ => continue,
+            };
+            key.native.qualifiers.remove("plan_id");
+            key.references.plan = None;
+        }
+        let query_only = capture(source, rows, u64::from(without_plans)).await;
+        let result = analyze_window(&[&query_only, &measured], &window(6, 8)).unwrap();
+        let [section] = result.sections.as_slice() else { panic!() };
+        let [query] = section.analysis.workload.as_ref().unwrap().queries.as_slice() else { panic!() };
+        assert_eq!(query.executions, 100.0);
+        assert_eq!(query.plans.len(), 2);
+        assert_eq!(query.plans.iter().map(|plan| plan.executions).sum::<f64>(), 50.0);
+        assert_eq!(query.plan_id, selected.captured_plan_id);
+        assert_eq!(serde_json::to_value(query.plan_history.as_ref()).unwrap(), serde_json::to_value(selected).unwrap());
+    }
+}
+
 #[tokio::test]
 async fn newest_same_owner_interval_revision_replaces_prior_counts_and_retains_exact_superseded_receipt() {
     let old = standard(6, 1).await;
@@ -199,6 +308,182 @@ async fn overlapping_native_intervals_and_changed_native_definition_bodies_remai
     assert_eq!(result.sections.len(), 2);
     assert!(result.gaps.iter().any(|gap| matches!(gap, CollectedWindowGap::ConflictingDefinition { .. })));
 }
+#[tokio::test]
+async fn a_long_native_interval_keeps_every_overlapping_receipt_out_of_the_contiguous_tail() {
+    let (mut source, mut rows) = case(6, Some("controlled-native-database-epoch"));
+    move_interval(&mut source, &mut rows, 6, 10);
+    let long = capture(source, rows, 1).await;
+    let first = standard(7, 2).await;
+    let middle = standard(8, 3).await;
+    let last = standard(9, 4).await;
+    let next = standard(10, 5).await;
+    let end = standard(11, 6).await;
+    let result = analyze_window(&[&last, &end, &first, &long, &next, &middle], &window(6, 12)).unwrap();
+
+    let overlapping = result
+        .gaps
+        .iter()
+        .filter_map(|gap| match gap {
+            CollectedWindowGap::OverlappingIntervals { originals } => Some(originals),
+            _ => None,
+        })
+        .flatten()
+        .map(|original| &original.capture)
+        .collect::<Vec<_>>();
+    assert_eq!(overlapping, [long.capture(), first.capture(), middle.capture(), last.capture()]);
+    let (tail, isolated) = result.sections.split_last().unwrap();
+    assert_eq!(isolated.len(), 4);
+    for (section, receipt) in isolated.iter().zip([&long, &first, &middle, &last]) {
+        assert_eq!(section.inputs.len(), 1);
+        assert_eq!(section.inputs[0].original.capture, *receipt.capture());
+        assert_eq!(section.analysis.runtime_totals.as_ref().unwrap().executions, "50");
+        assert!(section.comparison.changes.is_none());
+    }
+    assert_eq!(tail.inputs.len(), 2);
+    assert_eq!(tail.inputs[0].original.capture, *next.capture());
+    assert_eq!(tail.inputs[1].original.capture, *end.capture());
+    assert_eq!(tail.analysis.runtime_totals.as_ref().unwrap().executions, "100");
+    assert_eq!(tail.analysis.workload.as_ref().unwrap().window_hours, Some(2.0));
+}
+
+fn context_pair(hour: u32, restricted: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    use crate::capture_fixtures::query_cohorts::{QueryCohortCase, query_cohort_evidence};
+
+    let (mut source, mut rows) = query_cohort_evidence(QueryCohortCase::OtherContext);
+    let CollectionTarget::Database(database) = &mut source.target else { panic!() };
+    database.incarnation = Some("controlled-native-database-epoch".into());
+    move_interval(&mut source, &mut rows, hour, hour + 1);
+    rebind(&source, &mut rows);
+    for row in &mut rows {
+        if let TelemetryRecord::QueryDefinition(query) = row
+            && restricted
+            && query.identity.qualifiers["context_settings_id"] == "5"
+        {
+            query.sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
+        }
+    }
+    (source, rows)
+}
+
+#[derive(Clone, Copy, Debug)]
+enum PlanEvidence {
+    Measured,
+    QueryOnly,
+    PlanOnly,
+    IndependentCache,
+}
+
+async fn plan_interval(hour: u32, evidence: PlanEvidence) -> EvidenceCapture {
+    let (source, mut rows) = context_pair(hour, matches!(evidence, PlanEvidence::PlanOnly));
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&source.target.engine()).unwrap();
+    for row in &mut rows {
+        if let TelemetryRecord::PlanDefinition(plan) = row
+            && plan.identity.query.qualifiers["context_settings_id"] == "5"
+        {
+            if matches!(evidence, PlanEvidence::IndependentCache) {
+                plan.query_definition_id = None;
+            }
+            plan.plan = match evidence {
+                PlanEvidence::QueryOnly => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
+                _ => {
+                    culprit_core::telemetry::plan_in(include_str!("insights/pg-heap-fetches.json"), owner.plan_policy())
+                }
+            };
+        }
+    }
+    let capture = recover_plans(source, rows, u64::from(hour)).await;
+    assert!(capture.is_read_complete(), "{:?}", capture.gaps());
+    capture
+}
+
+#[tokio::test]
+async fn retained_plan_body_requires_a_matching_admitted_measurement_in_its_original_interval() {
+    for (missing_hour, donor_hour) in [(6, 7), (7, 6)] {
+        let missing = plan_interval(missing_hour, PlanEvidence::QueryOnly).await;
+        for (evidence, executions, measured_variant, available) in [
+            (PlanEvidence::Measured, 20.0, 20.0, true),
+            (PlanEvidence::IndependentCache, 20.0, 10.0, false),
+            (PlanEvidence::PlanOnly, 10.0, 10.0, false),
+        ] {
+            let donor = plan_interval(donor_hour, evidence).await;
+            let result = analyze_window(&[&donor, &missing], &window(6, 8)).unwrap();
+            let [section] = result.sections.as_slice() else { panic!() };
+            let workload = section.analysis.workload.as_ref().unwrap();
+            assert_eq!(workload.total_executions, 100.0);
+            let query = workload
+                .queries
+                .iter()
+                .find(|query| query.native_identity.as_ref().unwrap().qualifiers["context_settings_id"] == "5")
+                .unwrap();
+            assert_eq!(query.executions, executions);
+            let [variant] = query.plans.as_slice() else { panic!() };
+            assert_eq!(query.plan_id.as_ref(), Some(&variant.id));
+            assert_eq!(variant.executions, measured_variant, "{evidence:?}");
+            assert_eq!(
+                query.plan.is_some(),
+                available,
+                "only an admitted measurement may supply the plan body: {evidence:?}"
+            );
+        }
+    }
+}
+
+async fn space_usage_capture(hour: u32, restricted: bool) -> EvidenceCapture {
+    use culprit_model::runtime_measurement::RuntimeMetric;
+
+    let (source, mut rows) = context_pair(hour, restricted);
+    for row in &mut rows {
+        if let TelemetryRecord::QueryRuntime(runtime) = row {
+            runtime.metrics.push(RuntimeMetric::average(
+                RuntimeMetricKey::TemporaryStorage,
+                RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
+                if restricted { 60.0 } else { 2.0 },
+            ));
+        }
+    }
+    capture(source, rows, u64::from(hour)).await
+}
+
+#[tokio::test]
+async fn window_space_usage_keeps_the_same_receipts_as_the_projected_execution_count() {
+    use culprit_model::workload::StatementTemporaryWork;
+
+    for restricted_first in [true, false] {
+        let first = space_usage_capture(6, restricted_first).await;
+        let next = space_usage_capture(7, !restricted_first).await;
+        let result = analyze_window(&[&next, &first], &window(6, 8)).unwrap();
+        let [section] = result.sections.as_slice() else { panic!() };
+        let workload = section.analysis.workload.as_ref().unwrap();
+        // The total includes all known cost. The restricted ten executions lack the
+        // statement body and cannot be attached to the visible query in the other hour.
+        assert_eq!(workload.total_executions, 100.0);
+        assert_eq!(section.inputs[usize::from(!restricted_first)].queries.len(), 1);
+        assert_eq!(section.inputs[usize::from(restricted_first)].queries.len(), 2);
+        assert!(
+            section
+                .analysis
+                .limitations
+                .iter()
+                .any(|limit| limit.reason == CollectedAnalysisLimit::QueryTextUnavailable)
+        );
+        assert_eq!(workload.queries.len(), 2);
+        for query in &workload.queries {
+            let context = &query.native_identity.as_ref().unwrap().qualifiers["context_settings_id"];
+            let (executions, pages) = match context.as_str() {
+                "5" => (10.0, 10.0 * 2.0),
+                "6" => (80.0, 40.0 * (60.0 + 2.0)),
+                _ => panic!("unexpected native statement"),
+            };
+            assert_eq!(query.executions, executions);
+            let Some(StatementTemporaryWork::SpaceUsage { usage_pages_total, .. }) = &query.temporary_work else {
+                panic!()
+            };
+            assert_eq!(*usage_pages_total, pages, "context {context}, restricted first {restricted_first}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn missing_native_mean_withholds_the_joint_denominator_but_preserves_exact_executions_and_original_fragments() {
     let first = standard(6, 1).await;
@@ -354,6 +639,54 @@ fn an_empty_native_window_is_unavailable_instead_of_a_healthy_empty_analysis() {
     let result = analyze_window(&[], &window(6, 8)).unwrap();
     assert!(result.sections.is_empty());
     assert!(matches!(result.gaps.as_slice(), [CollectedWindowGap::NoNativeIntervals]));
+}
+
+async fn with_wait_total(hour: u32, total: MeasurementValue) -> EvidenceCapture {
+    let (source, mut rows) = case(hour, Some("controlled-native-database-epoch"));
+    let mut totals = [total, MeasurementValue::Integer("0".into())].into_iter();
+    for row in &mut rows {
+        if let TelemetryRecord::QueryWaits(wait) = row {
+            wait.total = totals.next().unwrap();
+        }
+    }
+    assert_eq!(totals.next(), None);
+    capture(source, rows, u64::from(hour)).await
+}
+
+#[tokio::test]
+async fn disjoint_zero_waits_are_measured_and_overflow_is_refused() {
+    let first = with_wait_total(6, MeasurementValue::Integer("0".into())).await;
+    let second = with_wait_total(7, MeasurementValue::Real(0.0)).await;
+    let result = analyze_window(&[&first, &second], &window(6, 8)).unwrap();
+    let [section] = result.sections.as_slice() else { panic!() };
+    let [query] = section.analysis.workload.as_ref().unwrap().queries.as_slice() else { panic!() };
+    assert_eq!(query.measured_wait_ms(WaitClass::Lock), Some(0.0));
+    assert_eq!(query.observed_wait_ms(WaitClass::Lock), None);
+    assert!(!section.analysis.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::CounterPrecision));
+
+    let first = with_wait_total(6, MeasurementValue::Real(f64::MAX)).await;
+    let second = with_wait_total(7, MeasurementValue::Real(f64::MAX)).await;
+    let error = analyze_window(&[&first, &second], &window(6, 8)).unwrap_err();
+    assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
+}
+
+#[tokio::test]
+async fn disjoint_positive_wait_fragments_cannot_vanish_into_a_complete_window_in_either_order() {
+    use culprit_model::native_counters::MAX_EXACT_COUNT;
+
+    for [early, late] in [[1, MAX_EXACT_COUNT], [MAX_EXACT_COUNT, 1]] {
+        let first = with_wait_total(6, MeasurementValue::Integer(early.to_string())).await;
+        let second = with_wait_total(7, MeasurementValue::Integer(late.to_string())).await;
+        let result = analyze_window(&[&first, &second], &window(6, 8)).unwrap();
+        let [section] = result.sections.as_slice() else { panic!() };
+        let [query] = section.analysis.workload.as_ref().unwrap().queries.as_slice() else { panic!() };
+        assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
+        assert_eq!(query.observed_wait_ms(WaitClass::Lock), Some(MAX_EXACT_COUNT as f64));
+        assert_eq!(section.analysis.runtime_totals.as_ref().unwrap().executions, "100");
+        assert!(
+            section.analysis.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::CounterPrecision)
+        );
+    }
 }
 
 #[tokio::test]

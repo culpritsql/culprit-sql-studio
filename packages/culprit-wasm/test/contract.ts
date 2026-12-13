@@ -1,7 +1,7 @@
 import {
   init, parsePlan, diffPlans, parseDeadlock, parseXel, parseExtendedEventsXml, exportPlan, ParserError,
   prepareCapturedQuery, prepareEditorSql, editorPreview, type PreparedEditorSql, type CapturedEditorQuery, type EditorPreview,
-  type CompareContext, type Deadlock, type Engine, type CoreError,
+  type Deadlock, type Engine, type CoreError,
   type ExportFile, type ExportOptions, type ExtendedEventsBatch, type NativeLogLimits, type Plan, type PlanDiff,
   type AnyNativePlan, type PlanIndexHint, type PlanRelationKind, type PlanRelationName, type PlanRule, type PortablePlan,
 } from "../pkg/index.js";
@@ -28,8 +28,9 @@ export async function portableContract(source: string, bytes: Uint8Array, engine
   const target: PlanRelationName | null = hint?.target ?? null;
   const rule: PlanRule | undefined = portable.insights?.items[0]?.rule;
   void version; void companion; void relationKind; void partitionParent; void target; void rule;
-  const context: CompareContext = { statistics: [], taken_at: null };
-  const diff: PlanDiff = diffPlans(plan, "before", plan, "after", context);
+  const diff: PlanDiff = diffPlans(plan, "before", plan, "after");
+  // @ts-expect-error Standalone comparisons cannot associate statistics with a plan.
+  diffPlans(plan, "before", plan, "after", { statistics: [], taken_at: null });
   const deadlocks: Deadlock[] = parseDeadlock(source);
   const limits: Partial<NativeLogLimits> = { records: 512 };
   const xelBatch: ExtendedEventsBatch = parseXel(bytes, limits);

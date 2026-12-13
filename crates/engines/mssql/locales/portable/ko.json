@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.untrusted_constraint.title.untrusted": "b8a3ee04e38e0314f8113cd67f37f46a3de293ebacccb7254794d1b7ed7990af",
+      "check.untrusted_constraint.title.untrusted_many": "6fcd363da54744c687687e1c364fb446007c7b462f4b24e902c492ab9650f5ba",
       "core.blocking.advice.prevent.mssql": "5befe119f6d3c4c4cf658998c5ca274aaf6016bb9888e1ade273313f108ceebc",
       "core.blocking.advice.readers_rcsi": "da028b0482fe178917896ac27f2b113e7aa1b1eef3d152eccc79983cbc0cebf3",
       "core.engines.mssql.accepts": "60d293f4606705d6d850bfff561c0a4ef7023e02db7e37a6751632ef36ec7442",
@@ -50,6 +52,8 @@
       "view.plan_type_schema.title": "c979ec5ea32b9a57647d674a53ee90f091353ecddfe7dfca8719f5fa395498b7"
     }
   },
+  "check.untrusted_constraint.title.untrusted": "SQL Server에서 {table}의 {kind, select, foreign_key {외래 키} other {CHECK 제약 조건}} {name} 제약이 신뢰되지 않습니다",
+  "check.untrusted_constraint.title.untrusted_many": "SQL Server가 {table}의 제약 조건 {count}개를 신뢰하지 않습니다",
   "core.blocking.advice.prevent.mssql": "애플리케이션에서 SET XACT_ABORT ON을 설정하면 오류 발생 시 트랜잭션을 열어 두지 않고 즉시 롤백합니다.",
   "core.blocking.advice.readers_rcsi": "대기 중인 세션들은 읽기만 수행하려 합니다. READ_COMMITTED_SNAPSHOT을 켜면 읽기 작업이 행 버전을 사용하므로 쓰기 작업을 기다리지 않습니다.",
   "core.engines.mssql.accepts": "ADO.NET 연결 문자열, mssql:// 또는 JDBC URL, 또는 host,port/database 형식을 지원합니다. 사용자 이름 없는 Azure SQL은 az login(Entra ID)으로 로그인합니다.",

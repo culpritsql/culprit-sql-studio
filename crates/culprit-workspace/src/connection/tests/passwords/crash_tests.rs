@@ -6,12 +6,9 @@ use culprit_model::{
     Environment, Secret,
     error::{Error, Result},
 };
-#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
-use std::process::Command;
 use std::{
-    io::{BufRead, BufReader, Read},
+    io::Read,
     path::{Path, PathBuf},
-    process::{Child, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -137,16 +134,18 @@ fn password_crash_child() {
     workspace.connections().set_password("orders", &"fixture-credential".into()).unwrap();
 }
 
-struct Writer(Child);
-impl Drop for Writer {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+async fn wait_for_staged_account(channel: &mut culprit_process::fixture::Interaction) -> std::io::Result<()> {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        assert_ne!(channel.read_line(&mut line).await?, 0, "child did not reach the post-write seam");
+        if line.trim_end_matches(['\r', '\n']) == READY {
+            return Ok(());
+        }
     }
 }
 
 #[tokio::test]
-#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 async fn password_crash_never_publishes_the_staged_account_and_cold_recovery_cleans_it() {
     let test = concat!(module_path!(), "::password_crash_child");
     let test = test.split_once("::").unwrap().1;
@@ -154,19 +153,17 @@ async fn password_crash_never_publishes_the_staged_account_and_cold_recovery_cle
         let directory = tempfile::tempdir().unwrap();
         let home = directory.path();
         setup(home, initial);
-        let mut child = Writer(
-            Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", test, "--nocapture"])
-                .env(CHILD_HOME, home)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap(),
-        );
-        let output = BufReader::new(child.0.stdout.take().unwrap());
-        assert!(output.lines().any(|line| line.unwrap() == READY), "child did not reach the post-write seam");
-        let while_pending = read_cold(home).await;
-        drop(child);
+        let (while_pending, terminated) = culprit_process::fixture::Fixture::test(test)
+            .env(CHILD_HOME, home)
+            .interact(culprit_process::fixture::FIXTURE_TIMEOUT, async |channel| {
+                wait_for_staged_account(channel).await?;
+                let observed = read_cold(home).await;
+                channel.terminate_on_return();
+                Ok(observed)
+            })
+            .await
+            .unwrap();
+        assert!(!terminated.status.success());
         let after_restart = read_cold(home).await;
         let markers = DiskKeychain::new(home, ORIGINAL).markers();
         let expected = if matches!(initial, InitialCredential::Saved) { vec![ORIGINAL] } else { Vec::new() };

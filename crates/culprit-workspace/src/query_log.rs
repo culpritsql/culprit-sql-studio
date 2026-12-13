@@ -11,7 +11,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use culprit_core::{Provider, SnapshotDraft as Snapshot};
-use culprit_model::dialect::grammar::GrammarProfile;
+use culprit_model::ResolvedEngine;
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::{
     Capability, CollectorNote,
@@ -112,7 +112,7 @@ pub async fn attach(
     path: &Path,
     options: &SnapshotOptions,
     found: bool,
-    engine: culprit_model::ResolvedEngine,
+    engine: ResolvedEngine,
     authorize: &(dyn Fn() -> Result<()> + Sync),
 ) -> Result<()> {
     let server = culprit_model::ResolvedServer::open(&snapshot.server, engine)?;
@@ -131,7 +131,7 @@ pub async fn attach(
     }
     let file = path.to_path_buf();
     let language = culprit_model::i18n::LanguageContext::current();
-    let read = tokio::task::spawn_blocking(move || language.run(|| read_file(&file, grammar)))
+    let read = tokio::task::spawn_blocking(move || language.run(|| read_file(&file, engine)))
         .await
         .map_err(|e| Error::internal(t!("engine.query_log.stopped", why = e.to_string())))
         .and_then(|result| result);
@@ -160,7 +160,7 @@ pub async fn attach(
             message!("engine.query_log.failures.counts"),
         ])));
     }
-    let mut workload = aggregator.workload(format, options.top_queries.max(1) as usize);
+    let mut workload: culprit_core::Workload = aggregator.workload(format, options.top_queries.max(1) as usize);
     // Each shape is planned as text someone else wrote (the application did), under the engine's rules for recorded
     // statements; SQLite plans `?` placeholders as NULL. One the engine can't plan stays unplanned.
     let mut planned = 0;
@@ -323,21 +323,21 @@ impl LogLines {
     }
 }
 
-fn read_file(path: &Path, grammar: &'static GrammarProfile) -> Result<(&'static str, Aggregator, Option<Message>)> {
-    read_file_with_limits(path, grammar, LogLimits::default())
+fn read_file(path: &Path, engine: ResolvedEngine) -> Result<(&'static str, Aggregator, Option<Message>)> {
+    read_file_with_limits(path, engine, LogLimits::default())
 }
 
 fn read_file_with_limits(
     path: &Path,
-    grammar: &'static GrammarProfile,
+    engine: ResolvedEngine,
     limits: LogLimits,
 ) -> Result<(&'static str, Aggregator, Option<Message>)> {
-    read_lines(path, grammar, LogLines::open(path, limits)?)
+    read_lines(path, engine, LogLines::open(path, limits)?)
 }
 
 fn read_lines(
     path: &Path,
-    grammar: &'static GrammarProfile,
+    engine: ResolvedEngine,
     mut lines: LogLines,
 ) -> Result<(&'static str, Aggregator, Option<Message>)> {
     let mut sample = Vec::new();
@@ -351,7 +351,7 @@ fn read_lines(
             None => break,
         }
     }
-    let mut reader = Reader::detect_with_grammar(sample.iter().map(String::as_str), grammar).ok_or_else(|| {
+    let mut reader = Reader::detect_for(sample.iter().map(String::as_str), engine).ok_or_else(|| {
         lines.limitation.as_ref().map_or_else(|| no_statements(path), |reason| Error::invalid(reason.render()))
     })?;
     let format = reader.format();
@@ -375,17 +375,12 @@ fn read_lines(
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::{
-        Capability, dialect::grammar::GrammarProfile, i18n::Message, message, snapshot_options::SnapshotOptions,
-    };
+    use culprit_model::{Capability, i18n::Message, message, snapshot_options::SnapshotOptions};
 
     use super::*;
 
-    fn sqlite_grammar() -> &'static GrammarProfile {
-        culprit_portable_roster::builtin_roster()
-            .resolve(&culprit_portable_roster::engine_ids::SQLITE)
-            .unwrap()
-            .grammar()
+    fn sqlite() -> ResolvedEngine {
+        culprit_portable_roster::builtin_roster().resolve(&culprit_portable_roster::engine_ids::SQLITE).unwrap()
     }
 
     const RAILS: &str = "Started GET \"/\" for 127.0.0.1 at 2026-10-15 12:00:01 +0000\n  Order Load (12.4ms)  SELECT \"orders\".* FROM \"orders\" WHERE \"orders\".\"customer_id\" = ? LIMIT ?  [[\"customer_id\", 3], [\"LIMIT\", 20]]\n";
@@ -458,16 +453,15 @@ mod tests {
         let first = "{\"sql\":\"SELECT 1\",\"ms\":1}\n";
         std::fs::write(&path, format!("{first}{{\"sql\":\"SELECT 999\",\"ms\":999}}\n")).unwrap();
         let limits = LogLimits { bytes: first.len() as u64 + 12, line: 1024, time: Duration::from_secs(1) };
-        let (_, a, reason) = read_file_with_limits(&path, sqlite_grammar(), limits).unwrap();
+        let (_, a, reason) = read_file_with_limits(&path, sqlite(), limits).unwrap();
         assert_eq!(a.entries(), 1);
         assert!(reason.is_some());
         std::fs::write(&path, format!("{first}{}\n", "x".repeat(200))).unwrap();
         let (_, a, reason) =
-            read_file_with_limits(&path, sqlite_grammar(), LogLimits { bytes: 1024, line: 100, ..limits }).unwrap();
+            read_file_with_limits(&path, sqlite(), LogLimits { bytes: 1024, line: 100, ..limits }).unwrap();
         assert_eq!(a.entries(), 1);
         assert!(reason.unwrap().render().contains("oversized"));
-        let error =
-            read_file_with_limits(&path, sqlite_grammar(), LogLimits { time: Duration::ZERO, ..limits }).err().unwrap();
+        let error = read_file_with_limits(&path, sqlite(), LogLimits { time: Duration::ZERO, ..limits }).err().unwrap();
         assert!(error.message.contains("deadline"));
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -488,12 +482,12 @@ mod tests {
             let mut writer = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
             writer.write_all(b"    WHERE id = 1\ninfo: ready\n").unwrap();
             drop(writer);
-            let (_, a, reason) = read_lines(&path, sqlite_grammar(), lines).unwrap();
+            let (_, a, reason) = read_lines(&path, sqlite(), lines).unwrap();
             assert_eq!(a.entries(), 1, "a cut statement must not count: {ending:?}");
             assert!(reason.unwrap().render().contains("changed"));
             // A static EOF still completes a final statement, including one without a trailing newline.
             std::fs::write(&path, text).unwrap();
-            let (_, a, reason) = read_file(&path, sqlite_grammar()).unwrap();
+            let (_, a, reason) = read_file(&path, sqlite()).unwrap();
             assert_eq!(a.entries(), 2);
             assert!(reason.is_none());
         }
@@ -510,7 +504,7 @@ mod tests {
             std::fs::write(&path, format!("{prefix}\n    WHERE id = 1\ninfo: ready\n")).unwrap();
             let lines = LogLines::open(&path, LogLimits::default()).unwrap();
             std::fs::write(&path, format!("{prefix}{ending}")).unwrap();
-            let (_, a, reason) = read_lines(&path, sqlite_grammar(), lines).unwrap();
+            let (_, a, reason) = read_lines(&path, sqlite(), lines).unwrap();
             assert_eq!(a.entries(), 1, "a cut statement must not count: {ending:?}");
             assert!(reason.unwrap().render().contains("changed"));
         }

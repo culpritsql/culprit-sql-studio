@@ -134,3 +134,20 @@ fn redacted_inventory_is_explicit_and_never_changes_original_unknown_hint_refusa
         assert!(mssql_redacted_relational_references(&sql.replace("'?'", replacement)).is_none());
     }
 }
+
+#[test]
+fn retained_locks_are_attributed_only_to_the_hinted_original_input() {
+    let name = MssqlRelationName::Named(vec!["shop".into(), "Order.Items".into()]);
+    for hint in ["UPDLOCK, ROWLOCK", "HOLDLOCK", "XLOCK", "REPEATABLEREAD", "SERIALIZABLE"] {
+        let sql = format!("SELECT o.id FROM shop.orders o JOIN [shop].[Order.Items] i WITH({hint}) ON o.id=i.id");
+        assert_eq!(mssql_retained_lock_relations(&sql), Some(vec![name.clone()]), "{sql}");
+    }
+    for clause in ["WITH(ROWLOCK)", "WITH(READCOMMITTEDLOCK)", "/* WITH(HOLDLOCK) */"] {
+        let sql = format!("SELECT 'UPDLOCK' AS [XLOCK] FROM shop.orders {clause}");
+        assert_eq!(mssql_retained_lock_relations(&sql), Some(vec![]), "{sql}");
+    }
+    for hint in ["UPDLOCK, XLOCK", "HOLDLOCK, SERIALIZABLE", "HOLDLOCK, HOLDLOCK", "XLOCK 'x'", "[HOLDLOCK]"] {
+        let sql = format!("SELECT id FROM shop.orders WITH({hint})");
+        assert_eq!(mssql_retained_lock_relations(&sql), None, "{sql}");
+    }
+}

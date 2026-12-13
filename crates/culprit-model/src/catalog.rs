@@ -389,6 +389,29 @@ impl TableStorage {
 /// The setting a source records when the connection reached a replica. Its counters describe that replica only.
 pub const REPLICA_SETTING: &str = "replica";
 
+/// The selected engine determines which definition the table catalog can support.
+#[cfg(not(culprit_browser_catalog))]
+pub enum TableDdlSource {
+    /// Prefer the original and allow reconstruction from the captured schema.
+    Catalog { missing_generated: crate::TextSpec },
+    /// Use the original alone, or explain why no definition is available.
+    CapturedOnly(Message),
+    /// The catalog entry cannot describe the complete table, even with its native text.
+    Unavailable(Message),
+}
+
+#[cfg(not(culprit_browser_catalog))]
+impl TableDdlSource {
+    pub const fn catalog() -> Self {
+        Self::Catalog {
+            missing_generated: crate::TextSpec {
+                key: crate::catalog_key!("ui.schema_model.generated_column_missing"),
+                args: &[],
+            },
+        }
+    }
+}
+
 /// One SQL block or localized comment note in a rebuilt table DDL script.
 #[derive(Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]

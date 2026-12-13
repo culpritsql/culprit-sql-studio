@@ -1,78 +1,29 @@
 use super::{DeliveryProblem, Result, invalid};
-use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::*;
-use culprit_evidence::original_projection::OriginalProjection;
+use culprit_evidence::original_projection::{OriginalProjection, window::hours};
+use culprit_model::runtime_measurement::StatementReferences;
 use culprit_model::{identity::DatabaseIdentity, locate_error};
-use culprit_model::{runtime_measurement::StatementReferences, time::ObservationBounds, valid_digest};
-use culprit_protocol::CollectionTarget;
-use std::collections::{BTreeMap, BTreeSet};
+use culprit_protocol::{CapturedRange, CollectionTarget};
+use std::collections::BTreeMap;
 
-pub(super) fn warehouse_capture(capture: &EvidenceCapture) -> Result<DatabaseIdentity> {
-    let source = capture.source();
-    let CollectionTarget::Database(database) = &source.target else {
-        return Err(locate_error!(invalid()));
-    };
-    if !source.target.is_valid()
-        || !valid_digest(capture.range_id())
-        || !valid_digest(capture.recovery_manifest_sha256())
-        || !valid_digest(capture.capture_manifest_sha256())
-    {
-        return Err(locate_error!(invalid()));
-    }
+/// Keep the native interval and collector clock independent. Both warehouse and
+/// borrowed projections must bind the returned positions before any population is built.
+pub(super) fn capture(
+    original: &dyn OriginalProjection<NativeProjection>,
+) -> Result<(&DatabaseIdentity, CapturedRange)> {
+    let source = original.source();
+    let CollectionTarget::Database(database) = &source.target else { return Err(locate_error!(invalid())) };
     let history = source.query_history().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    if !history.is_valid() || hours(&history.interval.from, &history.interval.until)? <= 0.0 {
-        return Err(locate_error!(invalid()));
-    }
-    // Native history bounds and collector acquisition bounds belong to independent clocks. Validate each
-    // interval internally; a native window cannot be contained by the collector's wall clock.
-    if ObservationBounds::new(capture.collected_from(), capture.collected_until()).is_none() {
-        return Err(locate_error!(invalid()));
-    }
-    let mut rows = BTreeSet::new();
-    for record in capture.records() {
-        let row = record.row();
-        if row.capture != *capture.capture()
-            || record.row_ordinal() == 0
-            || !valid_digest(record.native_payload_sha256())
-            || !rows.insert((record.batch_id(), record.row_ordinal()))
-            || culprit_evidence::delivery::evidence::RowReceipt::from_export(row, record.row_ordinal())?.payload_digest
-                != record.native_payload_sha256()
-            || ExportedRecord::new(source, capture.capture(), row.record.clone())? != *row
-        {
-            return Err(locate_error!(invalid()));
-        }
-    }
-    Ok(database.clone())
-}
-
-pub(super) fn capture(capture: &dyn OriginalProjection<NativeProjection>) -> Result<DatabaseIdentity> {
-    let CollectionTarget::Database(database) = &capture.source().target else { return Err(locate_error!(invalid())) };
-    let history = capture.source().query_history().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    if !capture.original().is_valid()
-        || !capture.source().partition_is_consistent()
+    if !source.target.is_valid()
+        || !source.partition_is_consistent()
         || !history.is_valid()
         || hours(&history.interval.from, &history.interval.until)? <= 0.0
-        || ObservationBounds::new(capture.collected_from(), capture.collected_until()).is_none()
     {
         return Err(locate_error!(invalid()));
     }
-    Ok(database.clone())
-}
-
-pub(super) fn hours(from: &str, until: &str) -> Result<f64> {
-    let elapsed = time(until)?.signed_duration_since(time(from)?);
-    let elapsed = elapsed.to_std().map_err(|_| locate_error!(invalid()))?;
-    let hours = elapsed.as_secs_f64() / 3600.0;
-    if hours <= 0.0 {
-        return Err(locate_error!(invalid()));
-    }
-    Ok(hours)
-}
-
-pub(super) fn time(value: &str) -> Result<chrono::DateTime<chrono::FixedOffset>> {
-    chrono::DateTime::parse_from_rfc3339(value).map_err(|_| locate_error!(invalid()))
+    Ok((database, crate::retained_synthesis::original_projection::verified_range(original)?))
 }
 
 pub(super) struct Definitions<'a> {

@@ -4,7 +4,7 @@ use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words,
     evidence::{Requirement, counter_rate_per_day_since},
     query_health::{per_execution, since_start_severity},
-    statement_handle::Handle,
+    statement_handle::{Handle, TableTarget},
 };
 use culprit_model::{AdviceIdentifierQuote, AdviceSql, SuggestedSql};
 use culprit_model::{
@@ -100,18 +100,28 @@ impl Diagnosis for LockEscalationsDiagnosis {
 
 culprit_check_kit::diagnose!(LockEscalationsDiagnosis);
 
+/// Require the locking clause or prefetched lookup to name this table.
+/// A hint on another input, display text and the raw XML are never lock evidence.
 pub fn keeps_row_locks(
-    has_hint: bool,
-    key_lookup: bool,
-    plan_xml: Option<&str>,
+    target: &TableTarget,
+    statement: &str,
+    plan: Option<(&culprit_model::plan::PortablePlan, &culprit_mssql_portable::plan::MssqlPlanFacts)>,
     row_versioning: bool,
 ) -> Option<KeepsLocks> {
-    if has_hint {
+    use culprit_mssql_portable::plan::sql::{MssqlRelationName, mssql_retained_lock_relations};
+    let hinted = mssql_retained_lock_relations(statement).is_some_and(|relations| {
+        relations.iter().any(|name| matches!(name, MssqlRelationName::Named(parts) if target.matches_parts(parts)))
+    });
+    if hinted {
         return Some(KeepsLocks::Hint);
     }
-    let prefetches = plan_xml
-        .is_some_and(|plan| plan.contains("WithUnorderedPrefetch=\"1\"") || plan.contains("WithOrderedPrefetch=\"1\""));
-    (!row_versioning && key_lookup && prefetches).then_some(KeepsLocks::Prefetch)
+    let (plan, facts) = plan?;
+    (!row_versioning
+        && !facts.prefetched_lookups.is_empty()
+        && facts
+            .prefetched_relations(plan)
+            .any(|name| name.qualified_parts().is_some_and(|parts| target.matches_parts(&parts))))
+    .then_some(KeepsLocks::Prefetch)
 }
 
 fn largest_first(a: &QueryStat, b: &QueryStat) -> std::cmp::Ordering {

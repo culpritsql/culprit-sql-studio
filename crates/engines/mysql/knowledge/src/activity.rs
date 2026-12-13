@@ -142,21 +142,24 @@ fn only_declared_native_lock_states_receive_a_positive() {
     }
 }
 
+pub(crate) fn positive_id(value: &str) -> Option<u64> {
+    Counter::parse(value).ok().map(Counter::get).filter(|id| *id != 0)
+}
+
+pub(crate) fn matches_statement(actor: &culprit_model::ActivityKey, statement: &culprit_model::NativeIdentity) -> bool {
+    actor.request.as_ref().and_then(|request| activity_statement_identity(&actor.session, request)).as_ref()
+        == Some(statement)
+}
+
 /// One Performance Schema event belongs to a physical thread and its native timer generation.
 pub fn activity_statement_identity(
     session: &culprit_model::NativeActivityIdentity,
     request: &culprit_model::NativeActivityIdentity,
 ) -> Option<culprit_model::NativeIdentity> {
-    fn canonical(value: &str, nonzero: bool) -> bool {
-        value.parse::<u64>().is_ok_and(|number| (!nonzero || number > 0) && number.to_string() == value)
-    }
-    if !canonical(&session.id, true)
-        || !canonical(&session.generation, true)
-        || !canonical(&request.id, true)
-        || !canonical(&request.generation, false)
-    {
-        return None;
-    }
+    positive_id(&session.id)?;
+    positive_id(&session.generation)?;
+    positive_id(&request.id)?;
+    Counter::parse(&request.generation).ok()?;
     Some(
         culprit_model::NativeIdentity::new(culprit_model::plan::digest(
             format!("{}|{}|{}|{}", session.id, session.generation, request.id, request.generation).as_bytes(),

@@ -7,7 +7,7 @@ use culprit_mssql::operations::table_memory::{TableMemoryReport, unavailable};
 
 pub(crate) fn explain(snapshot: &Snapshot) -> Option<Vec<TableMemoryReport>> {
     super::recorded_operational::explain(
-        &crate::facts::mssql::table_memory(snapshot),
+        crate::facts::mssql::TABLE_MEMORY.iter(snapshot),
         |recorded| match recorded {
             RecordedOperationalRead::Captured { read } => table_memory_from_capture(read),
             RecordedOperationalRead::Unavailable { reason } => Ok(unavailable(reason)),

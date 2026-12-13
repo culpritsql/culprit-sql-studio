@@ -20,12 +20,11 @@ use culprit_mssql_portable::reports::{columnstore::MssqlColumnstoreTarget, full_
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::telemetry::MssqlDiagnosticFocus;
-use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::ObservationBounds};
+use culprit_model::{coverage::StateSourceCoverage, time::ObservationBounds};
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{
-    ActivitySnapshotDescription, CollectionSubject, DiagnosticCaptureRef, NativeReadContext, NativeRecordIdentity,
-    SampleHistoryHeader, SourcePartition, SourceReadHeader,
+    CollectionSubject, DiagnosticCaptureRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
 };
 
 use super::MssqlFact;
@@ -44,40 +43,7 @@ impl From<culprit_mssql::query_store::fragment::QueryStoreFragment> for Telemetr
 
 pub(crate) trait MssqlCaptureFact {
     fn retained_catalog_dataset(&self) -> Option<SnapshotDataset>;
-    fn is_sample_history_scope(&self, header: &SampleHistoryHeader) -> bool;
-    fn is_valid_sample_header(&self, header: &SampleHistoryHeader) -> bool;
-    fn sample_covers_request(&self, header: &SampleHistoryHeader) -> bool;
-    fn sample_identity_is_capture_local(&self, header: &SampleHistoryHeader) -> bool;
-    fn is_valid_sample_scope(&self, source: &CollectionDescription, header: &SampleHistoryHeader) -> bool;
-    fn sample_coverage_state(
-        &self,
-        header: &SampleHistoryHeader,
-    ) -> culprit_model::error::Result<culprit_model::coverage::SourceState>;
-    fn accepts_resource_sample(
-        &self,
-        source: &CollectionDescription,
-        header: &SampleHistoryHeader,
-        row: &ResourceMeasurement,
-    ) -> bool;
-    fn is_valid_focused_blocking_scope(
-        &self,
-        _snapshot: &ActivitySnapshotDescription,
-        _result: &ActivityBlockingFocusResult,
-    ) -> bool;
-    fn is_valid_activity_source_read_header(
-        &self,
-        _snapshot: &ActivitySnapshotDescription,
-        _header: &SourceReadHeader,
-    ) -> bool;
-    fn is_valid_activity_source_read_source(
-        &self,
-        _source: &CollectionDescription,
-        _snapshot: &ActivitySnapshotDescription,
-        _header: &SourceReadHeader,
-    ) -> bool;
-    fn accepts_activity_row(&self, _row: &ActivityObservation) -> bool;
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
-    fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult>;
     fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus>;
     fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus>;
     fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>>;
@@ -100,8 +66,6 @@ pub(crate) trait MssqlCaptureFact {
     fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus>;
     fn selection_requires_authenticated_parent(&self) -> bool;
     fn selection_diagnostic_focus(&self, dataset: SnapshotDataset) -> Option<DiagnosticFocus>;
-    fn is_recorded_execution_selection(&self, _dataset: SnapshotDataset) -> bool;
-    fn matches_recorded_execution_scope(&self, _dataset: SnapshotDataset, _scope: &DiagnosticScope) -> bool;
     fn accepts_retained_operational_row(&self, snapshot: &StateSnapshotDescription, row: &crate::Observation) -> bool;
     fn accepts_scoped_operational_row(
         &self,
@@ -143,113 +107,6 @@ impl MssqlCaptureFact for MssqlFact {
         }
     }
 
-    fn is_sample_history_scope(&self, header: &SampleHistoryHeader) -> bool {
-        match (self, header) {
-            (Self::MssqlReadableResources(history), SampleHistoryHeader::Retained(retained)) => {
-                retained == &history.history
-            }
-            (
-                Self::MssqlManagedInstanceResourcesScope(history),
-                SampleHistoryHeader::BoundedSource { from, until, observed_at, coverage },
-            ) => {
-                from == &history.from
-                    && until == &history.until
-                    && observed_at == &history.observed_at
-                    && coverage == &history.coverage
-            }
-            _ => false,
-        }
-    }
-
-    fn is_valid_sample_header(&self, header: &SampleHistoryHeader) -> bool {
-        self.is_sample_history_scope(header)
-            && match self {
-                Self::MssqlReadableResources(history) => history.is_valid(),
-                Self::MssqlManagedInstanceResourcesScope(history) => history.is_valid(),
-                _ => false,
-            }
-    }
-
-    fn sample_covers_request(&self, header: &SampleHistoryHeader) -> bool {
-        self.is_valid_sample_header(header)
-            && match self {
-                Self::MssqlReadableResources(history) => history.history.covers_request(),
-                Self::MssqlManagedInstanceResourcesScope(_) => true,
-                _ => false,
-            }
-    }
-
-    fn sample_identity_is_capture_local(&self, header: &SampleHistoryHeader) -> bool {
-        matches!((self, header), (Self::MssqlReadableResources(_), SampleHistoryHeader::Retained(_)))
-    }
-
-    fn is_valid_sample_scope(&self, source: &CollectionDescription, header: &SampleHistoryHeader) -> bool {
-        self.is_valid_sample_header(header)
-            && match self {
-                Self::MssqlReadableResources(history) => {
-                    history.matches_source(&source.target, &source.partition, &source.continuity, &source.source)
-                }
-                Self::MssqlManagedInstanceResourcesScope(history) => managed_instance_history_matches(history, source),
-                _ => false,
-            }
-    }
-
-    fn sample_coverage_state(
-        &self,
-        header: &SampleHistoryHeader,
-    ) -> culprit_model::error::Result<culprit_model::coverage::SourceState> {
-        if !self.is_sample_history_scope(header) {
-            return Err(CollectionStop::InvalidPage.error());
-        }
-        match self {
-            Self::MssqlManagedInstanceResourcesScope(history) => Ok(history.coverage.state),
-            Self::MssqlReadableResources(history) => history.coverage_state(),
-            _ => Err(CollectionStop::InvalidPage.error()),
-        }
-    }
-
-    fn accepts_resource_sample(
-        &self,
-        source: &CollectionDescription,
-        header: &SampleHistoryHeader,
-        row: &ResourceMeasurement,
-    ) -> bool {
-        self.is_valid_sample_scope(source, header)
-            && match self {
-                Self::MssqlReadableResources(history) => readable_resource_accepts(history, row),
-                _ => false,
-            }
-    }
-
-    fn is_valid_focused_blocking_scope(
-        &self,
-        _snapshot: &ActivitySnapshotDescription,
-        _result: &ActivityBlockingFocusResult,
-    ) -> bool {
-        false
-    }
-
-    fn is_valid_activity_source_read_header(
-        &self,
-        _snapshot: &ActivitySnapshotDescription,
-        _header: &SourceReadHeader,
-    ) -> bool {
-        false
-    }
-
-    fn is_valid_activity_source_read_source(
-        &self,
-        _source: &CollectionDescription,
-        _snapshot: &ActivitySnapshotDescription,
-        _header: &SourceReadHeader,
-    ) -> bool {
-        false
-    }
-
-    fn accepts_activity_row(&self, _row: &ActivityObservation) -> bool {
-        false
-    }
-
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
         let dataset = match self {
             Self::FocusedRequestMemoryScope { .. } => SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
@@ -274,10 +131,6 @@ impl MssqlCaptureFact for MssqlFact {
             _ => snapshot.dataset,
         };
         TelemetryCollection::Snapshot(dataset)
-    }
-
-    fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult> {
-        None
     }
 
     fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
@@ -838,14 +691,6 @@ impl MssqlCaptureFact for MssqlFact {
             }
             _ => None,
         }
-    }
-
-    fn is_recorded_execution_selection(&self, _dataset: SnapshotDataset) -> bool {
-        false
-    }
-
-    fn matches_recorded_execution_scope(&self, _dataset: SnapshotDataset, _scope: &DiagnosticScope) -> bool {
-        false
     }
 
     fn accepts_retained_operational_row(&self, snapshot: &StateSnapshotDescription, row: &crate::Observation) -> bool {

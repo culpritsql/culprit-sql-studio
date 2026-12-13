@@ -4,6 +4,7 @@ use super::*;
 use crate::capture_fixtures::object_definitions::tvp_loops::TvpLoopCase;
 use crate::capture_fixtures::relational_input_question::relational_input_question_fixture;
 use crate::collector::fleet::scheduler::FocusStatus;
+use culprit_mssql::source_read::relational_input::{RelationalInputGap, RelationalInputSelection};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityCondition, DiagnosticCaptureRef, DiagnosticLifecycle, SourceReadHeader,

@@ -11,7 +11,8 @@ doctest = false
 
 [features]
 native-test-support = []
-plan-codecs = ["culprit-mssql-portable/plan-codecs", "dep:culprit-plans"]
+# Cached native plans replay authenticated evidence in addition to decoding XML.
+plan-codecs = ["culprit-mssql-portable/plan-codecs", "culprit-mssql-portable/native-profile", "dep:culprit-plans"]
 
 [dependencies]
 async-trait.workspace = true

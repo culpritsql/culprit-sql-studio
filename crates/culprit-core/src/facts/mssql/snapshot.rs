@@ -22,7 +22,10 @@ use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 
 use super::MssqlFact;
-use crate::facts::EngineFact;
+use crate::facts::{
+    EngineFact,
+    recorded::{RecordedReads, recorded_reads},
+};
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
 use culprit_model::{MeasurementScope, error::Result};
@@ -96,69 +99,11 @@ pub fn set_indexed_views(snapshot: &mut Snapshot, value: Option<Box<MssqlIndexed
     );
 }
 
-pub fn indexed_view_originals(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
-    mssql_facts(snapshot)
-        .filter_map(|f| match f {
-            MssqlFact::IndexedViewOriginal(v) => Some(v.clone()),
-            _ => None,
-        })
-        .collect()
-}
+pub const INDEXED_VIEW_ORIGINALS: RecordedReads =
+    recorded_reads!(Mssql, MssqlFact::IndexedViewOriginal, culprit_model::coverage::sources::INDEXES, Database);
 
-pub fn push_indexed_view_original(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
-    snapshot.observations.push(Observation::database(
-        culprit_model::coverage::sources::INDEXES,
-        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexedViewOriginal(read))),
-    ));
-}
-
-pub fn append_indexed_view_original(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    let mut list = indexed_view_originals(snapshot);
-    append_recorded_operational_read(&mut list, read)?;
-    set_indexed_view_originals(snapshot, list);
-    Ok(())
-}
-
-pub fn set_indexed_view_originals(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexedViewOriginal(_))))
-    });
-    for read in list {
-        push_indexed_view_original(snapshot, read);
-    }
-}
-
-pub fn index_configurations(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
-    mssql_facts(snapshot)
-        .filter_map(|f| match f {
-            MssqlFact::IndexConfiguration(v) => Some(v.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-pub fn push_index_configuration(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
-    snapshot.observations.push(Observation::database(
-        culprit_model::coverage::sources::INDEXES,
-        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexConfiguration(read))),
-    ));
-}
-
-pub fn append_index_configuration(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    let mut list = index_configurations(snapshot);
-    append_recorded_operational_read(&mut list, read)?;
-    set_index_configurations(snapshot, list);
-    Ok(())
-}
-
-pub fn set_index_configurations(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexConfiguration(_))))
-    });
-    for read in list {
-        push_index_configuration(snapshot, read);
-    }
-}
+pub const INDEX_CONFIGURATIONS: RecordedReads =
+    recorded_reads!(Mssql, MssqlFact::IndexConfiguration, culprit_model::coverage::sources::INDEXES, Database);
 
 pub fn managed_instance_resources(snapshot: &Snapshot) -> Option<&RecordedManagedInstanceResourceRead> {
     mssql_facts(snapshot).find_map(|f| match f {
@@ -287,61 +232,11 @@ pub fn set_memory_clerks(snapshot: &mut Snapshot, value: Option<Box<CapturedOper
     );
 }
 
-pub fn table_memory(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
-    mssql_facts(snapshot)
-        .filter_map(|f| match f {
-            MssqlFact::TableMemory(v) => Some(v.clone()),
-            _ => None,
-        })
-        .collect()
-}
+pub const TABLE_MEMORY: RecordedReads =
+    recorded_reads!(Mssql, MssqlFact::TableMemory, MSSQL_TABLE_MEMORY_SOURCE, Database);
 
-pub fn set_table_memory(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot
-        .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::TableMemory(_)))));
-    for read in list {
-        snapshot.observations.push(Observation::database(
-            MSSQL_TABLE_MEMORY_SOURCE,
-            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::TableMemory(read))),
-        ));
-    }
-}
-
-pub fn append_table_memory(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    let mut list = table_memory(snapshot);
-    append_recorded_operational_read(&mut list, read)?;
-    set_table_memory(snapshot, list);
-    Ok(())
-}
-
-pub fn full_text_populations(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
-    mssql_facts(snapshot)
-        .filter_map(|f| match f {
-            MssqlFact::FullTextPopulation(v) => Some(v.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-pub fn set_full_text_populations(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::FullTextPopulation(_))))
-    });
-    for read in list {
-        snapshot.observations.push(Observation::database(
-            MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
-            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::FullTextPopulation(read))),
-        ));
-    }
-}
-
-pub fn append_full_text_population(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    let mut list = full_text_populations(snapshot);
-    append_recorded_operational_read(&mut list, read)?;
-    set_full_text_populations(snapshot, list);
-    Ok(())
-}
+pub const FULL_TEXT_POPULATIONS: RecordedReads =
+    recorded_reads!(Mssql, MssqlFact::FullTextPopulation, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, Database);
 
 pub fn change_capture(snapshot: &Snapshot) -> Option<&RecordedChangeCaptureHistories> {
     mssql_facts(snapshot).find_map(|f| match f {
@@ -377,37 +272,7 @@ pub fn append_change_capture(
     Ok(())
 }
 
-pub fn numa_nodes(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
-    mssql_facts(snapshot)
-        .filter_map(|f| match f {
-            MssqlFact::NumaNodes(v) => Some(v.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-pub fn push_numa_node(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
-    snapshot.observations.push(Observation::server(
-        MSSQL_CPU_NODES_SOURCE,
-        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::NumaNodes(read))),
-    ));
-}
-
-pub fn set_numa_nodes(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot
-        .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::NumaNodes(_)))));
-    for read in list {
-        push_numa_node(snapshot, read);
-    }
-}
-
-pub fn append_numa_node(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    let mut list = numa_nodes(snapshot);
-    append_recorded_operational_read(&mut list, read)?;
-    set_numa_nodes(snapshot, list);
-    Ok(())
-}
+pub const NUMA_NODES: RecordedReads = recorded_reads!(Mssql, MssqlFact::NumaNodes, MSSQL_CPU_NODES_SOURCE, Server);
 
 /// Does a missing instance section leave any original inputs or coverage unexplained?
 pub fn has_instance_resource_inputs(snapshot: &Snapshot) -> bool {
@@ -419,37 +284,8 @@ pub fn has_instance_resource_inputs(snapshot: &Snapshot) -> bool {
             .any(|source| matches!(source.source.as_str(), INSTANCE_RESOURCES_SOURCE | source_id::SCHEDULERS))
 }
 
-pub fn process_cpu_originals(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
-    mssql_facts(snapshot)
-        .filter_map(|f| match f {
-            MssqlFact::ProcessCpuOriginal(v) => Some(v.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-pub fn push_process_cpu_original(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
-    snapshot.observations.push(Observation::server(
-        INSTANCE_RESOURCES_SOURCE,
-        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ProcessCpuOriginal(read))),
-    ));
-}
-
-pub fn set_process_cpu_originals(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ProcessCpuOriginal(_))))
-    });
-    for read in list {
-        push_process_cpu_original(snapshot, read);
-    }
-}
-
-pub fn append_process_cpu_original(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    let mut list = process_cpu_originals(snapshot);
-    append_recorded_operational_read(&mut list, read)?;
-    set_process_cpu_originals(snapshot, list);
-    Ok(())
-}
+pub const PROCESS_CPU_ORIGINALS: RecordedReads =
+    recorded_reads!(Mssql, MssqlFact::ProcessCpuOriginal, INSTANCE_RESOURCES_SOURCE, Server);
 
 pub fn tempdb_metadata_memory(snapshot: &Snapshot) -> Option<&CapturedOperationalRead> {
     mssql_facts(snapshot).find_map(|f| match f {

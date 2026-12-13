@@ -50,7 +50,7 @@ fn denied_json(home: &Home, args: &[&str]) -> (Option<Value>, Value) {
 #[test]
 fn native_log_json_and_event_xml_withhold_context_in_the_cli_publication() {
     let h = home("disclosure-logs");
-    let log = h.0.join("postgres.jsonl");
+    let log = h.path().join("postgres.jsonl");
     let entry = serde_json::json!({
         "timestamp":"2020-01-01 01:02:03.123 UTC", "state_code":"53200", "error_severity":"ERROR",
         "dbname":DATABASE, "user":LOGIN, "remote_host":HOST, "pid":539, "session_id":"5e0bf100.21b",
@@ -60,7 +60,7 @@ fn native_log_json_and_event_xml_withhold_context_in_the_cli_publication() {
     fs::write(&log, entry.to_string()).unwrap();
     let result = json(&h, &["logs", log.to_str().unwrap(), "--input-format", "json"]);
     assert_eq!(result["report"]["entries"].as_array().unwrap().len(), 1);
-    let events = h.0.join("events.xml");
+    let events = h.path().join("events.xml");
     fs::write(&events, disclosure_event::marked_event_xml()).unwrap();
     let result = json(&h, &["logs", events.to_str().unwrap(), "--input-format", "mssql-xe-xml"]);
     assert_eq!(result["native_events"]["timeline"].as_array().unwrap().len(), 1);
@@ -69,8 +69,8 @@ fn native_log_json_and_event_xml_withhold_context_in_the_cli_publication() {
 #[test]
 fn a_local_scan_without_a_persistent_key_reports_only_the_failed_attempt() {
     let h = home("disclosure-scan");
-    let ws = Workspace::open_in(&h.0, Arc::new(culprit_portable_roster::builtin_roster()));
-    let sql = disclosure_scan::install_scan(&ws, &h.0);
+    let ws = Workspace::open_in(h.path(), Arc::new(culprit_portable_roster::builtin_roster()));
+    let sql = disclosure_scan::install_scan(&ws, h.path());
     // The launcher disables the OS keychain. The paired CLI output test runs a provisioned scan.
     for args in [&["scan", "local"][..], &["scan", "local", "--full"]] {
         let (receipt, refusal) = denied_json(&h, args);
@@ -80,7 +80,7 @@ fn a_local_scan_without_a_persistent_key_reports_only_the_failed_attempt() {
         assert!(receipt["provider_acquisition"].is_object());
         assert!(receipt.get("snapshot").is_none());
     }
-    let project = h.0.join("project");
+    let project = h.path().join("project");
     fs::create_dir(&project).unwrap();
     for args in [
         &["explain", "local", "--sql", sql.as_str()][..],
@@ -101,7 +101,7 @@ fn a_local_scan_without_a_persistent_key_reports_only_the_failed_attempt() {
 #[test]
 fn missing_sources_and_malformed_evidence_refuse_without_reprinting_arguments() {
     let h = home("disclosure-refusals");
-    let config = h.0.join("evidence.json");
+    let config = h.path().join("evidence.json");
     fs::write(&config, serde_json::json!({"private": VALUE, "database": DATABASE}).to_string()).unwrap();
     let file = config.to_str().unwrap();
     let start = "2026-01-01T00:00:00Z";
@@ -138,8 +138,8 @@ fn missing_sources_and_malformed_evidence_refuse_without_reprinting_arguments() 
 #[test]
 fn digest_publishes_advice_as_sql_and_never_replays_baseline_text() {
     let h = home("digest-publication");
-    let snapshot = h.0.join("scan.json");
-    let previous = h.0.join("previous.json");
+    let snapshot = h.path().join("scan.json");
+    let previous = h.path().join("previous.json");
     fs::write(&snapshot, include_bytes!("../../../fixtures/postgres-demo.json")).unwrap();
     let file = snapshot.to_str().unwrap();
     let since = previous.to_str().unwrap();
@@ -194,7 +194,7 @@ fn digest_publishes_advice_as_sql_and_never_replays_baseline_text() {
 #[test]
 fn an_offline_file_digest_cannot_take_a_saved_connections_identity() {
     let h = home("offline-digest");
-    let ws = Workspace::open_in(h.0.clone(), Arc::new(culprit_portable_roster::builtin_roster()));
+    let ws = Workspace::open_in(h.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     ws.connections()
         .add(NewConnection {
             name: "saved".into(),
@@ -212,7 +212,7 @@ fn an_offline_file_digest_cannot_take_a_saved_connections_identity() {
 #[test]
 fn dashboard_text_and_markdown_show_the_same_public_measurements_as_json() {
     let h = home("dashboard-publication");
-    let path = h.0.join("scan.json");
+    let path = h.path().join("scan.json");
     let mut snapshot = marked_snapshot(&culprit_portable_roster::engine_ids::POSTGRES);
     let pressure = snapshot.pressure.get_or_insert_with(Default::default);
     pressure.replicas =
@@ -243,7 +243,7 @@ fn dashboard_text_and_markdown_show_the_same_public_measurements_as_json() {
 #[test]
 fn lint_publication_keeps_original_locations_and_only_writes_the_full_edit_to_the_file() {
     let h = home("lint-publication");
-    let report = h.0.join("scan.json");
+    let report = h.path().join("scan.json");
     fs::write(&report, include_bytes!("../../../fixtures/postgres-demo.json")).unwrap();
     let file = report.to_str().unwrap();
     let header = "-- 💡 migration\nSELECT 1;\n";
@@ -271,7 +271,7 @@ fn lint_publication_keeps_original_locations_and_only_writes_the_full_edit_to_th
         }
     }
 
-    let path = h.0.join(format!("{VALUE}.sql"));
+    let path = h.path().join(format!("{VALUE}.sql"));
     let script = format!("{header}{statement}\n");
     fs::write(&path, &script).unwrap();
     let lint = ["lint-sql", "x", "--report", file, "--file", path.to_str().unwrap()];
@@ -286,7 +286,7 @@ fn lint_publication_keeps_original_locations_and_only_writes_the_full_edit_to_th
 #[test]
 fn saved_report_commands_publish_redacted_json_for_every_engine() {
     let h = home("disclosure-reports");
-    let path = h.0.join("snapshot.json");
+    let path = h.path().join("snapshot.json");
     let file = path.to_str().unwrap();
     let migration = format!("ALTER TABLE orders ADD COLUMN token varchar(80) NOT NULL DEFAULT '{VALUE}'");
     let mut shows = 0;
@@ -327,11 +327,11 @@ fn plan_and_deadlock_imports_and_exports_do_not_publish_source_values() {
     let h = home("disclosure-imports");
     let deadlock = super::said::DEADLOCK.replace("WHERE id = 1", &format!("WHERE token = '{VALUE}'"));
     assert!(deadlock.contains(VALUE));
-    let path = h.0.join("deadlock.log");
+    let path = h.path().join("deadlock.log");
     fs::write(&path, deadlock).unwrap();
     let result = json(&h, &["deadlocks", "--file", path.to_str().unwrap()]);
     assert!(!result["deadlocks"].as_array().unwrap().is_empty());
-    let path = h.0.join("scan.sqlplan");
+    let path = h.path().join("scan.sqlplan");
     let plan = include_str!("../../culprit-workspace/tests/plans/mssql-scan.sqlplan")
         .replace("customer42@example.com", VALUE)
         .replace("culprit_demo", DATABASE);
@@ -353,7 +353,7 @@ fn plan_and_deadlock_imports_and_exports_do_not_publish_source_values() {
 #[test]
 fn named_report_commands_cannot_publish_without_the_saved_workspace_key() {
     let h = home("disclosure-exports");
-    let ws = Workspace::open_in(&h.0, Arc::new(culprit_portable_roster::builtin_roster()));
+    let ws = Workspace::open_in(h.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "saved-shop";
     let engine = culprit_portable_roster::engine_ids::MSSQL;
     ws.connections()

@@ -175,15 +175,15 @@ async fn captures(case: TvpLoopCase) -> Captures {
     .await;
     let refs = result.records().iter().enumerate().map(|(i, _)| reference(&result, i)).collect::<Vec<_>>();
     let selected = refs.iter().zip(result.records()).map(|(reference, row)| (reference, row.row())).collect::<Vec<_>>();
-    let answer = RelationalInputAnswer::from_originals(
-        &focus,
-        activity.source(),
-        activity.records()[0].row(),
-        result.source(),
-        &result.verified_original().unwrap().original().clone(),
-        &selected,
-    )
-    .unwrap();
+    let answer = focus
+        .relational_input_answer(
+            activity.source(),
+            activity.records()[0].row(),
+            result.source(),
+            &result.verified_original().unwrap().original().clone(),
+            &selected,
+        )
+        .unwrap();
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()
@@ -425,15 +425,15 @@ async fn custom_retained_gold(
     .await;
     let refs = result_cap.records().iter().enumerate().map(|(i, _)| reference(&result_cap, i)).collect::<Vec<_>>();
     let selected = refs.iter().zip(result_cap.records()).map(|(r, row)| (r, row.row())).collect::<Vec<_>>();
-    let answer = RelationalInputAnswer::from_originals(
-        &focus,
-        activity.source(),
-        activity.records()[0].row(),
-        result_cap.source(),
-        &result_cap.verified_original().unwrap().original().clone(),
-        &selected,
-    )
-    .unwrap();
+    let answer = focus
+        .relational_input_answer(
+            activity.source(),
+            activity.records()[0].row(),
+            result_cap.source(),
+            &result_cap.verified_original().unwrap().original().clone(),
+            &selected,
+        )
+        .unwrap();
     let mut answered = episode
         .enroll_source_read(focus.clone())
         .unwrap()

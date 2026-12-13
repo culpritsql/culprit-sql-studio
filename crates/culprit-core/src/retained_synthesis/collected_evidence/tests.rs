@@ -360,7 +360,7 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
     assert!(!inconsistent_source.partition_is_consistent());
     // The writer cannot seal an inconsistent partition. Exercise the reader's structural gate
     // with an authenticated receipt whose decoded header has been substituted.
-    let inconsistent = HeaderOnlyOriginal(&partial, Some(&inconsistent_source));
+    let inconsistent = BorrowedProjection::header_only(&partial, &inconsistent_source);
     let pipeline = culprit_core::analysis::Pipeline::builtin();
     let full = culprit_portable_roster::builtin_roster();
     let tables_only = analyze_catalog_originals_in(
@@ -744,44 +744,310 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
     assert!(calls.iter().all(|scope| scope.as_slice() == [culprit_portable_roster::engine_ids::POSTGRES]), "{calls:?}");
 }
 
-struct HeaderOnlyOriginal<'a>(&'a dyn OriginalProjection<NativeProjection>, Option<&'a CollectionDescription>);
+struct BorrowedProjection<'a> {
+    proof: &'a dyn OriginalProjection<NativeProjection>,
+    source: &'a CollectionDescription,
+    receipt: DiagnosticCaptureRef,
+    rows: Option<Vec<crate::evidence::OriginalProjectionRecord<'a>>>,
+    gaps: Vec<EvidenceGap>,
+}
 
-impl OriginalProjection<NativeProjection> for HeaderOnlyOriginal<'_> {
+impl<'a> BorrowedProjection<'a> {
+    fn header_only(proof: &'a dyn OriginalProjection<NativeProjection>, source: &'a CollectionDescription) -> Self {
+        Self { proof, source, receipt: proof.original().clone(), rows: None, gaps: proof.gaps().to_vec() }
+    }
+
+    fn from_proof(proof: &'a dyn OriginalProjection<NativeProjection>) -> Self {
+        let rows = proof
+            .records()
+            .iter()
+            .map(|record| {
+                crate::evidence::OriginalProjectionRecord::new(
+                    record.row(),
+                    record.row_ordinal(),
+                    record.native_payload_sha256().into(),
+                )
+            })
+            .collect();
+        Self { rows: Some(rows), ..Self::header_only(proof, proof.source()) }
+    }
+}
+
+impl OriginalProjection<NativeProjection> for BorrowedProjection<'_> {
     fn source(&self) -> &CollectionDescription {
-        self.1.unwrap_or_else(|| self.0.source())
+        self.source
     }
 
     fn original(&self) -> &DiagnosticCaptureRef {
-        self.0.original()
+        &self.receipt
     }
 
     fn records(&self) -> &[crate::evidence::OriginalProjectionRecord<'_>] {
-        panic!("catalog projection read an unrelated activity body");
+        self.rows.as_deref().expect("catalog projection read an unrelated activity body")
     }
 
     fn reference_coverage(&self) -> &ReferenceCoverage {
-        self.0.reference_coverage()
+        self.proof.reference_coverage()
     }
 
     fn captured_rows(&self, stream: TelemetryStream) -> Option<u32> {
-        self.0.captured_rows(stream)
+        self.proof.captured_rows(stream)
     }
 
     fn selected_streams(&self) -> Box<dyn Iterator<Item = TelemetryStream> + '_> {
-        self.0.selected_streams()
+        self.proof.selected_streams()
     }
 
     fn collected_from(&self) -> &str {
-        self.0.collected_from()
+        self.proof.collected_from()
     }
 
     fn collected_until(&self) -> &str {
-        self.0.collected_until()
+        self.proof.collected_until()
     }
 
     fn gaps(&self) -> &[EvidenceGap] {
-        self.0.gaps()
+        &self.gaps
     }
+}
+
+#[tokio::test]
+async fn borrowed_query_analysis_distinguishes_unselected_runtime_from_an_empty_original_batch() {
+    let (source, rows) = captures::orders_history();
+    let definitions = ReadOnlyFixture::capture_selected(
+        source.clone(),
+        rows,
+        462,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::QueryDefinitions],
+    )
+    .await;
+    let empty =
+        ReadOnlyFixture::capture_selected(source, vec![], 463, "2020-01-01T12:00:00Z", &[EvidenceFamily::QueryRuntime])
+            .await;
+    assert!(definitions.is_read_complete() && empty.is_read_complete());
+    assert_eq!(definitions.captured_rows(TelemetryStream::QueryRuntime), None);
+    assert_eq!(empty.captured_rows(TelemetryStream::QueryRuntime), Some(0));
+    let pipeline = culprit_core::analysis::Pipeline::builtin();
+    let roster = culprit_portable_roster::builtin_roster();
+    let measured = analyze_in(&empty, None, &pipeline, &roster).unwrap();
+    assert_eq!(measured.analyses[0].runtime_totals.as_ref().unwrap().executions, "0");
+    let unavailable = analyze_in(&definitions, None, &pipeline, &roster).unwrap();
+    assert!(unavailable.analyses[0].runtime_totals.is_none());
+    assert!(unavailable.analyses[0].workload.is_none());
+    assert!(unavailable.analyses[0].limitations.iter().any(|entry| {
+        entry.reason == culprit_model::derived_diagnosis::CollectedAnalysisLimit::RuntimeDenominatorUnavailable
+    }));
+}
+
+#[tokio::test]
+async fn borrowed_query_analysis_requires_the_original_scope_runtime_receipts_and_positions() {
+    let (source, rows) = captures::orders_history();
+    let capture = ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        461,
+        "2020-01-01T12:00:00Z",
+        &[
+            EvidenceFamily::QueryDefinitions,
+            EvidenceFamily::PlanDefinitions,
+            EvidenceFamily::QueryRuntime,
+            EvidenceFamily::QueryWaits,
+        ],
+    )
+    .await;
+    let original = capture.verified_original().unwrap();
+    let pipeline = culprit_core::analysis::Pipeline::builtin();
+    let roster = culprit_portable_roster::builtin_roster();
+    let analyze = |input: &BorrowedProjection<'_>| {
+        analyze_original_with_catalogs_in(
+            input,
+            capture.range_id(),
+            &pipeline,
+            &catalogs::CatalogContext::default(),
+            &roster,
+        )
+    };
+    let valid = || BorrowedProjection::from_proof(&original);
+    assert!(analyze(&valid()).unwrap()[0].runtime_totals.is_some());
+    let mut invalid = Vec::new();
+    let mut refuse = |case, input: &BorrowedProjection<'_>| match analyze(input) {
+        Ok(_) => invalid.push(case),
+        Err(error) => {
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)))
+        }
+    };
+    let mut input = valid();
+    input.receipt.source_scope_id = digest(b"another database");
+    assert!(input.receipt.is_valid());
+    refuse("foreign scope", &input);
+
+    let runtime: Vec<_> = original
+        .records()
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| matches!(row.row().record, TelemetryRecord::QueryRuntime(_)))
+        .collect();
+    let (index, row) = runtime[0];
+    let mut input = valid();
+    input.rows.as_mut().unwrap()[index] = crate::evidence::OriginalProjectionRecord::new(
+        row.row(),
+        runtime[1].1.row_ordinal(),
+        row.native_payload_sha256().into(),
+    );
+    refuse("duplicate position", &input);
+    input.rows.as_mut().unwrap()[index] =
+        crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"another payload"));
+    refuse("wrong payload", &input);
+    input.rows.as_mut().unwrap().remove(index);
+    refuse("unreported omission", &input);
+
+    input.gaps.push(EvidenceGap {
+        stream: Some(TelemetryStream::QueryRuntime),
+        batch_id: Some(row.batch_id().into()),
+        row_ordinal: Some(row.row_ordinal() + 1),
+        reason: culprit_protocol::EvidenceGapReason::MissingRows,
+    });
+    let partial = analyze(&input).unwrap();
+    assert!(partial[0].runtime_totals.is_none());
+    assert!(partial[0].workload.is_none());
+    assert!(invalid.is_empty(), "accepted invalid projections: {invalid:?}");
+}
+
+#[tokio::test]
+async fn borrowed_catalogs_require_the_issued_scope_and_payload_in_both_roles() {
+    let (source, rows) = captures::orders_history();
+    let catalog = column_catalog(source.target.clone(), "order_id", 464).await;
+    let query =
+        ReadOnlyFixture::capture_selected(source, rows, 465, "2020-01-01T12:00:00Z", &[EvidenceFamily::QueryRuntime])
+            .await;
+    let query = query.verified_original().unwrap();
+    let catalog = catalog.verified_original().unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let analyze = |input: &BorrowedProjection<'_>| {
+        [
+            catalogs::CatalogContext::from_catalog_primary_in(input, &[input], &roster),
+            catalogs::CatalogContext::from_originals_in(&query, &[input], &roster),
+        ]
+    };
+    let mut input = BorrowedProjection::from_proof(&catalog);
+    for result in analyze(&input) {
+        assert_eq!(result.unwrap().inputs(), [0]);
+    }
+
+    let mut accepted = Vec::new();
+    let mut check = |case, input: &BorrowedProjection<'_>| {
+        for (role, result) in ["primary", "companion"].into_iter().zip(analyze(input)) {
+            match result {
+                Ok(_) => accepted.push((role, case)),
+                Err(error) => assert_eq!(
+                    error.detail,
+                    Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+                ),
+            }
+        }
+    };
+    input.receipt.source_scope_id = digest(b"another database");
+    check("foreign scope", &input);
+    input.receipt = catalog.original().clone();
+    let row = &catalog.records()[0];
+    input.rows.as_mut().unwrap()[0] =
+        crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"another column"));
+    check("wrong payload", &input);
+    assert!(accepted.is_empty(), "accepted invalid catalog receipts: {accepted:?}");
+}
+
+async fn settings_interval(target: CollectionTarget, hour: u8) -> EvidenceCapture {
+    let (mut source, rows) = captures::settings();
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
+    source.target = target.clone();
+    execution.target = target;
+    let from = format!("2020-01-01T{hour:02}:00:00Z");
+    snapshot.observed_from = from.clone();
+    snapshot.observed_until = format!("2020-01-01T{hour:02}:00:01Z");
+    execution.observed_from.clone_from(&snapshot.observed_from);
+    execution.observed_until.clone_from(&snapshot.observed_until);
+    ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        460 + u64::from(hour),
+        &from,
+        &[EvidenceFamily::SettingObservations],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn borrowed_settings_require_receipts_for_direct_analysis_and_both_comparison_endpoints() {
+    use crate::retained_synthesis::checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
+    use culprit_evidence::original_projection::SelectedOriginals;
+    use culprit_protocol::{SynthesisProjection, derived_diagnosis::DerivedChangeEvaluation};
+
+    let (source, rows) = captures::orders_history();
+    let before = settings_interval(source.target.clone(), 10).await;
+    let after = settings_interval(source.target.clone(), 11).await;
+    let query =
+        ReadOnlyFixture::capture_selected(source, rows, 472, "2020-01-01T12:00:00Z", &[EvidenceFamily::QueryRuntime])
+            .await;
+    let before = before.verified_original().unwrap();
+    let after = after.verified_original().unwrap();
+    let query = query.verified_original().unwrap();
+    let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin());
+    let analyzer = ChecksSynthesizer::new(pipeline.clone(), BUILTIN_RULES_VERSION).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let analyze = |input: &BorrowedProjection<'_>, baseline: bool| {
+        // The head is already checked by the catalog projection. The older member and
+        // a primary settings capture are selected independently by change evaluation.
+        let pair: [&dyn OriginalProjection<NativeProjection>; 2] = [input, &before];
+        let trio: [&dyn OriginalProjection<NativeProjection>; 3] = [&query, &after, input];
+        let inputs = if baseline { trio.as_slice() } else { pair.as_slice() };
+        let changes = SelectedOriginals::check(inputs)
+            .and_then(|selection| analyzer.prepare(selection, &roster))
+            .and_then(|plan| plan.change_evaluations());
+        let direct = settings::analyze_settings_original_in(input, pipeline.as_ref(), &roster);
+        (direct, changes)
+    };
+    let mut accepted = Vec::new();
+    for (proof, baseline, positions) in [(&before, true, (2, 1)), (&after, false, (1, 0))] {
+        let mut input = BorrowedProjection::from_proof(proof);
+        let (direct, changes) = analyze(&input, baseline);
+        direct.unwrap();
+        let changes = changes.unwrap();
+        let [DerivedChangeEvaluation::Settings { previous_input, current_input, .. }] = changes.as_slice() else {
+            panic!("expected a settings comparison")
+        };
+        assert_eq!((*previous_input, *current_input), positions);
+        let mut reject = |cause, input: &BorrowedProjection<'_>| {
+            let (direct, changes) = analyze(input, baseline);
+            for (role, error) in [("direct", direct.err()), ("comparison", changes.err())] {
+                match error {
+                    None => accepted.push((cause, role, positions)),
+                    Some(error) => assert_eq!(
+                        error.detail,
+                        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+                    ),
+                }
+            }
+        };
+        input.receipt.source_scope_id = digest(b"a different settings scope");
+        reject("foreign scope", &input);
+        input.receipt = proof.original().clone();
+        let row = &proof.records()[0];
+        input.rows.as_mut().unwrap()[0] = crate::evidence::OriginalProjectionRecord::new(
+            row.row(),
+            row.row_ordinal(),
+            digest(b"a different configuration"),
+        );
+        reject("wrong payload", &input);
+    }
+    assert!(accepted.is_empty(), "accepted invalid settings receipts: {accepted:?}");
 }
 
 #[tokio::test]
@@ -823,7 +1089,7 @@ async fn standalone_catalog_checks_the_dataset_and_ignores_non_catalog_context_b
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let context = catalogs::CatalogContext::from_catalog_primary_in(
         &columns,
-        &[&columns, &HeaderOnlyOriginal(&activity, None)],
+        &[&columns, &BorrowedProjection::header_only(&activity, activity.source())],
         &roster,
     )
     .unwrap();

@@ -20,7 +20,7 @@ pub fn run_app() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::localization::AppLanguage::default())
         .manage(commands::approvals::Announced::default())
-        .manage(commands::authentication::SignIn::default())
+        .manage(sign_in_page::SignIn::default())
         .manage(commands::updates::PendingUpdate::default())
         .manage(commands::discovery::DiscoveryRequests::default())
         .manage(incident_history::HistoryImports::default())

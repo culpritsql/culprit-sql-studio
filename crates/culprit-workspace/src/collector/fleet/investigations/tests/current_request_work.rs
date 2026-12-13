@@ -116,7 +116,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
             stage: MysqlStageObservation::NotObserved,
         }),
     };
-    let source = "synthetic-current-request-work".to_owned();
+    let source = culprit_mysql_knowledge::reads::sources::CURRENT_REQUEST_WORK.name.to_owned();
     Frame {
         source: CollectionDescription {
             target: focus.target.clone(),

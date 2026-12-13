@@ -2,10 +2,10 @@
 //! through Azure Resource Graph and Resource Manager, Amazon RDS and Aurora through `aws rds describe-*`. Only resource
 //! metadata is read; nothing secret is involved.
 
-use culprit_portable_roster::engine_ids;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use culprit_core::connection_security::ConnectionReview;
+use culprit_model::connection_security::ConnectionReview;
+use culprit_model::profile::{AzureDiscovery, FlexibleEntraSource, FlexibleServerDiscovery};
 use culprit_model::{
     AuthKind, EngineId, Environment,
     error::{Error, Result},
@@ -226,66 +226,95 @@ fn flexible_query(kinds: &str) -> String {
     )
 }
 
-/// Databases that come with every server and hold nothing of the application's.
-fn system_database(engine: &EngineId, profile: &Profile, name: &str) -> bool {
-    profile.system_databases().iter().any(|system| name.eq_ignore_ascii_case(system))
-        || (engine == &engine_ids::POSTGRES
-            && ["azure_maintenance", "azure_sys"].iter().any(|system| name.eq_ignore_ascii_case(system)))
+fn system_database(profile: &Profile, service: FlexibleServerDiscovery, name: &str) -> bool {
+    profile.system_databases().iter().chain(service.hidden_databases).any(|system| name.eq_ignore_ascii_case(system))
+        || (service.skip_default && name == profile.default_database())
 }
 
 /// Resource ids from Resource Graph become Resource Manager URLs; anything but a plain flexible-server id is refused.
-fn flexible_server_url(id: &str, child: &str, engine: &EngineId, resource_type: &str) -> Option<String> {
+fn flexible_server_url(id: &str, child: &str, resource_type: &str, version: &str) -> Option<String> {
     let provider = format!("/providers/{}/", resource_type.to_ascii_lowercase());
-    let version = if engine == &engine_ids::POSTGRES { "2024-08-01" } else { "2023-12-30" };
     let plain = id.starts_with("/subscriptions/")
         && !id.contains("..")
         && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.' | '(' | ')'))
-        && id.to_ascii_lowercase().contains(&provider);
+        && id.to_ascii_lowercase().contains(&provider)
+        && !version.is_empty()
+        && version.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
     plain.then(|| format!("{MANAGEMENT}{id}/{child}?api-version={version}"))
 }
 
 fn flexible_database(
     server: &FlexibleServer,
-    engine: &EngineId,
     profile: &Profile,
+    service: AzureDiscovery,
     database: String,
     entra: bool,
-) -> DiscoveredDatabase {
-    let suffix =
-        if engine == &engine_ids::POSTGRES { "postgres.database.azure.com" } else { "mysql.database.azure.com" };
-    DiscoveredDatabase {
+) -> Result<DiscoveredDatabase> {
+    let host = server
+        .fqdn
+        .clone()
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| format!("{}.{}", server.name, service.host_suffix));
+    let auth = authentication(Cloud::Azure, profile, &host, entra)?;
+    Ok(DiscoveredDatabase {
         alias: String::new(),
         cloud: Cloud::Azure,
-        engine: engine.clone(),
+        engine: profile.id.clone(),
         environment: infer_environment(&format!("{database} {}", server.name)),
         server: server.name.clone(),
-        host: server.fqdn.clone().filter(|h| !h.is_empty()).unwrap_or_else(|| format!("{}.{suffix}", server.name)),
+        host,
         database,
         location: server.location.clone(),
         subscription: server.subscription.clone(),
         resource_group: server.resource_group.clone(),
         port: profile.default_port(),
-        user: if entra { None } else { server.admin.clone().filter(|a| !a.is_empty()) },
+        user: if auth == AuthKind::ENTRA { None } else { server.admin.clone().filter(|a| !a.is_empty()) },
         region: None,
-        auth: if entra { AuthKind::ENTRA } else { AuthKind::PASSWORD },
+        auth,
         saved_as: None,
         review: None,
         candidate_id: None,
-    }
-}
-
-fn flexible_engine(kind: &str) -> Option<EngineId> {
-    match kind.to_ascii_lowercase().as_str() {
-        "microsoft.dbforpostgresql/flexibleservers" => Some(engine_ids::POSTGRES),
-        "microsoft.dbformysql/flexibleservers" => Some(engine_ids::MYSQL),
-        _ => None,
-    }
-}
-
-fn azure_owner(roster: &Roster, resource_type: &str) -> Option<ResolvedEngine> {
-    roster.engines().find(|engine| {
-        engine.spec().connection.azure_resource_type.is_some_and(|kind| kind.eq_ignore_ascii_case(resource_type))
     })
+}
+
+#[derive(Debug)]
+struct AmbiguousOwner;
+
+/// A cloud service identifier is not an engine id. Two installed engines can
+/// recognize the same service, in which case neither can claim this endpoint.
+fn unique_owner(
+    roster: &Roster,
+    claims: impl Fn(&Profile) -> bool,
+) -> std::result::Result<Option<ResolvedEngine>, AmbiguousOwner> {
+    let mut owners = roster.engines().filter(|owner| claims(owner.spec()));
+    let first = owners.next();
+    if owners.next().is_some() { Err(AmbiguousOwner) } else { Ok(first) }
+}
+
+fn azure_owner(roster: &Roster, resource_type: &str) -> std::result::Result<Option<ResolvedEngine>, AmbiguousOwner> {
+    unique_owner(roster, |profile| {
+        profile.azure_discovery().is_some_and(|azure| azure.resource_type.eq_ignore_ascii_case(resource_type))
+    })
+}
+
+/// Coverage includes excluded built-ins for inventory only. Selection always
+/// uses the operation's own roster, even when another build knows the same tag.
+fn azure_kinds(scope: DiscoveryScope<'_>, flexible: bool) -> BTreeSet<String> {
+    let installed = scope.roster().engines().filter_map(|engine| engine.spec().azure_discovery());
+    let inventory = scope
+        .requires_complete_coverage()
+        .then(culprit_portable_roster::inventory_services)
+        .into_iter()
+        .flatten()
+        .filter_map(|service| service.azure.ok());
+    installed
+        .chain(inventory)
+        .filter(|azure| azure.flexible.is_some() == flexible)
+        .map(|azure| azure.resource_type.to_ascii_lowercase())
+        .filter(|kind| {
+            !kind.is_empty() && kind.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'.'))
+        })
+        .collect()
 }
 
 fn discovery_profile(id: &EngineId, roster: &Roster) -> Option<&'static Profile> {
@@ -371,14 +400,8 @@ pub(crate) async fn aws_rds_in(
     paging::aws_rds(client, regions, terms, scope).await
 }
 
-fn rds_engine(engine: &str) -> Option<EngineId> {
-    let engine = engine.to_ascii_lowercase();
-    match engine.as_str() {
-        "postgres" | "aurora-postgresql" => Some(engine_ids::POSTGRES),
-        "mysql" | "mariadb" | "aurora-mysql" | "aurora" => Some(engine_ids::MYSQL),
-        e if e.starts_with("sqlserver") => Some(engine_ids::MSSQL),
-        _ => None,
-    }
+fn rds_owner(roster: &Roster, tag: &str) -> std::result::Result<Option<ResolvedEngine>, AmbiguousOwner> {
+    unique_owner(roster, |profile| profile.connection.cloud_discovery.is_some_and(|service| service.matches_rds(tag)))
 }
 
 fn tags(resource: &serde_json::Value) -> BTreeMap<String, String> {
@@ -411,17 +434,43 @@ fn str_of<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(|x| x.as_str()).filter(|s| !s.is_empty())
 }
 
-/// Use the same RDS authentication policy when recommending a connection and when
-/// accepting a discovery selection. A remote IAM flag alone does not authorize token use.
-pub fn rds_authentication(profile: &Profile, host: &str, iam_enabled: bool) -> AuthKind {
-    if iam_enabled
-        && profile.supports_auth_kind(AuthKind::AWS_IAM.as_str())
-        && culprit_model::authentication_endpoint::aws_iam_host_allowed(host)
-    {
-        AuthKind::AWS_IAM
-    } else {
-        AuthKind::PASSWORD
-    }
+/// Resolve both a discovery recommendation and a reviewed target from the same
+/// admitted profile. A remote token flag alone never authorizes a credential.
+pub fn authentication(cloud: Cloud, profile: &Profile, host: &str, token_enabled: bool) -> Result<AuthKind> {
+    let service = profile.connection.cloud_discovery.ok_or(culprit_model::EngineRefusal::InvalidSource)?;
+    let refused = |key| Error::invalid(culprit_model::TextSpec { key, args: &[] }.render());
+    let auth = match cloud {
+        Cloud::Azure => {
+            let azure = service.azure.map_err(refused)?;
+            let token_host = culprit_model::authentication_endpoint::entra_host_allowed_for_suffixes(
+                host,
+                profile.entra_allowed_host_suffixes(),
+            );
+            if azure.flexible.is_none() {
+                if !token_host {
+                    return Err(Error::invalid(t!("engine.credentials.auth_unavailable")));
+                }
+                AuthKind::ENTRA
+            } else if token_enabled && token_host && profile.supports_auth_kind(AuthKind::ENTRA.as_str()) {
+                AuthKind::ENTRA
+            } else {
+                AuthKind::PASSWORD
+            }
+        }
+        Cloud::Aws => {
+            service.rds.map_err(refused)?;
+            if token_enabled
+                && profile.supports_auth_kind(AuthKind::AWS_IAM.as_str())
+                && culprit_model::authentication_endpoint::aws_iam_host_allowed(host)
+            {
+                AuthKind::AWS_IAM
+            } else {
+                AuthKind::PASSWORD
+            }
+        }
+    };
+    profile.require_auth_kind(auth.as_str(), &t!("engine.credentials.auth_unavailable"))?;
+    Ok(auth)
 }
 
 /// Rows for one region's `describe-db-instances` and `describe-db-clusters` output. Aurora members are reached through their
@@ -431,21 +480,22 @@ fn rds_rows(
     account: &str,
     instances: &serde_json::Value,
     clusters: &serde_json::Value,
-    mut profile_for: impl FnMut(&EngineId, &str, Option<&str>, &str) -> Option<&'static Profile>,
-) -> Vec<DiscoveredDatabase> {
+    mut profile_for: impl FnMut(&str, &str, Option<&str>, &str) -> Option<&'static Profile>,
+) -> Result<Vec<DiscoveredDatabase>> {
     let mut out = Vec::new();
     let row = |server: &str,
-               (engine, profile): (&EngineId, &Profile),
+               profile: &Profile,
                host: &str,
                port: Option<u64>,
                db: Option<&str>,
                user: Option<&str>,
                iam: bool,
-               environment: Environment| {
-        DiscoveredDatabase {
+               environment: Environment|
+     -> Result<DiscoveredDatabase> {
+        Ok(DiscoveredDatabase {
             alias: String::new(),
             cloud: Cloud::Aws,
-            engine: engine.clone(),
+            engine: profile.id.clone(),
             environment,
             server: server.to_string(),
             host: host.to_string(),
@@ -456,55 +506,53 @@ fn rds_rows(
             port: port.and_then(|p| u16::try_from(p).ok()),
             user: user.map(str::to_string),
             region: Some(region.to_string()),
-            auth: rds_authentication(profile, host, iam),
+            auth: authentication(Cloud::Aws, profile, host, iam)?,
             saved_as: None,
             review: None,
             candidate_id: None,
-        }
+        })
     };
     for i in instances.get("DBInstances").and_then(|x| x.as_array()).into_iter().flatten() {
         if str_of(i, "DBClusterIdentifier").is_some() {
             continue;
         }
-        let (Some(id), Some(engine)) = (str_of(i, "DBInstanceIdentifier"), str_of(i, "Engine").and_then(rds_engine))
-        else {
+        let (Some(id), Some(tag)) = (str_of(i, "DBInstanceIdentifier"), str_of(i, "Engine")) else {
             continue;
         };
         let Some(endpoint) = i.get("Endpoint") else { continue };
         let Some(host) = str_of(endpoint, "Address") else { continue };
         let db = str_of(i, "DBName");
-        let Some(profile) = profile_for(&engine, id, db, host) else { continue };
+        let Some(profile) = profile_for(tag, id, db, host) else { continue };
         let environment = rds_environment(&format!("{id} {}", db.unwrap_or_default()), &tags(i));
         let iam = i.get("IAMDatabaseAuthenticationEnabled").and_then(|b| b.as_bool()).unwrap_or(false);
         out.push(row(
             id,
-            (&engine, profile),
+            profile,
             host,
             endpoint.get("Port").and_then(|p| p.as_u64()),
             db,
             str_of(i, "MasterUsername"),
             iam,
             environment,
-        ));
+        )?);
     }
     for c in clusters.get("DBClusters").and_then(|x| x.as_array()).into_iter().flatten() {
-        let (Some(id), Some(engine)) = (str_of(c, "DBClusterIdentifier"), str_of(c, "Engine").and_then(rds_engine))
-        else {
+        let (Some(id), Some(tag)) = (str_of(c, "DBClusterIdentifier"), str_of(c, "Engine")) else {
             continue;
         };
         let db = str_of(c, "DatabaseName");
         let reader = format!("{id}-reader");
         for (endpoint, name) in [("Endpoint", id), ("ReaderEndpoint", reader.as_str())] {
             let Some(host) = str_of(c, endpoint) else { continue };
-            let Some(profile) = profile_for(&engine, name, db, host) else { continue };
+            let Some(profile) = profile_for(tag, name, db, host) else { continue };
             let environment = rds_environment(&format!("{id} {}", db.unwrap_or_default()), &tags(c));
             let iam = c.get("IAMDatabaseAuthenticationEnabled").and_then(|b| b.as_bool()).unwrap_or(false);
             let port = c.get("Port").and_then(|p| p.as_u64());
             let user = str_of(c, "MasterUsername");
-            out.push(row(name, (&engine, profile), host, port, db, user, iam, environment));
+            out.push(row(name, profile, host, port, db, user, iam, environment)?);
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -603,8 +651,9 @@ mod tests {
             "111122223333",
             &serde_json::from_str(INSTANCES).unwrap(),
             &serde_json::from_str(CLUSTERS).unwrap(),
-            |engine, _, _, _| discovery_profile(engine, &roster),
+            |tag, _, _, _| rds_owner(&roster, tag).unwrap().map(|engine| engine.spec()),
         )
+        .unwrap()
     }
 
     #[test]
@@ -619,16 +668,20 @@ mod tests {
             "111122223333",
             &serde_json::from_str(INSTANCES).unwrap(),
             &serde_json::from_str(CLUSTERS).unwrap(),
-            |engine, _, _, _| discovery_profile(engine, &roster),
-        );
+            |tag, _, _, _| {
+                let owner = rds_owner(&builtin, tag).unwrap()?;
+                discovery_profile(&owner.id(), &roster)
+            },
+        )
+        .unwrap();
         assert_eq!(list.len(), 3);
         for row in list {
             assert_eq!(row.engine, engine_ids::POSTGRES);
             assert_eq!(row.auth, AuthKind::PASSWORD);
-            assert_eq!(rds_authentication(postgres, &row.host, true), AuthKind::AWS_IAM);
-            assert_eq!(rds_authentication(postgres, &row.host, false), AuthKind::PASSWORD);
+            assert_eq!(authentication(Cloud::Aws, postgres, &row.host, true).unwrap(), AuthKind::AWS_IAM);
+            assert_eq!(authentication(Cloud::Aws, postgres, &row.host, false).unwrap(), AuthKind::PASSWORD);
         }
-        assert_eq!(rds_authentication(postgres, "orders.example", true), AuthKind::PASSWORD);
+        assert_eq!(authentication(Cloud::Aws, postgres, "orders.example", true).unwrap(), AuthKind::PASSWORD);
     }
 
     #[test]

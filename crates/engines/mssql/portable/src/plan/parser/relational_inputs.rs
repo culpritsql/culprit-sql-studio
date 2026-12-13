@@ -8,13 +8,15 @@ use culprit_model::plan::{
     plan_facts::{RelationalInput, RelationalInputKind as Kind, RelationalInputProvenance as Provenance},
 };
 use roxmltree::Node;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::{
     LocalName,
-    statement_input::{ExpectedBindings, StatementInput, StatementOrigin},
+    statement_input::{StatementInput, StatementOrigin},
 };
 mod bindings;
+#[cfg(any(feature = "native-profile", test))]
+mod stored;
 
 pub(super) fn from_operator(operator: Node<'_, '_>) -> Option<RelationalInput> {
     if operator.has_tag_name_local("TableValuedFunction") {
@@ -51,82 +53,33 @@ pub(super) fn classify(
     statement: Node<'_, '_>,
     context: Option<&StatementInput<'_>>,
 ) -> Result<BTreeMap<u32, RelationalInput>> {
-    let (namespace, expected) = match context.map(|input| &input.origin) {
-        Some(StatementOrigin::StoredRedacted { bindings: Some(expected) }) => {
-            (bindings::Namespace::Retained, Some(expected))
+    let namespace = match context {
+        #[cfg(any(feature = "native-profile", test))]
+        Some(input @ StatementInput { origin: StatementOrigin::StoredRedacted { bindings }, .. }) => {
+            return stored::resolve(statement, input, bindings.as_ref());
         }
-        Some(StatementOrigin::Original { namespace: Some(original) }) => {
-            (bindings::Namespace::Original(original.database), None)
+        Some(StatementInput { origin: StatementOrigin::Original { namespace: Some(original) }, .. }) => {
+            bindings::Namespace::Original(original.database)
         }
-        _ => (bindings::Namespace::Unknown, None),
+        _ => bindings::Namespace::Unknown,
     };
-    let stored = matches!(context.map(|input| &input.origin), Some(StatementOrigin::StoredRedacted { .. }));
-    let proven_locals = match expected {
-        Some(ExpectedBindings::Checked(entries)) => Some(entries.as_slice()),
-        _ => None,
-    };
-    let bound = direct_statement_scope(statement).then(|| bindings::parameters(statement, namespace)).flatten();
-    let mut corroborated = BTreeSet::new();
     let mut inputs = BTreeMap::new();
-    for (id, name) in bound.unwrap_or_default() {
-        // Stored text is redacted: a declaration is never read out of it. The local kind on that path comes only
-        // from the typed proof recorded at ingress, corroborated by the plan's structure below.
-        let local = if stored { None } else { local_declaration(statement, &name) };
+    for (id, name) in bound_parameters(statement, namespace) {
+        let local = local_declaration(statement, &name);
         let parameter = context.and_then(|context| context.module_parameter(statement, &name));
-        match (local, parameter) {
-            (Some(input), None) | (None, Some(input)) => {
-                inputs.insert(id, input);
-            }
-            (None, None)
-                if stored
-                    && proven_locals.is_some_and(|entries| entries.contains(&(id, LOCAL_DECLARATION)))
-                    && !context.is_some_and(|context| context.may_name_table_parameter(&name)) =>
-            {
-                corroborated.insert(name);
-                inputs.insert(id, LOCAL_DECLARATION);
-            }
-            _ => {}
-        }
-    }
-    if corroborated.len() > preceding_declarations(statement) {
-        return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
-    }
-    if let Some(expected) = expected {
-        let matches = match expected {
-            ExpectedBindings::Invalid => false,
-            ExpectedBindings::Checked(expected) => {
-                inputs.iter().map(|(&id, &input)| (id, input)).eq(expected.iter().copied())
-            }
-        };
-        if !matches {
-            return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+        if let (Some(input), None) | (None, Some(input)) = (local, parameter) {
+            inputs.insert(id, input);
         }
     }
     Ok(inputs)
 }
 
+fn bound_parameters(statement: Node<'_, '_>, namespace: bindings::Namespace<'_>) -> BTreeMap<u32, String> {
+    direct_statement_scope(statement).then(|| bindings::parameters(statement, namespace)).flatten().unwrap_or_default()
+}
+
 const LOCAL_DECLARATION: RelationalInput =
     RelationalInput { kind: Kind::LocalTableVariable, provenance: Provenance::NativeDeclaration };
-
-/// The engine's own statement type for a variable declaration. Matched against this constant only; an absent
-/// StatementType, or one redacted to `…` because it is outside the closed engine list, corroborates nothing.
-const DECLARE_STATEMENT_TYPE: &str = "DECLARE";
-
-/// Count the preceding statements in the very same native statement list that the engine typed as declarations.
-/// Corroborates a typed stored proof only; it never names a variable and never reads statement text.
-fn preceding_declarations(statement: Node<'_, '_>) -> usize {
-    let Some(scope) = statement.parent().filter(|node| node.has_tag_name_local("Statements")) else {
-        return 0;
-    };
-    scope
-        .children()
-        .filter(Node::is_element)
-        .take_while(|node| *node != statement)
-        .filter(|node| {
-            node.has_tag_name_local("StmtSimple") && node.attribute("StatementType") == Some(DECLARE_STATEMENT_TYPE)
-        })
-        .count()
-}
 
 /// Only preceding declarations in the very same native statement list can qualify a local input. Declarations in
 /// another batch, procedure, conditional branch or dynamic SQL are not in this scope.
@@ -249,6 +202,18 @@ mod tests {
             Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{label}: {err:?}"
         );
+    }
+
+    #[test]
+    fn standalone_plans_require_the_original_declaration_to_qualify_a_local() {
+        let local = RelationalInput { kind: Kind::LocalTableVariable, provenance: Provenance::NativeDeclaration };
+        let unresolved = RelationalInput { kind: Kind::Unknown, provenance: Provenance::Unresolved };
+        fn binding(xml: &str) -> Option<RelationalInput> {
+            crate::plan::parser::parse(xml).unwrap().plan.root.children[0].facts.relational_input
+        }
+        assert_eq!(binding(LOCAL_SINGLE), Some(local));
+        let redacted = redact_showplan(LOCAL_SINGLE, crate::PLAN_POLICY.grammar());
+        assert_eq!(binding(&redacted), Some(unresolved));
     }
 
     #[test]

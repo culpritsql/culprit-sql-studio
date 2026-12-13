@@ -252,7 +252,7 @@ fn sharing_withdraws_each_original_instead_of_preserving_native_ownership_or_a_h
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
             .unwrap();
-    crate::facts::mysql::set_group_replication(
+    crate::facts::mysql::GROUP_REPLICATION.replace_for_test(
         &mut snapshot,
         vec![RecordedOperationalRead::Unavailable {
             reason: culprit_model::message!("view.group_replication.invalid"),
@@ -260,13 +260,12 @@ fn sharing_withdraws_each_original_instead_of_preserving_native_ownership_or_a_h
     );
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(
-        matches!(&crate::facts::mysql::group_replication(&shared)[0],RecordedOperationalRead::Unavailable{reason} if reason==&culprit_model::message!("view.group_replication.sharing_withheld"))
+        matches!(&crate::facts::mysql::GROUP_REPLICATION.copies(&shared)[0],RecordedOperationalRead::Unavailable{reason} if reason==&culprit_model::message!("view.group_replication.sharing_withheld"))
     );
     assert_eq!(
-        crate::facts::mysql::group_replication(
-            &crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
-        ),
-        crate::facts::mysql::group_replication(&shared)
+        crate::facts::mysql::GROUP_REPLICATION
+            .copies(&crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()),
+        crate::facts::mysql::GROUP_REPLICATION.copies(&shared)
     );
 }
 

@@ -1,7 +1,48 @@
 //! Portable TLS mode metadata and pure option interpretation. Route policy and certificate materialization live above it.
 
+use crate::{AuthKind, EngineId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+/// The TLS policy expressed by the stored connection options.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReviewedTlsMode {
+    Explicit { id: String, label_key: String },
+    Default { id: String, label_key: String, local: bool },
+    NotApplicable,
+}
+
+/// Connection metadata that will be saved. Contains no credentials or certificate contents.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+pub struct ConnectionReview {
+    pub engine: EngineId,
+    pub host: String,
+    pub port: Option<u16>,
+    pub database: Option<String>,
+    pub user: Option<String>,
+    pub auth: AuthKind,
+    pub tls_mode: ReviewedTlsMode,
+    pub certificate_hostname: Option<String>,
+    pub trust_server_certificate: Option<bool>,
+    pub application_intent: Option<String>,
+    pub bundled_rds_ca: bool,
+    pub weaker_than_default: bool,
+    /// Effective engine port when the source left its port unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default_port: Option<u16>,
+    /// Region saved for the connection's AWS route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub aws_region: Option<String>,
+    pub ca_certificate: Option<String>,
+    /// A configured CA is added to the connector's usual trust instead of replacing it.
+    pub ca_extends_default_roots: bool,
+    /// A declared source TLS policy was omitted. An explicit false trust override
+    /// leaves verification unchanged and does not set this flag. Contains no source text.
+    pub source_tls_not_imported: bool,
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 pub struct ConnectionSecurityMode {

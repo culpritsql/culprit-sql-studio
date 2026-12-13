@@ -1,6 +1,7 @@
-use super::{ActivityEvidence, CollectionStop, NativeIdentity};
+use super::{ActivityEvidence, NativeIdentity};
 use crate::telemetry::activity::tests;
 use culprit_model::StateSourceCoverage;
+use culprit_protocol::CollectionStop;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, collector_fleet::ActivityPolicy};
 
 fn description(records: u32, complete: bool) -> ActivitySnapshotDescription {

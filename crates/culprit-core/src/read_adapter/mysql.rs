@@ -143,11 +143,10 @@ fn mysql_capture_selection(
     })
 }
 
-pub fn mysql_blocking_request(request: &CollectionRequest, detail: BlockingDetail) -> Result<BlockingRequest> {
+fn mysql_blocking_request(request: &CollectionRequest, detail: BlockingDetail) -> Result<BlockingRequest> {
     use crate::telemetry::{SourceReadExecutionScope, SourceReadQuestion};
     use culprit_mysql_knowledge::read_request::accepts_blocking_origin;
     use culprit_mysql_knowledge::source_question::MysqlQuestion;
-    request.validate()?;
     request.subject.require_database()?;
     let invalid = || CollectionStop::InvalidPage.error();
     let (focus, execution) = match (&request.selection, detail) {
@@ -174,9 +173,8 @@ pub fn mysql_blocking_request(request: &CollectionRequest, detail: BlockingDetai
     Ok(BlockingRequest { original: origin.into_owned(), execution, detail })
 }
 
-pub fn mysql_work_request(request: &CollectionRequest) -> Result<culprit_protocol::request_work::NativeRequestOrigin> {
-    use crate::telemetry::SnapshotSelectionFocus;
-    request.validate()?;
+fn mysql_work_request(request: &CollectionRequest) -> Result<culprit_protocol::request_work::NativeRequestOrigin> {
+    use crate::telemetry::{CurrentRequestWorkProfile, SnapshotSelectionFocus};
     request.subject.require_database()?;
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::CurrentRequestWork,
@@ -188,27 +186,10 @@ pub fn mysql_work_request(request: &CollectionRequest) -> Result<culprit_protoco
     else {
         return Err(CollectionStop::InvalidPage.error());
     };
-    Ok(mysql_work_origin(focus)?.into_owned())
-}
-
-pub fn mysql_work_origin(focus: &ActivityRequestFocus) -> Result<culprit_protocol::request_work::RequestOrigin<'_>> {
-    let origin = focus.request_origin();
-    let actor = origin.actor;
-    let session = culprit_model::session_number(&actor.session.id)?;
-    if !focus.is_valid()
-        || origin.target.engine() != culprit_mysql_knowledge::ID
-        || session == 0
-        || session.to_string() != actor.session.id
-        || actor
-            .request
-            .as_ref()
-            .and_then(|request| culprit_mysql_knowledge::activity::activity_statement_identity(&actor.session, request))
-            .as_ref()
-            != Some(origin.statement_identity)
-    {
+    if !CurrentRequestWorkProfile::MysqlStatementEvent.accepts_focus(focus) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    Ok(origin)
+    Ok(focus.request_origin().into_owned())
 }
 
 pub fn mysql_read_selector(kind: ReadKind) -> crate::telemetry::RecipeSelector {
@@ -617,9 +598,10 @@ pub fn bind_mysql_current_request(
     if !valid_current_request_read(&read, origin) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    let source = culprit_mysql_knowledge::reads::sources::CURRENT_REQUEST_WORK.name;
+    let profile = CurrentRequestWorkProfile::MysqlStatementEvent;
+    let source = profile.source();
     let snapshot = CurrentRequestWorkSnapshot {
-        profile: CurrentRequestWorkProfile::MysqlStatementEvent,
+        profile,
         source: source.into(),
         result: FocusedRequestResult {
             focus,

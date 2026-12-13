@@ -2,6 +2,7 @@
 
 use crate::capture_fixtures::Recovery;
 use async_trait::async_trait;
+use culprit_collector::analytical::encoding::BatchEncoder;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::*;
@@ -22,7 +23,6 @@ use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::error::Result;
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::collector::analytical::encoding::BatchEncoder;
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,

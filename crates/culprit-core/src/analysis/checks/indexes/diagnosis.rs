@@ -6,11 +6,21 @@ use culprit_model::engine_access::EngineAccess;
 #[cfg(test)]
 use {crate::CheckEngines, culprit_model::engine_access::CheckPlans};
 
+/// Project a selection back into its original workload. An invalid position
+/// prevents attributing time to a different or incomplete set of statements.
+pub(crate) fn native_queries(
+    snapshot: &Snapshot,
+    positions: impl Iterator<Item = usize>,
+) -> Option<Vec<&crate::QueryStat>> {
+    let queries = snapshot.queries();
+    positions.map(|position| queries.get(position)).collect()
+}
+
 pub(crate) fn index_subject_key(index: &IndexStat) -> String {
     format!("{}.{}.{}", index.schema, index.table, index.name)
 }
 
-pub(crate) use culprit_checks::indexes::catalog::{KeyLayout, SearchIndex, Usage};
+use culprit_checks::indexes::catalog::{KeyLayout, SearchIndex, Usage};
 
 fn layout(index: &IndexStat) -> KeyLayout<'_> {
     match index.docdb.as_ref() {
@@ -38,13 +48,12 @@ pub(crate) fn search_index(index: &IndexStat) -> SearchIndex<'_> {
         disabled: index.is_disabled,
         partition: index.partition_of.is_some(),
         reads: index.reads,
+        writes: index.writes,
+        maintained: index.maintained,
+        state: index.state,
         size: index.size_bytes,
         created: index.created_at_latest.as_deref(),
     }
-}
-
-pub(crate) fn search_rows(snapshot: &Snapshot) -> Vec<SearchIndex<'_>> {
-    snapshot.indexes.iter().map(search_index).collect()
 }
 
 pub(crate) fn usage(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Usage {
@@ -54,12 +63,47 @@ pub(crate) fn usage(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Us
     }
 }
 
+pub(crate) fn catalog_finding_id(
+    index: &IndexStat,
+    finding: culprit_checks::indexes::catalog::IndexFinding,
+) -> Option<culprit_model::FindingId> {
+    use culprit_checks::indexes::catalog::IndexFinding;
+    match finding {
+        IndexFinding::Duplicate => super::duplicate_index_finding_id(index),
+        IndexFinding::Overlapping => crate::analysis::index_health::overlapping_index_finding_id(index),
+        IndexFinding::Unused => super::unused_index_finding_id(index),
+        IndexFinding::Invalid => super::invalid_index_finding_id(index),
+    }
+}
+
+pub(crate) fn catalog_review<'a>(
+    snapshot: &'a Snapshot,
+    profile: &'a culprit_model::Profile,
+) -> culprit_checks::indexes::catalog::CatalogReview<'a> {
+    culprit_checks::indexes::catalog::CatalogReview::new(
+        snapshot.indexes.iter().map(search_index).collect(),
+        &snapshot.foreign_keys,
+        usage(snapshot, profile),
+        &snapshot.taken_at,
+        profile,
+    )
+}
+
+pub(crate) fn counter_reading(snapshot: &Snapshot, access: EngineAccess) -> culprit_checks::indexes::CounterReading {
+    let days = super::counter_days_for_rate(snapshot);
+    culprit_checks::indexes::CounterReading {
+        period: crate::analysis::support::counter_period_in(snapshot, access),
+        days,
+        say_per_day: days.is_some_and(|days| super::counters_measure_a_day_in(snapshot, days, access.profile())),
+    }
+}
+
 pub(super) fn catalog_contribution(
     source: crate::ResolvedSnapshot<'_>,
 ) -> kit::Result<kit::Contributed<culprit_checks::indexes::CatalogFacts<'_>>> {
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
-    let rate_days = super::counter_days_for_rate(snapshot);
+    let reading = counter_reading(snapshot, access);
     let origin = culprit_model::SectionProvenance {
         engine: source.engine().id(),
         scan_id: Some(snapshot.id.clone()),
@@ -72,10 +116,7 @@ pub(super) fn catalog_contribution(
             layouts: snapshot.indexes.iter().map(layout).collect(),
             catalog_available: crate::analysis::evidence::index_catalog_in(snapshot, access).is_none(),
             usage: usage(snapshot, access.profile()),
-            period: crate::analysis::support::counter_period_in(snapshot, access),
-            rate_days,
-            describe_rate: rate_days
-                .is_some_and(|days| super::counters_measure_a_day_in(snapshot, days, access.profile())),
+            reading,
         },
     ))
 }
@@ -229,6 +270,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn native_projection_keeps_the_selected_order_and_rejects_an_incomplete_set() {
+        let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+        let source = snapshot.queries();
+        let selected = super::native_queries(&snapshot, [1, 0].into_iter()).unwrap();
+        assert_eq!(selected.len(), 2);
+        assert_eq!(selected[0].id, source[1].id);
+        assert_eq!(selected[1].id, source[0].id);
+        assert!(super::native_queries(&snapshot, [0, source.len()].into_iter()).is_none());
     }
 
     #[test]

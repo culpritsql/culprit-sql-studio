@@ -228,6 +228,12 @@ pub trait NativeEngineSpec: Send + Sync {
         &[]
     }
 
+    /// Optional native source accounting for plans recovered from retained workloads.
+    /// Other owners can still supply parsed plans without claiming this source was read.
+    fn archive_retained_plan_source(&self) -> Option<culprit_model::Source> {
+        None
+    }
+
     /// Source IDs the built-in collector reports in response to this request.
     /// An empty slice means the collector leaves accounting to the scan backstop.
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str];
@@ -244,6 +250,14 @@ pub trait NativeEngineSpec: Send + Sync {
             empty_status: TileStatus::Unavailable,
             empty_message: culprit_model::key!("view.dashboard.replication.unreadable"),
         }
+    }
+
+    /// The admitted engine decides whether its workload capture is at risk of running out of space.
+    fn statistics_storage_warning(
+        &self,
+        _settings: &[culprit_model::catalog::Setting],
+    ) -> Option<culprit_model::i18n::Message> {
+        None
     }
 
     fn native_operational_tiles(
@@ -347,6 +361,16 @@ pub trait NativeEngineSpec: Send + Sync {
         &[]
     }
 
+    /// Optional explanation and next step for one qualified, direct blocking edge.
+    fn focused_lock_guidance(
+        &self,
+        _head: &culprit_model::ActivityKey,
+        _wait_type: &str,
+        _lock: &crate::blocking::LockWait,
+    ) -> Option<(culprit_model::i18n::Message, culprit_model::i18n::Message)> {
+        None
+    }
+
     /// Meaning of an individual source-native wait type, independently of translated category labels.
     fn native_wait_mechanism(&self, native_type: &str) -> Option<culprit_model::waits::WaitMechanism> {
         (self.client_result_output_wait_type() == Some(native_type))
@@ -423,9 +447,14 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    /// When `Some(note)`, `table_ddl` emits only a captured original table definition or `note` (never synthesized DDL).
-    fn table_ddl_captured_only(&self) -> Option<culprit_model::i18n::Message> {
-        None
+    /// Choose the source for this table's definition using the selected owner's catalog.
+    fn table_ddl_source(&self, _table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {
+        culprit_model::catalog::TableDdlSource::catalog()
+    }
+
+    /// The target catalog must support the source index's definition before drift can offer SQL.
+    fn permits_drift_index(&self, _target: Option<&crate::TableStat>, _source: &crate::IndexStat) -> bool {
+        true
     }
 
     /// Primary-key column list rendered inside `CONSTRAINT ... PRIMARY KEY (...)` in synthesized `CREATE TABLE` DDL.
@@ -434,13 +463,14 @@ pub trait NativeEngineSpec: Send + Sync {
         pk: &crate::IndexStat,
         syntax: &culprit_model::AdviceSyntax,
         out: &mut culprit_model::AdviceSqlBuilder,
-    ) {
+    ) -> Result<(), culprit_model::i18n::Message> {
         for (i, col) in pk.columns.iter().enumerate() {
             if i > 0 {
                 out.fragment(syntax.comma_space);
             }
             out.schema_object(crate::dialect::strip_asc_desc(col).0, culprit_model::AdviceIdentifierQuote::Strict);
         }
+        Ok(())
     }
 
     /// Trailing storage/distribution clause appended before `;` on synthesized `CREATE TABLE` DDL (`YugabyteDB`).

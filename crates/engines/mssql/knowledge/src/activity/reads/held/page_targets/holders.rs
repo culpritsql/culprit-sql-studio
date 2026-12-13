@@ -246,7 +246,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
 
 fn validate_native_focus(focus: &HolderLookup) -> Result<()> {
     let origin = focus.origin.as_origin();
-    if origin.target.database().is_none()
+    if !focus.address.matches_focused_target(&focus.task.resource, &focus.target)
+        || origin.target.database().is_none()
         || !matches!(origin.partition, SourcePartition::InstanceLocal { .. })
         || !origin.partition.is_qualified()
         || origin.database_writable.is_none()

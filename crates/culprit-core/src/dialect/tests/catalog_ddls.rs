@@ -162,6 +162,16 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
         filter_facts: None,
         docdb: Some(DocdbIndex { hash_columns: vec!["tenant".into(), "id".into()], tablets: Some(3) }),
     };
+    let incomplete_key = IndexStat { docdb: None, ..yb_pk.clone() };
+    let missing_key = table_ddl_refs(yugabyte, &yb_table, &[], &[&incomplete_key], &[]);
+    let [item] = missing_key.items.as_slice() else { panic!("one missing sharding note") };
+    assert!(item.sql.is_none());
+    assert_eq!(item.note, Some(culprit_model::message!("ui.schema_model.primary_key_sharding_missing")));
+    let generated = ColumnInfo { table: yb_table.name.clone(), ..pg_cols[0].clone() };
+    let incomplete_columns = table_ddl_refs(yugabyte, &yb_table, &[&generated], &[&incomplete_key], &[]);
+    let [item] = incomplete_columns.items.as_slice() else { panic!("one missing generated-column note") };
+    assert!(item.sql.is_none());
+    assert_eq!(item.note, Some(culprit_model::message!("ui.schema_model.generated_missing")));
     let yb_ddl = render(yugabyte, table_ddl_refs(yugabyte, &yb_table, &[], &[&yb_pk], &[]));
     assert!(yb_ddl.contains("PRIMARY KEY ((\"tenant\", \"id\") HASH, \"created_at\" DESC)"), "{yb_ddl}");
     assert!(yb_ddl.contains("SPLIT INTO 3 TABLETS"), "{yb_ddl}");

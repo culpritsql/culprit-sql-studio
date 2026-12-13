@@ -574,6 +574,7 @@ impl Store {
             file.connections.insert(name.clone(), connection.clone());
         }
         let written = rows.iter().map(|(_, row)| row.id.as_str()).collect();
+        crate::RequestOperation::begin_commit()?;
         self.save(&mut file, written)?;
         Ok(rows)
     }

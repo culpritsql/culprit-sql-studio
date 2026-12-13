@@ -1,5 +1,6 @@
 //! Adversarial six-engine negative tests for SQL, prose, partition-bound, and plan-line redaction.
 
+use culprit_model::plan::{redact_json_plan_for_policy, redact_text_plan_for_policy};
 use culprit_model::sql::{
     ProseSource, redact_expression_for_grammar, redact_prose_for_grammar, redact_sql_for_grammar,
 };
@@ -165,12 +166,18 @@ fn executable_comments_never_flip_quote_parity_across_all_six_engines() {
     }
 }
 
+// Only these three built-in owners declare the Filter label and its trailing cost and row figures.
+fn expected_filter_line<'a>(engine: &culprit_model::EngineId, masked: &'a str) -> &'a str {
+    use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
+    if [POSTGRES, YUGABYTE, MYSQL].contains(engine) { masked } else { "…" }
+}
+
 #[test]
 fn text_plan_redaction_ignores_quoted_cost_markers_and_masks_continuation_numbers_across_all_six_engines() {
     let roster = culprit_portable_roster::builtin_roster();
     for owner in roster.engines() {
         let id = owner.id();
-        let grammar = owner.grammar();
+        let policy = owner.plan_policy();
         for (plan, canary) in [
             ("Filter: ((note = '(cost=1)'::text) AND (secret = 'CANARY_TEXT_PLAN'::text))", "CANARY_TEXT_PLAN"),
             ("-> Filter: (o.note = '(cost=1)')  (cost=0.35 rows=1)", "(cost=1)"),
@@ -182,14 +189,13 @@ fn text_plan_redaction_ignores_quoted_cost_markers_and_masks_continuation_number
             ("  Filter: (a = 1)\n  AND (ssn = 987654321)\n  AND (code = 'CANARY_MULTILINE')", "CANARY_MULTILINE"),
             ("Planning Time: 0.2 ms 'CANARY_MEASURE_QUOTE'", "CANARY_MEASURE_QUOTE"),
         ] {
-            let once = culprit_model::plan::redact_text_plan(plan, grammar);
+            let once = redact_text_plan_for_policy(plan, &policy);
             assert!(!once.contains(canary), "{id:?} text plan leaked {canary} in {once:?} (from {plan:?})");
-            let twice = culprit_model::plan::redact_text_plan(&once, grammar);
+            let twice = redact_text_plan_for_policy(&once, &policy);
             assert_eq!(once, twice, "{id:?} text plan redaction must be idempotent for {plan:?}");
         }
-        let kept =
-            culprit_model::plan::redact_text_plan("-> Filter: (o.note = '(cost=1)')  (cost=0.35 rows=1)", grammar);
-        assert!(kept.ends_with("(cost=0.35 rows=1)"), "{id:?} should keep trailing figures: {kept:?}");
+        let kept = redact_text_plan_for_policy("-> Filter: (o.note = '(cost=1)')  (cost=0.35 rows=1)", &policy);
+        assert_eq!(kept, expected_filter_line(&id, "-> Filter: (o.note = '?')  (cost=0.35 rows=1)"), "{id:?}");
     }
 }
 
@@ -752,6 +758,19 @@ fn explain_text_and_json_redaction_closes_all_five_round36_leaks_and_enforces_bo
         let grammar = owner.grammar();
         let policy = owner.plan_policy();
 
+        let check_text = |plan: &str, canary: &str| {
+            let direct = redact_text_plan_for_policy(plan, &policy);
+            assert!(!direct.contains(canary), "{id:?} text leaked {canary} in {direct:?} (from {plan:?})");
+            assert_eq!(
+                redact_text_plan_for_policy(&direct, &policy),
+                direct,
+                "{id:?} text changed on second pass for {plan:?}"
+            );
+            let native = redact_native_in(plan, policy);
+            assert!(!native.contains(canary), "{id:?} native leaked {canary} in {native:?} (from {plan:?})");
+            assert_eq!(redact_native_in(&native, policy), native, "{id:?} native changed on second pass for {plan:?}");
+        };
+
         // 1. Multi-line quotes and block comments carry scanner state across lines; unclosed quotes mask to EOF.
         let mut multiline_cases: Vec<(&str, &str)> = vec![
             ("Filter: (col = 'line1\nCANARY_ML_SINGLE')", "CANARY_ML_SINGLE"),
@@ -764,24 +783,7 @@ fn explain_text_and_json_redaction_closes_all_five_round36_leaks_and_enforces_bo
             multiline_cases.push(("Filter: (col = $$line1\nCANARY_ML_DOLLAR_OPEN", "CANARY_ML_DOLLAR_OPEN"));
         }
         for (plan, canary) in multiline_cases {
-            for (label, once, twice) in [
-                (
-                    "redact_text_plan",
-                    culprit_model::plan::redact_text_plan(plan, grammar),
-                    culprit_model::plan::redact_text_plan(
-                        &culprit_model::plan::redact_text_plan(plan, grammar),
-                        grammar,
-                    ),
-                ),
-                (
-                    "redact_native_in",
-                    redact_native_in(plan, policy),
-                    redact_native_in(&redact_native_in(plan, policy), policy),
-                ),
-            ] {
-                assert!(!once.contains(canary), "{id:?} {label} leaked {canary} in {once:?} (from {plan:?})");
-                assert_eq!(once, twice, "{id:?} {label} must be idempotent for {plan:?}");
-            }
+            check_text(plan, canary);
         }
 
         // 2. Trailing figures accept only exact metric keys, strict numeric/range syntax, and ASCII space separators.
@@ -792,12 +794,7 @@ fn explain_text_and_json_redaction_closes_all_five_round36_leaks_and_enforces_bo
             ("Seq Scan on orders (cost=0.00..1.00\trows=987654321)", "987654321"),
             ("Seq Scan on orders (cost=123-45-6789 rows=1)", "123-45-6789"),
         ] {
-            let direct = culprit_model::plan::redact_text_plan(plan, grammar);
-            assert!(!direct.contains(canary), "{id:?} redact_text_plan leaked {canary} in {direct:?}");
-            assert_eq!(culprit_model::plan::redact_text_plan(&direct, grammar), direct);
-            let native = redact_native_in(plan, policy);
-            assert!(!native.contains(canary), "{id:?} redact_native_in leaked {canary} in {native:?}");
-            assert_eq!(redact_native_in(&native, policy), native);
+            check_text(plan, canary);
         }
 
         // 3. MEASURES lines enforce strict per-measure value grammars.
@@ -809,12 +806,7 @@ fn explain_text_and_json_redaction_closes_all_five_round36_leaks_and_enforces_bo
             ("Buffers: shared hit=1 SECRET_CANARY", "SECRET_CANARY"),
             ("Planning Time: 0.2 ms SECRET_CANARY", "SECRET_CANARY"),
         ] {
-            let direct = culprit_model::plan::redact_text_plan(plan, grammar);
-            assert!(!direct.contains(canary), "{id:?} redact_text_plan leaked {canary} in {direct:?}");
-            assert_eq!(culprit_model::plan::redact_text_plan(&direct, grammar), direct);
-            let native = redact_native_in(plan, policy);
-            assert!(!native.contains(canary), "{id:?} redact_native_in leaked {canary} in {native:?}");
-            assert_eq!(redact_native_in(&native, policy), native);
+            check_text(plan, canary);
         }
 
         // 4. Unlisted Key: labels on continuation lines are withheld.
@@ -824,12 +816,7 @@ fn explain_text_and_json_redaction_closes_all_five_round36_leaks_and_enforces_bo
             ("  user_token: SECRET_VAL", "user_token"),
             ("  user_token: SECRET_VAL", "SECRET_VAL"),
         ] {
-            let direct = culprit_model::plan::redact_text_plan(plan, grammar);
-            assert!(!direct.contains(canary), "{id:?} redact_text_plan leaked {canary} in {direct:?}");
-            assert_eq!(culprit_model::plan::redact_text_plan(&direct, grammar), direct);
-            let native = redact_native_in(plan, policy);
-            assert!(!native.contains(canary), "{id:?} redact_native_in leaked {canary} in {native:?}");
-            assert_eq!(redact_native_in(&native, policy), native);
+            check_text(plan, canary);
         }
 
         // 5. EXPLAIN JSON numbers and numeric/unit strings survive only under declared metric keys.
@@ -842,23 +829,19 @@ fn explain_text_and_json_redaction_closes_all_five_round36_leaks_and_enforces_bo
             (json_filter, &["987654321", "8kB"][..]),
             (json_params, &["987654321", "8kB", "SECRET_CANARY"][..]),
         ] {
-            let direct = culprit_model::plan::redact_json_plan(raw, grammar).expect("valid JSON");
+            let direct = redact_json_plan_for_policy(raw, &policy).expect("valid JSON");
             let native = redact_native_in(raw, policy);
             for canary in canaries {
-                assert!(!direct.contains(canary), "{id:?} redact_json_plan leaked {canary} in {direct:?}");
+                assert!(!direct.contains(canary), "{id:?} redact_json_plan_for_policy leaked {canary} in {direct:?}");
                 assert!(!native.contains(canary), "{id:?} redact_native_in leaked {canary} in {native:?}");
             }
-            assert_eq!(culprit_model::plan::redact_json_plan(&direct, grammar).as_deref(), Some(direct.as_str()));
+            assert_eq!(redact_json_plan_for_policy(&direct, &policy).as_deref(), Some(direct.as_str()));
             assert_eq!(redact_native_in(&native, policy), native);
         }
 
         // 6. Resource caps: oversized inputs fail closed; deep JSON fails closed; linear output bound holds.
         let deep_json = format!("{}{}", "[".repeat(600), "]".repeat(600));
-        assert_eq!(
-            culprit_model::plan::redact_json_plan(&deep_json, grammar),
-            None,
-            "{id:?} deep JSON must fail closed"
-        );
+        assert_eq!(redact_json_plan_for_policy(&deep_json, &policy), None, "{id:?} deep JSON must fail closed");
         let repeated = "  Filter: (col = 'CANARY_LINEAR')\n".repeat(4_096);
         let masked = redact_native_in(&repeated, policy);
         assert!(!masked.contains("CANARY_LINEAR"), "{id:?} linear plan leaked canary");
@@ -888,7 +871,7 @@ fn explain_text_and_json_redaction_closes_all_five_round36_leaks_and_enforces_bo
     oversize_json.push('{');
     oversize_json.push_str(&" ".repeat(culprit_model::plan::MAX_PLAN_BYTES));
     oversize_json.push('}');
-    assert_eq!(culprit_model::plan::redact_json_plan(&oversize_json, pg_policy.grammar()), None);
+    assert_eq!(redact_json_plan_for_policy(&oversize_json, &pg_policy), None);
     assert_eq!(redact_native_in(&oversize_json, pg_policy), "…");
 }
 
@@ -2171,7 +2154,6 @@ fn round43b_c3_adjacent_multiline_spans_stay_disjoint_and_idempotent() {
 
     for owner in roster.engines() {
         let id = owner.id();
-        let grammar = owner.grammar();
         let policy = owner.plan_policy();
         for &(input, canaries) in repros {
             let native_once = redact_native_in(input, policy);
@@ -2184,13 +2166,13 @@ fn round43b_c3_adjacent_multiline_spans_stay_disjoint_and_idempotent() {
                 );
             }
 
-            let text_once = culprit_model::plan::redact_text_plan(input, grammar);
-            let text_twice = culprit_model::plan::redact_text_plan(&text_once, grammar);
-            assert_eq!(text_once, text_twice, "{id:?} redact_text_plan not idempotent for {input:?}");
+            let text_once = redact_text_plan_for_policy(input, &policy);
+            let text_twice = redact_text_plan_for_policy(&text_once, &policy);
+            assert_eq!(text_once, text_twice, "{id:?} redact_text_plan_for_policy not idempotent for {input:?}");
             for &canary in canaries {
                 assert!(
                     !text_once.contains(canary),
-                    "{id:?} redact_text_plan leaked {canary} in {text_once:?} (from {input:?})"
+                    "{id:?} redact_text_plan_for_policy leaked {canary} in {text_once:?} (from {input:?})"
                 );
             }
         }
@@ -2325,7 +2307,6 @@ fn property_text_and_native_plan_redaction_is_idempotent_over_adversarial_corpus
 
     for owner in roster.engines() {
         let id = owner.id();
-        let grammar = owner.grammar();
         let policy = owner.plan_policy();
 
         for &sample in corpus {
@@ -2337,11 +2318,11 @@ fn property_text_and_native_plan_redaction_is_idempotent_over_adversarial_corpus
             );
 
             if !sample.trim_start().starts_with(['{', '[', '<']) {
-                let text_once = culprit_model::plan::redact_text_plan(sample, grammar);
-                let text_twice = culprit_model::plan::redact_text_plan(&text_once, grammar);
+                let text_once = redact_text_plan_for_policy(sample, &policy);
+                let text_twice = redact_text_plan_for_policy(&text_once, &policy);
                 assert_eq!(
                     text_once, text_twice,
-                    "{id:?} redact_text_plan not idempotent for corpus sample {sample:?}"
+                    "{id:?} redact_text_plan_for_policy not idempotent for corpus sample {sample:?}"
                 );
             }
         }
@@ -2365,15 +2346,15 @@ fn property_text_and_native_plan_redaction_is_idempotent_over_adversarial_corpus
                         "{id:?} redact_native_in leaked prod_db in {native_once:?} (from {combined:?})"
                     );
 
-                    let text_once = culprit_model::plan::redact_text_plan(&combined, grammar);
-                    let text_twice = culprit_model::plan::redact_text_plan(&text_once, grammar);
+                    let text_once = redact_text_plan_for_policy(&combined, &policy);
+                    let text_twice = redact_text_plan_for_policy(&text_once, &policy);
                     assert_eq!(
                         text_once, text_twice,
-                        "{id:?} redact_text_plan not idempotent for combined {combined:?}"
+                        "{id:?} redact_text_plan_for_policy not idempotent for combined {combined:?}"
                     );
                     assert!(
                         !text_once.contains("prod_billing_srv") && !text_once.contains("SecretEndpoint"),
-                        "{id:?} redact_text_plan leaked canary in {text_once:?} (from {combined:?})"
+                        "{id:?} redact_text_plan_for_policy leaked canary in {text_once:?} (from {combined:?})"
                     );
                 }
             }
@@ -2439,8 +2420,12 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
             assert_eq!(redacted_expr, "(x = ?)", "{id:?} expression leaked {tok:?}: {redacted_expr:?}");
 
             let filter_line = format!("Filter: (x = {tok})");
-            let redacted_text = culprit_model::plan::redact_text_plan(&filter_line, grammar);
-            assert_eq!(redacted_text, "Filter: (x = ?)", "{id:?} text plan leaked {tok:?}: {redacted_text:?}");
+            let redacted_text = redact_text_plan_for_policy(&filter_line, &policy);
+            assert_eq!(
+                redacted_text,
+                expected_filter_line(&id, "Filter: (x = ?)"),
+                "{id:?} text plan leaked {tok:?}: {redacted_text:?}"
+            );
 
             let redacted_native = redact_native_in(&filter_line, policy);
             assert!(
@@ -2723,7 +2708,6 @@ fn undeclared_native_plan_keys_drop_at_every_depth() {
 fn round43b_h4_h5_sqlite_opaque_text_and_strict_ascii_colon_params() {
     let roster = culprit_portable_roster::builtin_roster();
     let sqlite = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().plan_policy();
-    let sqlite_grammar = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().grammar();
 
     for (input, canaries) in [
         (
@@ -2742,14 +2726,18 @@ fn round43b_h4_h5_sqlite_opaque_text_and_strict_ascii_colon_params() {
     ] {
         let out = redact_native_in(input, sqlite);
         assert_eq!(out, "…", "SQLite must withhold disallowed colon/OpaqueText line {input:?}, got {out:?}");
+        assert_eq!(redact_text_plan_for_policy(input, &sqlite), "…", "SQLite text leaked {input:?}");
         for &canary in canaries {
             assert!(!out.contains(canary), "SQLite leaked {canary} in {out:?}");
         }
         assert_eq!(redact_native_in(&out, sqlite), out);
 
         let filter_variant = format!("Filter: ({})", input.split_once('(').unwrap().1);
-        let text_out = culprit_model::plan::redact_text_plan(&filter_variant, sqlite_grammar);
-        assert_eq!(text_out, "…", "SQLite redact_text_plan must withhold {filter_variant:?}, got {text_out:?}");
+        let text_out = redact_text_plan_for_policy(&filter_variant, &sqlite);
+        assert_eq!(
+            text_out, "…",
+            "SQLite redact_text_plan_for_policy must withhold {filter_variant:?}, got {text_out:?}"
+        );
     }
 
     // SQLite keeps only the declared S4 forms, including numbered dollar parameters.
@@ -2761,6 +2749,7 @@ fn round43b_h4_h5_sqlite_opaque_text_and_strict_ascii_colon_params() {
         "|--SEARCH orders USING INDEX ix (k = $1)",
     ] {
         assert_eq!(redact_native_in(good, sqlite), good, "SQLite valid param must survive: {good}");
+        assert_eq!(redact_text_plan_for_policy(good, &sqlite), good);
     }
     let named = redact_native_in("|--SEARCH orders USING INDEX ix (k = $p1)", sqlite);
     assert_eq!(named, "|--SEARCH orders USING INDEX ix (k = ?)");
@@ -2781,7 +2770,6 @@ fn assert_separator_splits_text_plan(sep: char, label: &str) {
     for owner in roster.engines() {
         let id = owner.id();
         let policy = owner.plan_policy();
-        let grammar = owner.grammar();
 
         for (case, input, canaries) in [
             ("op_tail", op_tail.as_str(), &["prod_billing_srv"][..]),
@@ -2796,16 +2784,12 @@ fn assert_separator_splits_text_plan(sep: char, label: &str) {
             assert!(!native.contains(sep), "{id:?} {label} {case} native kept separator {sep:?}: {native:?}");
             assert_eq!(redact_native_in(&native, policy), native, "{id:?} {label} {case} native not idempotent");
 
-            let text = culprit_model::plan::redact_text_plan(input, grammar);
+            let text = redact_text_plan_for_policy(input, &policy);
             for &canary in canaries {
                 assert!(!text.contains(canary), "{id:?} {label} {case} text leaked {canary}: {text:?}");
             }
             assert!(!text.contains(sep), "{id:?} {label} {case} text kept separator {sep:?}: {text:?}");
-            assert_eq!(
-                culprit_model::plan::redact_text_plan(&text, grammar),
-                text,
-                "{id:?} {label} {case} text not idempotent"
-            );
+            assert_eq!(redact_text_plan_for_policy(&text, &policy), text, "{id:?} {label} {case} text not idempotent");
         }
 
         if id == culprit_portable_roster::engine_ids::POSTGRES || id == culprit_portable_roster::engine_ids::YUGABYTE {

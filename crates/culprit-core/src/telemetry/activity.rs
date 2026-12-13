@@ -1,10 +1,9 @@
 //! Provider-neutral activity facts and bounded selection of persistent issues and their blocker context.
-use culprit_protocol::activity::BlockingContextSelection;
+use culprit_protocol::activity::{BlockingContextSelection, selection::ActivityTiming};
 use culprit_protocol::{ActivityBlockingStatus, ActivityCondition, ActivityWaitOwner, BlockingObservation};
 
 use super::{ActivityFrameEvidence, CollectionDescription, Deserialize, Result, Serialize, TS};
 use culprit_model::{
-    error_detail::CollectionStop,
     identity::NativeIdentity,
     plan::{ActivityClient, DefinitionPayload},
 };
@@ -13,7 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod context;
 mod session_context;
-use culprit_model::identity::SessionLifecycle;
 pub use session_context::{ActivitySessionContext, PostgresSessionContext, SessionNativeContext};
 
 use culprit_protocol::collector_fleet::ActivityPolicy;
@@ -152,36 +150,12 @@ impl ActivityObservation {
     /// Engine-scoped session-generation authority: present native details enforce their stricter owner contract;
     /// when native details are absent, the owning profile's declared generation rule decides (refusing if none).
     pub fn has_session_generation_authority_for_profile(&self, profile: &culprit_model::Profile) -> bool {
-        if !self.key.is_valid() {
-            return false;
-        }
-        match self.session_context.as_deref() {
-            Some(context) => {
-                if matches!(context.lifecycle, SessionLifecycle::PoolResetPrelogin | SessionLifecycle::Connecting) {
-                    return false;
-                }
-                match context.native.as_deref() {
-                    Some(native) => {
-                        native.fits_engine(profile.id)
-                            && culprit_protocol::activity::NativeSessionDetails::has_established_generation(
-                                native, &self.key,
-                            )
-                    }
-                    None => profile.has_established_session_generation(
-                        &self.key.session.id,
-                        &self.key.session.generation,
-                        self.key.request.as_ref().map(|request| (request.id.as_str(), request.generation.as_str())),
-                        self.key.transaction.as_deref(),
-                    ),
-                }
-            }
-            None => profile.has_established_session_generation(
-                &self.key.session.id,
-                &self.key.session.generation,
-                self.key.request.as_ref().map(|request| (request.id.as_str(), request.generation.as_str())),
-                self.key.transaction.as_deref(),
-            ),
-        }
+        ActivitySessionContext::has_authority_for_profile(
+            self.session_context.as_deref(),
+            &self.key,
+            profile,
+            SessionNativeContext::fits_engine,
+        )
     }
 
     /// Resolve a built-in engine ID's declared generation rule; unknown engines and engines with no rule refuse.
@@ -244,68 +218,30 @@ impl ActivityObservation {
     pub fn counters(&self) -> &ActivityCounters {
         self.request_counters.as_ref().unwrap_or(&self.session_counters)
     }
-    pub fn blocking_uncertain(&self, policy: &ActivityPolicy) -> bool {
-        self.blocking_uncertain_in_frame(policy, false)
+    fn timing(&self) -> ActivityTiming<'_> {
+        ActivityTiming {
+            scope: self.scope,
+            blocking_status: self.blocking_status,
+            idle: self.idle,
+            open_transactions: self.open_transactions,
+            elapsed_ms: self.elapsed_ms.as_deref(),
+            waiting_on_lock: self.waiting_on_lock,
+            wait_elapsed_ms: self.wait.as_ref().and_then(|wait| wait.elapsed_ms.as_deref()),
+        }
     }
-    fn blocking_uncertain_in_frame(&self, policy: &ActivityPolicy, instance_member: bool) -> bool {
-        self.blocking_status == ActivityBlockingStatus::Unknown
-            && self.scope_allows_diagnosis(instance_member)
-            && self.key.request.is_some()
-            && self
-                .elapsed_ms
-                .as_deref()
-                .and_then(|value| value.parse::<u64>().ok())
-                .is_some_and(|age| age >= policy.blocked_after_ms.into())
+    pub fn blocking_uncertain(&self, policy: &ActivityPolicy) -> bool {
+        self.timing().blocking_uncertain(&self.key, policy, false)
     }
     #[cfg(test)]
     pub fn conditions(&self, policy: &ActivityPolicy) -> Vec<ActivityCondition> {
-        self.conditions_in_frame(policy, false, self.has_session_generation_authority())
+        self.timing().conditions(self, policy, false, self.has_session_generation_authority())
     }
     pub fn conditions_for_engine(
         &self,
         policy: &ActivityPolicy,
         engine: &culprit_model::EngineId,
     ) -> Vec<ActivityCondition> {
-        self.conditions_in_frame(policy, false, self.has_session_generation_authority_for_engine(engine))
-    }
-    fn scope_allows_diagnosis(&self, instance_member: bool) -> bool {
-        match self.scope {
-            ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference => false,
-            ActivityScopeBasis::InstanceMember => instance_member,
-            _ => true,
-        }
-    }
-    fn conditions_in_frame(
-        &self,
-        policy: &ActivityPolicy,
-        instance_member: bool,
-        session_authority: bool,
-    ) -> Vec<ActivityCondition> {
-        let mut conditions = Vec::new();
-        if !session_authority || !self.scope_allows_diagnosis(instance_member) {
-            return conditions;
-        }
-        if self.key.request.is_some() {
-            if self
-                .elapsed_ms
-                .as_ref()
-                .and_then(|value| value.parse::<u64>().ok())
-                .is_some_and(|value| value >= u64::from(policy.running_after_ms))
-            {
-                conditions.push(ActivityCondition::LongRunning);
-            }
-            if self.wait.as_ref().is_some_and(|wait| {
-                (self.waiting_on_lock == Some(true) || wait.owners.iter().any(ActivityWaitOwner::is_blocker))
-                    && wait
-                        .elapsed_ms
-                        .as_ref()
-                        .and_then(|value| value.parse::<u64>().ok())
-                        .is_some_and(|value| value >= u64::from(policy.blocked_after_ms))
-            }) {
-                conditions.push(ActivityCondition::Blocked);
-            }
-        }
-        conditions
+        self.timing().conditions(self, policy, false, self.has_session_generation_authority_for_engine(engine))
     }
 }
 
@@ -325,18 +261,17 @@ impl ActivityEvidence {
     ) -> Result<Vec<BlockingObservation>> {
         let index =
             ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_profile(profile))?;
-        Ok(blocking_observations(&index, rows))
+        Ok(index.blocking_observations())
     }
     pub fn blocking_observations_for_engine(
         rows: &[ActivityObservation],
         engine: &culprit_model::EngineId,
     ) -> Result<Vec<BlockingObservation>> {
         let index = ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_engine(engine))?;
-        Ok(blocking_observations(&index, rows))
+        Ok(index.blocking_observations())
     }
     pub fn blocking_for_frame(frame: &ActivityFrameEvidence<'_>) -> Vec<BlockingObservation> {
-        let rows = frame.rows().map(|row| row.observation.clone()).collect::<Vec<_>>();
-        blocking_observations(frame.index(), &rows)
+        frame.index().blocking_observations()
     }
     pub fn validate(rows: &[ActivityObservation]) -> Result<()> {
         ActivityIndex::validate(rows)
@@ -366,7 +301,7 @@ impl ActivityEvidence {
         rows: impl IntoIterator<Item = &'a ActivityObservation>,
         profile: &culprit_model::Profile,
     ) -> Result<BTreeSet<NativeActivityIdentity>> {
-        Self::observed_session_generation_refusals_with(rows, |row| {
+        ActivityIndex::observed_generation_refusals(rows, |row| {
             row.has_session_generation_authority_for_profile(profile)
         })
     }
@@ -374,24 +309,7 @@ impl ActivityEvidence {
         rows: impl IntoIterator<Item = &'a ActivityObservation>,
         engine: &culprit_model::EngineId,
     ) -> Result<BTreeSet<NativeActivityIdentity>> {
-        Self::observed_session_generation_refusals_with(rows, |row| {
-            row.has_session_generation_authority_for_engine(engine)
-        })
-    }
-    fn observed_session_generation_refusals_with<'a>(
-        rows: impl IntoIterator<Item = &'a ActivityObservation>,
-        mut has_authority: impl FnMut(&'a ActivityObservation) -> bool,
-    ) -> Result<BTreeSet<NativeActivityIdentity>> {
-        let mut refused = BTreeSet::new();
-        for row in rows {
-            if !row.is_valid() {
-                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-            }
-            if !has_authority(row) {
-                refused.insert(row.key.session.clone());
-            }
-        }
-        Ok(refused)
+        ActivityIndex::observed_generation_refusals(rows, |row| row.has_session_generation_authority_for_engine(engine))
     }
     /// Follow previously observed blockers when current native lock details cannot establish their status.
     pub fn context_for_profile(
@@ -454,61 +372,15 @@ impl ActivityEvidence {
         Self::select_index(frame.index(), policy, frame.source().has_qualified_instance_activity())
     }
     fn select_index(index: &ActivityIndex<'_>, policy: &ActivityPolicy, instance_member: bool) -> Result<Self> {
-        policy.validate()?;
-        let mut conditions: BTreeMap<_, _> = index
-            .by_key()
-            .values()
-            .filter(|row| index.has_session_generation_authority(&row.key.session))
-            .filter_map(|row| {
-                let conditions = row.conditions_in_frame(policy, instance_member, true);
-                (!conditions.is_empty()).then(|| (row.key.clone(), conditions))
-            })
-            .collect();
-        let blocked_roots: Vec<_> = conditions
-            .iter()
-            .filter(|(_, conditions)| conditions.contains(&ActivityCondition::Blocked))
-            .map(|(key, _)| key.clone())
-            .collect();
-        let blocked_context = culprit_protocol::activity::all_observed(&blocked_roots, index);
-        for key in &blocked_context {
-            let row = index.by_key()[key];
-            if index.has_session_generation_authority(&row.key.session)
-                && row.scope_allows_diagnosis(instance_member)
-                && row.idle
-                && row.key.request.is_none()
-                && row.key.transaction.is_some()
-                && row.open_transactions.is_some_and(|count| count > 0)
-            {
-                conditions.entry(key.clone()).or_default().push(ActivityCondition::IdleBlocker);
-            }
-        }
-        let uncertain: BTreeSet<_> = index
-            .by_key()
-            .values()
-            .filter(|row| row.blocking_uncertain_in_frame(policy, instance_member))
-            .map(|row| row.key.clone())
-            .collect();
-        let roots = conditions.keys().chain(uncertain.iter()).cloned().collect::<Vec<_>>();
-        let selected = culprit_protocol::activity::all_observed(&roots, index);
-        let observations: Vec<_> = selected.iter().map(|key| (*index.by_key()[key]).clone()).collect();
-        let blocking = blocking_observations(index, &observations);
-        Ok(Self { observations, blocking, conditions, uncertain })
-    }
-}
-
-fn blocking_observations(index: &ActivityIndex<'_>, rows: &[ActivityObservation]) -> Vec<BlockingObservation> {
-    rows.iter()
-        .filter(|row| row.key.request.is_some() && index.has_session_generation_authority(&row.key.session))
-        .flat_map(|row| {
-            row.wait.iter().flat_map(|wait| &wait.owners).filter(|owner| owner.is_blocker()).map(move |owner| {
-                let owner_observed =
-                    owner.session().is_some_and(|session| index.has_session_generation_authority(&session));
-                BlockingObservation { waiter: row.key.clone(), owner: owner.clone(), owner_observed }
-            })
+        let selection = index.select_activity(policy, instance_member, ActivityObservation::timing)?;
+        let observations = selection.keys.iter().map(|key| (*index.by_key()[key]).clone()).collect();
+        Ok(Self {
+            observations,
+            blocking: selection.blocking,
+            conditions: selection.conditions,
+            uncertain: selection.uncertain,
         })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
+    }
 }
 
 pub(super) type ActivityIndex<'a> = culprit_protocol::activity::ActivityIndex<'a, ActivityObservation>;

@@ -6,19 +6,15 @@ use std::collections::HashSet;
 use crate::{QueryStat, Report, SnapshotDraft as Snapshot};
 use culprit_checks::views::advisor::{
     self as portable, AdvisorNotesInput, EngineBuiltCandidateInput, EngineBuiltGroup, ForeignKeyCandidateInput,
-    ForwardedFetchesTableInput, InvalidCleanupInput, OverIndexedTableInput, OverlapCleanupInput,
-    PlanScanCandidateInput, PruneCandidatesContext, RedundantCleanupInput, ScanHeavyTableInput, UnusedCleanupInput,
+    PlanScanCandidateInput, PruneCandidatesContext, tables::TableActivity,
 };
 use culprit_model::finding::SubjectKind;
-use culprit_model::reports::advice::{AdviceQuery, IndexAdvice, IndexCandidate, IndexCleanup, TableAdvice};
+use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::{Capability, Profile};
 use culprit_model::{FindingId, engine_access::EngineAccess};
 
-use crate::analysis::index_health::overlapping_index_finding_id;
 use crate::analysis::indexes::{
-    IndexCatalogRows, backs_foreign_key, duplicate_index_finding_id, filtered_scan_finding_id,
-    invalid_index_finding_id, is_unused_in, same_keys, unindexed_fk_finding_id, unused_index_finding_id,
-    writes_per_day,
+    IndexCatalogRows, diagnosis, filtered_scan_finding_id, unindexed_fk_finding_id, writes_per_day,
 };
 use crate::analysis::queries::automatic_index_finding_id;
 use crate::analysis::support::*;
@@ -37,10 +33,6 @@ fn engine_built<'a>(
         Some((q, culprit_plans::insights::engine_built_indexes(plan)))
     });
     portable::group_engine_built(&tables, hints)
-}
-
-fn advice_query(snapshot: &Snapshot, q: &QueryStat) -> AdviceQuery {
-    portable::advice_query(snapshot.workload.as_ref(), q)
 }
 
 struct AdvisorScope<'a> {
@@ -65,14 +57,6 @@ impl<'a> AdvisorScope<'a> {
         }
     }
 
-    fn since(&self) -> String {
-        since_phrase_in(self.snapshot, self.engine)
-    }
-
-    fn counted(&self, total: f64, days: f64, noun: &str) -> String {
-        how_many_in(self.snapshot, total, days, noun, self.engine)
-    }
-
     fn create_index(&self, schema: &str, table: &str, keys: &[String]) -> Option<culprit_model::SuggestedSql> {
         let online = if supports_online_index_in(self.snapshot, self.profile) {
             culprit_model::dialect::grammar::Online::Yes
@@ -84,10 +68,6 @@ impl<'a> AdvisorScope<'a> {
 
     fn write_cost(&self, schema: &str, table: &str) -> Option<String> {
         crate::analysis::indexes::write_cost_in(self.snapshot, self.engine, schema, table)
-    }
-
-    fn hide_index(&self, index: &crate::IndexStat) -> Option<culprit_model::AdviceSql> {
-        crate::analysis::index_health::hide_index_sql_in(self.snapshot, index, self.engine)
     }
 
     fn link(&self, id: Option<FindingId>) -> Option<String> {
@@ -156,15 +136,34 @@ fn index_advice_with(
         &mut candidates,
     );
 
-    let cleanups = collect_cleanups(&scope, &candidates);
-    let table_advice = collect_table_advice(&scope);
-    let notes = collect_advisor_notes(&scope, skipped, plans);
+    let catalog = diagnosis::catalog_review(s, profile);
+    let reading = diagnosis::counter_reading(s, engine);
+    let since = reading.period.say();
+    let cleanups = portable::cleanup::index_cleanups(
+        &catalog,
+        &s.server,
+        &since,
+        &candidates,
+        |schema, table| scope.catalog.table(schema, table).and_then(|row| row.kind.as_deref()),
+        |position, kind| scope.link(diagnosis::catalog_finding_id(&s.indexes[position], kind)),
+    );
+    let tables = s.tables.iter().filter(|t| t.partition_of.is_none()).map(|table| TableActivity {
+        table,
+        seq_scans: table.seq_scans,
+        seq_rows_read: table.seq_rows_read,
+        is_heap: table.is_heap,
+        forwarded_fetches: table.forwarded_fetches,
+        row_writes: culprit_check_kit::index_findings::table_row_writes(table.inserts, table.updates, table.deletes),
+    });
+    let table_advice =
+        portable::tables::table_advice(&catalog, tables, &report.findings, s.workload.as_ref(), reading, &since);
+    let notes = collect_advisor_notes(&scope, &catalog, skipped, plans);
 
     IndexAdvice {
         connection: s.connection.clone(),
         engine: Some(s.server.engine.clone()),
         taken_at: s.taken_at.clone(),
-        counters: if s.server.has(Capability::IndexUsage) { scope.since() } else { String::new() },
+        counters: if s.server.has(Capability::IndexUsage) { since } else { String::new() },
         candidates,
         cleanups,
         tables: table_advice,
@@ -180,8 +179,8 @@ fn collect_plan_scan_inputs(
     let report = scope.report;
     crate::analysis::indexes::scan_groups_in(s, scope.engine, plans)
         .into_iter()
-        .map(|g| {
-            let group_queries: Vec<&QueryStat> = g.queries.iter().map(|(q, _)| *q).collect();
+        .filter_map(|g| {
+            let group_queries = diagnosis::native_queries(s, g.positions())?;
             let finding_id = scope.link(filtered_scan_finding_id(&g));
             let absorbed_by_finding_id = if finding_id.is_none() {
                 report
@@ -189,26 +188,26 @@ fn collect_plan_scan_inputs(
                     .iter()
                     .find(|f| {
                         f.facts.refine_role == Some(culprit_model::finding::FindingRole::MissingIndex)
-                            && g.queries
-                                .iter()
-                                .all(|(q, node)| f.queries.iter().any(|r| r.id == q.id && r.plan_node == Some(*node)))
+                            && g.queries.iter().all(|scan| {
+                                f.queries.iter().any(|r| r.id == scan.query_id && r.plan_node == Some(scan.node.id))
+                            })
                     })
                     .map(|f| f.id.to_string())
             } else {
                 None
             };
-            let disabled = crate::analysis::indexes::disabled_leading_index(s, &g);
+            let disabled = crate::analysis::indexes::disabled_leading_index(s, &g).map(|(_, index)| index);
             let sql = match disabled {
                 Some(i) => crate::analysis::indexes::widen_fix_in(s, scope.engine, i, &[]).sql,
                 None => scope.create_index(&g.schema, &g.table, &g.keys),
             };
             let row_basis = g.row_basis(s.table(&g.schema, &g.table).and_then(|table| table.rows));
             let db_time_share = query_impact(s, &group_queries).map(|i| i.share);
-            let queries = group_queries.iter().map(|q| advice_query(s, q)).collect();
+            let queries = group_queries.iter().map(|q| portable::advice_query(s.workload.as_ref(), q)).collect();
             let table_rows = scope.catalog.rows(&g.schema, &g.table);
             let writes = writes_per_day(s, &g.schema, &g.table);
             let write_cost = scope.write_cost(&g.schema, &g.table);
-            PlanScanCandidateInput {
+            Some(PlanScanCandidateInput {
                 schema: g.schema,
                 table: g.table,
                 keys: g.keys,
@@ -224,7 +223,7 @@ fn collect_plan_scan_inputs(
                 write_cost,
                 finding_id,
                 absorbed_by_finding_id,
-            }
+            })
         })
         .collect()
 }
@@ -247,7 +246,7 @@ fn collect_engine_built_inputs(
             let writes = writes_per_day(s, &g.schema, &g.table);
             let write_cost = scope.write_cost(&g.schema, &g.table);
             let finding_id = scope.link(automatic_index_finding_id(&g.plan_table));
-            let queries = g.queries.iter().map(|q| advice_query(s, q)).collect();
+            let queries = g.queries.iter().map(|q| portable::advice_query(s.workload.as_ref(), q)).collect();
             EngineBuiltCandidateInput {
                 schema: g.schema,
                 table: g.table,
@@ -278,17 +277,10 @@ fn collect_foreign_key_inputs(
             let through_key = plans.map_or_else(Vec::new, |plans| {
                 crate::analysis::indexes::through_foreign_key_in(s, fk, scope.engine, plans)
             });
-            let slowed: Vec<AdviceQuery> = through_key
-                .iter()
-                .copied()
-                .filter(|q| {
-                    plans.map_or_else(
-                        || crate::analysis::indexes::plan_reads_whole(s, q, &fk.table, &fk.columns),
-                        |plans| crate::analysis::indexes::plan_reads_whole_in(s, q, &fk.table, &fk.columns, plans),
-                    )
-                })
-                .map(|q| advice_query(s, q))
-                .collect();
+            let statement = |read: &culprit_checks::indexes::foreign_keys::KeyRead| {
+                s.queries().get(read.position).map(|q| portable::advice_query(s.workload.as_ref(), q))
+            };
+            let slowed = through_key.iter().filter(|read| read.plan_reads_child).filter_map(statement).collect();
             Some(ForeignKeyCandidateInput {
                 schema: fk.schema.clone(),
                 table: fk.table.clone(),
@@ -296,7 +288,7 @@ fn collect_foreign_key_inputs(
                 ref_table: fk.ref_table.clone(),
                 rows,
                 slowed,
-                through_key: through_key.iter().map(|q| advice_query(s, q)).collect(),
+                through_key: through_key.iter().filter_map(statement).collect(),
                 parent_never_deletes_note: crate::analysis::indexes::parent_never_deletes_in(s, fk, scope.engine),
                 sql: scope.create_index(&fk.schema, &fk.table, &fk.columns),
                 writes_per_day: writes_per_day(s, &fk.schema, &fk.table),
@@ -307,184 +299,9 @@ fn collect_foreign_key_inputs(
         .collect()
 }
 
-fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidate]) -> Vec<IndexCleanup> {
-    let s = scope.snapshot;
-    let redundant: Vec<RedundantCleanupInput> = crate::analysis::indexes::redundant_indexes_in(s, scope.engine)
-        .into_iter()
-        .map(|(a, b)| RedundantCleanupInput {
-            schema: a.schema.clone(),
-            table: a.table.clone(),
-            index: a.name.clone(),
-            keys: a.columns.clone(),
-            other: b.name.clone(),
-            other_keys: b.columns.clone(),
-            size_bytes: a.size_bytes,
-            reads: a.reads,
-            writes: a.writes,
-            exact_same_keys: same_keys(a, b),
-            both_unused: is_unused_in(s, b, scope.profile) && a.reads.is_none_or(|r| r == 0.0),
-            hide_sql: scope.hide_index(a),
-            drop_sql: drop_index_for_snapshot_in(s, &a.schema, &a.table, &a.name, scope.profile),
-            finding_id: scope.link(duplicate_index_finding_id(a)),
-        })
-        .collect();
-    let overlapping: Vec<OverlapCleanupInput> = crate::analysis::index_health::overlapping_pairs_in(s, scope.engine)
-        .into_iter()
-        .map(|(a, b)| OverlapCleanupInput {
-            schema: a.schema.clone(),
-            table: a.table.clone(),
-            index: a.name.clone(),
-            keys: a.columns.clone(),
-            leading_key: a.key_names().first().copied().unwrap_or("").to_string(),
-            other: b.name.clone(),
-            other_keys: b.columns.clone(),
-            other_reads: b.reads,
-            size_bytes: a.size_bytes,
-            reads: a.reads,
-            writes: a.writes,
-            hide_sql: scope.hide_index(a),
-            finding_id: scope.link(overlapping_index_finding_id(a)),
-        })
-        .collect();
-    let requires_fk_index = scope.profile.foreign_key_requires_backing_index();
-    let unused: Vec<UnusedCleanupInput> = s
-        .indexes
-        .iter()
-        .filter(|i| is_unused_in(s, i, scope.profile))
-        .filter(|i| !(requires_fk_index && backs_foreign_key(s, i).is_some()))
-        .map(|i| UnusedCleanupInput {
-            schema: i.schema.clone(),
-            table: i.table.clone(),
-            index: i.name.clone(),
-            keys: i.columns.clone(),
-            size_bytes: i.size_bytes,
-            reads: i.reads,
-            writes: i.writes,
-            hide_sql: scope.hide_index(i),
-            backing_fk_name: backs_foreign_key(s, i).map(|fk| fk.name.clone()),
-            finding_id: scope.link(unused_index_finding_id(i)),
-        })
-        .collect();
-    let profile = scope.profile;
-    let invalid: Vec<InvalidCleanupInput> = if profile
-        .server_policy(&s.server)
-        .is_ok_and(|policy| profile.inactive_index_state(policy) == culprit_model::IndexState::Invalid)
-        && crate::analysis::indexes::watched_long_enough_in(s, scope.profile)
-    {
-        s.indexes
-            .iter()
-            .filter(|i| i.is_disabled && !i.is_primary_key && !crate::analysis::indexes::is_partition_copy(i))
-            .map(|i| InvalidCleanupInput {
-                schema: i.schema.clone(),
-                table: i.table.clone(),
-                index: i.name.clone(),
-                keys: i.columns.clone(),
-                size_bytes: i.size_bytes,
-                reads: i.reads,
-                writes: i.writes,
-                maintained_not_false: i.maintained != Some(false),
-                drop_sql: drop_index_for_snapshot_in(s, &i.schema, &i.table, &i.name, scope.profile),
-                finding_id: scope.link(invalid_index_finding_id(i)),
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    portable::assemble_cleanups(&scope.since(), redundant, overlapping, unused, invalid, candidates)
-}
-
-fn collect_table_advice(scope: &AdvisorScope<'_>) -> Vec<TableAdvice> {
-    let s = scope.snapshot;
-    let report = scope.report;
-    let counted = |total: f64, days: f64, noun: &str| scope.counted(total, days, noun);
-    let since = scope.since();
-    let mut tables = Vec::new();
-    for t in s.tables.iter().filter(|t| t.partition_of.is_none()) {
-        let table_name = t.qualified();
-        if let Some(f) = report.findings.iter().find(|f| {
-            f.facts.refine_role == Some(culprit_model::finding::FindingRole::ScanHeavy)
-                && f.subject.kind == SubjectKind::Table
-                && f.subject.name == table_name
-        }) && let Some((scans_total, read_total, days)) = crate::analysis::index_health::full_scans_measured(s, t)
-        {
-            let listed: Vec<AdviceQuery> = f
-                .queries
-                .iter()
-                .filter_map(|r| s.workload.as_ref()?.query(&r.id))
-                .map(|q| advice_query(s, q))
-                .collect();
-            tables.push(portable::build_scan_heavy_table(
-                ScanHeavyTableInput {
-                    schema: t.schema.clone(),
-                    table: t.name.clone(),
-                    rows: t.rows,
-                    indexes: s.indexes_on(&t.schema, &t.name).count() as f64,
-                    writes_per_day: writes_per_day(s, &t.schema, &t.name),
-                    scans_total,
-                    read_total,
-                    days,
-                    queries: listed,
-                    finding_id: f.id.to_string(),
-                },
-                &counted,
-            ));
-        }
-        if t.is_heap == Some(true)
-            && let Some(forwarded) = t.forwarded_fetches.filter(|f| *f > 0.0)
-            && let Some(f) = report.findings.iter().find(|f| {
-                f.facts.refine_role == Some(culprit_model::finding::FindingRole::HeapTable)
-                    && f.subject.kind == SubjectKind::Table
-                    && f.subject.name == table_name
-            })
-        {
-            let per_day = counter_days(s).filter(|d| *d * 24.0 >= 20.0).map(|d| forwarded / d);
-            tables.push(portable::build_forwarded_fetches_table(
-                ForwardedFetchesTableInput {
-                    schema: t.schema.clone(),
-                    table: t.name.clone(),
-                    rows: t.rows,
-                    indexes: s.indexes_on(&t.schema, &t.name).count() as f64,
-                    writes_per_day: writes_per_day(s, &t.schema, &t.name),
-                    forwarded,
-                    per_day,
-                    finding_id: f.id.to_string(),
-                },
-                &since,
-            ));
-        }
-        let secondary = s
-            .indexes_on(&t.schema, &t.name)
-            .filter(|i| !i.is_primary_key && !i.is_clustered && i.maintained.unwrap_or(!i.is_disabled))
-            .count();
-        if secondary >= crate::analysis::index_health::MANY_INDEXES
-            && let Some(w) = crate::analysis::index_health::index_writes_in(s, t, scope.profile)
-            && w.total / w.days >= crate::analysis::index_health::MANY_WRITES_A_DAY
-            && let Some(f) = report.findings.iter().find(|f| {
-                f.facts.refine_role == Some(culprit_model::finding::FindingRole::OverIndexed)
-                    && f.subject.kind == SubjectKind::Table
-                    && f.subject.name == table_name
-            })
-        {
-            tables.push(portable::build_over_indexed_table(
-                OverIndexedTableInput {
-                    schema: t.schema.clone(),
-                    table: t.name.clone(),
-                    rows: t.rows,
-                    secondary_indexes: secondary,
-                    writes_total: w.total,
-                    writes_days: w.days,
-                    writes_unit: w.unit(),
-                    finding_id: f.id.to_string(),
-                },
-                &counted,
-            ));
-        }
-    }
-    tables
-}
-
 fn collect_advisor_notes(
     scope: &AdvisorScope<'_>,
+    catalog: &culprit_checks::indexes::catalog::CatalogReview<'_>,
     skipped: usize,
     plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<String> {
@@ -504,7 +321,6 @@ fn collect_advisor_notes(
             rewrite_query_ids.push(q.id.as_str());
         }
     }
-    let partition_copies = s.indexes.iter().filter(|i| crate::analysis::indexes::is_partition_copy(i)).count();
     let small_foreign_keys = report
         .findings
         .iter()
@@ -520,18 +336,18 @@ fn collect_advisor_notes(
                 .count();
             (small, threshold, f.title.as_str())
         });
-    portable::collect_notes(AdvisorNotesInput {
-        source_notes,
-        rewrite_query_ids,
-        has_index_usage: s.server.has(Capability::IndexUsage),
-        watched_long_enough: crate::analysis::indexes::watched_long_enough_in(s, scope.profile),
-        watched_days: crate::analysis::support::watched_days_in(s, scope.profile),
-        counters_may_be_reset: crate::analysis::support::counters_may_be_reset_in(s, scope.profile),
-        has_query_plans: s.server.has(Capability::QueryPlans),
-        partition_copies,
-        small_foreign_keys,
-        skipped,
-    })
+    portable::collect_notes(
+        catalog,
+        AdvisorNotesInput {
+            source_notes,
+            rewrite_query_ids,
+            has_index_usage: s.server.has(Capability::IndexUsage),
+            counters_may_be_reset: crate::analysis::support::counters_may_be_reset_in(s, scope.profile),
+            has_query_plans: s.server.has(Capability::QueryPlans),
+            small_foreign_keys,
+            skipped,
+        },
+    )
 }
 
 /// Whether a statement on the child table goes through the foreign key.
@@ -606,8 +422,8 @@ mod tests {
         assert!(!uses("SELECT count(*) FROM order_items i WHERE i.quantity = (SELECT max(o.total) FROM orders o)"));
     }
 
-    use super::{EngineAccess, HashSet, IndexCandidate, Report, engine_built, index_advice_in};
-    use culprit_model::reports::advice::CandidateSource;
+    use super::{EngineAccess, HashSet, Report, engine_built, index_advice_in};
+    use culprit_model::reports::advice::{CandidateSource, IndexCandidate};
 
     fn report(name: &str) -> Report {
         let text =
@@ -642,6 +458,19 @@ mod tests {
                     assert!(ids.contains(id.as_str()), "{name}: candidate links to a real finding");
                 }
             }
+            let mut reviewed = HashSet::new();
+            for cleanup in &advice.cleanups {
+                assert!(reviewed.insert((&cleanup.schema, &cleanup.table, &cleanup.index)), "{name}: repeated cleanup");
+                if let Some(id) = &cleanup.finding_id {
+                    assert!(ids.contains(id.as_str()), "{name}: cleanup links to a real finding");
+                }
+            }
+            assert!(
+                advice
+                    .cleanups
+                    .windows(2)
+                    .all(|pair| { pair[0].size_bytes.unwrap_or(0.0) >= pair[1].size_bytes.unwrap_or(0.0) })
+            );
             for w in advice.candidates.windows(2) {
                 assert!(
                     w[0].db_time_share.unwrap_or(0.0) >= w[1].db_time_share.unwrap_or(0.0),
@@ -727,6 +556,68 @@ mod tests {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         index_advice_in(report, EngineAccess::admitted(owner), crate::CheckEngines::Admitted(&roster).plans()).unwrap()
+    }
+
+    #[test]
+    fn scan_advice_needs_a_matching_finding_and_observations_before_publishing_a_rate() {
+        use culprit_model::reports::advice::TableAdviceKind;
+        let mut r = report("mysql-demo.report.json");
+        let primary = r.snapshot.indexes.iter_mut().find(|i| i.table == "orders" && i.is_primary_key).unwrap();
+        primary.writes = Some(120.0);
+        let table = r.snapshot.tables.iter_mut().find(|row| row.name == "orders").unwrap();
+        table.inserts = Some(500.0);
+        table.rows = Some(100_000.0);
+        table.seq_scans = Some(100.0);
+        table.seq_rows_read = Some(8_000_000.0);
+        for (hours, scans, writes) in [(1.0, None, None), (19.0, None, None), (20.0, Some(96.0), Some(144.0))] {
+            r.snapshot.pressure.as_mut().unwrap().uptime_hours = Some(hours);
+            let advice = advice_for(&r);
+            let row = advice.tables.iter().find(|row| row.kind == TableAdviceKind::ScanHeavy).unwrap();
+            assert_eq!(row.finding_id.as_deref(), Some("scan-heavy:shop.orders"));
+            assert_eq!(row.full_scans_per_day, scans);
+            assert_eq!(row.writes_per_day, writes);
+            assert_eq!(row.rows_scanned_per_day, scans.map(|n| n * 100_000.0));
+        }
+        r.snapshot.pressure.as_mut().unwrap().uptime_hours = Some(0.5);
+        assert!(advice_for(&r).tables.is_empty());
+        r.snapshot.pressure.as_mut().unwrap().uptime_hours = Some(24.0);
+        let finding = r.findings.iter_mut().find(|f| f.id == "scan-heavy:shop.orders").unwrap();
+        finding.subject.name = "another_schema.orders".into();
+        assert!(advice_for(&r).tables.is_empty());
+    }
+
+    #[test]
+    fn table_upkeep_uses_only_maintained_secondary_indexes_and_non_hot_updates() {
+        use culprit_model::finding::FindingRole;
+        use culprit_model::reports::advice::TableAdviceKind;
+        let mut r = report("pg-demo.report.json");
+        let finding = r.findings.iter_mut().find(|f| f.subject.name == "public.orders").unwrap();
+        finding.facts.refine_role = Some(FindingRole::OverIndexed);
+        let s = &mut r.snapshot;
+        s.pressure.as_mut().unwrap().uptime_hours = Some(24.0);
+        let table = s.tables.iter_mut().find(|row| row.name == "orders").unwrap();
+        table.inserts = Some(40_000.0);
+        table.updates = Some(20_000.0);
+        table.deletes = None;
+        table.storage.as_mut().unwrap().hot_updates = Some(10_000.0);
+        let mut secondary = s.indexes.iter().find(|i| i.name == "orders_status_idx").unwrap().clone();
+        s.indexes.retain(|i| i.table != "orders" || i.is_primary_key);
+        for ordinal in 1..=7 {
+            secondary.name = format!("orders_status_{ordinal}");
+            s.indexes.push(secondary.clone());
+        }
+        let advice = advice_for(&r);
+        let row = advice.tables.iter().find(|row| row.kind == TableAdviceKind::OverIndexed).unwrap();
+        assert_eq!(row.indexes, Some(7.0));
+        assert_eq!(row.writes_per_day, Some(50_000.0));
+
+        let orders = r.snapshot.tables.iter_mut().find(|row| row.name == "orders").unwrap();
+        orders.storage.as_mut().unwrap().hot_updates = Some(10_001.0);
+        assert!(advice_for(&r).tables.is_empty());
+        let orders = r.snapshot.tables.iter_mut().find(|row| row.name == "orders").unwrap();
+        orders.storage.as_mut().unwrap().hot_updates = Some(0.0);
+        r.snapshot.indexes.last_mut().unwrap().maintained = Some(false);
+        assert!(advice_for(&r).tables.is_empty());
     }
 
     #[test]

@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.untrusted_constraint.title.deferred": "69f170c580a6c11c20dfcd3e33d048fabe255087bc32eec1893a554d2ccfc9fc",
+      "check.untrusted_constraint.title.deferred_many": "7954ce64ef910121a8e8fcc8953bbc096f4078af05182abccf19a6099b926029",
       "core.engines.yugabyte.accepts": "2504f56fd85057b1ea1b198a31dffb7b4844aec82cd2420e84983f497f391e28",
       "core.engines.yugabyte.change_setting": "ee520608e466f1a28a4bbcfdef0d411eeb7399ac40532b02237b41d856281d61",
       "core.engines.yugabyte.database_setting": "96c266ab662040452f480fe7571b79bebeb38da62abc20142475fe943cacffd1",
@@ -34,6 +36,8 @@
       "ui.waits_panel.no_history.yugabyte": "c6359789f999ed57c671d728c07ddf9ae288e3aa04c454477b648a63cec1d92a"
     }
   },
+  "check.untrusted_constraint.title.deferred": "{kind, select, foreign_key {Внешний ключ {name} на таблице {table} ни разу не был проверен} other {Проверочное ограничение {name} на таблице {table} ни разу не было проверено}}",
+  "check.untrusted_constraint.title.deferred_many": "Ограничения на таблице {table} ({count}) ни разу не проверялись",
   "core.engines.yugabyte.accepts": "URL YSQL вида postgres:// или yugabyte://, параметры libpq либо host:port/database.",
   "core.engines.yugabyte.change_setting": "Настройте поддерживаемый параметр YSQL или DocDB {name} с помощью средств администрирования YugabyteDB; проверьте область его действия и необходимость перезапуска.",
   "core.engines.yugabyte.database_setting": "Задайте параметр {name} для новых подключений YSQL к этой базе данных.",

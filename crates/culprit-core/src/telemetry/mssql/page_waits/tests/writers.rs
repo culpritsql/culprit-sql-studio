@@ -202,6 +202,25 @@ pub(in crate::telemetry::mssql::page_waits) fn fixture()
 }
 
 #[test]
+fn original_writer_coordinates_must_match_the_selected_wait_and_header() {
+    let (original, _, row) = fixture();
+    for native in ["5:1:43", "5:2:42", "6:1:42", "5:1:42 (unrecognized diagnostic text)"] {
+        let mut focus = original.clone();
+        let mut page = row.page.clone().unwrap();
+        page.resource.native.id = native.into();
+        page.request.wait.as_mut().unwrap().identified_resources = vec![page.resource.clone()];
+        focus.waiter.resource = page.resource.clone();
+        focus.waiter.participant.original = page.request.clone();
+        focus.page.native_key =
+            NativeRecordIdentity::Operational { source: page.source.clone(), key: page.key().unwrap() };
+        assert!(focus.waiter.is_valid(), "the original request and selected wait agree");
+        assert!(focus.address.matches_header(&focus.target.header));
+        assert!(!focus.is_valid(), "{native}");
+        assert!(focus.key().is_err(), "a contradictory focus cannot name a writer investigation");
+    }
+}
+
+#[test]
 fn selected_object_writers_keep_original_receipts_and_independent_unknown_latch_owner() {
     let (focus, context, row) = fixture();
     let roundtrip: PageWaitWriterObservation = serde_json::from_slice(&serde_json::to_vec(&row).unwrap()).unwrap();

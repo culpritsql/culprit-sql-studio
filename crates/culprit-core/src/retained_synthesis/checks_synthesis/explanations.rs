@@ -14,21 +14,21 @@ mod job_history;
 use super::incidents::resolve;
 use super::{
     ActivityFrameRow, Blocking, CapturedOperationalRead, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode,
-    DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, EngineId, IncidentHistoryEvidence, ResolvedEngine,
-    Result, RetainedAccess, Roster, SnapshotDataset, SourceOutcome, TelemetryRecord, invalid,
+    DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, IncidentHistoryEvidence, ResolvedEngine, Result,
+    RetainedAccess, Roster, SnapshotDataset, SourceOutcome, TelemetryRecord, invalid,
 };
+use crate::blocking::{BlockNode, BlockingChain};
 use crate::retained_synthesis::collected_evidence::native_operations::declared_meaning;
 use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
 use culprit_evidence::original_projection::{OriginalOwners, OriginalProjection};
-use culprit_model::locate_error;
+use culprit_model::{ActivityKey, locate_error};
 use culprit_model::{
     derived_diagnosis::DerivedAttributionStatus,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::DefinitionPayload,
 };
-use culprit_protocol::{
-    ActivityWaitOwner, DiagnosticLifecycle, NativeReadContext, derived_diagnosis::MAX_DERIVED_SQL_BYTES,
-};
+use culprit_protocol::blocking::HeadKind;
+use culprit_protocol::{DiagnosticLifecycle, NativeReadContext, derived_diagnosis::MAX_DERIVED_SQL_BYTES};
 use postgres::timescale;
 #[derive(Default)]
 pub struct Explanation {
@@ -328,7 +328,7 @@ fn blocking_impl(
         specialized = true;
     }
     if !specialized && let Some(blocking) = &report.blocking {
-        enrich_blocking_root_cause(original, &report.context, &rows, blocking, engine.id(), &mut explanation);
+        enrich_blocking_root_cause(original, &report.context, &rows, blocking, engine.owner(), &mut explanation);
     }
     if let Some(progress) = &report.maintenance_progress {
         explanation.merge_followup(Explanation::words(
@@ -350,94 +350,101 @@ fn enrich_blocking_root_cause(
     context: &NativeReadContext,
     rows: &[ActivityFrameRow<'_>],
     blocking: &Blocking,
-    engine: EngineId,
+    engine: ResolvedEngine,
     explanation: &mut Explanation,
 ) {
     if !original.is_read_complete() || !context.has_qualified_local_owner() {
         return;
     }
-    let chain = match original.source().observation.focused_blocking_result() {
-        Some((snapshot, result)) => {
-            if snapshot.coverage.error_code == Some(culprit_model::error::ErrorCode::PermissionDenied)
-                || result.binding != FocusedRequestBinding::Matched
-                || result.membership != FocusedRequestMembership::Observed
-            {
-                return;
-            }
-            let victim = result.focus.original.key.session.id.as_str();
-            blocking.chains.iter().find(|chain| chain_contains_session(&chain.tree, victim))
-        }
-        None => blocking.chains.first(),
+    let observation = &original.source().observation;
+    let Some((snapshot, result)) = observation
+        .focused_blocking_result()
+        .or_else(|| observation.metadata_lock_context().map(|(snapshot, _, context)| (snapshot, &context.request)))
+    else {
+        return;
     };
-    let Some(chain) = chain else { return };
+    if snapshot.coverage.error_code == Some(culprit_model::error::ErrorCode::PermissionDenied)
+        || result.binding != FocusedRequestBinding::Matched
+        || result.membership != FocusedRequestMembership::Observed
+    {
+        return;
+    }
+    let victim = &result.focus.original.key;
+    // A display session id can name multiple generations or a transaction. The graph only
+    // provides context for a single qualified observation, and multiple roots are ambiguous.
+    let mut chains = blocking.chains.iter().filter(|chain| contains_request(&chain.tree, victim));
+    let Some(chain) = chains.next() else { return };
+    let Some(head) = activity_key(&chain.tree) else { return };
+    if chains.next().is_some() {
+        return;
+    }
+    if idle_transaction(chain, rows) {
+        explain_idle_transaction(chain, engine, explanation);
+    }
+    // A chain's most common lock and wait can belong to different sessions. Only use
+    // the focused request's own lock on a direct edge to this head.
+    if let Some(waiter) = chain.tree.children.iter().find(|child| activity_key(child) == Some(victim))
+        && let Some(lock) = &waiter.lock
+        && let Some(wait) = waiter.context.as_ref().and_then(|context| context.wait.as_deref())
+        && let Some((mechanism, action)) = crate::engines::native_spec(engine).focused_lock_guidance(head, wait, lock)
+    {
+        append_paragraph(&mut explanation.mechanism, Some(mechanism));
+        append_paragraph(&mut explanation.action, Some(action));
+    }
+}
 
-    let head_obs = chain.tree.owner.as_ref().and_then(ActivityWaitOwner::session).and_then(|identity| {
-        let mut matches = rows.iter().filter(|row| row.observation.key.session == identity);
-        let first = matches.next()?;
-        matches.next().is_none().then_some(first.observation)
-    });
-    let idle_with_open_tx = chain.head_kind == culprit_protocol::blocking::HeadKind::IdleInTransaction
-        || head_obs.is_some_and(|obs| {
-            let state = obs.state.to_ascii_lowercase();
-            (obs.idle || state == "sleeping" || state.contains("idle in transaction"))
-                && (obs.open_transactions.unwrap_or(0) > 0 || obs.transaction_age_ms.is_some())
-        });
+fn activity_key(node: &BlockNode) -> Option<&ActivityKey> {
+    node.context.as_ref()?.activity_key.as_ref()
+}
 
-    if idle_with_open_tx {
-        let tx_ms = chain
-            .transaction_ms
-            .or_else(|| head_obs.and_then(|obs| obs.transaction_age_ms.as_deref()?.parse::<f64>().ok()));
-        let (has_age, duration) = match tx_ms.filter(|ms| ms.is_finite() && *ms >= 0.0) {
-            Some(ms) => ("yes", MessageValue::Duration(ms)),
-            None => ("no", MessageValue::Text(String::new())),
-        };
-        explanation.victim_summary = Some(message!(
-            "view.blocking.synthesis.idle_transaction.victim",
+fn contains_request(node: &BlockNode, request: &ActivityKey) -> bool {
+    activity_key(node) == Some(request) || node.children.iter().any(|child| contains_request(child, request))
+}
+
+fn idle_transaction(chain: &BlockingChain, rows: &[ActivityFrameRow<'_>]) -> bool {
+    match chain.head_kind {
+        HeadKind::IdleInTransaction => true,
+        HeadKind::Running | HeadKind::Unknown => false,
+        // A provider can report an open transaction count without measuring its age.
+        HeadKind::Idle => activity_key(&chain.tree).is_some_and(|head| {
+            rows.iter().any(|row| {
+                &row.observation.key == head
+                    && row.observation.idle
+                    && row.observation.open_transactions.is_some_and(|n| n > 0)
+            })
+        }),
+    }
+}
+
+fn explain_idle_transaction(chain: &BlockingChain, engine: ResolvedEngine, explanation: &mut Explanation) {
+    let (has_age, duration) = match chain.transaction_ms.filter(|ms| ms.is_finite() && *ms >= 0.0) {
+        Some(ms) => ("yes", MessageValue::Duration(ms)),
+        None => ("no", MessageValue::Text(String::new())),
+    };
+    explanation.victim_summary = Some(message!(
+        "view.blocking.synthesis.idle_transaction.victim",
+        head = chain.head.as_str(),
+        has_age = MessageValue::keyword(has_age),
+        duration = duration
+    ));
+    append_paragraph(
+        &mut explanation.mechanism,
+        Some(message!(
+            "view.blocking.synthesis.idle_transaction.mechanism",
             head = chain.head.as_str(),
-            has_age = MessageValue::keyword(has_age),
-            duration = duration
-        ));
-        append_paragraph(
-            &mut explanation.mechanism,
-            Some(message!(
-                "view.blocking.synthesis.idle_transaction.mechanism",
-                head = chain.head.as_str(),
-                n = chain.waiters,
-                count = MessageValue::Digits(chain.waiters.to_string())
-            )),
-        );
-        append_paragraph(
-            &mut explanation.action,
-            Some(message!("view.blocking.synthesis.idle_transaction.action", head = chain.head.as_str())),
-        );
-    }
-
-    let is_object_data_lock = engine == culprit_portable_roster::engine_ids::MSSQL
-        && chain
-            .lock
-            .as_ref()
-            .and_then(|lock| lock.resource.as_deref())
-            .is_some_and(|res| res.eq_ignore_ascii_case("OBJECT"))
-        && !chain.wait_type.as_deref().is_some_and(|w| w.starts_with("LCK_M_SCH_"));
-    if is_object_data_lock {
-        let object = chain.lock.as_ref().and_then(|lock| lock.object.as_deref()).unwrap_or_default();
-        let has_object = if object.is_empty() { "no" } else { "yes" };
-        append_paragraph(
-            &mut explanation.mechanism,
-            Some(message!(
-                "view.blocking.synthesis.object_escalation.mechanism",
-                head = chain.head.as_str(),
-                has_object = MessageValue::keyword(has_object),
-                object = object
-            )),
-        );
-        append_paragraph(&mut explanation.action, Some(message!("view.blocking.synthesis.object_escalation.action")));
-    }
+            n = chain.waiters,
+            count = MessageValue::Digits(chain.waiters.to_string())
+        )),
+    );
+    append_paragraph(
+        &mut explanation.action,
+        Some(Message::paragraph(vec![
+            message!("view.blocking.synthesis.idle_transaction.action", head = chain.head.as_str()),
+            engine.spec().reporting.idle_in_transaction_prevention_advice.to_message(),
+        ])),
+    );
 }
 
-fn chain_contains_session(node: &crate::blocking::BlockNode, session_id: &str) -> bool {
-    node.session == session_id || node.children.iter().any(|child| chain_contains_session(child, session_id))
-}
 pub fn original_observation_in(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,

@@ -69,7 +69,7 @@ async fn another_registered_analysis_cannot_reuse_the_same_saved_receipt() {
 #[tokio::test]
 async fn registered_numa_selection_preserves_the_original_node_read() {
     scan_and_replay(ScanAttachment::NUMA_NODES, numa_node_evidence(NumaNodeCase::Exact), |report| {
-        operational(&mssql::numa_nodes(&report.snapshot))
+        operational(&mssql::NUMA_NODES.copies(&report.snapshot))
     })
     .await;
 }

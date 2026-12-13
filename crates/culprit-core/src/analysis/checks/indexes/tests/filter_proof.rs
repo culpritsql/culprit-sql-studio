@@ -83,3 +83,70 @@ fn sqlite_quoted_relations_and_aliases_share_the_same_predicate_proof() {
         ],
     );
 }
+
+#[test]
+fn filtered_scan_keeps_the_original_statement_node_and_disabled_index_after_filtering() {
+    use crate::analysis::indexes::{disabled_leading_index, filtered_scan, scan_groups};
+
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    let lookup = snapshot.queries().iter().find(|q| q.text.contains("orders WHERE customer_id")).unwrap().clone();
+    let mut monitor = snapshot.queries()[0].clone();
+    monitor.text = "SELECT * FROM pg_catalog.pg_class".into();
+    let expected_id = lookup.id.clone();
+    snapshot.workload.as_mut().unwrap().queries = vec![monitor, lookup];
+
+    let mut disabled = snapshot.indexes.iter().find(|i| i.name == "orders_status_idx").unwrap().clone();
+    disabled.columns = vec!["customer_id".into()];
+    disabled.is_disabled = true;
+    disabled.definition = None;
+    disabled.name = "orders_customer_hidden".into();
+    let mut unrelated = disabled.clone();
+    unrelated.schema = "archive".into();
+    snapshot.indexes.insert(0, unrelated);
+    let expected_index = snapshot.indexes.len();
+    snapshot.indexes.push(disabled);
+
+    let groups = scan_groups(&snapshot);
+    let group = groups.iter().find(|g| g.table == "orders" && g.keys == ["customer_id"]).unwrap();
+    let [matched] = group.queries.as_slice() else { panic!("one admitted lookup") };
+    assert_eq!(matched.position, 1);
+    assert_eq!(matched.query_id, expected_id);
+    let (position, index) = disabled_leading_index(&snapshot, group).unwrap();
+    assert_eq!(position, expected_index);
+    assert_eq!(index.schema, "public");
+    let findings = filtered_scan(&snapshot);
+    let finding = findings.iter().find(|f| f.id == "filtered-scan:public.orders(customer_id)").unwrap();
+    assert_eq!(finding.queries.len(), 1);
+    assert_eq!(finding.queries[0].id, expected_id);
+    assert_eq!(finding.queries[0].plan_node, Some(matched.node.id));
+    assert!(finding.summary.contains(&index.name));
+}
+
+#[test]
+fn single_statement_selection_matches_the_catalog_scan_and_excludes_monitoring() {
+    use crate::analysis::indexes::{indexable_scans_for, scan_groups};
+    use crate::analysis::support::check_query_plan;
+
+    let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    let access = crate::analysis::test_engine_access(&snapshot);
+    let roster = culprit_portable_roster::builtin_roster();
+    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let groups = scan_groups(&snapshot);
+    assert!(!groups.is_empty());
+    for (position, query) in snapshot.queries().iter().enumerate() {
+        let Some(plan) = check_query_plan(query, Some(plans)) else { continue };
+        let expected: Vec<_> = groups
+            .iter()
+            .flat_map(|group| &group.queries)
+            .filter(|scan| scan.position == position)
+            .map(|scan| scan.node.id)
+            .collect();
+        assert_eq!(indexable_scans_for(&snapshot, access, position, query, plan), expected);
+        if !expected.is_empty() {
+            let mut monitor = query.clone();
+            monitor.text = "SELECT * FROM pg_catalog.pg_class".into();
+            let input = check_query_plan(&monitor, Some(plans)).unwrap();
+            assert!(indexable_scans_for(&snapshot, access, position, &monitor, input).is_empty());
+        }
+    }
+}

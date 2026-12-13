@@ -1,12 +1,13 @@
 //! Bind measured lock counters and admitted statement candidates to SQL Server's escalation diagnosis.
 
-use culprit_check_kit::statement_handle::{first_verb, mentions_word, names_table, writes_table_in};
+use culprit_check_kit::statement_handle::{first_verb, writes_table_in};
 use culprit_model::{
     engine_access::EngineAccess,
     finding::{Category, CheckInfo},
     sql::main_statement,
     t,
 };
+use culprit_portable_roster::BuiltinPlanExt;
 
 use crate::analysis::checks::signals::*;
 use crate::analysis::evidence::Requirement as Evidence;
@@ -42,24 +43,15 @@ fn read_candidates(
     table: &str,
     row_versioning: bool,
 ) -> Vec<(usize, Option<owner::KeepsLocks>)> {
+    let target = crate::analysis::support::table_target(snapshot, schema, table);
     check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans))
-        .filter(|(query, plan)| !check_monitoring_query(query, *plan) && is_read(query))
-        .filter_map(|(query, plan)| {
-            let position = snapshot.queries().iter().position(|row| std::ptr::eq(row, query))?;
-            let plan = plan.map(|plan| plan.wire());
-            let lookup = plan.is_some_and(|plan| {
-                plan.nodes().into_iter().any(|node| {
-                    node.kind == culprit_model::plan::NodeKind::Lookup
-                        && node.object.as_deref().is_some_and(|object| names_table(object, schema, table))
-                })
+        .filter(|row| !check_monitoring_query(row.query, row.plan) && is_read(row.query))
+        .map(|row| {
+            let plan = row.plan.and_then(|input| {
+                let wire = input.wire();
+                Some((wire.portable(), wire.mssql_facts()?))
             });
-            let hint = ["holdlock", "updlock", "xlock", "repeatableread", "serializable"]
-                .iter()
-                .any(|hint| mentions_word(&query.text, hint));
-            Some((
-                position,
-                owner::keeps_row_locks(hint, lookup, plan.and_then(|plan| plan.raw.as_deref()), row_versioning),
-            ))
+            (row.position, owner::keeps_row_locks(&target, &row.query.text, plan, row_versioning))
         })
         .collect()
 }
@@ -213,5 +205,112 @@ mod unindexed_fk_escalation_tests {
         assert!(finding.summary.contains("order_id"), "{}", finding.summary);
         assert!(finding.summary.contains("shop.orders"), "{}", finding.summary);
         assert!(!finding.queries.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod read_lock_tests {
+    use super::{EngineAccess, owner::KeepsLocks, read_candidates};
+    use crate::SnapshotDraft as Snapshot;
+
+    #[test]
+    fn prefetch_must_belong_to_the_nested_loop_feeding_the_selected_lookup() {
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+                .unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+        queries.truncate(1);
+        queries[0].text = "SELECT id FROM shop.orders".into();
+        queries[0].plans.clear();
+        queries[0].plan_history = None;
+
+        for (flag, note, lookup, expected) in [
+            ("", r#"<!-- WithUnorderedPrefetch="1" -->"#, "orders", false),
+            (r#"WithUnorderedPrefetch="1""#, "", "customers", false),
+            (r#"WithOrderedPrefetch="false""#, "", "orders", false),
+            (r#"WithOrderedPrefetch="1" WithUnorderedPrefetch="1""#, "", "orders", false),
+            (r#"WithOrderedPrefetch="1" WithUnorderedPrefetch="unknown""#, "", "orders", false),
+            (r#"WithOrderedPrefetch="true""#, "", "orders", true),
+            (r#"WithUnorderedPrefetch="1""#, "", "orders", true),
+        ] {
+            let xml = format!(
+                r#"<ShowPlanXML><BatchSequence><Batch><Statements>
+                <StmtSimple StatementText="SELECT id FROM shop.orders" StatementSubTreeCost="1">
+                <QueryPlan>{note}<RelOp NodeId="0" PhysicalOp="Nested Loops" LogicalOp="Inner Join">
+                    <NestedLoops {flag}>
+                        <RelOp NodeId="1" PhysicalOp="Index Seek"><IndexScan>
+                            <Object Schema="[shop]" Table="[orders]" Index="[ix_orders]"/>
+                        </IndexScan></RelOp>
+                        <RelOp NodeId="2" PhysicalOp="Clustered Index Seek"><IndexScan Lookup="1">
+                            <Object Schema="[shop]" Table="[{lookup}]" Index="[pk]"/>
+                        </IndexScan></RelOp>
+                    </NestedLoops>
+                </RelOp></QueryPlan></StmtSimple>
+            </Statements></Batch></BatchSequence></ShowPlanXML>"#
+            );
+            let mut plan = crate::analysis::mssql_plan_capture::parse(&xml).unwrap();
+            if expected {
+                use culprit_model::plan::NativePlanFacts;
+                use culprit_portable_roster::BuiltinPlanExt;
+                crate::analysis::plan_fixture::edit(&mut plan, |plan| plan.raw = None);
+                plan = serde_json::from_slice(&serde_json::to_vec(&plan).unwrap()).unwrap();
+                let mut facts = plan.mssql_facts().unwrap().clone();
+                assert_eq!(facts.prefetched_lookups, [(0, 2)].into());
+                facts.prefetched_lookups.insert(0, 1);
+                assert!(facts.validate(plan.portable()).is_err());
+                facts.prefetched_lookups.insert(0, 2);
+                facts.rekey_nodes(&[(0, 7), (2, 9)].into()).unwrap();
+                assert_eq!(facts.prefetched_lookups, [(7, 9)].into());
+                facts.rekey_nodes(&[(7, 11)].into()).unwrap();
+                assert!(facts.is_empty());
+            }
+            snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
+            for versioned in [false, true] {
+                let rows =
+                    read_candidates(&snapshot, EngineAccess::admitted(owner), plans, "shop", "orders", versioned);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].1 == Some(KeepsLocks::Prefetch), expected && !versioned, "{flag} {note} {lookup}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_locking_hint_on_the_escalating_table_can_explain_held_read_locks() {
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+                .unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+        let mut query = queries[0].clone();
+        query.plan = None;
+        query.plans.clear();
+        query.plan_history = None;
+        queries.clear();
+        let statements = [
+            ("SELECT id FROM shop.customers WITH (HOLDLOCK)", false),
+            ("SELECT id FROM shop.orders WITH (ROWLOCK, UPDLOCK)", true),
+            ("SELECT TOP (1) [XLOCK] FROM shop.orders", false),
+            ("SELECT 'HOLDLOCK' FROM shop.orders", false),
+            ("SELECT id FROM shop.orders -- SERIALIZABLE", false),
+            ("SELECT id FROM shop.orders /* UPDLOCK */", false),
+            ("SELECT o.id FROM shop.orders o JOIN shop.customers c WITH (HOLDLOCK) ON o.customer_id=c.id", false),
+            ("SELECT id FROM [shop].[orders] AS o WITH (HOLDLOCK)", true),
+        ];
+        for (text, _) in statements {
+            query.text = text.to_owned();
+            queries.push(query.clone());
+        }
+        let candidates = read_candidates(&snapshot, EngineAccess::admitted(owner), plans, "shop", "orders", true);
+        let positions = candidates.iter().map(|(position, _)| *position).collect::<Vec<_>>();
+        assert_eq!(positions, (1..statements.len()).collect::<Vec<_>>());
+        for (position, proof) in candidates {
+            let (statement, expected) = statements[position];
+            assert_eq!(proof == Some(KeepsLocks::Hint), expected, "{statement}");
+        }
     }
 }

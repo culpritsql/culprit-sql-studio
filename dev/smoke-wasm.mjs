@@ -121,6 +121,7 @@ try {
     // The versioned portable wire reply, including the typed operator name.
     ensure(proofHash === "e113a5ae630ebe3bd679d70f92e475136770a9a9aedce3451aa0682501e71d00", `the PostgreSQL ABI reply changed: ${proofHash}`);
     const proof = JSON.parse(hinted).Ok;
+    ensure(binding.diffPlansJson.length === 4, "standalone comparison expects two plans and their labels");
     ensure(proof.engine === "postgres" && proof.root.object === "public.orders", "the PostgreSQL proof plan changed");
     ensure(proof.plan_version === 1 && proof.native === undefined, "the portable wire envelope changed");
     ensure(proof.root.names?.relation?.schema === "public" && proof.root.names.relation.relation === "orders", "the typed relation changed");
@@ -130,6 +131,9 @@ try {
     const reopened = parser.parsePlan(JSON.stringify(future));
     ensure(reopened.root.object === proof.root.object, "saved extension changed the plan");
     invalid(() => parser.diffPlans(future, "a", proof, "b"), "undeclared comparison field");
+    const unbound = { ...proof, statistics: [], taken_at: null };
+    invalid(() => parser.diffPlans(unbound, "a", proof, "b"), "unbound statistics in the first plan");
+    invalid(() => parser.diffPlans(proof, "a", unbound, "b"), "unbound statistics in the second plan");
     invalid(() => parser.exportPlan(future, "plan", "markdown", {redact: true, notes: []}), "undeclared export field");
     const repeatedVersion = JSON.stringify(proof).replace("{", '{"plan_version":1,');
     invalid(() => parser.parsePlan(repeatedVersion), "duplicate saved version");
@@ -268,7 +272,7 @@ try {
     return { parsedFormats: plans.length, engines: [...new Set(plans.map((plan) => plan.engine))], sameShape: diff.same_shape, deadlocks: observed.length, xelRecords: xelBatch.records.length, exportFormats: [markdown.format, html.format, native.format], refused, safety: { xmlDepth: maxXmlDepth, planDepth: maxPlanDepth, dtdRefused: true, malformedJsonRefused: true, nativePrivacy: true, initialMemoryBytes } };
   }, { fixtures, deadlock, sampleXelBytes, stackBytes: report.stack_policy.linear_stack_bytes });
   assert.equal(actual.parsedFormats, cases.length);
-  assert.equal(actual.refused, 24);
+  assert.equal(actual.refused, 26);
 
   // Use a fresh instance, before any lookup initializes its catalog. Rename
   // one JSON property in memory while leaving the compiled key intact.

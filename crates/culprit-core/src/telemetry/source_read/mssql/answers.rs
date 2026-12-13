@@ -1,12 +1,13 @@
-use super::{
-    CurrentExecutionProfileAnswer, MssqlPrerequisite, OutputGrantRetentionAnswer, RelationalInputAnswer,
-    WorkerStarvationAnswer,
-};
+use super::MssqlPrerequisite;
 use crate::telemetry::source_read::answer::SourceReadOriginals;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{DiagnosticEpisode, SourceReadFocus, SourceReadPrerequisite};
 use culprit_model::error::Result;
 use culprit_model::i18n::Message;
+use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
+use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
+use culprit_mssql::source_read::relational_input::RelationalInputAnswer;
+use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
 use culprit_mssql::source_read::{query_compilation::QueryCompilationAnswer, temporary::TemporaryResourceAnswer};
 use culprit_mssql_portable::capture::MssqlQuestion;
 
@@ -25,9 +26,9 @@ impl MssqlAnswer {
             Self::TemporaryResources(_) => true,
             Self::QueryCompilation(_) => true,
             Self::WorkerStarvation(_) => true,
-            Self::RelationalInputs(answer) => answer.matches_prerequisite(&focus.prerequisite),
-            Self::CurrentExecutionProfile(answer) => answer.matches_prerequisite(&focus.prerequisite),
-            Self::OutputGrantRetention(answer) => answer.matches_prerequisite(&focus.prerequisite),
+            Self::RelationalInputs(answer) => focus.matches_relational_input_answer(answer),
+            Self::CurrentExecutionProfile(answer) => focus.matches_current_execution_profile_answer(answer),
+            Self::OutputGrantRetention(answer) => focus.matches_output_grant_answer(answer),
         }
     }
 }

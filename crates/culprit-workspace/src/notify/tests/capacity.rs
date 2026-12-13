@@ -385,8 +385,15 @@ impl NotificationTransport for CrashBeforeSend {
     }
 }
 
+async fn crash_at_first_send(test: &str, marker: &str, directory: &Path) -> std::process::Output {
+    let mut command = culprit_process::fixture::test_process_command(test);
+    command.env(marker, directory);
+    let output = culprit_process::run_output_within(command, culprit_process::fixture::FIXTURE_TIMEOUT).await.unwrap();
+    assert_eq!(output.status.code(), Some(79));
+    output
+}
+
 #[tokio::test]
-#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 async fn crash_after_upgrade_exposes_the_discard_before_the_first_send() {
     const CHILD: &str = "CULPRIT_NOTIFY_UPGRADE_CRASH_DIRECTORY";
     if let Some(directory) = std::env::var_os(CHILD) {
@@ -404,16 +411,12 @@ async fn crash_after_upgrade_exposes_the_discard_before_the_first_send() {
     previous["state"]["episodes"] = json!({});
     std::fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
 
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--nocapture",
-            "--exact",
-            "notify::tests::capacity::crash_after_upgrade_exposes_the_discard_before_the_first_send",
-        ])
-        .env(CHILD, dir.path())
-        .output()
-        .unwrap();
-    assert_eq!(child.status.code(), Some(79));
+    let child = crash_at_first_send(
+        "notify::tests::capacity::crash_after_upgrade_exposes_the_discard_before_the_first_send",
+        CHILD,
+        dir.path(),
+    )
+    .await;
     assert_eq!(saved(dir.path()).pending_deliveries.len(), 1);
     assert!(!saved(dir.path()).regressions["shop"].contains_key("previous"));
     let stderr = String::from_utf8(child.stderr).unwrap();
@@ -424,7 +427,6 @@ async fn crash_after_upgrade_exposes_the_discard_before_the_first_send() {
 }
 
 #[tokio::test]
-#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 async fn crash_after_save_replays_all_4097_clearances_in_order() {
     const CHILD: &str = "CULPRIT_NOTIFY_CRASH_DIRECTORY";
     let mut batch = regression_batch(0);
@@ -435,12 +437,12 @@ async fn crash_after_save_replays_all_4097_clearances_in_order() {
     }
     let dir = tempfile::tempdir().unwrap();
     save(dir.path(), &open_findings(4097));
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "notify::tests::capacity::crash_after_save_replays_all_4097_clearances_in_order"])
-        .env(CHILD, dir.path())
-        .status()
-        .unwrap();
-    assert_eq!(child.code(), Some(79));
+    crash_at_first_send(
+        "notify::tests::capacity::crash_after_save_replays_all_4097_clearances_in_order",
+        CHILD,
+        dir.path(),
+    )
+    .await;
     let state = saved(dir.path());
     assert_eq!(state.pending_deliveries.len(), 4097);
     assert!(state.findings.is_empty());

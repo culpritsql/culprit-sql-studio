@@ -2,7 +2,6 @@
 //! the worse, statements that got slower, runs that swing with their values, and spills to temporary files. What several of them share (how a slow log's time is named, the
 //! statement's shape) is here; each check is a file of its own.
 
-pub(crate) use crate::analysis::indexes::scan_groups_in;
 pub(crate) use crate::analysis::support::{
     app_queries_in, burst_hours, check_query_plan, find_lock_holder_in, index_work_is_material,
     is_monitoring_query_for_check, is_monitoring_query_in, log_lock_waits, query_handle, query_handle_of, query_impact,

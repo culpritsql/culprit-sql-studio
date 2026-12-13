@@ -36,7 +36,7 @@ fn failed_stderr(output: Output) -> String {
 #[test]
 fn an_existing_outbox_path_reports_the_other_os_code_and_keeps_its_sentence_and_path_on_the_terminal() {
     let home = home("storage-os-code");
-    let path = home.0.join(MARKER);
+    let path = home.path().join(MARKER);
     fs::create_dir(&path).unwrap();
     let cause = fs::create_dir(&path).unwrap_err();
     assert_eq!(cause.kind(), std::io::ErrorKind::AlreadyExists);
@@ -59,7 +59,7 @@ fn an_outbox_sqlite_read_failure_reports_its_extended_code_and_keeps_its_sentenc
     // SQLite's stable result number for a file that cannot be read as a database.
     const SQLITE_NOTADB: i32 = 26;
     let home = home("storage-sqlite-code");
-    let path = home.0.join(MARKER);
+    let path = home.path().join(MARKER);
     let setup = outbox(&path, "init", "json");
     assert!(setup.status.success(), "{setup:?}");
     fs::write(path.join("journal.sqlite3"), [0xff; 4096]).unwrap();
@@ -102,7 +102,7 @@ impl CredentialResolver for TestSigningCredential {
 #[tokio::test]
 async fn notification_failure_keeps_the_storage_path_out_of_the_webhook_and_its_retry_record() {
     let home = home("storage-notification");
-    let path = home.0.join(MARKER);
+    let path = home.path().join(MARKER);
     fs::create_dir(&path).unwrap();
     let cause = fs::create_dir(&path).unwrap_err();
     let error =
@@ -142,9 +142,9 @@ async fn notification_failure_keeps_the_storage_path_out_of_the_webhook_and_its_
     let payload = calls[0].body.as_ref().unwrap().expose_secret();
     let notification: Value = serde_json::from_slice(payload).unwrap();
     assert_eq!(notification["schema"], "culprit.alert.v1");
-    let journal = DurableFileDeduplicationStore::open(&home.0, &evaluator).unwrap();
+    let journal = DurableFileDeduplicationStore::open(home.path(), &evaluator).unwrap();
     journal.save(&state).unwrap();
-    let retry: Value = serde_json::from_slice(&fs::read(home.0.join("notify-dedup.json")).unwrap()).unwrap();
+    let retry: Value = serde_json::from_slice(&fs::read(home.path().join("notify-dedup.json")).unwrap()).unwrap();
     assert_eq!(retry["state"]["pending_deliveries"].as_array().unwrap().len(), 1);
     for shared in [notification.to_string(), retry.to_string()] {
         assert!(!shared.contains(MARKER));
@@ -164,64 +164,53 @@ async fn call_stdio(home: &Home, aliases: &[&str]) -> StdioReply {
     call_configured_stdio(home, None, aliases).await
 }
 
-#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 async fn call_configured_stdio(home: &Home, configured: Option<&str>, aliases: &[&str]) -> StdioReply {
-    use std::process::Stdio;
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-
-    let mut child = tokio::process::Command::from(cli(home))
+    let command = cli(home)
         .arg("mcp")
         .args(configured.into_iter().flat_map(|name| ["--connection", name]))
         .env("CULPRIT_LANG", "en")
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        let mut input = child.stdin.take().unwrap();
-        let mut output = BufReader::new(child.stdout.take().unwrap());
-        let mut stdout = String::new();
-        let mut replies = std::collections::BTreeMap::new();
-        let initialize = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
-            "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}
-        }});
-        input.write_all(format!("{initialize}\n").as_bytes()).await.unwrap();
-        assert_ne!(output.read_line(&mut stdout).await.unwrap(), 0);
-        assert!(serde_json::from_str::<Value>(&stdout).unwrap()["result"]["protocolVersion"].is_string());
-        input.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n").await.unwrap();
-        for (index, alias) in aliases.iter().enumerate() {
-            let id = index + 2;
-            let call = json!({"jsonrpc":"2.0","id": id,"method":"tools/call","params":{
-                "name":"findings","arguments":{"connection":alias}
+        .env("NO_COLOR", "1");
+    let ((stdout, tool_replies), exit) = command
+        .interact(std::time::Duration::from_secs(10), async |channel| {
+            let mut stdout = String::new();
+            let mut replies = std::collections::BTreeMap::new();
+            let initialize = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+                "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}
             }});
-            input.write_all(format!("{call}\n").as_bytes()).await.unwrap();
-        }
-        for _ in aliases {
-            let mut line = String::new();
-            assert_ne!(output.read_line(&mut line).await.unwrap(), 0);
-            let reply: Value = serde_json::from_str(&line).unwrap();
-            let id = reply["id"].as_u64().unwrap() as usize;
-            assert_eq!(reply["result"]["isError"], true);
-            assert!(replies.insert(id, (line, reply["result"].clone())).is_none());
-        }
-        assert_eq!(replies.keys().copied().collect::<Vec<_>>(), (2..2 + aliases.len()).collect::<Vec<_>>());
-        let tool_replies = replies
-            .into_values()
-            .map(|(line, response)| {
-                stdout.push_str(&line);
-                response
-            })
-            .collect();
-        drop(input);
-        while output.read_line(&mut stdout).await.unwrap() != 0 {}
-        let exit = child.wait_with_output().await.unwrap();
-        StdioReply { status: exit.status, stdout, stderr: exit.stderr, tool_replies }
-    })
-    .await
-    .expect("MCP process returned after stdin closed")
+            channel.send(format!("{initialize}\n").as_bytes()).await?;
+            assert_ne!(channel.read_line(&mut stdout).await?, 0);
+            assert!(serde_json::from_str::<Value>(&stdout).unwrap()["result"]["protocolVersion"].is_string());
+            channel.send(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n").await?;
+            for (index, alias) in aliases.iter().enumerate() {
+                let id = index + 2;
+                let call = json!({"jsonrpc":"2.0","id": id,"method":"tools/call","params":{
+                    "name":"findings","arguments":{"connection":alias}
+                }});
+                channel.send(format!("{call}\n").as_bytes()).await?;
+            }
+            for _ in aliases {
+                let mut line = String::new();
+                assert_ne!(channel.read_line(&mut line).await?, 0);
+                let reply: Value = serde_json::from_str(&line).unwrap();
+                let id = reply["id"].as_u64().unwrap() as usize;
+                assert_eq!(reply["result"]["isError"], true);
+                assert!(replies.insert(id, (line, reply["result"].clone())).is_none());
+            }
+            assert_eq!(replies.keys().copied().collect::<Vec<_>>(), (2..2 + aliases.len()).collect::<Vec<_>>());
+            let tool_replies = replies
+                .into_values()
+                .map(|(line, response)| {
+                    stdout.push_str(&line);
+                    response
+                })
+                .collect();
+            channel.close_input();
+            while channel.read_line(&mut stdout).await? != 0 {}
+            Ok((stdout, tool_replies))
+        })
+        .await
+        .expect("MCP process returned after stdin closed");
+    StdioReply { status: exit.status, stdout, stderr: exit.stderr, tool_replies }
 }
 
 #[tokio::test]
@@ -231,9 +220,9 @@ async fn stdio_connection_store_admission_does_not_disclose_a_requested_row() {
     let disputed = home("mcp-disputed-store");
     let row = "engine = 'postgres'\nenvironment = 'local'\nhost = 'fixture.invalid'\n";
     let hidden_row = format!("[connections.hidden]\nid = 'fixture-id'\nagent = 'off'\n{row}");
-    fs::write(hidden.0.join("connections.toml"), &hidden_row).unwrap();
+    fs::write(hidden.path().join("connections.toml"), &hidden_row).unwrap();
     fs::write(
-        disputed.0.join("connections.toml"),
+        disputed.path().join("connections.toml"),
         format!("{hidden_row}\n[connections.visible]\nid = 'fixture-id'\n{row}"),
     )
     .unwrap();
@@ -261,8 +250,8 @@ async fn stdio_connection_store_admission_does_not_disclose_a_requested_row() {
 async fn malformed_and_unreadable_stores_have_the_same_concurrent_stdio_refusal() {
     let malformed = home("mcp-malformed-store");
     let unreadable = home("mcp-store-is-directory");
-    fs::write(malformed.0.join("connections.toml"), b"[private-fixture").unwrap();
-    fs::create_dir(unreadable.0.join("connections.toml")).unwrap();
+    fs::write(malformed.path().join("connections.toml"), b"[private-fixture").unwrap();
+    fs::create_dir(unreadable.path().join("connections.toml")).unwrap();
     let aliases = ["visible", "hidden", "missing", "again"];
     let left = call_stdio(&malformed, &aliases).await;
     let right = call_stdio(&unreadable, &aliases).await;
@@ -276,7 +265,7 @@ async fn malformed_and_unreadable_stores_have_the_same_concurrent_stdio_refusal(
 }
 
 fn assert_store_refusals_recorded(home: &Home, count: usize) {
-    let rows = fs::read_to_string(home.0.join("audit.jsonl")).unwrap();
+    let rows = fs::read_to_string(home.path().join("audit.jsonl")).unwrap();
     assert_eq!(rows.lines().count(), count, "one audit row per rejected call");
     for row in rows.lines() {
         let entry: culprit_workspace::AuditEntry = serde_json::from_str(row).unwrap();
@@ -289,13 +278,13 @@ fn assert_store_refusals_recorded(home: &Home, count: usize) {
 #[tokio::test]
 async fn stdio_audit_failure_prints_one_fixed_warning_without_changing_tool_replies() {
     let dir = home("mcp-audit-path-is-directory");
-    fs::write(dir.0.join("connections.toml"), b"[private-fixture").unwrap();
+    fs::write(dir.path().join("connections.toml"), b"[private-fixture").unwrap();
     let aliases = ["visible", "hidden", "missing"];
     let recorded = call_stdio(&dir, &aliases).await;
     assert_eq!(recorded.stderr, b"Culprit could not read the connection store.\n");
     assert_store_refusals_recorded(&dir, aliases.len());
-    fs::remove_file(dir.0.join("audit.jsonl")).unwrap();
-    fs::create_dir(dir.0.join("audit.jsonl")).unwrap();
+    fs::remove_file(dir.path().join("audit.jsonl")).unwrap();
+    fs::create_dir(dir.path().join("audit.jsonl")).unwrap();
     let failed = call_stdio(&dir, &aliases).await;
     assert_eq!(failed.status, recorded.status);
     assert_eq!(failed.stdout, recorded.stdout);
@@ -311,15 +300,10 @@ async fn stdio_audit_failure_prints_one_fixed_warning_without_changing_tool_repl
 fn configured_mcp_startup_sanitizes_store_failures_and_missing_names() {
     let bad = home("mcp-configured-bad-store");
     let missing = home("mcp-configured-missing-name");
-    let file = bad.0.join("connections.toml");
+    let file = bad.path().join("connections.toml");
     fs::write(&file, b"[private-fixture").unwrap();
     let run = |home: &Home, name: &str| {
-        cli(home)
-            .args(["mcp", "--connection", name, "--format", "json"])
-            .env("CULPRIT_LANG", "en")
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap()
+        cli(home).args(["mcp", "--connection", name, "--format", "json"]).env("CULPRIT_LANG", "en").output().unwrap()
     };
     let disputed = run(&bad, "configured");
     assert_eq!(disputed.status.code(), Some(1));
@@ -362,8 +346,10 @@ fn configured_mcp_startup_sanitizes_store_failures_and_missing_names() {
 async fn configured_stdio_starts_for_a_hidden_row_and_agent_init_keeps_owner_validation() {
     const CONFIGURED: &str = "configured";
     let dir = home("configured-stdio-and-agent-init");
-    let ws =
-        culprit_workspace::Workspace::open_in(&dir.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let ws = culprit_workspace::Workspace::open_in(
+        dir.path(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    );
     ws.connections()
         .add(culprit_workspace::NewConnection {
             name: CONFIGURED.into(),
@@ -387,7 +373,7 @@ async fn configured_stdio_starts_for_a_hidden_row_and_agent_init_keeps_owner_val
                 "agent",
                 "init",
                 "--dir",
-                root.0.to_str().unwrap(),
+                root.path().to_str().unwrap(),
                 "--connection",
                 alias,
                 "--no-mcp",
@@ -404,11 +390,11 @@ async fn configured_stdio_starts_for_a_hidden_row_and_agent_init_keeps_owner_val
     let missing: Value = serde_json::from_slice(&missing.stderr).unwrap();
     assert_eq!(missing["error"]["code"], "not_found");
     assert!(missing["error"]["hint"].is_string());
-    assert!(!root.0.join("AGENTS.md").exists());
+    assert!(!root.path().join("AGENTS.md").exists());
     let existing = initial(CONFIGURED);
     assert!(existing.status.success(), "{existing:?}");
     assert!(serde_json::from_slice::<Value>(&existing.stdout).unwrap().is_object());
-    assert!(root.0.join("AGENTS.md").exists());
+    assert!(root.path().join("AGENTS.md").exists());
 }
 
 const JSON_ALIAS: &str = "shop.json";
@@ -416,7 +402,7 @@ const FILE_REPORT: &str = include_str!("../../../fixtures/sqlite-demo.report.jso
 const SAVED_REPORT: &str = include_str!("../../../fixtures/pg-demo.report.json");
 
 fn report_command(home: &Home, args: &[&str]) -> Output {
-    cli(home).args(args).args(["--format", "json"]).current_dir(&home.0).env("CULPRIT_LANG", "en").output().unwrap()
+    cli(home).args(args).args(["--format", "json"]).current_dir(home.path()).env("CULPRIT_LANG", "en").output().unwrap()
 }
 
 fn successful_json(output: &Output) -> Value {
@@ -447,10 +433,10 @@ fn owner_findings_and_show_prefer_a_saved_json_alias_for_every_agent_grant() {
     use culprit_workspace::AgentAccess;
 
     let dir = home("owner-json-alias-collision");
-    let ws = saved_json_alias(&dir.0);
+    let ws = saved_json_alias(dir.path());
     let run = |args: &[&str]| report_command(&dir, args);
     let saved_findings = run(&["findings", JSON_ALIAS]);
-    fs::write(dir.0.join(JSON_ALIAS), FILE_REPORT).unwrap();
+    fs::write(dir.path().join(JSON_ALIAS), FILE_REPORT).unwrap();
     let explicit_findings = run(&["findings", JSON_ALIAS, "--report", JSON_ALIAS]);
     let saved = successful_json(&saved_findings);
     let file = successful_json(&explicit_findings);
@@ -502,10 +488,10 @@ fn owner_findings_and_show_prefer_a_saved_json_alias_for_every_agent_grant() {
 #[test]
 fn drift_indexes_dashboard_and_lint_use_the_same_alias_first_source_selection() {
     let dir = home("other-json-alias-collisions");
-    let ws = saved_json_alias(&dir.0);
+    let ws = saved_json_alias(dir.path());
     ws.set_agent_access(JSON_ALIAS, culprit_workspace::AgentAccess::Off).unwrap();
     let control = "file-control.json";
-    fs::write(dir.0.join(control), FILE_REPORT).unwrap();
+    fs::write(dir.path().join(control), FILE_REPORT).unwrap();
     let lint = "CREATE INDEX ix_orders_status ON orders (status);";
     let args = |name| {
         [
@@ -527,7 +513,7 @@ fn drift_indexes_dashboard_and_lint_use_the_same_alias_first_source_selection() 
     for (saved, local) in saved.iter().zip(&local) {
         assert_ne!(saved, local, "each command must distinguish the saved report from the file");
     }
-    fs::write(dir.0.join(JSON_ALIAS), FILE_REPORT).unwrap();
+    fs::write(dir.path().join(JSON_ALIAS), FILE_REPORT).unwrap();
     assert_eq!(run_plan(JSON_ALIAS), saved);
     let explicit = report_command(&dir, &["lint-sql", JSON_ALIAS, "--sql", lint, "--report", JSON_ALIAS]);
     assert!(explicit.status.success());
@@ -542,7 +528,7 @@ fn drift_indexes_dashboard_and_lint_use_the_same_alias_first_source_selection() 
     for args in args(JSON_ALIAS) {
         assert!(failed_stderr(report_command(&dir, &args)).contains("connections.toml"));
     }
-    let absolute = dir.0.join(JSON_ALIAS);
+    let absolute = dir.path().join(JSON_ALIAS);
     for path in ["./shop.json", absolute.to_str().unwrap()] {
         assert_eq!(run_plan(path), local, "an explicit report path bypasses the broken store");
     }
@@ -555,11 +541,11 @@ fn drift_indexes_dashboard_and_lint_use_the_same_alias_first_source_selection() 
 fn corrupt_connection_metadata_cannot_redirect_a_saved_json_alias_to_a_file() {
     let home = home("json-alias-store-failure");
     let alias = "shop.json";
-    fs::write(home.0.join(alias), include_str!("../../../fixtures/sqlite-demo.report.json")).unwrap();
+    fs::write(home.path().join(alias), include_str!("../../../fixtures/sqlite-demo.report.json")).unwrap();
     let run = || {
         cli(&home)
             .args(["findings", alias, "--format", "json"])
-            .current_dir(&home.0)
+            .current_dir(home.path())
             .env("CULPRIT_LANG", "en")
             .output()
             .unwrap()
@@ -568,7 +554,7 @@ fn corrupt_connection_metadata_cannot_redirect_a_saved_json_alias_to_a_file() {
     assert!(genuine_miss.status.success(), "{genuine_miss:?}");
     let row = "id = 'fixture-id'\nengine = 'sqlite'\nenvironment = 'local'\nhost = 'fixture.db'\n";
     let store = format!("[connections.\"shop.json\"]\n{row}\n[connections.other]\n{row}");
-    fs::write(home.0.join("connections.toml"), store).unwrap();
+    fs::write(home.path().join("connections.toml"), store).unwrap();
     let failed = run();
     assert_eq!(failed.status.code(), Some(1), "{failed:?}");
     assert!(failed.stdout.is_empty());
@@ -579,8 +565,10 @@ fn corrupt_connection_metadata_cannot_redirect_a_saved_json_alias_to_a_file() {
 #[tokio::test]
 async fn local_json_alias_prefers_the_saved_report_even_when_agent_access_is_off() {
     let home = home("local-json-alias");
-    let ws =
-        culprit_workspace::Workspace::open_in(&home.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let ws = culprit_workspace::Workspace::open_in(
+        home.path(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    );
     let name = "fixture.json";
     ws.connections()
         .add(culprit_workspace::NewConnection {
@@ -594,12 +582,12 @@ async fn local_json_alias_prefers_the_saved_report_even_when_agent_access_is_off
         serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
     culprit_workspace::reports::save(&ws.reports().directory(name).unwrap(), &saved).unwrap();
     // An invalid file in the request directory would fail if either command fell back.
-    fs::write(home.0.join(name), b"{").unwrap();
+    fs::write(home.path().join(name), b"{").unwrap();
 
-    let findings = cli(&home).current_dir(&home.0).args(["findings", name, "--json"]).output().unwrap();
+    let findings = cli(&home).current_dir(home.path()).args(["findings", name, "--json"]).output().unwrap();
     assert!(findings.status.success(), "{}", String::from_utf8_lossy(&findings.stderr));
     let finding = &saved.findings[0].id;
-    let show = cli(&home).current_dir(&home.0).args(["show", name, finding, "--json"]).output().unwrap();
+    let show = cli(&home).current_dir(home.path()).args(["show", name, finding, "--json"]).output().unwrap();
     assert!(show.status.success(), "{}", String::from_utf8_lossy(&show.stderr));
     let agent = call_stdio(&home, &[name]).await;
     assert_eq!(agent.tool_replies[0]["isError"], true);

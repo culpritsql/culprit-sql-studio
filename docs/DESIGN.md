@@ -472,11 +472,14 @@ Expensive collectors (exact bloat, physical index stats) are opt-in.
 
 Agents connect through `culprit mcp` (stdio, so no port and no token). What they may do is a per-connection setting, `off | stats | query`, defaulting to `stats`: findings, statistics, schema, live sessions and estimated plans, nothing that runs application SQL. `query` adds `run_query`, which:
 
-1. accepts only a single read-only statement (engine-aware classifier, `culprit_core::sql`);
+1. accepts only a single read-only statement (the admitted engine’s [statement classifier](../crates/culprit-model/src/sql/safety.rs));
 2. queues an approval request in the data directory; the desktop app polls the queue while open (which also tells the server someone can answer), shows the agent, the connection, its environment and the exact SQL in a modal with Deny focused, and denies automatically after 60 seconds;
 3. runs only on a decision whose hash matches the connection and SQL the agent sent, inside a transaction that is never committed (read-only on Postgres and MySQL), at most 200 rows, cancelled after 30 seconds.
 
-Every tool call is appended to a private `audit.jsonl`, with the SQL text for `explain` and `run_query`. Tool descriptions and the server instructions tell agents that database-sourced text is data, not instructions.
+Culprit attempts to append each tool outcome to a private `audit.jsonl`. An approval shows the exact
+statement. The [audit record](agents.md#audit-records) stores a bounded, redacted template for admitted
+SQL and hypothetical indexes. Tool descriptions and server instructions tell agents to treat
+database-sourced text as data.
 
 ## What it finds
 
@@ -486,36 +489,22 @@ Every tool call is appended to a private `audit.jsonl`, with the SQL text for `e
 
 ## Architecture
 
-```
-crates/
-  culprit-core       model (Snapshot, Plan, Finding), Check/Provider traits, plan insights, Coverage — no I/O
-  culprit-checks     the analysis pipeline (prepare → detect → refine → rank), every check, the refine rules
-  culprit-mssql-provider      Provider for SQL Server (tiberius): probe, snapshot, explain, live
-  culprit-postgres-provider   Provider for Postgres (tokio-postgres): same contract
-  culprit-mysql-provider      Provider for MySQL and MariaDB: same contract
-  culprit-workspace  connection store (TOML + OS keychain), connection-string parsing,
-                     provider registry, scan orchestration, snapshot storage,
-                     agent access, approval queue, audit log
-  culprit-mcp        MCP server for coding agents (rmcp, stdio) and `culprit agent init`
-  culprit-cli        `culprit` binary
-app/
-  src/               React UI
-  src-tauri/         Tauri shell; commands call culprit-workspace
-```
+A check runs on captured evidence. It can run offline, so the desktop app, CLI and MCP tools can all
+explain the same saved scan. The snapshot contains the workload, plans, catalog, settings, waits and
+source coverage. Checks declare what they need. Each unavailable assessment keeps its reason.
 
-`docs/ARCHITECTURE.md` is the map of the code: the stages, where each lives, the evidence rules that keep a finding from being a false flag, and how to add a provider, a source, a check or a rule.
+A plan can also arrive on its own. The browser package uses the same portable readers, comparisons
+and exports as native Culprit. It works locally, without a source connection or desktop runtime.
 
-**Checks run on snapshots, never on live connections.** A snapshot is a normalized, serializable picture of the database (queries, plans, tables, indexes, foreign keys, waits, settings). This makes every check a pure, unit-testable function, lets analysis run offline, lets a snapshot be shared with someone who has no database access, and makes the app, the CLI and the MCP server produce identical results.
+| Extension | How it fits |
+|---|---|
+| Engine | The engine owns its portable formats, evidence and interpretation. Workspace binds the native driver to [`ProviderReads` and `Provider`](../crates/culprit-core/src/provider.rs) behind a Cargo feature. An embedder can supply a `ProviderRegistration` with `Workspace::with_provider`. |
+| Shared check | A `culprit_check_kit::Check` receives an admitted scan. `culprit_checks::analyze` runs the ordered registry supplied by the host. |
+| Native check | `Workspace::with_check` accepts a `culprit_core::Check`. The [plugin test](../crates/culprit-workspace/tests/check_analysis/plugin.rs) shows how a new check participates in the report while built-in IDs stay reserved. |
+| Presentation | The app imports TypeScript contracts generated from the Rust owners. Reports retain the evidence that supports their findings. |
 
-**Pluggable at the seams that matter.**
-
-- `Provider` trait — one implementation per engine, selected by a registry keyed on engine, compiled in behind cargo features; an embedding app can override or add one at runtime with `Workspace::with_provider`.
-- `Check` trait — metadata (`id`, `title`, `category`, `engines`, `requires` capabilities) plus `run(&Snapshot)`. Checks declare the capabilities they need, so the UI and CLI can explain exactly what is locked and why.
-- Engine-specific data rides in the normalized model as optional fields, so cross-engine checks (`unused-index`, `unindexed-fk`) are written once.
-- Checks plug in without forking: `culprit_checks::analyze_with(snapshot, &extra)` or `Workspace::with_check(Arc::new(MyCheck))` in an embedding app or CLI. Plugged-in checks are ranked, summarized and locked exactly like built-ins and can't take over a built-in id (`crates/culprit-checks/tests/plugin.rs`).
-- A declarative check format (SQL + thresholds in TOML) comes after v0.1, once the trait has settled.
-
-**One source of truth for types.** Rust model types derive `ts-rs`; the React app imports the generated TypeScript.
+See [Architecture](ARCHITECTURE.md) for the pipeline, evidence rules and extension checklist.
+The [package map](DEPENDENCIES.md) links to the implementation of each layer.
 
 **Fast start-up.**
 

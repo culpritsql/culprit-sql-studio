@@ -189,13 +189,13 @@ mod tests {
         use telemetry::RecordedOperationalRead;
 
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
-        crate::facts::mysql::set_galera(
+        crate::facts::mysql::GALERA.replace_for_test(
             &mut snapshot,
             vec![RecordedOperationalRead::Unavailable {
                 reason: culprit_model::message!("view.galera.sharing_withheld"),
             }],
         );
-        crate::facts::mysql::set_group_replication(
+        crate::facts::mysql::GROUP_REPLICATION.replace_for_test(
             &mut snapshot,
             vec![RecordedOperationalRead::Unavailable {
                 reason: culprit_model::message!("view.group_replication.sharing_withheld"),

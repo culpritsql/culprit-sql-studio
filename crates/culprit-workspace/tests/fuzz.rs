@@ -393,7 +393,7 @@ proptest! {
             .collect();
         let text = mutate(&logs, sample, &edits);
         let engine = crate::fixture_admission::fixture_engine(&engine);
-        if let Some(mut reader) = culprit_querylog::Reader::detect_with_grammar(text.lines(), engine.grammar()) {
+        if let Some(mut reader) = culprit_querylog::Reader::detect_for(text.lines(), engine) {
             for line in text.lines() {
                 reader.line(line);
             }

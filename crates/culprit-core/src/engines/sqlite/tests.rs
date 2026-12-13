@@ -1,5 +1,6 @@
-use crate::{Finding, SnapshotDraft, operations::LoggedFailure, source_id};
+use crate::{Finding, SnapshotDraft, source_id};
 use culprit_model::finding::Actionability;
+use culprit_model::workload::LoggedFailure;
 use culprit_model::{
     Capability, Severity,
     coverage::{SourceOutcome, SourceState},

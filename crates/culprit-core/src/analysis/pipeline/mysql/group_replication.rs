@@ -6,7 +6,7 @@ pub(crate) fn explain(
     snapshot: &mut Snapshot,
 ) -> Option<Vec<culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport>> {
     super::recorded_operational::explain(
-        &crate::facts::mysql::group_replication(snapshot),
+        crate::facts::mysql::GROUP_REPLICATION.iter(snapshot),
         crate::analysis::group_replication::explain_recorded,
         owner::unavailable,
         owner::invalid_original(),

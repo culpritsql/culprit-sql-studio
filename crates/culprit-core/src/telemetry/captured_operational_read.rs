@@ -7,15 +7,12 @@ use super::{
     SourceObservation, TS, TelemetryRecord,
 };
 use crate::telemetry::valid_key;
-use culprit_model::{
-    CaptureIdentity, CaptureRevision,
-    coverage::StateSourceCoverage,
-    error_detail::{CollectionStop, DeliveryProblem},
-};
+use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop};
 use culprit_protocol::{
     CollectionBudget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
+    capture_history::{CaptureHistory, RecordedCapture},
 };
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -129,26 +126,31 @@ pub enum RecordedOperationalRead {
 
 /// Bounded saved attachments do not change the Outbox/store retention or native collection limits.
 pub const MAX_RECORDED_OPERATIONAL_READS: usize = 32;
+
+impl RecordedCapture for RecordedOperationalRead {
+    fn capture_identity(&self) -> Option<&CaptureIdentity> {
+        match self {
+            Self::Captured { read } => Some(&read.origin.capture.capture),
+            Self::Unavailable { .. } => None,
+        }
+    }
+}
+
 impl RecordedOperationalRead {
-    /// Classify every retained position before presentation limits. Exact repetitions are one original;
-    /// conflicting copies withdraw the whole capture identity, including a conflict after a display prefix.
-    /// This validates collection identity only: the family still validates its native source and body.
-    pub fn replay_positions(originals: &[Self]) -> Vec<Result<usize>> {
-        let index = OriginalIndex::new(originals);
-        originals
-            .iter()
-            .enumerate()
-            .filter_map(|(position, original)| match original {
-                Self::Unavailable { .. } => Some(Ok(position)),
-                Self::Captured { read } => {
-                    let Some(entry) = index.captures.get(&original_key(read)) else {
-                        return Some(Err(culprit_model::locate_error!(invalid())));
-                    };
-                    (entry.position == position)
-                        .then(|| if entry.conflicted { Err(DeliveryProblem::Conflict.error()) } else { Ok(position) })
-                }
-            })
-            .collect()
+    pub(crate) fn replay<'a>(records: impl IntoIterator<Item = &'a Self>) -> Vec<Result<&'a Self>> {
+        CaptureHistory::classify(records).into_entries()
+    }
+
+    pub(crate) fn prepare_append<'a>(
+        records: impl IntoIterator<Item = &'a Self>,
+        read: Box<CapturedOperationalRead>,
+    ) -> Result<Option<Self>> {
+        if !read.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let candidate = Self::Captured { read };
+        let append = CaptureHistory::classify(records).requires_append(&candidate, MAX_RECORDED_OPERATIONAL_READS)?;
+        Ok(append.then_some(candidate))
     }
 }
 
@@ -156,61 +158,8 @@ pub fn append_recorded_operational_read(
     originals: &mut Vec<RecordedOperationalRead>,
     read: Box<CapturedOperationalRead>,
 ) -> Result<()> {
-    if !read.is_valid() {
-        return Err(culprit_model::locate_error!(invalid()));
+    if let Some(record) = RecordedOperationalRead::prepare_append(originals.iter(), read)? {
+        originals.push(record);
     }
-    if !OriginalIndex::new(originals).requires_append(&read)? {
-        return Ok(());
-    }
-    if originals.len() >= MAX_RECORDED_OPERATIONAL_READS {
-        return Err(CollectionStop::RowLimit.error());
-    }
-    originals.push(RecordedOperationalRead::Captured { read });
     Ok(())
-}
-
-// The closed original-capture key mirrors equality, not a database/member/table-name join. Exhaustive
-// destructuring keeps a future capture-identity field from silently falling outside this one policy.
-type OriginalKey<'a> = (&'a str, Option<(&'a str, &'a str, &'a str)>);
-fn original_key(read: &CapturedOperationalRead) -> OriginalKey<'_> {
-    let CaptureIdentity { observation_id, revision } = &read.origin.capture.capture;
-    let revision = revision.as_ref().map(|CaptureRevision { outbox_id, owner_epoch, sequence }| {
-        (outbox_id.as_str(), owner_epoch.as_str(), sequence.as_str())
-    });
-    (observation_id.as_str(), revision)
-}
-struct OriginalEntry<'a> {
-    position: usize,
-    read: &'a CapturedOperationalRead,
-    conflicted: bool,
-}
-struct OriginalIndex<'a> {
-    captures: BTreeMap<OriginalKey<'a>, OriginalEntry<'a>>,
-}
-impl<'a> OriginalIndex<'a> {
-    fn new(originals: &'a [RecordedOperationalRead]) -> Self {
-        let mut captures: BTreeMap<OriginalKey<'a>, OriginalEntry<'a>> = BTreeMap::new();
-        for (position, original) in originals.iter().enumerate() {
-            let RecordedOperationalRead::Captured { read } = original else {
-                continue;
-            };
-            match captures.entry(original_key(read)) {
-                Entry::Vacant(entry) => {
-                    entry.insert(OriginalEntry { position, read, conflicted: false });
-                }
-                Entry::Occupied(mut entry) => {
-                    let entry = entry.get_mut();
-                    entry.conflicted |= entry.read != read.as_ref();
-                }
-            }
-        }
-        Self { captures }
-    }
-    fn requires_append(&self, read: &CapturedOperationalRead) -> Result<bool> {
-        match self.captures.get(&original_key(read)) {
-            None => Ok(true),
-            Some(entry) if !entry.conflicted && entry.read == read => Ok(false),
-            Some(_) => Err(DeliveryProblem::Conflict.error()),
-        }
-    }
 }

@@ -151,25 +151,21 @@ pub use storage::{BoundOperationalScan, bind_operational_rows, bind_operational_
 mod telemetry;
 pub(crate) use snapshot::memory_clerk_samples;
 pub use snapshot::{
-    agent_jobs, append_change_capture, append_full_text_population, append_index_configuration,
-    append_indexed_view_original, append_memory_clerks, append_numa_node, append_process_cpu_original,
-    append_table_memory, cached_runtime, cached_runtime_mut, cached_runtime_sources, change_capture,
-    change_capture_originals, cleanups, clear_cleanups, compiler_admission, compiler_admission_mut,
-    database_performance_counters, database_performance_counters_mut, database_properties, extended_events,
-    extended_events_mut, full_text_populations, has_instance_resource_inputs, hyperscale_log_components,
-    hyperscale_log_components_mut, index_configurations, indexed_view_originals, indexed_views, indexed_views_mut,
-    managed_instance_resources, memory_clerks, memory_failures, memory_failures_mut, numa_nodes, page_waits,
-    page_waits_mut, pool_settings, process_cpu_originals, push_cleanup, push_index_configuration,
-    push_indexed_view_original, push_numa_node, push_process_cpu_original, query_compilation, query_compilation_mut,
-    query_wait_fragments, runtime_fragments, set_agent_jobs, set_cached_runtime, set_change_capture, set_cleanups,
-    set_compiler_admission, set_database_performance_counters, set_database_properties, set_extended_events,
-    set_full_text_populations, set_hyperscale_log_components, set_index_configurations, set_indexed_view_originals,
-    set_indexed_views, set_managed_instance_resources, set_memory_clerks, set_memory_failures, set_numa_nodes,
-    set_page_waits, set_pool_settings, set_process_cpu_originals, set_query_compilation, set_query_wait_fragments,
-    set_runtime_fragments, set_storage_read, set_table_memory, set_task_space, set_tempdb_metadata_memory,
-    storage_read, storage_read_mut, table_memory, take_agent_jobs, take_cached_runtime, take_database_properties,
-    take_hyperscale_log_components, take_memory_clerks, take_storage_read, take_tempdb_metadata_memory, task_space,
-    task_space_mut, tempdb_metadata_memory,
+    FULL_TEXT_POPULATIONS, INDEX_CONFIGURATIONS, INDEXED_VIEW_ORIGINALS, NUMA_NODES, PROCESS_CPU_ORIGINALS,
+    TABLE_MEMORY, agent_jobs, append_change_capture, append_memory_clerks, cached_runtime, cached_runtime_mut,
+    cached_runtime_sources, change_capture, change_capture_originals, cleanups, clear_cleanups, compiler_admission,
+    compiler_admission_mut, database_performance_counters, database_performance_counters_mut, database_properties,
+    extended_events, extended_events_mut, has_instance_resource_inputs, hyperscale_log_components,
+    hyperscale_log_components_mut, indexed_views, indexed_views_mut, managed_instance_resources, memory_clerks,
+    memory_failures, memory_failures_mut, page_waits, page_waits_mut, pool_settings, push_cleanup, query_compilation,
+    query_compilation_mut, query_wait_fragments, runtime_fragments, set_agent_jobs, set_cached_runtime,
+    set_change_capture, set_cleanups, set_compiler_admission, set_database_performance_counters,
+    set_database_properties, set_extended_events, set_hyperscale_log_components, set_indexed_views,
+    set_managed_instance_resources, set_memory_clerks, set_memory_failures, set_page_waits, set_pool_settings,
+    set_query_compilation, set_query_wait_fragments, set_runtime_fragments, set_storage_read, set_task_space,
+    set_tempdb_metadata_memory, storage_read, storage_read_mut, take_agent_jobs, take_cached_runtime,
+    take_database_properties, take_hyperscale_log_components, take_memory_clerks, take_storage_read,
+    take_tempdb_metadata_memory, task_space, task_space_mut, tempdb_metadata_memory,
 };
 
 /// Attach an owner-finished SQL Server plan to the native plan union.
@@ -221,9 +217,6 @@ pub(crate) trait MssqlHostFact {
         &self,
         source: &CollectionDescription,
     ) -> Option<(FocusedRequestMembership, &ActivityObservation)>;
-    fn as_cluster_health(&self) -> Option<&culprit_mysql_knowledge::galera::ClusterHealth>;
-    fn as_multixact(&self) -> Option<&culprit_postgres_knowledge::maintenance::FreezeAge>;
-    fn as_file_health(&self) -> Option<&culprit_sqlite_knowledge::file::SqliteFileHealth>;
     fn is_valid_sample(&self) -> bool;
     fn matches_sample_key(&self, key: &str) -> bool;
     fn matches_sample_source(&self, source: &str) -> bool;
@@ -238,8 +231,6 @@ pub(crate) trait MssqlHostFact {
         Self: Sized;
     fn is_valid_jobs_read(&self) -> bool;
     fn jobs_context(&self) -> Option<&NativeReadContext>;
-    fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot>;
-    fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot>;
     fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
@@ -247,13 +238,6 @@ pub(crate) trait MssqlHostFact {
         profile: CurrentRequestWorkProfile,
         context: &NativeReadContext,
         result: &FocusedRequestResult,
-    ) -> bool;
-    fn is_maintenance_progress_sample(&self) -> bool;
-    fn fits_maintenance_progress_source(&self, _source: &CollectionDescription) -> bool;
-    fn matches_maintenance_progress_snapshot(
-        &self,
-        _context: &NativeReadContext,
-        _result: &FocusedRequestResult,
     ) -> bool;
 }
 
@@ -276,18 +260,6 @@ impl MssqlHostFact for MssqlFact {
             }
             _ => None,
         }
-    }
-
-    fn as_cluster_health(&self) -> Option<&culprit_mysql_knowledge::galera::ClusterHealth> {
-        None
-    }
-
-    fn as_multixact(&self) -> Option<&culprit_postgres_knowledge::maintenance::FreezeAge> {
-        None
-    }
-
-    fn as_file_health(&self) -> Option<&culprit_sqlite_knowledge::file::SqliteFileHealth> {
-        None
     }
 
     fn is_valid_sample(&self) -> bool {
@@ -531,14 +503,6 @@ impl MssqlHostFact for MssqlFact {
         }
     }
 
-    fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot> {
-        None
-    }
-
-    fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot> {
-        None
-    }
-
     fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)> {
         use crate::source_id;
         use culprit_model::MeasurementScope;
@@ -590,22 +554,6 @@ impl MssqlHostFact for MssqlFact {
             }
             _ => false,
         }
-    }
-
-    fn is_maintenance_progress_sample(&self) -> bool {
-        false
-    }
-
-    fn fits_maintenance_progress_source(&self, _source: &CollectionDescription) -> bool {
-        false
-    }
-
-    fn matches_maintenance_progress_snapshot(
-        &self,
-        _context: &NativeReadContext,
-        _result: &FocusedRequestResult,
-    ) -> bool {
-        false
     }
 }
 

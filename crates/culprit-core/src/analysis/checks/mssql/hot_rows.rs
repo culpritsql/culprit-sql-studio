@@ -57,7 +57,8 @@ fn contention(
     let statements = tables
         .into_iter()
         .flat_map(|(schema, table)| {
-            check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans)).map(move |(query, _)| {
+            check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans)).map(move |row| {
+                let query = row.query;
                 LockedStatement {
                     schema: schema.to_owned(),
                     table: table.to_owned(),

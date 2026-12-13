@@ -2,7 +2,8 @@
 use super::super::{Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::queries;
-use crate::telemetry::CurrentExecutionProfileAnswer;
+use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
+
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::locate_error;
@@ -27,7 +28,7 @@ pub fn append(
     else {
         return Err(locate_error!(invalid()));
     };
-    let (report, mechanism) = culprit_core::analysis::current_execution_profile::explain_recorded(answer, point)?;
+    let (report, mechanism) = answer.explain_recorded(point)?;
     explanation.mechanism = Some(mechanism);
     explanation.action = Some(report.investigation.into_message());
     explanation.verify = Some(report.verify.into_message());

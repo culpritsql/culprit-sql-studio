@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.untrusted_constraint.title.not_valid": "1b140bdcbba34616a1b8582f5aa71c48c9ad3a170e8ec882c811270296e14138",
+      "check.untrusted_constraint.title.not_valid_many": "6861728085abcd9216a89106f8bfe4626b2bc4977e18d0336c9d66e4817e3e4b",
       "core.engines.pg_stat_statements.runtime_note": "caf75e166e03216408dac7ffe95a601fde4b5059a0eb621d905ee0e5f6780f6f",
       "core.engines.postgres.accepts": "792ab16308bb9c482cf0342b25c9d218387e90dc66da6373eadeed16560a2674",
       "core.engines.postgres.change_setting": "49fc02fe5618fa0b2c8e790a2edbf360fc8ea029ad3d6b2265127428252c6cca",
@@ -33,6 +35,8 @@
       "view.dashboard.storage.postgres_untimed": "7484496ebd145032304ad2e35c639d25a9ab5ff945e199230b8a845095fc2045"
     }
   },
+  "check.untrusted_constraint.title.not_valid": "{table} 上的检查约束 {name} 从未验证",
+  "check.untrusted_constraint.title.not_valid_many": "{table} 上有 {count} 个检查约束从未验证",
   "core.engines.pg_stat_statements.runtime_note": "{engine} 为每条语句保留最快、平均、最慢耗时及标准差：足以发现长尾延迟，但无法看出是由哪些参数值引起的。",
   "core.engines.postgres.accepts": "支持 postgres:// 或 JDBC URL、libpq 的 key=value 键值对、Npgsql 连接字符串，或 host:port/database。",
   "core.engines.postgres.change_setting": "将 {name} 设置为 {value} 并重载配置（标记为需重启的设置将在重启后生效）。",

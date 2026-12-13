@@ -118,6 +118,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::SourceContinuity::export(&config)?;
     crate::TelemetryInterval::export(&config)?;
     crate::WorkloadKind::export(&config)?;
+    crate::workload::LoggedFailure::export(&config)?;
     crate::finding::Summary::export(&config)?;
     crate::workload::assessment::WorkloadAssessment::export(&config)?;
     crate::workload::assessment::DailyWorkload::export(&config)?;
@@ -226,6 +227,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     CloudProvider::export(&config)?;
     ConnectionSecurityMode::export(&config)?;
     ConnectionSecuritySpec::export(&config)?;
+    crate::connection_security::ConnectionReview::export(&config)?;
+    crate::connection_security::ReviewedTlsMode::export(&config)?;
     SessionAction::export(&config)?;
     SessionIdFormat::export(&config)?;
     IndexState::export(&config)?;

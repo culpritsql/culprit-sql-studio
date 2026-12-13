@@ -15,9 +15,9 @@ fn native(code: &str, line: u64) -> Value {
 
 fn run(tag: &str, input: &str, arguments: &[&str]) -> Output {
     let directory = home(tag);
-    let path = directory.0.join("a-file-name-is-not-a-database-identity.jsonl");
+    let path = directory.path().join("a-file-name-is-not-a-database-identity.jsonl");
     std::fs::write(&path, input).unwrap();
-    let invalid_home = directory.0.join("not-a-workspace-directory");
+    let invalid_home = directory.path().join("not-a-workspace-directory");
     std::fs::write(&invalid_home, "an actual file blocks workspace/configuration access").unwrap();
     cli(&directory)
         .arg("logs")
@@ -85,9 +85,9 @@ fn an_output_cap_produces_no_truncated_json_or_sensitive_error_payload() {
 #[test]
 fn explicit_extended_event_xml_works_without_a_workspace_and_is_never_binary_xel_or_timeout_authority() {
     let directory = home("native-xe-xml-no-workspace");
-    let path = directory.0.join("selected.xml");
+    let path = directory.path().join("selected.xml");
     std::fs::write(&path, "<event name='attention' package='sqlserver' timestamp='2020-01-01T12:00:00Z'><action name='sql_text' package='sqlserver'><value>SELECT 'private-xe-canary'</value></action></event>").unwrap();
-    let invalid_home = directory.0.join("not-a-workspace");
+    let invalid_home = directory.path().join("not-a-workspace");
     std::fs::write(&invalid_home, "not a directory").unwrap();
     let output = cli(&directory)
         .arg("logs")
@@ -121,9 +121,9 @@ fn explicit_extended_event_xel_decodes_offline_without_workspace_or_provider_and
     const SAMPLE_XEL: &[u8] =
         include_bytes!("../../engines/mssql/portable/src/plan/test_support/mssql-events.sample.xel");
     let directory = home("native-xe-xel-no-workspace");
-    let path = directory.0.join("production-sql.xel");
+    let path = directory.path().join("production-sql.xel");
     std::fs::write(&path, SAMPLE_XEL).unwrap();
-    let invalid_home = directory.0.join("blocked-workspace");
+    let invalid_home = directory.path().join("blocked-workspace");
     std::fs::write(&invalid_home, "regular file blocks workspace and credential initialization").unwrap();
 
     let output = cli(&directory)

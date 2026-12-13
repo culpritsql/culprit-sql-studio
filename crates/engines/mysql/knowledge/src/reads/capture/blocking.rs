@@ -48,7 +48,7 @@ use crate::reads::{
 use crate::{
     activity::MysqlActivityPoint,
     blocking_capture::{BlockingCapture, BlockingDetail as Detail},
-    read_request::{BlockingRequest, mysql_session_id as session_id, native_thread},
+    read_request::{BlockingRequest, blocking_session_id as session_id, native_thread},
 };
 use culprit_model::{
     ObservationBounds, Result,

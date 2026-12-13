@@ -38,7 +38,6 @@ pub mod plan;
 #[cfg(test)]
 mod plan_facts;
 pub mod plan_format;
-pub mod platform;
 pub mod provenance;
 pub mod read_adapter;
 pub mod redact;

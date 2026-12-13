@@ -394,7 +394,7 @@ mod tests {
         use std::sync::Arc;
 
         let home = crate::test_home::home("connection-label");
-        let ws = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
         let mut connection = ws
             .connections()
             .add(NewConnection {
@@ -433,7 +433,7 @@ mod tests {
         use std::sync::Arc;
 
         let home = crate::test_home::home("discovery-batch");
-        let ws = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
         ws.connections()
             .add(NewConnection {
                 name: "taken".into(),
@@ -557,7 +557,7 @@ mod tests {
         });
 
         let home = crate::test_home::home("conn-cmd-validation");
-        let full = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
+        let full = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
         full.connections()
             .add(NewConnection {
                 name: "pg-pw".into(),
@@ -568,7 +568,7 @@ mod tests {
             .unwrap();
 
         let excluded = Workspace::open_in(
-            &home.0,
+            home.path(),
             Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
         );
         // Empty password must NOT mask the excluded-engine refusal in set_password_in.
@@ -577,7 +577,7 @@ mod tests {
         assert_eq!(excluded_err.hint.as_deref(), Some("postgres"));
 
         let nodriver_roster = Arc::new(Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
-        let nodriver_ws = Workspace::open_in(&home.0, nodriver_roster);
+        let nodriver_ws = Workspace::open_in(home.path(), nodriver_roster);
         let nodriver_draft = NewConnection {
             name: "cli-nodriver".into(),
             input: "db.invalid:5432".into(),
@@ -684,7 +684,7 @@ mod tests {
         });
 
         let home = crate::test_home::home("conn-cmd-prompt-order");
-        let full = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
+        let full = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
         full.connections()
             .add(NewConnection {
                 name: "pg-pw".into(),
@@ -703,7 +703,7 @@ mod tests {
             .unwrap();
 
         let nodriver_roster = Arc::new(Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
-        let seeder = Workspace::open_in(&home.0, nodriver_roster.clone())
+        let seeder = Workspace::open_in(home.path(), nodriver_roster.clone())
             .with_provider(
                 NO_DRIVER_ID.clone(),
                 culprit_workspace::ProviderRegistration::new(
@@ -726,9 +726,9 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        let nodriver_ws = Workspace::open_in(&home.0, nodriver_roster);
+        let nodriver_ws = Workspace::open_in(home.path(), nodriver_roster);
         let excluded_ws = Workspace::open_in(
-            &home.0,
+            home.path(),
             Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
         );
 
@@ -778,7 +778,7 @@ mod tests {
         };
 
         let home = crate::test_home::home("conn-cmd-add-warning-order");
-        let ws = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
         let warnings = Arc::new(AtomicUsize::new(0));
         let out = Out::new(crate::output::Format::Json);
         let args = AddArgs {
@@ -812,7 +812,7 @@ mod tests {
     #[test]
     fn password_stdin_enforces_byte_cap_without_echoing_input() {
         let home = crate::test_home::home("conn-cmd-stdin-cap");
-        let ws = super::Workspace::open_in(&home.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        let ws = super::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let mut new = super::NewConnection {
             name: "pg-cap".into(),
             input: "postgres://reader@db.invalid:5432/shop".into(),

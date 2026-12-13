@@ -6,9 +6,10 @@ use crate::{
 };
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::error_detail::CollectionStop;
-use culprit_model::reports::memory_participants::MemoryParticipantMechanism;
 use culprit_model::{Result, locate_error};
-use culprit_mssql::request_work::memory::output_retention::{self as owner, RetentionOutcome};
+use culprit_mssql::request_work::memory::output_retention;
+use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
+use culprit_mssql_portable::reports::memory::OutputGrantRetentionReport;
 use culprit_protocol::NativeRecordIdentity;
 
 pub fn explain(
@@ -59,60 +60,25 @@ pub fn explain(
         source,
         engine,
     )?;
-    let subject_key = answer.subject.as_ref().and_then(|subject| {
+    let subject = answer.subject.as_ref().and_then(|subject| {
         let NativeRecordIdentity::Operational { key, .. } = &subject.native_key else { return None };
-        read.observations.iter().any(|row| &row.key == key).then(|| key.clone())
+        read.observations.iter().zip(grants).find(|(row, _)| &row.key == key)
     });
-    if let Some(key) = &subject_key {
-        let grant = read
-            .observations
-            .iter()
-            .find(|row| &row.key == key)
-            .and_then(|row| {
-                let crate::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ExecutionGrant(grant))) = &row.body
-                else {
-                    return None;
-                };
-                Some(grant.as_ref())
-            })
-            .ok_or_else(|| locate_error!(invalid()))?;
-        if !answer.matches_subject_wait(grant, read.description.target.engine()) {
+    let subject_key = if let Some((row, grant)) = subject {
+        if !answer.matches_subject_wait(grant.request.as_ref().and_then(|request| request.wait.as_ref())) {
             return Err(locate_error!(invalid()));
         }
-    }
-    let entry = subject_key.as_ref().and_then(|key| memory.entries.iter().find(|entry| &entry.observation_key == key));
-    let (status, outcome) = if entry
-        .is_some_and(|entry| entry.mechanism == Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait))
-    {
-        (OutputGrantRetentionStatus::Observed, RetentionOutcome::Observed)
-    } else if entry.is_some() {
-        (OutputGrantRetentionStatus::NotEstablished, RetentionOutcome::NotEstablished)
-    } else {
-        (OutputGrantRetentionStatus::ContextUnavailable, RetentionOutcome::ContextUnavailable)
-    };
-    let observed_words = if outcome == RetentionOutcome::Observed {
-        let entry = entry.ok_or_else(|| locate_error!(invalid()))?;
-        Some((&entry.explanation, &entry.investigation, &entry.verify))
+        Some(row.key.clone())
     } else {
         None
     };
-    let presentation = owner::render(
-        outcome,
-        observed_words,
-        memory.limitations.clone(),
+    Ok(output_retention::render(
+        memory,
+        subject_key,
         read.read_complete,
         answer.original_wait_ms.as_deref(),
         answer.observed_output_wait_ms.as_deref(),
-    );
-    Ok(OutputGrantRetentionReport {
-        status,
-        subject_key,
-        memory,
-        summary: presentation.summary,
-        investigation: presentation.investigation,
-        verify: presentation.verify,
-        limitations: presentation.limitations,
-    })
+    ))
 }
 
 fn invalid() -> culprit_model::error::Error {

@@ -19,6 +19,7 @@ tauri-build = { version = "2.8.0", features = [] }
 culprit-protocol.workspace = true
 culprit-model = { path = "../../crates/culprit-model", default-features = false }
 culprit-plans.workspace = true
+culprit-process.workspace = true
 culprit-auth.workspace = true
 culprit-core.workspace = true
 culprit-portable-roster = { path = "../../crates/culprit-portable-roster", default-features = false, features = ["native-profile"] }

@@ -1,7 +1,7 @@
 //! Convert discovered Azure and RDS resources into locally saved connection profiles and static collector targets.
 
 use super::*;
-use culprit_core::connection_security::ConnectionReview;
+use culprit_model::connection_security::ConnectionReview;
 use culprit_model::{
     AuthKind, Roster,
     cloud::aws,
@@ -23,44 +23,22 @@ pub(crate) fn resolve_cloud_target_in(
     d: &DiscoveredDatabase,
     profile: &culprit_model::Profile,
 ) -> Result<ResolvedCloudTarget> {
+    if &d.engine != profile.id {
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
+    }
     let mut options = std::collections::BTreeMap::new();
     let default_port = profile.default_port();
-    let (auth, user) = match d.cloud {
-        discover::Cloud::Azure => match d.engine.as_str() {
-            "mssql" => (AuthKind::ENTRA, None),
-            "postgres" | "mysql" => {
-                let auth = if d.auth == AuthKind::ENTRA
-                    && culprit_model::authentication_endpoint::entra_host_allowed_for_suffixes(
-                        &d.host,
-                        profile.entra_allowed_host_suffixes(),
-                    ) {
-                    AuthKind::ENTRA
-                } else {
-                    AuthKind::PASSWORD
-                };
-                let user = if auth == AuthKind::ENTRA { None } else { d.user.clone() };
-                (auth, user)
-            }
-            "yugabyte" => return Err(Error::invalid(t!("engine.connection.yugabyte_not_azure"))),
-            "clickhouse" => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
-            "sqlite" => return Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
-            _ => return Err(culprit_model::EngineRefusal::unknown(d.engine.as_str()).into()),
-        },
+    let token_enabled = match d.cloud {
+        discover::Cloud::Azure => d.auth == AuthKind::ENTRA,
         discover::Cloud::Aws => {
             if let Some(region) = d.region.as_deref().filter(|r| aws::valid_region(r)) {
                 options.insert("region".into(), region.to_string());
             }
-            let auth = culprit_cloud::discovery::rds_authentication(profile, &d.host, d.auth == AuthKind::AWS_IAM);
-            match d.engine.as_str() {
-                "postgres" | "mysql" | "mssql" => {}
-                "yugabyte" => return Err(Error::invalid(t!("engine.connection.yugabyte_not_rds"))),
-                "clickhouse" => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
-                "sqlite" => return Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
-                _ => return Err(culprit_model::EngineRefusal::unknown(d.engine.as_str()).into()),
-            }
-            (auth, d.user.clone())
+            d.auth == AuthKind::AWS_IAM
         }
     };
+    let auth = culprit_cloud::discovery::authentication(d.cloud, profile, &d.host, token_enabled)?;
+    let user = if auth == AuthKind::ENTRA { None } else { d.user.clone() };
     let security = profile.connection_security().ok_or(culprit_model::EngineRefusal::InvalidSource)?;
     options.insert(security.mode_option, security.default_mode);
     if d.cloud == discover::Cloud::Aws {
@@ -91,7 +69,7 @@ fn prepare_discovered_in(d: &DiscoveredDatabase, roster: &Roster) -> Result<(Sto
         no_query_log: false,
     };
     let spec = stored.spec();
-    let mut review = ConnectionReview::from_preview_in(ResolvedConnection::open(&spec, engine)?, false, false)?;
+    let mut review = ResolvedConnection::open(&spec, engine)?.review(false, false)?;
     if d.port.is_none() {
         review.default_port = stored.port;
     }
@@ -136,30 +114,16 @@ impl Connections<'_> {
         result.items.retain(|row| self.roster.resolve(&row.engine).is_ok());
         self.pending_discoveries.publish(&mut result.items, preview_changed, |row, id| {
             row.candidate_id = None;
-            let Ok((stored, review)) = prepare_discovered_in(row, self.roster) else {
-                return Ok(None);
-            };
+            let (stored, review) = prepare_discovered_in(row, self.roster).ok()?;
             row.review = Some(review);
             row.candidate_id = Some(id);
-            Ok(Some(stored))
+            Some(stored)
         })?;
         Ok(result)
     }
 
     pub fn save_reviewed_discoveries(&self, choices: &[ImportSelection]) -> Result<Vec<ConnectionInfo>> {
-        let ids = choices.iter().map(|choice| choice.candidate_id.as_str()).collect::<Vec<_>>();
-        self.pending_discoveries.select(&ids, preview_changed, |rows, retire| {
-            self.save_reviewed_rows(
-                rows.into_iter()
-                    .zip(choices)
-                    .map(|(mut row, choice)| {
-                        row.environment = choice.environment;
-                        (choice.alias.clone(), row)
-                    })
-                    .collect(),
-                retire,
-            )
-        })
+        self.pending_discoveries.select(choices, preview_changed, |rows, retire| self.save_reviewed_rows(rows, retire))
     }
 
     /// Save a discovered database. Azure SQL: Entra ID. Azure flexible servers: Entra ID when the server allows it, otherwise
@@ -196,7 +160,7 @@ mod tests {
 
     use super::*;
     use crate::Workspace;
-    use culprit_core::connection_security::ReviewedTlsMode;
+    use culprit_model::connection_security::ReviewedTlsMode;
 
     #[test]
     fn discovered_routes_show_the_same_tls_policy_that_is_saved() {
@@ -280,7 +244,7 @@ mod tests {
                 let stored = Store::new(ws.paths()).get(&alias).unwrap();
                 let spec = stored.spec();
                 let resolved = culprit_core::ResolvedConnection::open(&spec, owner).unwrap();
-                let mut saved_review = ConnectionReview::from_preview_in(resolved, false, false).unwrap();
+                let mut saved_review = resolved.review(false, false).unwrap();
                 saved_review.default_port = stored.port;
                 assert_eq!(review, &saved_review);
                 assert_eq!(stored.options[mode_key], mode);
@@ -323,6 +287,42 @@ mod preview_tests {
             "user":"reader", "region":"us-west-2", "auth":"aws-iam", "saved_as":null
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn discovery_policy_admits_declared_cloud_targets_without_comparing_engine_names() {
+        static OTHER: culprit_model::EngineId = culprit_model::EngineId::from_static("alternate-owner");
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut candidate = rds_candidate();
+        let profile = roster.require(&candidate.engine).unwrap().spec();
+        let other = culprit_model::Profile { id: &OTHER, ..*profile };
+        candidate.engine = OTHER.clone();
+        let resolved = resolve_cloud_target_in(&candidate, &other).unwrap();
+        assert_eq!(resolved.auth, AuthKind::AWS_IAM);
+        candidate.cloud = discover::Cloud::Azure;
+        candidate.host = "orders.postgres.database.azure.com".into();
+        candidate.auth = AuthKind::ENTRA;
+        let resolved = resolve_cloud_target_in(&candidate, &other).unwrap();
+        assert_eq!(resolved.auth, AuthKind::ENTRA);
+        assert!(resolved.user.is_none());
+        candidate.host = "orders.example".into();
+        let resolved = resolve_cloud_target_in(&candidate, &other).unwrap();
+        assert_eq!(resolved.auth, AuthKind::PASSWORD);
+        assert_eq!(resolved.user.as_deref(), Some("reader"));
+    }
+
+    #[test]
+    fn discovery_policy_never_overrides_an_unsupported_azure_target() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut candidate = rds_candidate();
+        candidate.cloud = discover::Cloud::Azure;
+        candidate.engine = culprit_portable_roster::engine_ids::MSSQL;
+        candidate.host = "orders.database.windows.net".into();
+        candidate.auth = AuthKind::ENTRA;
+        let owner = roster.require(&candidate.engine).unwrap().spec();
+        let unsupported = roster.require(&culprit_portable_roster::engine_ids::YUGABYTE).unwrap().spec();
+        let restricted = culprit_model::Profile { connection: unsupported.connection, ..*owner };
+        assert!(resolve_cloud_target_in(&candidate, &restricted).is_err());
     }
 
     #[test]
@@ -383,6 +383,7 @@ mod preview_tests {
         assert!(ws.connections().list().unwrap().is_empty());
 
         let current = rds_preview(&ws);
+        assert!(ws.connections().save_reviewed_imports(&[select(&current, "wrong-preview")]).is_err());
         ws.connections().save_reviewed_discoveries(&[select(&current, "confirmed")]).unwrap();
         let stored = ws.store.get("confirmed").unwrap();
         assert_eq!((stored.host, stored.port, stored.auth), (current.host.clone(), Some(5432), AuthKind::AWS_IAM));

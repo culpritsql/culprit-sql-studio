@@ -8,6 +8,11 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub fn cell(value: &(impl Serialize + ?Sized)) -> Result<Value> {
+    serde_json::to_value(value)
+        .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.cell"))
+}
+
 /// A complete projection supplies a cell for every declared column. A nullable value
 /// is explicit, so a missing producer cannot silently publish a null measurement.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -39,17 +44,60 @@ impl ProjectedRow {
     }
 }
 
-/// Keep each producer's named Rust fields and the destination column order in one declaration.
+/// A borrowed cell retains absence until the decoder requests that field.
+/// Nullable columns must carry an explicit null when their value is unknown.
+#[derive(Clone, Copy)]
+pub struct ReadCell<'row> {
+    values: &'row serde_json::Map<String, Value>,
+    column: &'static str,
+}
+
+impl<'row> ReadCell<'row> {
+    fn supplied(self) -> Option<&'row Value> {
+        self.values.get(self.column)
+    }
+
+    pub fn value(self) -> Result<&'row Value> {
+        self.supplied().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
+    }
+
+    pub fn text(self) -> Result<&'row str> {
+        self.value()?.as_str().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
+    }
+
+    pub fn optional_text(self) -> Result<Option<&'row str>> {
+        match self.value()? {
+            Value::Null => Ok(None),
+            Value::String(value) => Ok(Some(value)),
+            _ => Err(locate_error!(DeliveryProblem::Integrity.error())),
+        }
+    }
+
+    pub fn decode_text<T: serde::de::DeserializeOwned>(self) -> Result<T> {
+        let text = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(self.text()?);
+        T::deserialize(text).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))
+    }
+
+    pub fn decode<T: serde::de::DeserializeOwned>(self) -> Result<T> {
+        T::deserialize(self.value()?).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))
+    }
+}
+
+/// A single declaration binds typed projections, borrowed readback and destination column order.
 macro_rules! columns {
     ($group:ident { $($member:ident => $name:tt : $presence:ident $kind:ident),+ $(,)? }) => {
-        pub struct $group {
-            $(pub $member: serde_json::Value,)+
+        pub struct $group<Cell = serde_json::Value> {
+            $(pub $member: Cell,)+
         }
         impl $group {
             pub const FIELDS: &'static [Field] = &[$(Field::$presence($name, ScalarType::$kind),)+];
 
             pub fn append_to(self, output: &mut ProjectedRow) -> Result<()> {
                 output.extend([$(($name, self.$member),)+])
+            }
+
+            pub fn read(values: &serde_json::Map<String, Value>) -> $group<ReadCell<'_>> {
+                $group { $($member: ReadCell { values, column: $name },)+ }
             }
         }
     };

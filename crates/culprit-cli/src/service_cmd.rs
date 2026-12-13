@@ -387,10 +387,9 @@ mod tests {
     use culprit_model::error_detail::DeliveryProblem;
 
     #[test]
-    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     fn service_exit_stderr_preserves_the_os_code_and_omits_the_private_path_and_sentence() {
         use super::*;
-        use std::{env, process::Command};
+        use std::env;
 
         const CHILD: &str = "CULPRIT_TEST_PRIVATE_SERVICE_EXIT";
         const MARKER: &str = "private-service-exit-path-canary";
@@ -412,15 +411,12 @@ mod tests {
             return;
         }
 
-        let output = Command::new(executable)
-            .args([
-                "--exact",
-                "service_cmd::tests::service_exit_stderr_preserves_the_os_code_and_omits_the_private_path_and_sentence",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
+        let output = culprit_process::fixture::Fixture::test(
+            "service_cmd::tests::service_exit_stderr_preserves_the_os_code_and_omits_the_private_path_and_sentence",
+        )
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(output.status.success(), "{stderr}");
         assert!(stderr.contains(&format!("OS error {}", native.raw_os_error().unwrap())));

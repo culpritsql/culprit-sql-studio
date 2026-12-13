@@ -8,15 +8,29 @@ use culprit_check_kit::{
 };
 use culprit_model::catalog::{ConstraintIssue, ConstraintKind};
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
+use culprit_model::i18n;
+use culprit_model::profile::{ConstraintContext, ConstraintGuidance};
 use culprit_model::{
     CheckId, ConstraintValidation, Engine, FindingFacts, Fix, MetricKey, Result, Severity, Unit, format, key, t,
 };
 
 const METRIC: &str = key!("check.untrusted_constraint.metric.constraints");
 
+fn guidance(engine: Engine) -> Option<&'static ConstraintGuidance> {
+    let profile = engine.spec();
+    if profile.constraint_validation() == ConstraintValidation::Unsupported {
+        return None;
+    }
+    profile.reporting.native_readings?.constraints
+}
+
+pub fn applies(engine: Engine) -> bool {
+    guidance(engine).is_some()
+}
+
 fn declaration(id: CheckId) -> CheckDecl {
     let mut declaration = CheckDecl::new(id, Category::Maintenance);
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().untrusted_or_query_family);
+    declaration.applicability = Applicability::Where(applies);
     declaration.requires = &[Requirement::Source("constraints")];
     declaration
 }
@@ -64,23 +78,9 @@ pub struct UntrustedTable<'s> {
     schema: String,
     table: String,
     list: Vec<&'s ConstraintIssue>,
-    /// How many are switched off altogether (SQL Server).
     disabled: usize,
-    engine: Unvalidated,
-}
-
-/// What an unvalidated constraint means on this engine.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Unvalidated {
-    /// SQL Server doesn't trust it: its optimizer skips nothing on its account.
-    Untrusted,
-    /// YugabyteDB checks new rows but not the old ones; nothing is said of its planner.
-    Deferred,
-    /// PostgreSQL's planner reads CHECK constraints here (constraint exclusion): on an inheritance child, or everywhere
-    /// with constraint_exclusion = on.
-    PlannerReads { inheritance_child: bool },
-    /// PostgreSQL's planner doesn't read them here: it is about the data, and often deliberate.
-    DataOnly,
+    context: ConstraintContext,
+    guidance: &'static ConstraintGuidance,
 }
 
 fn tables_with_untrusted_constraints(
@@ -88,6 +88,9 @@ fn tables_with_untrusted_constraints(
     engine_handle: Engine,
     exclusion_on: bool,
 ) -> Vec<UntrustedTable<'_>> {
+    let Some(guidance) = guidance(engine_handle) else {
+        return Vec::new();
+    };
     let mut by_table: BTreeMap<(String, String), Vec<&ConstraintIssue>> = BTreeMap::new();
     for c in constraints {
         by_table.entry((c.schema.clone(), c.table.clone())).or_default().push(c);
@@ -95,18 +98,10 @@ fn tables_with_untrusted_constraints(
     by_table
         .into_iter()
         .map(|((schema, table), list)| {
-            let engine = match engine_handle.spec().constraint_validation() {
-                ConstraintValidation::OptimizerTrust => Unvalidated::Untrusted,
-                ConstraintValidation::Deferred => Unvalidated::Deferred,
-                ConstraintValidation::CheckExclusion
-                    if exclusion_on || list.iter().any(|constraint| constraint.inheritance_child) =>
-                {
-                    Unvalidated::PlannerReads { inheritance_child: list.iter().any(|c| c.inheritance_child) }
-                }
-                _ => Unvalidated::DataOnly,
-            };
+            let context =
+                ConstraintContext { inheritance_child: list.iter().any(|c| c.inheritance_child), exclusion_on };
             let disabled = list.iter().filter(|c| c.disabled).count();
-            UntrustedTable { schema, table, list, disabled, engine }
+            UntrustedTable { schema, table, list, disabled, context, guidance }
         })
         .collect()
 }
@@ -169,84 +164,41 @@ fn validation_sql(case: &UntrustedTable<'_>, profile: &culprit_model::Profile) -
     AdviceSql::join(statements, syntax.newline).map(SuggestedSql::advice)
 }
 
+fn title(case: &UntrustedTable<'_>, count: &str) -> String {
+    let table = case.table.as_str();
+    if let [one] = case.list.as_slice() {
+        let kind = match one.kind {
+            ConstraintKind::ForeignKey => "foreign_key",
+            ConstraintKind::Check => "check",
+        };
+        let key =
+            if one.disabled { key!("check.untrusted_constraint.title.switched_off") } else { case.guidance.title };
+        i18n::t(key, &[("kind", kind.into()), ("name", (&one.name).into()), ("table", table.into())])
+    } else {
+        i18n::t(case.guidance.title_many, &[("count", count.into()), ("table", table.into())])
+    }
+}
+
 fn words(case: &UntrustedTable<'_>, profile: &culprit_model::Profile) -> Words {
-    let UntrustedTable { table, list, disabled, engine, .. } = case;
-    let kind = |c: &ConstraintIssue| match c.kind {
-        ConstraintKind::ForeignKey => "foreign_key",
-        ConstraintKind::Check => "check",
-    };
-    let count = list.len().to_string();
-    let optimizer_trust = *engine == Unvalidated::Untrusted;
-    let deferred = *engine == Unvalidated::Deferred;
-    let title = match (list.as_slice(), optimizer_trust) {
-        ([one], _) if one.disabled => {
-            t!(
-                "check.untrusted_constraint.title.switched_off",
-                kind = kind(one),
-                name = &one.name,
-                table = table.as_str()
-            )
-        }
-        ([one], true) => {
-            t!("check.untrusted_constraint.title.untrusted", kind = kind(one), name = &one.name, table = table.as_str())
-        }
-        ([one], false) if deferred => {
-            t!("check.untrusted_constraint.title.deferred", kind = kind(one), name = &one.name, table = table.as_str())
-        }
-        ([one], false) => t!("check.untrusted_constraint.title.not_valid", name = &one.name, table = table.as_str()),
-        (_, true) => t!("check.untrusted_constraint.title.untrusted_many", count = &count, table = table.as_str()),
-        (_, false) if deferred => {
-            t!("check.untrusted_constraint.title.deferred_many", count = &count, table = table.as_str())
-        }
-        (_, false) => t!("check.untrusted_constraint.title.not_valid_many", count = &count, table = table.as_str()),
-    };
-    let names = format::list(&list.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
-    let n = list.len();
-    let summary = match engine {
-        Unvalidated::Untrusted => {
-            let mut summary = vec![t!("check.untrusted_constraint.summary.nocheck", names = &names, n = n)];
-            if *disabled > 0 {
-                summary.push(t!("check.untrusted_constraint.summary.switched_off"));
-            }
-            summary.join(" ")
-        }
-        Unvalidated::Deferred => t!("check.untrusted_constraint.summary.deferred", names = &names, n = n),
-        Unvalidated::PlannerReads { inheritance_child: true } => {
-            t!("check.untrusted_constraint.summary.planner_child", names = &names, n = n)
-        }
-        Unvalidated::PlannerReads { inheritance_child: false } => {
-            t!("check.untrusted_constraint.summary.planner_on", names = &names, n = n)
-        }
-        // The planner reads CHECK constraints only on inheritance children (constraint_exclusion = partition, the
-        // default): here a NOT VALID one is about the data, and often deliberate.
-        Unvalidated::DataOnly => t!("check.untrusted_constraint.summary.data_only", names = &names, n = n),
-    };
-    let impact_label = if deferred {
+    let n = case.list.len();
+    let count = n.to_string();
+    let title = title(case, &count);
+    let names = format::list(&case.list.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
+    let summary_key = (case.guidance.summary)(case.context);
+    let mut summary = i18n::t(summary_key, &[("names", names.into()), ("n", n.into())]);
+    if case.disabled > 0 && profile.constraint_validation() == ConstraintValidation::OptimizerTrust {
+        summary.push(' ');
+        summary.push_str(&t!("check.untrusted_constraint.summary.switched_off"));
+    }
+    let impact_label = if profile.constraint_validation() == ConstraintValidation::Deferred {
         t!("check.untrusted_constraint.impact.not_validated", n = n, count = &count)
     } else {
         t!("check.untrusted_constraint.impact.untrusted", n = n, count = &count)
     };
-    let sql = validation_sql(case, profile);
-    let fix = Some(if optimizer_trust {
-        Fix {
-            summary: t!("check.untrusted_constraint.fix.check", n = n),
-            sql,
-            cost: Some(t!("check.untrusted_constraint.fix.cost_reads")),
-        }
-    } else {
-        Fix {
-            summary: if deferred {
-                t!("check.untrusted_constraint.fix.validate_ysql")
-            } else {
-                t!("check.untrusted_constraint.fix.validate")
-            },
-            sql,
-            cost: Some(if deferred {
-                t!("check.untrusted_constraint.fix.cost_ysql")
-            } else {
-                t!("check.untrusted_constraint.fix.cost_reads")
-            }),
-        }
+    let fix = Some(Fix {
+        summary: i18n::t(case.guidance.fix, &[("n", n.into())]),
+        sql: validation_sql(case, profile),
+        cost: Some(i18n::t(case.guidance.cost, &[])),
     });
     Words {
         title,
@@ -254,7 +206,7 @@ fn words(case: &UntrustedTable<'_>, profile: &culprit_model::Profile) -> Words {
         impact_label,
         fix,
         verify: vec![t!("check.untrusted_constraint.verify")],
-        metric_labels: vec![culprit_model::i18n::t(METRIC, &[])],
+        metric_labels: vec![i18n::t(METRIC, &[])],
         ..Default::default()
     }
 }

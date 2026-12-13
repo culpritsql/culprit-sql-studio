@@ -11,12 +11,16 @@ use crate::{Format, Moment};
 
 /// Every format, in the order they're tried when two recognize the same number of lines.
 pub fn formats() -> Vec<Box<dyn Format>> {
+    for_log(None)
+}
+
+pub(crate) fn for_log(decoder: Option<culprit_model::profile::QueryLogDecoder>) -> Vec<Box<dyn Format>> {
     vec![
         Box::new(rails::Rails::default()),
         Box::new(django::Django),
         Box::new(efcore::EfCore::default()),
         Box::new(ecto::Ecto::default()),
-        Box::new(jsonl::JsonLines),
+        Box::new(jsonl::JsonLines { decode_status: decoder }),
     ]
 }
 

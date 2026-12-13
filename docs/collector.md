@@ -1,8 +1,28 @@
 # Background collection and analytical delivery
 
-The collector archives database observations using provider reads and writes to a selected analytical
-destination. Warehouse verifies archived evidence using independent credentials and can replay it without
-connecting to the source database. See [architecture and ownership](ARCHITECTURE.md#ownership-and-dependency-direction).
+The collector reads database observations, seals a local capture and publishes to an analytical
+destination. Warehouse uses independent credentials to verify archived evidence and replay
+supported diagnoses without connecting to the source database.
+
+```text
+Scheduled read → provider session → committed capture in the local outbox
+                                  → native originals in recovery storage
+                                  → analytical rows and publication record
+
+Archive reader → published rows → verified originals → replayed report
+```
+
+| Task | Start here |
+|---|---|
+| Set up the first collection | [Configure and validate](#configure-and-validate), [recovery storage](#recovery-providers) and [identity and probes](#identity-storage-and-probes) |
+| Choose a destination | [ADX](#adx-delivery-modes) or [ClickHouse](#clickhouse-deployment-and-durability) |
+| Decide what to read | [Database and shared subjects](#database-and-shared-subjects), [PostgreSQL](#postgresql-source-coverage) and [other providers](#other-provider-source-coverage) |
+| Explain a problem | [Automatic diagnoses](#automatic-diagnoses), [activity episodes](#activity-baselines-and-diagnostic-episodes) and [local captures](#investigate-a-committed-capture) |
+| Read an archive | [Desktop](#desktop-archive-connections), [browser](#browser-archive-viewer), [agent tools](agents.md#mcp-server) and [table contracts](#tables-and-analytical-reads) |
+| Restore a failed deployment | [Recovery and activation](#recovery-and-activation) and [packaging checks](#container-image-helm-chart-and-offline-packaging-checks) |
+| Extend a collector | [Component ownership](#components-and-ownership), [the service graph](ARCHITECTURE.md#native-service-graph) and [crate dependencies](DEPENDENCIES.md) |
+
+## Delivery choices
 
 Remote delivery supports ADX and ClickHouse through one shared preparation, verification and publication path.
 Private Azure Blob or S3 storage retains native recovery evidence through the same conditional-object protocol;
@@ -200,6 +220,14 @@ There is currently no configured-connection-name/time browser, MCP tool or frien
 the database resource/incident picker intentionally cannot substitute for that missing connection-control view.
 
 ## Components and ownership
+
+[Collector](../crates/culprit-collector) runs the capture and publication workflow.
+[Collector Host](../crates/culprit-workspace/collector-host) owns the local journals and recovery files.
+[Evidence](../crates/culprit-evidence) defines the durable records and verification contracts.
+[Warehouse](../crates/culprit-warehouse) reads published data and verifies selected originals.
+[Workspace](../crates/culprit-workspace) supplies installed providers, readers and writers.
+The [store registry](../crates/culprit-workspace/store-registry) binds each configured adapter
+to the capabilities enabled for the host.
 
 | Component | Responsibility |
 |---|---|

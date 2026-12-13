@@ -4,7 +4,7 @@ use crate::{
     blocking_capture::BlockingDetail, paged_capture::MysqlSnapshotKind, reads::capture::paged::Recipe,
     resource_discovery::InstanceRead,
 };
-use culprit_model::{Result, SharedResourceIdentity};
+use culprit_model::{ActivityKey, NativeIdentity, Result, SharedResourceIdentity};
 use culprit_protocol::{
     CollectionBudget, LocalResourceReadScope,
     request_work::{NativeRequestOrigin, RequestOrigin},
@@ -96,27 +96,42 @@ pub struct BlockingRequest {
     pub detail: BlockingDetail,
 }
 
-pub fn mysql_session_id(value: &str) -> Result<u64> {
-    value
-        .parse::<u64>()
-        .ok()
-        .filter(|id| *id > 0 && *id <= u64::from(u32::MAX) && id.to_string() == value)
-        .ok_or_else(crate::invalid)
+/// Live progress and the original statement reader bind the same unsigned session value.
+pub fn progress_session_id(value: &str) -> Result<u64> {
+    crate::activity::positive_id(value).ok_or_else(crate::invalid)
 }
 
-pub fn native_thread(origin: RequestOrigin<'_>) -> Result<u64> {
-    let generation = &origin.actor.session.generation;
-    generation.parse::<u64>().ok().filter(|id| *id > 0 && id.to_string() == *generation).ok_or_else(crate::invalid)
+/// The lock reader uses a narrower connection identifier than Performance Schema events.
+pub(crate) fn blocking_session_id(value: &str) -> Result<u64> {
+    crate::activity::positive_id(value).filter(|id| u32::try_from(*id).is_ok()).ok_or_else(crate::invalid)
+}
+
+pub(crate) fn native_thread(origin: RequestOrigin<'_>) -> Result<u64> {
+    crate::activity::positive_id(&origin.actor.session.generation).ok_or_else(crate::invalid)
+}
+
+pub(crate) fn accepts_blocking_statement(actor: &ActivityKey, statement: &NativeIdentity) -> bool {
+    blocking_session_id(&actor.session.id).is_ok() && crate::activity::matches_statement(actor, statement)
 }
 
 pub fn accepts_blocking_origin(origin: RequestOrigin<'_>) -> bool {
-    let Some(request) = origin.actor.request.as_ref() else { return false };
-    let canonical = |value: &str| value.parse::<u64>().is_ok_and(|number| number.to_string() == value);
-    origin.target.engine() == crate::ID
-        && mysql_session_id(&origin.actor.session.id).is_ok()
-        && native_thread(origin).is_ok()
-        && canonical(&request.id)
-        && canonical(&request.generation)
-        && crate::activity::activity_statement_identity(&origin.actor.session, request).as_ref()
-            == Some(origin.statement_identity)
+    origin.target.engine() == crate::ID && accepts_blocking_statement(origin.actor, origin.statement_identity)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_session_ids_are_canonical_and_refusals_do_not_repeat_input() {
+        for value in ["0", "", " 12", "0007", "+7", "-7", "18446744073709551616", "private-session-token"] {
+            let error = progress_session_id(value).unwrap_err();
+            assert_eq!(error.to_string(), crate::invalid().to_string());
+            assert!(blocking_session_id(value).is_err());
+        }
+        assert_eq!(progress_session_id("1").unwrap(), 1);
+        assert_eq!(progress_session_id(&u64::MAX.to_string()).unwrap(), u64::MAX);
+        assert_eq!(blocking_session_id(&u32::MAX.to_string()).unwrap(), u64::from(u32::MAX));
+        assert!(blocking_session_id(&(u64::from(u32::MAX) + 1).to_string()).is_err());
+    }
 }

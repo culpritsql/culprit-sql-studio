@@ -6,7 +6,6 @@ use super::{
     CollectionDescription, Deserialize, FocusedRequestResult, Serialize, SnapshotDataset, StateSnapshotDescription, TS,
     focused_request_coverage_fits_context,
 };
-use crate::telemetry::valid_key;
 use culprit_model::EngineId;
 use culprit_model::{ActivityKey, coverage::StateSourceCoverage, identity::NativeIdentity};
 use culprit_protocol::request_work::RequestWorkEvidence;
@@ -60,8 +59,7 @@ impl CurrentRequestWorkSnapshot {
             records: self.coverage.records,
             sources: vec![self.coverage.clone()],
         };
-        valid_key(&self.source)
-            && self.profile.accepts_source(&self.source)
+        self.source == self.profile.source()
             && self.context.target.engine() == self.profile.engine()
             && self.result.focus.as_deref().is_none_or(|focus| self.profile.accepts_focus(focus))
             && self.result.is_valid_header(&header)

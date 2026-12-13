@@ -172,16 +172,12 @@ pub(super) fn cases<'a>(
     base: &'a SnapshotBase,
     profile: &'static culprit_model::Profile,
     facts: &CatalogFacts<'_>,
-    rows: &[SearchIndex<'_>],
-    redundant: &[(usize, usize)],
-    cleanup: impl Fn(&IndexStat) -> IndexCleanup,
+    catalog: &CatalogReview<'a>,
+    cleanup: impl Fn(usize) -> IndexCleanup,
 ) -> Vec<Decision<IndexCase<UnreadIndexes<'a>>>> {
     let fields = base.fields();
     let since = fields.taken_at.as_str();
-    let backer = |i: usize| backs_foreign_key(&fields.foreign_keys, &fields.indexes[i], facts.layouts[i]);
-    let unused = catalog::unused(rows, facts.usage, since, redundant, |i| {
-        profile.foreign_key_requires_backing_index() && backer(i).is_some()
-    });
+    let unused = catalog.unused();
     let Ok(server) = profile.server_policy(&fields.server) else {
         return Vec::new();
     };
@@ -204,27 +200,30 @@ pub(super) fn cases<'a>(
             let size: f64 = indexes.iter().filter_map(|row| row.size_bytes).sum();
             let writes = indexes.iter().filter_map(|row| row.writes).reduce(f64::max).or_else(|| {
                 let row = row?;
-                Some(row.inserts? + row.updates.unwrap_or(0.0) + row.deletes.unwrap_or(0.0))
+                culprit_check_kit::index_findings::table_row_writes(row.inserts, row.updates, row.deletes)
             });
             let index_counted = profile.counts_per_index_writes() && indexes.iter().any(|row| row.writes.is_some());
             let youngest = group
                 .iter()
-                .filter_map(|i| Some((rows[*i].age_days(since)?, fields.indexes[*i].created_at_latest.as_deref()?)))
+                .filter_map(|i| {
+                    Some((catalog.rows[*i].age_days(since)?, fields.indexes[*i].created_at_latest.as_deref()?))
+                })
                 .filter(|(age, _)| facts.usage.watched_days.is_none_or(|days| *age < days))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             let days = youngest.map(|(age, _)| age).or(facts.usage.watched_days);
-            let writes_a_day = writes.zip(facts.rate_days).map(|(count, rate_days)| count / rate_days);
+            let writes_a_day = writes.zip(facts.reading.days).map(|(count, rate_days)| count / rate_days);
             let severity =
                 if size >= 1024.0 * 1024.0 * 1024.0 || writes_a_day.is_some_and(|count| count >= UPKEEP_A_DAY) {
                     Severity::Medium
                 } else {
                     Severity::Low
                 };
-            let foreign_keys = group.iter().filter_map(|i| Some((&fields.indexes[*i], backer(*i)?))).collect();
+            let foreign_keys =
+                group.iter().filter_map(|i| Some((&fields.indexes[*i], catalog.backing_foreign_key(*i)?))).collect();
             let value = UnreadIndexes {
-                period: facts.period,
+                period: facts.reading.period,
                 taken_at: since,
-                cleanup: indexes.iter().map(|i| cleanup(i)).collect(),
+                cleanup: group.iter().copied().map(&cleanup).collect(),
                 table_kind: row.and_then(|table| table.kind.as_deref()),
                 profile,
                 server,

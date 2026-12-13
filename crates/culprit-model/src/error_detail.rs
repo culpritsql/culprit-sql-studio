@@ -176,6 +176,7 @@ pub enum DeliveryProblem {
     NotReady,
     UnsupportedSchema,
 }
+#[cfg(not(culprit_browser_catalog))]
 impl DeliveryProblem {
     pub fn error(self) -> Error {
         let message = match self {

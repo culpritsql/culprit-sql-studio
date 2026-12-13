@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.untrusted_constraint.title.untrusted": "b8a3ee04e38e0314f8113cd67f37f46a3de293ebacccb7254794d1b7ed7990af",
+      "check.untrusted_constraint.title.untrusted_many": "6fcd363da54744c687687e1c364fb446007c7b462f4b24e902c492ab9650f5ba",
       "core.blocking.advice.prevent.mssql": "5befe119f6d3c4c4cf658998c5ca274aaf6016bb9888e1ade273313f108ceebc",
       "core.blocking.advice.readers_rcsi": "da028b0482fe178917896ac27f2b113e7aa1b1eef3d152eccc79983cbc0cebf3",
       "core.engines.mssql.accepts": "60d293f4606705d6d850bfff561c0a4ef7023e02db7e37a6751632ef36ec7442",
@@ -50,6 +52,8 @@
       "view.plan_type_schema.title": "c979ec5ea32b9a57647d674a53ee90f091353ecddfe7dfca8719f5fa395498b7"
     }
   },
+  "check.untrusted_constraint.title.untrusted": "SQL Server не доверяет {kind, select, foreign_key {внешнему ключу} other {проверочному ограничению}} {name} на таблице {table}",
+  "check.untrusted_constraint.title.untrusted_many": "SQL Server не доверяет ограничениям ({count}) на таблице {table}",
   "core.blocking.advice.prevent.mssql": "Параметр SET XACT_ABORT ON в приложении обеспечивает автоматический откат транзакции при ошибке вместо того, чтобы оставлять её открытой.",
   "core.blocking.advice.readers_rcsi": "Ожидающие сеансы выполняют только чтение: при включённом READ_COMMITTED_SNAPSHOT читающие запросы используют версии строк и перестают ждать пишущие транзакции.",
   "core.engines.mssql.accepts": "Строка подключения ADO.NET, URL вида mssql:// или JDBC либо host,port/database. Для Azure SQL без имени пользователя вход выполняется через az login (Entra ID).",

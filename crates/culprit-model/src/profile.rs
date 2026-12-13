@@ -71,6 +71,55 @@ pub type AllowsRedirectTarget = fn(&str, &str, u16, &[(&str, &str)]) -> bool;
 
 pub type BlockingLockKind = fn(Option<&str>, Option<&str>, Option<&str>) -> Option<(u8, u8, Option<String>)>;
 
+/// Native inventory services an engine explicitly supports. Unavailable services
+/// carry the engine's own refusal, independently of support for local connections.
+pub struct CloudDiscovery {
+    pub azure: Result<AzureDiscovery, CatalogKey<'static>>,
+    pub rds: Result<&'static [RdsTag], CatalogKey<'static>>,
+}
+
+#[derive(Clone, Copy)]
+pub struct AzureDiscovery {
+    pub resource_type: &'static str,
+    pub host_suffix: &'static str,
+    /// Flexible servers enumerate databases and sign-in options through ARM.
+    /// Other servers expose databases directly through Resource Graph.
+    pub flexible: Option<FlexibleServerDiscovery>,
+}
+
+#[derive(Clone, Copy)]
+pub struct FlexibleServerDiscovery {
+    pub api_version: &'static str,
+    pub entra: FlexibleEntraSource,
+    pub hidden_databases: &'static [&'static str],
+    pub skip_default: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FlexibleEntraSource {
+    ServerProperty,
+    Administrators,
+}
+
+pub enum RdsTag {
+    Exact(&'static str),
+    Prefix(&'static str),
+}
+
+impl CloudDiscovery {
+    pub fn matches_rds(&self, tag: &str) -> bool {
+        self.rds.is_ok_and(|tags| {
+            tags.iter().any(|rule| match rule {
+                RdsTag::Exact(expected) => expected.eq_ignore_ascii_case(tag),
+                RdsTag::Prefix(prefix) => {
+                    !prefix.is_empty()
+                        && tag.get(..prefix.len()).is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+                }
+            })
+        })
+    }
+}
+
 pub struct ConnectionProfile {
     pub display: ConnectionDisplay,
     /// Additional names accepted when a person explicitly selects this engine.
@@ -111,7 +160,7 @@ pub struct ConnectionProfile {
     /// `None` refuses every redirect away from the configured destination.
     pub allows_redirect_target: Option<AllowsRedirectTarget>,
     pub azure_database_label: &'static str,
-    pub azure_resource_type: Option<&'static str>,
+    pub cloud_discovery: Option<&'static CloudDiscovery>,
     pub read_safety: &'static ReadSafetyProfile,
 }
 
@@ -431,7 +480,18 @@ pub struct CatalogProfile {
     pub fk_type_affinity: fn(&str) -> Option<&'static str>,
 }
 
+/// Only an engine can assign native meaning to a status from an application log.
+pub enum QueryLogStatus {
+    Success,
+    Failure(&'static str),
+    Unknown,
+}
+
+/// The reader passes a trimmed, uppercase status string or decimal error number.
+pub type QueryLogDecoder = fn(&str) -> QueryLogStatus;
+
 pub struct CapabilityProfile {
+    pub query_log_status: Option<QueryLogDecoder>,
     pub index_write_accounting: IndexWriteAccounting,
     pub uuid_storage: Option<UuidStorage>,
     pub evidence_presentation: EvidenceValues,
@@ -459,10 +519,30 @@ pub struct CapabilityProfile {
     pub character_types_share_fk_text_family: bool,
 }
 
+/// Recorded facts that can affect whether validation helps the planner.
+#[derive(Clone, Copy)]
+pub struct ConstraintContext {
+    pub inheritance_child: bool,
+    pub exclusion_on: bool,
+}
+
+/// Native wording for a supported constraint check. The browser only needs the validation semantics.
+pub struct ConstraintGuidance {
+    pub title: CatalogKey<'static>,
+    pub title_many: CatalogKey<'static>,
+    pub summary: fn(ConstraintContext) -> CatalogKey<'static>,
+    pub fix: CatalogKey<'static>,
+    pub cost: CatalogKey<'static>,
+}
+
 pub struct NativeReadingPresentation {
+    pub constraints: Option<&'static ConstraintGuidance>,
     pub scoped_signal_label: fn(&str, crate::SignalScope) -> Option<crate::i18n::Message>,
     pub storage_file_label: fn(crate::FileKind, Option<&str>, &str) -> String,
     pub wait_report_scope_and_source: fn(WaitPolicyPeriod<'_>, bool) -> (crate::WaitScope, String),
+    pub missing_storage_latency_reason: fn(bool, bool, &str) -> String,
+    pub missing_connection_signal_reason: fn(ConnectionSignalInput<'_>) -> String,
+    pub missing_unfinished_runs_reason: fn(bool, Option<&str>, &str) -> String,
     pub retained_interval_coverage: fn(&str) -> Option<String>,
     pub retained_interval_incomplete: fn() -> Option<String>,
     pub retained_interval_plan_switch: fn(&str, &str, Option<&str>) -> Option<String>,
@@ -484,9 +564,6 @@ pub struct ReportingProfile {
     pub page_size_kb: Option<u32>,
     pub limitation_keys: &'static [CatalogKey<'static>],
     pub wait_not_per_statement: fn(ServerPolicyInput<'_>, &str) -> String,
-    pub missing_storage_latency_reason: fn(bool, bool, &str) -> String,
-    pub missing_connection_signal_reason: fn(ConnectionSignalInput<'_>) -> String,
-    pub missing_unfinished_runs_reason: fn(bool, Option<&str>, &str) -> String,
     pub workload_window_start_is_exact_reset: bool,
     pub strips_bracketed_database_prefix: bool,
     pub rounds_windowed_workload_to_intervals: bool,
@@ -721,6 +798,7 @@ impl TlsValues {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct StatementMetricValues {
     pub planning: PlanningStep,
     pub planning_label: &'static str,
@@ -991,6 +1069,10 @@ impl Profile {
         self.connection
             .allows_redirect_target
             .is_some_and(|validate| validate(origin_host, target_host, target_port, options))
+    }
+
+    pub fn azure_discovery(&self) -> Option<AzureDiscovery> {
+        self.connection.cloud_discovery?.azure.ok()
     }
 
     pub fn azure_database_label(&self) -> &'static str {
@@ -1347,17 +1429,29 @@ impl Profile {
             .map_or_else(|| name.to_owned(), |native| (native.storage_file_label)(kind, database, name))
     }
 
+    #[cfg(feature = "native-profile")]
     pub fn missing_storage_latency_reason(
         &self,
         track_io_timing_off: bool,
         has_performance_schema: bool,
         family: &str,
     ) -> String {
-        (self.reporting.missing_storage_latency_reason)(track_io_timing_off, has_performance_schema, family)
+        let reason = self
+            .reporting
+            .native_readings
+            .map(|native| native.missing_storage_latency_reason)
+            .unwrap_or(no_storage_latency_samples);
+        reason(track_io_timing_off, has_performance_schema, family)
     }
 
+    #[cfg(feature = "native-profile")]
     pub fn missing_connection_signal_reason(&self, version: &str) -> String {
-        (self.reporting.missing_connection_signal_reason)(ConnectionSignalInput {
+        let reason = self
+            .reporting
+            .native_readings
+            .map(|native| native.missing_connection_signal_reason)
+            .unwrap_or(default_missing_connection_signal_reason);
+        reason(ConnectionSignalInput {
             version,
             has_sessions: self.abilities().sessions,
             default_port: self.default_port(),
@@ -1365,8 +1459,14 @@ impl Profile {
         })
     }
 
+    #[cfg(feature = "native-profile")]
     pub fn missing_unfinished_runs_reason(&self, is_slow_log: bool, app_log: Option<&str>, family: &str) -> String {
-        (self.reporting.missing_unfinished_runs_reason)(is_slow_log, app_log, family)
+        let reason = self
+            .reporting
+            .native_readings
+            .map(|native| native.missing_unfinished_runs_reason)
+            .unwrap_or(default_missing_unfinished_runs_reason);
+        reason(is_slow_log, app_log, family)
     }
 
     pub fn workload_window_start_is_exact_reset(&self) -> bool {
@@ -1629,10 +1729,12 @@ pub fn no_retained_interval_plan_switch(_: &str, _: &str, _: Option<&str>) -> Op
     None
 }
 
+#[cfg(feature = "native-profile")]
 pub fn no_storage_latency_samples(_: bool, _: bool, _: &str) -> String {
     crate::t!("view.dashboard.storage.none")
 }
 
+#[cfg(feature = "native-profile")]
 pub fn default_missing_connection_signal_reason(input: ConnectionSignalInput<'_>) -> String {
     if !input.has_sessions && input.default_port.is_none() {
         crate::t!("view.dashboard.connections.serverless", engine = input.label)
@@ -1641,6 +1743,7 @@ pub fn default_missing_connection_signal_reason(input: ConnectionSignalInput<'_>
     }
 }
 
+#[cfg(feature = "native-profile")]
 pub fn default_missing_unfinished_runs_reason(is_slow_log: bool, app_log: Option<&str>, family: &str) -> String {
     if is_slow_log {
         crate::t!("view.dashboard.failures.slow_log", family = family)

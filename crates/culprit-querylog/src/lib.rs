@@ -16,10 +16,9 @@ mod formats;
 
 use std::collections::HashMap;
 
-use culprit_core::{QueryStat, Workload};
 use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::sql::fingerprint::{fingerprint_for_grammar, id};
-use culprit_model::workload::StatementOrigin;
+use culprit_model::workload::{LoggedFailure, QueryStat, StatementOrigin, Workload};
 
 pub use formats::formats;
 
@@ -68,6 +67,13 @@ const MAX_REQUEST_IDS: usize = 64_000;
 
 /// The format whose lines `sample` holds most of, if `sample` yields at least one SQL statement with a duration.
 pub fn detect<'a>(sample: impl IntoIterator<Item = &'a str>) -> Option<Box<dyn Format>> {
+    detect_format(sample, None)
+}
+
+fn detect_format<'a>(
+    sample: impl IntoIterator<Item = &'a str>,
+    decoder: Option<culprit_model::profile::QueryLogDecoder>,
+) -> Option<Box<dyn Format>> {
     let mut bytes = 0usize;
     let lines: Vec<&str> = sample
         .into_iter()
@@ -77,7 +83,7 @@ pub fn detect<'a>(sample: impl IntoIterator<Item = &'a str>) -> Option<Box<dyn F
             bytes <= 4 * 1024 * 1024
         })
         .collect();
-    let winner = formats()
+    let winner = formats::for_log(decoder)
         .into_iter()
         .enumerate()
         .filter_map(|(index, mut f)| {
@@ -95,7 +101,7 @@ pub fn detect<'a>(sample: impl IntoIterator<Item = &'a str>) -> Option<Box<dyn F
         })
         .max_by_key(|(hits, _)| *hits)
         .map(|(_, index)| index)?;
-    formats().into_iter().nth(winner)
+    formats::for_log(decoder).into_iter().nth(winner)
 }
 
 /// Statements grouped by shape as they arrive.
@@ -109,7 +115,7 @@ pub struct Aggregator {
     last: Option<Moment>,
     entries: u64,
     total_ms: f64,
-    failures: HashMap<(String, String), culprit_core::operations::LoggedFailure>,
+    failures: HashMap<(String, String), LoggedFailure>,
 }
 
 struct Shape {
@@ -174,15 +180,13 @@ impl Aggregator {
             && let Some(code) = entry.error_code
         {
             let at = entry.at.filter(|a| a.zoned).map(|a| culprit_model::format::iso_from_epoch(a.epoch));
-            let failure = self.failures.entry((print.key.clone(), code.into())).or_insert_with(|| {
-                culprit_core::operations::LoggedFailure {
-                    query_id: id(&print.key),
-                    statement: print.display.clone(),
-                    code: code.into(),
-                    count: 0.0,
-                    first_at: at.clone(),
-                    last_at: at.clone(),
-                }
+            let failure = self.failures.entry((print.key.clone(), code.into())).or_insert_with(|| LoggedFailure {
+                query_id: id(&print.key),
+                statement: print.display.clone(),
+                code: code.into(),
+                count: 0.0,
+                first_at: at.clone(),
+                last_at: at.clone(),
             });
             failure.count += 1.0;
             if let Some(at) = at {
@@ -290,7 +294,7 @@ impl Aggregator {
         before - self.entries
     }
 
-    pub fn failures(&self) -> Vec<culprit_core::operations::LoggedFailure> {
+    pub fn failures(&self) -> Vec<LoggedFailure> {
         let mut failures: Vec<_> = self.failures.values().cloned().collect();
         failures.sort_by(|a, b| (&a.query_id, &a.code).cmp(&(&b.query_id, &b.code)));
         failures
@@ -299,7 +303,10 @@ impl Aggregator {
     /// The workload of a log in `format` ("Rails"): every shape's runs and time, the `top` heaviest kept as statements
     /// (the rest count in the totals). Its period is what the log's timestamps span, dated only when they say their
     /// zone; without timestamps it is unknown, so shares hold and rates aren't claimed.
-    pub fn workload(self, format: &str, top: usize) -> Workload {
+    ///
+    /// The caller chooses its native evidence types. A log contributes no plans, costs,
+    /// variants or waits. A provider can attach that evidence after admission.
+    pub fn workload<P, C, V, W>(self, format: &str, top: usize) -> Workload<P, C, V, W> {
         let iso = |m: Option<Moment>| m.filter(|m| m.zoned).map(|m| culprit_model::format::iso_from_epoch(m.epoch));
         let span_hours = match (self.first, self.last) {
             (Some(a), Some(b)) if b.epoch > a.epoch => Some((b.epoch - a.epoch) / 3600.0),
@@ -402,11 +409,12 @@ pub struct Reader {
 }
 
 impl Reader {
-    pub fn detect_with_grammar<'a>(
+    pub fn detect_for<'a>(
         sample: impl IntoIterator<Item = &'a str>,
-        grammar: &'static GrammarProfile,
+        engine: culprit_model::ResolvedEngine,
     ) -> Option<Self> {
-        Some(Self { format: detect(sample)?, aggregator: Aggregator::with_grammar(grammar), out: Vec::new() })
+        let format = detect_format(sample, engine.spec().capabilities.query_log_status)?;
+        Some(Self { format, aggregator: Aggregator::with_grammar(engine.grammar()), out: Vec::new() })
     }
 
     /// The format's name: "Rails".
@@ -452,23 +460,18 @@ impl Reader {
 
 #[cfg(test)]
 mod budget_tests {
-    use culprit_model::dialect::grammar::GrammarProfile;
 
     use super::*;
     use culprit_portable_roster::engine_ids;
 
-    fn sqlite_grammar() -> &'static GrammarProfile {
-        culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE])
-            .unwrap()
-            .require(&engine_ids::SQLITE)
-            .unwrap()
-            .grammar()
+    fn sqlite() -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap().require(&engine_ids::SQLITE).unwrap()
     }
 
     #[test]
     fn finite_durations_cannot_overflow_report_totals() {
         for distinct_shapes in [false, true] {
-            let mut a = Aggregator::with_grammar(sqlite_grammar());
+            let mut a = Aggregator::with_grammar(sqlite().grammar());
             for i in 0..3 {
                 a.add(&Entry {
                     sql: format!("SELECT * FROM t_{}", if distinct_shapes { i } else { 0 }),
@@ -480,7 +483,7 @@ mod budget_tests {
             assert_eq!(a.entries(), 2);
             // Filtering a shared log must also leave finite totals.
             a.retain(|_| true);
-            let workload = a.workload("test", 10);
+            let workload: Workload = a.workload("test", 10);
             assert!(workload.total_time_ms.is_finite());
             assert_eq!(workload.total_executions, 2.0);
             let json = serde_json::to_vec(&workload).unwrap();
@@ -490,12 +493,12 @@ mod budget_tests {
 
     #[test]
     fn standard_deviation_does_not_square_large_durations() {
-        let mut a = Aggregator::with_grammar(sqlite_grammar());
+        let mut a = Aggregator::with_grammar(sqlite().grammar());
         for ms in [1e200, 3e200] {
             a.add(&Entry { sql: "SELECT * FROM items".into(), ms, ..Default::default() });
         }
         assert!(!a.limited());
-        let w = a.workload("test", 10);
+        let w: Workload = a.workload("test", 10);
         let stddev = w.queries[0].stddev_time_ms.unwrap();
         assert!((stddev / 1e200 - 1.0).abs() < 1e-12);
         let json = serde_json::to_vec(&w).unwrap();
@@ -504,15 +507,15 @@ mod budget_tests {
 
     #[test]
     fn distinct_shapes_and_long_statements_are_bounded() {
-        let mut a = Aggregator::with_grammar(sqlite_grammar());
+        let mut a = Aggregator::with_grammar(sqlite().grammar());
         for i in 0..=MAX_SHAPES {
             a.add(&Entry { sql: format!("SELECT * FROM t_{i}"), ms: 1.0, ..Default::default() });
         }
         assert!(a.limited());
-        let w = a.workload("test", usize::MAX);
+        let w: Workload = a.workload("test", usize::MAX);
         assert_eq!(w.query_count, MAX_SHAPES as f64);
         assert_eq!(w.total_executions, MAX_SHAPES as f64);
-        let mut a = Aggregator::with_grammar(sqlite_grammar());
+        let mut a = Aggregator::with_grammar(sqlite().grammar());
         a.add(&Entry { sql: "x".repeat(MAX_STATEMENT_BYTES + 1), ms: 1.0, ..Default::default() });
         assert!(a.limited() && a.entries() == 0);
     }
@@ -523,7 +526,7 @@ mod budget_tests {
             "Executed DbCommand (1ms) [Parameters=[], CommandType='Text', CommandTimeout='30']",
             "  SELECT value FROM items",
         ];
-        let mut reader = Reader::detect_with_grammar(sample, sqlite_grammar()).unwrap();
+        let mut reader = Reader::detect_for(sample, sqlite()).unwrap();
         for line in sample {
             reader.line(line);
         }
@@ -536,7 +539,7 @@ mod budget_tests {
 
     #[test]
     fn request_samples_have_a_global_bound_and_report_truncation() {
-        let mut a = Aggregator::with_grammar(sqlite_grammar());
+        let mut a = Aggregator::with_grammar(sqlite().grammar());
         for shape in 0..7 {
             for request in 0..10_000 {
                 a.add(&Entry {
@@ -549,7 +552,7 @@ mod budget_tests {
         }
         assert_eq!(a.request_ids, MAX_REQUEST_IDS);
         assert!(!a.limited(), "timing totals still cover all calls");
-        let w = a.workload("test", 10);
+        let w: Workload = a.workload("test", 10);
         assert_eq!(w.total_executions, 70_000.0);
         assert!(w.queries.iter().any(|q| q.requests.as_ref().unwrap().sample_truncated));
     }

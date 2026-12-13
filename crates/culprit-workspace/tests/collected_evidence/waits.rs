@@ -487,6 +487,41 @@ async fn native_time_units_and_multiple_category_fragments_fold_once_without_exe
 }
 
 #[tokio::test]
+async fn a_positive_wait_fragment_cannot_vanish_into_a_complete_total_in_either_order() {
+    let large = 2.0_f64.powi(54);
+    for values in [[1.0, large], [large, 1.0]] {
+        let (source, mut records) = history();
+        for (index, value) in values.into_iter().enumerate() {
+            records.push(TelemetryRecord::QueryWaits(native_wait(
+                &records,
+                "native-lock",
+                MeasurementValue::Real(value),
+                RuntimeMetricUnit::Milliseconds,
+                &format!("positive-{index}"),
+            )));
+        }
+        let fixture = Fixture::new(source, records).await;
+        let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
+        let projected = query(&analysis);
+        assert_eq!(projected.measured_wait_ms(WaitClass::Lock), None);
+        assert_eq!(projected.observed_wait_ms(WaitClass::Lock), Some(large));
+        assert_eq!(projected.measured_wait_ms(WaitClass::Io), None);
+        assert!(has_limit(&analysis, CollectedAnalysisLimit::CounterPrecision));
+        let retained = analysis
+            .context
+            .records
+            .iter()
+            .filter_map(|record| match &record.row.record {
+                TelemetryRecord::QueryWaits(wait) => wait.total.exact_real(),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(retained.len(), values.len());
+        assert!(values.iter().all(|value| retained.contains(value)));
+    }
+}
+
+#[tokio::test]
 async fn integer_precision_and_conversion_overflow_keep_raw_values_and_only_supported_lower_bounds() {
     for (values, expected) in
         [(vec!["9007199254740993"], None), (vec!["9007199254740991", "2"], Some(9007199254740991.0))]

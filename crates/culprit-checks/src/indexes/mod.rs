@@ -25,11 +25,19 @@ pub mod scan_heavy;
 pub mod unused;
 pub mod wording;
 
-use catalog::{KeyLayout, SearchIndex, Usage};
+use catalog::{CatalogReview, KeyLayout, SearchIndex, Usage};
 use duplicate::DuplicateIndex;
 use overlap::OverlappingIndex;
 
-pub use culprit_check_kit::counter_period::CounterPeriod;
+use culprit_check_kit::counter_period::CounterPeriod;
+
+#[derive(Clone, Copy, EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct CounterReading {
+    pub period: CounterPeriod,
+    pub days: Option<f64>,
+    pub say_per_day: bool,
+}
 
 #[derive(Clone, EngineOwners)]
 #[engine_owners(api = culprit_model)]
@@ -37,9 +45,7 @@ pub struct CatalogFacts<'a> {
     pub catalog_available: bool,
     pub layouts: Vec<KeyLayout<'a>>,
     pub usage: Usage,
-    pub period: CounterPeriod,
-    pub rate_days: Option<f64>,
-    pub describe_rate: bool,
+    pub reading: CounterReading,
 }
 
 #[derive(Clone, Copy)]
@@ -109,53 +115,59 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
         let Ok(server) = profile.server_policy(&fields.server) else {
             return Ok(Vec::new());
         };
-        let taken_at = scan.taken_at().as_str();
         let rows: Vec<_> = fields
             .indexes
             .iter()
             .zip(&facts.layouts)
             .map(|(index, layout)| SearchIndex::from_catalog(index, *layout))
             .collect();
-        let redundant =
-            catalog::redundant(&rows, facts.usage, taken_at, profile.supports_vacuum_and_not_valid_constraints());
+        let catalog = CatalogReview::new(rows, &fields.foreign_keys, facts.usage, fields.taken_at.as_str(), profile);
         let index = |position: usize| &fields.indexes[position];
-        let drop = |i: &IndexStat| {
-            let kind = self.base.table(&i.schema, &i.table).and_then(|table| table.kind.as_deref());
-            profile.table_dialect(kind).drop_index_advice(&i.schema, &i.table, &i.name)
+        let table_kind =
+            |i: &SearchIndex<'_>| self.base.table(i.schema, i.table).and_then(|table| table.kind.as_deref());
+        let cleanup = |position: usize| {
+            let row = &catalog.rows[position];
+            row.reversible_cleanup(profile, server, table_kind(row))
         };
-        let cleanup = |i: &IndexStat| {
-            if !i.is_disabled
-                && let Some(sql) = profile.hide_index(server, &i.schema, &i.table, &i.name)
-            {
-                IndexCleanup { sql: Some(sql), role: FixActionKind::AlterIndex }
-            } else {
-                IndexCleanup { sql: drop(i), role: FixActionKind::DropIndex }
-            }
-        };
-        let matching_fk = |position| backs_foreign_key(&fields.foreign_keys, index(position), facts.layouts[position]);
         Ok(match self.rule {
-            CatalogRule::Duplicate => redundant
-                .into_iter()
+            CatalogRule::Duplicate => catalog
+                .covered()
+                .iter()
+                .copied()
                 .map(|(a, b)| {
                     let (index, keeper) = (index(a), index(b));
-                    let exact = rows[a].same_keys(&rows[b]);
-                    duplicate::decide(DuplicateIndex::new(index, keeper, exact, drop(index), facts.usage))
-                        .map_case(CatalogCase::Duplicate)
+                    let row = &catalog.rows[a];
+                    let exact = row.same_keys(&catalog.rows[b]);
+                    duplicate::decide(DuplicateIndex::new(
+                        index,
+                        keeper,
+                        exact,
+                        row.drop_sql(profile, table_kind(row)),
+                        facts.usage,
+                    ))
+                    .map_case(CatalogCase::Duplicate)
                 })
                 .collect(),
-            CatalogRule::Overlapping => catalog::overlapping(&rows, facts.usage, taken_at, &redundant)
+            CatalogRule::Overlapping => catalog
+                .overlapping()
                 .into_iter()
                 .map(|(a, b)| {
                     let (index, wider) = (index(a), index(b));
-                    overlap::decide(OverlappingIndex::new(index, wider, matching_fk(a), facts.period, cleanup(index)))
-                        .map_case(CatalogCase::Overlapping)
+                    overlap::decide(OverlappingIndex::new(
+                        index,
+                        wider,
+                        catalog.backing_foreign_key(a),
+                        facts.reading.period,
+                        cleanup(a),
+                    ))
+                    .map_case(CatalogCase::Overlapping)
                 })
                 .collect(),
-            CatalogRule::OverIndexed => overindexed::cases(self.base, profile, facts, &rows, &redundant, cleanup)
+            CatalogRule::OverIndexed => overindexed::cases(self.base, profile, facts, &catalog, cleanup)
                 .into_iter()
                 .map(|case| case.map_case(CatalogCase::OverIndexed))
                 .collect(),
-            CatalogRule::Unused => unused::cases(self.base, profile, facts, &rows, &redundant, cleanup)
+            CatalogRule::Unused => unused::cases(self.base, profile, facts, &catalog, cleanup)
                 .into_iter()
                 .map(|case| case.map_case(CatalogCase::Unused))
                 .collect(),
@@ -183,30 +195,41 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
 
 culprit_check_kit::diagnose!(CatalogCheck<'_>);
 
-struct IndexCleanup {
-    sql: Option<culprit_model::AdviceSql>,
+pub(crate) struct IndexCleanup {
+    pub(crate) sql: Option<culprit_model::AdviceSql>,
     role: FixActionKind,
 }
 
-pub fn backs_foreign_key<'a>(
-    keys: &'a [ForeignKey],
-    index: &IndexStat,
-    layout: KeyLayout<'_>,
-) -> Option<&'a ForeignKey> {
-    let leading = index.key_names();
-    keys.iter().find(|fk| {
-        fk.schema.eq_ignore_ascii_case(&index.schema)
-            && fk.table.eq_ignore_ascii_case(&index.table)
-            && !fk.columns.is_empty()
-            && layout.can_seek(&fk.columns)
-            && leading.len() >= fk.columns.len()
-            && same_columns(&leading[..fk.columns.len()], &fk.columns)
-    })
-}
+impl SearchIndex<'_> {
+    pub(crate) fn drop_sql(
+        &self,
+        profile: &culprit_model::Profile,
+        table_kind: Option<&str>,
+    ) -> Option<culprit_model::AdviceSql> {
+        culprit_check_kit::index_findings::drop_index_for_table_in(
+            table_kind,
+            self.schema,
+            self.table,
+            self.name,
+            profile,
+        )
+    }
 
-fn same_columns(a: &[&str], b: &[String]) -> bool {
-    a.iter().all(|a| b.iter().any(|b| a.eq_ignore_ascii_case(b)))
-        && b.iter().all(|b| a.iter().any(|a| a.eq_ignore_ascii_case(b)))
+    /// Prefer a reversible action on an enabled index whenever the admitted server supports it.
+    pub(crate) fn reversible_cleanup(
+        &self,
+        profile: &culprit_model::Profile,
+        server: culprit_model::ServerPolicyInput<'_>,
+        table_kind: Option<&str>,
+    ) -> IndexCleanup {
+        if !self.disabled
+            && let Some(sql) = profile.hide_index(server, self.schema, self.table, self.name)
+        {
+            IndexCleanup { sql: Some(sql), role: FixActionKind::AlterIndex }
+        } else {
+            IndexCleanup { sql: self.drop_sql(profile, table_kind), role: FixActionKind::DropIndex }
+        }
+    }
 }
 
 pub fn index_subject_key(index: &IndexStat) -> String {

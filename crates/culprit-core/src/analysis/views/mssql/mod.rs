@@ -38,7 +38,6 @@ pub mod table_catalog;
 pub mod task_space;
 pub mod tempdb_metadata_memory;
 pub mod tuning;
-pub mod worker_starvation;
 
 /// Simulate a producer stamping the original SQL and matching digest without changing the ingress facts.
 #[cfg(test)]

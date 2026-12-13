@@ -265,3 +265,16 @@ fn original_primary_resource_sample_identity_remains_independent_of_capture_repl
     .unwrap();
     assert_eq!(a.record_id, b.record_id);
 }
+
+#[test]
+fn readable_history_admission_and_publication_require_the_original_retained_header() {
+    let mut source = source();
+    super::super::assert_history_binding(&source, true);
+    let SourceObservation::SampleHistory { header: culprit_protocol::SampleHistoryHeader::Retained(retained), .. } =
+        &mut source.observation
+    else {
+        panic!()
+    };
+    retained.expected_samples += 1;
+    super::super::assert_history_binding(&source, false);
+}

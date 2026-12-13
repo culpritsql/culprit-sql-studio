@@ -1,74 +1,20 @@
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
 use super::route::route_default;
 use crate::ResolvedConnection;
-use culprit_model::{AuthKind, EngineId, Profile, cloud::aws::RDS_CA, error::Result};
-use culprit_protocol::connection::ConnectionSpec;
+use culprit_model::{
+    cloud::aws::RDS_CA,
+    connection_security::{ConnectionReview, ReviewedTlsMode},
+    error::Result,
+};
 use culprit_protocol::connection::{
     resolve_ca_option, resolve_explicit_raw_mode, resolve_flag_option, resolve_single_option, validate_declared_options,
 };
 
-/// The TLS policy expressed by the stored connection options.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[ts(export)]
-pub enum ReviewedTlsMode {
-    Explicit { id: String, label_key: String },
-    Default { id: String, label_key: String, local: bool },
-    NotApplicable,
-}
-
-/// Connection metadata that will be saved. Contains no credentials or certificate contents.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-pub struct ConnectionReview {
-    pub engine: EngineId,
-    pub host: String,
-    pub port: Option<u16>,
-    pub database: Option<String>,
-    pub user: Option<String>,
-    pub auth: AuthKind,
-    pub tls_mode: ReviewedTlsMode,
-    pub certificate_hostname: Option<String>,
-    pub trust_server_certificate: Option<bool>,
-    pub application_intent: Option<String>,
-    pub bundled_rds_ca: bool,
-    pub weaker_than_default: bool,
-    /// Effective engine port when the source left its port unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub default_port: Option<u16>,
-    /// Region saved for the connection's AWS route.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub aws_region: Option<String>,
-    pub ca_certificate: Option<String>,
-    /// A configured CA is added to the connector's usual trust instead of replacing it.
-    pub ca_extends_default_roots: bool,
-    /// A declared source TLS policy was omitted. An explicit false trust override
-    /// leaves verification unchanged and does not set this flag. Contains no source text.
-    pub source_tls_not_imported: bool,
-}
-
-impl ConnectionReview {
-    /// Describe the prepared row, including whether the mode came from the source.
-    pub fn from_preview_in(
-        connection: ResolvedConnection<'_>,
-        imported_mode: bool,
-        source_tls_not_imported: bool,
-    ) -> Result<Self> {
-        let engine = connection.engine();
-        Self::from_profile(engine.id(), connection.wire(), engine.spec(), imported_mode, source_tls_not_imported)
-    }
-
-    fn from_profile(
-        engine: EngineId,
-        spec: &ConnectionSpec,
-        profile: &Profile,
-        imported_mode: bool,
-        source_tls_not_imported: bool,
-    ) -> Result<Self> {
+impl ResolvedConnection<'_> {
+    /// Describe the prepared row, including whether the TLS mode came from the source.
+    pub fn review(&self, imported_mode: bool, source_tls_not_imported: bool) -> Result<ConnectionReview> {
+        let engine = self.engine();
+        let spec = self.wire();
+        let profile = engine.spec();
         validate_declared_options(profile, spec)?;
         let mut trust_server_certificate = None;
         let mut certificate_hostname = None;
@@ -106,8 +52,8 @@ impl ConnectionReview {
                 ReviewedTlsMode::Default { id: mode.value.clone(), label_key: mode.label.clone(), local }
             };
         }
-        Ok(Self {
-            engine,
+        Ok(ConnectionReview {
+            engine: engine.id(),
             host: spec.host.clone(),
             port: spec.port,
             database: spec.database.clone(),

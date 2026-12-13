@@ -123,7 +123,7 @@ pub struct Connections<'a> {
     pub(crate) ssh: &'a crate::ssh::Manager,
     pub(crate) source_gates: &'a crate::source_operation::SourceGates,
     pub(crate) pending_imports: &'a import::PendingImports,
-    pub(crate) pending_discoveries: &'a crate::connection_preview::PendingPreview<StoredConnection>,
+    pub(crate) pending_discoveries: &'a crate::connection_preview::PendingPreview,
     #[cfg(feature = "collector")]
     pub(crate) qualification_bindings: &'a std::sync::Arc<crate::qualification_bindings::QualificationBindings>,
 }
@@ -374,8 +374,8 @@ impl Connections<'_> {
         self.pending_imports.last_skipped()
     }
 
-    pub fn save_reviewed_imports(&self, requests: &[crate::ImportRequest]) -> Result<Vec<ConnectionInfo>> {
-        self.pending_imports.save(requests, |rows, retire| self.save_reviewed_rows(rows, retire))
+    pub fn save_reviewed_imports(&self, selections: &[crate::ImportSelection]) -> Result<Vec<ConnectionInfo>> {
+        self.pending_imports.save(selections, |rows, retire| self.save_reviewed_rows(rows, retire))
     }
 
     pub fn parse(&self, input: &str, engine: Option<EngineId>, via_ssh: bool) -> Result<ParsedConnection> {

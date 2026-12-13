@@ -12,6 +12,25 @@ pub struct SessionCensusField {
     pub value: Option<String>,
 }
 
+impl SessionCensusField {
+    pub fn text(key: &str, label: String, value: Option<String>) -> Self {
+        Self { key: key.into(), label, value }
+    }
+
+    pub fn number(key: &str, label: String, value: Option<&str>) -> Self {
+        Self::text(key, label, value.map(|value| culprit_model::format::digits(value.to_owned())))
+    }
+
+    /// Keep a session total exact even above u64. A missing, negative or overflowing member withholds that total.
+    pub fn total<'a>(key: &str, label: String, values: impl IntoIterator<Item = Option<&'a str>>) -> Self {
+        let mut values = values.into_iter();
+        let total = values.next().flatten().and_then(|first| {
+            values.try_fold(first.parse::<u128>().ok()?, |total, value| total.checked_add(value?.parse().ok()?))
+        });
+        Self::number(key, label, total.map(|total| total.to_string()).as_deref())
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct SessionCensusEntry {
@@ -136,4 +155,22 @@ pub struct SessionCensusRecentClients {
     pub unknown_sessions: u32,
     /// grouped_sessions plus excluded/outside/unknown equals observed_sessions. Entries can be presentation-limited.
     pub groups: SessionCensusClientGroups,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SessionCensusField;
+
+    #[test]
+    fn census_totals_distinguish_zero_from_missing_inexact_and_invalid_observations() {
+        let total =
+            |values: &[Option<&str>]| SessionCensusField::total("reads", String::new(), values.iter().copied()).value;
+        assert_eq!(total(&[]), None);
+        assert_eq!(total(&[Some("0")]).as_deref(), Some("0"));
+        let max = u64::MAX.to_string();
+        assert_eq!(total(&[Some(&max), Some("1")]), Some((u128::from(u64::MAX) + 1).to_string()));
+        assert_eq!(total(&[Some("1"), None]), None);
+        assert_eq!(total(&[Some("-1"), Some("1")]), None);
+        assert_eq!(total(&[Some(&u128::MAX.to_string()), Some("1")]), None);
+    }
 }

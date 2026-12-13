@@ -500,7 +500,7 @@ pub struct StatisticsTileInput<'a, P, C, V, W> {
     pub stats_findings: &'a [TileFindingRef<'a>],
     pub locked: &'a [LockedCheckSummary<'a>],
     /// Engine-supplied warning when the workload repository is near its storage cap.
-    pub storage_full_warning: Option<String>,
+    pub storage_full_warning: Option<i18n::Message>,
     pub slow_log_note: Option<String>,
 }
 
@@ -570,7 +570,7 @@ pub fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>) -> Til
             };
             if let Some(warning) = input.storage_full_warning {
                 status = TileStatus::Watch;
-                takeaway = warning;
+                takeaway = warning.render();
             }
             let short = if w.log.is_some() { !w.window_unknown() } else { !w.is_windowed() };
             if short && w.measurement_hours().is_some_and(|hours| hours < 1.0) {

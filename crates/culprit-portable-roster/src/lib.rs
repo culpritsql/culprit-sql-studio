@@ -23,6 +23,13 @@ pub fn file_connections() -> impl Iterator<Item = (&'static EngineId, &'static c
     BUILTIN_PROFILES.iter().filter_map(|profile| profile.connection.connect.file.map(|file| (profile.id, file)))
 }
 
+/// Inventory coverage includes recognizable services whose database owner is
+/// absent from the operation's roster. These declarations cannot admit an owner.
+#[cfg(feature = "native-profile")]
+pub fn inventory_services() -> impl Iterator<Item = &'static culprit_model::profile::CloudDiscovery> {
+    BUILTIN_PROFILES.iter().filter_map(|profile| profile.connection.cloud_discovery)
+}
+
 /// Look up a built-in portable profile by engine ID without issuing an admission handle.
 pub fn profile_for_id(id: &EngineId) -> Option<&'static culprit_model::Profile> {
     profile_for_tag(id.as_str())

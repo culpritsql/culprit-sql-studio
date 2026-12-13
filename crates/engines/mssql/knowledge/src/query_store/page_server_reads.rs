@@ -1,7 +1,12 @@
 //! Native remote-page statistics never become local-cache misses, elapsed time or physical-member demand.
 mod decode;
 pub mod report;
-use culprit_model::NativeIdentity;
+use culprit_model::{
+    NativeIdentity,
+    derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
+    runtime_measurement::RuntimeMeasurement,
+};
+use culprit_protocol::ExportedRecord;
 pub use decode::{decode, decode_availability, decode_summary};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -92,6 +97,32 @@ pub enum PageServerReadSummary {
     },
 }
 impl PageServerReadSummary {
+    /// A native distribution describes one original runtime fragment. Combining fragments
+    /// does not establish a representative last execution or a pooled deviation.
+    pub fn retained<Row>(
+        rows: &[(&ExportedRecord<Row>, &RuntimeMeasurement<PageServerReadStatistics>)],
+        limitations: &mut Vec<CollectedAnalysisLimitation>,
+    ) -> Option<Box<Self>> {
+        if !rows.iter().any(|(_, row)| row.page_server_reads.is_some()) {
+            return None;
+        }
+        if let [(_, row)] = rows {
+            let summary = Self::NativeFragment {
+                native: Some(row.key.native.clone()),
+                executions: row.executions.clone(),
+                statistics: row.page_server_reads.clone()?,
+            };
+            if summary.is_valid() {
+                return Some(Box::new(summary));
+            }
+        }
+        limitations.push(CollectedAnalysisLimitation::new(
+            rows.first().and_then(|(record, _)| record.record_id.clone()),
+            CollectedAnalysisLimit::MetricNotProjected,
+        ));
+        None
+    }
+
     pub fn executions(&self) -> &str {
         match self {
             Self::NativeFragment { executions, .. } | Self::Derived { executions, .. } => executions,

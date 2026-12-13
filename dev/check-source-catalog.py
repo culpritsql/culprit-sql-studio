@@ -12,6 +12,8 @@ MODEL_COVERAGE = Path("crates/culprit-model/src/coverage.rs")
 SHARED_ID_OWNERS = {
     "culprit_model": "crates/culprit-model/src",
     "culprit_protocol": "crates/culprit-protocol/src",
+    "culprit_clickhouse_knowledge": "crates/engines/clickhouse/knowledge/src",
+    "culprit_mysql_knowledge": "crates/engines/mysql/knowledge/src",
     "culprit_postgres_knowledge": "crates/engines/postgres/knowledge/src",
 }
 SOURCE = r"(?:(?:culprit_core|culprit_model)\s*::\s*)?Source"
@@ -130,9 +132,10 @@ def check_list(root, sources_file, text, resolve_id, descriptors, *, imported=No
             yield f"{site}: {error}"
             continue
         if reexported is not None:
-            if resolved in resolved_ids:
+            identity = source_key(resolved)
+            if identity in resolved_ids:
                 yield f"{site}: duplicate source ID {resolved} in owner inventory"
-            resolved_ids.add(resolved)
+            resolved_ids.add(identity)
 
 
 def read_module(base, *modules):
@@ -172,23 +175,27 @@ def model_source_constants(root):
     return {key: parent.get(value, value) for key, value in sources.items()}
 
 
+def source_imports(text, *, public_only):
+    for statement in USE.finditer(module_surface(mask_tokens(text, literals=True))):
+        if public_only and (statement[1] or "").strip() != "pub":
+            continue
+        end = text.index(";", statement.end())
+        yield from import_paths(text[statement.end():end])
+
+
 def catalog_imports(root, text, namespace, catalog):
     """Resolve named imports used by ALL, including module-private aliases in source_id."""
     model_sources = None
-    for statement in USE.finditer(module_surface(mask_tokens(text, literals=True))):
-        if namespace != "source_id" and not statement[1]:
+    for path, binding in source_imports(text, public_only=namespace != "source_id"):
+        reference = f"culprit_core::{namespace}::{binding}"
+        if reference not in catalog:
             continue
-        end = text.index(";", statement.end())
-        for path, binding in import_paths(text[statement.end():end]):
-            reference = f"culprit_core::{namespace}::{binding}"
-            if reference not in catalog:
-                continue
-            if path[:-1] == ("culprit_model", "coverage", "sources"):
-                if model_sources is None:
-                    model_sources = model_source_constants(root)
-                yield reference, literal_id(path[-1], model_sources)
-            elif path[0] == "culprit_mssql":
-                yield reference, "::".join(path)
+        if path[:-1] == ("culprit_model", "coverage", "sources"):
+            if model_sources is None:
+                model_sources = model_source_constants(root)
+            yield reference, literal_id(path[-1], model_sources)
+        elif path[0] in SHARED_ID_OWNERS or path[0] == "culprit_mssql":
+            yield reference, "::".join(path)
 
 
 def sql_source_exports(text, owner):
@@ -199,16 +206,48 @@ def sql_source_exports(text, owner):
         yield name, (sources[original], line)
 
 
-def shared_owner_value(owner, path):
-    modules, name = path[:-1], path[-1]
-    constants = string_constants(read_module(owner, *modules))
-    declared = constants.get(name, "")
-    if parent := re.fullmatch(r"super::(\w+)\.name", declared):
-        sources = {key: value for key, value, _ in constant_values(read_module(owner, *modules[:-1]), SOURCE)}
-        if parent[1] not in sources:
-            raise ValueError(f"{name} refers to missing parent source {parent[1]}")
-        return literal_id(descriptor_id(sources[parent[1]], {}), {})
-    return literal_id(name, constants)
+def resolve_export(owner, path, seen=()):
+    """Follow a named public export or source descriptor to its declaring module."""
+    if path in seen:
+        raise ValueError(f"circular source export through {'::'.join(path)}")
+    *modules, symbol = path
+    text = read_module(owner, *(modules or ["lib"]))
+    if symbol.endswith(".name"):
+        name = symbol.removesuffix(".name")
+        declarations = {key: value for key, value, _ in constant_values(text, SOURCE)}
+        if name not in declarations:
+            if seen:
+                raise ValueError(f"missing parent source {name}")
+            raise ValueError(f"cannot resolve source ID {symbol}")
+        return literal_id(descriptor_id(declarations[name], {}), string_constants(text))
+    constants = string_constants(text)
+    if symbol in constants:
+        value = constants[symbol]
+        if parent := re.fullmatch(r"super::(\w+\.name)", value):
+            return resolve_export(owner, (*modules[:-1], parent[1]), (*seen, path))
+        return literal_id(symbol, constants)
+    for exported, alias in source_imports(text, public_only=True):
+        if alias == symbol:
+            target = exported[1:] if exported[0] == "crate" else (*modules, *exported)
+            return resolve_export(owner, target, (*seen, path))
+    raise ValueError(f"cannot resolve source ID {symbol} in {'::'.join(path)}")
+
+
+def shared_id(root, constants, reference):
+    """An ALL entry may name a declaration directly or via a Core constant."""
+    value = constants.get(reference, reference)
+    if value.startswith("culprit_mssql::"):
+        owner = root / "crates/engines/mssql/knowledge/src"
+        expression = value.removeprefix("culprit_mssql::")
+        if not expression.startswith("read_sources::"):
+            expression = f"crate::{expression}"
+        return owner_id(expression, "", owner)
+    if value in constants or ID_LITERAL.fullmatch(value):
+        return literal_id(value, constants)
+    crate, *path = value.split("::")
+    if crate in SHARED_ID_OWNERS and path:
+        return resolve_export(root / SHARED_ID_OWNERS[crate], tuple(path))
+    raise ValueError(f"cannot resolve source ID {reference} via {value}")
 
 
 def shared_source_values(root, core_coverage, core_ids, descriptors):
@@ -224,32 +263,25 @@ def shared_source_values(root, core_coverage, core_ids, descriptors):
         constants.update(catalog_imports(root, text, "telemetry", core_ids))
     constants.update({f"culprit_model::Source::{name}.name": descriptor_id(value, {})
                       for name, value in descriptors.items()})
-    values = set()
-    for reference in core_ids:
-        # Core can register an owner constant directly or through a named import.
-        value = constants.get(reference, reference)
-        if value.startswith("culprit_mssql::"):
-            owner = root / "crates/engines/mssql/knowledge/src"
-            expression = value.removeprefix("culprit_mssql::")
-            if not expression.startswith("read_sources::"):
-                expression = f"crate::{expression}"
-            values.add(owner_id(expression, "", owner))
-            continue
-        parts = value.split("::")
-        if len(parts) >= 3 and parts[0] in SHARED_ID_OWNERS and all(part.isidentifier() for part in parts[1:]):
-            owner = root / SHARED_ID_OWNERS[parts[0]]
-            value = shared_owner_value(owner, parts[1:])
-        value = constants.get(value, value)
-        if ID_LITERAL.fullmatch(value):
-            values.add(value)
-    return values
+    values = [shared_id(root, constants, reference) for reference in sorted(core_ids)]
+    check_owner_ids(values)
+    return set(values)
+
+
+def source_key(name):
+    """Match culprit_model::coverage::same_source for the ASCII built-in identifiers."""
+    return name.lower().replace(" ", "_")
 
 
 def check_owner_ids(ids):
     if not ids:
         raise ValueError("empty owner inventory")
-    if len(set(ids)) != len(ids):
-        raise ValueError("duplicate source IDs in owner inventory")
+    owners = {}
+    for name in ids:
+        identity = source_key(name)
+        if identity in owners:
+            raise ValueError(f"duplicate source IDs in owner inventory: {owners[identity]} and {name}")
+        owners[identity] = name
 
 
 def owner_id(expression, value, owner):

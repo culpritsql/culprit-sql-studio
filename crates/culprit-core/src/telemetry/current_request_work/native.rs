@@ -59,10 +59,13 @@ impl CurrentRequestWorkProfile {
             && self.matches_identity(&focus.original.key, focus.original.scope, &focus.statement_identity)
     }
 
-    pub(crate) fn accepts_source(self, source: &str) -> bool {
+    /// Empty and partial answers carry no native point from which to recover the owner.
+    pub(crate) fn source(self) -> &'static str {
         match self {
-            Self::ClickHouseProcess => source == CURRENT_REQUEST_WORK.source(),
-            _ => true,
+            Self::ClickHouseProcess => CURRENT_REQUEST_WORK.source(),
+            Self::MysqlStatementEvent => culprit_mysql_knowledge::reads::sources::CURRENT_REQUEST_WORK.name,
+            Self::MssqlRequest => culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id,
+            Self::PostgresCopy => culprit_postgres_knowledge::request_work::copy::COPY_SOURCE,
         }
     }
 

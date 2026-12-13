@@ -96,8 +96,11 @@ impl NativeEngineSpec for ClickHouse {
         ExistingIndexAdvice::Refused(culprit_model::i18n::t(guidance::EXISTING_INDEX_ADVICE, &[]))
     }
 
-    fn table_ddl_captured_only(&self) -> Option<culprit_model::i18n::Message> {
-        Some(culprit_model::i18n::Message::catalog(guidance::CAPTURED_DDL, &[]))
+    fn table_ddl_source(&self, _table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {
+        culprit_model::catalog::TableDdlSource::CapturedOnly(culprit_model::i18n::Message::catalog(
+            guidance::CAPTURED_DDL,
+            &[],
+        ))
     }
 }
 

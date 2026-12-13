@@ -151,9 +151,7 @@ pub fn is_selected_metadata_wait(
 ) -> bool {
     *owner == crate::ID
         && source == crate::activity::SOURCE
-        && key.request.as_ref().is_some_and(|request| {
-            crate::activity::activity_statement_identity(&key.session, request).as_ref() == Some(statement)
-        })
+        && crate::read_request::accepts_blocking_statement(key, statement)
         && wait.is_some_and(|native| native.eq_ignore_ascii_case("Waiting for table metadata lock"))
 }
 
@@ -161,6 +159,27 @@ pub fn is_selected_metadata_wait(
 mod tests {
     use super::*;
     use culprit_model::{EngineId, NativeActivityIdentity};
+
+    #[test]
+    fn metadata_lock_question_requires_a_session_the_blocking_reader_can_select() {
+        let request = NativeActivityIdentity { id: "9".into(), generation: "0".into() };
+        for (session_id, supported) in [(u64::from(u32::MAX), true), (u64::from(u32::MAX) + 1, false)] {
+            let session = NativeActivityIdentity { id: session_id.to_string(), generation: "5".into() };
+            let statement = crate::activity::activity_statement_identity(&session, &request).unwrap();
+            let key = ActivityKey { session, request: Some(request.clone()), transaction: None };
+            assert_eq!(
+                is_selected_metadata_wait(
+                    &crate::ID,
+                    crate::activity::SOURCE,
+                    &key,
+                    &statement,
+                    Some("Waiting for table metadata lock")
+                ),
+                supported,
+                "session {session_id}"
+            );
+        }
+    }
 
     #[test]
     fn metadata_lock_question_requires_the_observed_native_wait_and_exact_statement() {

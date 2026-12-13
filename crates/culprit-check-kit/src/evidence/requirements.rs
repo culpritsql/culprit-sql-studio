@@ -890,7 +890,7 @@ impl ScanEvidenceSource for SnapshotBase {
                     .indexes_on(&t.schema, &t.name)
                     .find(|i| i.is_clustered || i.is_primary_key)
                     .and_then(|i| i.writes);
-                let row_writes = t.inserts.map(|ins| ins + t.updates.unwrap_or(0.0) + t.deletes.unwrap_or(0.0));
+                let row_writes = crate::index_findings::table_row_writes(t.inserts, t.updates, t.deletes);
                 crate::index_findings::measured_table_writes(primary_writes, row_writes, uptime_hours).is_some()
             })
         })

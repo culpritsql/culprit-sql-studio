@@ -11,9 +11,11 @@ use culprit_protocol::{DiagnosticCaptureRef, ReferenceCoverage};
 use culprit_protocol::{EvidenceGap, MAX_SYNTHESIS_CAPTURES, ReplaySource};
 
 pub mod context;
+pub mod coverage;
 mod domain;
 mod proof;
 pub mod references;
+pub mod waits;
 pub mod window;
 pub use proof::{
     ExportProjection, OriginalOwners, OriginalProjection, OriginalProjectionRecord, OriginalProjectionTypes,

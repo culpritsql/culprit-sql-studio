@@ -2,21 +2,21 @@
 //! another scope's variable kind merely because its Table or Alias has the same spelling.
 use super::super::names::{identifier, optional_identifier};
 use super::{LocalName, Node};
-use crate::plan::sql::{
-    MssqlRelationName, MssqlRelationReference, mssql_redacted_relational_references, mssql_relational_references,
-};
+use crate::plan::sql::{MssqlRelationName, MssqlRelationReference, mssql_relational_references};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) enum Namespace<'a> {
     Unknown,
     Original(&'a str),
+    #[cfg(any(feature = "native-profile", test))]
     Retained,
 }
 
 pub(super) fn parameters(statement: Node<'_, '_>, namespace: Namespace<'_>) -> Option<BTreeMap<u32, String>> {
     let text = statement.attribute("StatementText")?;
     let references = match &namespace {
-        Namespace::Retained => mssql_redacted_relational_references(text),
+        #[cfg(any(feature = "native-profile", test))]
+        Namespace::Retained => crate::plan::sql::mssql_redacted_relational_references(text),
         Namespace::Unknown | Namespace::Original(_) => mssql_relational_references(text),
     }?;
     // Stored XML removes native database names. An authenticated outer target cannot reconstruct those names;
@@ -115,6 +115,7 @@ impl NativeObject {
     fn matches_database(&self, explicit: Option<&str>, namespace: &Namespace<'_>) -> bool {
         match namespace {
             Namespace::Original(database) => self.database.as_deref() == Some(explicit.unwrap_or(database)),
+            #[cfg(any(feature = "native-profile", test))]
             Namespace::Retained => self.database.is_some(),
             Namespace::Unknown => false,
         }

@@ -92,13 +92,12 @@ mod mysql;
 pub(in crate::telemetry) use mssql::compiler_admission;
 pub use mssql::{
     CachedRuntimeRead, CachedRuntimeReadOrigin, CleanupSnapshot, CompilationSnapshot, CompilerAdmissionReferences,
-    CompilerAdmissionSnapshot, CompilerWaiterObservation, CurrentExecutionProfileReport, ExecutionGrantObservation,
-    HyperscaleLogComponentRead, MAX_CLEANUP_OBSERVATIONS, MAX_PRESENTED_WORKER_ACTORS, MAX_WAIT_COUNTER_OBSERVATIONS,
-    MssqlCurrentExecutionProfilePoint, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPoolOperationalRead,
-    MssqlWorkerRequest, MssqlWorkerStarvationPoint, PageTaskHolderFocus, PageTaskHolderObservation,
-    PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
-    PageWaitWriterRequest, RecordedChangeCaptureHistories, RequestMemorySnapshot, StatementGrantSnapshot,
-    WaitCounterSnapshot, WorkerBlockingContribution, WorkerStarvationEvidence, backup_history_context,
+    CompilerAdmissionSnapshot, CompilerWaiterObservation, ExecutionGrantObservation, HyperscaleLogComponentRead,
+    MAX_CLEANUP_OBSERVATIONS, MAX_WAIT_COUNTER_OBSERVATIONS, MssqlCurrentExecutionProfilePoint, MssqlPageTaskHolder,
+    MssqlPageTaskHolderPoint, MssqlPoolOperationalRead, MssqlWorkerRequest, MssqlWorkerStarvationPoint,
+    PageTaskHolderFocus, PageTaskHolderObservation, PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate,
+    PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest, RecordedChangeCaptureHistories,
+    RequestMemorySnapshot, StatementGrantSnapshot, WaitCounterSnapshot, backup_history_context,
     backup_history_header_is_valid, bind_cached_relational_inputs, bind_retained_parameter_context,
     bind_retained_relational_inputs, cached_plan_proofs_match, cached_relational_inputs_match,
     cached_statement_read_id, cached_statement_read_key, cdc_from_capture, cdc_from_original, cdc_header_is_valid,
@@ -111,7 +110,7 @@ pub use mssql::{
     retained_relational_inputs_match, retained_suspect_pages, source_supports_parameter_context,
     source_supports_relational_inputs, suspect_page_context, suspect_page_observation, suspect_page_sample,
     suspect_pages_header_is_valid, table_memory_context, table_memory_from_capture, table_memory_from_original,
-    table_memory_header_is_valid, valid_change_capture_header, worker_point_fits_source, worker_starvation_evidence,
+    table_memory_header_is_valid, valid_change_capture_header, worker_point_fits_source,
 };
 pub(crate) use mssql::{
     backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,
@@ -143,7 +142,6 @@ pub use performance_counters::{
     database_performance_sample_fits_source, resource_governor_fits_source,
 };
 mod postgres;
-pub(crate) use postgres::oldest_retention_holders;
 #[cfg(test)]
 pub(in crate::telemetry) use postgres::transaction_metadata;
 pub use postgres::{
@@ -189,13 +187,11 @@ mod source_partition;
 mod source_read;
 use source_read::same_time;
 pub use source_read::{
-    CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer, MAX_SOURCE_READ_STAGES,
-    MAX_TRANSACTION_METADATA_OBSERVATIONS, MetadataLockContextAnswer, MssqlAnswer, MssqlPrerequisite, MysqlAnswer,
-    MysqlPrerequisite, OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus,
-    PostgresAnswer, PostgresPrerequisite, ReadableSecondaryRecoveryAnswer, RelationalInputAnswer, RelationalInputGap,
-    RelationalInputSelection, SourceReadAnswer, SourceReadContextReuse, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages,
-    TransactionMetadataContinuation, WorkerStarvationAnswer, reopen_mysql_metadata_lock_answer,
+    CurrentExecutionPrerequisite, MAX_SOURCE_READ_STAGES, MAX_TRANSACTION_METADATA_OBSERVATIONS,
+    MetadataLockContextAnswer, MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, PostgresAnswer,
+    PostgresPrerequisite, ReadableSecondaryRecoveryAnswer, SourceReadAnswer, SourceReadContextReuse,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
+    SourceReadStageState, SourceReadStages, TransactionMetadataContinuation, reopen_mysql_metadata_lock_answer,
 };
 mod state;
 mod statement_counters;
@@ -253,7 +249,7 @@ pub use diagnostics::{
     DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticInputIneligibility, DiagnosticInputQualification,
     DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision,
     DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, MAX_DIAGNOSTIC_INPUTS, OriginalIncidentDetail,
-    OriginalObservationVerdict, PageFocusPrerequisite, PageSelectionPrerequisite, PostgresCleanupPin, ProviderIncident,
+    OriginalObservationVerdict, PageFocusPrerequisite, PageSelectionPrerequisite, ProviderIncident,
     ProviderIncidentSource, ReplicationIncident, ReportActivityEvidence, diagnostic_baseline_can_resolve,
     diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
     mysql_purged_gtids_from_observation, original_revision,
@@ -312,12 +308,12 @@ pub use replication_trends::{
     ReplicationPressurePoint, ReplicationPressureTrigger, ReplicationReadings, replication_scope_complete,
     replication_trend_context,
 };
+pub(crate) use resources::readable_resource_accepts;
 pub use resources::{
     CapturedManagedInstanceResourceRead, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, NativeResourceReplicaRole,
     RecordedManagedInstanceResourceRead, ResourceMeasurement, ResourceSampleRecord, managed_instance_observation,
     readable_resource_observation,
 };
-pub(crate) use resources::{managed_instance_history_matches, readable_resource_accepts};
 pub use retained_actual::RetainedActualPlan;
 pub use retained_plans::NativeRetainedPlan;
 pub use runtime::{RuntimeMeasurement, RuntimeMeasurementExt};

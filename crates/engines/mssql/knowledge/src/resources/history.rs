@@ -1,4 +1,6 @@
 //! A database or pool history row stays in its native population through the original read.
+pub mod scope;
+
 use super::{database_history, pool::history::PoolResourceSample, readable_history::MssqlResourceReplicaRole};
 use culprit_model::resources::{DataIoAccounting, ResourceMetricSample};
 

@@ -5,19 +5,19 @@
 use std::collections::HashSet;
 
 use culprit_check_kit::index_findings::lower_set;
-use culprit_check_kit::settings::per_day_is_measured;
 use culprit_model::dialect::lexical::unquote_identifier;
 use culprit_model::{
-    Capability, EngineId, Profile, format, key, t,
+    EngineId, Profile, format, t,
     workload::{QueryStat, Workload},
 };
 use culprit_plans::insights::EngineBuiltIndex;
 
 use crate::refine::without_database;
 
-use culprit_model::reports::advice::{
-    AdviceQuery, CandidateSource, CleanupKind, IndexAdvice, IndexCandidate, IndexCleanup, TableAdvice, TableAdviceKind,
-};
+use culprit_model::reports::advice::{AdviceQuery, CandidateSource, IndexAdvice, IndexCandidate};
+
+pub mod cleanup;
+pub mod tables;
 
 /// An index the engine builds for itself (`culprit_plans::insights::engine_built_indexes`), with the statements whose
 /// plans build it.
@@ -402,358 +402,28 @@ pub fn prune_and_rank_candidates(ctx: &PruneCandidatesContext<'_>, candidates: &
     skipped
 }
 
-pub struct RedundantCleanupInput {
-    pub schema: String,
-    pub table: String,
-    pub index: String,
-    pub keys: Vec<String>,
-    pub other: String,
-    pub other_keys: Vec<String>,
-    pub size_bytes: Option<f64>,
-    pub reads: Option<f64>,
-    pub writes: Option<f64>,
-    pub exact_same_keys: bool,
-    pub both_unused: bool,
-    pub hide_sql: Option<culprit_model::AdviceSql>,
-    pub drop_sql: Option<culprit_model::AdviceSql>,
-    pub finding_id: Option<String>,
-}
-
-pub struct OverlapCleanupInput {
-    pub schema: String,
-    pub table: String,
-    pub index: String,
-    pub keys: Vec<String>,
-    pub leading_key: String,
-    pub other: String,
-    pub other_keys: Vec<String>,
-    pub other_reads: Option<f64>,
-    pub size_bytes: Option<f64>,
-    pub reads: Option<f64>,
-    pub writes: Option<f64>,
-    pub hide_sql: Option<culprit_model::AdviceSql>,
-    pub finding_id: Option<String>,
-}
-
-pub struct UnusedCleanupInput {
-    pub schema: String,
-    pub table: String,
-    pub index: String,
-    pub keys: Vec<String>,
-    pub size_bytes: Option<f64>,
-    pub reads: Option<f64>,
-    pub writes: Option<f64>,
-    pub hide_sql: Option<culprit_model::AdviceSql>,
-    pub backing_fk_name: Option<String>,
-    pub finding_id: Option<String>,
-}
-
-pub struct InvalidCleanupInput {
-    pub schema: String,
-    pub table: String,
-    pub index: String,
-    pub keys: Vec<String>,
-    pub size_bytes: Option<f64>,
-    pub reads: Option<f64>,
-    pub writes: Option<f64>,
-    pub maintained_not_false: bool,
-    pub drop_sql: Option<culprit_model::AdviceSql>,
-    pub finding_id: Option<String>,
-}
-
-/// Assemble and rank index cleanups: duplicates/prefixes, overlaps, unused, and invalid indexes.
-pub fn assemble_cleanups(
-    since: &str,
-    redundant: Vec<RedundantCleanupInput>,
-    overlapping: Vec<OverlapCleanupInput>,
-    unused: Vec<UnusedCleanupInput>,
-    invalid: Vec<InvalidCleanupInput>,
-    candidates: &[IndexCandidate],
-) -> Vec<IndexCleanup> {
-    let mut cleanups: Vec<IndexCleanup> = Vec::new();
-    for r in redundant {
-        if r.both_unused {
-            let reason = if r.exact_same_keys {
-                t!("view.advisor.cleanup.unused_same_keys", since = since, other = &r.other)
-            } else {
-                t!("view.advisor.cleanup.unused_prefix", since = since, other = &r.other)
-            };
-            cleanups.push(IndexCleanup {
-                kind: CleanupKind::Unused,
-                schema: r.schema,
-                table: r.table,
-                index: r.index,
-                keys: r.keys,
-                other: Some(r.other),
-                other_keys: r.other_keys,
-                size_bytes: r.size_bytes,
-                reads: r.reads,
-                writes: r.writes,
-                reason,
-                sql: r.hide_sql.map(Into::into),
-                caveats: Vec::new(),
-                finding_id: r.finding_id,
-            });
-            continue;
-        }
-        let reason = if r.exact_same_keys {
-            t!("view.advisor.cleanup.duplicate", other = &r.other)
-        } else {
-            t!("view.advisor.cleanup.prefix", other = &r.other)
-        };
-        let caveats = if r.exact_same_keys {
-            Vec::new()
-        } else {
-            vec![t!("view.advisor.cleanup.prefix_caveat", index = &r.index)]
-        };
-        cleanups.push(IndexCleanup {
-            kind: if r.exact_same_keys { CleanupKind::Duplicate } else { CleanupKind::Prefix },
-            schema: r.schema,
-            table: r.table,
-            index: r.index,
-            keys: r.keys,
-            other: Some(r.other),
-            other_keys: r.other_keys,
-            size_bytes: r.size_bytes,
-            reads: r.reads,
-            writes: r.writes,
-            reason,
-            sql: r.drop_sql.map(Into::into),
-            caveats,
-            finding_id: r.finding_id,
-        });
-    }
-    for o in overlapping {
-        let reason = t!(
-            "view.advisor.cleanup.overlap",
-            reads = format::count(o.reads.unwrap_or(0.0)),
-            other = &o.other,
-            other_reads = format::count(o.other_reads.unwrap_or(0.0)),
-            key = &o.leading_key
-        );
-        let caveats = vec![t!("view.advisor.cleanup.overlap_caveat", index = &o.index)];
-        cleanups.push(IndexCleanup {
-            kind: CleanupKind::Overlap,
-            schema: o.schema,
-            table: o.table,
-            index: o.index,
-            keys: o.keys,
-            other: Some(o.other),
-            other_keys: o.other_keys,
-            size_bytes: o.size_bytes,
-            reads: o.reads,
-            writes: o.writes,
-            reason,
-            sql: o.hide_sql.map(Into::into),
-            caveats,
-            finding_id: o.finding_id,
-        });
-    }
-    let listed: Vec<(String, String, String)> =
-        cleanups.iter().map(|c| (c.schema.clone(), c.table.clone(), c.index.clone())).collect();
-    for u in unused {
-        if listed.contains(&(u.schema.clone(), u.table.clone(), u.index.clone())) {
-            continue;
-        }
-        let table_name = format!("{}.{}", u.schema, u.table);
-        let reason = match u.writes.filter(|w| *w > 0.0) {
-            Some(writes) => t!(
-                "view.advisor.cleanup.unused_maintained",
-                since = since,
-                writes = format::count(writes),
-                table = &table_name
-            ),
-            None => t!("view.advisor.cleanup.unused", since = since, table = &table_name),
-        };
-        cleanups.push(IndexCleanup {
-            kind: CleanupKind::Unused,
-            schema: u.schema,
-            table: u.table,
-            index: u.index,
-            keys: u.keys,
-            other: None,
-            other_keys: Vec::new(),
-            size_bytes: u.size_bytes,
-            reads: u.reads,
-            writes: u.writes,
-            reason,
-            sql: u.hide_sql.map(Into::into),
-            caveats: u
-                .backing_fk_name
-                .map(|fk| vec![t!("view.advisor.cleanup.foreign_key_caveat", key = fk)])
-                .unwrap_or_default(),
-            finding_id: u.finding_id,
-        });
-    }
-    for inv in invalid {
-        if listed.contains(&(inv.schema.clone(), inv.table.clone(), inv.index.clone()))
-            || candidates.iter().any(|c| {
-                same_table(&c.schema, &c.table, &inv.schema, &inv.table)
-                    && c.widens.as_deref().is_some_and(|w| w.eq_ignore_ascii_case(&inv.index))
-            })
-        {
-            continue;
-        }
-        let table_name = format!("{}.{}", inv.schema, inv.table);
-        let reason = if inv.maintained_not_false {
-            t!("view.advisor.cleanup.invalid_maintained", table = &table_name)
-        } else {
-            t!("view.advisor.cleanup.invalid")
-        };
-        cleanups.push(IndexCleanup {
-            kind: CleanupKind::Unused,
-            schema: inv.schema,
-            table: inv.table,
-            index: inv.index,
-            keys: inv.keys,
-            other: None,
-            other_keys: Vec::new(),
-            size_bytes: inv.size_bytes,
-            reads: inv.reads,
-            writes: inv.writes,
-            reason,
-            sql: inv.drop_sql.map(Into::into),
-            caveats: Vec::new(),
-            finding_id: inv.finding_id,
-        });
-    }
-    cleanups.sort_by(|a, b| b.size_bytes.unwrap_or(0.0).total_cmp(&a.size_bytes.unwrap_or(0.0)));
-    cleanups
-}
-
-pub struct ScanHeavyTableInput {
-    pub schema: String,
-    pub table: String,
-    pub rows: Option<f64>,
-    pub indexes: f64,
-    pub writes_per_day: Option<f64>,
-    pub scans_total: f64,
-    pub read_total: f64,
-    pub days: f64,
-    pub queries: Vec<AdviceQuery>,
-    pub finding_id: String,
-}
-
-pub struct ForwardedFetchesTableInput {
-    pub schema: String,
-    pub table: String,
-    pub rows: Option<f64>,
-    pub indexes: f64,
-    pub writes_per_day: Option<f64>,
-    pub forwarded: f64,
-    pub per_day: Option<f64>,
-    pub finding_id: String,
-}
-
-pub struct OverIndexedTableInput {
-    pub schema: String,
-    pub table: String,
-    pub rows: Option<f64>,
-    pub secondary_indexes: usize,
-    pub writes_total: f64,
-    pub writes_days: f64,
-    pub writes_unit: &'static str,
-    pub finding_id: String,
-}
-
-pub fn build_scan_heavy_table(input: ScanHeavyTableInput, counted: &dyn Fn(f64, f64, &str) -> String) -> TableAdvice {
-    let (scans, rows_read) = (input.scans_total / input.days, input.read_total / input.days);
-    let reason = [
-        t!(
-            "view.advisor.table.scan_heavy",
-            how_many = counted(input.scans_total, input.days, key!("common.noun.time")),
-            rows = format::count(input.read_total)
-        ),
-        match input.queries.len() {
-            0 => t!("view.advisor.table.scan_heavy_unexplained"),
-            1 => t!("view.advisor.table.scan_heavy_explain_one"),
-            _ => t!("view.advisor.table.scan_heavy_explain_many"),
-        },
-    ]
-    .join(" ");
-    TableAdvice {
-        kind: TableAdviceKind::ScanHeavy,
-        schema: input.schema,
-        table: input.table,
-        reason,
-        rows: input.rows,
-        indexes: Some(input.indexes),
-        writes_per_day: input.writes_per_day,
-        full_scans_per_day: per_day_is_measured(input.days).then_some(scans),
-        rows_scanned_per_day: per_day_is_measured(input.days).then_some(rows_read),
-        forwarded_per_day: None,
-        sql: None,
-        queries: input.queries,
-        finding_id: Some(input.finding_id),
-    }
-}
-
-pub fn build_forwarded_fetches_table(input: ForwardedFetchesTableInput, since: &str) -> TableAdvice {
-    TableAdvice {
-        kind: TableAdviceKind::ForwardedFetches,
-        schema: input.schema,
-        table: input.table,
-        reason: t!("view.advisor.table.forwarded", count = format::count(input.forwarded), since = since),
-        rows: input.rows,
-        indexes: Some(input.indexes),
-        writes_per_day: input.writes_per_day,
-        full_scans_per_day: None,
-        rows_scanned_per_day: None,
-        forwarded_per_day: input.per_day,
-        sql: None,
-        queries: Vec::new(),
-        finding_id: Some(input.finding_id),
-    }
-}
-
-pub fn build_over_indexed_table(
-    input: OverIndexedTableInput,
-    counted: &dyn Fn(f64, f64, &str) -> String,
-) -> TableAdvice {
-    let writes = input.writes_total / input.writes_days;
-    TableAdvice {
-        kind: TableAdviceKind::OverIndexed,
-        schema: input.schema,
-        table: input.table,
-        reason: t!(
-            "view.advisor.table.over_indexed",
-            count = input.secondary_indexes.to_string(),
-            how_many = counted(input.writes_total, input.writes_days, input.writes_unit)
-        ),
-        rows: input.rows,
-        indexes: Some(input.secondary_indexes as f64),
-        writes_per_day: per_day_is_measured(input.writes_days).then_some(writes),
-        full_scans_per_day: None,
-        rows_scanned_per_day: None,
-        forwarded_per_day: None,
-        sql: None,
-        queries: Vec::new(),
-        finding_id: Some(input.finding_id),
-    }
-}
-
 pub struct AdvisorNotesInput<'a> {
     pub source_notes: Vec<String>,
     pub rewrite_query_ids: Vec<&'a str>,
     pub has_index_usage: bool,
-    pub watched_long_enough: bool,
-    pub watched_days: Option<f64>,
     pub counters_may_be_reset: bool,
     pub has_query_plans: bool,
-    pub partition_copies: usize,
     pub small_foreign_keys: Option<(usize, f64, &'a str)>,
     pub skipped: usize,
 }
 
-pub fn collect_notes(input: AdvisorNotesInput<'_>) -> Vec<String> {
+pub fn collect_notes(
+    catalog: &crate::indexes::catalog::CatalogReview<'_>,
+    input: AdvisorNotesInput<'_>,
+) -> Vec<String> {
     let mut notes = input.source_notes;
     if !input.rewrite_query_ids.is_empty() {
         notes.push(t!("view.advisor.note.rewrites", queries = input.rewrite_query_ids.join(", ")));
     }
     if !input.has_index_usage {
         notes.push(t!("view.advisor.note.no_index_usage"));
-    } else if !input.watched_long_enough {
-        let counted = input.watched_days.map(|d| format::duration(d * 86_400_000.0));
+    } else if !catalog.usage.covers_week() {
+        let counted = catalog.usage.watched_days.map(|d| format::duration(d * 86_400_000.0));
         notes.push(match (input.counters_may_be_reset, counted) {
             (true, Some(span)) => t!("view.advisor.note.counted_maybe_reset", span = span),
             (true, None) => t!("view.advisor.note.counted_maybe_reset_unknown"),
@@ -764,11 +434,14 @@ pub fn collect_notes(input: AdvisorNotesInput<'_>) -> Vec<String> {
     if !input.has_query_plans {
         notes.push(t!("view.advisor.note.no_plans"));
     }
-    if input.partition_copies > 0 {
+    // A partition's copy can remain unread because the engine prunes it.
+    // Assess the parent instead of recommending individual copies for removal.
+    let partition_copies = catalog.rows.iter().filter(|row| row.partition).count();
+    if partition_copies > 0 {
         notes.push(t!(
             "view.advisor.note.partition_copies",
-            n = input.partition_copies,
-            count = input.partition_copies.to_string()
+            n = partition_copies,
+            count = partition_copies.to_string()
         ));
     }
     if let Some((small, threshold, finding_title)) = input.small_foreign_keys {
@@ -783,8 +456,4 @@ pub fn collect_notes(input: AdvisorNotesInput<'_>) -> Vec<String> {
         notes.push(t!("view.advisor.note.skipped", n = input.skipped, count = input.skipped.to_string()));
     }
     notes
-}
-
-pub fn has_capability(capabilities: &[Capability], cap: Capability) -> bool {
-    capabilities.contains(&cap)
 }

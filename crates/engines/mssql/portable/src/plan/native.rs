@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use culprit_model::{
     EngineId, PlanPolicy, Result,
-    plan::{NativePlanFacts, PortablePlan, decode_node_map},
+    plan::{NativePlanFacts, NodeKind, PlanNode, PortablePlan, decode_node_map},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -22,9 +22,32 @@ pub struct MssqlPlanFacts {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "decode_node_map")]
     #[ts(as = "Option<BTreeMap<String, PlanPageServerIo>>", optional)]
     pub page_server_io: BTreeMap<u32, PlanPageServerIo>,
+    /// Nested-loop operator to its exact, directly prefetched inner lookup.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "decode_node_map")]
+    #[ts(as = "Option<BTreeMap<String, u32>>", optional)]
+    pub prefetched_lookups: BTreeMap<u32, u32>,
 }
 
 impl MssqlPlanFacts {
+    pub(super) fn inner_lookup(join: &PlanNode) -> Option<&PlanNode> {
+        let [_, inner] = join.children.as_slice() else { return None };
+        (join.kind == NodeKind::Join && inner.kind == NodeKind::Lookup && inner.children.is_empty()).then_some(inner)
+    }
+
+    pub fn prefetched_relations<'a>(
+        &'a self,
+        plan: &'a PortablePlan,
+    ) -> impl Iterator<Item = &'a culprit_model::PlanRelationName> {
+        plan.nodes().into_iter().filter_map(|join| {
+            let lookup = self.prefetched_lookups.get(&join.id)?;
+            let inner = Self::inner_lookup(join)?;
+            if inner.id != *lookup {
+                return None;
+            }
+            inner.names.relation.as_ref()
+        })
+    }
+
     pub fn with_current_type_schema(
         original: Option<&Self>,
         schema: Option<Box<MssqlCurrentTypeSchema>>,
@@ -48,15 +71,21 @@ impl NativePlanFacts for MssqlPlanFacts {
     }
 
     fn is_empty(&self) -> bool {
-        self.current_type_schema.is_none() && self.page_server_io.is_empty()
+        self.current_type_schema.is_none() && self.page_server_io.is_empty() && self.prefetched_lookups.is_empty()
     }
 
     fn validate(&self, plan: &PortablePlan) -> Result<()> {
-        let ids: BTreeSet<_> = plan.nodes().into_iter().map(|node| node.id).collect();
+        let tree = plan.nodes();
+        let count = tree.len();
+        let nodes: BTreeMap<_, _> = tree.into_iter().map(|node| (node.id, node)).collect();
         if plan.engine != crate::ID
+            || count != nodes.len()
             || self.is_empty()
             || self.current_type_schema.as_ref().is_some_and(|schema| !schema.is_valid())
-            || self.page_server_io.iter().any(|(id, io)| !ids.contains(id) || !io.is_valid())
+            || self.page_server_io.iter().any(|(id, io)| !nodes.contains_key(id) || !io.is_valid())
+            || self.prefetched_lookups.iter().any(|(join, lookup)| {
+                nodes.get(join).and_then(|node| Self::inner_lookup(node)).is_none_or(|inner| inner.id != *lookup)
+            })
         {
             return Err(invalid_data());
         }
@@ -72,6 +101,15 @@ impl NativePlanFacts for MssqlPlanFacts {
                 return Err(invalid_data());
             }
         }
+        let mut prefetch = BTreeMap::new();
+        for (join, lookup) in &self.prefetched_lookups {
+            if let (Some(&new_join), Some(&new_lookup)) = (old_to_new.get(join), old_to_new.get(lookup))
+                && prefetch.insert(new_join, new_lookup).is_some()
+            {
+                return Err(invalid_data());
+            }
+        }
+        self.prefetched_lookups = prefetch;
         self.page_server_io = rekeyed;
         Ok(())
     }

@@ -1,12 +1,12 @@
 //! Compose the portable usage diagnosis and the owner's invalid-index contribution in one slot.
-use super::diagnosis::{catalog_contribution, index_subject_key, search_rows, usage};
+use super::diagnosis::{catalog_contribution, index_subject_key, usage};
 use super::{
-    Capability, Category, CheckInfo, Finding, IndexStat, Snapshot, counter_days_for_rate, disabled_leading_index,
+    Capability, Category, CheckInfo, Finding, IndexStat, counter_days_for_rate, disabled_leading_index,
     redundant_indexes_in, scan_groups_in, t,
 };
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Contributed, Scan};
-use culprit_checks::indexes::{CatalogCheck, CatalogRule, catalog, unused::unread_subject_key};
+use culprit_checks::indexes::{CatalogCheck, CatalogRule, unused::unread_subject_key};
 use culprit_postgres_knowledge::family::invalid_index::{InvalidIndexCheck, InvalidIndexFacts, invalid_subject_key};
 
 const ID: &str = "unused-index";
@@ -77,7 +77,10 @@ pub(crate) fn bind_unused<'a>(
             let covered = redundant_indexes_in(snapshot, access);
             let plans = crate::CheckEngines::Admitted(source.roster()).plans();
             let scans = scan_groups_in(snapshot, access, Some(plans));
-            let rebuilt = scans.iter().filter_map(|group| disabled_leading_index(snapshot, group)).collect::<Vec<_>>();
+            let rebuilt = scans
+                .iter()
+                .filter_map(|group| disabled_leading_index(snapshot, group).map(|(_, index)| index))
+                .collect::<Vec<_>>();
             for (position, index) in snapshot.indexes.iter().enumerate() {
                 if covered.iter().any(|(covered, _)| {
                     covered.schema == index.schema && covered.table == index.table && covered.name == index.name
@@ -112,7 +115,7 @@ pub(crate) fn bind_unused<'a>(
 
 /// The unused-index findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
-pub(crate) fn unused_index(snapshot: &Snapshot) -> Vec<Finding> {
+pub(crate) fn unused_index(snapshot: &crate::SnapshotDraft) -> Vec<Finding> {
     {
         let snapshot: &crate::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -132,36 +135,4 @@ pub(crate) fn unused_index_finding_id(index: &IndexStat) -> Option<culprit_model
 
 pub(crate) fn invalid_index_finding_id(index: &IndexStat) -> Option<culprit_model::FindingId> {
     culprit_model::FindingId::new(&declaration().id, &invalid_subject_key(&index_subject_key(index))).ok()
-}
-
-/// Unread indexes in the schema view use the same test and keep foreign key backers.
-pub(super) fn unused_indexes_in(
-    snapshot: &Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-) -> Vec<&IndexStat> {
-    let rows = search_rows(snapshot);
-    let profile = access.profile();
-    let usage = usage(snapshot, profile);
-    let redundant =
-        catalog::redundant(&rows, usage, &snapshot.taken_at, profile.supports_vacuum_and_not_valid_constraints());
-    catalog::unused(&rows, usage, &snapshot.taken_at, &redundant, |i| {
-        profile.foreign_key_requires_backing_index() && backs_foreign_key(snapshot, &snapshot.indexes[i]).is_some()
-    })
-    .into_iter()
-    .map(|position| &snapshot.indexes[position])
-    .collect()
-}
-
-/// The foreign key whose columns this index leads with, if any: dropping it would leave that foreign key unindexed.
-pub(crate) fn backs_foreign_key<'a>(
-    snapshot: &'a Snapshot,
-    index: &IndexStat,
-) -> Option<&'a culprit_model::catalog::ForeignKey> {
-    let keys = index.key_names();
-    snapshot.foreign_keys.iter().find(|fk| {
-        fk.schema.eq_ignore_ascii_case(&index.schema)
-            && fk.table.eq_ignore_ascii_case(&index.table)
-            && !fk.columns.is_empty()
-            && culprit_checks::indexes::foreign_keys::leads_with_keys(&keys, index.can_seek(&fk.columns), &fk.columns)
-    })
 }

@@ -19,7 +19,7 @@ fn reports(report: &Report) -> &[TableMemoryReport] {
     report.sections.table_memory().unwrap()
 }
 fn assert_original(report: &Report, source: &CollectionDescription) {
-    let memories = culprit_core::facts::mssql::table_memory(&report.snapshot);
+    let memories = culprit_core::facts::mssql::TABLE_MEMORY.copies(&report.snapshot);
     let [RecordedOperationalRead::Captured { read }] = memories.as_slice() else { panic!() };
     assert!(read.is_valid());
     assert_eq!(&read.description, source);
@@ -27,8 +27,8 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(reports(report)[0].source.state, source.observation.snapshot().unwrap().sources[0].state);
     assert!(reports(report)[0].limitations.contains(&culprit_model::t!("view.table_memory.limit.historical")));
     assert_eq!(
-        culprit_core::facts::mssql::table_memory(report.evidence.as_ref().unwrap().collected.as_ref().unwrap()),
-        culprit_core::facts::mssql::table_memory(&report.snapshot)
+        culprit_core::facts::mssql::TABLE_MEMORY.copies(report.evidence.as_ref().unwrap().collected.as_ref().unwrap()),
+        culprit_core::facts::mssql::TABLE_MEMORY.copies(&report.snapshot)
     );
 }
 #[tokio::test]
@@ -58,11 +58,11 @@ async fn selected_table_memory_attaches_after_native_shutdown_and_replays_withou
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         assert!(
-            result
-                .populations
-                .iter()
-                .all(|report| culprit_core::facts::mssql::table_memory(&report.snapshot).is_empty()
-                    && report.sections.table_memory().is_none())
+            result.populations.iter().all(|report| culprit_core::facts::mssql::TABLE_MEMORY
+                .iter(&report.snapshot)
+                .next()
+                .is_none()
+                && report.sections.table_memory().is_none())
         );
         let expected = serde_json::to_value(result.requested.sections.table_memory()).unwrap();
         let id = result.requested.snapshot.id.clone();
@@ -128,14 +128,14 @@ async fn distinct_table_incarnations_members_and_captures_coexist_without_curren
         let second = first.next(source.clone(), rows).await;
         let mut batch = snapshots();
         let first_analysis = analyze(&first).await;
-        culprit_core::facts::mssql::set_table_memory(
+        culprit_core::facts::mssql::TABLE_MEMORY.replace_for_test(
             &mut batch.requested,
             vec![RecordedOperationalRead::Captured { read: Box::new(first_analysis.original().read().clone()) }],
         );
         let (_home, workspace, state) = second.workspace(batch, SourceShutdown::Quiescent);
         let second_analysis = second.read(ScanAttachment::TABLE_MEMORY).await;
         let report = attach(&workspace, "shop", ScanAttachment::TABLE_MEMORY, second_analysis).await.unwrap();
-        assert_eq!(culprit_core::facts::mssql::table_memory(&report.snapshot).len(), 2);
+        assert_eq!(culprit_core::facts::mssql::TABLE_MEMORY.iter(&report.snapshot).count(), 2);
         assert_eq!(reports(&report).len(), 2);
         assert_eq!(reports(&report)[1].original.as_ref().unwrap().context.partition, source.partition);
         assert_eq!(reports(&report)[1].original.as_ref().unwrap().context.target, source.target);
@@ -218,10 +218,10 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
     assert_eq!(reports(&replay)[0].native_rows, None);
     assert!(reports(&replay)[0].metrics.is_empty());
     assert!(matches!(
-        culprit_core::facts::mssql::table_memory(&replay.snapshot).as_slice(),
+        culprit_core::facts::mssql::TABLE_MEMORY.copies(&replay.snapshot).as_slice(),
         [RecordedOperationalRead::Unavailable { .. }]
     ));
-    let text = serde_json::to_string(&culprit_core::facts::mssql::table_memory(&replay.snapshot)).unwrap();
+    let text = serde_json::to_string(&culprit_core::facts::mssql::TABLE_MEMORY.copies(&replay.snapshot)).unwrap();
     for private in [
         "9007199254740993",
         "private-machine-canary",

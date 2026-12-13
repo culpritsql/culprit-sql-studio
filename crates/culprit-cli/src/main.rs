@@ -702,11 +702,7 @@ pub(crate) fn no_saved_report(connection: &str) -> Error {
 }
 
 #[cfg(test)]
-#[path = "../../../dev/test_workspace.rs"]
-mod test_home;
-
-#[cfg(test)]
-mod test_process;
+use culprit_process::fixture as test_home;
 
 #[cfg(test)]
 mod tests {
@@ -758,9 +754,9 @@ mod tests {
         ["--exact", test, "--ignored", "--nocapture"]
     }
 
-    fn spawn_stack_fixture(home: &test_home::Home, test: &str) -> test_process::CapturedChild {
-        std::fs::write(home.0.join(STACK_FIXTURE), STACK_FIXTURE).unwrap();
-        test_process::CapturedChild::spawn(home, &fixture_args(test), &[(CHILD_MARKER, Some(home.0.as_os_str()))])
+    fn spawn_stack_fixture(home: &test_home::Home, test: &str) -> test_home::CapturedChild {
+        std::fs::write(home.path().join(STACK_FIXTURE), STACK_FIXTURE).unwrap();
+        test_home::CapturedChild::spawn(home, &fixture_args(test), &[(CHILD_MARKER, Some(home.path().as_os_str()))])
             .unwrap()
     }
 
@@ -782,11 +778,11 @@ mod tests {
         home
     }
 
-    #[test]
-    fn saved_report_commands_succeed_when_main_thread_has_windows_one_mib_stack() {
+    #[tokio::test]
+    async fn saved_report_commands_succeed_when_main_thread_has_windows_one_mib_stack() {
         let home = test_home::home("small-main-stack");
         let mut child = spawn_stack_fixture(&home, "tests::saved_report_small_stack_fixture");
-        let (output, timed_out) = child.wait(CHILD_WAIT).unwrap();
+        let (output, timed_out) = child.wait(CHILD_WAIT).await.unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
             !timed_out && output.status.success() && stdout.contains("1 passed"),
@@ -795,10 +791,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn inherited_stack_marker_cannot_open_the_default_workspace() {
+    #[tokio::test]
+    async fn inherited_stack_marker_cannot_open_the_default_workspace() {
         let home = test_home::home("inherited-stack-marker");
-        let config = home.0.join("config");
+        let config = home.path().join("config");
         let default = config.join("culprit");
         std::fs::create_dir_all(&default).unwrap();
         let store = default.join("connections.toml");
@@ -809,8 +805,8 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&default, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let data = home.0.join("data");
-        let mut child = test_process::CapturedChild::spawn(
+        let data = home.path().join("data");
+        let mut child = test_home::CapturedChild::spawn(
             &home,
             &["--exact", "tests::saved_report_commands_succeed_when_main_thread_has_windows_one_mib_stack"],
             &[
@@ -818,14 +814,14 @@ mod tests {
                 ("CULPRIT_HOME", None),
                 ("XDG_CONFIG_HOME", Some(config.as_os_str())),
                 ("XDG_DATA_HOME", Some(data.as_os_str())),
-                ("HOME", Some(home.0.as_os_str())),
-                ("USERPROFILE", Some(home.0.as_os_str())),
+                ("HOME", Some(home.path().as_os_str())),
+                ("USERPROFILE", Some(home.path().as_os_str())),
                 ("APPDATA", Some(config.as_os_str())),
                 ("LOCALAPPDATA", Some(data.as_os_str())),
             ],
         )
         .unwrap();
-        let (output, timed_out) = child.wait(CHILD_WAIT).unwrap();
+        let (output, timed_out) = child.wait(CHILD_WAIT).await.unwrap();
         assert!(!timed_out && output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
         assert_eq!(std::fs::read_to_string(&store).unwrap(), canary);
@@ -836,27 +832,27 @@ mod tests {
         }
 
         let direct = test_home::home("direct-stack-child");
-        let mut child = test_process::CapturedChild::spawn(
+        let mut child = test_home::CapturedChild::spawn(
             &direct,
             &fixture_args("tests::saved_report_small_stack_fixture"),
             &[(CHILD_MARKER, Some("".as_ref())), ("CULPRIT_HOME", None), ("CULPRIT_KEYCHAIN", None)],
         )
         .unwrap();
-        let (output, timed_out) = child.wait(CHILD_WAIT).unwrap();
+        let (output, timed_out) = child.wait(CHILD_WAIT).await.unwrap();
         assert!(!timed_out && !output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stderr).contains("this fixture requires a private test home"));
     }
 
-    #[test]
-    fn child_deadline_preserves_output_and_reaps_the_stalled_fixture() {
+    #[tokio::test]
+    async fn child_deadline_preserves_output_and_reaps_the_stalled_fixture() {
         let home = test_home::home("stalled-child");
         let mut child = spawn_stack_fixture(&home, "tests::stalled_stack_fixture");
         let deadline = std::time::Instant::now() + CHILD_WAIT;
-        while !home.0.join("entered").exists() {
+        while !home.path().join("entered").exists() {
             assert!(std::time::Instant::now() < deadline && !child.exited().unwrap(), "fixture did not enter");
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
-        let (output, timed_out) = child.wait(std::time::Duration::ZERO).unwrap();
+        let (output, timed_out) = child.wait(std::time::Duration::ZERO).await.unwrap();
         assert!(timed_out && !output.status.success());
         assert!(child.exited().unwrap());
         assert!(String::from_utf8_lossy(&output.stdout).contains("stalled fixture stdout"));

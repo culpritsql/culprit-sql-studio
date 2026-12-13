@@ -3,7 +3,7 @@
 use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Contributed, Scan};
-use culprit_checks::untrusted_constraint::UntrustedConstraintDiagnosis;
+use culprit_checks::untrusted_constraint::{self, UntrustedConstraintDiagnosis};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, SnapshotBase, t};
 
@@ -11,10 +11,15 @@ const ID: &str = "untrusted-constraint";
 
 pub fn untrusted_constraint_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        id: CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.untrusted_constraint.info.title"),
         category: Category::Maintenance,
-        engines: engines.where_supported(|s| s.untrusted_or_query_family),
+        engines: engines
+            .roster()
+            .engines()
+            .filter(|owner| untrusted_constraint::applies(*owner))
+            .map(|owner| owner.id())
+            .collect(),
         requires: vec![],
         description: t!("check.untrusted_constraint.info.description"),
     }
@@ -37,4 +42,32 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::untrusted_constraint_info;
+    use culprit_model::{Profile, Roster, profile::ReportingProfile};
+    use culprit_postgres_portable::PROFILE as RELATIONAL;
+    use culprit_sqlite_portable::PROFILE as FILE;
+
+    #[test]
+    fn constraint_checks_follow_validation_support_independently_of_query_families() {
+        static VALIDATION_ONLY: Profile = Profile {
+            reporting: &ReportingProfile { query_family_grouping: None, ..*RELATIONAL.reporting },
+            ..RELATIONAL
+        };
+        static GROUPING_ONLY: Profile = Profile {
+            reporting: &ReportingProfile {
+                query_family_grouping: RELATIONAL.reporting.query_family_grouping,
+                ..*FILE.reporting
+            },
+            ..FILE
+        };
+        let roster = Roster::new([&VALIDATION_ONLY, &GROUPING_ONLY], &[]).unwrap();
+        let info = untrusted_constraint_info(crate::CheckEngines::Admitted(&roster));
+        assert_eq!(info.engines, vec![VALIDATION_ONLY.id.clone()]);
+        let families = crate::analysis::checks::tuning::query_family_info(crate::CheckEngines::Admitted(&roster));
+        assert_eq!(families.engines, vec![GROUPING_ONLY.id.clone()]);
+    }
 }

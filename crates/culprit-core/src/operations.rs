@@ -22,19 +22,6 @@ pub enum IndexUsageScope {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
-pub struct LoggedFailure {
-    pub query_id: String,
-    /// Normalized SQL only, never the failed values or the application's error message.
-    pub statement: String,
-    pub code: String,
-    pub count: f64,
-    pub first_at: Option<String>,
-    pub last_at: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
 pub struct SpaceUsage {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

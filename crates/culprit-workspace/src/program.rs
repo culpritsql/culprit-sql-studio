@@ -503,7 +503,8 @@ mod tests {
     async fn plain_ssh_omits_aws_cli_environment() {
         const CHILD: &str = "CULPRIT_TEST_PLAIN_SSH_ENV";
         if std::env::var_os(CHILD).is_none() {
-            let mut child = crate::process::test_process_command("program::tests::plain_ssh_omits_aws_cli_environment");
+            let mut child =
+                culprit_process::fixture::test_process_command("program::tests::plain_ssh_omits_aws_cli_environment");
             child
                 .env(CHILD, "1")
                 .env("AWS_PROFILE", "canary-profile")
@@ -559,7 +560,7 @@ mod tests {
     async fn ssm_ssh_forwards_aws_cli_environment_only_when_enabled() {
         const CHILD: &str = "CULPRIT_TEST_SSM_SSH_ENV";
         if std::env::var_os(CHILD).is_none() {
-            let mut child = crate::process::test_process_command(
+            let mut child = culprit_process::fixture::test_process_command(
                 "program::tests::ssm_ssh_forwards_aws_cli_environment_only_when_enabled",
             );
             child
