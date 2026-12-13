@@ -528,6 +528,20 @@ fn result_capture(original: &Original) -> DiagnosticCaptureRef {
     }
 }
 
+#[test]
+fn measured_read_requires_the_exact_execution_scope_before_admission() {
+    use crate::telemetry::RecipeExecutionAdmission;
+    let first = original_in_epoch(Some("first-process"));
+    let later = original_in_epoch(Some("next-process"));
+    let (recipe, _) = recipe(&first);
+    let select =
+        |input: Original| RecipeExecutionAdmission::for_source_read(&recipe, &input.execution.into(), &recipe.budget);
+    assert!(recipe.is_valid());
+    assert_ne!(first.execution, later.execution);
+    assert!(select(first).is_ok());
+    assert!(select(later).is_err());
+}
+
 fn recipe(original: &Original) -> (RecipeDescriptor, culprit_model::ComponentVersion) {
     let component = culprit_model::ComponentVersion::package("fixture-source-read", "1", Some("fixture-revision"));
     let receipt = RecipeCostReceipt {
