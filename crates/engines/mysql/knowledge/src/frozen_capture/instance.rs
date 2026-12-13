@@ -1,10 +1,18 @@
 //! Bind the original native population before its per-read metadata is discarded.
 
+use super::InstanceCapture;
 use crate::{
     capture_dataset::MysqlCaptureDataset, invalid, native_failures::error_log::MysqlErrorLogSnapshot, reads::Flavor,
     reads::sources, resource_discovery::InstanceRead, session_memory::SessionMemorySnapshot,
 };
+use crate::{
+    galera::{MariadbGaleraMetadata, MariadbGaleraPoint},
+    group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
+    replication_trends::ReplicationCaptureScope,
+    thread_pool::MariadbThreadGroup,
+};
 use culprit_model::{Result, SharedResourceIdentity, StateSourceCoverage};
+use culprit_protocol::captured_snapshot::population::SourcePopulation;
 use culprit_protocol::{
     CollectionSubject, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
 };
@@ -46,6 +54,82 @@ impl<D: From<MysqlCaptureDataset>> InstanceHeader<D> {
         Self::single_source(subject, InstanceRead::SessionMemory, context, coverage)
     }
 
+    pub fn galera(
+        subject: &CollectionSubject,
+        owner: InstanceCapture,
+        metadata: &MariadbGaleraMetadata,
+        point: Option<&MariadbGaleraPoint>,
+        coverage: StateSourceCoverage,
+    ) -> Result<Self> {
+        if coverage.records != u32::from(point.is_some()) {
+            return Err(invalid());
+        }
+        let header = Self::single_source(subject, InstanceRead::Galera, owner.context(), coverage)?;
+        let scope = ReplicationCaptureScope::Galera(metadata, header.snapshot.sources.first().ok_or_else(invalid)?);
+        let context = header.replication_context(&scope)?;
+        if point.is_some_and(|point| !scope.accepts_galera_point(&context, point)) {
+            return Err(invalid());
+        }
+        Ok(header)
+    }
+
+    pub fn group_replication(
+        subject: &CollectionSubject,
+        owner: InstanceCapture,
+        metadata: &MysqlGroupReplicationMetadata,
+        points: &[MysqlGroupReplicationPoint],
+        sources: Vec<StateSourceCoverage>,
+    ) -> Result<Self> {
+        let read = InstanceRead::GroupReplication;
+        let context = owner.context();
+        let snapshot = StateSnapshotDescription {
+            dataset: read.dataset(),
+            observed_from: context.observed_from,
+            observed_until: context.observed_until,
+            records: points.len().try_into().map_err(|_| invalid())?,
+            sources,
+        };
+        let header = Self::new(subject, read, context.target, context.partition, snapshot)?;
+        let scope = ReplicationCaptureScope::Group(metadata, &header.snapshot.sources);
+        let context = header.replication_context(&scope)?;
+        // The header fixes the total. Accounting for every row enforces each
+        // source's independent limit regardless of row ordering.
+        let mut population = SourcePopulation::new(&header.snapshot.sources).map_err(|_| invalid())?;
+        for point in points {
+            population.claim(point.source()).map_err(|_| invalid())?;
+            if !scope.accepts_group_point(&context, point) {
+                return Err(invalid());
+            }
+        }
+        Ok(header)
+    }
+
+    fn replication_context(&self, scope: &ReplicationCaptureScope<'_>) -> Result<NativeReadContext> {
+        scope
+            .bind(
+                &self.target,
+                &self.partition,
+                self.source,
+                &culprit_model::SourceContinuity::Unverified,
+                &self.snapshot,
+            )
+            .ok_or_else(invalid)
+    }
+
+    pub fn thread_pool(
+        subject: &CollectionSubject,
+        owner: InstanceCapture,
+        groups: &[MariadbThreadGroup],
+        coverage: StateSourceCoverage,
+    ) -> Result<Self> {
+        if !crate::instance::identifies(Flavor::Mariadb, &owner.member)
+            || !MariadbThreadGroup::matches_population(groups, &coverage)
+        {
+            return Err(invalid());
+        }
+        Self::single_source(subject, InstanceRead::ThreadPool, owner.context(), coverage)
+    }
+
     fn single_source(
         subject: &CollectionSubject,
         read: InstanceRead,
@@ -53,10 +137,35 @@ impl<D: From<MysqlCaptureDataset>> InstanceHeader<D> {
         coverage: StateSourceCoverage,
     ) -> Result<Self> {
         let snapshot = StateSnapshotDescription::single_source(read.dataset(), &context, coverage)?;
-        if !subject.accepts(&context.target) {
+        Self::new(subject, read, context.target, context.partition, snapshot)
+    }
+
+    fn new(
+        subject: &CollectionSubject,
+        read: InstanceRead,
+        target: CollectionTarget,
+        partition: SourcePartition,
+        snapshot: StateSnapshotDescription<DatasetFields<D>>,
+    ) -> Result<Self> {
+        if !subject.accepts(&target) || !partition.is_qualified_for(&target) {
             return Err(invalid());
         }
-        Ok(Self { target: context.target, partition: context.partition, source: read.capture_source(), snapshot })
+        Ok(Self { target, partition, source: read.capture_source(), snapshot })
+    }
+}
+
+impl InstanceCapture {
+    fn context(self) -> NativeReadContext {
+        NativeReadContext {
+            partition: SourcePartition::InstanceLocal {
+                member: Some(self.member.clone()),
+                epoch: Some(self.process_epoch),
+            },
+            target: CollectionTarget::Shared(self.member),
+            observed_from: self.observed_from,
+            observed_until: self.observed_until,
+            database_writable: None,
+        }
     }
 }
 

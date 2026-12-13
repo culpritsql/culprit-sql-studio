@@ -10,8 +10,7 @@ use culprit_mysql_knowledge::group_replication::MysqlGroupReplicationPoint;
 
 pub fn group_point_fits_source(point: &MysqlGroupReplicationPoint, source: &CollectionDescription) -> bool {
     let Some(original) = source.replication_original() else { return false };
-    let ReplicationCaptureScope::Group(metadata) = original.scope else { return false };
-    point.fits_capture(metadata, &original.context.observed_from, &original.context.observed_until)
+    original.scope.accepts_group_point(&original.context, point)
 }
 
 pub fn group_replication_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
