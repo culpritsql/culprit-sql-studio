@@ -100,6 +100,11 @@ fn denied_shared_memory_remains_declared_but_does_not_remove_other_instance_sour
     ]);
     let (source, counters) = decode(&row, &meta, Selection::Instance).unwrap();
     assert_eq!(source, super::super::memory::SOURCE_NAME);
+    let started_at = culprit_model::time::canonical_time(&meta.started_at).unwrap();
+    let belongs_to =
+        |selected| crate::operational::belongs_to(selected, &counters, &meta.database_oid_string(), &started_at);
+    assert!(belongs_to(&source));
+    assert!(!belongs_to(crate::operational::ARCHIVER_SOURCE));
     assert_eq!(counters.properties["name"], "Buffer Blocks");
     assert_eq!(counters.counters[0].value.integer(), Some(8192));
     assert!(decode(&row, &meta, Selection::Database).is_err());

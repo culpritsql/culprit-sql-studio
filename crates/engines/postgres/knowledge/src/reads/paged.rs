@@ -13,8 +13,8 @@ use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
 use culprit_model::{Error, ErrorCode, ResolvedEngine, Result, SharedResourceIdentity};
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, SnapshotRecheck, SnapshotScope,
-    SourcePartition,
+    CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SnapshotRecheck,
+    SnapshotScope, SourcePartition,
     text_query::{ArrayParameter, QueryRead, ReadBinding, Row, check_declaration_limit},
 };
 
@@ -134,6 +134,34 @@ impl PageRequest {
         }
     }
 
+    fn header(
+        &self,
+        meta: &Metadata,
+        target: CollectionTarget,
+        execution: Option<NativeReadContext>,
+    ) -> Result<PageHeader> {
+        Ok(PageHeader {
+            partition: if matches!(self.recipe, Recipe::Statements | Recipe::Definitions | Recipe::Replication) {
+                execution.as_ref().map_or(SourcePartition::Target, |execution| execution.partition.clone())
+            } else if let CollectionTarget::Shared(owner) = &target {
+                SourcePartition::InstanceLocal { member: Some(owner.clone()), epoch: Some(meta.activity_epoch()) }
+            } else {
+                SourcePartition::Target
+            },
+            database_oid: meta.database_oid_string(),
+            postmaster_started_at: culprit_model::time::canonical_time(&meta.started_at)?,
+            target,
+            read: self.recipe,
+            settings: self.settings(meta.version),
+            standby: meta.standby,
+            sources: rows::sources(self.recipe, meta),
+            execution,
+            observed_from: meta.at.clone(),
+            owner: self.owner,
+            max_sql_bytes: self.budget.max_sql_bytes as usize,
+        })
+    }
+
     pub async fn describe(
         self,
         io: &mut impl QueryRead,
@@ -166,24 +194,7 @@ impl PageRequest {
             parameter: matches!(self.recipe, Recipe::Settings).then(native::settings::capture_parameter),
         };
         let execution = acquisition.as_ref().map(native::local_context::Context::read_context).transpose()?;
-        let header = PageHeader {
-            partition: if matches!(self.recipe, Recipe::Statements | Recipe::Definitions | Recipe::Replication) {
-                execution.as_ref().map_or(SourcePartition::Target, |execution| execution.partition.clone())
-            } else if let Some(owner) = &instance {
-                SourcePartition::InstanceLocal { member: Some(owner.clone()), epoch: Some(meta.activity_epoch()) }
-            } else {
-                SourcePartition::Target
-            },
-            target,
-            read: self.recipe,
-            settings: self.settings(meta.version),
-            standby: meta.standby,
-            sources: rows::sources(self.recipe, &meta),
-            execution,
-            observed_from: meta.at.clone(),
-            owner: self.owner,
-            max_sql_bytes: self.budget.max_sql_bytes as usize,
-        };
+        let header = self.header(&meta, target, execution)?;
 
         let observation =
             PageObservation { request: self, metadata: meta, instance, memory_access, acquisition, rows_read: 0 };

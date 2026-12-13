@@ -5,7 +5,8 @@ use crate::{
     retention::{RetentionCoverage, RetentionObservation},
 };
 use culprit_model::{
-    NativeQueryIdentity, ResolvedEngine, catalog::NativeCatalogCounters, native_counters::NativeCounterSet,
+    MeasurementScope, NativeQueryIdentity, ResolvedEngine, catalog::NativeCatalogCounters,
+    native_counters::NativeCounterSet,
 };
 use culprit_protocol::{
     CatalogDefinitionKind, CollectionStop, CollectionTarget, NativeReadContext, SnapshotRecord, SourcePartition,
@@ -81,6 +82,8 @@ pub struct PageHeader {
     pub execution: Option<NativeReadContext>,
     pub settings: Option<crate::settings::cohort::PostgresSettingsContext>,
     pub(crate) standby: bool,
+    pub(crate) database_oid: String,
+    pub(crate) postmaster_started_at: String,
     pub observed_from: String,
     pub sources: Vec<String>,
     pub(crate) owner: ResolvedEngine,
@@ -90,10 +93,52 @@ pub struct PageHeader {
 impl PageHeader {
     /// Several catalog reads share a view, so a source name alone does not establish a row's dataset.
     pub fn qualify(&self, row: PageRow) -> culprit_model::Result<SnapshotRecord<PageRow>> {
-        let source = self.read.source_for(&row)?.to_owned();
+        let source = self.read.source_for(&row)?;
+        if !self.sources.iter().any(|declared| declared == source) || !self.belongs_to_capture(&row) {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        let source = source.to_owned();
         let complete_scope =
             self.read != PageRead::Cleanup || crate::retention::read::scope_complete(&source, self.standby);
         Ok(SnapshotRecord { source, record: row, complete_scope })
+    }
+
+    fn owns_statement(&self, identity: &NativeQueryIdentity) -> bool {
+        identity.qualifiers.get("dbid") == Some(&self.database_oid)
+            && identity.qualifiers.get("postmaster_started_at") == Some(&self.postmaster_started_at)
+    }
+
+    fn owns_catalog_row(&self, identity: &culprit_model::NativeIdentity) -> bool {
+        identity.qualifiers.get("database_oid") == Some(&self.database_oid)
+    }
+
+    fn belongs_to_capture(&self, row: &PageRow) -> bool {
+        match row {
+            PageRow::StatementCounters(sample) => {
+                sample.member.is_none()
+                    && sample.scope == MeasurementScope::Database
+                    && self.owns_statement(&sample.identity)
+            }
+            PageRow::StatementDefinition(identity, _) => self.owns_statement(identity),
+            PageRow::Catalog(kind, evidence) => {
+                let catalog = evidence.catalog();
+                catalog.object_type == kind.object_type() && self.owns_catalog_row(&catalog.identity)
+            }
+            PageRow::Index(index) => {
+                index.catalog.object_type == INDEXES && self.owns_catalog_row(&index.catalog.identity)
+            }
+            PageRow::Sequence(sequence) => {
+                sequence.catalog.object_type == crate::catalog_scan::SEQUENCE_OBJECT
+                    && self.owns_catalog_row(&sequence.catalog.identity)
+            }
+            PageRow::Table(table) => self.owns_catalog_row(&table.identity),
+            PageRow::Counters(source, counters) => {
+                crate::operational::belongs_to(source, counters, &self.database_oid, &self.postmaster_started_at)
+            }
+            PageRow::Setting(_) | PageRow::Retention(_) | PageRow::RetentionCoverage(_) | PageRow::Replication(_) => {
+                true
+            }
+        }
     }
 
     pub fn statement(

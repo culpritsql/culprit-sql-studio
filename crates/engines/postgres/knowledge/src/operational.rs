@@ -116,6 +116,22 @@ pub fn source_scope(source: &str) -> MeasurementScope {
     }
 }
 
+/// Session rows carry the database identity. Instance counters and shared-memory
+/// allocations carry the postmaster epoch, with a separate native key per allocation.
+pub(crate) fn belongs_to(source: &str, set: &NativeCounterSet, database_oid: &str, started_at: &str) -> bool {
+    let identity = &set.identity;
+    let qualifier = |name: &str| identity.qualifiers.get(name).map(String::as_str);
+    let native = if source == memory::SOURCE_NAME {
+        qualifier("native_object") == Some(memory::NATIVE_OBJECT)
+    } else {
+        identity.id == source
+    };
+    native
+        && set.scope == source_scope(source)
+        && qualifier("postmaster_started_at") == Some(started_at)
+        && qualifier("dbid") == (set.scope == MeasurementScope::Database).then_some(database_oid)
+}
+
 pub fn selected_query(
     meta: &Metadata,
     limit: usize,

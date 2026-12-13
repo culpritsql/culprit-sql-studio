@@ -6,18 +6,17 @@ use crate::{
 use culprit_protocol::CatalogDefinitionKind;
 
 fn header(recipe: Recipe, meta: &Metadata) -> PageHeader {
-    PageHeader {
-        read: recipe,
-        target: meta.database.clone().into(),
-        partition: SourcePartition::Target,
-        execution: None,
-        settings: None,
-        standby: meta.standby,
-        observed_from: meta.at.clone(),
-        sources: rows::sources(recipe, meta),
+    PageRequest {
         owner: crate::reads::fixture_owner(),
-        max_sql_bytes: 1024,
+        subject: CollectionSubject::Database,
+        budget: CollectionBudget::upper_limits(),
+        host: "localhost".into(),
+        port: 5432,
+        recipe,
+        required_major: None,
     }
+    .header(meta, meta.database.clone().into(), None)
+    .unwrap()
 }
 
 #[test]
