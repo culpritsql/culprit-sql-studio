@@ -1041,6 +1041,7 @@ keys = [
   "check.held_cleanup.title.sqlite",
   "check.unindexed_fk.caveat.sqlite_key",
   "check.unindexed_fk.caveat.sqlite_keys",
+  "check.unindexed_fk.sqlite.verify_explain",
   "check.unstable_query.summary.sqlite",
   "common.bring_back.sqlite",
   "ui.schema_model.virtual_missing",

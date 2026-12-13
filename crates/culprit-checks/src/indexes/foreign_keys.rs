@@ -7,13 +7,7 @@ use culprit_model::finding::{ElapsedTimeExplanation, FindingRole, IndexAdviceRol
 use culprit_model::workload::QueryStat;
 use wording::{BetweenScans, IndexWriteCost};
 
-#[derive(Clone, Copy)]
-pub struct ForeignKeyWords {
-    pub explain: fn(usize, &str, &str, &str) -> String,
-    pub opt_in: fn() -> String,
-    pub pattern_opt_in: fn() -> String,
-    pub concurrent_create: fn() -> String,
-}
+use culprit_check_kit::engine_policy::{AnalysisPolicies, ForeignKeyWords};
 
 /// A statement that uses the key. Its position belongs to the original workload.
 /// Only an admitted plan that reads the child by this key establishes a slowdown.
@@ -36,7 +30,13 @@ pub struct ForeignKeyCheck<'a, M> {
 }
 
 impl<'a, M: Measurements> ForeignKeyCheck<'a, M> {
-    pub fn bind(catalog: AdmittedCatalog<'a>, host: M, id: culprit_model::CheckId, words: ForeignKeyWords) -> Self {
+    pub fn bind(
+        catalog: AdmittedCatalog<'a>,
+        host: M,
+        id: culprit_model::CheckId,
+        policies: &AnalysisPolicies,
+    ) -> Self {
+        let words = policies.foreign_key_words(catalog.server.engine());
         Self { catalog, host, declaration: declaration(id), words }
     }
 }
@@ -720,8 +720,10 @@ fn word_key(k: &UnindexedKey<'_>, wording: ForeignKeyWords) -> Words {
             child = &child
         ));
     }
-    if k.opt_in {
-        words.caveats.push((wording.opt_in)());
+    if k.opt_in
+        && let Some(note) = wording.opt_in
+    {
+        words.caveats.push(note());
     }
     set_label(&mut words, t!("check.unindexed_fk.impact", rows = format::count(k.rows)));
     if let Some(impact) = &k.impact {
@@ -753,7 +755,7 @@ fn word_key(k: &UnindexedKey<'_>, wording: ForeignKeyWords) -> Words {
         k.slowed.first().map(|query| query.id.as_str()),
         k.slowed.len(),
         &k.index_name,
-        wording.explain,
+        wording,
     );
     if let Some(i) = k.filtered_index {
         words.caveats.push(filtered_caveat(i, &parent));
@@ -767,13 +769,16 @@ pub fn fk_verify(
     first: Option<&str>,
     n: usize,
     name: &str,
-    explain: fn(usize, &str, &str, &str) -> String,
+    wording: ForeignKeyWords,
 ) -> Vec<String> {
     let child = format!("{}.{}", fk.schema, fk.table);
     let parent = format!("{}.{}", fk.ref_schema, fk.ref_table);
     let mut out = Vec::new();
     if let Some(first) = first {
-        out.push(explain(n, first, &child, name));
+        out.push(match wording.explain {
+            Some(explain) => explain(n, first, &child, name),
+            None => t!("check.unindexed_fk.verify.explain", n = n, query = first, child = &child, index = name),
+        });
     }
     out.push(t!("check.unindexed_fk.verify.rescan", parent = &parent, child = &child));
     // What the statements behind the share show: their time a run, which on running totals only two scans show.
@@ -985,12 +990,16 @@ fn word_pattern(p: &UnindexedPattern<'_>, wording: ForeignKeyWords) -> Words {
     summary.push(t!("check.unindexed_fk.summary.pattern_habit"));
     words.summary = summary.join(" ");
     set_label(&mut words, t!("check.unindexed_fk.impact.pattern", unindexed = &unindexed, total = &total));
-    if p.opt_in {
-        words.caveats.push((wording.pattern_opt_in)());
+    if p.opt_in
+        && let Some(note) = wording.pattern_opt_in
+    {
+        words.caveats.push(note());
     }
     let mut fix = vec![t!("check.unindexed_fk.fix.pattern")];
-    if p.concurrently {
-        fix.push((wording.concurrent_create)());
+    if p.concurrently
+        && let Some(note) = wording.concurrent_create
+    {
+        fix.push(note());
     }
     words.fix = Some(Fix {
         summary: fix.join(" "),
