@@ -119,19 +119,29 @@ fn stamp_labels(
     snapshot.redaction_stamps = Some(stamps);
 }
 
-/// Only checked findings may supply the subject of a public finding ID. A selector
-/// submitted by a caller must never enter this collection.
-pub(crate) fn stamp_finding_ids(report: &mut culprit_core::Report, ingress: &RedactionIngress) {
+/// Only the completed analysis can introduce new finding and job links. Caller-supplied
+/// selectors are never added. Source labels already stamped at intake keep their tokens.
+pub(crate) fn stamp_report_ids(report: &mut culprit_core::Report, ingress: &RedactionIngress) {
     let Some(stamps) = report.snapshot.redaction_stamps.as_mut() else { return };
     if stamps.is_already_shared() {
         return;
     }
     let issued = stamps.lookup();
     let mut derived = BTreeMap::new();
-    for (_, raw) in report.findings.iter().filter_map(crate::presentation::mask::finding_mask_input) {
-        let kind = SensitiveKind::NativeIdentity;
-        if issued.token(kind, raw).is_none() {
+    let mut record = |kind, raw: &str| {
+        if !raw.is_empty() && issued.token(kind, raw).is_none() {
             derived.entry((kind, raw.to_owned())).or_insert_with(|| ingress.stamp_kind(kind, raw));
+        }
+    };
+    for (_, raw) in report.findings.iter().filter_map(crate::presentation::mask::finding_mask_input) {
+        record(SensitiveKind::NativeIdentity, raw);
+    }
+    if let Some(jobs) = report.sections.jobs() {
+        for row in &jobs.rows {
+            record(SensitiveKind::ObservationId, &row.observation_key);
+            if let Some(job) = &row.job_id {
+                record(SensitiveKind::NativeIdentity, job);
+            }
         }
     }
     stamps.extend_derived(derived);

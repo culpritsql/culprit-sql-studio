@@ -379,7 +379,7 @@ fn run_with<T>(
 ) -> culprit_model::error::Result<(Report, T)> {
     let mut report = analyze(*input.snapshot)?;
     if let Some(ingress) = input.finding_ingress {
-        crate::redaction_ingress::stamp_finding_ids(&mut report, &ingress);
+        crate::redaction_ingress::stamp_report_ids(&mut report, &ingress);
     }
     if let Some(p) = &mut report.provenance {
         p.origin = input.origin;
