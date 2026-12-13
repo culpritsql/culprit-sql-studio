@@ -3,7 +3,12 @@ use super::evidence::{
     SchedulerRow, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TimescaleJobPoint, TimescaleJobRunVisibility,
     TimescaleJobViewKind, TimescaleJobsMetadata, TimescaleJobsSnapshot,
 };
-use culprit_model::{Error, JobEntryRow, Result, SourceOutcome, dialect::Dialect, format, locate_error, t};
+use culprit_model::{
+    Error, JobEntryRow, Result, SourceOutcome,
+    dialect::Dialect,
+    i18n::{MessageValue, ReportText},
+    locate_error, message, t,
+};
 use std::collections::BTreeMap;
 
 pub enum ScheduleEntry {
@@ -13,9 +18,9 @@ pub enum ScheduleEntry {
 }
 
 pub struct SchedulePresentation {
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
+    pub title: ReportText,
+    pub summary: ReportText,
+    pub limitations: Vec<ReportText>,
     pub sources: Vec<SourceOutcome>,
     pub entries: Vec<ScheduleEntry>,
 }
@@ -89,52 +94,52 @@ impl TimescaleJobPoint<'_> {
 }
 
 impl TimescaleJobsMetadata {
-    fn report_limitations(&self, read_complete: bool, entries_limited: bool, duplicate_ids: bool) -> Vec<String> {
+    fn report_limitations(&self, read_complete: bool, entries_limited: bool, duplicate_ids: bool) -> Vec<ReportText> {
         let mut limitations = vec![
-            t!("view.jobs.limit.point"),
-            t!("view.jobs.limit.history"),
-            t!("view.jobs.limit.worker"),
-            t!("view.jobs.limit.labels"),
-            t!("view.jobs.limit.schedule"),
+            message!("view.jobs.limit.point"),
+            message!("view.jobs.limit.history"),
+            message!("view.jobs.limit.worker"),
+            message!("view.jobs.limit.labels"),
+            message!("view.jobs.limit.schedule"),
         ];
         if self.run_visibility != TimescaleJobRunVisibility::DatabaseOwner {
-            limitations.push(t!("view.jobs.limit.visibility"));
+            limitations.push(message!("view.jobs.limit.visibility"));
         }
         if self.successful_runs_logged != Some(true) {
-            limitations.push(t!("view.jobs.limit.logging"));
+            limitations.push(message!("view.jobs.limit.logging"));
         }
         if self.available(TimescaleJobViewKind::ContinuousAggregates) {
-            limitations.push(t!("view.jobs.continuous_aggregates.limit"));
+            limitations.push(message!("view.jobs.continuous_aggregates.limit"));
         }
         if !self.available(TimescaleJobViewKind::Statistics) {
-            limitations.push(t!("view.jobs.limit.statistics"));
+            limitations.push(message!("view.jobs.limit.statistics"));
         }
         if !read_complete {
-            limitations.push(t!("view.jobs.limit.read"));
+            limitations.push(message!("view.jobs.limit.read"));
         }
         if entries_limited {
-            limitations.push(t!("view.jobs.limit.presentation"));
+            limitations.push(message!("view.jobs.limit.presentation"));
         }
         if duplicate_ids {
-            limitations.push(t!("view.jobs.limit.duplicates"));
+            limitations.push(message!("view.jobs.limit.duplicates"));
         }
-        limitations
+        limitations.into_iter().map(ReportText::from).collect()
     }
-    fn report_summary(&self, row_count: usize, has_aggregate_configuration: bool) -> (String, String) {
+    fn report_summary(&self, row_count: usize, has_aggregate_configuration: bool) -> (ReportText, ReportText) {
         let title = if has_aggregate_configuration {
-            t!("view.jobs.continuous_aggregates.report_title")
+            message!("view.jobs.continuous_aggregates.report_title")
         } else {
-            t!("view.jobs.title")
+            message!("view.jobs.title")
         };
         let summary = if self.extension.is_none() {
-            t!("view.jobs.summary.not_installed")
+            message!("view.jobs.summary.not_installed")
         } else if row_count == 0 {
-            t!("view.jobs.summary.empty")
+            message!("view.jobs.summary.empty")
         } else if has_aggregate_configuration {
-            t!("view.jobs.continuous_aggregates.summary")
+            message!("view.jobs.continuous_aggregates.summary")
         } else {
-            t!("view.jobs.summary.rows", n = row_count, count = format::digits(row_count.to_string()))
+            message!("view.jobs.summary.rows", n = row_count, count = MessageValue::Digits(row_count.to_string()))
         };
-        (title, summary)
+        (title.into(), summary.into())
     }
 }

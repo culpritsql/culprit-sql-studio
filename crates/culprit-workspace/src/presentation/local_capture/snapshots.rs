@@ -134,14 +134,12 @@ fn jobs(
             }))
         })
         .collect::<Result<Vec<_>>>()?;
-    let summary_text = match policy.filter(|policy| !policy.allows_original()) {
-        Some(policy) => policy.opaque(&report.summary).to_owned(),
-        None => report.summary.clone(),
+    let project = |value: &culprit_model::i18n::ReportText| match policy {
+        Some(policy) => crate::presentation::mask::project_report_text(value, policy, masker),
+        None => value.clone(),
     };
-    let limitations = match policy.filter(|policy| !policy.allows_original()) {
-        Some(policy) => report.limitations.iter().map(|line| policy.opaque(line).to_owned()).collect::<Vec<_>>(),
-        None => report.limitations.clone(),
-    };
+    let summary_text = project(&report.summary);
+    let limitations = report.limitations.iter().map(project).collect::<Vec<_>>();
     let mut value =
         summary(section.header.title.text(), &summary_text, None, &None, &limitations, section.rows.len(), entries);
     value["coverage"] = json!(section.header);

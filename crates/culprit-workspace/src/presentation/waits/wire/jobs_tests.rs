@@ -223,8 +223,8 @@ fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
     stale.rows[0].entry.explanation = "STALE-PRIVATE-EXPLANATION".into();
     report.set_jobs(Some(Box::new(stale)));
     let mut stale = report.sections.job_history().unwrap().clone();
-    stale.title = "STALE-PRIVATE-TITLE".into();
-    stale.summary = "STALE-PRIVATE-SUMMARY".into();
+    stale.title = culprit_model::i18n::ReportText::display_only("STALE-PRIVATE-TITLE");
+    stale.summary = culprit_model::i18n::ReportText::display_only("STALE-PRIVATE-SUMMARY");
     stale.native_rows = 999;
     stale.entries[0].row.metrics.push(Metric::said_text("view.jobs.metric.total_runs", "STALE-PRIVATE-COUNT"));
     report.put_shared_fixture(culprit_core::SharedDetail::JobHistory(Box::new(stale)));
@@ -443,7 +443,7 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
             _ => None,
         },
         |detail| {
-            detail.summary = "PRIVATE-AGENT-CACHED-PROSE".into();
+            detail.summary = culprit_model::i18n::ReportText::display_only("PRIVATE-AGENT-CACHED-PROSE");
         },
     );
     let mut output = json!({});

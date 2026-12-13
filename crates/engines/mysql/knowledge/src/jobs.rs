@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     EngineOwners, Metric, Result, SourceState, UtcInstant, catalog_key,
+    i18n::{MessageValue, ReportText},
     ids::valid_evidence_key,
     message, parse_utc_instant,
     sections::{JobEntryRow, SectionEntry},
@@ -379,9 +380,9 @@ impl MysqlScheduledEvent {
 
 /// Event catalog rows and their limitations come from the same admitted native read.
 pub struct EventsPresentation {
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
+    pub title: ReportText,
+    pub summary: ReportText,
+    pub limitations: Vec<ReportText>,
     pub rows: Vec<JobEntryRow>,
 }
 
@@ -398,48 +399,57 @@ pub fn present(
     let [coverage] = sources.as_slice() else { return Err(invalid()) };
     let scope = &read.description.scope;
     let mut limitations = vec![
-        t!("view.mysql_events.limit.outcome"),
-        t!("view.mysql_events.limit.scope"),
-        t!("view.mysql_events.limit.clock"),
-        t!("view.mysql_events.limit.setting"),
+        message!("view.mysql_events.limit.outcome"),
+        message!("view.mysql_events.limit.scope"),
+        message!("view.mysql_events.limit.clock"),
+        message!("view.mysql_events.limit.setting"),
     ];
     match coverage.error_code {
-        Some(culprit_model::ErrorCode::PermissionDenied) => limitations.push(t!("view.mysql_events.limit.denied")),
-        Some(culprit_model::ErrorCode::Unsupported) => limitations.push(t!("view.mysql_events.limit.unsupported")),
-        Some(_) => limitations.push(t!("view.mysql_events.limit.failed")),
+        Some(culprit_model::ErrorCode::PermissionDenied) => {
+            limitations.push(message!("view.mysql_events.limit.denied"))
+        }
+        Some(culprit_model::ErrorCode::Unsupported) => {
+            limitations.push(message!("view.mysql_events.limit.unsupported"))
+        }
+        Some(_) => limitations.push(message!("view.mysql_events.limit.failed")),
         None => {}
     }
     if !scope.database_event_visibility {
-        limitations.push(t!("view.mysql_events.limit.visibility"));
+        limitations.push(message!("view.mysql_events.limit.visibility"));
     }
     if !read.read_complete {
-        limitations.push(t!("view.jobs.limit.read"));
+        limitations.push(message!("view.jobs.limit.read"));
     }
     if coverage.state == SourceState::Partial {
-        limitations.push(t!("view.mysql_events.limit.partial"));
+        limitations.push(message!("view.mysql_events.limit.partial"));
     }
     if read.rows.len() > limit {
-        limitations.push(t!("view.jobs.limit.presentation"));
+        limitations.push(message!("view.jobs.limit.presentation"));
     }
     Ok(EventsPresentation {
-        title: t!("view.mysql_events.title"),
-        summary: t!(
+        title: message!("view.mysql_events.title").into(),
+        summary: message!(
             "view.mysql_events.summary",
             setting = setting_label(scope.scheduler_setting),
             at = scope.scheduler_observed_at.as_str(),
-            zone = scope.session_time_zone.as_deref().unwrap_or(&t!("view.mysql_events.unknown"))
-        ),
-        limitations,
+            zone = scope.session_time_zone.as_ref().map(MessageValue::from).unwrap_or_else(unknown)
+        )
+        .into(),
+        limitations: limitations.into_iter().map(ReportText::from).collect(),
         rows,
     })
 }
 
-fn setting_label(setting: Option<MysqlEventSchedulerSetting>) -> String {
+fn unknown() -> MessageValue {
+    message!("view.mysql_events.unknown").into()
+}
+
+fn setting_label(setting: Option<MysqlEventSchedulerSetting>) -> MessageValue {
     match setting {
         Some(MysqlEventSchedulerSetting::On) => "ON".into(),
         Some(MysqlEventSchedulerSetting::Off) => "OFF".into(),
         Some(MysqlEventSchedulerSetting::Disabled) => "DISABLED".into(),
-        _ => t!("view.mysql_events.unknown"),
+        _ => unknown(),
     }
 }
 

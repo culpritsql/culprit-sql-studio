@@ -1,7 +1,7 @@
 //! Interpret the clocks, status and stored step name of an original SQL Agent history row.
 use super::MssqlAgentHistory;
 use chrono::{NaiveDate, NaiveTime};
-use culprit_model::{JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionStatus, t};
+use culprit_model::{JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionStatus, i18n::Message, message};
 
 impl MssqlAgentHistory {
     pub fn execution_status(&self) -> JobExecutionStatus {
@@ -15,14 +15,14 @@ impl MssqlAgentHistory {
         }
     }
 
-    pub fn history_explanation(&self) -> String {
+    pub fn history_explanation(&self) -> Message {
         match self.execution_status() {
-            JobExecutionStatus::Failed => t!("view.mssql_agent_jobs.history.failed"),
-            JobExecutionStatus::Succeeded => t!("view.mssql_agent_jobs.history.succeeded"),
-            JobExecutionStatus::Retry => t!("view.mssql_agent_jobs.history.retry"),
-            JobExecutionStatus::Cancelled => t!("view.mssql_agent_jobs.history.cancelled"),
-            JobExecutionStatus::InProgress => t!("view.mssql_agent_jobs.history.in_progress"),
-            JobExecutionStatus::Unknown => t!("view.mssql_agent_jobs.history.unknown"),
+            JobExecutionStatus::Failed => message!("view.mssql_agent_jobs.history.failed"),
+            JobExecutionStatus::Succeeded => message!("view.mssql_agent_jobs.history.succeeded"),
+            JobExecutionStatus::Retry => message!("view.mssql_agent_jobs.history.retry"),
+            JobExecutionStatus::Cancelled => message!("view.mssql_agent_jobs.history.cancelled"),
+            JobExecutionStatus::InProgress => message!("view.mssql_agent_jobs.history.in_progress"),
+            JobExecutionStatus::Unknown => message!("view.mssql_agent_jobs.history.unknown"),
         }
     }
 
