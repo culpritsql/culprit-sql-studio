@@ -7,7 +7,7 @@
 use super::workspace::{Home, cli, home};
 use culprit_workspace::reports::fixtures::ReportFixture;
 use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::process::Output;
 
 #[path = "../../../tests/support/paths.rs"]
 mod paths;
@@ -52,25 +52,17 @@ fn run(home: &Home, args: &[&str], stdin: Option<&str>) -> String {
     if !output.status.success() {
         said.push_str(&format!("[exit {}]\n", output.status.code().unwrap_or(-1)));
     }
-    let said = paths::normalize(&said, &[(&repo(), "<repo>"), (&home.0, "<home>")]);
+    let said = paths::normalize(&said, &[(&repo(), "<repo>"), (home.path(), "<home>")]);
     without_ages(&said)
 }
 
 fn execute(home: &Home, args: &[&str], stdin: Option<&str>) -> Output {
-    let mut command = cli(home);
-    command
-        .args(args)
-        .env("NO_COLOR", "1")
-        .env_remove("CULPRIT_LANG")
-        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().expect("the culprit binary");
-    if let Some(text) = stdin {
-        use std::io::Write;
-        child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    let command = cli(home).args(args).env("NO_COLOR", "1").env_remove("CULPRIT_LANG");
+    match stdin {
+        Some(text) => command.output_with_input(text.as_bytes()),
+        None => command.output(),
     }
-    child.wait_with_output().unwrap()
+    .expect("the culprit binary")
 }
 
 /// `text` is what `tests/said/<name>.txt` holds, word for word; with `CULPRIT_PIN_RECORD` set, it is written there.
@@ -234,7 +226,7 @@ fn sqlite_add_rejects_credentials_without_echoing_or_saving_the_input() {
     let h = home("sqlite-input");
     let saved = execute(&h, &["--format", "json", "conn", "add", "keep", "--no-test", "--url", "sqlite:keep.db"], None);
     assert!(saved.status.success());
-    let file = h.0.join("connections.toml");
+    let file = h.path().join("connections.toml");
     let before = std::fs::read(&file).unwrap();
     let result = execute(
         &h,
@@ -264,7 +256,7 @@ fn sqlite_add_rejects_credentials_without_echoing_or_saving_the_input() {
 fn audit_displays_hypothetical_statements_in_request_order() {
     let h = home("audit-indexes");
     std::fs::write(
-        h.0.join("connections.toml"),
+        h.path().join("connections.toml"),
         "[connections.shop]\nengine = 'postgres'\nhost = 'fixture.invalid'\nenvironment = 'local'\n",
     )
     .unwrap();
@@ -275,7 +267,7 @@ fn audit_displays_hypothetical_statements_in_request_order() {
         "with_indexes": ["CREATE INDEX by_total ON shop.orders (total)", "CREATE INDEX by_status ON shop.orders (status)"],
     });
     let entry = serde_json::from_value(row).unwrap();
-    culprit_workspace::Workspace::open_in(&h.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+    culprit_workspace::Workspace::open_in(h.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .audit(&entry)
         .unwrap();
     let output = run(&h, &["--format", "text", "audit"], None);
@@ -437,7 +429,7 @@ fn snapshot_with_sessions_issue(directory: &Path, also_docdb: bool) -> PathBuf {
 #[test]
 fn waits_file_text_keeps_a_withheld_sessions_source_visible_without_a_raw_carrier() {
     let h = home("waits-sessions-source-text");
-    let path = snapshot_with_sessions_issue(&h.0, false);
+    let path = snapshot_with_sessions_issue(h.path(), false);
     let output = run(&h, &["--format", "text", "waits", "--file", path.to_str().unwrap()], None);
     assert!(!output.contains("[exit"), "{output}");
     assert!(output.contains(&culprit_model::t!("view.connection_outcomes.invalid")), "{output}");
@@ -448,7 +440,7 @@ fn waits_file_text_keeps_a_withheld_sessions_source_visible_without_a_raw_carrie
 #[test]
 fn waits_file_json_keeps_both_sessions_and_existing_native_source_gaps_without_fabricating_counts() {
     let h = home("waits-sessions-source-json");
-    let path = snapshot_with_sessions_issue(&h.0, true);
+    let path = snapshot_with_sessions_issue(h.path(), true);
     let output = run(&h, &["--format", "json", "waits", "--file", path.to_str().unwrap()], None);
     assert!(!output.contains("[exit"), "{output}");
     let (_, body) = output.split_once('\n').unwrap();
@@ -466,7 +458,7 @@ fn waits_file_json_keeps_both_sessions_and_existing_native_source_gaps_without_f
 fn saved_waits_file_keeps_measured_waits_and_unavailable_jobs() {
     let h = home("waits-unavailable-jobs");
     let report = culprit_workspace::fixture_admission::recorded::saved_waits_with_unavailable_jobs();
-    let path = h.0.join("saved-waits.report.json");
+    let path = h.path().join("saved-waits.report.json");
     std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
 
     let output = execute(&h, &["--format", "json", "waits", "--file", path.to_str().unwrap()], None);
@@ -495,7 +487,7 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
 
     let h = home("waits-shared-sections");
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let ws = Arc::new(Workspace::open_in(&h.0, roster));
+    let ws = Arc::new(Workspace::open_in(h.path(), roster));
     let name = "saved-waits";
     ws.connections()
         .add(NewConnection {
@@ -615,7 +607,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
     use std::sync::Arc;
 
     let h = home("waits-cluster-evidence");
-    let ws = Arc::new(Workspace::open_in(&h.0, Arc::new(culprit_portable_roster::builtin_roster())));
+    let ws = Arc::new(Workspace::open_in(h.path(), Arc::new(culprit_portable_roster::builtin_roster())));
     let name = "saved-cluster";
     ws.connections()
         .add(NewConnection {
@@ -783,7 +775,7 @@ async fn cli_and_mcp_publish_the_same_native_statement_counters_and_denied_sourc
     use std::sync::Arc;
 
     let home = home("waits-shared-statement-counters");
-    let ws = Arc::new(Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster())));
+    let ws = Arc::new(Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())));
     let name = "saved-statement-counters";
     ws.connections()
         .add(NewConnection {
@@ -908,7 +900,7 @@ async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native
     }
 
     let h = home("waits-query-fragments");
-    let ws = Arc::new(Workspace::open_in(&h.0, Arc::new(culprit_portable_roster::builtin_roster())));
+    let ws = Arc::new(Workspace::open_in(h.path(), Arc::new(culprit_portable_roster::builtin_roster())));
     let name = "saved-fragments";
     ws.connections()
         .add(NewConnection {
@@ -1017,7 +1009,7 @@ fn raw_add_refuses_a_ca_the_native_mode_ignores() {
         None,
     );
     assert!(legacy.status.success(), "{}", String::from_utf8_lossy(&legacy.stderr));
-    let stored = std::fs::read_to_string(h.0.join("connections.toml")).unwrap();
+    let stored = std::fs::read_to_string(h.path().join("connections.toml")).unwrap();
     assert!(stored.contains("ssl-mode = \"on\""));
     assert!(!stored.contains("ignored-ca"));
 }
@@ -1025,7 +1017,7 @@ fn raw_add_refuses_a_ca_the_native_mode_ignores() {
 #[test]
 fn invalid_connection_is_refused_before_reading_password_stdin() {
     let home = home("tls-password-stdin");
-    let mut child = cli(&home)
+    let output = cli(&home)
         .args([
             "conn",
             "add",
@@ -1037,24 +1029,8 @@ fn invalid_connection_is_refused_before_reading_password_stdin() {
         ])
         .env("NO_COLOR", "1")
         .env_remove("CULPRIT_LANG")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // Taking the handle also keeps wait_with_output from closing the writer itself.
-    let silent_writer = child.stdin.take().unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while child.try_wait().unwrap().is_none() {
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("invalid TLS input waited for the open password pipe");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    let output = child.wait_with_output().unwrap();
-    drop(silent_writer);
+        .output_with_open_input(std::time::Duration::from_secs(30))
+        .expect("invalid TLS input waited for the open password pipe");
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("These certificate settings are not supported"));
 }
