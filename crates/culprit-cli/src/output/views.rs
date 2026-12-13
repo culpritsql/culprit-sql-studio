@@ -1,6 +1,7 @@
 use culprit_core::LiveState;
 use culprit_core::analysis::plan_presentation::PlanInput;
 use culprit_model::disclosure::{SqlDisclosure, project_insights, publish_plan};
+use culprit_model::reports::advice::{CleanupKind, IndexAdvice};
 use culprit_model::{Severity, format, interactive::ResultSet, plan::PlanNode, t};
 use culprit_plans::view::{StepShare, hottest_step_in};
 use culprit_workspace::presentation::mask::IdentityMasker;
@@ -36,10 +37,7 @@ pub(super) fn query_progress_json(
     Ok(value)
 }
 
-pub(super) fn index_advice_json(
-    a: &culprit_core::IndexAdvice,
-    report: &culprit_core::Report,
-) -> culprit_model::error::Result<Value> {
+pub(super) fn index_advice_json(a: &IndexAdvice, report: &culprit_core::Report) -> culprit_model::error::Result<Value> {
     let projected = super::disclosure::index_advice(a, report)?;
     culprit_model::present_json_for_owners(
         &projected,
@@ -548,11 +546,7 @@ impl Out {
         println!("{}", query.sql.trim());
     }
 
-    pub fn index_advice(
-        &self,
-        a: &culprit_core::IndexAdvice,
-        report: &culprit_core::Report,
-    ) -> culprit_model::error::Result<()> {
+    pub fn index_advice(&self, a: &IndexAdvice, report: &culprit_core::Report) -> culprit_model::error::Result<()> {
         if self.format == Format::Json {
             self.json(&index_advice_json(a, report)?);
             return Ok(());
@@ -617,10 +611,10 @@ impl Out {
             println!("\n{}", self.paint(BOLD, &t!("cli.indexes.clean_up", count = a.cleanups.len().to_string())));
             for c in &a.cleanups {
                 let kind = match c.kind {
-                    culprit_core::CleanupKind::Duplicate => t!("cli.indexes.kind.duplicate"),
-                    culprit_core::CleanupKind::Prefix => t!("cli.indexes.kind.covered"),
-                    culprit_core::CleanupKind::Overlap => t!("cli.indexes.kind.overlaps"),
-                    culprit_core::CleanupKind::Unused => t!("cli.indexes.kind.unused"),
+                    CleanupKind::Duplicate => t!("cli.indexes.kind.duplicate"),
+                    CleanupKind::Prefix => t!("cli.indexes.kind.covered"),
+                    CleanupKind::Overlap => t!("cli.indexes.kind.overlaps"),
+                    CleanupKind::Unused => t!("cli.indexes.kind.unused"),
                 };
                 println!(
                     "  {}  {}  {}",

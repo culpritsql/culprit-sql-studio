@@ -107,3 +107,55 @@ impl<P, C, V, W, T> QueryStat<P, C, V, W, T> {
         })
     }
 }
+
+impl<R> super::PlanVariant<R> {
+    /// Move only the native companion. The measured plan and its identity stay together.
+    pub fn map_remote_reads<T>(self, map: impl FnOnce(Option<Box<R>>) -> Option<Box<T>>) -> super::PlanVariant<T> {
+        super::PlanVariant {
+            native_identity: self.native_identity,
+            id: self.id,
+            executions: self.executions,
+            total_time_ms: self.total_time_ms,
+            mean_time_ms: self.mean_time_ms,
+            first_seen: self.first_seen,
+            last_seen: self.last_seen,
+            is_forced: self.is_forced,
+            min_time_ms: self.min_time_ms,
+            max_time_ms: self.max_time_ms,
+            stddev_time_ms: self.stddev_time_ms,
+            compiled: self.compiled,
+            cpu_time_ms: self.cpu_time_ms,
+            logical_reads: self.logical_reads,
+            page_server_reads: map(self.page_server_reads),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::workload::{NoRemoteReads, PlanVariant};
+    use serde_json::json;
+
+    #[test]
+    fn separating_remote_page_evidence_preserves_the_portable_plan_exactly() {
+        let wire = json!({
+            "id": "p1", "executions": 3.0, "total_time_ms": 6.0, "mean_time_ms": 2.0,
+            "first_seen": null, "last_seen": null, "is_forced": false, "min_time_ms": 1.0, "max_time_ms": 3.0,
+            "stddev_time_ms": null, "compiled": null, "cpu_time_ms": 0.0, "logical_reads": null,
+            "page_server_reads": 0
+        });
+        assert!(serde_json::from_value::<PlanVariant>(wire.clone()).is_err());
+        let variant: PlanVariant<u64> = serde_json::from_value(wire.clone()).unwrap();
+        let mut captured = None;
+        let portable = variant.map_remote_reads::<NoRemoteReads>(|reads| {
+            captured = reads;
+            None
+        });
+        let mut expected = wire.clone();
+        expected.as_object_mut().unwrap().remove("page_server_reads");
+        assert_eq!(serde_json::to_value(&portable).unwrap(), expected);
+        let reopened: PlanVariant = serde_json::from_value(expected).unwrap();
+        let restored = reopened.map_remote_reads(|_| captured);
+        assert_eq!(serde_json::to_value(restored).unwrap(), wire);
+    }
+}

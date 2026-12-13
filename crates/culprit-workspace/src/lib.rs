@@ -122,6 +122,7 @@ mod trends;
 mod types;
 pub mod window;
 
+use culprit_model::reports::advice::IndexAdvice;
 use std::sync::Arc;
 
 use culprit_core::{Check, Drift, Provider, Report};
@@ -784,7 +785,7 @@ pub fn dashboard_report_in(report: &culprit_core::ResolvedReport<'_>) -> Result<
 }
 
 /// Index advice for a report that has already been checked.
-pub fn index_advice_in(report: &culprit_core::ResolvedReport<'_>) -> Result<culprit_core::IndexAdvice> {
+pub fn index_advice_in(report: &culprit_core::ResolvedReport<'_>) -> Result<IndexAdvice> {
     let (engine, plans) = reporting::scope(report.snapshot().engine(), report.snapshot().roster());
     culprit_core::analysis::index_advice_in(report.wire(), engine, plans)
 }

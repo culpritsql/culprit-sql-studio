@@ -2,7 +2,8 @@
 //! invariants compare) don't reach. Their words come from the language catalog (locales/en.json); these tests hold the
 //! English to what the views said when they wrote it in code.
 
-use culprit_core::{Drift, IndexAdvice, IndexStat, Report, SnapshotDraft as Snapshot};
+use culprit_core::{Drift, IndexStat, Report, SnapshotDraft as Snapshot};
+use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::{catalog::MissingIndex, plan::PlanNode};
 
 #[test]

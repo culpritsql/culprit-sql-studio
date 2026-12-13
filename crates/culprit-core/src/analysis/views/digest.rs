@@ -1,11 +1,12 @@
 //! The digest: one report, compared with the previous one when there is one, in the few facts a scheduled job posts.
 
+use culprit_model::reports::advice::IndexAdvice;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analysis::checks::identities::{tuning_create_index_finding_id, tuning_drop_index_finding_id};
 use crate::{
-    CleanupKind, Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern, DigestDeadlocks, DigestFinding,
+    Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern, DigestDeadlocks, DigestFinding,
     DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery, Finding, PlanBaseline, Report,
 };
 #[cfg(test)]
@@ -21,6 +22,7 @@ use culprit_model::Severity;
 use culprit_model::engine_access::{CheckPlans, EngineAccess};
 #[cfg(test)]
 use culprit_model::finding::SubjectKind;
+use culprit_model::reports::advice::CleanupKind;
 use culprit_model::{Profile, t};
 
 #[cfg(test)]
@@ -62,7 +64,7 @@ pub struct DigestView<'a> {
     snapshot: Cow<'a, crate::SnapshotDraft>,
     findings: Cow<'a, [Finding]>,
     headline: Cow<'a, str>,
-    project_advice_messages: fn(&mut crate::IndexAdvice),
+    project_advice_messages: fn(&mut IndexAdvice),
 }
 
 impl<'a> DigestView<'a> {
@@ -80,7 +82,7 @@ impl<'a> DigestView<'a> {
     /// The intermediate view is deliberately not serializable.
     pub fn for_publication(
         source: &crate::ResolvedReport<'a>,
-        project_advice_messages: fn(&mut crate::IndexAdvice),
+        project_advice_messages: fn(&mut IndexAdvice),
     ) -> culprit_model::error::Result<Self> {
         let report = source.wire();
         let snapshot = crate::redact::redact_snapshot_in(source.snapshot())?;
@@ -293,12 +295,7 @@ fn heaviest_queries(
 }
 
 /// The index advisor's plan, capped at `top` per list, with Azure SQL's own recommendations after it.
-fn index_advice(
-    report: &Report,
-    advice: crate::IndexAdvice,
-    active: &[&Finding],
-    top: usize,
-) -> DigestIndexAdviceOutput {
+fn index_advice(report: &Report, advice: IndexAdvice, active: &[&Finding], top: usize) -> DigestIndexAdviceOutput {
     let mut create: Vec<DigestIndexCreateOutput> = advice
         .candidates
         .iter()

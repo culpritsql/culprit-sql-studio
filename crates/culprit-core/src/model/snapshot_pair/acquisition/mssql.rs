@@ -27,17 +27,7 @@ fn split_query(
     query.try_map_evidence(|id, plan_id, row| {
         let bound = workload_rows::split_plans(row.plan, row.plan_history, bind_plan, position, id, plan_id)?;
         let mut attachments = bound.attachments;
-        let plans = row
-            .plans
-            .into_iter()
-            .enumerate()
-            .map(|(index, variant)| {
-                if let Some(reads) = variant.page_server_reads {
-                    attachments.variant_page_server_reads.insert(index, reads);
-                }
-                variant.runtime
-            })
-            .collect();
+        let plans = workload_rows::split_variants(row.plans, &mut attachments);
         let costs = row.costs.map(|costs| {
             attachments.costs = costs
                 .compile_history

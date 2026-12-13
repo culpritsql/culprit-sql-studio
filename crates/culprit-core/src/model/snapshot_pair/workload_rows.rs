@@ -85,37 +85,29 @@ pub(super) fn split_plans<P>(
     Ok(BoundPlans { direct, history, attachments })
 }
 
+pub(crate) fn split_variants(
+    rows: Vec<crate::PlanVariant>,
+    native: &mut QueryNative,
+) -> Vec<portable_workload::PlanVariant> {
+    rows.into_iter()
+        .enumerate()
+        .map(|(position, row)| {
+            row.map_remote_reads(|reads| {
+                if let Some(reads) = reads {
+                    native.variant_page_server_reads.insert(position, reads);
+                }
+                None
+            })
+        })
+        .collect()
+}
+
 fn split_query(position: usize, row: QueryStat) -> Result<(portable_workload::QueryStat, Option<QueryNative>)> {
     let mut evidence = None;
     let portable = row.try_map_evidence(|id, plan_id, row| {
         let BoundPlans { direct: plan, history: plan_history, attachments: mut native } =
             split_plans(row.plan, row.plan_history, Ok, position, id, plan_id)?;
-        let plans = row
-            .plans
-            .into_iter()
-            .enumerate()
-            .map(|(i, row)| {
-                if let Some(facts) = row.page_server_reads {
-                    native.variant_page_server_reads.insert(i, facts);
-                }
-                portable_workload::PlanVariant {
-                    native_identity: row.native_identity,
-                    id: row.id,
-                    executions: row.executions,
-                    total_time_ms: row.total_time_ms,
-                    mean_time_ms: row.mean_time_ms,
-                    first_seen: row.first_seen,
-                    last_seen: row.last_seen,
-                    is_forced: row.is_forced,
-                    min_time_ms: row.min_time_ms,
-                    max_time_ms: row.max_time_ms,
-                    stddev_time_ms: row.stddev_time_ms,
-                    compiled: row.compiled,
-                    cpu_time_ms: row.cpu_time_ms,
-                    logical_reads: row.logical_reads,
-                }
-            })
-            .collect();
+        let plans = split_variants(row.plans, &mut native);
         let (waits, categories) = split_waits(row.waits);
         native.wait_categories = categories;
         let costs = row
@@ -171,23 +163,7 @@ fn join_query(position: usize, row: portable_workload::QueryStat, mut native: Qu
             .plans
             .into_iter()
             .enumerate()
-            .map(|(i, row)| crate::PlanVariant {
-                native_identity: row.native_identity,
-                id: row.id,
-                executions: row.executions,
-                total_time_ms: row.total_time_ms,
-                mean_time_ms: row.mean_time_ms,
-                first_seen: row.first_seen,
-                last_seen: row.last_seen,
-                is_forced: row.is_forced,
-                min_time_ms: row.min_time_ms,
-                max_time_ms: row.max_time_ms,
-                stddev_time_ms: row.stddev_time_ms,
-                compiled: row.compiled,
-                cpu_time_ms: row.cpu_time_ms,
-                logical_reads: row.logical_reads,
-                page_server_reads: native.variant_page_server_reads.remove(&i),
-            })
+            .map(|(i, row)| row.map_remote_reads(|_| native.variant_page_server_reads.remove(&i)))
             .collect();
         let waits = join_waits(row.waits, native.wait_categories);
         let costs = row.costs.map(|costs| to_wire_costs(costs, native.costs.unwrap_or_default()));

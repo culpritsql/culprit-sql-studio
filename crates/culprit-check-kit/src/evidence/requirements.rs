@@ -219,7 +219,7 @@ pub trait EvidencePlanVariant {
     fn is_measured_variant(&self) -> bool;
 }
 
-impl EvidencePlanVariant for PlanVariant {
+impl<R> EvidencePlanVariant for PlanVariant<R> {
     fn is_measured_variant(&self) -> bool {
         plan_variant_is_measured(
             self.executions,

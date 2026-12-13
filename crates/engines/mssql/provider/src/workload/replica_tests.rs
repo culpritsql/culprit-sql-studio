@@ -47,11 +47,8 @@ async fn selected_secondary_history_keeps_query_plan_lifetime_and_own_original_c
     let query = &workload.queries[0];
     assert_eq!(query.id, "3", "native query IDs remain usable without synthetic population suffixes");
     assert_eq!(query.plans.len(), 1);
-    assert_eq!(query.plans[0].runtime.id, "4");
-    assert_eq!(
-        query.plans[0].runtime.is_forced, None,
-        "global forcing does not establish a selected group's forcing state"
-    );
+    assert_eq!(query.plans[0].id, "4");
+    assert_eq!(query.plans[0].is_forced, None, "global forcing does not establish a selected group's forcing state");
     assert_eq!(query.executions, 2.0);
     assert_eq!(query.costs.as_ref().unwrap().measurements.failed, Some(1.0));
     assert!(query.variant_family.is_none());
