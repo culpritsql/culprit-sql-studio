@@ -1,6 +1,6 @@
 //! Only an authenticated original from the selected journal binding may carry acquisition overhead.
-use super::{CapturedScanEvidence, Snapshot};
-use crate::{LocalCaptureAnalysisKind, LocalCapturedAnalysis, ScanAttachment};
+use super::{CapturedScanEvidence, ScanAttachment, Snapshot};
+use crate::{LocalCaptureAnalysisKind, LocalCapturedAnalysis};
 use culprit_model::error_detail::DeliveryProblem;
 
 impl ScanAttachment {

@@ -1,7 +1,7 @@
 //! SQL Server decides which original each analysis accepts and how it can be retained.
 //! Most historical evidence keeps its own native scope even if the current database changed.
-use super::{Operational, RegisteredRead, Snapshot};
-use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCapturedAnalysis as Mssql, ScanAttachment};
+use super::{Operational, RegisteredRead, ScanAttachment, Snapshot};
+use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCapturedAnalysis as Mssql};
 use culprit_core::{
     analysis,
     facts::mssql as facts,

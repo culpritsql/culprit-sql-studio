@@ -50,7 +50,7 @@ mod json;
 mod local_capture_actions;
 mod local_captures;
 #[cfg(feature = "collector")]
-pub use local_capture_actions::{LocalCaptureScan, ScanAttachment};
+pub use local_capture_actions::LocalCaptureScan;
 pub use local_captures::{
     AuthorizedLocalCaptureRequest, AuthorizedLocalCaptureScope, LocalActivityRead, LocalBlockingAnalysis,
     LocalCaptureAnalysisKind, LocalCaptureIdsTask, LocalCaptureReader, LocalCaptureRequest, LocalCaptureRoute,
@@ -64,6 +64,8 @@ pub use local_captures::{
     LocalCaptureById, LocalCaptureByIdRequest, LocalCaptureIdReader, LocalCaptureIdTask, OutboxCaptureReader,
     OutboxLocalCaptureReader,
 };
+#[cfg(feature = "collector")]
+pub use scan::captured::ScanAttachment;
 pub mod marks;
 pub mod native_logs;
 #[cfg(feature = "notify")]

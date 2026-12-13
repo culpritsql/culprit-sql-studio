@@ -1,6 +1,6 @@
 //! The exact saved connection admits these historical originals without a live route/member join.
-use super::Operational;
-use crate::{LocalCaptureAnalysisKind as Kind, ScanAttachment};
+use super::{Operational, ScanAttachment};
+use crate::LocalCaptureAnalysisKind as Kind;
 use culprit_core::{analysis, facts::mysql as facts, local_capture_analysis::MysqlCaptureAnalysis as Analysis};
 use culprit_portable_roster::engine_ids;
 
