@@ -1,8 +1,8 @@
-use super::super::tests::receipt;
 use super::{
     CapturedTotals, CollectedComparisonGap as Gap, CollectedQueryPopulation as Population, CollectedWindowInput,
     MAX_EXACT_COUNT, PeriodSelection, PreparedPopulation, PublishedResourceWindow, stats,
 };
+use crate::original_projection::tests::receipt;
 use culprit_model::{TelemetryInterval, error_detail::DeliveryProblem, workload::Workload};
 
 const START: &str = "2020-01-01T06:00:00Z";

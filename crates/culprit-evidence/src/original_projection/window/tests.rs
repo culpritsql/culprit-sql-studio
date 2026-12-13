@@ -1,8 +1,8 @@
 use super::{NativeInterval, WindowRequest, revisions::Candidates};
-use culprit_model::{CaptureIdentity, CaptureRevision, TelemetryInterval, error_detail::CollectionStop};
+use crate::original_projection::tests::receipt;
+use culprit_model::{TelemetryInterval, error_detail::CollectionStop};
 use culprit_protocol::{
-    CapturedRange, CollectedWindowGap, DiagnosticCaptureRef, MAX_COLLECTED_WINDOW_ROWS, PublishedResourceWindow,
-    TelemetryRange,
+    CapturedRange, CollectedWindowGap, MAX_COLLECTED_WINDOW_ROWS, PublishedResourceWindow, TelemetryRange,
 };
 
 use super::{DeliveryProblem, admit_input};
@@ -22,21 +22,6 @@ const END: &str = "2026-03-01T05:00:00Z";
 
 fn window() -> PublishedResourceWindow {
     PublishedResourceWindow { from: START.into(), until: END.into() }
-}
-
-pub(super) fn receipt(observation: &str, owner: &str, epoch: &str, sequence: &str) -> DiagnosticCaptureRef {
-    DiagnosticCaptureRef {
-        capture: CaptureIdentity {
-            observation_id: observation.into(),
-            revision: Some(CaptureRevision {
-                outbox_id: owner.into(),
-                owner_epoch: epoch.into(),
-                sequence: sequence.into(),
-            }),
-        },
-        source_scope_id: "a".repeat(64),
-        manifest_sha256: "b".repeat(64),
-    }
 }
 
 fn native(from: &str, until: &str, qualified: bool) -> NativeInterval {
