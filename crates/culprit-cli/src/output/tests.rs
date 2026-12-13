@@ -50,10 +50,22 @@ async fn provisioned_scan_and_verify_publish_the_real_file_query_log_without_lit
     let queries = published["snapshot"]["workload"]["queries"].as_array().unwrap();
     assert_eq!(queries.len(), 1);
     assert_eq!(disclosure_probe::violation(&published.to_string()), None);
-    let verification = workspace.verify("local", Default::default()).await.unwrap();
     let args = crate::share_cmd::VerifyArgs { connection: "local".into(), ids: vec![], no_redact: false };
-    let body = crate::share_cmd::verification_json_body(&verification, &args);
+    let body = crate::share_cmd::verification_for_output(&workspace, &args, Format::Json).await.unwrap();
+    for finding in &body.findings {
+        assert_ne!(finding.id, "[unknown]");
+        assert!(disclosed.findings.iter().any(|published| published.id == finding.id.as_str()));
+    }
     assert_eq!(disclosure_probe::violation(&serde_json::to_string(&body).unwrap()), None);
+
+    let unknown = "missing-index:private-db.orders(secret)";
+    let mut args = crate::share_cmd::VerifyArgs { ids: vec![unknown.to_owned()], ..args };
+    let hidden = crate::share_cmd::verification_for_output(&workspace, &args, Format::Sarif).await.unwrap();
+    assert_eq!(hidden.findings[0].id, "[unknown]");
+    assert!(!serde_json::to_string(&hidden).unwrap().contains(unknown));
+    args.no_redact = true;
+    let original = crate::share_cmd::verification_for_output(&workspace, &args, Format::Json).await.unwrap();
+    assert_eq!(original.findings[0].id, unknown);
 }
 
 fn report() -> Report {

@@ -44,7 +44,7 @@ type KeyResult<T> = Result<T, RedactionKeyUnavailable>;
 
 impl From<RedactionKeyUnavailable> for Error {
     fn from(_: RedactionKeyUnavailable) -> Self {
-        Self::new(ErrorCode::PermissionDenied, culprit_model::t!("engine.secrets.redaction_key_unavailable"))
+        Self::new(ErrorCode::PermissionDenied, culprit_model::message!("engine.secrets.redaction_key_unavailable"))
     }
 }
 

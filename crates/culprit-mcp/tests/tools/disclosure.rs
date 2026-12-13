@@ -19,13 +19,14 @@ const FIX_CONNECTION: &str = "local-orders";
 const UNBOUND_FIX_SQL: &str = "SELECT $label$fixture_literal$label$";
 
 #[derive(Clone, Copy, PartialEq)]
-enum LivePause {
+enum ReadPause {
+    Replay,
     Provider,
     Shutdown,
 }
 
 struct ReadGate {
-    live_pause: LivePause,
+    pause_at: ReadPause,
     started: mpsc::Sender<()>,
     resume: Mutex<mpsc::Receiver<()>>,
 }
@@ -64,13 +65,13 @@ impl Provider for LiveReplay {
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         // Live has already validated the native route. Finalization still precedes MCP publication.
-        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.live_pause == LivePause::Shutdown) {
+        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.pause_at == ReadPause::Shutdown) {
             gate.pause();
         }
         self.inner.source_shutdown()
     }
     async fn live(&self) -> Result<LiveState> {
-        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.live_pause == LivePause::Provider) {
+        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.pause_at == ReadPause::Provider) {
             gate.pause();
         }
         let mut live = self.inner.live().await?;
@@ -102,9 +103,13 @@ fn disclosure_fixture_with_plan(tag: &str, gate: Option<Arc<ReadGate>>, edit: im
     edit(query.plan.as_mut().unwrap());
     let saved = Arc::new(saved);
     let replay = saved.clone();
+    let replay_gate = gate.as_ref().filter(|gate| gate.pause_at == ReadPause::Replay).cloned();
     let factory: culprit_workspace::ProviderFactory =
         Arc::new(move |_, _| Ok(Box::new(LiveReplay { inner: Replay { report: replay.clone() }, gate: gate.clone() })));
-    let f = fixture_with_factory(tag, Some(factory));
+    let f = fixture_configured(tag, Some(factory), |ws| match replay_gate {
+        Some(gate) => ws.with_check(gate),
+        None => ws,
+    });
     reports::save_for_connection(&f.ws, CONNECTION, &saved).unwrap();
     f
 }
@@ -126,9 +131,16 @@ fn assert_no_literals(response: &Value) {
     }
 }
 
-struct UnboundFix;
+#[derive(Default)]
+struct UnboundFix {
+    runs: std::sync::atomic::AtomicUsize,
+}
 
 impl UnboundFix {
+    fn runs(&self) -> usize {
+        self.runs.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn check_id() -> culprit_model::CheckId {
         culprit_model::CheckId::parse("test.unbound-fix").unwrap()
     }
@@ -152,6 +164,7 @@ impl culprit_core::Check for UnboundFix {
         _: culprit_model::engine_access::EngineAccess,
         _: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
+        self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let check = Self::check_id();
         let finding = culprit_model::finding::Finding {
             id: culprit_model::FindingId::new(&check, "orders").unwrap(),
@@ -198,8 +211,9 @@ fn expected_plugin_finding_id(
     format!("finding:{token}")
 }
 
-fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding) {
-    let f = fixture_configured(tag, None, |ws| ws.with_check(Arc::new(UnboundFix)));
+fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding, Arc<UnboundFix>) {
+    let check = Arc::new(UnboundFix::default());
+    let f = fixture_configured(tag, None, |ws| ws.with_check(check.clone()));
     f.ws.connections()
         .add(NewConnection {
             name: FIX_CONNECTION.into(),
@@ -214,12 +228,12 @@ fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding) {
     reports::save_for_connection(&f.ws, FIX_CONNECTION, &report).unwrap();
     let finding = report.findings.into_iter().find(|f| f.check == "test.unbound-fix").unwrap();
     assert_eq!(finding.fix.as_ref().unwrap().sql, Some(culprit_model::SuggestedSql::user_statement(UNBOUND_FIX_SQL)));
-    (f, finding)
+    (f, finding, check)
 }
 
 #[tokio::test]
 async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
-    let (f, finding) = unbound_fix_fixture("unbound-fix");
+    let (f, finding, _) = unbound_fix_fixture("unbound-fix");
     let server = server(&f, Options::default());
     let id = finding.id.as_str();
     let list_args = json!({"connection": FIX_CONNECTION, "limit": 100});
@@ -295,14 +309,18 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
 
 #[tokio::test]
 async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
-    let (f, finding) = unbound_fix_fixture("unbound-dashboard-fix");
+    let (f, finding, check) = unbound_fix_fixture("unbound-dashboard-fix");
     let server = server(&f, Options::default());
     let args = json!({"connection": FIX_CONNECTION, "live": false});
 
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Query).unwrap();
+    let runs = check.runs();
     let full = success(&server, "dashboard", args.clone()).await;
+    assert_eq!(check.runs(), runs + 1, "one replay selects the full dashboard");
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
+    let runs = check.runs();
     let stats = success(&server, "dashboard", args).await;
+    assert_eq!(check.runs(), runs + 1, "redaction must use the same selected findings");
     let findings = |reply: &Value| {
         reply["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == "findings").unwrap().clone()
     };
@@ -712,7 +730,7 @@ async fn paused_read(
         tool,
         tag,
         options,
-        LivePause::Shutdown,
+        ReadPause::Shutdown,
         |ws| {
             ws.set_agent_access(CONNECTION, initial).unwrap();
         },
@@ -727,20 +745,20 @@ async fn gated_read(
     tool: &str,
     tag: &str,
     options: Options,
-    live_pause: LivePause,
+    pause_at: ReadPause,
     setup: impl FnOnce(&Workspace),
     edit: impl FnOnce(&Workspace) + Send + 'static,
 ) -> ((bool, Value), bool) {
     let (started, reached) = mpsc::channel();
     let (resume, receiver) = mpsc::channel();
-    let gate = Arc::new(ReadGate { live_pause, started, resume: Mutex::new(receiver) });
+    let pause_at = if tool == "query" { ReadPause::Replay } else { pause_at };
+    let gate = Arc::new(ReadGate { pause_at, started, resume: Mutex::new(receiver) });
     let f = disclosure_fixture(&format!("{tag}-{tool}"), Some(gate.clone()));
-    let (s, args) = if tool == "query" {
-        let workspace = Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_check(gate.clone());
-        (CulpritMcp::new(Arc::new(workspace), options), json!({"connection":CONNECTION,"query_id":QUERY_ID}))
+    let s = server(&f, options);
+    let args = if tool == "query" {
+        json!({"connection":CONNECTION,"query_id":QUERY_ID})
     } else {
-        (server(&f, options), json!({"connection":CONNECTION}))
+        json!({"connection":CONNECTION})
     };
     setup(&f.ws);
     let writer = Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
@@ -846,7 +864,7 @@ async fn identity_ambiguity_refuses_before_reading_any_source() {
             tool,
             "duplicate-id",
             Options::default(),
-            LivePause::Shutdown,
+            ReadPause::Shutdown,
             |ws| {
                 ws.set_agent_access("replay-hidden", AgentAccess::Query).unwrap();
                 let path = ws.paths().connections_file();
@@ -879,7 +897,7 @@ async fn identity_refusals_hide_whether_the_old_alias_was_reassigned_during_live
                 tool,
                 "moved-during-read",
                 Options::default(),
-                LivePause::Provider,
+                ReadPause::Provider,
                 |_| {},
                 move |ws| {
                     ws.connections().rename(CONNECTION, "original-source").unwrap();

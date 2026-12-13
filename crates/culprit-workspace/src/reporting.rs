@@ -24,6 +24,23 @@ pub struct LocalSavedReport<'a> {
 }
 
 impl LocalSavedReport<'_> {
+    /// Derive only from this admitted route. A later alias lookup must never
+    /// choose the key used to publish an earlier read.
+    pub fn identity_masker(&self) -> Result<IdentityMasker<'static>> {
+        self.require_current()?;
+        let masker = self.workspace.identity_masker_for_route(&self.route)?;
+        self.require_current()?;
+        Ok(masker)
+    }
+
+    pub async fn changes(&self, request: &crate::changes::ChangeRequest) -> Result<culprit_core::Changes> {
+        self.workspace.timeline().changes_on(&self.route, request).await
+    }
+
+    pub async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
+        self.workspace.execution().query_progress_on(self.route.clone(), session, with_plan).await
+    }
+
     pub fn report(&self) -> Result<Option<Report>> {
         let connections = self.workspace.connections();
         connections.require_current_route(&self.route)?;
@@ -53,7 +70,7 @@ impl LocalSavedReport<'_> {
         call.map(crate::provider_reads::requested_call)
     }
 
-    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<culprit_core::Dashboard> {
+    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<crate::PreparedDashboard> {
         self.workspace.execution().dashboard_on(&self.route, window_minutes, live).await
     }
 

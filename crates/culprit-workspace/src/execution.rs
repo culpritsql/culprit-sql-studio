@@ -39,6 +39,35 @@ pub struct Execution<'a> {
     pub(crate) dashboard_bindings: &'a dashboard_binding::DashboardBindings,
 }
 
+/// The displayed tiles and their source findings come from one replay. A live read may
+/// overlap another scan, so publication must never reopen the latest report for its links.
+pub struct PreparedDashboard {
+    engine: culprit_model::ResolvedEngine,
+    dashboard: culprit_core::Dashboard,
+    identities: crate::presentation::dashboard::DashboardIdentities,
+}
+
+impl PreparedDashboard {
+    pub fn engine(&self) -> culprit_model::ResolvedEngine {
+        self.engine
+    }
+
+    pub fn present(
+        mut self,
+        policy: culprit_model::disclosure::SqlDisclosure,
+        masker: &crate::presentation::mask::IdentityMasker<'_>,
+    ) -> Result<culprit_core::Dashboard> {
+        crate::presentation::dashboard::project(
+            &mut self.dashboard,
+            self.engine,
+            policy.for_owner(self.engine),
+            masker,
+            &self.identities,
+        )?;
+        Ok(self.dashboard)
+    }
+}
+
 /// One admitted live read. Use the same engine for session counts and disclosure even if
 /// the saved connection is changed after acquisition.
 pub struct PreparedLive {
@@ -163,7 +192,7 @@ impl Execution<'_> {
         live: bool,
     ) -> Result<culprit_core::Dashboard> {
         let route = self.connections.saved_route(name)?;
-        self.dashboard_on(&route, window_minutes, live).await
+        Ok(self.dashboard_on(&route, window_minutes, live).await?.dashboard)
     }
 
     pub(crate) async fn dashboard_on(
@@ -171,23 +200,21 @@ impl Execution<'_> {
         route: &SavedRoute,
         window_minutes: Option<u32>,
         live: bool,
-    ) -> Result<culprit_core::Dashboard> {
+    ) -> Result<PreparedDashboard> {
         self.connections.require_current_route(route)?;
         let selection = route.clone();
-        let (dashboard, sessions) = self
+        let mut selected = self
             .reports
             .background(move |reports| {
-                let (dashboard, engine) =
-                    saved_dashboard(&reports, &selection, crate::ReportTarget::displayed(None, window_minutes))?;
-                Ok((dashboard, engine.spec().abilities().sessions))
+                saved_dashboard(&reports, &selection, crate::ReportTarget::displayed(None, window_minutes))
             })
             .await?;
         // An engine without sessions (SQLite) has none to read; its tile says so already.
         self.connections.require_current_route(route)?;
-        if live && sessions {
-            return Ok(self.dashboard_live_on(route, dashboard).await?.dashboard);
+        if live && selected.engine.spec().abilities().sessions {
+            selected.dashboard = self.dashboard_live_on(route, selected.dashboard).await?.dashboard;
         }
-        Ok(dashboard)
+        Ok(selected)
     }
 
     /// Bind the selected dashboard to the same route for later live refreshes.
@@ -207,7 +234,7 @@ impl Execution<'_> {
             return Ok((dashboard, None));
         };
         self.connections.require_current_route(&route)?;
-        let (dashboard, _) = saved_dashboard(&self.reports, &route, target)?;
+        let dashboard = saved_dashboard(&self.reports, &route, target)?.dashboard;
         self.connections.require_current_route(&route)?;
         let binding = self.dashboard_bindings.issue(&route, &dashboard)?;
         Ok((dashboard, Some(binding)))
@@ -1166,7 +1193,7 @@ fn saved_dashboard(
     reports: &Reports<'_>,
     route: &SavedRoute,
     target: crate::ReportTarget<'_>,
-) -> Result<(culprit_core::Dashboard, culprit_model::ResolvedEngine)> {
+) -> Result<PreparedDashboard> {
     let (report_id, options) = match target {
         crate::ReportTarget::Exact(id) => (Some(id), crate::ReportOptions::default()),
         crate::ReportTarget::Latest(options) => (None, options),
@@ -1185,7 +1212,8 @@ fn saved_dashboard(
         CheckEngines::Admitted(reports.roster).plans(),
     )?;
     dashboard.connection = route.name.clone();
-    Ok((dashboard, engine))
+    let identities = crate::presentation::dashboard::DashboardIdentities::from_report(&report);
+    Ok(PreparedDashboard { engine, dashboard, identities })
 }
 
 /// "The server reads this text as: select, insert.": the statement types the server's own parser reported.
