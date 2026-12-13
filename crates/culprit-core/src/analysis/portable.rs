@@ -85,21 +85,8 @@ pub(crate) fn application_queries(source: ResolvedSnapshot<'_>, base: &SnapshotB
 }
 
 pub(crate) fn application_query_positions(source: ResolvedSnapshot<'_>) -> Vec<usize> {
-    let snapshot = source.wire();
-    let access = EngineAccess::admitted(source.engine());
-    let mut admitted = crate::analysis::support::app_queries_in(snapshot, access).peekable();
-    snapshot
-        .queries()
-        .iter()
-        .enumerate()
-        .filter_map(|(position, query)| {
-            if std::ptr::eq(*admitted.peek()?, query) {
-                admitted.next();
-                Some(position)
-            } else {
-                None
-            }
-        })
+    crate::analysis::support::indexed_app_queries(source.wire(), source.engine().spec())
+        .map(|(position, _)| position)
         .collect()
 }
 

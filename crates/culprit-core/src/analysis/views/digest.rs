@@ -267,15 +267,13 @@ fn heaviest_queries(
 ) -> culprit_model::error::Result<Vec<DigestTopQueryOutput>> {
     let s = &view.report.snapshot;
     let Some(w) = &s.workload else { return Ok(Vec::new()) };
-    let mut display = view.snapshot.queries().iter();
-    let mut originals = s.queries().iter();
     let mut candidates = Vec::new();
-    for q in crate::analysis::support::app_queries_with_profile(s, profile) {
-        let (_, query) = originals
-            .by_ref()
-            .zip(display.by_ref())
-            .find(|(source, _)| std::ptr::eq(*source, q))
-            .filter(|(_, masked)| masked.id == q.id)
+    for (position, q) in crate::analysis::support::indexed_app_queries(s, profile) {
+        let query = view
+            .snapshot
+            .queries()
+            .get(position)
+            .filter(|masked| masked.id == q.id)
             .ok_or(culprit_model::EngineRefusal::InvalidSource)?;
         candidates.push(DigestQueryCandidate {
             query,
@@ -1316,6 +1314,27 @@ mod tests {
             ..Default::default()
         });
         r
+    }
+
+    #[test]
+    fn monitoring_queries_keep_application_evidence_at_its_original_positions() {
+        let mut report = report();
+        let workload = report.snapshot.workload.as_mut().unwrap();
+        workload.queries.truncate(4);
+        for (index, query) in workload.queries.iter_mut().enumerate() {
+            query.text =
+                if index % 2 == 0 { "SELECT * FROM sys.objects".into() } else { "SELECT * FROM shop.orders".into() };
+        }
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
+        let source = crate::ResolvedReport::resolve(&report, &roster).unwrap();
+        assert_eq!(crate::analysis::portable::application_query_positions(*source.snapshot()), [1, 3]);
+        let view = super::DigestView::redacted(&source).unwrap();
+        let top = super::heaviest_queries(&view, &[], 4, source.snapshot().engine().spec()).unwrap();
+        assert_eq!(top.len(), 2);
+        for position in [1, 3] {
+            assert!(top.iter().any(|q| q.id == report.snapshot.queries()[position].id));
+        }
     }
 
     #[test]
