@@ -127,4 +127,4 @@ mod grants;
 pub use grants::StatementGrantSnapshot;
 
 mod wait_counter_snapshot;
-pub use wait_counter_snapshot::{MAX_WAIT_COUNTER_OBSERVATIONS, WaitCounterSnapshot};
+pub use wait_counter_snapshot::WaitCounterSnapshot;

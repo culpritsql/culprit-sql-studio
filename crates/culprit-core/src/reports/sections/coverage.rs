@@ -89,7 +89,7 @@ impl SharedDetail {
             }
             Self::WaitCounters(item) => {
                 let mut coverage =
-                    DetailCoverage::titled(&item.title, crate::analysis::wait_counters::REPORT_TITLE, saved)?
+                    DetailCoverage::titled(&item.title, culprit_checks::views::wait_counters::REPORT_TITLE, saved)?
                         .measured(item.observed_rows);
                 coverage.outcomes(&item.sources)?;
                 Ok(coverage)

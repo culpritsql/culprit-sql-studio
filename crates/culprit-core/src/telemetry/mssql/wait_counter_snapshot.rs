@@ -7,14 +7,10 @@ use culprit_mssql::resources::pool::MssqlPoolCurrentAuthority;
 use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_wait_authority};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::wait_semantics::WaitCounterObservation;
-use culprit_protocol::{CollectionBudget, CollectionStop, ObservationReadContext};
+use culprit_protocol::wait_semantics::counters::WaitCounterRead;
+use culprit_protocol::{CollectionStop, ObservationReadContext};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use ts_rs::TS;
-
-const MAX_WAIT_COUNTER_SOURCES: usize = 128;
-
-pub const MAX_WAIT_COUNTER_OBSERVATIONS: usize = CollectionBudget::upper_limits().max_snapshot_rows as usize;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
@@ -52,13 +48,12 @@ impl WaitCounterSnapshot {
     }
 
     pub fn is_valid(&self) -> bool {
-        if self.context.as_ref().is_some_and(|context| !context.is_valid())
-            || self.sources.is_empty()
-            || self.sources.len() > MAX_WAIT_COUNTER_SOURCES
-            || self.observations.len() > MAX_WAIT_COUNTER_OBSERVATIONS
-        {
-            return false;
-        }
+        self.checked().is_some()
+    }
+
+    fn checked(&self) -> Option<WaitCounterRead<'_>> {
+        let read =
+            WaitCounterRead::checked(self.context.as_ref(), &self.sources, &self.observations, self.read_complete)?;
         let pool_target = self
             .context
             .as_ref()
@@ -78,58 +73,26 @@ impl WaitCounterSnapshot {
                         .any(|row| !authority.accepts_wait_counter(&row.source, row.scope, &row.reset))
             })
         {
-            return false;
+            return None;
         }
-        let mut sources = BTreeMap::new();
-        let mut native_rows = 0u64;
-        for coverage in &self.sources {
-            if !coverage.is_valid() || sources.insert(coverage.source.as_str(), (coverage, 0usize)).is_some() {
-                return false;
-            }
-            native_rows += u64::from(coverage.records);
-            if self
-                .context
-                .as_ref()
-                .and_then(ObservationReadContext::native)
-                .is_some_and(|context| !context.partition.is_qualified())
-                && coverage.complete_scope
-            {
-                return false;
-            }
-        }
-        if native_rows > MAX_WAIT_COUNTER_OBSERVATIONS as u64 {
-            return false;
-        }
-        let mut keys = std::collections::BTreeSet::new();
-        for row in &self.observations {
-            let Some((coverage, retained)) = sources.get_mut(row.source.as_str()) else { return false };
-            // This is exactly NativeRecordIdentity::WaitCounter. Scope/reset changes cannot create a second row.
-            if !row.is_valid()
-                || !keys.insert((&row.source, &row.wait_type))
-                || !matches!(
-                    coverage.state,
-                    culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
-                )
-            {
-                return false;
-            }
-            *retained += 1;
-        }
-        sources.values().all(|(coverage, retained)| {
-            *retained <= coverage.records as usize && (!self.read_complete || *retained == coverage.records as usize)
-        })
+        Some(read)
     }
 
     pub fn is_valid_for(&self, engine: culprit_model::EngineId) -> bool {
-        self.is_valid()
-            && (self.pool_current.is_some()
-                || !self.observations.iter().any(|row| requires_pool_wait_authority(&engine, row.scope)))
+        self.checked_for(engine).is_some()
+    }
+
+    pub(crate) fn checked_for(&self, engine: culprit_model::EngineId) -> Option<WaitCounterRead<'_>> {
+        let read = self.checked()?;
+        let admitted = (self.pool_current.is_some()
+            || !self.observations.iter().any(|row| requires_pool_wait_authority(&engine, row.scope)))
             && self
                 .context
                 .as_ref()
                 .and_then(ObservationReadContext::native)
                 .is_none_or(|context| context.target.engine() == engine)
-            && self.observations.iter().all(|row| row.is_valid_for(engine.clone()))
+            && self.observations.iter().all(|row| row.is_valid_for(engine.clone()));
+        admitted.then_some(read)
     }
 }
 

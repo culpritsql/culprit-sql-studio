@@ -126,6 +126,28 @@ pub struct MssqlPoolCurrentAuthority {
     pub native: Option<Box<MssqlPoolNativeAuthority>>,
 }
 impl MssqlPoolCurrentAuthority {
+    pub fn wait_limitations(&self) -> [culprit_model::i18n::Message; 2] {
+        use culprit_model::{message, t};
+        let tier = self
+            .before
+            .native_tier
+            .as_deref()
+            .map(str::to_owned)
+            .unwrap_or_else(|| t!("view.database_properties.unknown"));
+        let scope = match self.before.scope_qualification() {
+            MssqlPoolScopeQualification::Qualified => {
+                message!("view.pool_waits.scope", tier = tier)
+            }
+            MssqlPoolScopeQualification::UnqualifiedTier => {
+                message!("view.pool_waits.tier_unqualified", tier = tier)
+            }
+            MssqlPoolScopeQualification::VisibilityUnavailable => {
+                message!("view.pool_waits.visibility_unavailable")
+            }
+        };
+        [scope, message!("view.pool_waits.original")]
+    }
+
     pub fn matches_original(
         &self,
         target: &CollectionTarget,
