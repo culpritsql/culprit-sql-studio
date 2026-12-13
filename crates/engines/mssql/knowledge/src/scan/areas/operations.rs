@@ -23,20 +23,13 @@ pub async fn collect_with<R: crate::session::SqlServerSession>(
     server: &ServerInfo,
     identity: Option<&DatabaseIdentity>,
 ) -> OperationalScan {
-    let version = probe.capabilities.version();
     let started = std::time::SystemTime::now();
     let mut coverage = Coverage::default();
     let mut suspect_pages = None;
     let mut staged = Vec::new();
     let mut series = crate::session::ReadSeries::default();
     for kind in native::Kind::SCAN {
-        if kind == native::Kind::SuspectPages
-            && !version.is_some_and(|version| {
-                crate::suspect_pages::READ.available_on(version, crate::declared_read::ReadRoute::Scan)
-            })
-        {
-            coverage
-                .not_applicable(kind.source(), culprit_model::message!("provider.mssql.suspect_pages.not_applicable"));
+        if kind == native::Kind::SuspectPages && !admit_suspect_pages(probe, &mut coverage) {
             continue;
         }
         let result = series.read(read_kind(reader, kind, &server.database)).await;
@@ -68,6 +61,25 @@ pub async fn collect_with<R: crate::session::SqlServerSession>(
         coverage,
     }
 }
+
+fn admit_suspect_pages(probe: &Probe, coverage: &mut Coverage) -> bool {
+    use crate::{declared_read::ReadRoute, suspect_pages::READ};
+    use culprit_model::{Error, ErrorCode, message};
+
+    if probe.capabilities.version().is_some_and(|version| READ.available_on(version, ReadRoute::Scan)) {
+        return true;
+    }
+    if probe.capabilities.edition.is_azure_database() {
+        coverage.not_applicable(&READ.source, message!("provider.mssql.suspect_pages.not_applicable"));
+    } else {
+        coverage.source_failed(
+            &READ.source,
+            &Error::new(ErrorCode::Unsupported, message!("view.suspect_pages.unsupported")),
+        );
+    }
+    false
+}
+
 async fn read_kind<R: crate::session::SqlServerSession>(
     reader: &mut R,
     kind: native::Kind,
