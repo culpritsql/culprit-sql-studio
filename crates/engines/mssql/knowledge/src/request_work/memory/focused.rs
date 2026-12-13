@@ -1,24 +1,22 @@
 //! A later execution-grant point can explain a retained request, never absence of that request or its cause.
-use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
-#[cfg(test)]
-export_bindings!(ActivityRequestMemoryFocusResult,);
-
-use super::{ActivityRequestFocus, Deserialize, NativeIdentity, ObservationBounds, Serialize, TS};
-use crate::telemetry::RequestFocusPolicy;
-
-use culprit_mssql::request_work::{
-    memory::{
-        ExecutionGrantObservation,
-        focus::{GrantPoint, GrantRole, GrantRoster},
-    },
-    participant::RequestObservation,
+use super::{
+    ExecutionGrantObservation,
+    focus::{GrantPoint, GrantRole, GrantRoster},
 };
+use crate::request_work::participant::{MssqlRequestFocus, RequestObservation};
+use culprit_model::{NativeIdentity, ObservationBounds};
+use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
+use culprit_protocol::StateSnapshotDescription;
+use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
-pub struct ActivityRequestMemoryFocusResult {
-    pub focus: ActivityRequestFocus,
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct ActivityRequestMemoryFocusResult<Row> {
+    pub focus: ActivityRequestFocus<Row>,
     pub observed_from: String,
     pub observed_until: String,
     pub source: FocusSourceState,
@@ -31,12 +29,12 @@ pub struct ActivityRequestMemoryFocusResult {
     pub peers: Vec<NativeIdentity>,
 }
 
-impl ActivityRequestMemoryFocusResult {
+impl<N: RequestSession, L: ActivityLock> ActivityRequestMemoryFocusResult<RequestPoint<N, L>> {
     fn roster(&self) -> GrantRoster<'_> {
         GrantRoster { subject: self.subject.as_ref(), resource: self.resource.as_ref(), peers: &self.peers }
     }
 
-    pub(in crate::telemetry) fn point(&self) -> Option<GrantPoint<'_>> {
+    pub fn point(&self) -> Option<GrantPoint<'_>> {
         if !self.focus.is_request_memory_focus()
             || self.source == FocusSourceState::Matched
                 && ObservationBounds::new(&self.focus.original_observed_at, &self.observed_from).is_none()
@@ -74,5 +72,13 @@ impl ActivityRequestMemoryFocusResult {
         rows: impl IntoIterator<Item = &'a ExecutionGrantObservation<Request>>,
     ) -> bool {
         self.point().is_some_and(|point| point.subject_index(rows).is_ok())
+    }
+
+    pub(crate) fn matches_snapshot<D>(&self, snapshot: &StateSnapshotDescription<D>) -> bool {
+        self.is_valid()
+            && snapshot.records as usize
+                == self.peers.len() + usize::from(self.membership == RequestMemoryMembership::Observed)
+            && snapshot.observed_from == self.observed_from
+            && snapshot.observed_until == self.observed_until
     }
 }

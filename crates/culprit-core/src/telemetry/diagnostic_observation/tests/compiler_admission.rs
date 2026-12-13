@@ -5,7 +5,6 @@ use super::{
     StateSourceCoverage, TelemetryRecord, actor, digest, observe, request_memory,
 };
 use crate::telemetry::NativeDataset;
-use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, CompilerWaiterObservation, DiagnosticCompilerRow,
     DiagnosticReport, analyze_diagnostic_compilation_admission,

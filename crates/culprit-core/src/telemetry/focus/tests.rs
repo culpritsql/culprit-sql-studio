@@ -1,14 +1,14 @@
 use super::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityScopeBasis, ActivityWaitFocus,
-    ActivityWaitFocusResult, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef, NativeIdentity,
-    PageWaitObservation, PageWaitRelation, PageWaitRequestState, SourcePartition, TelemetryStream,
+    ActivityWaitFocusResult, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef, SourcePartition,
+    TelemetryStream,
 };
-use crate::telemetry::NativeDataset;
-use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{
     ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset,
     SourceObservation, StateSnapshotDescription,
 };
+use crate::telemetry::{NativeDataset, PageWaitObservation};
+use culprit_model::NativeIdentity;
 use culprit_model::identity::SessionLifecycle;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
@@ -18,7 +18,9 @@ use culprit_model::{
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
-use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, PageWaitResolution};
+use culprit_mssql::request_work::page_waits::{
+    MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+};
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};

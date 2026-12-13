@@ -57,7 +57,7 @@ async fn attach_page_contexts(
             .iter()
             .find(|row| row.reference == *observation)
             .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        *blocking_contexts = result.blocking_contexts_from_originals(&input.source, &native.row.record, &frame)?;
+        *blocking_contexts = input.source.page_wait_blocking_contexts(result, &native.row.record, &frame)?;
         for reference in blocking_contexts {
             if !revision.inputs.contains(reference) {
                 revision.inputs.push(reference.clone());
