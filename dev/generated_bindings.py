@@ -418,6 +418,7 @@ def binding_owners():
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
             CompilerWaiterObservation MssqlDiagnosticReport MssqlDiagnosticIncident MssqlDiagnosticSignal MssqlOriginalCondition
             CachedRuntimeRead CachedRuntimeReadOrigin
+            StatementGrantSnapshot
             ReadPhaseAccounting MssqlQualificationReadWork
             CurrentExecutionPrerequisite MssqlPrerequisite
             MssqlDiagnosticFocus
