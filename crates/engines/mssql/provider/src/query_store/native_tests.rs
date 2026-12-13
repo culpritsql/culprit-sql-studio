@@ -181,7 +181,10 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
                     .read(
                         &catalog_sql::query_definitions(false),
                         vec![
-                            reader::ids_parameter(std::slice::from_ref(&definition.id)).unwrap(),
+                            culprit_mssql_knowledge::query_store::reads::reader::ids_parameter(std::slice::from_ref(
+                                &definition.id,
+                            ))
+                            .unwrap(),
                             Parameter::Integer(256 * 1024),
                         ],
                         1,
@@ -403,7 +406,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let gauges = topology.gauges();
     assert_eq!(gauges.len(), 3);
     assert!(gauges.iter().all(|value| value.is_valid() && value.scope == MeasurementScope::Server));
-    let cache = crate::cache_summary::read(&mut operations).await.unwrap();
+    let cache = culprit_mssql_knowledge::plan_cache::reads::summary::read(&mut operations).await.unwrap();
     assert!(cache.application().total_plans > 0.0, "the fixture has compiled its own native workload");
     assert_eq!(cache.counters().len(), 6);
     batch(
@@ -570,7 +573,7 @@ async fn session_setup_is_tagged_on_the_wire_and_retains_its_safety_settings() {
         .unwrap();
         let [row] = rows.as_slice() else { panic!("one owned setup session") };
         let sql = row.string("sent_sql");
-        let comments = culprit_model::sql::lexer::block_comments_for_grammar(&sql, crate::native_owner().grammar())
+        let comments = culprit_model::sql::lexer::block_comments_for_grammar(&sql, crate::DRIVER.owner().grammar())
             .unwrap()
             .unwrap();
         assert!(

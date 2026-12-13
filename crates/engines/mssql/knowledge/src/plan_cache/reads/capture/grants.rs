@@ -1,26 +1,20 @@
-use super::streamed::cache::{CacheAuthority, CacheRecipe};
-use crate::{
-    grants::{Layout, decode, select_sql},
-    read::NativeRead,
-    value::Rec,
-};
+use super::{CacheAuthority, CacheRecipe};
+use crate::plan_cache::reads::grants::{Layout, decode, select_sql};
+use crate::plan_cache::runtime::CachedStatementContext;
+use crate::plan_capture::PlanInputOrigin;
+use crate::plan_capture::cache::{CacheRead, CacheRow};
+use crate::row::NativeRow;
+use crate::session::SqlServerSession;
 use culprit_model::Result;
-use culprit_mssql_knowledge::{
-    plan_cache::runtime::CachedStatementContext,
-    plan_capture::{
-        PlanInputOrigin,
-        cache::{CacheRead, CacheRow},
-    },
-};
 use culprit_protocol::CollectionBudget;
 
-pub(super) struct Grants;
+pub struct Grants;
 #[async_trait::async_trait]
 impl CacheRecipe for Grants {
     type Layout = Layout;
     const READ: CacheRead = CacheRead::StatementGrants;
     const AUTHORITY: CacheAuthority = CacheAuthority::AzurePrimary;
-    async fn layout<R: NativeRead>(
+    async fn layout<R: SqlServerSession>(
         &self,
         reader: &mut R,
         _: &CollectionBudget,
@@ -31,7 +25,7 @@ impl CacheRecipe for Grants {
     fn query(&self, layout: &Layout) -> String {
         select_sql(layout, 0)
     }
-    fn decode(&self, row: &Rec, layout: &Layout, _: PlanInputOrigin<'_>) -> Result<CacheRow> {
+    fn decode(&self, row: &NativeRow, layout: &Layout, _: PlanInputOrigin<'_>) -> Result<CacheRow> {
         Ok(CacheRow::StatementGrants(Box::new(decode(row, layout)?)))
     }
 }

@@ -266,7 +266,7 @@ mod tests {
     use super::*;
 
     fn metrics(sql: &str, outcome: ReadTaskOutcome) -> crate::SourceReadMetrics {
-        let recorder = ReadMetricsRecorder::with_grammar(crate::native_owner().grammar());
+        let recorder = ReadMetricsRecorder::with_grammar(crate::DRIVER.owner().grammar());
         let template = recorder.begin(sql);
         recorder.finish(template.as_deref(), Duration::ZERO, &ReadProgress::default(), &outcome);
         crate::SourceReadMetrics::unqualified(recorder.snapshot().unwrap(), None)

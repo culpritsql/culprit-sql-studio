@@ -58,7 +58,6 @@ pub fn operational_budget(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-pub(super) use culprit_mssql_knowledge::session::clock;
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]

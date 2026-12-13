@@ -71,14 +71,7 @@ pub(super) struct MssqlBinding(pub(super) MssqlProvider);
 
 impl MssqlBinding {
     pub(super) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
-        let owner = match context.admitted_engine() {
-            Some(owner) => {
-                EngineAccess::admitted(owner).require_owner(culprit_portable_roster::engine_ids::MSSQL)?;
-                culprit_core::ResolvedConnection::open(spec, owner)?;
-                owner
-            }
-            None => culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL)?,
-        };
+        let owner = super::driver_owner(spec, &context, culprit_portable_roster::engine_ids::MSSQL)?;
         let observer = context
             .is_observed()
             .then(|| -> Arc<dyn ReaderObserver<ReaderWork>> { Arc::new(ReadObservation(context.clone())) });

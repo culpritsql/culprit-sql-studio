@@ -58,7 +58,7 @@ pub(crate) struct FileReader {
 impl FileReader {
     #[cfg(test)]
     pub(crate) fn new(path: PathBuf) -> Self {
-        Self::with_observer(path, crate::native_owner().grammar(), None)
+        Self::with_observer(path, crate::DRIVER.owner().grammar(), None)
     }
 
     pub(crate) fn with_observer(

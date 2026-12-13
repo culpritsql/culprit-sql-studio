@@ -166,7 +166,7 @@ impl MaintenanceFixture {
     }
 
     async fn open(case: &str, automatic_case: Option<AutomaticCase>) -> Self {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         assert!(matches!(
             case,
@@ -541,7 +541,7 @@ mod tests {
     }
     #[tokio::test]
     async fn unconfirmed_control_with_no_remaining_client_never_heals_or_dispatches_cleanup_sql() {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let specification = ConnectionSpec {
             engine: Some(culprit_postgres_knowledge::ID),
             host: "never-contact.invalid".into(),

@@ -46,7 +46,7 @@ pub struct TransactionMetadataInterventionFixture {
 
 impl TransactionMetadataInterventionFixture {
     pub async fn open() -> Self {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         let specification = Box::pin(super::specification(DATABASE, CollectionBudget::default())).await;
         let owner = super::owner();

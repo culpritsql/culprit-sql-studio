@@ -73,7 +73,7 @@ impl<R> PostgresSnapshotReader<R> {
         profile: Option<NativeProfileGuard>,
     ) -> Self {
         let request = PageRequest {
-            owner: crate::native_owner(),
+            owner: crate::DRIVER.owner(),
             host: "fixture.invalid".into(),
             port: 5432,
             recipe,

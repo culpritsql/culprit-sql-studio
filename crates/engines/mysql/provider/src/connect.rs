@@ -114,7 +114,7 @@ fn configured_tls(spec: &ConnectionSpec, security: &ConnectionSecuritySpec) -> R
 /// Report the native parser's policy without connecting to a server.
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
-    let security = crate::native_owner().spec().connection_security().expect("MySQL has network security settings");
+    let security = crate::DRIVER.owner().spec().connection_security().expect("MySQL has network security settings");
     Ok(match configured_tls(spec, &security)? {
         Tls::Disabled => "DISABLED",
         Tls::Preferred => "PREFERRED",
@@ -201,7 +201,7 @@ impl Connector {
 
     #[cfg(any(test, feature = "native-test-support"))]
     pub fn new(spec: &ConnectionSpec) -> Result<Connector> {
-        Self::new_in(spec, crate::native_owner())
+        Self::new_in(spec, crate::DRIVER.owner())
     }
 
     pub(crate) fn new_in(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<Connector> {
@@ -814,7 +814,7 @@ mod tests {
 
     #[test]
     fn ssl_modes_follow_mysql_names() {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let security = roster.require(&ID).unwrap().spec().connection_security().unwrap();
         for (name, mode) in [
             ("DISABLED", Tls::Disabled),
@@ -907,7 +907,7 @@ mod tests {
     // What connecting says when it can't, word for word: its messages come from locales/en.json.
     #[test]
     fn connection_errors_say_why_in_english() {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let security = roster.require(&ID).unwrap().spec().connection_security().unwrap();
         let mut unknown = spec();
         unknown.options.insert("ssl-mode".into(), "bogus".into());

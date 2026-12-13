@@ -1,4 +1,5 @@
 //! Bounded application projections of the same native catalog used by background capture.
+pub mod capture;
 pub mod changes;
 use crate::{
     row::{NativeRow, invalid_data},

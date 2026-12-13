@@ -462,7 +462,7 @@ pub(super) async fn drain<P: Protocol>(
 mod tests {
     #[test]
     fn request_markers_are_unique_and_remain_one_tagged_sql_comment_prefix() {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let first = super::marker();
         let second = super::marker();
         assert_ne!(first, second);

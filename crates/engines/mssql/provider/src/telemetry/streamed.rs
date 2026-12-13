@@ -3,6 +3,8 @@ use culprit_mssql_knowledge::database_identity::profile;
 pub(in crate::telemetry) mod cache;
 pub(in crate::telemetry) mod catalog;
 use super::native_clock;
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::read::Parameter;
 use crate::{
     conn::Pool,
     local_source::Context,
@@ -81,7 +83,9 @@ pub(crate) fn open(
 }
 fn bounded_budget(read: LogicalRead, budget: &CollectionBudget) -> CollectionBudget {
     match read {
-        LogicalRead::QueryCompilation => super::compilation::bounded_budget(budget),
+        LogicalRead::QueryCompilation => {
+            culprit_mssql_knowledge::query_store::reads::compilation::bounded_budget(budget)
+        }
         LogicalRead::HyperscaleLogComponents => super::hyperscale_log_components::bounded_budget(budget),
     }
 }

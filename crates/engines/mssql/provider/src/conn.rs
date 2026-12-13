@@ -74,7 +74,7 @@ pub(crate) enum SessionKind {
 }
 
 pub(crate) fn standalone_owner() -> ResolvedEngine {
-    crate::native_owner()
+    crate::DRIVER.owner()
 }
 
 pub(crate) fn invalid_port() -> Error {

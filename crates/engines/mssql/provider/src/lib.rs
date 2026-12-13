@@ -17,9 +17,11 @@ mod backup_history {
 }
 mod cache_entry_memory;
 mod cache_summary;
+#[cfg(any(test, feature = "native-test-support"))]
 mod cached_definitions;
 #[cfg(test)]
 mod cached_payload;
+#[cfg(any(test, feature = "native-test-support"))]
 mod cached_runtime;
 mod cached_statements;
 pub(crate) use culprit_mssql_knowledge::catalog::reads::{constraints, visibility as catalog_visibility};
@@ -101,6 +103,7 @@ mod replication;
 mod request_memory;
 mod resource_counters;
 mod resources;
+#[cfg(any(test, feature = "native-test-support"))]
 mod retained_definitions;
 pub mod safety;
 mod schedulers;
@@ -158,17 +161,7 @@ pub fn component_version() -> culprit_model::ComponentVersion {
     )
 }
 
-fn native_roster() -> culprit_model::Roster {
-    culprit_model::Roster::new([&culprit_mssql_portable::PROFILE], &[&culprit_mssql_portable::ID])
-        .expect("one native profile has one engine id")
-}
-
-fn native_owner() -> culprit_model::ResolvedEngine {
-    static OWNER: std::sync::OnceLock<culprit_model::ResolvedEngine> = std::sync::OnceLock::new();
-    *OWNER.get_or_init(|| {
-        native_roster().require(&culprit_mssql_portable::ID).expect("the native profile admits its own id")
-    })
-}
+static DRIVER: culprit_read::DriverProfile = culprit_read::DriverProfile::new(&culprit_mssql_portable::PROFILE);
 
 pub struct MssqlProvider {
     endpoint_host: String,
@@ -179,7 +172,7 @@ pub struct MssqlProvider {
 
 impl MssqlProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::new_in(spec, native_owner(), None)
+        Self::new_in(spec, DRIVER.owner(), None)
     }
 
     pub fn new_in(

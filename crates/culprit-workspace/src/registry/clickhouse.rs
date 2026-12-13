@@ -29,14 +29,10 @@ pub(super) struct ClickHouseBinding(ClickHouseProvider);
 
 impl ClickHouseBinding {
     pub(super) fn open(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
-        let owner = context.admitted_engine().unwrap_or_else(|| {
-            culprit_portable_roster::builtin_roster()
-                .require(&culprit_portable_roster::engine_ids::CLICKHOUSE)
-                .expect("the built-in roster includes ClickHouse")
-        });
+        let owner = super::driver_owner(spec, &context, culprit_portable_roster::engine_ids::CLICKHOUSE)?;
         let observer =
             context.is_observed().then(|| -> Arc<dyn StatementObserver> { Arc::new(ReadObservation(context.clone())) });
-        let driver = ClickHouseProvider::new(spec, owner, observer)?;
+        let driver = ClickHouseProvider::new_in(spec, owner, observer)?;
         context.complete_reader_coverage();
         Ok(Self(driver))
     }

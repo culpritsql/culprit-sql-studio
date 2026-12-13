@@ -29,7 +29,7 @@ mod wire_tests;
 use culprit_model::AuthKind;
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::{
-    ComponentVersion, Environment, Error, ResolvedEngine, Result, Roster, ServerInfo,
+    ComponentVersion, Environment, Error, ResolvedEngine, Result, ServerInfo,
     interactive::{ExplainMode, ResultSet},
     limits::OBSERVE_TIMEOUT,
     t,
@@ -48,21 +48,11 @@ pub fn component_version() -> ComponentVersion {
     )
 }
 
-fn native_roster() -> Roster {
-    Roster::new([&culprit_yugabyte_portable::PROFILE], &[&culprit_yugabyte_portable::ID])
-        .expect("one native profile has one engine id")
-}
-
-fn native_owner() -> ResolvedEngine {
-    static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
-    *OWNER.get_or_init(|| {
-        native_roster().require(&culprit_yugabyte_portable::ID).expect("the native profile admits its own id")
-    })
-}
+static DRIVER: culprit_read::DriverProfile = culprit_read::DriverProfile::new(&culprit_yugabyte_portable::PROFILE);
 
 #[cfg(any(test, feature = "native-test-support"))]
 fn fixture_owner() -> ResolvedEngine {
-    native_owner()
+    DRIVER.owner()
 }
 
 pub struct YugabyteProvider {
@@ -73,21 +63,19 @@ pub struct YugabyteProvider {
 
 impl YugabyteProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::new_in(spec, None, None)
+        Self::new_in(spec, DRIVER.owner(), None)
     }
 
     pub fn new_in(
         spec: &ConnectionSpec,
-        owner: Option<ResolvedEngine>,
+        owner: ResolvedEngine,
         observer: Option<std::sync::Arc<dyn culprit_pgwire_host::connect::WireObserver>>,
     ) -> Result<Self> {
-        let defaults = match owner {
-            Some(owner) if owner.id() == culprit_yugabyte_portable::ID => owner,
-            Some(_) => return Err(Error::invalid(t!("collection.invalid_source"))),
-            None => native_owner(),
-        };
-        let spec = Self::connection_spec(spec, defaults.spec())?;
-        let connector = crate::wire::connector(&spec, defaults)?.with_observer(observer);
+        if owner.id() != culprit_yugabyte_portable::ID {
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
+        }
+        let spec = Self::connection_spec(spec, owner.spec())?;
+        let connector = crate::wire::connector(&spec, owner)?.with_observer(observer);
         Ok(Self {
             execution: SqlExecutor::with_connector(&spec, connector.clone()),
             connector,
