@@ -1,17 +1,23 @@
 //! A settings change needs two complete native observations. Clock order alone
 //! cannot establish a common source, physical owner, or configuration roster.
-use super::{OriginalProjection, OriginalProjectionTypes, catalog::CatalogScope, invalid};
+use super::{
+    ExportProjection, OriginalProjection, OriginalProjectionTypes, catalog::CatalogScope, invalid, state::SnapshotRow,
+};
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{
     MeasurementScope, Result, catalog::Setting, derived_diagnosis::DerivedContextIssue as Issue,
     error_detail::DeliveryProblem, locate_error, time::canonical_time,
 };
 use culprit_protocol::{
-    DiagnosticEvidenceRef, SourcePartition, StateSnapshotDescription,
+    DiagnosticEvidenceRef, RetainedRecord, SourcePartition, StateSnapshotDescription,
     derived_diagnosis::DerivedChangeEvaluation,
+    settings::SettingObservation,
     synthesis_catalog::{CatalogCutoff, CatalogRole},
 };
+use projection::SettingSource;
 use std::collections::BTreeMap;
+
+pub mod projection;
 
 struct Candidate<'a, D: OriginalProjectionTypes> {
     original: &'a dyn OriginalProjection<D>,
@@ -109,11 +115,20 @@ impl<'a, D: OriginalProjectionTypes> Candidates<'a, D> {
 }
 
 impl<'a, D: OriginalProjectionTypes> Selection<'a, D> {
-    pub fn compare(
-        mut self,
-        read: impl Fn(&dyn OriginalProjection<D>) -> std::result::Result<Configurations, Issue>,
-    ) -> ComparisonPlan<'a, D> {
-        let comparison = self.pair.take().and_then(|pair| match pair.compare(read) {
+    fn issue(&mut self, issue: Issue) {
+        if !self.issues.contains(&issue) {
+            self.issues.push(issue);
+        }
+    }
+}
+
+impl<'a, Row: RetainedRecord> Selection<'a, ExportProjection<Row>>
+where
+    Row::Source: SettingSource,
+    SettingObservation: SnapshotRow<Row>,
+{
+    pub fn compare(mut self, owner: &culprit_model::EngineId) -> ComparisonPlan<'a, ExportProjection<Row>> {
+        let comparison = self.pair.take().and_then(|pair| match pair.compare(owner) {
             Ok(valid) => Some(valid),
             Err(issue) => {
                 self.issue(issue);
@@ -122,12 +137,6 @@ impl<'a, D: OriginalProjectionTypes> Selection<'a, D> {
         });
         ComparisonPlan { comparison, issues: self.issues }
     }
-
-    fn issue(&mut self, issue: Issue) {
-        if !self.issues.contains(&issue) {
-            self.issues.push(issue);
-        }
-    }
 }
 
 fn time(value: &str) -> Result<DateTime<FixedOffset>> {
@@ -135,14 +144,14 @@ fn time(value: &str) -> Result<DateTime<FixedOffset>> {
 }
 
 #[derive(Default)]
-pub struct Configurations {
+struct Configurations {
     // Preserve the published stable ordering of source, namespace, native name and scope.
     settings: BTreeMap<Vec<u8>, Setting>,
     positions: BTreeMap<String, usize>,
 }
 
 impl Configurations {
-    pub fn record(
+    fn record(
         &mut self,
         position: usize,
         source: &str,
@@ -174,13 +183,17 @@ impl Configurations {
     }
 }
 
-impl<'a, D: OriginalProjectionTypes> SettingsPair<'a, D> {
+impl<'a, Row: RetainedRecord> SettingsPair<'a, ExportProjection<Row>>
+where
+    Row::Source: SettingSource,
+    SettingObservation: SnapshotRow<Row>,
+{
     fn compare(
         self,
-        read: impl Fn(&dyn OriginalProjection<D>) -> std::result::Result<Configurations, Issue>,
-    ) -> std::result::Result<Comparison<'a, D>, Issue> {
-        let before = read(self.previous)?;
-        let after = read(self.current)?;
+        owner: &culprit_model::EngineId,
+    ) -> std::result::Result<Comparison<'a, ExportProjection<Row>>, Issue> {
+        let before = Configurations::read(self.previous, owner)?;
+        let after = Configurations::read(self.current, owner)?;
         if !before.has_same_roster(&after) {
             return Err(Issue::PartialCatalog);
         }

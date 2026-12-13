@@ -126,7 +126,7 @@ impl ChecksSynthesizer {
             }
             culprit_protocol::synthesis_catalog::CatalogRole::Companion => (None, context),
         };
-        let changes = catalog.changes.compare(|original| changes::configurations(original, engine.id()));
+        let changes = catalog.changes.compare(&engine.id());
         let job_executions = job_executions::JobExecutionPlan::select(primary)?;
         let replication = replication_trends::ReplicationComparison::select(originals)?;
         Ok(NativeReplay {

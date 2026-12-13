@@ -1,14 +1,7 @@
 //! Bind the selected configuration originals to the installed native history evaluator.
-use super::{DerivedChange, EngineAccess, EngineId, OutputBudget, Result, RetainedAccess, TelemetryRecord};
+use super::{DerivedChange, EngineAccess, OutputBudget, Result, RetainedAccess};
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::collected_evidence::catalogs;
-use culprit_evidence::original_projection::state::complete_catalog;
-use culprit_evidence::original_projection::{
-    OriginalProjection,
-    settings::{Comparison, Configurations},
-};
-use culprit_model::derived_diagnosis::DerivedContextIssue;
-use culprit_protocol::settings::SettingNature;
+use culprit_evidence::original_projection::settings::Comparison;
 use culprit_protocol::{IncidentDatabaseSelector, derived_diagnosis::DerivedDiagnosisDescription};
 
 pub(super) fn project_in(
@@ -56,27 +49,4 @@ pub(super) fn project_in(
         output.push(row);
     }
     Ok(output)
-}
-
-pub(super) fn configurations(
-    original: &dyn OriginalProjection<NativeProjection>,
-    engine: EngineId,
-) -> std::result::Result<Configurations, DerivedContextIssue> {
-    if !complete_catalog(original) {
-        return Err(DerivedContextIssue::PartialCatalog);
-    }
-    let mut settings = Configurations::default();
-    for (position, row) in original.records().iter().enumerate() {
-        let TelemetryRecord::Setting(value) = &row.row().record else {
-            return Err(DerivedContextIssue::PartialCatalog);
-        };
-        match value.nature {
-            SettingNature::State | SettingNature::Measurement => continue,
-            SettingNature::Unknown => return Err(DerivedContextIssue::PartialCatalog),
-            SettingNature::Configuration => {}
-        }
-        let setting = catalogs::settings::project_with_owner(original, value, engine.clone())?;
-        settings.record(position, &value.source, &value.namespace, &value.name, value.scope, setting)?;
-    }
-    Ok(settings)
 }

@@ -18,7 +18,7 @@ pub(crate) use mssql::relational::Relations as SqlServerRelations;
 pub use projection::CatalogProjection;
 pub(crate) use projection::{SettingsOnly, project_sqlite_catalog};
 pub mod selection;
-pub mod settings;
+mod settings;
 
 #[derive(Default)]
 pub struct CatalogContext {

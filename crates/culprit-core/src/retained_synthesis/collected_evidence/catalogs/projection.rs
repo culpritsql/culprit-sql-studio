@@ -1,9 +1,10 @@
 use super::{
     CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, OriginalProjection, Result, SnapshotDataset,
-    StateSnapshotDescription, TelemetryRecord, settings,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::invalid;
+use culprit_evidence::original_projection::settings::projection::{self as settings, SettingUse};
 use culprit_model::{EngineId, derived_diagnosis::DerivedContextIssue as Issue, locate_error};
 
 /// Native joins are scoped to one admitted catalog selection. The completed
@@ -113,7 +114,7 @@ impl CatalogContext {
                 projected = false;
                 continue;
             };
-            match settings::project_for_checks(original, setting, owner.clone()) {
+            match settings::project(original.source(), setting, owner, SettingUse::Advice) {
                 Ok(Some(setting)) => self.settings.push(setting),
                 Ok(None) => {}
                 Err(issue) => {
