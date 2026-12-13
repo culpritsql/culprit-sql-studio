@@ -55,6 +55,14 @@ impl AsyncRead for Input {
 // Match the immutable object reader's digest-shaped namespace; every fixture proof uses this one identity.
 const RECOVERY_NAMESPACE_ID: &str = "115b0ffaac2f6cedf03639eddc53fcd7bca966e4bfb23da4b4005722e83353e1";
 
+pub(crate) fn assert_owner_refusal(refusal: &culprit_model::Error) {
+    assert_eq!(
+        refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),
+        Some("telemetry.export.owner_matches_capture"),
+        "an unrelated refusal cannot be used to manufacture a historical original",
+    );
+}
+
 pub trait FixtureBinding: Send + Sync + 'static {
     type Domain: EvidenceDomain;
     fn owner(id: &EngineId) -> ResolvedEngine;
@@ -139,10 +147,7 @@ impl<F: FixtureBinding> Recovery<F> {
         let refusal = Self::try_capture(destination, schema, source.clone(), records.clone(), sequence)
             .err()
             .expect("foreign-owner fixture must fail admitted export");
-        assert_eq!(
-            refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),
-            Some("telemetry.export.owner_matches_capture"),
-        );
+        assert_owner_refusal(&refusal);
         Self::seal_capture(destination, schema, source, records, sequence, F::historical_record).unwrap()
     }
 

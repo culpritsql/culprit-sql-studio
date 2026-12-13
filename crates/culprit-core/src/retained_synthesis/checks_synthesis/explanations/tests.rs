@@ -3,7 +3,7 @@ use super::{
 };
 use crate::telemetry::{SessionNativeContext, SourceObservation};
 use crate::test_support::captures::{self, ReadOnlyFixture};
-use culprit_evidence::analytical::evidence::{EvidenceFamily, EvidenceReadBudget};
+use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::NativeActivityIdentity;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_protocol::{ActivityCondition, collector_fleet::ActivityPolicy};
@@ -41,15 +41,14 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
         thread_name: None,
     })));
     assert!(actor.is_valid());
-    let fixture = ReadOnlyFixture::capture_for_foreign_owner_refusal_at(
+    let later = ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(
         source,
         malformed,
         591,
         "2020-01-01T12:00:01Z",
-        "2020-01-01T12:00:02Z",
+        families,
     )
     .await;
-    let later = fixture.read_selected(families, EvidenceReadBudget::default()).await;
     let later = later.verified_original().unwrap();
 
     let full = culprit_portable_roster::builtin_roster();

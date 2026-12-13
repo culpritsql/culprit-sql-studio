@@ -28,6 +28,71 @@ pub struct EvidenceReader {
     store: Arc<dyn AnalyticalReadStore>,
     indexes: Arc<ProjectionIndexes>,
 }
+impl<D: EvidenceDomain> EvidenceCapture<D> {
+    fn selection(range: &CommittedRange<D>, families: &[EvidenceFamily]) -> Result<Self> {
+        let manifest = range.manifest();
+        Ok(Self {
+            range_id: manifest.range_id.clone(),
+            recovery_manifest_sha256: range.manifest_digest().into(),
+            capture_manifest_sha256: manifest.capture_manifest_sha256.clone(),
+            source: manifest.source.clone(),
+            capture: manifest.capture.clone(),
+            reference_coverage: manifest.reference_coverage.clone(),
+            captured_rows: manifest
+                .batches
+                .iter()
+                .filter(|batch| families.iter().any(|family| family.stream() == batch.stream))
+                .map(|batch| {
+                    Ok((batch.stream, u32::try_from(batch.rows.len()).map_err(|_| locate_error!(capacity()))?))
+                })
+                .collect::<Result<_>>()?,
+            collected_from: manifest.collected_from.clone(),
+            collected_until: manifest.collected_until.clone(),
+            families: families.to_vec(),
+            records: vec![],
+            gaps: vec![],
+            metrics: EvidenceReadMetrics::default(),
+        })
+    }
+
+    /// The current reader must reject the historical capture first. Keep its sealed input
+    /// available to exercise independent rejection at the report and synthesis boundaries.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(in crate::analytical) fn rejected_original(
+        range: &CommittedRange<D>,
+        families: &[EvidenceFamily],
+        refusal: &culprit_model::Error,
+        payload: impl Fn(&str) -> Vec<u8>,
+    ) -> Self {
+        use crate::delivery::evidence::RowReceipt;
+        use culprit_protocol::ExportedRecord;
+        crate::analytical::test_support::retained::assert_owner_refusal(refusal);
+        let mut capture = Self::selection(range, families).unwrap();
+        for batch in &range.manifest().batches {
+            if !families.iter().any(|family| family.stream() == batch.stream) {
+                continue;
+            }
+            let bytes = payload(&batch.object);
+            assert_eq!(culprit_model::plan::digest(&bytes), batch.sha256);
+            let mut rows = serde_json::Deserializer::from_slice(&bytes).into_iter::<ExportedRecord<D::Row>>();
+            for expected in &batch.rows {
+                let row = rows.next().unwrap().unwrap();
+                let ordinal = expected.key.row_ordinal;
+                assert_eq!(row.capture, capture.capture);
+                assert_eq!(RowReceipt::from_export(&row, ordinal).unwrap(), *expected);
+                capture.records.push(VerifiedEvidenceRecord {
+                    batch_id: batch.batch_id.clone(),
+                    row_ordinal: ordinal,
+                    native_payload_sha256: expected.payload_digest.clone(),
+                    row,
+                });
+            }
+            assert!(rows.next().is_none());
+        }
+        capture
+    }
+}
+
 impl EvidenceReader {
     pub fn new(store: Arc<dyn AnalyticalReadStore>, indexes: Arc<ProjectionIndexes>) -> Self {
         Self { store, indexes }
@@ -193,28 +258,7 @@ impl EvidenceReader {
         recovery: Option<&dyn RecoveryRead<D>>,
     ) -> Result<EvidenceCapture<D>> {
         let manifest = range.manifest();
-        let mut capture = EvidenceCapture {
-            range_id: manifest.range_id.clone(),
-            recovery_manifest_sha256: range.manifest_digest().into(),
-            capture_manifest_sha256: manifest.capture_manifest_sha256.clone(),
-            source: manifest.source.clone(),
-            capture: manifest.capture.clone(),
-            reference_coverage: manifest.reference_coverage.clone(),
-            captured_rows: manifest
-                .batches
-                .iter()
-                .filter(|batch| families.iter().any(|family| family.stream() == batch.stream))
-                .map(|batch| {
-                    Ok((batch.stream, u32::try_from(batch.rows.len()).map_err(|_| locate_error!(capacity()))?))
-                })
-                .collect::<Result<_>>()?,
-            collected_from: manifest.collected_from.clone(),
-            collected_until: manifest.collected_until.clone(),
-            families: families.to_vec(),
-            records: vec![],
-            gaps: vec![],
-            metrics: EvidenceReadMetrics::default(),
-        };
+        let mut capture = EvidenceCapture::selection(range, families)?;
         let mut state = ReadState { budget, metrics: &mut capture.metrics };
         if !self.publication_matches(range, catalog.as_ref(), &mut state).await? {
             capture.gaps.push(unpublished());

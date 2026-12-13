@@ -164,9 +164,12 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
             source.snapshot_read_context().unwrap().has_qualified_local_owner(),
             "qualified local ownership is vendor-neutral"
         );
-        let fixture = Fixture::for_foreign_owner_refusal(source, records.clone()).await;
-        let capture =
-            fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;
+        let capture = Fixture::read_for_foreign_owner_refusal(
+            source,
+            records.clone(),
+            culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples,
+        )
+        .await;
         assert_eq!(
             collected_resources::cleanup(&capture).unwrap_err().detail,
             Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),

@@ -256,12 +256,12 @@ async fn other_subjects_and_datasets_cannot_acquire_native_memory_failure_semant
             }
             _ => unreachable!(),
         }
-        let fixture = if shape == "other-native-engine" {
-            Fixture::for_foreign_owner_refusal(source, records).await
+        let family = EvidenceFamily::OperationalSamples;
+        let capture = if shape == "other-native-engine" {
+            Fixture::read_for_foreign_owner_refusal(source, records, family).await
         } else {
-            Fixture::new(source, records).await
+            Fixture::new(source, records).await.read_families(&[family]).await
         };
-        let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let error = collected_resources::memory_failures(&capture).unwrap_err();
         assert_eq!(
             error.detail,

@@ -91,8 +91,7 @@ async fn wrong_dataset_family_or_shared_subject_cannot_be_reinterpreted_as_tunin
     let (mut source, records) = crate::capture_fixtures::tuning::tuning_evidence(TuningCase::Complete);
     let (shared, _) = crate::common::collector::shared_resource(SharedResourceKind::Instance, "native-instance");
     source.target = shared.target;
-    let fixture = Fixture::for_foreign_owner_refusal(source, records).await;
-    let wrong = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
+    let wrong = Fixture::read_for_foreign_owner_refusal(source, records, EvidenceFamily::TuningObservations).await;
     assert_eq!(
         collected_resources::tuning(&wrong).unwrap_err().detail,
         Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
@@ -213,12 +212,12 @@ async fn local_tuning_requires_its_vendor_and_complete_original_instance_owner()
             }
         }
         assert!(source.partition_is_consistent(), "{wrong} must reach the SDK as a coherent original source");
-        let fixture = if wrong == "foreign-engine" {
-            Fixture::for_foreign_owner_refusal(source, records).await
+        let family = EvidenceFamily::TuningObservations;
+        let capture = if wrong == "foreign-engine" {
+            Fixture::read_for_foreign_owner_refusal(source, records, family).await
         } else {
-            Fixture::new(source, records).await
+            Fixture::new(source, records).await.read_families(&[family]).await
         };
-        let capture = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
         assert_eq!(
             collected_resources::tuning(&capture).unwrap_err().detail,
             Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)),

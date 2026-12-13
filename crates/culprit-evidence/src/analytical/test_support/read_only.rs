@@ -58,7 +58,18 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
     ) -> EvidenceCapture<F::Domain> {
         let until = Self::fixture_until(at);
         let fixture = Self::capture_for_foreign_owner_refusal_at(source, rows, sequence, at, &until).await;
-        fixture.read_selected(families, EvidenceReadBudget::default()).await
+        let recovery =
+            TypedRecoveryReader::<F::Domain>::open(fixture.transport(), fixture.contract.clone()).await.unwrap();
+        let range = reopen(&recovery, &fixture.manifest.range_id).await.unwrap();
+        let reader = EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport())));
+        let refusal = reader
+            .read_capture(&range, families, EvidenceReadBudget::default(), Some(&recovery))
+            .await
+            .err()
+            .expect("a current reader must reject an original from a foreign owner");
+        EvidenceCapture::rejected_original(&range, families, &refusal, |object| {
+            fixture.objects.objects.lock().unwrap()[object].clone()
+        })
     }
 
     /// Seal one second of observations and read the selected families through normal recovery.
@@ -227,7 +238,7 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
             let projected = native
                 .iter()
                 .enumerate()
-                .map(|(i, row)| schema.project(&envelope.input(i + 1, row).unwrap()).unwrap())
+                .map(|(i, row)| schema.project(&envelope.fixture_input(i + 1, row).unwrap()).unwrap())
                 .collect::<Vec<_>>();
             let digests = projected
                 .iter()
