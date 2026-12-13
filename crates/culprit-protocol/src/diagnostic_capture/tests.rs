@@ -67,6 +67,10 @@ impl CheckpointEpisode for Episode {
     fn checkpoint_identity(&self) -> Option<(&str, &CollectionTarget)> {
         self.retained.then_some((&self.id, &self.target))
     }
+
+    fn visit_checkpoint_originals<'a>(&'a self, _receipts: &mut RevisionEvidence<'a>) -> Result<()> {
+        Ok(())
+    }
 }
 
 fn database(name: &str) -> CollectionTarget {

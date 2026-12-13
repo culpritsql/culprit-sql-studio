@@ -7,7 +7,7 @@ use ts_rs::TS;
 
 use crate::{
     CollectionTarget, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, SourcePartition, canonical_time,
-    custody::digest_value, invalid_page,
+    custody::digest_value, diagnostic_revision::RevisionEvidence, invalid_page,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +131,7 @@ impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
 /// Only validated, retained episodes can supply their checkpoint identity.
 pub trait CheckpointEpisode {
     fn checkpoint_identity(&self) -> Option<(&str, &CollectionTarget)>;
+    fn visit_checkpoint_originals<'a>(&'a self, receipts: &mut RevisionEvidence<'a>) -> Result<()>;
 }
 
 fn valid_checkpoint<Episode: CheckpointEpisode>(
@@ -146,7 +147,12 @@ fn valid_checkpoint<Episode: CheckpointEpisode>(
     let mut ids = BTreeSet::new();
     episodes.iter().all(|episode| {
         let Some((id, target)) = episode.checkpoint_identity() else { return false };
-        ids.insert(id) && target.telemetry_id().is_ok_and(|candidate| candidate == owner)
+        // Each retained episode can span many earlier captures. Bound the inventory to one episode
+        // while checking every role that names the checkpoint input against that exact receipt.
+        let Some(mut receipts) = RevisionEvidence::for_checkpoint(input) else { return false };
+        ids.insert(id)
+            && target.telemetry_id().is_ok_and(|candidate| candidate == owner)
+            && episode.visit_checkpoint_originals(&mut receipts).is_ok()
     })
 }
 
