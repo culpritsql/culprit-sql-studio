@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::comparison::{Catalog, ForeignKeyDefinition};
+use super::comparison::{Catalog, ForeignKeyDefinition, changed_settings};
 use crate::indexes::catalog::SearchIndex;
 use crate::table_catalog::{TableKey, folded_key as key};
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
@@ -51,10 +51,6 @@ pub struct HistorySnapshot<'a> {
 }
 
 impl HistorySnapshot<'_> {
-    fn setting(&self, name: &str) -> Option<&Setting> {
-        self.settings.iter().find(|s| s.name.eq_ignore_ascii_case(name))
-    }
-
     fn source_outcome(&self, name: &str) -> Option<&SourceOutcome> {
         self.sources.iter().find(|s| s.source == name)
     }
@@ -81,13 +77,19 @@ pub fn diff<Identity: NativeJobIdentity, P, C, V, W>(
 ) -> Vec<ChangeEvent<Identity>> {
     let current = input.current;
     let now = epoch(current.taken_at).unwrap_or(0.0);
-    let previous = input.previous.filter(|p| input.same_database && epoch(p.taken_at).is_some_and(|t| t < now));
+    let previous = input.previous.filter(|p| {
+        input.same_database
+            && culprit_model::parse_utc_instant(p.taken_at)
+                .ok()
+                .zip(culprit_model::parse_utc_instant(current.taken_at).ok())
+                .is_some_and(|(before, after)| before < after)
+    });
     let since = previous.and_then(|p| epoch(p.taken_at)).unwrap_or(now - HISTORY_DAYS * 86_400.0);
     let mut out = Vec::new();
     if let Some(p) = previous {
         let at = (p.taken_at, current.taken_at);
         schema(p, current, at, &mut out, input.profile.grammar(), input.foreign_key_sources, input.constraint_sources);
-        settings(p, current, at, input.non_config_settings, &mut out);
+        out.extend(setting_changes(p.settings, current.settings, at, input.non_config_settings));
         version(p, current, at, &mut out);
         usage_reset(p, current, at, &mut out);
     }
@@ -724,27 +726,24 @@ pub fn setting_text(value: &str) -> String {
     }
 }
 
-fn settings<Identity>(
-    p: &HistorySnapshot<'_>,
-    c: &HistorySnapshot<'_>,
+/// These are already qualified readings from one database. Scan history and
+/// archived settings use the same event identities, bounds and aggregation limit.
+pub fn setting_changes<'a, Identity>(
+    previous: impl IntoIterator<Item = &'a Setting>,
+    current: impl IntoIterator<Item = &'a Setting>,
     (after, at): (&str, &str),
     non_config_settings: &[&str],
-    out: &mut Vec<ChangeEvent<Identity>>,
-) {
-    let skip = |name: &str| non_config_settings.iter().any(|n| n.eq_ignore_ascii_case(name));
-    let changed: Vec<(String, String, String)> = c
-        .settings
-        .iter()
-        .filter(|s| !skip(&s.name))
-        .filter_map(|s| {
-            let old = p.setting(&s.name)?;
-            (!old.value.trim().eq_ignore_ascii_case(s.value.trim()))
-                .then(|| (s.name.clone(), setting_text(&old.value), setting_text(&s.value)))
-        })
-        .collect();
+) -> Vec<ChangeEvent<Identity>> {
+    let changed = changed_settings(current, previous, non_config_settings).collect::<Vec<_>>();
     if changed.len() > MAX_SETTINGS {
-        let detail: Vec<String> = changed.iter().take(8).map(|(n, a, b)| format!("{n}: {a} → {b}")).collect();
-        out.push(scans(
+        let detail: Vec<String> = changed
+            .iter()
+            .take(8)
+            .map(|(setting, old)| {
+                format!("{}: {} → {}", setting.name, setting_text(&old.value), setting_text(&setting.value))
+            })
+            .collect();
+        return vec![scans(
             ChangeEvent::new(
                 EventKind::Setting,
                 EventSource::Scans,
@@ -755,23 +754,28 @@ fn settings<Identity>(
             .action(EventAction::Changed)
             .detail(format!("{}; …", detail.join("; "))),
             after,
-        ));
-        return;
+        )];
     }
-    for (name, a, b) in changed {
-        out.push(scans(
-            ChangeEvent::new(
-                EventKind::Setting,
-                EventSource::Scans,
-                &name,
-                at,
-                message!("engine.history.setting_changed", name = &name, from = &a, to = &b),
+    changed
+        .into_iter()
+        .map(|(setting, old)| {
+            let name = &setting.name;
+            let from = setting_text(&old.value);
+            let to = setting_text(&setting.value);
+            scans(
+                ChangeEvent::new(
+                    EventKind::Setting,
+                    EventSource::Scans,
+                    name,
+                    at,
+                    message!("engine.history.setting_changed", name = name, from = &from, to = &to),
+                )
+                .action(EventAction::Changed)
+                .object(name.clone()),
+                after,
             )
-            .action(EventAction::Changed)
-            .object(name.clone()),
-            after,
-        ));
-    }
+        })
+        .collect()
 }
 
 fn version<Identity>(
