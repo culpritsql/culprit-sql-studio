@@ -37,25 +37,6 @@ pub type RecipeQualificationIssuer = Arc<
 pub type BuiltinSafetyVerifier =
     Arc<dyn Fn(&culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> + Send + Sync>;
 
-/// Native profile intake reuses the constructed provider and its existing reader. Construction stays lazy.
-/// The implementation must check the expected native owner/role before source work and at its final witness;
-/// rejecting the result only after an unqualified query ran is insufficient. The same reader checks approval
-/// liveness at every internal dispatch, preserves the original deadline/caller caps and retains cancellation work.
-/// No default source fallback exists and this declaration issues no native cost approval.
-#[cfg(feature = "collector")]
-pub type ProfileSourceFactory = Arc<
-    dyn Fn(&dyn Provider, &CollectionRequest, &SourceProfileAdmission) -> Result<Box<dyn TelemetrySource>>
-        + Send
-        + Sync,
->;
-
-#[cfg(feature = "collector")]
-#[derive(Clone)]
-struct ProfileSourceIntake {
-    selectors: Vec<RecipeSelector>,
-    open: ProfileSourceFactory,
-}
-
 /// The normal observed path never invokes an unverified/eager constructor. Configuration work is client-only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProviderConstructionPolicy {
@@ -71,7 +52,7 @@ pub struct ProviderRegistration {
     recipes: Vec<RecipeDescriptor>,
     builtin_safety: Option<(ComponentVersion, BuiltinSafetyVerifier)>,
     #[cfg(feature = "collector")]
-    profile_source: Option<ProfileSourceIntake>,
+    profile_selectors: Vec<RecipeSelector>,
     #[cfg(feature = "collector")]
     issuer: Option<RecipeQualificationIssuer>,
     #[cfg(feature = "collector")]
@@ -96,7 +77,7 @@ impl ProviderRegistration {
             recipes,
             builtin_safety: None,
             #[cfg(feature = "collector")]
-            profile_source: None,
+            profile_selectors: Vec::new(),
             #[cfg(feature = "collector")]
             issuer: None,
             #[cfg(feature = "collector")]
@@ -140,8 +121,8 @@ impl ProviderRegistration {
     /// This grants no cost approval, performs no native work and changes no ordinary explicit source route.
     /// Set-once: a second call is refused.
     #[cfg(feature = "collector")]
-    pub fn with_profile_source(mut self, selectors: Vec<RecipeSelector>, open: ProfileSourceFactory) -> Result<Self> {
-        if self.profile_source.is_some()
+    pub fn with_profile_selectors(mut self, selectors: Vec<RecipeSelector>) -> Result<Self> {
+        if !self.profile_selectors.is_empty()
             || self.construction != ProviderConstructionPolicy::DeferredNativeWork
             || selectors.is_empty()
             || selectors.len() > self.recipes.len()
@@ -155,14 +136,13 @@ impl ProviderRegistration {
         {
             return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
         }
-        self.profile_source = Some(ProfileSourceIntake { selectors, open });
+        self.profile_selectors = selectors;
         Ok(self)
     }
 
     #[cfg(feature = "collector")]
     pub fn supports_profile_source(&self, selector: &RecipeSelector) -> bool {
-        self.construction == ProviderConstructionPolicy::DeferredNativeWork
-            && self.profile_source.as_ref().is_some_and(|intake| intake.selectors.contains(selector))
+        self.construction == ProviderConstructionPolicy::DeferredNativeWork && self.profile_selectors.contains(selector)
     }
 
     #[cfg(feature = "collector")]
@@ -193,11 +173,8 @@ impl ProviderRegistration {
         profile: &SourceProfileAdmission,
     ) -> Result<Box<dyn TelemetrySource>> {
         self.validate_profile(request, profile)?;
-        let intake = self
-            .profile_source
-            .as_ref()
-            .ok_or_else(|| Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")))?;
-        let source = (intake.open)(provider, request, profile)?;
+        let source =
+            provider.telemetry()?.telemetry_source(culprit_core::TelemetryRequest::Profiled { request, profile })?;
         Ok(Box::new(profile::ProfileSource::new(source, profile.clone())))
     }
 

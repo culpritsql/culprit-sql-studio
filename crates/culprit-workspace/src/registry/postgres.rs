@@ -135,30 +135,26 @@ impl Provider for PostgresBinding {
 }
 #[async_trait::async_trait]
 impl culprit_core::TelemetryProvider for PostgresBinding {
-    fn telemetry_source_for_safety(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        let policy =
-            profile.builtin_policy().ok_or_else(|| culprit_core::telemetry::CollectionStop::SourceChanged.error())?;
-        if !builtin_safety::verify(policy)? {
-            return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
-        }
-        telemetry::safety_source(&self.0, request, profile)
-    }
-    fn telemetry_source_for_profile(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        recipes::profile_source(&self.0, request, profile)
-    }
     fn telemetry_source(
         &self,
-        request: &culprit_core::telemetry::CollectionRequest,
+        input: culprit_core::TelemetryRequest<'_>,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        recipes::open(&self.0, request)
+        use culprit_core::TelemetryRequest;
+        match input {
+            TelemetryRequest::Ordinary(request) => recipes::open(&self.0, request),
+            TelemetryRequest::Profiled { request, profile } if profile.qualification().is_some() => {
+                recipes::profile_source(&self.0, request, profile)
+            }
+            TelemetryRequest::Profiled { request, profile } => {
+                let policy = profile
+                    .builtin_policy()
+                    .ok_or_else(|| culprit_core::telemetry::CollectionStop::SourceChanged.error())?;
+                if !builtin_safety::verify(policy)? {
+                    return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+                }
+                telemetry::safety_source(&self.0, request, profile)
+            }
+        }
     }
     async fn telemetry_resources(
         &self,

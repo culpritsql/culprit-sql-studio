@@ -310,7 +310,7 @@ async fn read_recovery(
     defect: Option<&str>,
 ) -> culprit_core::Result<MssqlReadableSecondaryRecoveryPoint> {
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), recovery_replies(defect)).unwrap();
-    let mut source = MssqlBinding(driver).telemetry_source(request).unwrap();
+    let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(request)).unwrap();
     let described = source.describe().await;
     let point = match described {
         Ok(description) => {

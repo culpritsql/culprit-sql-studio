@@ -290,7 +290,7 @@ async fn owned_storage_acquisition_and_operational_source_compose_valid_storage_
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget::default(),
     };
-    let mut source = driver.telemetry_source(&request).unwrap();
+    let mut source = driver.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let mut cursor = None;
     let mut observations = Vec::new();

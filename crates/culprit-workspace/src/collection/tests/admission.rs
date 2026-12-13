@@ -140,7 +140,8 @@ impl UnusedSecrets {
 }
 struct ProviderProbe(Arc<Boundaries>);
 impl culprit_core::TelemetryProvider for ProviderProbe {
-    fn telemetry_source(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<dyn TelemetrySource>> {
+        input.require_ordinary()?;
         self.0.sources.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(SourceProbe(self.0.clone())))
     }

@@ -30,7 +30,7 @@ fn source(
     generation: Option<u64>,
 ) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
     let (driver, trace) = scripted::provider("original.invalid", 1433, generation, data).unwrap();
-    (MssqlBinding(driver).telemetry_source(request).unwrap(), trace)
+    (MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(request)).unwrap(), trace)
 }
 
 fn selected_object_replies(target: NativeRow, sample: NativeRow) -> Replies {
@@ -83,8 +83,8 @@ async fn the_installed_source_owns_its_only_scripted_reader_and_settles_a_failed
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget::default(),
     };
-    let mut source = binding.telemetry_source(&request).unwrap();
-    let mut other = binding.telemetry_source(&request).unwrap();
+    let mut source = binding.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let mut other = binding.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     assert!(trace.calls().is_empty());
     assert_eq!(CollectionStop::from_error(&other.describe().await.unwrap_err()), CollectionStop::SourceUnavailable);
     assert_eq!(other.close().await, SourceShutdown::Quiescent);

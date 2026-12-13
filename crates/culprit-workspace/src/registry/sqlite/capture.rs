@@ -15,7 +15,11 @@ fn invalid() -> Error {
 
 #[async_trait::async_trait]
 impl TelemetryProvider for SqliteBinding {
-    fn telemetry_source(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    fn telemetry_source(
+        &self,
+        input: culprit_core::TelemetryRequest<'_>,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        let request = input.require_ordinary()?;
         request.validate()?;
         request.subject.require_database()?;
         let recipe = recipes::select(request)

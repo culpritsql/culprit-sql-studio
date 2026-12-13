@@ -335,7 +335,7 @@ async fn compilation_capture_preserves_stage_timings_and_distinguishes_incarnati
         ..Default::default()
     };
     let (driver, _) = script.provider("fixture.invalid", 1433).unwrap();
-    let mut source = MssqlBinding(driver).telemetry_source(&request).unwrap();
+    let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

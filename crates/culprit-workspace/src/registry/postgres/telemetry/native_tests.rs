@@ -36,7 +36,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.telemetry_source(request)
+        self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
     }
 }
 
@@ -436,7 +436,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
         budget: CollectionBudget::default(),
     };
     assert!(
-        provider.telemetry_source(&unsupported).is_err(),
+        provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&unsupported)).is_err(),
         "cumulative counters cannot impersonate native intervals"
     );
 }

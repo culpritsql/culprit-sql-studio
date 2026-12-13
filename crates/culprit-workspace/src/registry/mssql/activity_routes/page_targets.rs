@@ -19,7 +19,8 @@ pub(super) async fn capture_activity(rows: Vec<NativeRow>) -> (CollectionDescrip
         budget: CollectionBudget::default(),
     };
     let (provider, _) = scripted::provider("fixture.invalid", 1433, Some(7), native::activity_replies(rows)).unwrap();
-    let mut source = MssqlBinding(provider).telemetry_source(&request).unwrap();
+    let mut source =
+        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let mut observations = Vec::new();
     let mut cursor = None;
@@ -52,7 +53,8 @@ pub(super) async fn capture_page_waits(
         budget: CollectionBudget::default(),
     };
     let (provider, _) = scripted::provider("fixture.invalid", 1433, Some(7), replies).unwrap();
-    let mut source = MssqlBinding(provider).telemetry_source(&request).unwrap();
+    let mut source =
+        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let mut pages = Vec::new();
     let mut cursor = None;

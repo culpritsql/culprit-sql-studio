@@ -142,9 +142,9 @@ pub use import::{
 pub use marks::Mark;
 pub use operation::BlockingPool;
 mod request_operation;
-#[cfg(feature = "collector")]
-pub use provider_registration::{ProfileSourceFactory, RecipeQualificationFactory, RecipeQualificationIssuer};
 pub use provider_registration::{ProviderConstructionPolicy, ProviderRegistration};
+#[cfg(feature = "collector")]
+pub use provider_registration::{RecipeQualificationFactory, RecipeQualificationIssuer};
 pub use request_operation::{EffectReceipt, RequestOperation, RequestSettlement};
 #[cfg(feature = "collector")]
 mod qualification_bindings;

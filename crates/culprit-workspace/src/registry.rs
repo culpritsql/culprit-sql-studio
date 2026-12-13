@@ -170,10 +170,7 @@ fn clickhouse_registration() -> Result<ProviderRegistration> {
         Arc::new(clickhouse::recipes::verify_builtin_safety),
     )?;
     #[cfg(feature = "collector")]
-    let registration = registration.with_profile_source(
-        clickhouse::recipes::telemetry_profile_selectors(),
-        Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_safety(request, profile)),
-    )?;
+    let registration = registration.with_profile_selectors(clickhouse::recipes::telemetry_profile_selectors())?;
     Ok(registration)
 }
 #[cfg(feature = "mysql")]
@@ -186,10 +183,7 @@ fn mysql_registration() -> Result<ProviderRegistration> {
     )?
     .with_builtin_safety(culprit_mysql_provider::component_version(), Arc::new(mysql::verify_builtin_safety))?;
     #[cfg(feature = "collector")]
-    let registration = registration.with_profile_source(
-        mysql::profile_selectors(),
-        Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_safety(request, profile)),
-    )?;
+    let registration = registration.with_profile_selectors(mysql::profile_selectors())?;
     Ok(registration)
 }
 
@@ -214,20 +208,14 @@ fn postgres_registration() -> Result<ProviderRegistration> {
         Arc::new(postgres::verify_builtin_safety),
     )?;
     #[cfg(feature = "collector")]
-    let registration = registration.with_profile_source(
-        postgres::recipes::profile_selectors(),
-        Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
-    )?;
+    let registration = registration.with_profile_selectors(postgres::recipes::profile_selectors())?;
     Ok(registration)
 }
 
 #[cfg(feature = "mssql")]
 fn profile_intake(registration: ProviderRegistration) -> Result<ProviderRegistration> {
     #[cfg(feature = "collector")]
-    let registration = registration.with_profile_source(
-        mssql::recipes::profile_selectors(),
-        Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
-    )?;
+    let registration = registration.with_profile_selectors(mssql::recipes::profile_selectors())?;
     Ok(registration)
 }
 

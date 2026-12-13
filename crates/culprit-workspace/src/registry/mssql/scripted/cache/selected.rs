@@ -180,7 +180,7 @@ async fn retained_question_rejects_foreign_questions_and_lost_execution_authorit
     assert!(MssqlBinding(driver).cache_source(CacheRead::RetainedPlans, &request, None).is_err());
     assert!(wrong_trace.calls().is_empty());
     let (driver, wrong_trace) = StreamScript::default().provider("fixture.invalid", 1433).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&request).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());
     assert!(wrong_trace.calls().is_empty());
     let error = source.describe().await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);

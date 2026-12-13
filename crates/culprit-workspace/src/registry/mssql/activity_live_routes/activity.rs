@@ -454,7 +454,9 @@ async fn bound_measured_profile_admission_enforces_exact_owner_and_retirement_th
         let row = replace(&azure_row(42), &[("updateability", Val::Text(role.into()))]);
         let (driver, trace) =
             scripted::provider("fixture.invalid", 1433, Some(1), azure_census_replies(context, vec![row])).unwrap();
-        let mut source = MssqlBinding(driver).telemetry_source_for_profile(&request, &admission).unwrap();
+        let mut source = MssqlBinding(driver)
+            .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
+            .unwrap();
         let description = source.describe().await.unwrap();
         assert_eq!(description.observation.activity().unwrap().database_writable, Some(writable));
         let _ = drain(source.as_mut(), TelemetryStream::ActivityObservations).await;
@@ -494,7 +496,9 @@ async fn bound_measured_profile_admission_enforces_exact_owner_and_retirement_th
         let (driver, _) =
             scripted::provider("fixture.invalid", 1433, Some(1), azure_census_replies(context, vec![azure_row(42)]))
                 .unwrap();
-        let mut source = MssqlBinding(driver).telemetry_source_for_profile(&request, &admission).unwrap();
+        let mut source = MssqlBinding(driver)
+            .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
+            .unwrap();
         let error = source.describe().await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{field}");
         assert_eq!(source.query_count(), 2, "{field}: no population or final query");
@@ -511,7 +515,9 @@ async fn bound_measured_profile_admission_enforces_exact_owner_and_retirement_th
         azure_census_replies(database_context(5), vec![azure_row(42)]),
     )
     .unwrap();
-    let Err(error) = MssqlBinding(driver).telemetry_source_for_profile(&request, &admission) else {
+    let Err(error) = MssqlBinding(driver)
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
+    else {
         panic!("retired profile must be refused before opening a source");
     };
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
@@ -528,7 +534,9 @@ async fn bound_measured_profile_admission_enforces_exact_owner_and_retirement_th
         azure_census_replies(database_context(5), vec![azure_row(42)]),
     )
     .unwrap();
-    let mut source = MssqlBinding(driver).telemetry_source_for_profile(&request, &admission).unwrap();
+    let mut source = MssqlBinding(driver)
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
+        .unwrap();
     active.store(false, Ordering::Release);
     let error = source.describe().await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);

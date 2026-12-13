@@ -139,7 +139,8 @@ async fn capture_holder(
         budget: CollectionBudget::default(),
     };
     let (provider, _) = scripted::provider("fixture.invalid", 1433, Some(7), replies).unwrap();
-    let mut source = MssqlBinding(provider).telemetry_source(&request).unwrap();
+    let mut source =
+        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let context = description.snapshot_read_context().unwrap();
     let CollectionRead::Page { records, next_cursor } =

@@ -524,7 +524,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_>
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        let source = self.0.telemetry_source(request)?;
+        let source = self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))?;
         assert_eq!(source.query_count(), 0, "source construction must remain lazy");
         Ok(source)
     }
@@ -547,7 +547,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ObservedFac
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        let inner = self.provider.telemetry_source(request)?;
+        let inner = self.provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))?;
         assert_eq!(inner.query_count(), 0);
         Ok(Box::new(ObservedSource {
             inner,

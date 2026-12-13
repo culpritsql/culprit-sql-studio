@@ -161,9 +161,18 @@ impl Provider for MysqlBinding {
     }
 }
 
-#[async_trait::async_trait]
-impl TelemetryProvider for MysqlBinding {
-    fn telemetry_source_for_safety(
+impl MysqlBinding {
+    fn ordinary_source(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        let (selection, request) =
+            culprit_core::read_adapter::prepare_mysql_capture(request, &declared_reads(), || {
+                self.0.check_capture_database()
+            })?;
+        bind_native_source(self.0.open_capture(selection, &request.budget)?, &request)
+    }
+    fn builtin_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
@@ -178,16 +187,25 @@ impl TelemetryProvider for MysqlBinding {
         let native = culprit_mysql_provider::MysqlNativeProfile::builtin(guard, move || verify_builtin_safety(&policy));
         bind_native_source(self.0.open_profiled_capture(selection, &request.budget, native)?, request)
     }
+}
 
+#[async_trait::async_trait]
+impl TelemetryProvider for MysqlBinding {
     fn telemetry_source(
         &self,
-        request: &culprit_core::telemetry::CollectionRequest,
+        input: culprit_core::TelemetryRequest<'_>,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        let (selection, request) =
-            culprit_core::read_adapter::prepare_mysql_capture(request, &declared_reads(), || {
-                self.0.check_capture_database()
-            })?;
-        bind_native_source(self.0.open_capture(selection, &request.budget)?, &request)
+        use culprit_core::TelemetryRequest;
+        match input {
+            TelemetryRequest::Ordinary(request) => self.ordinary_source(request),
+            TelemetryRequest::Profiled { profile, .. } if profile.qualification().is_some() => {
+                Err(culprit_core::Error::new(
+                    culprit_core::ErrorCode::Unsupported,
+                    culprit_core::t!("collection.unsupported"),
+                ))
+            }
+            TelemetryRequest::Profiled { request, profile } => self.builtin_source(request, profile),
+        }
     }
 
     async fn telemetry_resources(

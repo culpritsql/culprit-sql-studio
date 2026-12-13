@@ -44,7 +44,7 @@ async fn capture(fixture: &SystemHealthFixture, case: Case) -> Result<Capture> {
         },
         budget: shared_budget(&CollectionBudget::default()),
     };
-    let mut source = MssqlBinding(provider).telemetry_source(&requested)?;
+    let mut source = MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&requested))?;
     let constructor_queries = source.query_count();
     let mut emitter_control = None;
     let observed = AssertUnwindSafe(async {

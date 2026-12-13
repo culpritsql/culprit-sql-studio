@@ -310,7 +310,7 @@ fn open_traced(
     req: &CollectionRequest,
 ) -> (Box<dyn TelemetrySource>, std::sync::Arc<scripted::ReadTrace>) {
     let (provider, trace) = scripted::provider("fixture.invalid", 1433, Some(7), replies).unwrap();
-    (MssqlBinding(provider).telemetry_source(req).unwrap(), trace)
+    (MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(req)).unwrap(), trace)
 }
 
 fn open(replies: Vec<Reply>, req: &CollectionRequest) -> Box<dyn TelemetrySource> {

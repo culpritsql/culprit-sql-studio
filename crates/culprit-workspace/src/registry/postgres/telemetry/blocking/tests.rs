@@ -378,7 +378,7 @@ fn lazy_recipe_and_every_caller_dimension_remain_stricter_without_a_runtime_or_c
     })
     .unwrap();
     let request = request(focus());
-    assert_eq!(provider.telemetry_source(&request).unwrap().query_count(), 0);
+    assert_eq!(provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap().query_count(), 0);
     let descriptor = crate::registry::postgres::recipes::declarations()
         .into_iter()
         .find(|recipe| recipe.id == "postgres.blocking")

@@ -564,7 +564,8 @@ impl culprit_core::TelemetryProvider for TestProvider {
             vec![resource]
         })
     }
-    fn telemetry_source(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<dyn TelemetrySource>> {
+        input.require_ordinary()?;
         if matches!(
             self.0.scenario,
             Scenario::PagedOperational

@@ -47,7 +47,7 @@ async fn foreign_source_or_non_native_statement_token_is_rejected_by_binding_bef
             budget: CollectionBudget::default(),
         };
         let (provider, trace) = scripted::provider("fixture.invalid", 1433, Some(7), vec![]).unwrap();
-        let opened = MssqlBinding(provider).telemetry_source(&request);
+        let opened = MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request));
         match opened {
             Err(_) => {}
             Ok(mut source) => {
@@ -75,7 +75,8 @@ async fn focused_wait_capture_binds_original_focus_scope_through_installed_bindi
     };
     let (provider, _) =
         scripted::provider("fixture.invalid", 1433, Some(7), native::coordinator_replies(vec![row])).unwrap();
-    let mut source = MssqlBinding(provider).telemetry_source(&request).unwrap();
+    let mut source =
+        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let described = source.describe().await.unwrap();
     let SourceObservation::Snapshot {
         scope: Some(EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result })), ..

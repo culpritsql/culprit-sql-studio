@@ -16,7 +16,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.as_telemetry().unwrap().telemetry_source(request)
+        self.0.as_telemetry().unwrap().telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
     }
 }
 
