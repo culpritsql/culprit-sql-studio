@@ -8,7 +8,7 @@ fn export_engine_declarations() {
     let config = Config::from_env().with_out_dir(directory);
     crate::diagnostic_incident::PostgresDiagnosticIncident::export(&config).unwrap();
     crate::incident_history::PostgresIncidentFamily::export(&config).unwrap();
-    crate::facts::PostgresFact::<(), (), (), (), (), (), ()>::export(&config).unwrap();
+    crate::facts::PostgresFact::<(), (), (), (), (), ()>::export(&config).unwrap();
     crate::timescale::HypertableStorage::export(&config).unwrap();
     crate::timescale::HypertableChunk::export(&config).unwrap();
     crate::replication_errors::PostgresErrorInterval::export(&config).unwrap();
@@ -16,7 +16,7 @@ fn export_engine_declarations() {
     crate::replication_errors::PostgresReplicationError::export(&config).unwrap();
     crate::replication_errors::PostgresSubscriptionConflict::export(&config).unwrap();
     use crate::settings::cohort::*;
-    PostgresSettingsRead::<()>::export(&config).unwrap();
+    PostgresSettingsRead::export(&config).unwrap();
     PostgresSettingsContext::export(&config).unwrap();
     PostgresSettingsFormat::export(&config).unwrap();
     PostgresSettingsAcquisition::export(&config).unwrap();

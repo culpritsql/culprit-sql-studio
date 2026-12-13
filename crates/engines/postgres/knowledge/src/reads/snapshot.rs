@@ -6,7 +6,7 @@ use super::{
     workload::{self, CollectedWorkload, WorkloadPlanner},
 };
 use crate::{
-    family::{quote_ident_for, settings::SettingRow},
+    family::quote_ident_for,
     probe::Probe,
     scan::{
         PostgresAcquisition, PostgresScan, PostgresWorkload, ScanCatalog, pressure::ScanPressure, statement_io_waits,
@@ -152,7 +152,7 @@ impl CatalogReads {
 #[derive(Default)]
 struct ServerEvidence {
     settings: Vec<Setting>,
-    native_settings: Option<Box<PostgresSettingsRead<SettingRow>>>,
+    native_settings: Option<Box<PostgresSettingsRead>>,
     pressure: Option<ScanPressure>,
     unencrypted_sessions: Option<u64>,
 }

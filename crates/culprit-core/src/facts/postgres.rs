@@ -1,10 +1,10 @@
 //! PostgreSQL and TimescaleDB native facts (`PostgresFact`).
 
 use crate::telemetry::NativeDataset;
+use culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead;
 use culprit_postgres_knowledge::{
     maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
 };
-use culprit_protocol::settings::SettingObservation;
 
 use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
@@ -27,7 +27,6 @@ use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 
 /// Compose the owner's native tags with the host's checked activity and receipt carriers.
 pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<
-    SettingObservation,
     Observation,
     FocusedRequestResult,
     ActivityObservation,
@@ -536,25 +535,6 @@ pub fn bind_plan(
 
 mod progress;
 pub use progress::project_postgres_progress;
-
-/// Attach the native settings originals to their completed or unqualified read.
-pub fn bind_settings_read(
-    read: culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead<
-        culprit_postgres_knowledge::family::settings::SettingRow,
-    >,
-) -> culprit_model::error::Result<crate::telemetry::PostgresSettingsRead> {
-    let observations = read
-        .observations
-        .into_iter()
-        .map(|row| row.into_observation(None))
-        .collect::<culprit_model::error::Result<_>>()?;
-    Ok(crate::telemetry::PostgresSettingsRead {
-        settings_context: read.settings_context,
-        observations,
-        population_complete: read.population_complete,
-        acquisition: read.acquisition,
-    })
-}
 
 pub fn bind_replication_point(
     point: culprit_postgres_knowledge::replication::ReplicationPoint,
