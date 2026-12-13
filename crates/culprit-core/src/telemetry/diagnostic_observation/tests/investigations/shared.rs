@@ -492,6 +492,37 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
 }
 
 #[test]
+fn shared_focus_interpreter_cannot_resolve_a_wait_after_the_admitted_server_restarted() {
+    use crate::telemetry::FocusedAnalysisInput;
+
+    let shared = shared_scenario();
+    let intent = shared.intent();
+    let (mut source, mut capture) = result(&shared, &intent);
+    let interpret = |source: &CollectionDescription, capture: &DiagnosticCaptureRef| {
+        let input = FocusedAnalysisInput {
+            source,
+            capture,
+            rows: &[],
+            analyzed_at: "2020-01-01T01:00:00Z",
+            intent: Some(&intent),
+        };
+        source.focused_analysis().unwrap().interpret(&input, Some(&shared.checkpoint))
+    };
+    let update = interpret(&source, &capture).unwrap();
+    assert_eq!(update.revisions.len(), 1);
+    let revision = &update.revisions[0];
+    assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert!(revision.inputs.contains(&shared.owner));
+    assert!(revision.inputs.contains(intent.focus.parent()));
+
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!() };
+    *epoch = Some("restarted-instance".into());
+    capture.source_scope_id = source.captured_range().unwrap().scope_id;
+    assert!(!intent.matches_result_source(&source));
+    assert!(interpret(&source, &capture).is_err());
+}
+
+#[test]
 fn resolved_but_owed_shared_analysis_preserves_first_recovery_and_terminal_replay_changes_nothing() {
     let shared = shared_scenario();
     let intent = shared.intent();
