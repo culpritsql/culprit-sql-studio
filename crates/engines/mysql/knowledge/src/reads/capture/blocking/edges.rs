@@ -41,7 +41,7 @@ pub(super) async fn read<R: QueryRead>(
 ) -> Result<Roster> {
     let root = session_id(&focus.actor.session.id)?;
     let thread = native_thread(focus)?;
-    let limit = cap.saturating_sub(1) as usize;
+    let limit = super::edge_limit(cap);
     let mut roster = Roster { edges: Vec::new(), limited: false };
     for family in [Family::Data, Family::Metadata] {
         let point = selected::read(reader, meta, family, root, thread, limit).await?;

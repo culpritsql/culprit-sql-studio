@@ -10,7 +10,6 @@ use crate::{
     request_work,
 };
 use culprit_model::Result;
-use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 
 const GUARDED_ENGINES: [(Flavor, &str); 2] = [(Flavor::Mysql, "8.4.0"), (Flavor::Mariadb, "11.8.0-MariaDB")];
 
@@ -82,14 +81,14 @@ fn add_lock_templates(
     tickets: bool,
 ) -> Result<()> {
     use native::activity::payload;
-    let participants = MAX_BLOCKING_PARTICIPANTS as usize;
+    let participants = budget.max_snapshot_rows as usize;
+    let edges = super::capture::blocking::edge_limit(budget.max_snapshot_rows);
     let lookahead = participants + 1;
     statements.push(activity::selected_request_query(payload::COLUMNS, 2));
     statements.push(lock_capture::METADATA_INSTRUMENT_SQL.into());
     for family in [SelectedLockFamily::Data, SelectedLockFamily::Metadata] {
-        statements.push(lock_capture::selected_lock_query(flavor, version, family, lookahead)?);
+        statements.push(lock_capture::selected_lock_query(flavor, version, family, edges + 1)?);
     }
-    statements.push(activity::selected_participants_query("NULL AS info", participants, lookahead)?);
     if tickets {
         statements.push(metadata_locks::ticket_query(super::capture::blocking::ticket_limit(budget)));
         statements.push(activity::selected_participants_query(
@@ -97,6 +96,37 @@ fn add_lock_templates(
             participants,
             lookahead,
         )?);
+    } else {
+        statements.push(activity::selected_participants_query("NULL AS info", participants, lookahead)?);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reads::capture::recipes::read_declarations;
+
+    #[test]
+    fn guarded_lock_templates_budget_the_root_separately_and_use_the_correct_projection() {
+        for declaration in
+            read_declarations().into_iter().filter(|d| matches!(d.kind, ReadKind::Blocking | ReadKind::MetadataLocks))
+        {
+            let templates = declaration.guarded_templates().unwrap();
+            let cap = declaration.budget.max_snapshot_rows as usize;
+            let expected =
+                lock_capture::selected_lock_query(Flavor::Mysql, "8.4.0", SelectedLockFamily::Data, cap).unwrap();
+            assert!(templates.contains(&expected));
+            let ordinary = activity::selected_participants_query("NULL AS info", cap, cap + 1).unwrap();
+            let metadata = activity::selected_participants_query(
+                &native::activity::payload::current_participant_columns(),
+                cap,
+                cap + 1,
+            )
+            .unwrap();
+            let tickets = matches!(declaration.kind, ReadKind::MetadataLocks);
+            assert_eq!(templates.contains(&ordinary), !tickets);
+            assert_eq!(templates.contains(&metadata), tickets);
+        }
+    }
 }
