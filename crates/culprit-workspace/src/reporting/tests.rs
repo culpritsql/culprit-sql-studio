@@ -431,6 +431,8 @@ fn report_admission_checks_a_nested_plans_own_engine() {
     assert_eq!(error.hint.as_deref(), Some("postgres"));
 }
 
+mod projection;
+
 #[test]
 fn digest_preserves_single_report_redacted_output() {
     let home = tempfile::tempdir().unwrap();

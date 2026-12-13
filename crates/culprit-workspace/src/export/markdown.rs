@@ -1,6 +1,6 @@
 //! Finding, report and verification wording projects the original decisions.
 use super::{ReportExport, exported_at, finding_line, node_label_for_grammar, rows_phrase, server_line, stats_line};
-use culprit_core::{Finding, Report, Verification, VerifyStatus};
+use culprit_core::{Finding, Verification, VerifyStatus};
 use culprit_model::plan::export::ExportOptions;
 use culprit_model::{Metric, format, t};
 use culprit_plans::export::markdown::{cell, code, fence, footer, notes_section_for, redaction_note, text};
