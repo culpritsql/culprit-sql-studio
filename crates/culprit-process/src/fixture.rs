@@ -1,0 +1,128 @@
+//! Test programs use the production child owner, environment policy and output bounds.
+mod captured;
+mod home;
+mod interaction;
+mod isolation;
+
+pub use captured::CapturedChild;
+pub use home::{Home, home};
+pub use interaction::Interaction;
+pub(super) use isolation::TEST_RUNTIME_ENV;
+
+use crate::{BASE_ENV, Command, command_with_env_sets, run_output_within};
+use std::ffi::OsStr;
+use std::io;
+use std::path::Path;
+use std::process::{ExitStatus, Output, Stdio};
+use std::time::Duration;
+
+const FIXTURE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Native test executables and helper binaries need Cargo's dynamic library paths.
+fn program(executable: impl AsRef<OsStr>) -> Command {
+    command_with_env_sets(executable, &[BASE_ENV, TEST_RUNTIME_ENV])
+}
+
+fn suppress_child_profile(command: &mut Command) {
+    // Deliberately killed helper processes must not leave truncated coverage data.
+    command.env("LLVM_PROFILE_FILE", if cfg!(windows) { "NUL" } else { "/dev/null" });
+}
+
+/// Re-enter exactly one test with the normal owned command API. Only explicit
+/// overrides travel to the child, including the marker selecting child behavior.
+pub fn test_process_command(test: &str) -> Command {
+    let mut command = program(std::env::current_exe().expect("resolve the test executable"));
+    command.args(["--exact", test, "--nocapture"]);
+    suppress_child_profile(&mut command);
+    command
+}
+
+/// A single-use test launch. Callers cannot retrieve the underlying native command.
+pub struct Fixture(Command);
+
+impl Fixture {
+    pub fn test(test: &str) -> Self {
+        Self(test_process_command(test))
+    }
+
+    pub fn program(executable: impl AsRef<OsStr>) -> Self {
+        Self(program(executable))
+    }
+
+    #[must_use]
+    pub fn arg(mut self, arg: impl AsRef<OsStr>) -> Self {
+        self.0.arg(arg);
+        self
+    }
+
+    #[must_use]
+    pub fn args<I, S>(mut self, args: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.0.args(args);
+        self
+    }
+
+    #[must_use]
+    pub fn env(mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
+        self.0.env(key, value);
+        self
+    }
+
+    #[must_use]
+    pub fn env_remove(mut self, key: impl AsRef<OsStr>) -> Self {
+        self.0.env_remove(key);
+        self
+    }
+
+    #[must_use]
+    pub fn current_dir(mut self, dir: impl AsRef<Path>) -> Self {
+        self.0.current_dir(dir);
+        self
+    }
+
+    pub fn output(self) -> io::Result<Output> {
+        blocking(move |runtime| {
+            runtime
+                .block_on(run_output_within(self.0, FIXTURE_TIMEOUT))
+                .map_err(|error| io::Error::other(error.message))
+        })
+    }
+
+    /// The descendant must stay in the fixture parent's process group or Windows job
+    /// so the outer process-tree cancellation test can exercise its real owner.
+    pub fn run_in_parent_group(mut self) -> io::Result<ExitStatus> {
+        self.0.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        blocking(move |runtime| {
+            runtime.block_on(async move {
+                let mut child = self.0.0.kill_on_drop(true).spawn()?;
+                match tokio::time::timeout(FIXTURE_TIMEOUT, child.wait()).await {
+                    Ok(status) => status,
+                    Err(_) => {
+                        tokio::time::timeout(crate::REAP_TIMEOUT, child.kill())
+                            .await
+                            .map_err(|_| io::ErrorKind::TimedOut)??;
+                        Err(io::ErrorKind::TimedOut.into())
+                    }
+                }
+            })
+        })
+    }
+}
+
+/// A synchronous test may itself be running inside a Tokio runtime. Keep its
+/// child owner on a separate thread and join it before returning.
+fn blocking<T: Send + 'static>(
+    operation: impl FnOnce(&tokio::runtime::Runtime) -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    std::thread::Builder::new()
+        .name("culprit-fixture".into())
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            operation(&runtime)
+        })?
+        .join()
+        .map_err(|_| io::Error::other("fixture owner panicked"))?
+}

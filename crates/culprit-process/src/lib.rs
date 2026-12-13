@@ -98,38 +98,11 @@ pub const TIMEOUT: Duration = Duration::from_secs(15);
 /// Upper bound spent reaping a killed child process group after timeout or cancellation.
 const REAP_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Non-secret OS, locale, and CA-bundle environment variables safe to forward to CLI children.
-/// Proxy URLs (`HTTP_PROXY`, `HTTPS_PROXY`, and lower-case forms) are excluded because they often
-/// carry `user:pass@` credentials; callers that need proxy routing must validate them with
-/// [`forward_validated_proxy_env`].
-pub const BASE_ENV: &[&str] = &[
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "TMPDIR",
-    "TMP",
-    "TEMP",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TZ",
-    "XDG_CONFIG_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_DATA_HOME",
-    "XDG_RUNTIME_DIR",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "SystemRoot",
-    "WINDIR",
-    "COMSPEC",
-    "USERPROFILE",
-    "HOMEDRIVE",
-    "HOMEPATH",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "ProgramData",
-    "PATHEXT",
-];
+mod base_env;
+pub use base_env::BASE_ENV;
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod fixture;
 
 /// Proxy URL environment variables that may only be forwarded after rejecting embedded credentials.
 pub const PROXY_ENV: &[&str] = &["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];
@@ -484,14 +457,7 @@ mod tests {
     use std::process::Stdio;
     use std::time::Duration;
 
-    const TEST_RUNTIME_ENV: &[&str] = &["PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"];
-
-    fn test_child(test: &str) -> Command {
-        let mut cmd = command_with_env_sets(std::env::current_exe().unwrap(), &[BASE_ENV, TEST_RUNTIME_ENV]);
-        cmd.args(["--exact", test, "--nocapture"]);
-        cmd.env("LLVM_PROFILE_FILE", if cfg!(windows) { "NUL" } else { "/dev/null" });
-        cmd
-    }
+    use crate::fixture::{TEST_RUNTIME_ENV, test_process_command as test_child};
 
     #[tokio::test]
     async fn output_limits_are_enforced_while_reading() {
