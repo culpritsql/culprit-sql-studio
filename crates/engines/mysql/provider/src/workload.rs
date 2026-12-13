@@ -1077,7 +1077,7 @@ mod tests {
     #[test]
     fn windows_are_measured_in_hours() {
         assert_eq!(hours_between("2026-10-11T06:00:00Z", "2026-10-11T07:30:00Z"), Some(1.5));
-        assert_eq!(crate::pressure::category("wait/io/file/innodb/innodb_data_file"), "IO");
-        assert_eq!(crate::pressure::category("wait/lock/metadata/sql/mdl"), "Lock");
+        assert_eq!(culprit_mysql_knowledge::activity::wait_category("wait/io/file/innodb/innodb_data_file"), "IO");
+        assert_eq!(culprit_mysql_knowledge::activity::wait_category("wait/lock/metadata/sql/mdl"), "Lock");
     }
 }

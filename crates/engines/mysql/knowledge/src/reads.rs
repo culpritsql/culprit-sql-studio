@@ -13,6 +13,7 @@ use ts_rs::TS;
 
 use crate::{ID, activity, catalog, invalid, jobs, label, operations, workload};
 
+pub mod acquire;
 pub mod native;
 pub mod session;
 pub mod sources;

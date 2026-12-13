@@ -4,10 +4,9 @@
 //! https://dev.mysql.com/doc/refman/8.4/en/performance-schema-replication-group-members-table.html
 //! https://dev.mysql.com/doc/refman/8.4/en/performance-schema-replication-group-member-stats-table.html
 use super::{instance, invalid, one, text};
+pub use crate::group_replication::{supported, unsupported};
 use crate::reads::session::QueryRead;
 use crate::reads::session::Value;
-use culprit_model::{ErrorCode, Result, SourceState, StateSourceCoverage};
-pub use crate::group_replication::{supported, unsupported};
 use crate::{
     group_replication::{
         CONTEXT_SQL, MYSQL_GROUP_MAX_MEMBERS, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
@@ -15,12 +14,13 @@ use crate::{
     },
     operations::{GROUP_LAYOUT, GroupKind, GroupLayout},
 };
+use culprit_model::{ErrorCode, Result, SourceState, StateSourceCoverage};
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 const MEMBERS: &str = "replication_group_members";
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 const STATISTICS: &str = "replication_group_member_stats";
 
 #[derive(Clone, Debug, PartialEq, Eq)]

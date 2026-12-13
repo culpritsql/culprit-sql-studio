@@ -1,6 +1,10 @@
 use super::*;
-use crate::{reads::Flavor, reads::testing::Read, reads::session::Rec};
+use crate::reads::session::Rec;
+#[cfg(test)]
+use crate::reads::{Flavor, testing::Read};
+#[cfg(test)]
 use culprit_model::Error;
+#[cfg(test)]
 use culprit_protocol::CollectionStop;
 
 pub const AT: u64 = 1_700_000_000_123_456;
@@ -70,39 +74,39 @@ fn data_query_neither_reads_free_form_messages_nor_scans_a_filtered_or_sorted_po
 #[test]
 fn bounded_native_acquisition_retains_the_prefix_and_marks_a_limit_witness_without_claiming_history() {
     crate::reads::testing::complete(async {
-    let mut reader = Read::with(vec![Ok(vec![
-        row(AT, Value::Null, Value::Null),
-        row(AT, Value::Null, Value::Null),
-        row(AT, Value::Null, Value::Null),
-    ])]);
-    let observed = read(&mut reader, 2).await.unwrap();
-    assert_eq!(observed.rows.len(), 2);
-    assert!(observed.truncated);
-    assert_eq!(observed.rows.iter().map(|row| row.position).collect::<Vec<_>>(), [0, 1]);
-    assert_eq!(reader.queries[0].1, [Value::UInt(3)]);
-    assert_eq!(reader.queries[0].2, 3);
-    assert_eq!(reader.closed, 0, "a borrowed native reader never closes its owner's session");
-    assert!(read(&mut reader, 0).await.is_err());
-    assert!(read(&mut reader, MAX_ROWS + 1).await.is_err());
-    assert_eq!(reader.queries.len(), 1);
-});
+        let mut reader = Read::with(vec![Ok(vec![
+            row(AT, Value::Null, Value::Null),
+            row(AT, Value::Null, Value::Null),
+            row(AT, Value::Null, Value::Null),
+        ])]);
+        let observed = read(&mut reader, 2).await.unwrap();
+        assert_eq!(observed.rows.len(), 2);
+        assert!(observed.truncated);
+        assert_eq!(observed.rows.iter().map(|row| row.position).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(reader.queries[0].1, [Value::UInt(3)]);
+        assert_eq!(reader.queries[0].2, 3);
+        assert_eq!(reader.closed, 0, "a borrowed native reader never closes its owner's session");
+        assert!(read(&mut reader, 0).await.is_err());
+        assert!(read(&mut reader, MAX_ROWS + 1).await.is_err());
+        assert_eq!(reader.queries.len(), 1);
+    });
 }
 
 #[test]
 fn failed_or_interrupted_native_reads_have_no_alternate_source_query() {
     crate::reads::testing::complete(async {
-    for error in [
-        CollectionStop::TimedOut.error(),
-        CollectionStop::CancellationUnconfirmed.error(),
-        CollectionStop::ByteLimit.error(),
-        Error::new(culprit_model::ErrorCode::PermissionDenied, "native permission"),
-    ] {
-        let expected = error.code;
-        let mut reader = Read::with(vec![Err(error)]);
-        assert_eq!(read(&mut reader, 2).await.err().unwrap().code, expected);
-        assert_eq!(reader.queries.len(), 1);
-    }
-});
+        for error in [
+            CollectionStop::TimedOut.error(),
+            CollectionStop::CancellationUnconfirmed.error(),
+            CollectionStop::ByteLimit.error(),
+            Error::new(culprit_model::ErrorCode::PermissionDenied, "native permission"),
+        ] {
+            let expected = error.code;
+            let mut reader = Read::with(vec![Err(error)]);
+            assert_eq!(read(&mut reader, 2).await.err().unwrap().code, expected);
+            assert_eq!(reader.queries.len(), 1);
+        }
+    });
 }
 
 #[test]

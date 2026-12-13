@@ -75,11 +75,11 @@ mod tests {
     use super::*;
 
     fn fingerprint(sql: &str) -> Fingerprint {
-        super::fingerprint(sql, crate::fixture_owner().grammar())
+        super::fingerprint(sql, culprit_mysql_portable::PROFILE.grammar)
     }
 
     fn matches_digest(key: &str, text: &str) -> bool {
-        super::matches_digest(key, text, crate::fixture_owner().grammar())
+        super::matches_digest(key, text, culprit_mysql_portable::PROFILE.grammar)
     }
 
     #[test]

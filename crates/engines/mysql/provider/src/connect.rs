@@ -23,7 +23,7 @@ use mysql_async::{Conn, DriverError, IoError, OptsBuilder, SslOpts};
 /// Marks Culprit's own statements so workload collection leaves them out of the application's history.
 use crate::native_profile::NativeProfile;
 
-pub const TAG: &str = "/* culprit */";
+pub use culprit_mysql_knowledge::reads::session::TAG;
 const DEFAULT_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const NATIVE_PACKET_BYTES: usize = 16 * 1024 * 1024;

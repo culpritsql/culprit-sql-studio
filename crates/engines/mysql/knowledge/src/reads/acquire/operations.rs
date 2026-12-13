@@ -1,21 +1,21 @@
-use crate::rows::Value;
-use crate::{connect::Flavor, probe::Probe, rows::query_with, sources, vars};
+use crate::reads::session::Value;
+use crate::{reads::Flavor, probe::Probe, reads::session::query_with, reads::sources, reads::variables as vars};
 use culprit_model::Coverage;
-use culprit_mysql_knowledge::scan::{REDO_WAIT_COUNT, ScanOperations, redo_waits};
+use crate::scan::{REDO_WAIT_COUNT, ScanOperations, redo_waits};
 
-pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> (ScanOperations, Coverage) {
+pub async fn collect(conn: &mut impl crate::reads::session::QueryRead, probe: &Probe) -> (ScanOperations, Coverage) {
     let mut coverage = Coverage::default();
     let mut result = ScanOperations::default();
     if let Some(status) = coverage.read(&sources::REDO_PRESSURE, vars::status(conn, &[REDO_WAIT_COUNT]).await) {
         result.redo_waits = status.get(REDO_WAIT_COUNT).map(|count| redo_waits(*count, probe.started_at.clone()));
     }
-    let sql = crate::native::catalog::AUTO_INCREMENT_QUERY;
+    let sql = crate::reads::native::catalog::AUTO_INCREMENT_QUERY;
     if let Some(rows) = coverage
         .read_rows(&sources::SEQUENCE_CAPACITY, query_with(conn, sql, vec![Value::from(probe.database.clone())]).await)
     {
         for r in rows {
             let column_type = r.string("column_type");
-            if culprit_mysql_knowledge::auto_increment::integer_bounds(&column_type).is_none() {
+            if crate::auto_increment::integer_bounds(&column_type).is_none() {
                 coverage.partial(
                     &sources::SEQUENCE_CAPACITY,
                     culprit_model::message!("provider.mysql.operations.unsupported_auto_increment"),
@@ -23,7 +23,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> (
                 continue;
             };
             let (Some(current), Some(increment)) = (r.text("next_value"), r.text("step")) else { continue };
-            if let Some(seq) = culprit_mysql_knowledge::auto_increment::capacity(
+            if let Some(seq) = crate::auto_increment::capacity(
                 r.string("name"),
                 r.text("table_name"),
                 &column_type,
@@ -47,7 +47,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> (
             );
         }
         if enabled
-            && let Some(cluster) = coverage.read(&sources::CLUSTER_HEALTH, crate::native::galera::scan(conn).await)
+            && let Some(cluster) = coverage.read(&sources::CLUSTER_HEALTH, crate::reads::native::galera::scan(conn).await)
         {
             result.cluster = Some(cluster);
         }
@@ -62,7 +62,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> (
 
 #[cfg(test)]
 fn integer_bounds(column_type: &str) -> Option<(&'static str, &'static str)> {
-    culprit_mysql_knowledge::auto_increment::integer_bounds(column_type)
+    crate::auto_increment::integer_bounds(column_type)
 }
 
 #[cfg(test)]

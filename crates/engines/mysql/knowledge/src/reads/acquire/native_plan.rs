@@ -30,9 +30,9 @@ fn finish(plan: MysqlPlan) -> Result<MysqlPlan> {
     culprit_plans::finish_in(plan, scope())
 }
 
-pub(crate) use culprit_mysql_portable::plan::deadlocks;
+pub use culprit_mysql_portable::plan::deadlocks;
 
-pub(crate) fn parse_in(
+pub fn parse_in(
     json: &str,
     kind: PlanKind,
     statement: Option<&str>,
@@ -42,15 +42,15 @@ pub(crate) fn parse_in(
     finish(MysqlPlan::new(culprit_mysql_portable::plan::parse_json_in(json, kind, statement, schema, policy)?)?)
 }
 
-pub(crate) fn parse_tree(tree: &str, statement: Option<&str>, schema: Option<&str>) -> Result<MysqlPlan> {
+pub fn parse_tree(tree: &str, statement: Option<&str>, schema: Option<&str>) -> Result<MysqlPlan> {
     finish(MysqlPlan::new(culprit_mysql_portable::plan::parse_tree(tree, statement, schema)?)?)
 }
 
-pub(crate) fn redact(plan: &MysqlPlan) -> Result<MysqlPlan> {
+pub fn redact(plan: &MysqlPlan) -> Result<MysqlPlan> {
     culprit_plans::redact_plan_in(plan, scope())
 }
 
-pub(crate) fn progress(plan: &MysqlPlan) -> Vec<culprit_model::actual::NodeProgress> {
+pub fn progress(plan: &MysqlPlan) -> Vec<culprit_model::actual::NodeProgress> {
     use culprit_model::actual::{NodeProgress, NodeState};
     plan.nodes()
         .into_iter()
