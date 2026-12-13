@@ -2,7 +2,7 @@
 use super::localization::{AppLang, AppLanguage};
 use super::operation_error::{DesktopError, DesktopResult};
 use super::presentation::granted;
-use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
+use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace, blocking_workspace_with_language};
 use culprit_model::PresentedJson;
 #[cfg(test)]
 use culprit_model::plan::WireDepth;
@@ -129,21 +129,22 @@ async fn parse_plan_in(
     installed: &'static [culprit_model::plan::PlanRegistration<AnyNativePlan, ExtendedEventsBatch>],
     observe: impl FnMut(PlanReadStep, &'static PlanPolicy) + Send + 'static,
 ) -> Result<PresentedJson> {
-    ws.blocking()
-        .run(move || {
-            lang.current().run(|| {
-                let plan = culprit_plans::read_plan_in(
-                    &text,
-                    PlanSource::Detect,
-                    true,
-                    PlanScope { registrations: installed, admission: Some(ws.roster()) },
-                    observe,
-                )
-                .map_err(PlanReadError::into_error)?;
-                granted(ws.roster(), &plan)
-            })
-        })
-        .await
+    blocking_workspace_with_language(
+        ws,
+        move || lang.current(),
+        move |ws| {
+            let plan = culprit_plans::read_plan_in(
+                &text,
+                PlanSource::Detect,
+                true,
+                PlanScope { registrations: installed, admission: Some(ws.roster()) },
+                observe,
+            )
+            .map_err(PlanReadError::into_error)?;
+            granted(ws.roster(), &plan)
+        },
+    )
+    .await
 }
 /// Each recorded source supplies statistics for only its own plan side.
 #[tauri::command]
@@ -180,16 +181,17 @@ pub(crate) async fn export_plan(
 ) -> Result<ExportFile> {
     let ws = ws.inner().clone();
     let lang = lang.inner().clone();
-    ws.blocking()
-        .run(move || {
-            lang.current().run(|| {
-                let scope = plan_io::scope(ws.roster());
-                let plan = scope.rebuild_returned(WireShape::returned(plan.get())?)?;
-                let plan = ws.plan_view(&plan)?;
-                ws.export_plan_in(plan, &title, format, &options)
-            })
-        })
-        .await
+    blocking_workspace_with_language(
+        ws,
+        move || lang.current(),
+        move |ws| {
+            let scope = plan_io::scope(ws.roster());
+            let plan = scope.rebuild_returned(WireShape::returned(plan.get())?)?;
+            let plan = ws.plan_view(&plan)?;
+            ws.export_plan_in(plan, &title, format, &options)
+        },
+    )
+    .await
 }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
