@@ -18,6 +18,7 @@ use super::{
 use crate::catalog::index_operations::MssqlIndexCounter;
 
 pub mod holders;
+pub mod incident;
 pub mod insert_hotspot;
 mod leaf_position;
 pub mod writers;
@@ -286,20 +287,7 @@ fn render<Request: PageWaitRequest>(
             details.push(message!("view.page_waits.target.primary_file_epoch"));
         }
         if let Some(object) = &target.object {
-            details.push(if let Some(index) = &object.index_name {
-                message!(
-                    "view.page_waits.target.index",
-                    schema = object.schema.as_str(),
-                    object = object.name.as_str(),
-                    index = index.as_str()
-                )
-            } else {
-                message!(
-                    "view.page_waits.target.object",
-                    schema = object.schema.as_str(),
-                    object = object.name.as_str()
-                )
-            });
+            details.push(object_detail(object));
             if matches!(case.investigation, Investigation::TempdbSystemCatalog) {
                 details.push(message!(
                     "view.page_waits.tempdb_catalog.detail",
@@ -433,6 +421,19 @@ fn render_index_point(details: &mut Vec<Message>, point: &IndexPoint<'_>, wait: 
             details.push(message!("view.page_waits.index.unverified"))
         }
         Some(PageIndexOperationRelation::CheckedTarget) | None => {}
+    }
+}
+
+fn object_detail(object: &culprit_mssql_portable::reports::page_waits::PageWaitObject) -> Message {
+    if let Some(index) = &object.index_name {
+        message!(
+            "view.page_waits.target.index",
+            schema = object.schema.as_str(),
+            object = object.name.as_str(),
+            index = index.as_str()
+        )
+    } else {
+        message!("view.page_waits.target.object", schema = object.schema.as_str(), object = object.name.as_str())
     }
 }
 
