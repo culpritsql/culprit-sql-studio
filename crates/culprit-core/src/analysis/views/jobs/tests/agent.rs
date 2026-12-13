@@ -125,7 +125,12 @@ fn each_native_history_status_has_its_own_explanation_without_current_failure_or
         assert_eq!(report.context, read.context);
         let typed = &report.executions.entries[0];
         assert_eq!(typed.status, expected_status);
-        let crate::JobExecutionTime::MssqlLocal { history_written_time, duration_seconds, .. } = &typed.time else {
+        let crate::JobExecutionTime::MssqlLocal(culprit_mssql::agent_jobs::recorded::AgentHistoryTime {
+            history_written_time,
+            duration_seconds,
+            ..
+        }) = &typed.time
+        else {
             panic!()
         };
         assert_eq!(*history_written_time, status == 4);
