@@ -222,16 +222,16 @@ pub use diagnostic_focus::{
 };
 pub use diagnostic_observation::{
     DiagnosticActivityRow, DiagnosticObservationUpdate, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
-    ReplicationHistoryFrame, ReplicationPressureFrame, RetainedDiagnosticRoute, observe_diagnostic_activity,
-    observe_diagnostic_original, observe_diagnostic_page_task,
+    ReplicationHistoryFrame, ReplicationPressureFrame, RequestWaitObservation, RetainedDiagnosticRoute,
+    observe_diagnostic_activity, observe_diagnostic_original, observe_diagnostic_page_task,
 };
 pub use diagnostics::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart,
     DiagnosticEpisode, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
-    DiagnosticSourceKind, MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticSignal, NativeDiagnosticReport, NativeWaitSignals,
-    OriginalIncidentDetail, OriginalObservationVerdict, PageFocusPrerequisite, PageSelectionPrerequisite,
-    PostgresDiagnosticSignal, ProviderIncident, ProviderIncidentSource, ReplicationIncident, ReportActivityEvidence,
+    DiagnosticSourceKind, MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticSignal, NativeDiagnosticReport, OriginalIncidentDetail,
+    OriginalObservationVerdict, PageFocusPrerequisite, PageSelectionPrerequisite, PostgresDiagnosticSignal,
+    ProviderIncident, ProviderIncidentSource, ReplicationIncident, ReportActivityEvidence,
     diagnostic_baseline_can_resolve, diagnostic_original_input_qualification, diagnostic_original_observed_until,
     diagnostic_original_source_kind, mysql_purged_gtids_from_observation, original_revision,
 };

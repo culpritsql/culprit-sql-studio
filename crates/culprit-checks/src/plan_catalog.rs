@@ -16,13 +16,26 @@ use culprit_model::plan::{
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{EngineId, ParallelCatalogSettings};
 use culprit_plans::insights::conditions;
-use culprit_plans::insights::predicates::{column_reference, convert_calls, is_column_operand, same_type};
+use culprit_plans::insights::predicates::{column_reference_in, convert_calls, is_column_operand_in};
 pub use culprit_plans::insights::{
     CHANGED_SINCE_CAPTURE, COST_THRESHOLD, DATABASE_MAXDOP, LIMIT_ROWS, SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES,
 };
 
 const STATISTICS_MAINTENANCE: &str = "Statistics maintenance";
 const POSSIBLE_KEY_COLUMNS: &str = "possible_keys_columns";
+
+/// The recorded operation is authoritative when an engine captures its internal scan/sort instead of the
+/// enclosing statistics-maintenance statement. A user SELECT with a similar shape establishes no maintenance operation.
+pub fn statistics_maintenance_note(
+    policy: culprit_model::PlanPolicy,
+    statement: &str,
+    policies: &AnalysisPolicies,
+) -> Option<String> {
+    policies
+        .plan_for_policy(policy)
+        .statistics_maintenance_operation(statement)
+        .map(|_| culprit_model::t!("insight.note.statistics_maintenance"))
+}
 
 /// Mark or clear the engine-declared statistics-maintenance operation and display property on a plan.
 pub fn mark_statistics_maintenance<F: NativePlanFacts>(plan: &mut PlanWire<F>, operation: Option<&str>) {
@@ -116,28 +129,48 @@ pub struct CatalogTable {
 }
 
 /// Recompute catalog-backed conversion context. A qualified operand never inherits another schema's column type.
-pub fn apply_changed_columns<F: NativePlanFacts>(plan: &mut PlanWire<F>, columns: &[CatalogColumn<'_>]) {
+pub fn apply_changed_columns<F: NativePlanFacts>(
+    plan: &mut PlanWire<F>,
+    columns: &[CatalogColumn<'_>],
+    database: &str,
+    policy: PlanPolicy,
+    policies: &AnalysisPolicies,
+) {
+    if &plan.engine != policy.id || !policies.plan_for_policy(policy).checks_changed_columns {
+        return;
+    }
+    let dialect = policy.dialect();
+    let grammar = policy.grammar();
     let mut texts: Vec<String> = plan.facts().conversions.iter().map(|c| c.expression.clone()).collect();
     texts.extend(plan.nodes().into_iter().map(conditions));
     let mut changed: Vec<PlanChangedColumn> = Vec::new();
     for text in &texts {
-        for (target, operand) in convert_calls(text).into_iter().filter(|(_, o)| is_column_operand(o)) {
-            let Some(reference) = column_reference(plan.portable(), operand) else { continue };
-            let Some(table) = reference.table.as_deref() else { continue };
+        for (target, operand) in
+            convert_calls(text).into_iter().filter(|(_, o)| is_column_operand_in(dialect, grammar, o))
+        {
+            let Some(reference) = column_reference_in(plan.portable(), dialect, grammar, operand) else { continue };
+            let Some(relation) = reference.catalog_relation().filter(|name| in_database(name, database)) else {
+                continue;
+            };
             let mut candidates = columns.iter().filter(|c| {
-                c.table.eq_ignore_ascii_case(table)
-                    && c.name.eq_ignore_ascii_case(&reference.column)
-                    && reference.schema.as_deref().is_none_or(|s| c.schema.eq_ignore_ascii_case(s))
+                c.table.eq_ignore_ascii_case(relation.relation.as_str())
+                    && c.name.eq_ignore_ascii_case(reference.column.as_str())
+                    && relation.schema.as_ref().is_none_or(|s| c.schema.eq_ignore_ascii_case(s.as_str()))
             });
             let (Some(now), None) = (candidates.next(), candidates.next()) else { continue };
-            if same_type(now.data_type, target) {
+            if PlanChangedColumn::same_type(now.data_type, target) {
                 let (Ok(schema), Ok(table), Ok(column)) =
                     (SqlIdent::new(now.schema), SqlIdent::new(now.table), SqlIdent::new(now.name))
                 else {
                     continue;
                 };
-                let fact =
-                    PlanChangedColumn { schema: Some(schema), table, column, data_type: now.data_type.to_string() };
+                let fact = PlanChangedColumn {
+                    catalog: relation.catalog.clone(),
+                    schema: Some(schema),
+                    table,
+                    column,
+                    data_type: now.data_type.to_string(),
+                };
                 if !changed.contains(&fact) {
                     changed.push(fact);
                 }

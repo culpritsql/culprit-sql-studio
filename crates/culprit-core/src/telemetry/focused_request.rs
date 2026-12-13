@@ -7,7 +7,8 @@ impl culprit_protocol::request_work::RequestCapture<NativeDataset, ActivityObser
     fn matches_recorded_request(&self, snapshot: &StateSnapshotDescription, result: &FocusedRequestResult) -> bool {
         match snapshot.dataset {
             SnapshotDataset::MaintenanceProgress => {
-                self.observation.maintenance_progress_result() == Some((snapshot, result))
+                super::maintenance_progress::supports_target(&self.target)
+                    && self.observation.maintenance_progress_result() == Some((snapshot, result))
             }
             SnapshotDataset::CurrentRequestWork => {
                 let Some((profile, header, recorded)) = self.observation.current_request_work_result() else {
@@ -15,7 +16,7 @@ impl culprit_protocol::request_work::RequestCapture<NativeDataset, ActivityObser
                 };
                 header == snapshot
                     && recorded == result
-                    && profile.accepts_receipt(self.target.engine(), &self.source, header, recorded)
+                    && profile.accepts_receipt(self.target.engine(), &self.source, &header.sources, recorded)
             }
             _ => false,
         }

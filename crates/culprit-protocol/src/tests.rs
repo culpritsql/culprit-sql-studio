@@ -620,6 +620,8 @@ fn export_protocol_declarations() {
     reports::cached_plans::CachedPlanPayload::export(&config).unwrap();
     reports::current_request_work_report::CurrentRequestWorkEntry::export(&config).unwrap();
     reports::current_request_work_report::CurrentRequestWorkReport::export(&config).unwrap();
+    reports::maintenance_progress_report::MaintenanceProgressEntry::<(), ()>::export(&config).unwrap();
+    reports::maintenance_progress_report::MaintenanceProgressReport::<(), ()>::export(&config).unwrap();
     reports::replication_report::ReplicationReport::export(&config).unwrap();
     reports::session_census_report::SessionCensusField::export(&config).unwrap();
     reports::session_census_report::SessionCensusEntry::export(&config).unwrap();

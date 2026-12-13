@@ -81,6 +81,61 @@ impl PlanRelationName {
     }
 }
 
+/// A parsed conversion operand and the relation identified by its original components.
+/// The short label is for display only. A withheld prefix cannot authorize a catalog match.
+pub struct PlanColumnReference {
+    pub label: String,
+    pub column: SqlIdent,
+    pub relation: Option<PlanRelationName>,
+    withheld_prefix: bool,
+}
+
+impl PlanColumnReference {
+    pub fn resolve(plan: &crate::plan::PortablePlan, operand: &str, parts: &[String]) -> Option<Self> {
+        let (column, qualifiers) = parts.split_last()?;
+        let label = match qualifiers.last() {
+            Some(table) => format!("{table}.{column}"),
+            None => column.clone(),
+        };
+        let relation = match qualifiers {
+            [catalog, schema, table] => Some(PlanRelationName {
+                catalog: Some(SqlIdent::new(catalog.as_str()).ok()?),
+                schema: Some(SqlIdent::new(schema.as_str()).ok()?),
+                relation: SqlIdent::new(table.as_str()).ok()?,
+            }),
+            [schema, table] => Some(PlanRelationName {
+                catalog: None,
+                schema: Some(SqlIdent::new(schema.as_str()).ok()?),
+                relation: SqlIdent::new(table.as_str()).ok()?,
+            }),
+            [table] => Self::resolve_alias(plan, table),
+            _ => None,
+        };
+        Some(Self {
+            label,
+            column: SqlIdent::new(column.as_str()).ok()?,
+            relation,
+            withheld_prefix: operand.trim_start().starts_with("…."),
+        })
+    }
+
+    fn resolve_alias(plan: &crate::plan::PortablePlan, table: &str) -> Option<PlanRelationName> {
+        let mut aliases = plan
+            .nodes()
+            .into_iter()
+            .filter(|node| node.names.alias.as_ref().is_some_and(|alias| alias.as_str().eq_ignore_ascii_case(table)));
+        let Some(first) = aliases.next() else {
+            return Some(PlanRelationName { catalog: None, schema: None, relation: SqlIdent::new(table).ok()? });
+        };
+        let relation = first.names.relation.as_ref()?;
+        aliases.all(|node| node.names.relation.as_ref() == Some(relation)).then(|| relation.clone())
+    }
+
+    pub fn catalog_relation(&self) -> Option<&PlanRelationName> {
+        self.relation.as_ref().filter(|_| !self.withheld_prefix)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]

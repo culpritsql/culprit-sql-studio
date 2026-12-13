@@ -233,7 +233,7 @@ fn scoped_catalog_marks_preserve_workload_slots_and_plan_owners() {
             let view = PlanView::resolve(plan, &roster).unwrap();
             let detached = insights::mark_plan_in(view, admitted).unwrap();
             let mut query_mark = plan.clone();
-            insights::mark_query_in(&mut query_mark, &query.text, view.policy()).unwrap();
+            insights::mark_query_with(&mut query_mark, &query.text, view.policy(), admitted.policies()).unwrap();
             for plan in [&detached, &query_mark, workload[index].as_ref().unwrap(), keys[index].as_ref().unwrap()] {
                 assert_eq!(plan.engine, view.id());
                 assert_eq!(plan.root.id, view.wire().root.id);
@@ -270,7 +270,7 @@ fn mixed_owner_catalog_uses_the_snapshot_and_the_plans_own_native_policy() {
 
     let foreign_policy = admitted.engine().plan_policy();
     let before = serde_json::to_vec(&plan).unwrap();
-    assert!(insights::mark_query_in(&mut plan, "SELECT * FROM orders", foreign_policy).is_err());
+    assert!(insights::mark_query_with(&mut plan, "SELECT * FROM orders", foreign_policy, admitted.policies()).is_err());
     assert_eq!(serde_json::to_vec(&plan).unwrap(), before);
 }
 
@@ -862,6 +862,62 @@ fn same_engine_index_columns_and_methods_require_the_captured_database() {
             assert_eq!(plan.root.facts().possible_index_columns.is_some(), local);
         }
     }
+}
+
+fn mixed_database_conversions() -> (Snapshot, String, String) {
+    let mut snapshot: Snapshot = serde_json::from_str(MSSQL).unwrap();
+    let database = "private_conversion_owner_7823";
+    snapshot.server.database = database.into();
+    if let Some(identity) = &mut snapshot.identity {
+        identity.database = database.into();
+    }
+    let column = snapshot.columns.iter_mut().find(|c| c.table == "orders" && c.name == "status").unwrap();
+    column.data_type = "nvarchar(64)".into();
+    let expression =
+        |database: &str| format!("CONVERT_IMPLICIT(nvarchar(64),[{database}].[shop].[orders].[status],0)=[@p1]");
+    let local = expression(database);
+    let foreign = expression("other_conversion_owner_5278");
+    let mut plan = scan_plan(ids::MSSQL, "shop.orders", 1.0);
+    super::edit(&mut plan, |plan| plan.root.predicate = Some(format!("{local} AND {foreign}")));
+    snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
+    (snapshot, local, foreign)
+}
+
+#[test]
+fn same_named_foreign_columns_keep_their_warning_when_only_the_local_type_changed() {
+    let (snapshot, local, foreign) = mixed_database_conversions();
+    let roster = builtin_roster();
+    let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let plans = insights::mark_snapshot_in(admitted).unwrap();
+    let plan = plans[0].as_ref().unwrap();
+    let policy = admitted.engine().plan_policy();
+    assert_eq!(plan.facts().changed_columns.len(), 1);
+    for (expression, warnings) in [(&local, 0), (&foreign, 1)] {
+        let portable = culprit_plans::insights::predicates::current_conversions_in(
+            plan.portable(),
+            policy.dialect(),
+            policy.grammar(),
+            expression,
+        );
+        let native = culprit_mssql_portable::plan::current_conversions(plan.portable(), expression);
+        assert_eq!(portable.len(), warnings);
+        assert_eq!(native, portable);
+    }
+}
+
+#[test]
+fn shared_conversion_evidence_cannot_turn_a_database_qualified_fact_into_a_local_one() {
+    let (snapshot, _, _) = mixed_database_conversions();
+    let roster = builtin_roster();
+    let plans = insights::mark_snapshot_in(ResolvedSnapshot::resolve(&snapshot, &roster).unwrap()).unwrap();
+    let plan = plans[0].as_ref().unwrap();
+    assert_eq!(plan.facts().changed_columns.len(), 1);
+    let shared = super::redact_fixture(PlanView::resolve(plan, &roster).unwrap());
+    assert!(shared.facts().changed_columns.is_empty());
+    let json = serde_json::to_string(&shared).unwrap();
+    assert!(!json.contains("private_conversion_owner_7823"));
+    assert!(!json.contains("other_conversion_owner_5278"));
+    assert_eq!(plan.facts().changed_columns.len(), 1);
 }
 
 #[test]
