@@ -444,7 +444,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         // Only this exact row is selected. The existing source/row validator retains partial-roster semantics;
         // it does not fabricate a complete diagnostic capture from one authenticated revision.
         let entry = incident.entry();
-        let revision = D::bind_revision(source, &original, row.row(), entry)?;
+        let revision = D::bind_revision(source, &original, row.row(), entry, description)?;
         for input in &description.inputs {
             let key = digest(&serde_json::to_vec(&(&original, input)).map_err(|_| invalid())?);
             self.input_captures.entry(key).or_insert_with(|| (original.clone(), input.clone()));

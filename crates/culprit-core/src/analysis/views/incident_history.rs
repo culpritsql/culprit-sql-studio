@@ -13,6 +13,7 @@ use culprit_model::{
     i18n::{Message, MessageValue, ReportText},
     message,
 };
+use culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription;
 use culprit_protocol::reports::incident_history_report::{
     IncidentHistoryEntry, IncidentHistoryEvidence, IncidentHistoryProvenance, IncidentHistoryReport,
     selection::{Revision, ordered},
@@ -24,6 +25,45 @@ mod mssql;
 pub struct HistoryRevision<'a> {
     pub revision: &'a DiagnosticRevision,
     pub original: Option<&'a DiagnosticEvidenceRef>,
+}
+
+impl HistoryRevision<'_> {
+    /// A sparse read authenticates the controller fields available in this row.
+    /// Predecessor selection and translated text belong to the separate report read.
+    pub(crate) fn matches_recorded_entry(
+        &self,
+        entry: &IncidentHistoryEntry,
+        description: &DerivedDiagnosisDescription,
+    ) -> Result<bool> {
+        let Some(reference) = self.original else { return Ok(false) };
+        let revision = self.revision;
+        let episode = &revision.episode;
+        let intent = revision.investigation.as_ref().map(|event| &event.intent);
+        Ok(entry.original.as_ref() == Some(reference)
+            && revision.controller_version == entry.controller_version
+            && revision.id == entry.revision_id
+            && episode.id == entry.episode_id
+            && episode.scope.target.telemetry_id()? == entry.target_id
+            && episode.scope.target.measurement_scope() == entry.target_scope
+            && episode.scope.key()? == entry.scope_id
+            && episode.scope.source == entry.source
+            && episode.scope.measurement_scope == entry.scope
+            && episode.revision == entry.revision
+            && revision.previous_revision == entry.previous_revision
+            && episode.lifecycle == entry.lifecycle
+            && episode.analysis == entry.analysis
+            && episode.issue == entry.issue
+            && episode.first_seen_at == entry.first_seen_at
+            && episode.last_seen_at == entry.last_seen_at
+            && revision.analyzed_at == entry.recorded_at
+            && revision.inputs.len() == entry.input_references as usize
+            && intent.map(|intent| intent.recipe_id.as_str()) == entry.followup_recipe.as_deref()
+            && intent.map(|intent| intent.recipe_version) == entry.followup_recipe_version
+            && description.matches_history_links(
+                &entry.evidence,
+                &evidence_links(revision, IncidentHistoryProvenance::AuthenticatedCapture),
+            ))
+    }
 }
 
 pub fn explain(

@@ -123,7 +123,7 @@ impl<Q: QueryDetail> IncidentExplanation<Q> {
             }
         }
         for evidence in self.context_evidence {
-            append_context(&mut entry, evidence, description)?;
+            description.append_context(&mut entry, evidence)?;
         }
         let messages = DerivedIncidentMessages::for_entry(
             &entry,
@@ -143,21 +143,37 @@ impl<Q: QueryDetail> IncidentExplanation<Q> {
     }
 }
 
-/// Unlike historical links recorded by the controller, newly added context must
-/// cite a concrete receipt in this analysis's input selection.
-fn append_context(
-    entry: &mut IncidentHistoryEntry,
-    evidence: IncidentHistoryEvidence,
-    description: &DerivedDiagnosisDescription,
-) -> Result<()> {
-    let Some(reference) = &evidence.reference else {
-        return Err(culprit_model::locate_error!(DeliveryProblem::Integrity.error()));
-    };
-    if !evidence.is_valid() || !description.contains_capture_for(reference) {
-        return Err(culprit_model::locate_error!(DeliveryProblem::Integrity.error()));
+impl DerivedDiagnosisDescription {
+    /// Historical links are part of the controller's original, including repeated
+    /// observations in distinct roles. Only new context needs a selected input.
+    pub fn matches_history_links(
+        &self,
+        saved: &[IncidentHistoryEvidence],
+        recorded: &[IncidentHistoryEvidence],
+    ) -> bool {
+        let Some((history, additions)) = saved.split_at_checked(recorded.len()) else { return false };
+        if !history
+            .iter()
+            .zip(recorded)
+            .all(|(stored, expected)| stored.capture == expected.capture && stored.reference == expected.reference)
+        {
+            return false;
+        }
+        let mut seen: std::collections::HashSet<_> = history.iter().filter_map(|row| row.reference.as_ref()).collect();
+        additions.iter().all(|row| self.selected_context(row).is_some_and(|reference| seen.insert(reference)))
     }
-    if !entry.evidence.iter().any(|before| before.reference.as_ref() == Some(reference)) {
-        entry.evidence.push(evidence);
+
+    fn selected_context<'a>(&self, evidence: &'a IncidentHistoryEvidence) -> Option<&'a crate::DiagnosticEvidenceRef> {
+        evidence.reference.as_ref().filter(|reference| evidence.is_valid() && self.contains_capture_for(reference))
     }
-    Ok(())
+
+    fn append_context(&self, entry: &mut IncidentHistoryEntry, evidence: IncidentHistoryEvidence) -> Result<()> {
+        let Some(reference) = self.selected_context(&evidence) else {
+            return Err(culprit_model::locate_error!(DeliveryProblem::Integrity.error()));
+        };
+        if !entry.evidence.iter().any(|before| before.reference.as_ref() == Some(reference)) {
+            entry.evidence.push(evidence);
+        }
+        Ok(())
+    }
 }
