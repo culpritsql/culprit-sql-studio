@@ -188,13 +188,12 @@ mod source_partition;
 mod source_read;
 use source_read::same_time;
 pub use source_read::{
-    CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer, MAX_SOURCE_READ_STAGES,
-    MAX_TRANSACTION_METADATA_OBSERVATIONS, MetadataLockContextAnswer, MssqlAnswer, MssqlPrerequisite, MysqlAnswer,
-    MysqlPrerequisite, OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus,
-    PostgresAnswer, PostgresPrerequisite, ReadableSecondaryRecoveryAnswer, RelationalInputAnswer, RelationalInputGap,
-    RelationalInputSelection, SourceReadAnswer, SourceReadContextReuse, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages,
-    TransactionMetadataContinuation, WorkerStarvationAnswer, reopen_mysql_metadata_lock_answer,
+    CurrentExecutionPrerequisite, MAX_SOURCE_READ_STAGES, MAX_TRANSACTION_METADATA_OBSERVATIONS,
+    MetadataLockContextAnswer, MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite,
+    OutputGrantRetentionReport, OutputGrantRetentionStatus, PostgresAnswer, PostgresPrerequisite,
+    ReadableSecondaryRecoveryAnswer, SourceReadAnswer, SourceReadContextReuse, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState,
+    SourceReadStages, TransactionMetadataContinuation, reopen_mysql_metadata_lock_answer,
 };
 mod state;
 mod statement_counters;

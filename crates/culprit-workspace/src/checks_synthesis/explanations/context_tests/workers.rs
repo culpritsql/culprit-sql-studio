@@ -83,15 +83,15 @@ async fn answered(
     let input = original.verified_original().unwrap();
     let output = result.verified_original().unwrap();
     let reference = output.reference(0).unwrap();
-    let answer = WorkerStarvationAnswer::from_originals(
-        &focus,
-        input.source(),
-        input.records()[0].row(),
-        output.source(),
-        output.original(),
-        &[(&reference, output.records()[0].row())],
-    )
-    .unwrap();
+    let answer = focus
+        .worker_starvation_answer(
+            input.source(),
+            input.records()[0].row(),
+            output.source(),
+            output.original(),
+            &[(&reference, output.records()[0].row())],
+        )
+        .unwrap();
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()

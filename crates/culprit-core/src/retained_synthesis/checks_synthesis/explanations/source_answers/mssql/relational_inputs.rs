@@ -1,9 +1,10 @@
 //! A later retained plan supplies context and candidates, never the affected request's executing plan.
 use super::super::{Explanation, OriginalProjection, Result, Roster, TelemetryRecord, invalid, resolve};
 use crate::evidence::NativeProjection;
-use crate::telemetry::{ObjectDefinitionFact, RelationalInputAnswer, RelationalInputSelection, SnapshotDataset};
+use crate::telemetry::{ObjectDefinitionFact, SnapshotDataset};
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::locate_error;
+use culprit_mssql::source_read::relational_input::{RelationalInputAnswer, RelationalInputSelection};
 use culprit_mssql::synthesis::relational_inputs::{MssqlParameterMechanism, explain_relational_and_parameter_insights};
 use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mechanism_in};
 

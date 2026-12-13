@@ -7,6 +7,7 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus,
     identity::NativeIdentity, t,
 };
+use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticCaptureRef, DiagnosticLifecycle, SourcePartition, SourceReadHeader,
@@ -97,15 +98,9 @@ async fn scenario_with_peer_count(
         (0..result.records().len()).map(|position| captured.reference(position).unwrap()).collect::<Vec<_>>();
     let pairs =
         references.iter().zip(result.records()).map(|(reference, row)| (reference, row.row())).collect::<Vec<_>>();
-    let answer = OutputGrantRetentionAnswer::from_originals(
-        &focus,
-        basis.source(),
-        basis.records()[0].row(),
-        result.source(),
-        captured.original(),
-        &pairs,
-    )
-    .unwrap();
+    let answer = focus
+        .output_grant_answer(basis.source(), basis.records()[0].row(), result.source(), captured.original(), &pairs)
+        .unwrap();
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()
@@ -239,8 +234,8 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
     changed_original_role.basis_context.database_writable = Some(false);
     let matched_focus =
         episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)).unwrap().unwrap();
-    assert!(answer.matches_prerequisite(&matched_focus.prerequisite));
-    assert!(!changed_original_role.matches_prerequisite(&matched_focus.prerequisite));
+    assert!(matched_focus.matches_output_grant_answer(&answer));
+    assert!(!matched_focus.matches_output_grant_answer(&changed_original_role));
     let mut edited_duration = answer.clone();
     edited_duration.observed_output_wait_ms = Some("32".into());
     assert!(
@@ -561,4 +556,21 @@ async fn drain_resolution_cancelled_followup_and_zero_client_inference_hold_in_g
     assert_ne!(failed_inc.entry.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(failed_inc.affected_queries.len(), 1);
     assert!(failed_inc.culprit_queries.is_empty());
+}
+
+#[tokio::test]
+async fn detached_output_grant_answers_require_the_native_read_owner() {
+    let (_, _, _, answer) = scenario(Case::Held, 922_990).await;
+    let mut detached: OutputGrantRetentionAnswer =
+        serde_json::from_value(serde_json::to_value(&answer).unwrap()).unwrap();
+    assert!(detached.is_valid());
+    for context in [&mut detached.basis_context, &mut detached.result_context] {
+        let CollectionTarget::Database(target) = &mut context.target else { panic!() };
+        let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else { panic!() };
+        target.engine = culprit_portable_roster::engine_ids::POSTGRES;
+        member.engine = target.engine.clone();
+    }
+    let scope = culprit_protocol::LocalResourceReadScope::from_context(&detached.result_context).unwrap();
+    assert!(scope.matches_original_context(&detached.basis_context));
+    assert!(!detached.is_valid());
 }

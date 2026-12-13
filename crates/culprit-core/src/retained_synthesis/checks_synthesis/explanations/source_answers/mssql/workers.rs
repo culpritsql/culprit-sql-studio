@@ -2,14 +2,13 @@
 use super::super::{Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::queries;
-use crate::telemetry::{
-    ActivityObservation, MAX_PRESENTED_WORKER_ACTORS, MssqlWorkerStarvationPoint, WorkerStarvationAnswer,
-};
+use crate::telemetry::{ActivityObservation, MAX_PRESENTED_WORKER_ACTORS, MssqlWorkerStarvationPoint};
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::derived_diagnosis::{DerivedCausalRole, DerivedCausalRoleKind};
 use culprit_model::locate_error;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::request_work::workers::WorkerContributionKind;
+use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
 
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],

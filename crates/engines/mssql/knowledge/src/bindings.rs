@@ -16,10 +16,14 @@ use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
 use crate::resources::log_rates::{ConfiguredLogRateLimits, ConfiguredLogRateRead};
 use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
 use crate::source_read::SharedResourceReadScope;
+use crate::source_read::execution_profile::CurrentExecutionProfileAnswer;
+use crate::source_read::output_grant::OutputGrantRetentionAnswer;
 use crate::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
+use crate::source_read::relational_input::{RelationalInputAnswer, RelationalInputGap, RelationalInputSelection};
 use crate::source_read::temporary::{
     TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
 };
+use crate::source_read::workers::WorkerStarvationAnswer;
 use ts_rs::{Config, TS};
 
 #[test]
@@ -282,6 +286,12 @@ fn export_engine_declarations() {
     MemoryFailureJsonQualification::export(&config).unwrap();
     MemoryFailureSnapshot::export(&config).unwrap();
     MssqlOutOfMemoryObservation::export(&config).unwrap();
+    CurrentExecutionProfileAnswer::export(&config).unwrap();
+    RelationalInputAnswer::export(&config).unwrap();
+    RelationalInputGap::export(&config).unwrap();
+    RelationalInputSelection::export(&config).unwrap();
+    OutputGrantRetentionAnswer::export(&config).unwrap();
+    WorkerStarvationAnswer::export(&config).unwrap();
     QueryCompilationAnswer::export(&config).unwrap();
     QueryCompilationGap::export(&config).unwrap();
     QueryCompilationSelection::export(&config).unwrap();

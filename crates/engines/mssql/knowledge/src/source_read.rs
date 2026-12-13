@@ -1,8 +1,12 @@
 //! SQL Server source-question declaration and shared worker authority.
 use culprit_model::{i18n::Message, message};
+pub mod execution_profile;
 pub mod logical;
+pub mod output_grant;
 pub mod query_compilation;
+pub mod relational_input;
 pub mod temporary;
+pub mod workers;
 use crate::dataset::MssqlDataset;
 use culprit_model::{
     EngineId, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind, locate_error,

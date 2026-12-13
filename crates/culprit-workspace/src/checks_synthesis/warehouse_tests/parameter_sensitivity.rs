@@ -421,15 +421,15 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
     .await;
     let refs = result_cap.records().iter().enumerate().map(|(i, _)| reference(&result_cap, i)).collect::<Vec<_>>();
     let selected = refs.iter().zip(result_cap.records()).map(|(r, row)| (r, row.row())).collect::<Vec<_>>();
-    let answer = RelationalInputAnswer::from_originals(
-        &focus,
-        activity.source(),
-        activity.records()[0].row(),
-        result_cap.source(),
-        &result_cap.verified_original().unwrap().original().clone(),
-        &selected,
-    )
-    .unwrap();
+    let answer = focus
+        .relational_input_answer(
+            activity.source(),
+            activity.records()[0].row(),
+            result_cap.source(),
+            &result_cap.verified_original().unwrap().original().clone(),
+            &selected,
+        )
+        .unwrap();
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()

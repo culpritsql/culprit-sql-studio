@@ -9,6 +9,7 @@
 //! 3. Releases the blocker gate and resets `max worker threads = 0` -> captures post-intervention `Snapshot(Operational)`
 //!    (`QueueKind::WorkerTasks == "0"`) -> canonical reopen -> Gold `DerivedDiagnosis` (answered + stopped controls).
 
+use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
 use culprit_mssql::{
     request_work::workers::WorkerContributionKind,
     resources::{
@@ -344,8 +345,7 @@ fn build_worker_answer(
         b_orig.records().iter().find(|r| r.row().record.native_identity() == focus.basis.native_key).unwrap().row();
     let w_orig = worker_cap.verified_original()?;
     let w_ref = w_orig.reference(0)?;
-    WorkerStarvationAnswer::from_originals(
-        focus,
+    focus.worker_starvation_answer(
         b_orig.source(),
         b_row,
         w_orig.source(),

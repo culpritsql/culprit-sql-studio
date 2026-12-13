@@ -11,6 +11,7 @@ use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{
     coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest, time::SourceContinuity,
 };
+use culprit_mssql::source_read::relational_input::RelationalInputSelection;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityCondition, CollectionStatus, DiagnosticCaptureRef, DiagnosticLifecycle, NativeReadContext, OutboxLimits,

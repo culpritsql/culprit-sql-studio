@@ -1,8 +1,7 @@
 //! Canonical row constructors over controlled native-shaped originals; no verified handles are made here.
 use super::{
-    CollectionDescription, CurrentExecutionProfileAnswer, ExecutionProfileCase, ExecutionProfileFixture,
-    ExportedRecord, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, capture,
-    current_execution_profile_fixture,
+    CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, ExportedRecord, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadQuestion, TelemetryRecord, capture, current_execution_profile_fixture,
 };
 use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer, SourceReadStageState};
 use culprit_model::plan::digest;
@@ -46,15 +45,16 @@ fn finish(
     let reference =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled-profile-shared-context"), &row, 0).unwrap();
     let result = reference.capture_ref();
-    let answer = CurrentExecutionProfileAnswer::from_originals(
-        &fixture.focus,
-        &fixture.basis_source,
-        &fixture.basis,
-        &source,
-        &result,
-        &[(&reference, &row)],
-    )
-    .unwrap();
+    let answer = fixture
+        .focus
+        .current_execution_profile_answer(
+            &fixture.basis_source,
+            &fixture.basis,
+            &source,
+            &result,
+            &[(&reference, &row)],
+        )
+        .unwrap();
     let episode = fixture
         .episode
         .enroll_source_read(retained.clone())

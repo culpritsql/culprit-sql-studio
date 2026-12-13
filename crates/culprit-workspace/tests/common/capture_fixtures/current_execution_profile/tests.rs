@@ -1,7 +1,7 @@
 use super::{
-    CurrentExecutionProfileAnswer, DiagnosticEpisode, DiagnosticSignal, ExecutionProfileCase, ExportedRecord,
-    FocusedSnapshotHeader, MssqlCurrentExecutionProfilePoint, SnapshotCaptureHeader, SourceObservation,
-    SourceReadFocus, SourceReadQuestion, TelemetryRecord, capture, current_execution_profile_fixture,
+    DiagnosticEpisode, DiagnosticSignal, ExecutionProfileCase, ExportedRecord, FocusedSnapshotHeader,
+    MssqlCurrentExecutionProfilePoint, SnapshotCaptureHeader, SourceObservation, SourceReadFocus, SourceReadQuestion,
+    TelemetryRecord, capture, current_execution_profile_fixture,
     current_execution_profile_fixture_without_exchange_wait,
 };
 use culprit_core::telemetry::{
@@ -148,15 +148,16 @@ fn answer_requires_exact_original_scope_capture_ordinal_native_point_and_input_c
         }
         let rows = if defect == "missing" { vec![] } else { vec![(&reference, &row)] };
         assert!(
-            CurrentExecutionProfileAnswer::from_originals(
-                &fixture.focus,
-                &fixture.basis_source,
-                &fixture.basis,
-                &source,
-                &fixture.capture,
-                &rows
-            )
-            .is_err(),
+            fixture
+                .focus
+                .current_execution_profile_answer(
+                    &fixture.basis_source,
+                    &fixture.basis,
+                    &source,
+                    &fixture.capture,
+                    &rows
+                )
+                .is_err(),
             "{defect}"
         );
     }

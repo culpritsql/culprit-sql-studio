@@ -9,6 +9,7 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_model::reports::memory_participants::MemoryParticipantMechanism;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::request_work::memory::output_retention::{self as owner, RetentionOutcome};
+use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_protocol::NativeRecordIdentity;
 
 pub fn explain(
@@ -76,7 +77,7 @@ pub fn explain(
                 Some(grant.as_ref())
             })
             .ok_or_else(|| locate_error!(invalid()))?;
-        if !answer.matches_subject_wait(grant, read.description.target.engine()) {
+        if !answer.matches_subject_wait(grant.request.as_ref().and_then(|request| request.wait.as_ref())) {
             return Err(locate_error!(invalid()));
         }
     }

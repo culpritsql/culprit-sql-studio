@@ -1,6 +1,6 @@
 use crate::capture_fixtures::output_grant::{OutputGrantCase, output_grant_original, output_grant_result};
 use culprit_core::facts::{EngineFact, MssqlFact};
-use culprit_core::telemetry::{ExportedRecord, OutputGrantRetentionAnswer, TelemetryRecord};
+use culprit_core::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_model::plan::digest;
 use culprit_protocol::DiagnosticEvidenceRef;
 
@@ -22,8 +22,7 @@ fn output_grants_require_each_original_ordinal_and_one_distinct_native_identity_
     let (subject, reservation) = export(&rows[0], 0);
     let (peer, companion) = export(&rows[1], 1);
     let answer = |receipt: &DiagnosticEvidenceRef, row: &ExportedRecord| {
-        OutputGrantRetentionAnswer::from_originals(
-            &input.focus,
+        input.focus.output_grant_answer(
             &input.source,
             &input.original,
             &source,

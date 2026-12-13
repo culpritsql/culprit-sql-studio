@@ -1,7 +1,5 @@
 //! Controlled source facts for canonical reader/controller tests; no native execution or qualification claim.
 #[cfg(test)]
-use super::CurrentExecutionProfileAnswer;
-#[cfg(test)]
 use super::ExportedRecord;
 #[cfg(test)]
 use super::current_execution_profile_fixture;
@@ -58,8 +56,8 @@ pub fn current_execution_profile_result_with_input_context(
 #[cfg(test)]
 mod tests {
     use super::{
-        CurrentExecutionProfileAnswer, ExecutionProfileCase, ExportedRecord, SourceReadExecutionScope,
-        current_execution_profile_fixture, current_execution_profile_result_with_input_context,
+        ExecutionProfileCase, ExportedRecord, SourceReadExecutionScope, current_execution_profile_fixture,
+        current_execution_profile_result_with_input_context,
     };
     use culprit_model::plan::digest;
     use culprit_protocol::DiagnosticEvidenceRef;
@@ -90,15 +88,16 @@ mod tests {
             let reference =
                 DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled-input-context-manifest"), &row, 0)
                     .unwrap();
-            let answer = CurrentExecutionProfileAnswer::from_originals(
-                &fixture.focus,
-                &fixture.basis_source,
-                &fixture.basis,
-                &source,
-                &reference.capture_ref(),
-                &[(&reference, &row)],
-            )
-            .unwrap();
+            let answer = fixture
+                .focus
+                .current_execution_profile_answer(
+                    &fixture.basis_source,
+                    &fixture.basis,
+                    &source,
+                    &reference.capture_ref(),
+                    &[(&reference, &row)],
+                )
+                .unwrap();
             assert_eq!(answer.evidence.has_relational_input_context(), available, "{case:?}");
             assert!(answer.evidence.relational_inputs.as_ref().is_none_or(|inputs| inputs.proof.is_none()));
         }
