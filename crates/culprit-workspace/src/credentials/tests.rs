@@ -65,7 +65,8 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
                 )
                 .unwrap();
         workspace
-            .add_connection(NewConnection {
+            .connections()
+            .add(NewConnection {
                 name: "fixture".into(),
                 input: format!("host={host} port=6432 dbname=fixture").into(),
                 engine: Some(engine_ids::POSTGRES),
@@ -77,7 +78,7 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
         let mut stored = workspace.store.get("fixture").unwrap();
         stored.options.insert("region".into(), "eu-central-1".into());
         workspace.store.put("fixture", stored).unwrap();
-        workspace.connection_service().provider("fixture").await.err().unwrap();
+        workspace.connections().provider("fixture").await.err().unwrap();
         let saved = std::fs::read_to_string(directory.path().join("connections.toml")).unwrap();
         assert!(!saved.contains("owned-token-canary"));
         assert_eq!(*captured.lock().unwrap(), Some((true, Some(principal.into()))));
@@ -102,7 +103,8 @@ async fn an_injected_provider_for_another_authentication_mode_is_rejected_before
             .with_database_tokens(tokens.clone())
             .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "fixture".into(),
             input: "host=fixture.postgres.database.azure.com dbname=fixture".into(),
             engine: Some(engine_ids::POSTGRES),
@@ -110,7 +112,7 @@ async fn an_injected_provider_for_another_authentication_mode_is_rejected_before
             ..Default::default()
         })
         .unwrap();
-    let error = workspace.connection_service().provider("fixture").await.err().unwrap();
+    let error = workspace.connections().provider("fixture").await.err().unwrap();
     assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
     assert!(tokens.requests.lock().unwrap().is_empty());
 }
@@ -172,7 +174,8 @@ async fn authentication_plugins_own_credential_acquisition_and_the_entire_intera
             )
             .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "fixture".into(),
             input: "host=fixture.postgres.database.azure.com dbname=fixture".into(),
             engine: Some(engine_ids::POSTGRES),
@@ -180,9 +183,9 @@ async fn authentication_plugins_own_credential_acquisition_and_the_entire_intera
             ..Default::default()
         })
         .unwrap();
-    workspace.connection_service().provider("fixture").await.err().unwrap();
-    workspace.cancel_sign_in();
-    assert_eq!(workspace.sign_out().unwrap(), 3);
+    workspace.connections().provider("fixture").await.err().unwrap();
+    workspace.connections().cancel_sign_in();
+    assert_eq!(workspace.connections().sign_out().unwrap(), 3);
     assert_eq!(*authentication.0.lock().unwrap(), ["handler", "credential", "cancel", "sign-out"]);
 }
 
@@ -259,28 +262,30 @@ async fn registered_token_providers_freeze_auth_kind_and_refuse_non_token_kinds(
     assert_eq!(db_tokens.auth_kind_calls.load(Ordering::SeqCst), 1, "auth_kind sampled once at registration");
     db_tokens.flipped.store(true, Ordering::SeqCst);
 
-    ws.add_connection(NewConnection {
-        name: "entra-conn".into(),
-        input: "postgres://fixture.postgres.database.azure.com/shop".into(),
-        auth: Some(AuthKind::ENTRA),
-        ..Default::default()
-    })
-    .unwrap();
-    ws.add_connection(NewConnection {
-        name: "iam-conn".into(),
-        input: "postgres://iam@orders.abc.us-east-1.rds.amazonaws.com/shop".into(),
-        auth: Some(AuthKind::AWS_IAM),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "entra-conn".into(),
+            input: "postgres://fixture.postgres.database.azure.com/shop".into(),
+            auth: Some(AuthKind::ENTRA),
+            ..Default::default()
+        })
+        .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "iam-conn".into(),
+            input: "postgres://iam@orders.abc.us-east-1.rds.amazonaws.com/shop".into(),
+            auth: Some(AuthKind::AWS_IAM),
+            ..Default::default()
+        })
+        .unwrap();
 
     // Matches frozen ENTRA -> reaches database_token without calling auth_kind again.
-    let _ = ws.connection_service().provider("entra-conn").await;
+    let _ = ws.connections().provider("entra-conn").await;
     assert_eq!(db_tokens.token_calls.load(Ordering::SeqCst), 1);
     assert_eq!(db_tokens.auth_kind_calls.load(Ordering::SeqCst), 1);
 
     // Flipped-to AWS_IAM is STILL refused because registered kind stays frozen at ENTRA.
-    let err = ws.connection_service().provider("iam-conn").await.err().unwrap();
+    let err = ws.connections().provider("iam-conn").await.err().unwrap();
     assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput);
     assert_eq!(db_tokens.token_calls.load(Ordering::SeqCst), 1);
     assert_eq!(db_tokens.auth_kind_calls.load(Ordering::SeqCst), 1);
@@ -302,14 +307,15 @@ async fn registered_token_providers_freeze_auth_kind_and_refuse_non_token_kinds(
     assert_eq!(conn_tokens.auth_kind_calls.load(Ordering::SeqCst), 1);
     conn_tokens.flipped.store(true, Ordering::SeqCst);
 
-    ws2.add_connection(NewConnection {
-        name: "primary".into(),
-        input: "postgres://iam@orders.abc.us-east-1.rds.amazonaws.com/shop".into(),
-        auth: Some(AuthKind::AWS_IAM),
-        ..Default::default()
-    })
-    .unwrap();
-    let _ = ws2.connection_service().provider("primary").await;
+    ws2.connections()
+        .add(NewConnection {
+            name: "primary".into(),
+            input: "postgres://iam@orders.abc.us-east-1.rds.amazonaws.com/shop".into(),
+            auth: Some(AuthKind::AWS_IAM),
+            ..Default::default()
+        })
+        .unwrap();
+    let _ = ws2.connections().provider("primary").await;
     assert_eq!(conn_tokens.token_calls.load(Ordering::SeqCst), 1);
     assert_eq!(conn_tokens.auth_kind_calls.load(Ordering::SeqCst), 1);
 
@@ -326,7 +332,7 @@ async fn registered_token_providers_freeze_auth_kind_and_refuse_non_token_kinds(
             stored.host = "fixture.postgres.database.azure.com".into();
         })
         .unwrap();
-    let err = ws2.connection_service().provider("primary").await.err().unwrap();
+    let err = ws2.connections().provider("primary").await.err().unwrap();
     assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput);
     assert_eq!(conn_tokens.token_calls.load(Ordering::SeqCst), 1);
     assert_eq!(conn_tokens.auth_kind_calls.load(Ordering::SeqCst), 1);

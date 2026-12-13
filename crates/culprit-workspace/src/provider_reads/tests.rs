@@ -190,7 +190,7 @@ fn saved(path: &std::path::Path, state: &Arc<State>) -> Workspace {
     let ws = workspace(path, state, ProviderConstructionPolicy::DeferredNativeWork);
     let mut new = input();
     new.name = "pilot".into();
-    ws.add_connection(new).unwrap();
+    ws.connections().add(new).unwrap();
     ws
 }
 
@@ -200,7 +200,7 @@ async fn unsaved_probe_uses_one_actual_admission_without_inventing_a_saved_name(
     let state = Arc::new(State::default());
     let ws = workspace(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork);
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let result = ws.test_connection(&input(), owner.operation().unwrap()).await;
+    let result = ws.connections().test_draft(&input(), owner.operation().unwrap()).await;
     let attempt = owner.finish_call(result);
     assert!(attempt.acquisition().unwrap().is_valid());
     assert!(matches!(
@@ -209,7 +209,7 @@ async fn unsaved_probe_uses_one_actual_admission_without_inventing_a_saved_name(
     ));
     assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::Quiescent);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections().list().unwrap().is_empty());
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert!(project_probe_attempt(attempt).unwrap().require_connected().is_ok());
 }
@@ -236,7 +236,7 @@ async fn foreign_probe_payload_never_replaces_the_native_finalization_or_escapes
             }
             let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
             let operation = owner.operation().unwrap();
-            let result = ws.test_connection_in(&input(), operation).await;
+            let result = ws.connections().test_draft(&input(), operation).await;
             let acquisition = result.as_ref().unwrap().acquisition().unwrap().clone();
             let attempt = owner.finish_call(result);
             let finalization = attempt.finalization().unwrap().as_ref().err().cloned();
@@ -273,7 +273,7 @@ async fn foreign_probe_payload_never_replaces_the_native_finalization_or_escapes
                 ),
             ));
             assert_eq!(state.factories.load(Ordering::SeqCst), 1);
-            assert!(ws.connections().unwrap().is_empty());
+            assert!(ws.connections().list().unwrap().is_empty());
         }
     }
     for (actual, expected) in replies {
@@ -556,7 +556,7 @@ async fn progress_rechecks_the_frozen_route_after_the_provider_finishes() {
         let mut replacement = input();
         replacement.name = "pilot".into();
         replacement.input = "postgres://reader@replacement.invalid/demo".into();
-        let result = ws.replace_connection(replacement);
+        let result = ws.connections().replace(replacement);
         state.release_progress.notify_one();
         result.unwrap();
     };
@@ -624,7 +624,7 @@ async fn dashboard_checks_frame_structure_then_census_ownership() {
     let mut input = input();
     input.name = "pilot".into();
     input.input = "postgres://reader@fixture.invalid:5432/db".into();
-    ws.replace_connection(input).unwrap();
+    ws.connections().replace(input).unwrap();
     let (dashboard, binding) = saved_dashboard_fixture(&ws, "pilot", &report);
     *state.live.lock().unwrap() = Some(live.clone());
     let control = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
@@ -718,14 +718,15 @@ async fn dashboard_presents_yugabyte_census_with_its_postgres_format() {
     let mut ws =
         workspace_for(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork, engine_ids::YUGABYTE);
     ws.roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap());
-    ws.add_connection(NewConnection {
-        name: "pilot".into(),
-        input: "yugabyte://reader@fixture.invalid:5432/db".into(),
-        engine: Some(engine_ids::YUGABYTE),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "pilot".into(),
+            input: "yugabyte://reader@fixture.invalid:5432/db".into(),
+            engine: Some(engine_ids::YUGABYTE),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let report = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.report.json")).unwrap();
     let (dashboard, binding) = saved_dashboard_fixture(&ws, "pilot", &report);
     *state.live.lock().unwrap() = Some(LiveState {
@@ -777,7 +778,7 @@ async fn dashboard_census_can_qualify_a_session_only_from_the_saved_database_end
         let mut connection = input();
         connection.name = "pilot".into();
         connection.input = format!("postgres://reader@{endpoint}").into();
-        ws.replace_connection(connection).unwrap();
+        ws.connections().replace(connection).unwrap();
         *state.live.lock().unwrap() = Some(LiveState {
             taken_at: "2020-01-01T12:00:01Z".into(),
             activity_census: Some(Box::new(read.clone())),
@@ -837,14 +838,15 @@ async fn live_census_uses_the_native_database_identity_for_sql_server() {
         let home = tempfile::tempdir().unwrap();
         let mut ws =
             workspace_for(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork, engine_ids::MSSQL);
-        ws.add_connection(NewConnection {
-            name: "pilot".into(),
-            input: "Server=fixture.invalid,1433;Database=orders".into(),
-            engine: Some(engine_ids::MSSQL),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "pilot".into(),
+                input: "Server=fixture.invalid,1433;Database=orders".into(),
+                engine: Some(engine_ids::MSSQL),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
         for roster in [
             culprit_portable_roster::builtin_roster(),
             culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap(),
@@ -888,7 +890,7 @@ async fn dashboard_rechecks_the_route_after_live_provider_finalization() {
         let mut replacement = input();
         replacement.name = "pilot".into();
         replacement.input = "postgres://reader@replacement.invalid/demo".into();
-        writer.replace_connection(replacement).unwrap();
+        writer.connections().replace(replacement).unwrap();
     }));
     let error = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap_err();
     assert_eq!(
@@ -941,11 +943,11 @@ async fn scoped_probe_keeps_the_legacy_server_and_refuses_an_excluded_reply() {
     let ws = workspace(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork);
 
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let result = ws.test_connection(&input(), owner.operation().unwrap()).await;
+    let result = ws.connections().test_draft(&input(), owner.operation().unwrap()).await;
     let legacy = project_probe_attempt(owner.finish_call(result)).unwrap();
 
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let result = ws.test_connection_in(&input(), owner.operation().unwrap()).await;
+    let result = ws.connections().test_draft(&input(), owner.operation().unwrap()).await;
     let scoped = project_probe_attempt_in(owner.finish_call(result), ws.roster()).unwrap();
     assert_eq!(
         serde_json::to_vec(scoped.require_connected().unwrap()).unwrap(),
@@ -954,7 +956,7 @@ async fn scoped_probe_keeps_the_legacy_server_and_refuses_an_excluded_reply() {
     assert_eq!(state.factories.load(Ordering::SeqCst), 2);
 
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let result = ws.test_connection_in(&input(), owner.operation().unwrap()).await;
+    let result = ws.connections().test_draft(&input(), owner.operation().unwrap()).await;
     let excluded = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
     let error = project_probe_attempt_in(owner.finish_call(result), &excluded).unwrap_err();
     assert_eq!(error.message, "Can't tell which database engine this is");
@@ -966,7 +968,7 @@ async fn unverified_factory_is_refused_before_it_can_start_work_and_leaves_a_not
     let state = Arc::new(State::default());
     let ws = workspace(home.path(), &state, ProviderConstructionPolicy::Unverified);
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let result = ws.test_connection(&input(), owner.operation().unwrap()).await;
+    let result = ws.connections().test_draft(&input(), owner.operation().unwrap()).await;
     let attempt = owner.finish_call(result);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::NotStarted);
@@ -984,7 +986,7 @@ async fn original_error_detail_survives_a_distinct_actual_unconfirmed_finalizati
     state.mode.store(2, Ordering::Release);
     let ws = saved(home.path(), &state);
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let result = ws.probe("pilot", owner.operation().unwrap()).await;
+    let result = ws.connections().probe("pilot", owner.operation().unwrap()).await;
     let attempt = owner.finish_call(result);
     assert_eq!(
         serde_json::to_value(attempt.original().expect("materialized original result").as_ref().unwrap_err()).unwrap(),
@@ -1009,13 +1011,14 @@ async fn canceled_probe_keeps_its_exact_owner_and_cannot_admit_a_replacement_fac
     state.mode.store(3, Ordering::Release);
     let ws = saved(home.path(), &state);
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let mut work = Box::pin(ws.probe("pilot", owner.operation().unwrap()));
+    let connections = ws.connections();
+    let mut work = Box::pin(connections.probe("pilot", owner.operation().unwrap()));
     tokio::select! {_ = state.entered.notified()=>(),_=&mut work=>panic!("pending original probe")};
     drop(work);
     let attempt = owner.finish_call::<ServerInfo>(Err(CollectionStop::Cancelled.error()));
     assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::Unconfirmed);
     let replacement = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let result = ws.probe("pilot", replacement.operation().unwrap()).await;
+    let result = ws.connections().probe("pilot", replacement.operation().unwrap()).await;
     assert!(replacement.finish_call(result).into_result().is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
@@ -1033,7 +1036,8 @@ async fn doctor_does_not_publish_a_server_from_a_replaced_or_removed_route() {
             let home = tempfile::tempdir().unwrap();
             let ws = saved(home.path(), &state);
             let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-            let mut probe = Box::pin(ws.probe_connection_in("pilot", owner.operation().unwrap()));
+            let connections = ws.connections();
+            let mut probe = Box::pin(connections.probe_with_metadata("pilot", owner.operation().unwrap()));
             tokio::select! {
                 entered = tokio::time::timeout(std::time::Duration::from_secs(5), state.entered.notified()) => entered.unwrap(),
                 _ = &mut probe => panic!("the original provider must start"),
@@ -1046,15 +1050,15 @@ async fn doctor_does_not_publish_a_server_from_a_replaced_or_removed_route() {
             match change {
                 "none" => (),
                 "rename" => {
-                    ws.rename_connection("pilot", "original").unwrap();
+                    ws.connections().rename("pilot", "original").unwrap();
                 }
-                "delete" => ws.remove_connection("pilot").unwrap().report_retirement.unwrap(),
+                "delete" => ws.connections().remove("pilot").unwrap().report_retirement.unwrap(),
                 "reassign" => {
-                    ws.rename_connection("pilot", "original").unwrap();
-                    ws.add_connection(replacement).unwrap();
+                    ws.connections().rename("pilot", "original").unwrap();
+                    ws.connections().add(replacement).unwrap();
                 }
                 "replace" => {
-                    ws.replace_connection(replacement).unwrap();
+                    ws.connections().replace(replacement).unwrap();
                 }
                 _ => unreachable!(),
             }
@@ -1111,10 +1115,11 @@ async fn draft_and_doctor_publish_the_same_server_label_for_a_different_requeste
         let mut ws = saved(home.path(), &state);
         ws.roster = Arc::new(roster);
         let draft_read = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-        let draft_call = ws.test_connection_in(&input(), draft_read.operation().unwrap()).await;
+        let draft_call = ws.connections().test_draft(&input(), draft_read.operation().unwrap()).await;
         let draft = project_probe_attempt_in(draft_read.finish_call(draft_call), ws.roster()).unwrap();
         let doctor_read = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-        let (info, doctor_call) = ws.probe_connection_in("pilot", doctor_read.operation().unwrap()).await.unwrap();
+        let (info, doctor_call) =
+            ws.connections().probe_with_metadata("pilot", doctor_read.operation().unwrap()).await.unwrap();
         let doctor = project_probe_attempt_in(doctor_read.finish_call(Ok(doctor_call)), ws.roster()).unwrap();
         assert_eq!(info.database.as_deref(), Some("demo"));
         assert_eq!(draft.require_connected().unwrap().database, "observed-label");
@@ -1139,12 +1144,12 @@ async fn doctor_checks_the_observation_kind_before_reading_the_saved_row_or_tls(
     let expected = scan.operation().unwrap().require_kind(ProviderReadKind::Probe).unwrap_err();
     for alias in ["pilot", "missing"] {
         let scan = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
-        let error = ws.probe_connection_in(alias, scan.operation().unwrap()).await.err().unwrap();
+        let error = ws.connections().probe_with_metadata(alias, scan.operation().unwrap()).await.err().unwrap();
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
     }
     std::fs::write(ws.paths().connections_file(), b"[invalid").unwrap();
     let scan = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
-    let error = ws.probe_connection_in("pilot", scan.operation().unwrap()).await.err().unwrap();
+    let error = ws.connections().probe_with_metadata("pilot", scan.operation().unwrap()).await.err().unwrap();
     assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 }
@@ -1157,20 +1162,22 @@ async fn settings_test_hides_a_connection_replaced_during_the_probe() {
     let ws = saved(home.path(), &state);
     let settings = ConnectionSettings {
         environment: culprit_core::Environment::Local,
-        security: Some(ws.connection("pilot").unwrap().security.unwrap().settings),
+        security: Some(ws.connections().get("pilot").unwrap().security.unwrap().settings),
     };
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let mut probe = Box::pin(ws.test_connection_settings_in("pilot", &settings, owner.operation().unwrap()));
+    let connections = ws.connections();
+    let mut probe = Box::pin(connections.test_settings("pilot", &settings, owner.operation().unwrap()));
     tokio::select! {
         entered = tokio::time::timeout(std::time::Duration::from_secs(5), state.entered.notified()) => entered.unwrap(),
         _ = &mut probe => panic!("the original Settings Test must start"),
     }
-    ws.replace_connection(NewConnection {
-        name: "pilot".into(),
-        input: "postgres://reader@replacement.invalid/demo".into(),
-        ..input()
-    })
-    .unwrap();
+    ws.connections()
+        .replace(NewConnection {
+            name: "pilot".into(),
+            input: "postgres://reader@replacement.invalid/demo".into(),
+            ..input()
+        })
+        .unwrap();
     state.release_probe.notify_one();
     let attempt = owner.finish_call(probe.await);
     assert!(attempt.acquisition().is_none());
@@ -1198,7 +1205,7 @@ async fn settings_test_validates_the_observation_before_capturing_the_saved_row(
     let owner = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
     let operation = owner.operation().unwrap();
     let expected = operation.require_kind(ProviderReadKind::Probe).unwrap_err();
-    let actual = ws.test_connection_settings_in("pilot", &settings, operation).await.err().unwrap();
+    let actual = ws.connections().test_settings("pilot", &settings, operation).await.err().unwrap();
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
     assert_eq!(selected.load(Ordering::SeqCst), 0);
     crate::connection::route_change_test::after_snapshot();
@@ -1215,13 +1222,13 @@ async fn settings_and_ssh_tests_preserve_the_saved_route_kind_under_the_same_gat
         let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
         let settings = ConnectionSettings {
             environment: culprit_core::Environment::Local,
-            security: Some(ws.connection("pilot").unwrap().security.unwrap().settings),
+            security: Some(ws.connections().get("pilot").unwrap().security.unwrap().settings),
         };
         let result = match test {
             ConnectionTestKind::Settings => {
-                ws.test_connection_settings("pilot", &settings, owner.operation().unwrap()).await
+                ws.connections().test_settings("pilot", &settings, owner.operation().unwrap()).await
             }
-            ConnectionTestKind::Ssh => ws.test_ssh("pilot", None, owner.operation().unwrap()).await,
+            ConnectionTestKind::Ssh => ws.connections().test_ssh("pilot", None, owner.operation().unwrap()).await,
         };
         let attempt = owner.finish_call(result);
         assert_eq!(
@@ -1276,7 +1283,7 @@ async fn a_probe_capability_cannot_label_or_start_a_scan_and_a_scan_capability_c
     let attempt = owner.finish_call(result);
     assert!(attempt.into_result().is_err());
     let owner = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
-    let result = ws.probe("pilot", owner.operation().unwrap()).await;
+    let result = ws.connections().probe("pilot", owner.operation().unwrap()).await;
     let attempt = owner.finish_call(result);
     assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::NotStarted);
     assert!(attempt.into_result().is_err());
@@ -1293,7 +1300,7 @@ async fn unwinding_the_actual_provider_future_keeps_native_debt_without_publishi
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let operation = owner.operation().unwrap();
     let task_workspace = ws.clone();
-    let task = tokio::spawn(async move { task_workspace.probe("pilot", operation).await });
+    let task = tokio::spawn(async move { task_workspace.connections().probe("pilot", operation).await });
     let Err(error) = task.await else { panic!("fixture must panic before returning a call") };
     assert!(error.is_panic());
     let attempt = owner.finish_call::<ServerInfo>(Err(Error::internal("controlled caller panic boundary")));

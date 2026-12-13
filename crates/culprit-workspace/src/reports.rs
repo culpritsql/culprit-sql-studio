@@ -155,7 +155,7 @@ pub(crate) fn report_route(row: &crate::store::StoredConnection) -> Result<Strin
 
 /// Trusted embeddings can publish an already-collected report to a named saved source.
 pub fn save_for_connection(workspace: &crate::Workspace, name: &str, report: &Report) -> Result<()> {
-    let connections = workspace.connection_service();
+    let connections = workspace.connections();
     let route = connections.saved_route(name)?;
     let routes = connections.durable_routes();
     let _current = routes.lock_current(&route)?;

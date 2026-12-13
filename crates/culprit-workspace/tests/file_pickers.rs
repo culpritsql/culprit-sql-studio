@@ -43,7 +43,7 @@ fn database_file_input(path: &Path) -> String {
 }
 
 fn add_file(ws: &Workspace, name: &str, path: &Path) -> culprit_core::Result<culprit_workspace::ConnectionInfo> {
-    ws.add_connection(NewConnection {
+    ws.connections().add(NewConnection {
         security: None,
         name: name.into(),
         input: database_file_input(path).into(),
@@ -123,7 +123,7 @@ async fn a_virtual_tables_logged_statements_belong_to_the_database() {
     )
     .unwrap();
     add_file(&ws, "app", &dir.join("app.db")).unwrap();
-    ws.set_query_log("app", Some(&log)).unwrap();
+    ws.connections().set_query_log("app", Some(&log)).unwrap();
     let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("app", &SnapshotOptions::default(), operation).await
     })
@@ -180,17 +180,17 @@ async fn a_chosen_query_log_is_checked_kept_and_read_by_the_scan() {
     let info = add_file(&ws, "app", &dir.join("app.db")).expect("added");
     // The picker starts beside the database file, or beside the log once there is one.
     assert_eq!(
-        Workspace::query_log_folder(&info).map(|p| p.canonicalize().unwrap()),
+        culprit_workspace::Connections::query_log_folder(&info).map(|p| p.canonicalize().unwrap()),
         Some(dir.canonicalize().unwrap())
     );
 
-    let refused = ws.set_query_log("app", Some(&dir.join("notes.txt"))).expect_err("not a log");
+    let refused = ws.connections().set_query_log("app", Some(&dir.join("notes.txt"))).expect_err("not a log");
     assert!(!refused.message.is_empty());
-    let info = ws.set_query_log("app", Some(&dir.join("development.log"))).expect("kept");
+    let info = ws.connections().set_query_log("app", Some(&dir.join("development.log"))).expect("kept");
     let kept = info.query_log.clone().expect("a log");
     assert!(kept.ends_with("development.log") && Path::new(&kept).is_absolute(), "{kept}");
     assert_eq!(
-        Workspace::query_log_folder(&info).map(|p| p.canonicalize().unwrap()),
+        culprit_workspace::Connections::query_log_folder(&info).map(|p| p.canonicalize().unwrap()),
         Some(dir.canonicalize().unwrap())
     );
 
@@ -203,7 +203,7 @@ async fn a_chosen_query_log_is_checked_kept_and_read_by_the_scan() {
     assert_eq!(w.kind(), Some(WorkloadKind::QueryLog));
     assert!(w.queries.iter().any(|q| q.text.contains("\"orders\"")), "{:?}", w.queries);
 
-    let info = ws.set_query_log("app", None).expect("removed");
+    let info = ws.connections().set_query_log("app", None).expect("removed");
     assert_eq!(info.query_log, None);
     let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("app", &SnapshotOptions::default(), operation).await

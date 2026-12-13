@@ -635,13 +635,14 @@ impl TestDirectory {
             .unwrap(),
         )
         .unwrap();
-        ws.add_connection(NewConnection {
-            name: "pilot".into(),
-            input: "postgres://reader@fixture.invalid/sample".into(),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "pilot".into(),
+                input: "postgres://reader@fixture.invalid/sample".into(),
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         ws
     }
     fn manifest(&self) -> Value {
@@ -803,13 +804,14 @@ async fn fleet_refuses_implicit_cli_sign_in_before_resolving_a_provider() {
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Success);
     let ws = dir.workspace(state.clone());
-    ws.add_connection(NewConnection {
-        name: "azure".into(),
-        input: "mssql://fixture.database.windows.net/sample".into(),
-        auth: Some(AuthKind::ENTRA),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "azure".into(),
+            input: "mssql://fixture.database.windows.net/sample".into(),
+            auth: Some(AuthKind::ENTRA),
+            ..Default::default()
+        })
+        .unwrap();
     assert!(FleetBackend::validate_target(&ws, "azure").is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     struct ExplicitIdentity;

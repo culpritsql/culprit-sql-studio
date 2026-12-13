@@ -607,7 +607,7 @@ fn dispatch<'a>(command: Command, ws: Workspace, out: &'a Out) -> CommandTask<'a
     match command {
         Command::Conn(c) => Box::pin(async move { conn_cmd::run(&ws, c, out).await }),
         Command::Auth(AuthCommand::Logout) => Box::pin(async move {
-            let removed = ws.sign_out()?;
+            let removed = ws.connections().sign_out()?;
             out.done(&t!("cli.sign_out", n = removed, count = removed.to_string()));
             Ok(0)
         }),

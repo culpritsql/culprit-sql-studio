@@ -124,7 +124,8 @@ async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     workspace
-        .add_connection_in(crate::observed::fixture_reader("other-connection", &captured.source().target.engine()))
+        .connections()
+        .add(crate::observed::fixture_reader("other-connection", &captured.source().target.engine()))
         .unwrap();
     let original = captured.read(ScanAttachment::FULL_TEXT_POPULATIONS).await;
     assert!(attach(&workspace, "other-connection", ScanAttachment::FULL_TEXT_POPULATIONS, original).await.is_err());

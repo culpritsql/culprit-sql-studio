@@ -20,7 +20,7 @@ impl Workspace {
         cancellation: &CollectionCancellation,
     ) -> Result<RecipeQualificationSummary> {
         request.validate()?;
-        let connections = self.connection_service();
+        let connections = self.connections();
         let route = connections.saved_route(name)?;
         let route_revision = crate::connection::native_revision_for(&route.stored)?;
         let engine = self.roster().require(&route.stored.engine)?;
@@ -99,7 +99,7 @@ impl Workspace {
             };
             #[cfg(test)]
             crate::connection::route_change_test::after_snapshot();
-            let connections = self.connection_service();
+            let connections = self.connections();
             let saved = crate::connection::native_revision_for(&stored)?;
             let current = connections.native_route_revision(binding.connection())?;
             if saved != binding.route_revision() || current != saved {
@@ -156,7 +156,7 @@ impl Workspace {
         cancellation: &CollectionCancellation,
     ) -> Result<Vec<RecipeQualificationSummary>> {
         // Removed/renamed connections still expose their original issuance so the operator can release its pin.
-        let route = self.connection_service().native_route_revision(name).ok();
+        let route = self.connections().native_route_revision(name).ok();
         delivery
             .issued_qualifications(CompletedCaptureBudget::default(), cancellation)
             .await?
@@ -214,7 +214,7 @@ impl NativeQualificationSource for LiveIssuer<'_> {
         })
     }
     fn assess(&self, evidence: NativeQualificationEvidence<'_>) -> Result<NativeQualificationDecision> {
-        self.workspace.connection_service().require_current_route(&self.route)?;
+        self.workspace.connections().require_current_route(&self.route)?;
         let decision =
             (self.issuer)(NativeQualificationEvidence { manifest: evidence.manifest, captured: evidence.captured })?;
         if let NativeQualificationDecision::Approve(receipt) = &decision {

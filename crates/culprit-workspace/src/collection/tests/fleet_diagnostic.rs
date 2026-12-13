@@ -89,7 +89,8 @@ async fn workspace_fleet_reports_the_rule_from_an_incomplete_native_capture() {
     .with_provider(engine_ids::MYSQL, provider)
     .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "fixture".into(),
             input: "mysql://reader@fixture.invalid:3306/db".into(),
             engine: Some(engine_ids::MYSQL),

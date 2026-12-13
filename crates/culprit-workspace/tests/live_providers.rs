@@ -217,7 +217,8 @@ async fn live_registered_provider_accounts_for_each_opt_in_from_collector_outcom
     .unwrap();
     let query = spec.options.iter().map(|(key, value)| format!("{key}={value}")).collect::<Vec<_>>().join("&");
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "opt-ins".into(),
             input: format!("{}://127.0.0.1:{}?{query}", culprit_core::wire_name(&engine), spec.port.unwrap()).into(),
             database: spec.database,
@@ -246,7 +247,8 @@ async fn sqlite_scans_account_for_each_opt_in_from_collector_outcomes() {
     )
     .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "opt-ins".into(),
             input: format!("sqlite://{}", path.display()).into(),
             auth: Some(AuthKind::NONE),
@@ -283,7 +285,8 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     .with_check(live_witness.clone())
     .with_posture_provider(posture.clone());
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "opt-ins".into(),
             input: format!("sqlite://{}", path.display()).into(),
             auth: Some(AuthKind::NONE),
@@ -334,7 +337,8 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     .unwrap()
     .with_check(witness.clone());
     sqlite_workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "opt-ins".into(),
             input: format!("sqlite://{}", path.display()).into(),
             auth: Some(AuthKind::NONE),
@@ -478,7 +482,8 @@ async fn scan_admits_an_engine_without_a_driver_as_a_distinct_refusal() {
     let roster = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
     let workspace = Workspace::open_in(root.path(), roster);
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "no-driver".into(),
             input: "postgres://127.0.0.1/orders".into(),
             auth: Some(AuthKind::NONE),
@@ -615,7 +620,8 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
     )
     .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "native".into(),
             input: input.into(),
             auth: Some(AuthKind::NONE),

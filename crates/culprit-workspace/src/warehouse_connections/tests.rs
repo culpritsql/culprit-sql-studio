@@ -76,7 +76,7 @@ fn archive_metadata_has_no_secret_and_never_enters_native_connection_inventory()
         .with_secrets(secrets.clone())
         .unwrap();
     let saved = ws.add_warehouse_connection(input("warehouse")).unwrap();
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections().list().unwrap().is_empty());
     assert_eq!(ws.warehouse_connections().unwrap().len(), 1);
     assert_eq!(secrets.reads.load(Ordering::SeqCst), 0, "listing never prompts the keychain");
     let stored = std::fs::read_to_string(dir.path().join("warehouse-connections.toml")).unwrap();

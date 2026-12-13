@@ -111,7 +111,7 @@ pub(crate) async fn choose_query_log(
     language
         .run_async(async {
             // Start where the log is, or beside the database file.
-            let start = culprit_workspace::Workspace::query_log_folder(&ws.connection(&name)?);
+            let start = culprit_workspace::Connections::query_log_folder(&ws.connections().get(&name)?);
             let (sender, receiver) = tokio::sync::oneshot::channel();
             let mut dialog = app
                 .dialog()
@@ -129,7 +129,7 @@ pub(crate) async fn choose_query_log(
                 .into_path()
                 .map_err(|e| Error::invalid(culprit_core::t!("desktop.files.unreadable", error = e.to_string())))?;
             blocking_workspace(ws.inner().clone(), language.clone(), move |ws| {
-                ws.set_query_log(&name, Some(&path)).map(Some)
+                ws.connections().set_query_log(&name, Some(&path)).map(Some)
             })
             .await
         })

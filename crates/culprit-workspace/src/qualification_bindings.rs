@@ -99,7 +99,8 @@ mod tests {
         let workspace =
             crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         workspace
-            .add_connection(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: "shop".into(),
                 input: "postgres://reader@fixture.invalid/shop".into(),
                 auth: Some(culprit_core::AuthKind::NONE),
@@ -128,7 +129,8 @@ mod tests {
         let workspace =
             Arc::new(crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())));
         workspace
-            .add_connection(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: "shop".into(),
                 input: "postgres://reader@fixture.invalid/shop".into(),
                 auth: Some(culprit_core::AuthKind::NONE),

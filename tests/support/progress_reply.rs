@@ -36,7 +36,8 @@ pub fn configure(workspace: Workspace, foreign_child: bool) -> Workspace {
     .unwrap();
     let workspace = workspace.with_provider(engine_ids::POSTGRES, registration).unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: CONNECTION.into(),
             input: "postgres://reader@example.invalid/orders".into(),
             auth: Some(AuthKind::NONE),

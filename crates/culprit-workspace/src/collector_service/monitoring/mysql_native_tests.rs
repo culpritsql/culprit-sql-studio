@@ -49,7 +49,8 @@ fn configured(source: &culprit_core::ConnectionSpec, directory: &Path) -> (Colle
             .with_secrets(Arc::new(Memory::default()))
             .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: CONNECTION.into(),
             input: format!(
                 "mysql://{}@127.0.0.1:{}/{}?sslmode=disabled",

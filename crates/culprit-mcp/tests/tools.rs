@@ -158,14 +158,15 @@ fn fixture_configured(
     .unwrap();
     // The workspace redaction key lives in the in-memory store. Source connections need no credentials.
     for name in ["replay-demo", "replay-hidden"] {
-        ws.add_connection(NewConnection {
-            name: name.into(),
-            input: "Server=localhost,14333;Database=culprit_demo".into(),
-            engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: name.into(),
+                input: "Server=localhost,14333;Database=culprit_demo".into(),
+                engine: Some(culprit_core::engine_ids::MSSQL),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
     }
     // The saved scan is the demo as today's checks see it, so a replayed scan reports the same findings.
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");

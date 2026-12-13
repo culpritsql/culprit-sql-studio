@@ -36,14 +36,15 @@ async fn admission_acknowledgement_reports_one_observation_with_another_still_pe
     let first = "a".repeat(32);
     let second = "b".repeat(32);
     for (name, id) in [("customers", &first), ("orders", &second)] {
-        ws.add_connection(NewConnection {
-            name: name.into(),
-            input: format!("postgres://reader@original.fixture.invalid:5432/{name}").into(),
-            auth: Some(culprit_core::AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
-        let saved_id = ws.connection_id(name).unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: name.into(),
+                input: format!("postgres://reader@original.fixture.invalid:5432/{name}").into(),
+                auth: Some(culprit_core::AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
+        let saved_id = ws.connections().id(name).unwrap();
         let route = ws.current_scan_recovery_route(&saved_id).unwrap().unwrap();
         let target = SavedAdmissionTarget {
             route,
@@ -65,14 +66,14 @@ async fn admission_acknowledgement_reports_one_observation_with_another_still_pe
         let test = (name == "orders").then_some(culprit_core::telemetry::ConnectionTestKind::Ssh);
         owner.started(id.clone(), SourceAdmissionStart::Saved { target, test }).await.unwrap();
     }
-    let saved_id = ws.connection_id("orders").unwrap();
+    let saved_id = ws.connections().id("orders").unwrap();
     Store::new(ws.paths())
         .update("orders", |row| {
             row.host = "replacement.fixture.invalid".into();
             row.database = Some("different".into());
         })
         .unwrap();
-    assert_eq!(ws.connection_id("orders").unwrap(), saved_id);
+    assert_eq!(ws.connections().id("orders").unwrap(), saved_id);
     let fenced = cli(&home).args(["scan", "orders", "--json"]).output().unwrap();
     assert!(!fenced.status.success());
     let error = serde_json::from_slice::<serde_json::Value>(&fenced.stderr).unwrap();

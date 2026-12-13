@@ -184,13 +184,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let ws =
             culprit_workspace::Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-        ws.add_connection(culprit_workspace::NewConnection {
-            name: "shop".into(),
-            input: "postgres://reader@fixture.invalid/shop".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(culprit_workspace::NewConnection {
+                name: "shop".into(),
+                input: "postgres://reader@fixture.invalid/shop".into(),
+                auth: Some(culprit_core::AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         for bad in [0.0, 0.001, -1.0, f64::NAN, f64::INFINITY, 2161.0] {
             let err = ws.deadlocks("shop", bad).await.unwrap_err();
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "desktop deadlocks since_hours={bad}: {err:?}");

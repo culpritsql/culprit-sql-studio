@@ -84,10 +84,9 @@ impl Enrollment {
         budget: &CollectionBudget,
         candidates: &mut Vec<Candidate>,
     ) -> Result<()> {
-        let connections = workspace.connection_service();
+        let connections = workspace.connections();
         let saved = connections.saved_route(&target.connection)?;
-        let registration =
-            connections.connection_registration_at_in(&target.connection, &saved.stored, Some(workspace.roster()))?;
+        let registration = connections.connection_registration_at(&target.connection, &saved.stored)?;
         let eligible = registration
             .telemetry_recipes()
             .iter()
@@ -405,7 +404,7 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
         source: &CollectionDescription,
         row: &ExportedRecord,
     ) -> Result<bool> {
-        self.workspace.verify_telemetry_cost(connection, receipt, source, row)
+        self.workspace.connections().verify_telemetry_cost(connection, receipt, source, row)
     }
     async fn discover(
         &self,

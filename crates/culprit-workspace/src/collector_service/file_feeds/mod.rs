@@ -155,7 +155,7 @@ impl Assignments {
             if target.shard != config.shard {
                 continue;
             }
-            let route = workspace.connection_service().saved_route(&target.connection)?;
+            let route = workspace.connections().saved_route(&target.connection)?;
             if route.stored.engine != resource.engine {
                 return Err(invalid());
             }
@@ -220,7 +220,7 @@ impl Assignments {
         }
         let mut source_work = SourceWorkState::NotStarted;
         let result = async {
-            let connections = workspace.connection_service();
+            let connections = workspace.connections();
             let route = connections.saved_route(connection)?.for_collection();
             if route.stored.id != feed.connection_id
                 || route.stored.generation != feed.generation

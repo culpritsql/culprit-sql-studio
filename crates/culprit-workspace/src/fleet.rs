@@ -14,7 +14,7 @@ impl Workspace {
     pub(crate) fn validate_target_route(&self, connection: &str) -> Result<crate::store::StoredConnection> {
         let stored = self.store.get(connection)?;
         let engine = self.roster.require(&stored.engine)?;
-        let connections = self.connection_service();
+        let connections = self.connections();
         connections.registration_in(engine)?;
         connections.validate_supported_auth(engine, &stored.auth)?;
         Ok(stored)
@@ -24,20 +24,20 @@ impl Workspace {
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Workspace {
     fn route_revision(&self, connection: &str) -> Result<Option<String>> {
-        self.connection_service().route_revision(connection).map(Some)
+        self.connections().route_revision(connection).map(Some)
     }
     fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
-        Workspace::telemetry_recipes(self, connection)
+        self.connections().telemetry_recipes(connection)
     }
     fn qualification_component(&self, connection: &str) -> Result<Option<culprit_core::ComponentVersion>> {
-        self.telemetry_qualification_component(connection)
+        self.connections().qualification_component(connection)
     }
     fn verify_builtin_safety(
         &self,
         connection: &str,
         policy: &culprit_core::telemetry::BuiltinRecipeSafety,
     ) -> Result<bool> {
-        self.connection_service().verify_builtin_safety(connection, policy)
+        self.connections().verify_builtin_safety(connection, policy)
     }
     fn verify_cost(
         &self,
@@ -46,7 +46,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
         source: &CollectionDescription,
         record: &ExportedRecord,
     ) -> Result<bool> {
-        self.verify_telemetry_cost(connection, receipt, source, record)
+        self.connections().verify_telemetry_cost(connection, receipt, source, record)
     }
     fn validate_target(&self, connection: &str) -> Result<()> {
         let stored = self.validate_target_route(connection)?;

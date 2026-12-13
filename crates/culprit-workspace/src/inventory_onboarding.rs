@@ -798,7 +798,7 @@ mod tests {
             std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap()),
         );
         ws.cloud = ws.cloud.with_discovery_provider(std::sync::Arc::new(Discovery(sample_discovery())));
-        let preview = ws.discover_azure_in(&[]).await.unwrap();
+        let preview = ws.connections().discover_azure(&[]).await.unwrap();
         assert_eq!(preview.items.len(), 1);
         assert!(preview.items[0].review.is_some());
         let error =
@@ -934,8 +934,8 @@ mod tests {
             });
             let mut ws = inventory_workspace(home.path(), transport);
             let preview = match cloud {
-                Cloud::Azure => ws.discover_azure_in(&[]).await.unwrap(),
-                Cloud::Aws => ws.discover_aws_in(&regions, &[]).await.unwrap(),
+                Cloud::Azure => ws.connections().discover_azure(&[]).await.unwrap(),
+                Cloud::Aws => ws.connections().discover_aws(&regions, &[]).await.unwrap(),
             };
             assert_eq!(preview.items.len(), 1);
             let Err(error) = ws.plan_cloud_inventory_in(cloud, &regions, &[], &options).await else {

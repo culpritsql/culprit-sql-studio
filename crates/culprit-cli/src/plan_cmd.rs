@@ -249,13 +249,14 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-        ws.add_connection(culprit_workspace::NewConnection {
-            name: "saved".into(),
-            input: "postgres://reader@reports.invalid/demo".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(culprit_workspace::NewConnection {
+                name: "saved".into(),
+                input: "postgres://reader@reports.invalid/demo".into(),
+                auth: Some(culprit_core::AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         ws
     }
 

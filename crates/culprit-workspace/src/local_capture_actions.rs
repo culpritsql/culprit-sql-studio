@@ -14,7 +14,7 @@ impl Workspace {
         reader: &dyn LocalCaptureReader,
         request: LocalCaptureRequest<'_>,
     ) -> Result<LocalCapturedAnalysis> {
-        let connections = self.connection_service();
+        let connections = self.connections();
         let selected = connections.saved_route(request.connection)?;
         if request
             .route
@@ -78,7 +78,7 @@ impl Workspace {
     /// [`crate::OutboxLocalCaptureReader`], then pass the authenticated result to [`LocalCaptureScan::attach`].
     /// Standalone historical reads by id are for inspection only, even when the alias still matches.
     pub fn capture_local_scan(&self, alias: &str, attachment: ScanAttachment) -> Result<LocalCaptureScan<'_>> {
-        let route = self.connection_service().saved_route(alias)?;
+        let route = self.connections().saved_route(alias)?;
         Ok(LocalCaptureScan { workspace: self, route, attachment })
     }
 }
@@ -116,7 +116,7 @@ impl LocalCaptureScan<'_> {
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
         observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
-        self.workspace.connection_service().require_current_route(&self.route)?;
+        self.workspace.connections().require_current_route(&self.route)?;
         let roster = self.workspace.roster();
         let owner = roster.require(&self.route.stored.engine)?;
         let analysis = captured.into_scan_analysis(roster, &self.route, self.attachment.analysis)?;

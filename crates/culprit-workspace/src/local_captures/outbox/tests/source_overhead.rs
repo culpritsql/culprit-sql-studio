@@ -170,13 +170,14 @@ async fn a_matching_manifest_digest_without_the_saved_binding_cannot_authorize_a
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let home = tempfile::tempdir().unwrap();
     let ws = crate::Workspace::open_in(home.path(), roster.clone());
-    ws.add_connection_in(crate::NewConnection {
-        name: "shop".into(),
-        input: "mssql://reader@fixture.example.test/orders".into(),
-        auth: Some(culprit_core::AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(crate::NewConnection {
+            name: "shop".into(),
+            input: "mssql://reader@fixture.example.test/orders".into(),
+            auth: Some(culprit_core::AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
     let grant = ws.agent_read("shop").unwrap();
     let saved = grant.local_capture_route();
     let mut fixture = LocalCaptureFixture::source_acquisition_on(
@@ -301,13 +302,14 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
     {
         let home = tempfile::tempdir().unwrap();
         let ws = crate::Workspace::open_in(home.path(), full_roster.clone());
-        ws.add_connection_in(crate::NewConnection {
-            name: "pg-route".into(),
-            input: "postgres://reader@fixture.example.test/orders".into(),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(crate::NewConnection {
+                name: "pg-route".into(),
+                input: "postgres://reader@fixture.example.test/orders".into(),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
         let scan_route = ws.capture_local_scan("pg-route", crate::ScanAttachment::SOURCE_OVERHEAD).unwrap();
         let stored_id = scan_route.saved_id().to_owned();
         let grant = ws.agent_read("pg-route").unwrap();
@@ -366,13 +368,14 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
         let home = tempfile::tempdir().unwrap();
         let ws = crate::Workspace::open_in(home.path(), full_roster.clone());
         for name in ["conn-a", "conn-b"] {
-            ws.add_connection_in(crate::NewConnection {
-                name: name.into(),
-                input: "mssql://reader@fixture.example.test/orders".into(),
-                auth: Some(AuthKind::PASSWORD),
-                ..Default::default()
-            })
-            .unwrap();
+            ws.connections()
+                .add(crate::NewConnection {
+                    name: name.into(),
+                    input: "mssql://reader@fixture.example.test/orders".into(),
+                    auth: Some(AuthKind::PASSWORD),
+                    ..Default::default()
+                })
+                .unwrap();
         }
         // Build Failed capture bound to conn-a's initial generation (gen_v1).
         let conn_a_v1 = ws.agent_read("conn-a").unwrap();
@@ -486,13 +489,14 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
         let mut outbox = Outbox::create(crate::capture_fixture_roster(), &outbox_dir, Default::default()).unwrap();
         let home = tempfile::tempdir().unwrap();
         let ws = crate::Workspace::open_in(home.path(), full_roster.clone());
-        ws.add_connection_in(crate::NewConnection {
-            name: "provisional-conn".into(),
-            input: "mssql://reader@fixture.example.test/orders".into(),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(crate::NewConnection {
+                name: "provisional-conn".into(),
+                input: "mssql://reader@fixture.example.test/orders".into(),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
         let grant = ws.agent_read("provisional-conn").unwrap();
         let cap_route = grant.local_capture_route();
         let req = CollectionRequest {

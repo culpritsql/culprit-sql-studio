@@ -104,7 +104,7 @@ impl Workspace {
         preserve_operands: bool,
         render: impl FnOnce([PlanView<'_>; 2], CompareCatalogs<'_>) -> Result<T>,
     ) -> Result<T> {
-        let connections = self.connection_service();
+        let connections = self.connections();
         let a_route =
             sources[0].map(|source| connections.optional_saved_route(&source.connection)).transpose()?.flatten();
         let same_alias = sources[0].zip(sources[1]).is_some_and(|(a, b)| a.connection == b.connection);
@@ -296,7 +296,7 @@ impl Workspace {
     }
 
     fn require_comparison_routes(&self, operands: &[ComparisonOperand<'_>; 2]) -> Result<()> {
-        let connections = self.connection_service();
+        let connections = self.connections();
         for route in operands.iter().filter_map(ComparisonOperand::route) {
             connections.require_current_route(route)?;
         }
@@ -408,7 +408,7 @@ impl Workspace {
     }
 
     fn verification_route(&self, name: &str, report_id: Option<&str>) -> Result<crate::connection::SavedRoute> {
-        self.connection_service().saved_route(name).map_err(|error| {
+        self.connections().saved_route(name).map_err(|error| {
             if error.code == culprit_core::ErrorCode::NotFound {
                 report_id.map_or_else(|| verify_unscanned(name), |id| crate::reporting::no_saved_report_id(name, id))
             } else {
@@ -433,7 +433,7 @@ impl Workspace {
         ids: &[String],
         allows_original: bool,
     ) -> Result<(Result<crate::agent::AgentVerification>, crate::connection::SavedRoute)> {
-        let connections = self.connection_service();
+        let connections = self.connections();
         connections.require_current_route(route)?;
         let name = route.name.as_str();
         let selection = route.clone();
@@ -872,14 +872,15 @@ mod context_tests {
             let ids = [rows[0].id.clone(), rows[1].id.clone()];
             let connection = report.snapshot.connection.clone();
             workspace
-                .add_connection(crate::NewConnection {
+                .connections()
+                .add(crate::NewConnection {
                     name: connection.clone(),
                     input: "postgres://reader@reports.invalid/demo".into(),
                     auth: Some(culprit_core::AuthKind::NONE),
                     ..Default::default()
                 })
                 .unwrap();
-            let route = workspace.connection_service().saved_route(&connection).unwrap();
+            let route = workspace.connections().saved_route(&connection).unwrap();
             let saved = workspace.paths().reports_dir(&route.stored.id);
             report.snapshot.statistics = vec![culprit_core::model::StatisticsInfo {
                 schema: "public".into(),
@@ -947,14 +948,15 @@ mod context_tests {
         let workspace =
             Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         workspace
-            .add_connection(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: "saved".into(),
                 input: "postgres://reader@reports.invalid/demo".into(),
                 auth: Some(culprit_core::AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
-        let route = workspace.connection_service().saved_route("saved").unwrap();
+        let route = workspace.connections().saved_route("saved").unwrap();
         let mut report: culprit_core::Report =
             serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
         let mut foreign: culprit_core::Report =

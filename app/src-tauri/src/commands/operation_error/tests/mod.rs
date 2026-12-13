@@ -52,7 +52,8 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
         )
         .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "shop".into(),
             input: "postgres://reader@example.invalid/shop".into(),
             auth: Some(AuthKind::NONE),
@@ -70,7 +71,7 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
     assert_eq!(wire["kind"], "failed");
     assert_eq!(wire["error"], public);
     assert!(wire.get("acquisition").is_some());
-    assert_eq!(wire["recovery_route"]["connection_id"], workspace.connection_id("shop").unwrap());
+    assert_eq!(wire["recovery_route"]["connection_id"], workspace.connections().id("shop").unwrap());
     assert_eq!(wire["recovery_route"]["name"], "shop");
     assert!(wire["recovery_route"]["revision"].as_str().is_some_and(|revision| !revision.is_empty()));
     for asked_for in [None, Some(false)] {
@@ -128,13 +129,14 @@ async fn desktop_fenced_rescan_explains_the_original_target_after_an_in_place_ed
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "shop".into(),
-        input: "postgres://reader@original.fixture.invalid:5432/shop".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "shop".into(),
+            input: "postgres://reader@original.fixture.invalid:5432/shop".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let original_wire = scan_wire(&ws, None).await;
     assert_eq!(original_wire["kind"], "native-work-unconfirmed");
     let first: ScanRecoveryRoute = serde_json::from_value(original_wire["recovery_route"].clone()).unwrap();

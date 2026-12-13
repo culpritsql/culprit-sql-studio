@@ -87,13 +87,14 @@ async fn each_scan_keeps_the_sizes_a_scan_a_day_before_read() {
         .unwrap(),
     )
     .unwrap();
-    ws.add_connection(NewConnection {
-        name: "shop".into(),
-        input: "mssql://reader@replay.invalid:1433/culprit_demo".into(),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .expect("save connection");
+    ws.connections()
+        .add(NewConnection {
+            name: "shop".into(),
+            input: "mssql://reader@replay.invalid:1433/culprit_demo".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .expect("save connection");
     let scan = || async {
         crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
             ws.scan("shop", &SnapshotOptions::default(), operation).await

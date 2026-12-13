@@ -464,14 +464,15 @@ mod tests {
         )
         .unwrap();
         workspace
-            .add_connection_in(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: "orders".into(),
                 input: "postgres://reader@fixture.example.test/orders".into(),
                 auth: Some(AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
-        let route = workspace.connection_service().saved_route("orders").unwrap();
+        let route = workspace.connections().saved_route("orders").unwrap();
         let dir = workspace.paths().reports_dir(&route.stored.id);
         let prepare = |snapshot: Snapshot| CollectedScan {
             dir: dir.clone(),
@@ -501,7 +502,7 @@ mod tests {
 
         assert!(
             scan.finish(
-                workspace.connection_service().durable_routes(),
+                workspace.connections().durable_routes(),
                 route,
                 workspace.paths.config.clone(),
                 workspace.secrets.clone(),

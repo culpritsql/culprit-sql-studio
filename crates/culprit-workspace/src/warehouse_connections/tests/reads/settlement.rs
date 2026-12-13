@@ -74,7 +74,7 @@ async fn cancelled_saved_archive_read_settles_admitted_cpu_before_a_replacement_
     assert!(settled.load(Ordering::SeqCst));
     assert!(queried.load(Ordering::SeqCst));
     assert_eq!(configured.load(Ordering::SeqCst), 1, "replacement reuses the real saved revision/client owner");
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections().list().unwrap().is_empty());
 }
 
 #[tokio::test]

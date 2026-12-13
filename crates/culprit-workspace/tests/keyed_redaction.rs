@@ -119,13 +119,14 @@ fn provisioned_workspace(dir: &std::path::Path, store: Arc<Memory>, snapshot: Sn
         )
         .unwrap();
     if !reopen {
-        ws.add_connection(NewConnection {
-            name: "shop".into(),
-            input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "shop".into(),
+                input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
     }
     ws
 }
@@ -315,13 +316,14 @@ async fn a_workspace_keeps_scan_replay_and_agent_tokens_scoped_to_the_saved_conn
     let snapshot = fixture_snapshot_with_canaries("same-label");
     let file = snapshot.pressure.as_ref().unwrap().files[0].name.clone();
     let ws = provisioned_workspace(&home.path().join("workspace"), Arc::new(Memory::default()), snapshot, false);
-    ws.add_connection(NewConnection {
-        name: "staging".into(),
-        input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "staging".into(),
+            input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
     ws.set_agent_access("staging", AgentAccess::Query).unwrap();
 
     let prod = ws.agent_read("shop").unwrap();
@@ -352,7 +354,7 @@ async fn a_workspace_keeps_scan_replay_and_agent_tokens_scoped_to_the_saved_conn
     let replayed = ws.latest_report("staging", None).unwrap().unwrap();
     assert_eq!(file_token(&replayed.snapshot), right.mask(SensitiveKind::FilePath, &file));
     assert_ne!(file_token(&replayed.snapshot), original);
-    ws.rename_connection("shop", "renamed").unwrap();
+    ws.connections().rename("shop", "renamed").unwrap();
     let renamed = ws.agent_read("renamed").unwrap().identity_masker();
     assert_eq!(renamed.mask(SensitiveKind::FilePath, &file), original);
 }
@@ -457,7 +459,8 @@ async fn missing_or_deleted_workspace_key_refuses_scan_and_digest_without_fallba
         )
         .unwrap();
     unprovisioned
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "shop".into(),
             input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
             auth: Some(AuthKind::PASSWORD),

@@ -265,7 +265,7 @@ pub(crate) fn run(
         CollectCommand::Qualification(command) => crate::command_task(|| qualification::run(command, out, roster)),
         CollectCommand::Evidence(command) => crate::command_task(|| crate::evidence_cmd::run(command, out, roster)),
         CollectCommand::Collections { connection } => crate::command_task(|| async move {
-            let recipes = Workspace::open(roster)?.telemetry_recipes(&connection)?;
+            let recipes = Workspace::open(roster)?.connections().telemetry_recipes(&connection)?;
             out.value(&serde_json::json!(collections::names(&recipes)?));
             Ok(0)
         }),
@@ -298,7 +298,7 @@ pub(crate) fn run(
 }
 async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
     let ws = args.identity.configure(Workspace::open(roster)?)?;
-    let request = args.request(&ws.telemetry_recipes(&args.connection)?)?;
+    let request = args.request(&ws.connections().telemetry_recipes(&args.connection)?)?;
     let cancellation = CollectionCancellation::default();
     let directory = args
         .output

@@ -22,7 +22,7 @@ async fn disabled_azure_discovery_is_explicitly_unavailable_without_builtin_auth
     let directory = tempfile::tempdir().unwrap();
     let workspace =
         crate::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-    let error = workspace.discover_azure(&[]).await.err().unwrap();
+    let error = workspace.connections().discover_azure(&[]).await.err().unwrap();
     assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
 }
 #[cfg(not(feature = "auth-aws"))]
@@ -31,7 +31,7 @@ async fn disabled_aws_discovery_is_explicitly_unavailable_without_builtin_authen
     let directory = tempfile::tempdir().unwrap();
     let workspace =
         crate::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-    let error = workspace.discover_aws(&[], &[]).await.err().unwrap();
+    let error = workspace.connections().discover_aws(&[], &[]).await.err().unwrap();
     assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
 }
 struct Discovery {
@@ -57,8 +57,8 @@ async fn injected_discovery_uses_the_existing_workspace_api_with_or_without_buil
         crate::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_discovery_provider(Arc::new(Discovery { cloud: Cloud::Azure, requests: requests.clone() }))
             .with_discovery_provider(Arc::new(Discovery { cloud: Cloud::Aws, requests: requests.clone() }));
-    assert_eq!(workspace.discover_azure(&[]).await.unwrap().warnings, ["owned discovery response"]);
-    assert_eq!(workspace.discover_aws(&[], &[]).await.unwrap().warnings, ["owned discovery response"]);
+    assert_eq!(workspace.connections().discover_azure(&[]).await.unwrap().warnings, ["owned discovery response"]);
+    assert_eq!(workspace.connections().discover_aws(&[], &[]).await.unwrap().warnings, ["owned discovery response"]);
     assert_eq!(*requests.lock().unwrap(), [Cloud::Azure, Cloud::Aws]);
 }
 
@@ -66,16 +66,17 @@ async fn injected_discovery_uses_the_existing_workspace_api_with_or_without_buil
 fn revoked_cloud_read_cannot_replace_the_cache() {
     let home = tempfile::tempdir().unwrap();
     let ws = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
-    ws.add_connection(crate::NewConnection {
-        name: "orders".into(),
-        input: "postgres://reader@fixture.example.test/orders".into(),
-        auth: Some(culprit_core::AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
-    let route = ws.connection_service().agent_route("orders").unwrap();
+    ws.connections()
+        .add(crate::NewConnection {
+            name: "orders".into(),
+            input: "postgres://reader@fixture.example.test/orders".into(),
+            auth: Some(culprit_core::AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+    let route = ws.connections().agent_route("orders").unwrap();
     let directory = ws.paths().reports_dir(&route.stored.id);
-    let routes = ws.connection_service().durable_routes();
+    let routes = ws.connections().durable_routes();
     let cache = Cache { directory: &directory, routes: &routes, route: &route };
     cache.write(b"previous measurements");
     assert_eq!(cache.read().unwrap(), b"previous measurements");

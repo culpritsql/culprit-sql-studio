@@ -758,7 +758,9 @@ impl LocalCaptureReader for ChangingJobsAuthority {
                     revoke()?;
                 }
                 JobsAuthorityChange::ChangeRouteBeforeReading => {
-                    self.workspace.set_environment("local-evidence", culprit_core::Environment::Production)?;
+                    self.workspace
+                        .connections()
+                        .set_environment("local-evidence", culprit_core::Environment::Production)?;
                 }
                 JobsAuthorityChange::RevokeAfterVerification => {}
             }

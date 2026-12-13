@@ -49,7 +49,7 @@ async fn assert_mssql_capture_cannot_move(
     original: LocalCaptureById,
 ) {
     let other = "another-connection";
-    workspace.add_connection_in(crate::observed::fixture_reader(other, &engine_ids::MSSQL)).unwrap();
+    workspace.connections().add(crate::observed::fixture_reader(other, &engine_ids::MSSQL)).unwrap();
     let error = attach(workspace, other, attachment, original).await.unwrap_err();
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     assert!(workspace.report_history(other).unwrap().is_empty());
@@ -107,7 +107,7 @@ impl Issuer {
         let roster = Arc::new(culprit_portable_roster::builtin_roster());
         let secrets = Arc::new(culprit_workspace::secrets::Memory::default());
         let workspace = Workspace::create_in(home.path().join("workspace"), roster, secrets.clone()).unwrap();
-        workspace.add_connection_in(crate::observed::fixture_reader(connection, engine)).unwrap();
+        workspace.connections().add(crate::observed::fixture_reader(connection, engine)).unwrap();
         Arc::new(Self { home, workspace, secrets })
     }
 }

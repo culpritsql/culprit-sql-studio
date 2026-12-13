@@ -189,7 +189,7 @@ async fn settled_production_write_does_not_deliver_or_rotate_a_lost_route_approv
         let state = Arc::new(State::default());
         state.pause_write.store(true, Ordering::Release);
         let ws = configured(home.path(), &state);
-        ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+        ws.connections().set_environment("pilot", culprit_core::Environment::Production).unwrap();
         let sql = "UPDATE orders SET status = 1";
         let token = ws.prepare_run_approval("pilot", &[sql.into(), "SELECT 1".into()]).unwrap().unwrap();
         let mut run = Box::pin(tokio::time::timeout(
@@ -202,16 +202,17 @@ async fn settled_production_write_does_not_deliver_or_rotate_a_lost_route_approv
         }
         match edit {
             Some(false) => {
-                ws.remove_connection("pilot").unwrap().report_retirement.unwrap();
+                ws.connections().remove("pilot").unwrap().report_retirement.unwrap();
             }
             Some(true) => {
-                ws.replace_connection_in(NewConnection {
-                    name: "pilot".into(),
-                    input: "postgres://reader@replacement.example.test/orders".into(),
-                    auth: Some(AuthKind::NONE),
-                    ..Default::default()
-                })
-                .unwrap();
+                ws.connections()
+                    .replace(NewConnection {
+                        name: "pilot".into(),
+                        input: "postgres://reader@replacement.example.test/orders".into(),
+                        auth: Some(AuthKind::NONE),
+                        ..Default::default()
+                    })
+                    .unwrap();
             }
             None => {}
         }
@@ -235,7 +236,7 @@ async fn production_approval_refused_before_dispatch_does_not_claim_a_write_was_
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+    ws.connections().set_environment("pilot", culprit_core::Environment::Production).unwrap();
     let sql = "UPDATE orders SET status = 1";
     let token = ws.prepare_run_approval("pilot", &[sql.into()]).unwrap().unwrap();
     let gate = ws.source_gate_for("pilot");
@@ -250,7 +251,7 @@ async fn production_approval_refused_before_dispatch_does_not_claim_a_write_was_
         _ = entered.notified() => {}
         _ = &mut run => panic!("the write did not reach the held source gate"),
     }
-    ws.remove_connection("pilot").unwrap().report_retirement.unwrap();
+    ws.connections().remove("pilot").unwrap().report_retirement.unwrap();
     drop(permit);
     let error = run.await.expect("the write did not settle").unwrap_err();
     assert_same_refusal(error, &crate::execution::approval::refused(), "queued production write");
@@ -338,7 +339,8 @@ fn configured(home: &std::path::Path, state: &Arc<State>) -> Workspace {
 
 fn add_pilot(workspace: &Workspace) {
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "pilot".into(),
             input: "postgres://reader@fixture.invalid/demo".into(),
             auth: Some(AuthKind::NONE),
@@ -352,13 +354,14 @@ async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing()
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State { engine: Some(engine_ids::MSSQL), ..Default::default() });
     let ws = workspace(home.path(), &state);
-    ws.add_connection(NewConnection {
-        name: "history".into(),
-        input: "mssql://reader@fixture.invalid/orders".into(),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "history".into(),
+            input: "mssql://reader@fixture.invalid/orders".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     query.plan_id = Some("101".into());
@@ -372,7 +375,7 @@ async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing()
     *state.plan.lock().unwrap() = Some(native);
     let mut report = crate::fixture_admission::analyze_fixture(snapshot.clone());
     report.snapshot = snapshot;
-    let route = ws.connection_service().saved_route("history").unwrap();
+    let route = ws.connections().saved_route("history").unwrap();
     let (plan, _) = ws.execution_service().query_plan_on(&route, Some(&report), &query_id, Some("99")).await.unwrap();
     assert_eq!(plan.facts.server_maxdop, Some(0));
     assert_eq!(plan.facts.cost_threshold_for_parallelism, Some(5.0));
@@ -543,7 +546,8 @@ async fn replacing_a_development_alias_while_waiting_to_write_refuses_the_change
     })
     .await;
     workspace
-        .replace_connection(NewConnection {
+        .connections()
+        .replace(NewConnection {
             name: "pilot".into(),
             input: "postgres://reader@replacement.invalid/orders".into(),
             auth: Some(AuthKind::NONE),
@@ -632,7 +636,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
             &Default::default(),
         )
         .unwrap(),
-        route_revision: Some(workspace.connection_service().route_revision("pilot").unwrap()),
+        route_revision: Some(workspace.connections().route_revision("pilot").unwrap()),
         investigation: None,
         profile: None,
     };
@@ -661,7 +665,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     journal
         .started(
             original.observation_id.clone(),
-            OperationRoute::saved(&workspace.connection_service().saved_route("pilot").unwrap()).start(),
+            OperationRoute::saved(&workspace.connections().saved_route("pilot").unwrap()).start(),
         )
         .await
         .unwrap();
@@ -672,7 +676,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
             &Default::default(),
         )
         .unwrap(),
-        route_revision: Some(workspace.connection_service().route_revision("pilot").unwrap()),
+        route_revision: Some(workspace.connections().route_revision("pilot").unwrap()),
         investigation: None,
         profile: None,
     };
@@ -943,6 +947,7 @@ async fn unsettled_scan_also_blocks_automatic_live_probe_and_progress_before_pro
     assert!(ws.live("pilot").await.is_err());
     assert!(
         crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
+            .connections()
             .probe("pilot", operation)
             .await)
         .await
@@ -989,7 +994,7 @@ async fn admission_preserves_the_original_route_of_each_probe_kind() {
             2 => SourceAdmissionRoute::SavedConnectionTest { name: "pilot".into(), test: ConnectionTestKind::Settings },
             _ => SourceAdmissionRoute::SavedConnectionTest { name: "pilot".into(), test: ConnectionTestKind::Ssh },
         };
-        let connections = ws.connection_service();
+        let connections = ws.connections();
         let saved = connections.saved_route("pilot").unwrap();
         let route = match &association {
             SourceAdmissionRoute::SavedConnection { .. } => OperationRoute::saved(&saved),
@@ -1028,7 +1033,7 @@ async fn canceled_normal_probe_owner_cannot_claim_quiet_from_a_finished_reader_s
     let id = culprit_admission::observation_identity().unwrap().observation_id;
     let owner = ProviderReadObservation::begin(id, ProviderReadKind::Probe).unwrap();
     let context = owner.context();
-    let connections = ws.connection_service();
+    let connections = ws.connections();
     let saved = connections.saved_route("pilot").unwrap();
     let mut operation = connections.source_operation_on(&saved, owner.operation().unwrap()).await.unwrap();
     operation.native_started();
@@ -1053,7 +1058,7 @@ async fn normal_probe_retains_original_failure_when_the_real_owner_refuses_shutd
     let gate = ws.source_gate_for("pilot");
     let id = culprit_admission::observation_identity().unwrap().observation_id;
     let owner = ProviderReadObservation::begin(id, ProviderReadKind::Probe).unwrap();
-    let connections = ws.connection_service();
+    let connections = ws.connections();
     let saved = connections.saved_route("pilot").unwrap();
     let mut operation = connections.source_operation_on(&saved, owner.operation().unwrap()).await.unwrap();
     operation.native_started();
@@ -1081,7 +1086,7 @@ async fn successful_native_probe_value_is_retained_when_durable_finalization_fai
     let gate = ws.source_gate_for("pilot");
     let id = culprit_admission::observation_identity().unwrap().observation_id;
     let owner = ProviderReadObservation::begin(id, ProviderReadKind::Probe).unwrap();
-    let connections = ws.connection_service();
+    let connections = ws.connections();
     let saved = connections.saved_route("pilot").unwrap();
     let mut operation = connections.source_operation_on(&saved, owner.operation().unwrap()).await.unwrap();
     operation.native_started();
@@ -1121,7 +1126,8 @@ async fn scan_does_not_open_a_replacement_while_queued() {
     .await;
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     let (replacement, _) = ws
-        .replace_connection_in(NewConnection {
+        .connections()
+        .replace(NewConnection {
             name: "pilot".into(),
             input: "postgres://reader@replacement.example.test/demo".into(),
             auth: Some(AuthKind::NONE),
@@ -1144,7 +1150,7 @@ async fn a_queued_saved_read_cannot_open_an_alias_replacement() {
     let permit = gate.acquire().await.unwrap();
     let entered = Arc::new(tokio::sync::Notify::new());
     BEFORE_SOURCE_GATE.set(Some(entered.clone()));
-    let connections = ws.connection_service();
+    let connections = ws.connections();
     let mut reading = Box::pin(tokio::time::timeout(
         std::time::Duration::from_secs(60),
         connections.observed_provider_in("pilot", ws.roster()),
@@ -1153,7 +1159,7 @@ async fn a_queued_saved_read_cannot_open_an_alias_replacement() {
         _ = entered.notified() => {}
         _ = &mut reading => panic!("read did not reach the held source gate"),
     }
-    ws.remove_connection("pilot").unwrap().report_retirement.unwrap();
+    ws.connections().remove("pilot").unwrap().report_retirement.unwrap();
     add_pilot(&ws);
     drop(permit);
     let error = reading.await.expect("read did not settle").err().expect("replacement was opened");
@@ -1302,7 +1308,7 @@ fn a_saved_report_selection_requires_its_granted_owner_and_target() {
 
     crate::reports::save_for_connection(&ws, "pilot", &own).unwrap();
     assert!(select(&ws.agent_read("pilot").unwrap()).unwrap().is_some());
-    ws.rename_connection("pilot", "renamed").unwrap();
+    ws.connections().rename("pilot", "renamed").unwrap();
     assert!(select(&ws.agent_read("renamed").unwrap()).unwrap().is_some());
     store.update("renamed", |row| row.host = "replacement.example.test".into()).unwrap();
     assert_same_refusal(
@@ -1386,14 +1392,15 @@ async fn stale_plan_grant_does_not_open_the_replacement_provider() {
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap(),
     );
-    ws.replace_connection_in(NewConnection {
-        name: "pilot".into(),
-        input: "postgres://reader@replacement.example.test/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
-    assert_ne!(ws.connection_id("pilot").unwrap(), read.local_capture_route().id);
+    ws.connections()
+        .replace(NewConnection {
+            name: "pilot".into(),
+            input: "postgres://reader@replacement.example.test/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_ne!(ws.connections().id("pilot").unwrap(), read.local_capture_route().id);
 
     let result = read.query_plan("orders", Some("current")).await;
     assert_eq!(state.factories.load(Ordering::SeqCst), 0, "replacement provider opened");
@@ -1413,15 +1420,16 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
         let ws = provisioned_workspace(home.path(), culprit_portable_roster::builtin_roster());
         let file = home.path().join("orders.sqlite3");
         std::fs::write(&file, b"").unwrap();
-        ws.add_connection_in(NewConnection {
-            name: "orders".into(),
-            input: file.to_string_lossy().into_owned().into(),
-            engine: Some(engine_ids::SQLITE),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
-        let route = ws.connection_service().saved_route("orders").unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "orders".into(),
+                input: file.to_string_lossy().into_owned().into(),
+                engine: Some(engine_ids::SQLITE),
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
+        let route = ws.connections().saved_route("orders").unwrap();
         let log = home.path().join("orders.jsonl");
         std::fs::write(&log, br#"{"sql":"SELECT 1","ms":1}"#).unwrap();
         let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
@@ -1435,12 +1443,12 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
             Poll::Ready(())
         })
         .await;
-        let successor = ws.connection_service().saved_route("orders").unwrap();
+        let successor = ws.connections().saved_route("orders").unwrap();
         assert_eq!(successor.stored.id, route.stored.id);
         assert_ne!(successor.stored.generation, route.stored.generation);
         assert_eq!(successor.stored.query_log.as_deref(), log.to_str());
         if concurrent_edit {
-            ws.set_environment("orders", culprit_core::Environment::Production).unwrap();
+            ws.connections().set_environment("orders", culprit_core::Environment::Production).unwrap();
         }
         drop(permit);
         let result = observation.finish_call(scan.await).into_result();
@@ -1450,7 +1458,7 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
             assert!(history.is_empty());
         } else {
             assert_eq!(history[0].id, result.unwrap().snapshot.id);
-            ws.connection_service().require_current_route(&successor).unwrap();
+            ws.connections().require_current_route(&successor).unwrap();
         }
     }
 }
@@ -1466,7 +1474,7 @@ async fn downgrading_query_access_during_classification_refuses_the_read() {
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
     ws.set_agent_access("pilot", crate::AgentAccess::Query).unwrap();
-    let mut route = ws.connection_service().agent_route("pilot").unwrap();
+    let mut route = ws.connections().agent_route("pilot").unwrap();
     route.require_query();
     state.pause_classification.store(true, Ordering::Release);
     let execution = ws.execution_service();
@@ -1514,7 +1522,7 @@ async fn revoking_access_during_analysis_does_not_publish_a_report() {
     let ws = configured(home.path(), &state);
     let store = crate::store::Store::new(ws.paths());
     let ws = ws.with_check(Arc::new(RevokeDuringAnalysis(store)));
-    let route = ws.connection_service().agent_route("pilot").unwrap();
+    let route = ws.connections().agent_route("pilot").unwrap();
     let directory = ws.paths().reports_dir(&route.stored.id);
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
     let result = ws.scan_on(&route, &SnapshotOptions::default(), observation.operation().unwrap()).await;
@@ -1536,15 +1544,16 @@ async fn captured_tool_reads_refuse_changed_and_reassigned_rows() {
         let ws = configured(home.path(), &state);
         let source = ws.agent_read("pilot").unwrap();
         if replace {
-            ws.replace_connection_in(NewConnection {
-                name: "pilot".into(),
-                input: "postgres://reader@replacement.example.test/demo".into(),
-                auth: Some(AuthKind::NONE),
-                ..Default::default()
-            })
-            .unwrap();
+            ws.connections()
+                .replace(NewConnection {
+                    name: "pilot".into(),
+                    input: "postgres://reader@replacement.example.test/demo".into(),
+                    auth: Some(AuthKind::NONE),
+                    ..Default::default()
+                })
+                .unwrap();
         } else {
-            ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+            ws.connections().set_environment("pilot", culprit_core::Environment::Production).unwrap();
         }
         let hidden = crate::store::connection_not_found("pilot");
         let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
@@ -1581,14 +1590,15 @@ async fn scan_and_verify_return_a_grant_for_the_exact_query_log_successor() {
         let ws = provisioned_workspace(home.path(), culprit_portable_roster::builtin_roster());
         let path = home.path().join("orders.sqlite3");
         std::fs::write(&path, b"").unwrap();
-        ws.add_connection_in(NewConnection {
-            name: "orders".into(),
-            input: path.to_string_lossy().into_owned().into(),
-            engine: Some(engine_ids::SQLITE),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "orders".into(),
+                input: path.to_string_lossy().into_owned().into(),
+                engine: Some(engine_ids::SQLITE),
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         let options = SnapshotOptions::default();
         if verify {
             let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
@@ -1668,7 +1678,7 @@ fn lint_checks_the_saved_owner_even_after_warming_the_cache() {
         culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
     );
     add_pilot(&ws);
-    let id = ws.connection_id("pilot").unwrap();
+    let id = ws.connections().id("pilot").unwrap();
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     crate::reports::save(&ws.paths().reports_dir(&id), &crate::fixture_admission::analyze_fixture(snapshot)).unwrap();
 
@@ -1768,7 +1778,7 @@ async fn immediate_consent_withholds_a_dispatched_write_after_route_loss() {
         let home = tempfile::tempdir().unwrap();
         let state = Arc::new(State::default());
         let ws = configured(home.path(), &state);
-        ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+        ws.connections().set_environment("pilot", culprit_core::Environment::Production).unwrap();
         state.pause_write.store(true, Ordering::Release);
         let sql = "UPDATE orders SET status = 1";
         if saved {
@@ -1788,7 +1798,7 @@ async fn immediate_consent_withholds_a_dispatched_write_after_route_loss() {
             _ = state.write_entered.notified() => {}
             _ = &mut run => panic!("the production write did not reach the provider"),
         }
-        ws.remove_connection("pilot").unwrap().report_retirement.unwrap();
+        ws.connections().remove("pilot").unwrap().report_retirement.unwrap();
         state.write_release.notify_one();
         let error = run.await.unwrap().unwrap_err();
         assert_same_refusal(error, &crate::execution::approval::result_withheld(), "local production write");
@@ -1805,7 +1815,7 @@ async fn failing_to_issue_the_next_approval_reports_the_completed_statement() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+    ws.connections().set_environment("pilot", culprit_core::Environment::Production).unwrap();
     let sql = "UPDATE orders SET status = 1";
     let statements = [sql.to_string(), "DELETE FROM orders".into()];
     let token = ws.prepare_run_approval("pilot", &statements).unwrap().unwrap();
@@ -1872,13 +1882,14 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
     state.stop_snapshot.store(true, Ordering::SeqCst);
     *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
     let ws = Arc::new(configured(home.path(), &state));
-    ws.add_connection(NewConnection {
-        name: "other".into(),
-        input: "postgres://reader@other.example.test/shop".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "other".into(),
+            input: "postgres://reader@other.example.test/shop".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let original = ws.store.get("pilot").unwrap();
     let scanning = ws.clone();
     let task = tokio::spawn(async move {
@@ -1913,10 +1924,10 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
 
-    ws.set_environment("pilot", culprit_core::Environment::Staging).unwrap();
+    ws.connections().set_environment("pilot", culprit_core::Environment::Staging).unwrap();
     let edited = ws.wait_sample("pilot", 1).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&edited), CollectionStop::CancellationUnconfirmed);
-    ws.rename_connection("pilot", "moved").unwrap();
+    ws.connections().rename("pilot", "moved").unwrap();
     assert_eq!(ws.store.get("moved").unwrap().id, original.id);
     add_pilot(&ws);
     assert_ne!(ws.store.get("pilot").unwrap().id, original.id);
@@ -1941,14 +1952,15 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    ws.add_connection(NewConnection {
-        name: "orders".into(),
-        input: "postgres://reader@fixture.invalid/orders".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
-    let connections = ws.connection_service();
+    ws.connections()
+        .add(NewConnection {
+            name: "orders".into(),
+            input: "postgres://reader@fixture.invalid/orders".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+    let connections = ws.connections();
     let first = connections.saved_route("pilot").unwrap();
     let second = connections.saved_route("orders").unwrap();
     let first_target = scan_recovery_route(&first);
@@ -1983,14 +1995,15 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     assert_eq!(ws.collection_admission_summary().await.unwrap().len(), 2);
     assert!(ws.acknowledge_scan_quiescence(&second_start, &first_id).await.is_err());
 
-    ws.rename_connection("orders", "moved").unwrap();
-    ws.add_connection(NewConnection {
-        name: "orders".into(),
-        input: "postgres://reader@fixture.invalid/other".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections().rename("orders", "moved").unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "orders".into(),
+            input: "postgres://reader@fixture.invalid/other".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     drop(ws);
     let ws = workspace(home.path(), &state);
     let status = ws.scan_recovery_status(&target).await.unwrap();
@@ -1998,7 +2011,7 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     assert!(!status.can_retry);
     assert_eq!(status.record.status.route.as_ref().and_then(SourceAdmissionRoute::saved_connection), Some("orders"));
     assert_eq!(status.record.status.observation_id.as_deref(), Some(second_id.as_str()));
-    let replacement = scan_recovery_route(&ws.connection_service().saved_route("orders").unwrap());
+    let replacement = scan_recovery_route(&ws.connections().saved_route("orders").unwrap());
     assert!(ws.scan_recovery_status(&replacement).await.unwrap().can_retry);
     assert!(ws.scan_recovery_status(&replacement).await.unwrap().record.status.observation_id.is_none());
     ws.acknowledge_scan_quiescence(&second_start, &second_id).await.unwrap();
@@ -2038,9 +2051,9 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
             row.options.insert("region".into(), "fixture-private-option".into());
         })
         .unwrap();
-    let first = ws.connection_service().saved_route("pilot").unwrap();
+    let first = ws.connections().saved_route("pilot").unwrap();
     let first_binding = scan_recovery_route(&first);
-    let connections = ws.connection_service();
+    let connections = ws.connections();
     let mut op = connections.source_operation_on(&first, ProviderOperationObservation::unobserved()).await.unwrap();
     op.native_started();
     drop(op);
@@ -2112,14 +2125,15 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
 async fn file_route_recovery_records_the_database_without_inventing_a_host() {
     let home = tempfile::tempdir().unwrap();
     let ws = configured(home.path(), &Arc::new(State::default()));
-    ws.add_connection(NewConnection {
-        name: "local".into(),
-        input: "sqlite:orders.db".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
-    let connections = ws.connection_service();
+    ws.connections()
+        .add(NewConnection {
+            name: "local".into(),
+            input: "sqlite:orders.db".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+    let connections = ws.connections();
     let route = connections.saved_route("local").unwrap();
     let operation = connections.source_operation_on(&route, ProviderOperationObservation::unobserved()).await.unwrap();
     drop(operation);
@@ -2154,14 +2168,15 @@ async fn opaque_database_names_reach_the_provider_and_stay_masked_on_reopen() {
         .unwrap();
     let databases = ["lab://archive", "postgres://reader:fixture-private@other.invalid/orders?sslmode=verify-full"];
     for (name, database) in ["opaque", "masked"].into_iter().zip(databases) {
-        ws.add_connection(NewConnection {
-            name: name.into(),
-            input: "postgres://reader@fixture.invalid:5432".into(),
-            database: Some(database.into()),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: name.into(),
+                input: "postgres://reader@fixture.invalid:5432".into(),
+                database: Some(database.into()),
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         let (_, probe) = ws.observed_connection_probe(name).await.unwrap();
         assert!(matches!(probe.outcome, culprit_core::ProbeOutcome::NativeWorkUnconfirmed { .. }));
         let bytes = std::fs::read_to_string(ws.route_admission_path(name).join("state.json")).unwrap();
@@ -2188,7 +2203,7 @@ async fn recovery_keeps_the_journal_visible_and_owned_when_current_declarations_
         let home = tempfile::tempdir().unwrap();
         let state = Arc::new(State::default());
         let ws = configured(home.path(), &state);
-        let connections = ws.connection_service();
+        let connections = ws.connections();
         let route = connections.saved_route("pilot").unwrap();
         let binding = scan_recovery_route(&route);
         let owner = connections.source_operation_on(&route, ProviderOperationObservation::unobserved()).await.unwrap();
@@ -2239,7 +2254,7 @@ async fn recovery_keeps_the_journal_visible_and_owned_when_current_declarations_
         }
         std::fs::write(&store, prior).unwrap();
         assert!(ws.scan_recovery_status(&binding).await.unwrap().can_retry);
-        let removed = ws.remove_connection("pilot").unwrap();
+        let removed = ws.connections().remove("pilot").unwrap();
         assert!(removed.warning.is_none());
         removed.report_retirement.unwrap();
         let absent = ws.scan_recovery_status(&binding).await.unwrap();
@@ -2253,14 +2268,15 @@ async fn a_fenced_saved_route_cannot_run_scheduled_discovery_but_another_route_c
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    ws.add_connection(NewConnection {
-        name: "other".into(),
-        input: "postgres://reader@other.example.test/shop".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
-    let connections = ws.connection_service();
+    ws.connections()
+        .add(NewConnection {
+            name: "other".into(),
+            input: "postgres://reader@other.example.test/shop".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+    let connections = ws.connections();
     let route = connections.saved_route("pilot").unwrap();
     let operation = connections.source_operation_on(&route, ProviderOperationObservation::unobserved()).await.unwrap();
     drop(operation);
@@ -2293,7 +2309,7 @@ async fn draft_probes_share_a_fence_without_blocking_a_saved_read() {
     let observation = owner.operation().unwrap();
     let invocation_id = observation.observation_id().unwrap();
     let operation = ws
-        .connection_service()
+        .connections()
         .begin_source_operation(&OperationRoute::Draft { invocation_id }, None, observation)
         .await
         .unwrap();
@@ -2305,7 +2321,7 @@ async fn draft_probes_share_a_fence_without_blocking_a_saved_read() {
         auth: Some(AuthKind::NONE),
         ..Default::default()
     };
-    let error = ws.test_connection_in(&draft, next.operation().unwrap()).await.err().unwrap();
+    let error = ws.connections().test_draft(&draft, next.operation().unwrap()).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert_eq!(ws.wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
@@ -2322,7 +2338,7 @@ async fn a_peer_acknowledgement_cannot_reuse_a_cached_provider_with_uncertain_sh
             &Default::default(),
         )
         .unwrap(),
-        route_revision: Some(ws.connection_service().route_revision("pilot").unwrap()),
+        route_revision: Some(ws.connections().route_revision("pilot").unwrap()),
         investigation: None,
         profile: None,
     };

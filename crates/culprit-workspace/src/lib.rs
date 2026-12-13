@@ -126,9 +126,8 @@ pub mod window;
 use std::sync::Arc;
 
 use culprit_core::{
-    Check, CheckInfo, ConnectionSpec, DeadlockReport, Drift, EngineId, Environment, Error, ExplainMode, LiveState,
-    LockedCheck, Plan, Provider, Report, Result, ResultSet, ServerInfo, SessionActionOutcome, SessionActionRequest,
-    SnapshotOptions,
+    Check, CheckInfo, ConnectionSpec, DeadlockReport, Drift, EngineId, Error, ExplainMode, LiveState, LockedCheck,
+    Plan, Provider, Report, Result, ResultSet, ServerInfo, SessionActionOutcome, SessionActionRequest, SnapshotOptions,
 };
 
 pub use agent::{AgentAccess, ApprovalOutcome, ApprovalRequest, AuditEntry, AuditOutcome};
@@ -337,7 +336,8 @@ impl Workspace {
         workspace
     }
 
-    pub fn connection_service(&self) -> Connections<'_> {
+    /// Connection metadata, saved routes, reviewed imports and native probes.
+    pub fn connections(&self) -> Connections<'_> {
         connection::Connections {
             paths: &self.paths,
             roster: &self.roster,
@@ -351,6 +351,8 @@ impl Workspace {
             provider_pool: &self.provider_pool,
             ssh: &self.ssh,
             source_gates: &self.source_gates,
+            pending_imports: &self.pending_imports,
+            pending_discoveries: &self.pending_discoveries,
             #[cfg(feature = "collector")]
             qualification_bindings: &self.qualification_bindings,
         }
@@ -367,11 +369,11 @@ impl Workspace {
     }
 
     pub fn execution_service(&self) -> Execution<'_> {
-        execution::Execution { connections: self.connection_service(), reports: self.report_service() }
+        execution::Execution { connections: self.connections(), reports: self.report_service() }
     }
 
     fn event_service(&self) -> event_context::Events<'_> {
-        event_context::Events { connections: self.connection_service(), reports: self.report_service() }
+        event_context::Events { connections: self.connections(), reports: self.report_service() }
     }
 
     /// Show Microsoft Entra ID device codes (the CLI prints them, the app opens a dialog). Without a handler, connections
@@ -379,17 +381,6 @@ impl Workspace {
     pub fn with_sign_in_handler(self, handler: culprit_auth::SignInHandler) -> Workspace {
         culprit_auth::AuthenticationService::set_sign_in_handler(&self.authentication, Some(handler));
         self
-    }
-
-    /// Stop a device-code sign-in that is waiting for the person.
-    pub fn cancel_sign_in(&self) {
-        culprit_auth::AuthenticationService::cancel_sign_in(&self.authentication);
-    }
-
-    /// Forget device-code sign-ins: in-memory tokens and stored refresh tokens for every tenant the saved connections use.
-    /// The Azure CLI's own login is untouched (`az logout`). Returns how many stored sign-ins were removed.
-    pub fn sign_out(&self) -> Result<usize> {
-        self.connection_service().sign_out()
     }
 
     pub fn with_discovery_provider(mut self, provider: Arc<dyn culprit_cloud::DiscoveryProvider>) -> Workspace {
@@ -475,7 +466,7 @@ impl Workspace {
         id: &culprit_core::EngineId,
     ) -> std::result::Result<(culprit_core::ResolvedEngine, ProviderRegistration), registry::DriverAdmissionError> {
         let engine = self.roster.resolve(id).map_err(registry::DriverAdmissionError::Refused)?;
-        let registration = self.connection_service().selected_driver_registration(&engine.id())?;
+        let registration = self.connections().selected_driver_registration(&engine.id())?;
         Ok((engine, registration))
     }
 
@@ -491,26 +482,6 @@ impl Workspace {
         }
         self.providers.push((engine, registration));
         Ok(self)
-    }
-
-    /// List the selected provider's validated declarations from saved metadata only, without resolving credentials,
-    /// opening an SSH route, invoking a provider factory or making native requests. Empty means undeclared support.
-    pub fn telemetry_recipes(&self, name: &str) -> Result<Vec<culprit_core::telemetry::RecipeDescriptor>> {
-        self.connection_service().telemetry_recipes(name)
-    }
-    /// Selected source qualification metadata, without credentials, native connections or provider construction.
-    pub fn telemetry_qualification_component(&self, name: &str) -> Result<Option<culprit_core::ComponentVersion>> {
-        self.connection_service().qualification_component(name)
-    }
-    /// The caller must authenticate immutable artifact membership before asking the selected source's pure verifier.
-    pub fn verify_telemetry_cost(
-        &self,
-        name: &str,
-        receipt: &culprit_core::telemetry::RecipeCostReceipt,
-        source: &culprit_core::telemetry::CollectionDescription,
-        record: &culprit_core::telemetry::ExportedRecord,
-    ) -> Result<bool> {
-        self.connection_service().verify_telemetry_cost(name, receipt, source, record)
     }
 
     /// Plug in a check from outside Culprit. It runs, ranks and locks exactly like a built-in check.
@@ -552,7 +523,7 @@ impl Workspace {
         name: &str,
         sql: &str,
     ) -> Result<Option<(culprit_core::ResolvedEngine, Vec<culprit_core::Finding>)>> {
-        let connections = self.connection_service();
+        let connections = self.connections();
         let Some(route) = connections.optional_saved_route(name)? else {
             let reports = self.report_service();
             let directory = reports.standalone_reports_dir(name)?;
@@ -623,177 +594,11 @@ impl Workspace {
         Ok(Some((engine, findings)))
     }
 
-    /// Immutable internal identifier for a saved connection.
-    pub fn connection_id(&self, name: &str) -> Result<String> {
-        Ok(self.store.get(name)?.id)
-    }
-
-    pub fn connections(&self) -> Result<Vec<ConnectionInfo>> {
-        self.connection_service().connections()
-    }
-
-    pub fn connection(&self, name: &str) -> Result<ConnectionInfo> {
-        self.connection_service().connection(name)
-    }
-
-    /// Read the statements from this log on every scan of `name` (`None` stops). The file must exist; it is kept as an
-    /// absolute path, so a scan from any directory finds it.
-    /// It must hold statements in a format Culprit reads, so a wrong file (or one the framework writes without SQL) is
-    /// said now rather than at the next scan. `None` stops reading one, and stops looking for one too.
-    pub fn set_query_log(&self, name: &str, path: Option<&std::path::Path>) -> Result<ConnectionInfo> {
-        self.connection_service().set_query_log(name, path)
-    }
-
-    /// Where to look for a connection's query log: beside the log it reads, else beside its database file (the app's
-    /// file picker starts there). `None` for a connection with neither.
-    pub fn query_log_folder(info: &ConnectionInfo) -> Option<std::path::PathBuf> {
-        connection::Connections::query_log_folder(info)
-    }
-
-    /// Update a saved connection's security without changing its identity or credentials.
-    pub fn set_connection_settings(&self, name: &str, settings: &ConnectionSettings) -> Result<ConnectionInfo> {
-        self.connection_service().set_connection_settings(name, settings)
-    }
-
-    /// Test the draft security policy with saved credentials, without saving or scanning.
-    pub async fn test_connection_settings(
-        &self,
-        name: &str,
-        settings: &ConnectionSettings,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        self.connection_service().test_connection_settings(name, settings, observation).await
-    }
-
-    pub fn add_connection(&self, new: NewConnection) -> Result<ConnectionInfo> {
-        self.connection_service().add_connection(new)
-    }
-
-    /// Replace a connection and retire its reports. Return a warning if its password may still be in the keychain.
-    pub fn replace_connection(&self, new: NewConnection) -> Result<(ConnectionInfo, Option<String>)> {
-        self.connection_service().replace_connection(new)
-    }
-
-    /// Store the password for a password-authenticated connection in the OS keychain.
-    pub fn set_password(&self, name: &str, password: &culprit_core::Secret) -> Result<ConnectionInfo> {
-        self.connection_service().set_password(name, password)
-    }
-
-    /// Remove a connection. After the metadata commit, return the report retirement result and password cleanup warning.
-    pub fn remove_connection(&self, name: &str) -> Result<ConnectionRemoval> {
-        self.connection_service().remove_connection(name)
-    }
-
-    /// Mark a connection production, staging, development or local. Production refuses session kills and asks before
-    /// anything that changes data.
-    pub fn set_environment(&self, name: &str, environment: Environment) -> Result<ConnectionInfo> {
-        self.connection_service().set_environment(name, environment)
-    }
-
-    /// Set or remove SSH routing without changing the database endpoint, authentication or stored credentials.
-    pub fn set_ssh(&self, name: &str, ssh: Option<SshConfig>) -> Result<ConnectionInfo> {
-        self.connection_service().set_ssh(name, ssh)
-    }
-
-    /// Test an SSH draft with the saved database credentials, without changing the saved route or scanning.
-    pub async fn test_ssh(
-        &self,
-        name: &str,
-        ssh: Option<SshConfig>,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        self.connection_service().test_ssh(name, ssh, observation).await
-    }
-
-    /// Rename (re-alias) a connection, carrying its keychain secret and report history along.
-    pub fn rename_connection(&self, old: &str, new: &str) -> Result<ConnectionInfo> {
-        self.connection_service().rename_connection(old, new)
-    }
-
-    /// Azure SQL and Azure Database for PostgreSQL / MySQL flexible-server databases the signed-in Azure CLI account can see,
-    /// marked with the saved connection that already points at each. At most 20 matches are returned;
-    /// `has_more` and `warnings` say when the inventory was not exhausted.
-    pub async fn discover_azure(&self, terms: &[String]) -> Result<DiscoveryResult> {
-        self.connection_service().discover_azure(terms).await
-    }
-
-    /// RDS instances and Aurora clusters the signed-in AWS CLI can see (all enabled regions when `regions` is empty).
-    /// Returns at most 20 matches, with completeness metadata, without buffering the whole inventory.
-    pub async fn discover_aws(&self, regions: &[String], terms: &[String]) -> Result<DiscoveryResult> {
-        self.connection_service().discover_aws(regions, terms).await
-    }
-
-    /// Issue desktop selections for this cloud search, replacing the previous discovery preview.
-    pub fn preview_discoveries(&self, mut result: DiscoveryResult) -> Result<DiscoveryResult> {
-        self.connection_service().publish_discoveries(&self.pending_discoveries, &mut result.items)?;
-        Ok(result)
-    }
-
-    /// Save selected rows from the currently published cloud search.
-    pub fn add_reviewed_discoveries(&self, items: &[ImportSelection]) -> Result<Vec<ConnectionInfo>> {
-        self.connection_service().add_reviewed_discoveries(&self.pending_discoveries, items)
-    }
-
-    /// Save a discovered database. Azure SQL: Entra ID. Azure flexible servers: Entra ID when the server allows it, otherwise
-    /// the admin login with its password set later. AWS: IAM when the instance allows it, otherwise password auth with the
-    /// password set later (`set_password`). Nothing secret is stored here.
-    pub fn add_discovered(&self, d: &DiscoveredDatabase) -> Result<ConnectionInfo> {
-        self.connection_service().add_discovered(d)
-    }
-
-    /// Save a trusted discovery selection in one transaction after preparing every row.
-    pub fn add_discoveries<'a>(
-        &self,
-        items: impl IntoIterator<Item = &'a DiscoveredDatabase>,
-    ) -> Result<Vec<ConnectionInfo>> {
-        self.connection_service().add_discoveries(items)
-    }
-
-    /// Connections other tools on this machine keep (all tools when `source` is `None`), marked with the saved connection that
-    /// already points at the same database. Reads metadata only; never passwords.
-    pub fn import_candidates(&self, source: Option<ImportSource>) -> Result<Vec<ImportCandidate>> {
-        self.connection_service().import_candidates(source)
-    }
-
-    /// Connections in one file another tool wrote (`settings.json`, `data-sources.json`, `dataSources.xml`).
-    pub fn import_file(&self, path: &std::path::Path, source: Option<ImportSource>) -> Result<Vec<ImportCandidate>> {
-        self.connection_service().import_file(path, source)
-    }
-
-    /// Save imported connections. All are checked before any is written; password connections ask for their password later.
-    pub fn import_connections(&self, items: &[ImportCandidate]) -> Result<Vec<ConnectionInfo>> {
-        self.connection_service().import_connections(items)
-    }
-
-    /// Issue selection identifiers for the desktop's current import preview.
-    pub fn preview_import_candidates(&self, source: Option<ImportSource>) -> Result<Vec<ImportCandidate>> {
-        self.pending_imports.publish_scan(self.connection_service().prepared_import_candidates(source)?)
-    }
-
-    /// Save only data issued in the desktop preview, with the user's alias and environment choices.
-    pub fn import_reviewed_connections(&self, requests: &[ImportRequest]) -> Result<Vec<ConnectionInfo>> {
-        self.pending_imports.save(requests, |rows, retire| self.connection_service().save_reviewed_rows(rows, retire))
-    }
-
     pub fn begin_provider_read(
         &self,
         kind: culprit_core::ProviderReadKind,
     ) -> Result<culprit_core::ProviderReadObservation> {
         culprit_core::ProviderReadObservation::begin(culprit_admission::observation_identity()?.observation_id, kind)
-    }
-    pub async fn probe(
-        &self,
-        name: &str,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        self.connection_service().probe(name, observation).await
-    }
-    pub async fn test_connection(
-        &self,
-        new: &NewConnection,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        self.connection_service().test_connection(new, observation).await
     }
     pub async fn scan(
         &self,
@@ -830,7 +635,7 @@ impl Workspace {
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<PopulationReports>> {
         observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
-        let route = self.connection_service().saved_route(name)?;
+        let route = self.connections().saved_route(name)?;
         Box::pin(self.scan_observation_on(&route, options, query_log, captured, observation)).await
     }
 
@@ -867,7 +672,7 @@ impl Workspace {
         observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
         let options = provider_reads::scan_options(options)?;
         let options = options.as_ref();
-        let connections = self.connection_service();
+        let connections = self.connections();
         connections.require_current_route(route)?;
         let name = route.name.as_str();
         let stored = &route.stored;

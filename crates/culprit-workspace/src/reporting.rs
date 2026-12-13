@@ -21,7 +21,7 @@ pub struct LocalSavedReport<'a> {
 
 impl LocalSavedReport<'_> {
     pub fn report(&self) -> Result<Option<Report>> {
-        let connections = self.workspace.connection_service();
+        let connections = self.workspace.connections();
         connections.require_current_route(&self.route)?;
         let result = self.workspace.report_service().report_on(&self.route, None, None, None);
         connections.require_current_route(&self.route)?;
@@ -29,7 +29,7 @@ impl LocalSavedReport<'_> {
     }
 
     pub fn require_current(&self) -> Result<()> {
-        self.workspace.connection_service().require_current_route(&self.route).map_err(|error| {
+        self.workspace.connections().require_current_route(&self.route).map_err(|error| {
             if error.detail == Some(culprit_core::ErrorDetail::SessionActionChanged) {
                 crate::store::connection_not_found(&self.route.name)
             } else {
@@ -60,7 +60,7 @@ impl LocalSavedReport<'_> {
     }
 
     pub fn select<T>(&self, select: impl FnOnce(ReportSelection<'_>) -> Result<T>) -> Result<Option<(Report, T)>> {
-        let connections = self.workspace.connection_service();
+        let connections = self.workspace.connections();
         connections.require_current_route(&self.route)?;
         let result = self.workspace.report_service().select_from_route(&self.route, None, None, select);
         connections.require_current_route(&self.route)?;
@@ -75,7 +75,7 @@ impl crate::Workspace {
 
     /// Capture an exact saved alias before deciding whether the input is a local report file.
     pub fn local_saved_report(&self, alias: &str) -> Result<Option<LocalSavedReport<'_>>> {
-        let route = self.connection_service().optional_saved_route(alias)?;
+        let route = self.connections().optional_saved_route(alias)?;
         Ok(route.map(|route| LocalSavedReport { workspace: self, route }))
     }
 }

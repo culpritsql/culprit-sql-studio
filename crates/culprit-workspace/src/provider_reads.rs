@@ -170,7 +170,7 @@ impl crate::Workspace {
         let operation = observation.operation()?;
         let changed = || culprit_core::telemetry::CollectionStop::SourceChanged.error();
         let selected =
-            self.connection_service()
+            self.connections()
                 .saved_route(name)
                 .map_err(|error| {
                     if retry.is_some() && error.code == culprit_core::ErrorCode::NotFound { changed() } else { error }
@@ -202,7 +202,7 @@ impl crate::Workspace {
         name: &str,
     ) -> culprit_core::Result<(crate::ConnectionInfo, ObservedProbeAttempt)> {
         let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-        let (connection, call) = self.probe_connection_in(name, observation.operation()?).await?;
+        let (connection, call) = self.connections().probe_with_metadata(name, observation.operation()?).await?;
         let attempt = project_probe_attempt_in(observation.finish_call(Ok(call)), self.roster())?;
         Ok((connection, attempt))
     }

@@ -69,14 +69,15 @@ async fn live_native_workspace_session_progress_and_cancel() {
     let (node, pid, generation) = culprit_core::ysql_session_target(&original_id).unwrap();
     let id = owner.spec().live_session_id(&format!("{node}/{pid}"), &generation);
     let ws = Workspace::create_in(&dir, Arc::new(roster), Arc::new(Memory::default())).unwrap();
-    ws.add_connection(NewConnection {
-        name: "native-session-test".into(),
-        input: format!("yugabyte://yugabyte@127.0.0.1:{port}/culprit_yugabyte?sslmode=disable").into(),
-        environment: Environment::Local,
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "native-session-test".into(),
+            input: format!("yugabyte://yugabyte@127.0.0.1:{port}/culprit_yugabyte?sslmode=disable").into(),
+            environment: Environment::Local,
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let sleeping = tokio::spawn(async move {
         let stopped = session.client().batch_execute("SELECT pg_sleep(10)").await;
         session.finish(Ok(())).await.unwrap();
@@ -266,15 +267,16 @@ async fn invalid_period_population_is_rejected_before_connection_or_provider_wor
 }
 
 fn add(ws: &Workspace, name: &str, password: Option<&str>) {
-    ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "mssql://reader@service.invalid:1433/shop".into(),
-        environment: Environment::Production,
-        auth: Some(AuthKind::PASSWORD),
-        password: password.map(Into::into),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "mssql://reader@service.invalid:1433/shop".into(),
+            environment: Environment::Production,
+            auth: Some(AuthKind::PASSWORD),
+            password: password.map(Into::into),
+            ..Default::default()
+        })
+        .unwrap();
 }
 
 #[tokio::test]
@@ -355,15 +357,16 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
         let secrets = Arc::new(ObservedSecrets::default());
         let tag = if events { "event-secret" } else { "session-secret" };
         let (ws, _, dir) = workspace_with_secrets(tag, &["SELECT"], false, secrets.clone());
-        ws.add_connection(NewConnection {
-            name: "first".into(),
-            input: "mssql://reader@service.invalid:1433/shop".into(),
-            environment: Environment::Development,
-            auth: Some(AuthKind::PASSWORD),
-            password: Some("first-test-secret".into()),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "first".into(),
+                input: "mssql://reader@service.invalid:1433/shop".into(),
+                environment: Environment::Development,
+                auth: Some(AuthKind::PASSWORD),
+                password: Some("first-test-secret".into()),
+                ..Default::default()
+            })
+            .unwrap();
         add(&ws, "second", Some("second-test-secret"));
         let store = Store::new(ws.paths());
         let first_account = store.get("first").unwrap().password_account.unwrap();
@@ -554,13 +557,14 @@ async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
         .with_provider(engine_ids::POSTGRES, replay)
         .unwrap()
         .with_posture_provider(Arc::new(CloudPostureStub { fail }));
-        ws.add_connection(NewConnection {
-            name: "cloud".into(),
-            input: "postgres://reader@orders.posture.invalid/demo".into(),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "cloud".into(),
+                input: "postgres://reader@orders.posture.invalid/demo".into(),
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
             ws.scan("cloud", &SnapshotOptions::default(), operation).await
         })

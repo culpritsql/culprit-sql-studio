@@ -21,7 +21,7 @@ fn parse_fixture_connection(
         home.path(),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     );
-    workspace.parse_connection_in(input, engine, via_ssh)
+    workspace.connections().parse(input, engine, via_ssh)
 }
 
 const ENGINES: [EngineId; 5] =

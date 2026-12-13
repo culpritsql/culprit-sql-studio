@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::Environment;
 use culprit_core::Secret;
 #[cfg(test)]
 use culprit_core::engine_ids;
@@ -39,9 +40,9 @@ fn passwords_live_in_the_workspace_secret_store_not_the_keychain_or_the_file() {
         "input": "postgres://app:embedded-password@db.example:5432/shop", "password": "s3cret"
     }))
     .unwrap();
-    ws.add_connection(draft).unwrap();
-    assert!(ws.connection("shop").unwrap().has_secret);
-    let shop_id = ws.connection_id("shop").unwrap();
+    ws.connections().add(draft).unwrap();
+    assert!(ws.connections().get("shop").unwrap().has_secret);
+    let shop_id = ws.connections().id("shop").unwrap();
     let account = ws.store.get("shop").unwrap().password_account.unwrap();
     assert!(shop_id.starts_with("conn-"));
     assert!(
@@ -55,13 +56,13 @@ fn passwords_live_in_the_workspace_secret_store_not_the_keychain_or_the_file() {
     let file = std::fs::read_to_string(home.join("connections.toml")).unwrap();
     assert!(!file.contains("s3cret") && !file.contains("embedded-password"));
 
-    ws.rename_connection("shop", "shop-main").unwrap();
-    assert_eq!(ws.connection_id("shop-main").unwrap(), shop_id, "renaming preserves the immutable connection ID");
+    ws.connections().rename("shop", "shop-main").unwrap();
+    assert_eq!(ws.connections().id("shop-main").unwrap(), shop_id, "renaming preserves the immutable connection ID");
     assert!(
         ws.secrets.get(&account).unwrap().as_ref().map(Secret::expose_secret) == Some("s3cret"),
         "credential did not match the fixture"
     );
-    ws.remove_connection("shop-main").unwrap().report_retirement.unwrap();
+    ws.connections().remove("shop-main").unwrap().report_retirement.unwrap();
     assert!(ws.secrets.get(&account).unwrap().is_none());
     let _ = std::fs::remove_dir_all(home);
 }
@@ -97,23 +98,24 @@ async fn a_connection_saved_without_a_password_never_sends_one_left_under_its_na
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "shop".into(),
-        input: "postgres://app@other-server.example:5432/shop".into(),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "shop".into(),
+            input: "postgres://app@other-server.example:5432/shop".into(),
+            ..Default::default()
+        })
+        .unwrap();
     // A password left behind under either the alias or the ID must never be sent without a committed password account.
-    let shop_id = ws.connection_id("shop").unwrap();
+    let shop_id = ws.connections().id("shop").unwrap();
     ws.secrets.set("shop", &"old-server-password".into()).unwrap();
     ws.secrets.set(&shop_id, &"old-id-password".into()).unwrap();
     let _ = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.probe("shop", operation).await
+        ws.connections().probe("shop", operation).await
     })
     .await;
-    ws.set_password("shop", &"new-password".into()).unwrap();
+    ws.connections().set_password("shop", &"new-password".into()).unwrap();
     let _ = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.probe("shop", operation).await
+        ws.connections().probe("shop", operation).await
     })
     .await;
     assert_eq!(*sent.lock().unwrap(), [PasswordObservation::Absent, PasswordObservation::Matched]);
@@ -131,7 +133,7 @@ fn leave_report(ws: &Workspace, name: &str, id: &str) {
 }
 
 fn last_report_id(ws: &Workspace, name: &str) -> Option<String> {
-    ws.connection(name).unwrap().last_report.map(|r| r.id)
+    ws.connections().get(name).unwrap().last_report.map(|r| r.id)
 }
 
 #[test]
@@ -139,13 +141,14 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
     let home = temp_home("retired-reports");
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let add = |name: &str, host: &str| {
-        ws.add_connection(NewConnection {
-            name: name.into(),
-            input: format!("postgres://app@{host}:5432/shop").into(),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap()
+        ws.connections()
+            .add(NewConnection {
+                name: name.into(),
+                input: format!("postgres://app@{host}:5432/shop").into(),
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap()
     };
     let retired = || -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(ws.paths.removed_reports_dir())
@@ -156,12 +159,13 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
     };
 
     add("prod", "old-server.example");
-    let old_prod_id = ws.connection_id("prod").unwrap();
+    let old_prod_id = ws.connections().id("prod").unwrap();
     leave_report(&ws, "prod", "old-server-scan");
 
     // Reusing an active alias without `replace: true` is refused and leaves the existing connection & report intact.
     let duplicate_err = ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "prod".into(),
             input: "postgres://app@accidental-overwrite.example:5432/other".into(),
             auth: Some(AuthKind::NONE),
@@ -169,18 +173,19 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
         })
         .unwrap_err();
     assert_eq!(duplicate_err.code, ErrorCode::InvalidInput);
-    assert_eq!(ws.connection_id("prod").unwrap(), old_prod_id);
+    assert_eq!(ws.connections().id("prod").unwrap(), old_prod_id);
     assert_eq!(last_report_id(&ws, "prod").as_deref(), Some("old-server-scan"));
 
     // Explicit `replace_connection` retires the old connection's reports to `.removed/` and assigns a fresh connection ID.
-    ws.replace_connection(NewConnection {
-        name: "prod".into(),
-        input: "postgres://app@replaced-server.example:5432/shop".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
-    let replaced_id = ws.connection_id("prod").unwrap();
+    ws.connections()
+        .replace(NewConnection {
+            name: "prod".into(),
+            input: "postgres://app@replaced-server.example:5432/shop".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+    let replaced_id = ws.connections().id("prod").unwrap();
     assert_ne!(replaced_id, old_prod_id);
     assert_eq!(last_report_id(&ws, "prod"), None, "replaced alias must never inherit previous database's report");
     let moved = retired();
@@ -190,7 +195,7 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
 
     // Removing and re-adding under the same alias also assigns a fresh ID and retires the removed reports.
     leave_report(&ws, "prod", "replaced-scan");
-    ws.remove_connection("prod").unwrap().report_retirement.unwrap();
+    ws.connections().remove("prod").unwrap().report_retirement.unwrap();
     add("prod", "new-server.example");
     assert_eq!(last_report_id(&ws, "prod"), None);
     assert_eq!(retired().len(), 2);
@@ -198,14 +203,14 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
     // Renaming into a name a removed connection used keeps the renamed connection's own ID and reports untouched.
     add("gone", "old-server.example");
     leave_report(&ws, "gone", "gone-scan");
-    ws.remove_connection("gone").unwrap().report_retirement.unwrap();
+    ws.connections().remove("gone").unwrap().report_retirement.unwrap();
     assert_eq!(retired().len(), 3);
     add("staging", "staging.example");
-    let staging_id = ws.connection_id("staging").unwrap();
+    let staging_id = ws.connections().id("staging").unwrap();
     let staging_dir = ws.connection_reports_dir("staging");
     leave_report(&ws, "staging", "staging-scan");
-    ws.rename_connection("staging", "gone").unwrap();
-    assert_eq!(ws.connection_id("gone").unwrap(), staging_id);
+    ws.connections().rename("staging", "gone").unwrap();
+    assert_eq!(ws.connections().id("gone").unwrap(), staging_id);
     assert_eq!(ws.connection_reports_dir("gone"), staging_dir, "report directory does not move on rename");
     assert_eq!(last_report_id(&ws, "gone").as_deref(), Some("staging-scan"));
 
@@ -213,7 +218,7 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
     add("Shop", "shop.example");
     leave_report(&ws, "Shop", "shop-scan");
     add("shop", "other.example");
-    assert_ne!(ws.connection_id("Shop").unwrap(), ws.connection_id("shop").unwrap());
+    assert_ne!(ws.connections().id("Shop").unwrap(), ws.connections().id("shop").unwrap());
     assert_eq!(last_report_id(&ws, "Shop").as_deref(), Some("shop-scan"));
     assert_eq!(last_report_id(&ws, "shop"), None);
     let _ = std::fs::remove_dir_all(home);
@@ -284,14 +289,15 @@ async fn sessions_are_never_interrupted_on_production() {
         )
         .unwrap();
     for (name, environment) in [("shop-dev", Environment::Development), ("shop-prod", Environment::Production)] {
-        ws.add_connection(NewConnection {
-            name: name.into(),
-            input: "postgres://app@db.example:5432/shop".into(),
-            environment,
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: name.into(),
+                input: "postgres://app@db.example:5432/shop".into(),
+                environment,
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
     }
 
     let prod = ws.live("shop-prod").await.unwrap();
@@ -337,14 +343,15 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
         )
         .unwrap();
     for (name, environment) in [("yb-dev", Environment::Development), ("yb-prod", Environment::Production)] {
-        ws.add_connection(NewConnection {
-            name: name.into(),
-            input: "yugabyte://app@db.example:5433/shop".into(),
-            environment,
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: name.into(),
+                input: "yugabyte://app@db.example:5433/shop".into(),
+                environment,
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
     }
     let id = "3d2d9e10-555b-4ae2-a683-a8402505e416/42/2026-10-23T21:00:00.123456Z";
     let progress = ws.query_progress("yb-dev", id, false).await.unwrap();
@@ -377,33 +384,45 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         (e.message, e.hint)
     };
     assert_eq!(
-        said(ws.add_connection(NewConnection { name: "x".into(), input: "db.example".into(), ..Default::default() })),
+        said(ws.connections().add(NewConnection {
+            name: "x".into(),
+            input: "db.example".into(),
+            ..Default::default()
+        })),
         (
             "Can't tell which database engine this is".into(),
             Some("Choose the engine explicitly: PostgreSQL, SQL Server, MySQL or SQLite (--engine in the CLI)".into())
         )
     );
     let file = home.join("app.db");
-    ws.add_connection(NewConnection {
-        name: "file".into(),
-        input: file.to_string_lossy().into_owned().into(),
-        ..Default::default()
-    })
-    .unwrap();
-    assert_eq!(said(ws.set_password("file", &"x".into())).0, "'file' does not use password authentication");
-    ws.add_connection(NewConnection {
-        name: "shop".into(),
-        input: "postgres://app@db.example:5432/shop".into(),
-        ..Default::default()
-    })
-    .unwrap();
-    assert_eq!(said(ws.set_password("shop", &"".into())).0, "The password is empty");
+    ws.connections()
+        .add(NewConnection {
+            name: "file".into(),
+            input: file.to_string_lossy().into_owned().into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        said(ws.connections().set_password("file", &"x".into())).0,
+        "'file' does not use password authentication"
+    );
+    ws.connections()
+        .add(NewConnection {
+            name: "shop".into(),
+            input: "postgres://app@db.example:5432/shop".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(said(ws.connections().set_password("shop", &"".into())).0, "The password is empty");
     let missing = home.join("missing.log");
-    let (message, hint) = said(ws.set_query_log("file", Some(&missing)));
+    let (message, hint) = said(ws.connections().set_query_log("file", Some(&missing)));
     assert!(message.starts_with(&format!("Can't read {}: ", missing.display())), "{message}");
     assert_eq!(hint.as_deref(), Some("Give the path of the log file the application writes, e.g. log/production.log."));
     let folder = std::fs::canonicalize(&home).unwrap();
-    assert_eq!(said(ws.set_query_log("file", Some(&home))).0, format!("{} isn't a file", folder.display()));
+    assert_eq!(
+        said(ws.connections().set_query_log("file", Some(&home))).0,
+        format!("{} isn't a file", folder.display())
+    );
 
     let candidate = ImportCandidate {
         candidate_id: None,
@@ -425,7 +444,7 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         saved_as: None,
         review: None,
     };
-    let e = ws.import_connections(&[candidate]).unwrap_err();
+    let e = ws.connections().save_imports(&[candidate]).unwrap_err();
     assert_eq!(
         (e.message.as_str(), e.hint.as_deref()),
         ("A connection named 'shop' already exists", Some("Pick another alias for it"))
@@ -450,9 +469,12 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         review: None,
         candidate_id: None,
     };
-    assert_eq!(said(ws.add_discovered(&discovered(Cloud::Aws))).0, "YugabyteDB is not an Amazon RDS engine");
     assert_eq!(
-        said(ws.add_discovered(&discovered(Cloud::Azure))).0,
+        said(ws.connections().add_discovered(&discovered(Cloud::Aws))).0,
+        "YugabyteDB is not an Amazon RDS engine"
+    );
+    assert_eq!(
+        said(ws.connections().add_discovered(&discovered(Cloud::Azure))).0,
         "YugabyteDB is not an Azure flexible-server engine"
     );
 
@@ -466,7 +488,7 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         };
         async move {
             observe_provider(workspace, culprit_core::ProviderReadKind::Probe, async |operation| {
-                workspace.test_connection(&new, operation).await
+                workspace.connections().test_draft(&new, operation).await
             })
             .await
             .unwrap_err()
@@ -485,15 +507,16 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
     assert_eq!(e.hint.as_deref(), Some("Add ?region=… to the connection"));
 
     let variable = "CULPRIT_ENGLISH_TEST_UNSET_PASSWORD";
-    ws.add_connection(NewConnection {
-        name: "from-env".into(),
-        input: "postgres://app@db.example:5432/shop".into(),
-        password_env: Some(variable.into()),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "from-env".into(),
+            input: "postgres://app@db.example:5432/shop".into(),
+            password_env: Some(variable.into()),
+            ..Default::default()
+        })
+        .unwrap();
     let e = observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.probe("from-env", operation).await
+        ws.connections().probe("from-env", operation).await
     })
     .await
     .unwrap_err();
@@ -589,14 +612,14 @@ fn scoped_connection_settings_keep_the_same_reply_and_do_not_write_for_an_exclud
         input: "postgres://reader@database.invalid/orders".into(),
         ..Default::default()
     };
-    ws.add_connection_in(draft).unwrap();
+    ws.connections().add(draft).unwrap();
     let settings = ConnectionSettings { environment: Environment::Development, security: None };
-    let legacy = ws.set_connection_settings("shop", &settings).unwrap();
-    let scoped = ws.set_connection_settings_in("shop", &settings).unwrap();
+    let legacy = ws.connections().set_settings("shop", &settings).unwrap();
+    let scoped = ws.connections().set_settings("shop", &settings).unwrap();
     assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&scoped).unwrap());
     assert_eq!(
-        serde_json::to_vec(&ws.connections().unwrap()).unwrap(),
-        serde_json::to_vec(&ws.connections_in().unwrap()).unwrap()
+        serde_json::to_vec(&ws.connections().list().unwrap()).unwrap(),
+        serde_json::to_vec(&ws.connections().list().unwrap()).unwrap()
     );
 
     let excluded = Workspace::open_in(
@@ -604,10 +627,10 @@ fn scoped_connection_settings_keep_the_same_reply_and_do_not_write_for_an_exclud
         Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
     );
     let other = ConnectionSettings { environment: Environment::Production, security: None };
-    let error = excluded.set_connection_settings_in("shop", &other).unwrap_err();
+    let error = excluded.connections().set_settings("shop", &other).unwrap_err();
     assert_eq!(error.message, "Can't tell which database engine this is");
     assert_eq!(error.hint.as_deref(), Some("postgres"));
-    assert_eq!(ws.connection("shop").unwrap().environment, Environment::Development);
+    assert_eq!(ws.connections().get("shop").unwrap().environment, Environment::Development);
 }
 
 #[cfg(unix)]

@@ -203,10 +203,8 @@ async fn wrong_saved_connection_or_shared_counter_dataset_refuses_before_the_nat
         let captured = Captured::from_source("shop", source, rows).await;
         let (_home, workspace, state) = captured.workspace(with_shared_counters(), SourceShutdown::Quiescent);
         workspace
-            .add_connection_in(crate::observed::fixture_reader(
-                "foreign-connection",
-                &captured.source().target.engine(),
-            ))
+            .connections()
+            .add(crate::observed::fixture_reader("foreign-connection", &captured.source().target.engine()))
             .unwrap();
         let analysis = captured.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
         let result = attach(

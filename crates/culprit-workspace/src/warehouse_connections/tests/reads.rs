@@ -200,7 +200,7 @@ async fn saved_archive_resources_then_around_incident_use_one_real_read_handle_a
         .await
         .unwrap();
     assert_eq!(report.database, resource.selector.database);
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections().list().unwrap().is_empty());
     assert_eq!(
         configured.load(Ordering::SeqCst),
         1,
@@ -270,7 +270,7 @@ async fn cancelled_or_expired_preparation_waiting_for_the_existing_handle_lock_c
             assert_eq!(secrets.reads.load(Ordering::SeqCst), 0);
             assert_eq!(configured.load(Ordering::SeqCst), 0);
             assert!(ws.warehouse.handles.lock().unwrap().is_empty());
-            assert!(ws.connections().unwrap().is_empty());
+            assert!(ws.connections().list().unwrap().is_empty());
         }
     }
 }
@@ -325,7 +325,7 @@ async fn saved_archive_artifact_read_reuses_the_same_independent_credentials_and
         WarehouseArtifactText::Complete { payload: telemetry::DefinitionPayload::Available { .. } }
     )));
     assert_eq!(configured.load(Ordering::SeqCst), 1);
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections().list().unwrap().is_empty());
 }
 #[tokio::test]
 async fn cancelled_or_removed_saved_route_cannot_publish_an_already_started_artifact_as_current() {
@@ -358,7 +358,7 @@ async fn cancelled_or_removed_saved_route_cannot_publish_an_already_started_arti
                 ErrorDetail::Delivery(DeliveryProblem::DestinationChanged)
             })
         );
-        assert!(ws.connections().unwrap().is_empty());
+        assert!(ws.connections().list().unwrap().is_empty());
     }
 }
 
