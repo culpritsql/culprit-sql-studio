@@ -2,7 +2,7 @@
 use super::owned_case;
 use crate::{
     conn::MsClient,
-    read::{Parameter, value_bytes},
+    read::Parameter,
     value::{Rec, Val},
 };
 use culprit_read::cancellation::CollectionCancellation;
@@ -152,7 +152,7 @@ impl Capture {
     }
     fn row(&mut self, row: &Rec) {
         self.rows = self.rows.saturating_add(1);
-        self.bytes = self.bytes.saturating_add(value_bytes(row));
+        self.bytes = self.bytes.saturating_add(row.value_bytes());
         if self.rows > MAX_CAPTURE_ROWS || self.bytes > MAX_CAPTURE_BYTES {
             self.limit = Some("rows or decoded bytes");
             return;

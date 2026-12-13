@@ -22,7 +22,7 @@ impl ResultTrace {
             Err(CollectionStop::RowLimit.error())
         } else if rows
             .iter()
-            .try_fold(0usize, |bytes, row| bytes.checked_add(value_bytes(row)))
+            .try_fold(0usize, |bytes, row| bytes.checked_add(row.value_bytes()))
             .is_none_or(|bytes| bytes > MAX_RESULT_VALUE_BYTES)
         {
             Err(CollectionStop::ByteLimit.error())

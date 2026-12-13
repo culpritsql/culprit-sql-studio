@@ -177,7 +177,7 @@ async fn drain_messages(
     mut output: ReadOutput,
 ) -> NativeResult<ReadRows> {
     tokio::pin!(stream);
-    let mut budget = culprit_read::ReadBudget::new(request.row_limit, request.byte_limit);
+    let mut budget = culprit_protocol::ReadBudget::new(request.row_limit, request.byte_limit);
     let mut failure: Option<NativeReadFailure> = None;
     let mut sets = 0;
     while let Some(message) = stream.next().await {
