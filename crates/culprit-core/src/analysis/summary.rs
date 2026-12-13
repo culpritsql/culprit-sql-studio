@@ -50,7 +50,7 @@ fn statement_inputs(query: &crate::QueryStat, lock_time: bool, planning_disabled
         plans: costs.and_then(|costs| costs.plans),
         planning_disabled,
         jit_ms: costs.and_then(|costs| costs.jit_ms),
-        lock_ms: if lock_time { query.observed_wait_ms(crate::telemetry::WaitClass::Lock) } else { None },
+        lock_ms: if lock_time { query.observed_wait_ms(culprit_model::WaitClass::Lock) } else { None },
         log_bytes,
         row_bytes: costs.and_then(|costs| costs.row_bytes),
         writes: log_bytes.is_some() && signals::is_write(query),
