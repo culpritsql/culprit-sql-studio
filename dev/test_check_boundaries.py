@@ -2929,7 +2929,9 @@ class ArchitectureCeilingTests(unittest.TestCase):
             }
             pub type AllowsRedirectTarget = fn(&str, &str, u16, &[(&str, &str)]) -> bool;
             pub struct PlanProfile { callback: fn(TypeParameters) -> Option<CheckSupport>, redirect: AllowsRedirectTarget }
-            pub struct ReportingProfile { activity: fn(&str, bool) -> SessionActivity }
+            pub type QueryLogDecoder = fn(&str) -> QueryLogStatus;
+            pub enum QueryLogStatus { Success, Failure(&'static str), Unknown }
+            pub struct ReportingProfile { activity: fn(&str, bool) -> SessionActivity, log: Option<QueryLogDecoder> }
             pub enum SessionActivity { Idle, Running }
             pub struct ServerPolicyInput<'a> { name: &'a str }
             pub type TypeParameters = Option<(u32, Option<u32>)>;
@@ -2947,6 +2949,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         for old, new, diagnostic in (
             ("witness: &str", "witness: &crate::Snapshot", "Snapshot is outside the profile type allow-list"),
             ("fn(TypeParameters)", "fn(crate::Snapshot)", "PlanProfile:.*Snapshot"),
+            ("fn(&str) -> QueryLogStatus", "fn(&str) -> crate::Snapshot", "profile type graph reaches crate::Snapshot"),
             ("fn(&str, &str, u16,", "fn(crate::Snapshot, &str, u16,", "profile type graph reaches crate::Snapshot"),
             ("Option<CheckSupport> { None }",
              "([u8; { 2 }], Option<crate::Snapshot>) { ([0; 2], None) }", "Profile::check:.*Snapshot"),
