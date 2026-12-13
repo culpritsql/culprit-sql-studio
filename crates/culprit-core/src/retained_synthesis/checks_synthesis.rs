@@ -178,7 +178,10 @@ pub struct NativeReplay<'a> {
 }
 
 impl SynthesisProjection for NativeReplay<'_> {
-    type Reply = DerivedDiagnosis;
+    type Session = SessionNativeContext;
+    type Cached = culprit_mssql::plan_cache::runtime::CachedStatementContext;
+    type Finding = crate::Finding;
+    type JobIdentity = crate::JobExecutionIdentity;
 
     fn context_issues(&self) -> Vec<DerivedContextIssue> {
         let catalogs =
@@ -203,22 +206,14 @@ impl SynthesisProjection for NativeReplay<'_> {
         Ok(evaluations)
     }
 
-    fn empty(description: DerivedDiagnosisDescription) -> DerivedDiagnosis {
-        DerivedDiagnosis { description, incidents: vec![], findings: vec![], changes: vec![] }
-    }
-
     fn project(
         self,
-        output: &mut DerivedDiagnosis,
+        description: &DerivedDiagnosisDescription,
         budget: &mut OutputBudget,
         evaluations: &mut dyn EvaluationSink,
-    ) -> Result<ProjectedEvidence> {
-        let description = &output.description;
-        let mut result = ProjectedEvidence::default();
-        if let Some(revisions) = &self.revisions {
-            output.incidents = incidents::project(&self, revisions, description, budget)?;
-            result.incidents = Some(output.incidents.len());
-        }
+    ) -> Result<ProjectedEvidence<Self>> {
+        let incidents =
+            self.revisions.as_ref().map(|batch| incidents::project(&self, batch, description, budget)).transpose()?;
         let Self {
             selection,
             revisions: _,
@@ -250,30 +245,18 @@ impl SynthesisProjection for NativeReplay<'_> {
         } else if let Some(projection) = primary_settings {
             settings::findings(*projection, &mut context)?;
         }
-        if context.evaluated {
-            output.findings = context.rows.finish();
-            result.findings = Some(output.findings.len());
-        }
-        output.changes = match changes.comparison {
+        let findings = context.evaluated.then(|| context.rows.finish());
+        let mut changes = match changes.comparison {
             Some(settings) => changes::project_in(settings, description, builder, engine, budget)?,
             None => Vec::new(),
         };
         if let Some(comparison) = replication {
-            output.changes.extend(comparison.project(description, engine, budget)?);
+            changes.extend(comparison.project(description, engine, budget)?);
         }
         if let Some(plan) = job_executions {
-            output.changes.extend(plan.project(description, engine, budget)?);
+            changes.extend(plan.project(description, engine, budget)?);
         }
-        result.changes = output.changes.len();
-        Ok(result)
-    }
-
-    fn description(output: &mut DerivedDiagnosis) -> &mut DerivedDiagnosisDescription {
-        &mut output.description
-    }
-
-    fn validate(output: &DerivedDiagnosis) -> Result<()> {
-        output.validate()
+        Ok(ProjectedEvidence { incidents, findings, changes })
     }
 }
 

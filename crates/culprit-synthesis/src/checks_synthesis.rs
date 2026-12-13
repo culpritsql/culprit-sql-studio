@@ -15,9 +15,16 @@ use culprit_model::{
 };
 use culprit_protocol::{
     MAX_SYNTHESIS_CAPTURES, ReplayOrigin, ReplaySource, SynthesisProjection,
-    derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference},
+    derived_diagnosis::{DerivedDiagnosis, DerivedDiagnosisDescription, DerivedInputReference},
     synthesis_output_budget::OutputBudget,
 };
+
+pub type SynthesisOutput<P> = DerivedDiagnosis<
+    <P as SynthesisProjection>::Session,
+    <P as SynthesisProjection>::Cached,
+    <P as SynthesisProjection>::Finding,
+    <P as SynthesisProjection>::JobIdentity,
+>;
 
 pub struct SynthesisRequest<'a, D: OriginalProjectionTypes> {
     pub originals: &'a [&'a dyn OriginalProjection<D>],
@@ -34,7 +41,7 @@ pub struct SynthesisRequest<'a, D: OriginalProjectionTypes> {
 pub fn analyze_originals_in<'a, D, P>(
     request: SynthesisRequest<'a, D>,
     prepare: impl FnOnce(SelectedOriginals<'a, D>, &'a Roster) -> Result<P>,
-) -> Result<P::Reply>
+) -> Result<SynthesisOutput<P>>
 where
     D: OriginalProjectionTypes + 'a,
     D::Source: ReplaySource,
@@ -62,28 +69,28 @@ where
     })
 }
 
-fn publish<P: SynthesisProjection>(mut description: DerivedDiagnosisDescription, projection: P) -> Result<P::Reply> {
-    let mut output = P::empty(description.clone());
+fn publish<P: SynthesisProjection>(
+    mut description: DerivedDiagnosisDescription,
+    projection: P,
+) -> Result<SynthesisOutput<P>> {
+    let mut output = SynthesisOutput::<P>::empty(description.clone());
     let mut budget = OutputBudget::for_replay(&output)?;
     let mut evaluations = crate::evaluation::Evaluations::default();
-    let projected = projection.project(&mut output, &mut budget, &mut evaluations)?;
-    if projected.incidents.is_some() {
+    let projected = projection.project(&description, &mut budget, &mut evaluations)?;
+    if let Some(incidents) = projected.incidents {
+        output.incidents = incidents;
         description.output_coverage.incidents = DerivedOutputCoverage::Evaluated;
     }
-    if projected.findings.is_some() {
+    if let Some(findings) = projected.findings {
+        output.findings = findings;
         description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
     }
+    output.changes = projected.changes;
     description.finding_evaluations = evaluations.finish();
-    let count = |n: usize| u32::try_from(n).map_err(|_| DeliveryProblem::Capacity.error());
-    description.counts = DerivedDiagnosisCounts {
-        incidents: count(projected.incidents.unwrap_or_default())?,
-        findings: count(projected.findings.unwrap_or_default())?,
-        changes: count(projected.changes)?,
-    };
-    let header = P::description(&mut output);
-    budget.admit_header_growth(header, &description)?;
-    *header = description;
-    P::validate(&output)?;
+    description.counts = output.counts().ok_or_else(|| DeliveryProblem::Capacity.error())?;
+    budget.admit_header_growth(&output.description, &description)?;
+    output.description = description;
+    output.validate()?;
     Ok(output)
 }
 
