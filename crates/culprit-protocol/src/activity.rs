@@ -7,6 +7,9 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// Location of the original statement in a captured activity record.
+pub const ACTIVITY_STATEMENT_POINTER: &str = "/record/data/statement";
+
 /// Source identifier for a native census of active database sessions.
 pub const ACTIVITY_SESSIONS_SOURCE: &str = "sessions";
 

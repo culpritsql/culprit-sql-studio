@@ -9,14 +9,15 @@ use serde_json::{Map, Value, json};
 use culprit_evidence::analytical::{
     payloads::PayloadInventory,
     schema::{
+        activity::Activity,
         control::Connection,
+        definitions::{PlanDefinition, QueryDefinition},
         derived::Diagnosis,
         facts::NativeFact,
         queries::{Runtime, Waits},
         samples::{Resource, Setting, WaitCounter},
     },
 };
-mod queries;
 
 pub fn decode_record(
     source: &CollectionDescription,
@@ -30,7 +31,7 @@ pub fn decode_record(
             Decoded::Record(Box::new(TelemetryRecord::WaitCounter(WaitCounter::decode(values)?)))
         }
         TelemetryStream::SettingObservations => Decoded::Record(Box::new(setting(values)?)),
-        TelemetryStream::ActivityObservations => activity(&payloads)?,
+        TelemetryStream::ActivityObservations => Activity::decode(&payloads)?.map(TelemetryRecord::from),
         TelemetryStream::OperationalSamples
         | TelemetryStream::ObjectDefinitions
         | TelemetryStream::ReplicationSamples
@@ -51,13 +52,13 @@ pub fn decode_record(
             Decoded::Record(Box::new(record))
         }
         TelemetryStream::CollectorConnections => {
-            let connection = Connection::read(values).details.decode()?;
+            let connection = Connection::decode(values)?;
             Decoded::Record(Box::new(TelemetryRecord::CollectorConnection(connection)))
         }
         TelemetryStream::QueryRuntime => Runtime::decode(values)?.map(TelemetryRecord::QueryRuntime),
         TelemetryStream::QueryWaits => Waits::decode(values)?.map(TelemetryRecord::QueryWaits),
-        TelemetryStream::QueryDefinitions => queries::query(values, &payloads)?,
-        TelemetryStream::PlanDefinitions => queries::plan(values, &payloads)?,
+        TelemetryStream::QueryDefinitions => QueryDefinition::decode(&payloads)?.map(TelemetryRecord::QueryDefinition),
+        TelemetryStream::PlanDefinitions => PlanDefinition::decode(&payloads)?.map(TelemetryRecord::PlanDefinition),
         _ => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
     };
     let record = match native {
@@ -133,15 +134,6 @@ fn resources(source: &CollectionDescription, values: &Map<String, Value>) -> Res
         return Err(locate_error!(invalid(), "evidence.resource_sample.projection_matches_original"));
     }
     Ok(TelemetryRecord::ResourceSample(row))
-}
-
-fn activity(references: &PayloadInventory<'_>) -> Result<Decoded<TelemetryRecord>> {
-    let facts = match references.activity_facts()? {
-        Decoded::Record(facts) => *facts,
-        Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
-    };
-    let row: ActivityObservation = serde_json::from_value(facts).map_err(|_| locate_error!(invalid()))?;
-    Ok(Decoded::Record(Box::new(TelemetryRecord::from(row))))
 }
 
 fn invalid() -> culprit_model::Error {

@@ -3,7 +3,10 @@
 
 use super::schema::{ProjectedRow, activity::Activity, capture::DefinitionInventory, cell};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, plan::DefinitionPayload};
-use culprit_protocol::{DecodedProjection as Decoded, DefinitionReference, EvidenceGapReason};
+use culprit_protocol::{
+    DecodedProjection as Decoded, DefinitionReference, EvidenceGapReason,
+    activity::{ACTIVITY_STATEMENT_POINTER, ActivityPoint},
+};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,6 +38,23 @@ impl PreparedPayloads {
             references.push(Reference { location: field.pointer, public });
         }
         Ok(Self { references })
+    }
+    /// Only a single prepared SQL reference may replace the original activity statement.
+    /// The public facts and the separately published inventory must contain the same reference.
+    pub(super) fn activity_facts<Session: serde::Serialize, Lock: serde::Serialize>(
+        &self,
+        row: &ActivityPoint<Session, Lock>,
+    ) -> Result<Value> {
+        let [reference] = self.references.as_slice() else {
+            return Err(locate_error!(invalid(), "evidence.projection.activity"));
+        };
+        if reference.location != ACTIVITY_STATEMENT_POINTER {
+            return Err(locate_error!(invalid(), "evidence.projection.activity"));
+        }
+        let mut facts = cell(row)?;
+        *facts.get_mut("statement").ok_or_else(|| locate_error!(invalid(), "evidence.projection.activity"))? =
+            reference.public.clone();
+        Ok(facts)
     }
     pub fn withhold_subtree(&mut self, root: &str) {
         self.references.retain(|reference| {
@@ -100,7 +120,7 @@ impl<'row> PayloadInventory<'row> {
         self.values
     }
 
-    pub fn definition(&self, pointer: &str) -> Result<Decoded<DefinitionPayload>> {
+    pub(super) fn definition(&self, pointer: &str) -> Result<Decoded<DefinitionPayload>> {
         if self.pointers.len() != 1 {
             return Err(locate_error!(invalid()));
         }
@@ -127,18 +147,18 @@ impl<'row> PayloadInventory<'row> {
         Ok(Decoded::Record(Box::new(details)))
     }
 
-    pub fn activity_facts(&self) -> Result<Decoded<Value>> {
+    pub(super) fn activity_facts(&self) -> Result<Decoded<Value>> {
         let mut facts = Activity::read(self.values)
             .activity_facts
             .value()?
             .as_object()
             .cloned()
             .ok_or_else(|| locate_error!(invalid()))?;
-        let statement = match self.definition("/record/data/statement")? {
+        let statement = match self.definition(ACTIVITY_STATEMENT_POINTER)? {
             Decoded::Record(statement) => statement,
             Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
         };
-        let original = self.pointers.get("/record/data/statement").ok_or_else(|| locate_error!(invalid()))?;
+        let original = self.pointers.get(ACTIVITY_STATEMENT_POINTER).ok_or_else(|| locate_error!(invalid()))?;
         if facts.get("statement") != Some(*original) {
             return Err(locate_error!(invalid()));
         }
