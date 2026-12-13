@@ -14,7 +14,6 @@ pub(super) mod hyperscale_log_components;
 pub(super) mod index_configuration;
 pub(super) mod indexed_views;
 pub(super) mod managed_instance_resources;
-pub(super) mod memory_failures;
 pub(super) mod page_task_holders;
 pub(super) mod page_wait_writers;
 pub(super) mod page_waits;

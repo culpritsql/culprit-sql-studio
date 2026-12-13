@@ -3,14 +3,11 @@
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
-use crate::{collected_resource_analysis::CollectedRetainedFailureAnalysis, telemetry::*};
+use crate::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::original_projection::OriginalProjection;
-use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_model::{coverage::SourceOutcome, locate_error};
-use culprit_mssql::memory_failures::MemoryFailureSnapshot;
-use culprit_protocol::{CollectionTarget, TelemetryStream};
 mod incident_history;
 mod mssql;
 mod mysql;
@@ -18,7 +15,6 @@ pub use incident_history::{incident_history, incident_history_in};
 mod source_overhead;
 pub use source_overhead::{source_overhead, source_overhead_in};
 mod state;
-use culprit_model::coverage::read_outcome;
 use state::CapturedState;
 mod activity;
 mod blocking;
@@ -106,114 +102,11 @@ pub fn catalog_section_in(capture: &EvidenceCapture, roster: &Roster) -> Result<
     .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())
 }
 
-pub use mssql::memory_failures::{memory_failures, memory_failures_from_original, memory_failures_in};
-fn native_failures_target(
-    source: &CollectionDescription,
-) -> Result<(&StateSnapshotDescription, Option<SharedResourceIdentity>)> {
-    let native = source.observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    if native.dataset != SnapshotDataset::NativeFailures
-        || native.dataset.stream() != TelemetryStream::OperationalSamples
-    {
-        return Err(DeliveryProblem::UnsupportedSchema.error());
-    }
-    let resource = match &source.target {
-        CollectionTarget::Shared(resource) if resource.kind == SharedResourceKind::Instance => Some(resource.clone()),
-        CollectionTarget::Database(database)
-            if culprit_mssql::native_failures::extended_events::owns_database_events(database, &source.source) =>
-        {
-            None
-        }
-        _ => return Err(DeliveryProblem::UnsupportedSchema.error()),
-    };
-    Ok((native, resource))
-}
-
-/// Only exact declared operational rows from this authenticated capture are admitted. Current sessions and
-/// neighboring captures are never consulted to fill missing query, resource-owner or native-clock information.
-pub fn native_failures(capture: &EvidenceCapture) -> Result<CollectedRetainedFailureAnalysis> {
-    native_failures_impl(capture, None)
-}
-
-pub fn native_failures_in(
-    capture: &EvidenceCapture,
-    roster: &culprit_model::Roster,
-) -> Result<CollectedRetainedFailureAnalysis> {
-    native_failures_impl(capture, Some(roster))
-}
-
-fn native_failures_impl(
-    capture: &EvidenceCapture,
-    roster: Option<&culprit_model::Roster>,
-) -> Result<CollectedRetainedFailureAnalysis> {
-    if !capture.families().contains(&EvidenceFamily::OperationalSamples) {
-        return Err(DeliveryProblem::UnsupportedSchema.error());
-    }
-    native_failures_target(capture.source())?;
-    let original = capture.verified_original()?;
-    let report = native_failures_from_original_impl(&original, roster)?;
-    Ok(CollectedRetainedFailureAnalysis {
-        context: culprit_evidence::original_projection::context::from_capture(capture),
-        report,
-    })
-}
-
-pub fn native_failures_from_original(
-    original: &dyn culprit_evidence::original_projection::OriginalProjection<NativeProjection>,
-) -> Result<crate::RetainedFailureReport> {
-    native_failures_from_original_impl(original, None)
-}
-
-fn native_failures_from_original_impl(
-    original: &dyn culprit_evidence::original_projection::OriginalProjection<NativeProjection>,
-    roster: Option<&culprit_model::Roster>,
-) -> Result<crate::RetainedFailureReport> {
-    let source = original.source();
-    let (native, resource) = native_failures_target(source)?;
-    if !original.selected_streams().any(|stream| stream == TelemetryStream::OperationalSamples) {
-        return Err(DeliveryProblem::UnsupportedSchema.error());
-    }
-    if !source.target.is_valid() || !native.is_valid() {
-        return Err(locate_error!(invalid()));
-    }
-    let [coverage] = native.sources.as_slice() else {
-        return Err(locate_error!(invalid()));
-    };
-    let mut observations = Vec::new();
-    for record in original.records() {
-        let TelemetryRecord::Operational(observation) = &record.row().record else {
-            return Err(locate_error!(invalid()));
-        };
-        if !observation.is_valid() || !native.sources.iter().any(|entry| entry.source == observation.source) {
-            return Err(locate_error!(invalid()));
-        }
-        if observation.source != coverage.source {
-            continue;
-        }
-        observations.push(observation.clone());
-    }
-    let source_outcome = read_outcome(coverage, observations.len(), original.is_read_complete())?;
-    let engine = match roster {
-        Some(roster) => {
-            let rows = || original.records().iter().map(|record| record.row());
-            culprit_evidence::original_projection::validate_native_records(source, rows())?;
-            culprit_evidence::original_projection::admit_records_in(source, rows(), roster)?;
-            roster.require(&source.target.engine())?.id()
-        }
-        None => source.target.engine(),
-    };
-    let evidence = crate::facts::EngineFact::native_failures_from_observations(
-        engine,
-        coverage.source.clone(),
-        native.observed_from.clone(),
-        native.observed_until.clone(),
-        resource,
-        &observations,
-    )
-    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    let mut report = culprit_core::analysis::native_failures::explain(&evidence, Some(&source_outcome))?;
-    report.qualify_incident_input(source);
-    Ok(report)
-}
+mod failures;
+pub use failures::{
+    memory_failures, memory_failures_from_original, memory_failures_in, native_failures, native_failures_from_original,
+    native_failures_in,
+};
 
 fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()

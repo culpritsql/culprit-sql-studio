@@ -79,7 +79,7 @@ async fn authenticated_memory_failures_reuse_scan_explanations_without_inventing
             reason: culprit_protocol::DiagnosticInputIneligibility::OriginalSourceUnavailable
         }
     );
-    expected.qualify_incident_input(&source);
+    expected.qualify_incident_input(diagnostic_original_input_qualification(Some(&source)));
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
@@ -214,7 +214,7 @@ async fn custom_source_identity_keeps_authenticated_native_coverage_without_an_e
     .memory_failures()
     .cloned()
     .unwrap();
-    expected.qualify_incident_input(&source);
+    expected.qualify_incident_input(diagnostic_original_input_qualification(Some(&source)));
     let fixture = Fixture::new(source.clone(), records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     let analysis = collected_resources::memory_failures(&capture).unwrap();
