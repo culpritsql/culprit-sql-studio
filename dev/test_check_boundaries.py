@@ -5725,7 +5725,7 @@ class SemanticBoundaryTests(unittest.TestCase):
             (native, "Ok(from_reader(io, host", "Ok(from_reader(unused, host"),
             (native, "Box::new(FrozenReader::bind", "Box::new(OtherReader::bind"),
             (native, "bind(io, capture)", "bind(io, other)"),
-            (native, "cleanup::{Capture,", "cleanup::{Other,"),
+            (native, "operations::reads::cleanup::Capture", "operations::reads::cleanup::Other"),
             ("crates/engines/mssql/knowledge/src/operations/reads/cleanup.rs",
              "type Frame = CleanupRead", "type Frame = OtherFrame"),
             (projection, "|read, _| bind_cleanup(read)", "|read, _| bind_cleanup(other)"),
