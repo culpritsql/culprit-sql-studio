@@ -12,6 +12,7 @@ mod native_tests;
 mod output;
 pub(crate) mod qualification;
 pub(crate) mod session_work;
+use culprit_mssql_knowledge::query_store::reads::plan_transport::PlanColumn;
 use output::Output;
 pub(crate) use output::ReadBatch;
 use std::{sync::Arc, time::Duration};
@@ -702,10 +703,7 @@ async fn read(
                 if sets > 1 {
                     return Err(ReadError::Stopped(CollectionStop::InvalidPage));
                 }
-                plan_decoder = crate::query_store::plan_transport::Decoder::for_columns(
-                    metadata.columns().iter().map(|c| c.name()),
-                    &parameters,
-                )?;
+                plan_decoder = PlanColumn::for_columns(metadata.columns().iter().map(|c| c.name()), &parameters)?;
             }
             QueryItem::Row(row) => {
                 // Receiver release is paired with cancellation. Continue consuming the existing response during
@@ -716,7 +714,7 @@ async fn read(
                 budget.row_started().map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
                 let mut row = crate::value::from_tds(&row);
                 if let Some(decoder) = &plan_decoder {
-                    decoder.decode(&mut row)?;
+                    decoder.restore(&mut row, crate::query_store::plan_transport::inflate)?;
                 }
                 progress.rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let row_bytes = row.value_bytes();
