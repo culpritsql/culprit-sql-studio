@@ -1,6 +1,12 @@
 //! Catalog identity by component, independent of how each engine parses a quoted identifier.
 use std::collections::HashMap;
 
+use culprit_check_kit::statement_handle::write_destination;
+use culprit_model::plan::{NodeKind, PortablePlan};
+use culprit_model::sql::{ReadDestination, read_destination_for_grammar};
+use culprit_model::{PlanRelationName, Profile};
+use culprit_plans::insights::relational_input_kind;
+
 /// Identifier punctuation is part of the name. Keep the two components separate
 /// even when a rendered schema or table contains a dot.
 pub(crate) type TableKey = (String, String);
@@ -44,6 +50,51 @@ impl TableCatalogIndex {
             None => self.leaf.get(&name),
         }
         .copied()
+    }
+}
+
+/// All relations needed to attribute a statement. A modification names its
+/// destination, while a read needs evidence for every accessed table.
+pub(crate) enum StatementTables<'a> {
+    Write(PlanRelationName),
+    Read(Vec<&'a PlanRelationName>),
+}
+
+impl<'a> StatementTables<'a> {
+    pub(crate) fn resolve(text: &str, plan: Option<&'a PortablePlan>, profile: &Profile) -> Option<Self> {
+        if plan.is_some_and(|plan| &plan.engine != profile.id) {
+            return None;
+        }
+        let grammar = profile.grammar();
+        if let Some(target) = write_destination(text, plan, grammar, |name| Some(name.clone())) {
+            return Some(Self::Write(target));
+        }
+        let plan = plan?;
+        if read_destination_for_grammar(text, grammar)? != ReadDestination::Client {
+            return None;
+        }
+        let mut tables = Vec::new();
+        for node in plan.nodes() {
+            if node.kind == NodeKind::Modify || relational_input_kind(node).is_some() {
+                return None;
+            }
+            if let Some(name) = node.advice_relation(profile.plan) {
+                tables.push(name);
+            } else if matches!(node.kind, NodeKind::Scan | NodeKind::Seek | NodeKind::Lookup)
+                || node.names.relation.is_some()
+            {
+                return None;
+            }
+        }
+        (!tables.is_empty()).then_some(Self::Read(tables))
+    }
+
+    pub(crate) fn relations(&self) -> impl Iterator<Item = &PlanRelationName> {
+        let (target, reads) = match self {
+            Self::Write(name) => (Some(name), &[][..]),
+            Self::Read(names) => (None, names.as_slice()),
+        };
+        target.into_iter().chain(reads.iter().copied())
     }
 }
 

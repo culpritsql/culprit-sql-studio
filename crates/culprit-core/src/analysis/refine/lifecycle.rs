@@ -196,6 +196,38 @@ mod tests {
     }
 
     #[test]
+    fn a_read_needs_the_local_identity_of_every_access_before_withholding_a_fix() {
+        let (mut snapshot, finding) = scenario();
+        let mut query = snapshot.queries()[0].clone();
+        let plan = query.plan.take().unwrap();
+        query.text = "SELECT * FROM shop.old_table JOIN shop.older ON old_table.id=older.id".into();
+        let mut wire = plan.portable().clone();
+        wire.root.kind = culprit_model::plan::NodeKind::Scan;
+        wire.root.object = Some("shop.old_table".into());
+        wire.root.names.relation = crate::analysis::plan_fixture::relation("shop.old_table");
+        wire.root.children.clear();
+        let mut child = wire.root.clone();
+        child.id += 1;
+        child.object = Some("shop.older".into());
+        for (relation, gone) in [
+            (crate::analysis::plan_fixture::relation("shop.older"), true),
+            (crate::analysis::plan_fixture::relation("shop.orders"), false),
+            (crate::analysis::plan_fixture::relation("other.shop.older"), false),
+            (None, false),
+        ] {
+            child.names.relation = relation.clone();
+            wire.root.children = vec![child.clone()];
+            query.plan =
+                Some(culprit_portable_roster::BuiltinPlan::from_parts(wire.clone(), plan.native().cloned()).unwrap());
+            snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
+            let mut selected = vec![finding.clone()];
+            Rule(Policy::Gone).refine_fixture(&snapshot, &mut selected);
+            assert_eq!(selected[0].facts.base.nothing_to_check == Some(NothingToCheck::Gone), gone, "{relation:?}");
+            assert_eq!(selected[0].fix.as_ref().unwrap().sql.is_none(), gone);
+        }
+    }
+
+    #[test]
     fn history_is_decided_and_applied_before_any_words_change() {
         let (s, f) = scenario();
         let mut findings = vec![f.clone()];

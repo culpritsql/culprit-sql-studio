@@ -4,8 +4,7 @@
 
 use std::fmt::Write;
 
-use culprit_check_kit::statement_handle::{first_verb, names_table, write_targets_for_portable};
-use culprit_model::catalog::ForeignKey;
+use culprit_check_kit::statement_handle::first_verb;
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{
     AdviceDisposition, ApplicationAdvice, BriefRules, Category, Finding, FindingRole, FixActionKind, FixStatementClass,
@@ -19,6 +18,7 @@ use culprit_plans::insights::PlanInput;
 use super::BriefInput;
 use crate::heavy_query::IdleKind;
 use crate::refine::PortableFacts;
+use crate::table_catalog::StatementTables;
 
 /// What a coding agent does about the finding in the project: where the change lives (the application's statements, its
 /// schema, the server's settings, the database's upkeep, the connection pool) and whether there is one to make. Only for
@@ -784,10 +784,7 @@ fn wait_investigation<'a, P, C, V, W, Facts: PortableFacts>(
         return None;
     }
     match finding.facts.portable().refine_role {
-        Some(FindingRole::UnstableQuery | FindingRole::ParameterSensitive) => Some(Waited::SlowRuns {
-            written: written_tables(app, input.profile, input.plan_for_query),
-            referenced: referenced_tables(input.foreign_keys, app, input.profile, input.plan_for_query),
-        }),
+        Some(FindingRole::UnstableQuery | FindingRole::ParameterSensitive) => Some(slow_run_tables(input, app)),
         // A lock total establishes waiting, not its resource, holder or exclusive cause.
         Some(FindingRole::LockTime) => Some(Waited::Locks),
         Some(FindingRole::HeavyQuery) => match (input.idle_kind)(app.first()?)? {
@@ -861,53 +858,45 @@ fn quotes_its_statement<Facts: PortableFacts>(finding: &Finding<Facts>) -> bool 
     finding.facts.portable().advice.statement_quote == Some(StatementQuote::Caveat)
 }
 
-/// "`public.apps`": the tables an insert's foreign keys reference, whose rows it checks and share-locks.
-fn referenced_tables<'a, P, C, V, W>(
-    foreign_keys: &[ForeignKey],
-    app: &[&'a QueryStat<P, C, V, W>],
-    profile: &Profile,
-    plan_for_query: &dyn Fn(&'a QueryStat<P, C, V, W>) -> Option<PlanInput<'a>>,
-) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for q in app.iter().filter(|q| first_verb(main_statement(&q.text)).is_some_and(|(_, v)| v == "insert")) {
-        for target in write_targets_for_portable(q, plan_for_query(q).map(PlanInput::wire), || profile.grammar()) {
-            for k in foreign_keys.iter().filter(|k| names_table(&target, &k.schema, &k.table)) {
-                let name = format!("{}.{}", k.ref_schema, k.ref_table);
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-            }
-        }
-    }
-    names
-}
-
-/// "`public.app_salts`": the tables the statements write (`write_targets`: their plans' modifications, else their
-/// text's target), else the tables their plans read; "the same tables" when nothing names one.
-fn written_tables<'a, P, C, V, W>(
-    app: &[&'a QueryStat<P, C, V, W>],
-    profile: &Profile,
-    plan_for_query: &dyn Fn(&'a QueryStat<P, C, V, W>) -> Option<PlanInput<'a>>,
-) -> Vec<String> {
-    let mut found: Vec<String> = app
-        .iter()
-        .flat_map(|q| write_targets_for_portable(q, plan_for_query(q).map(PlanInput::wire), || profile.grammar()))
-        .collect();
-    if found.is_empty() {
-        found = app
-            .iter()
-            .filter_map(|q| plan_for_query(q).map(PlanInput::wire))
-            .flat_map(|p| p.nodes())
-            .filter_map(|n| n.object.clone())
-            .collect();
-    }
-    let mut names: Vec<String> = Vec::new();
-    for name in found {
+/// A slow statement points to its write destination or, in the absence of
+/// identified writes, to the tables its plan reads. Foreign keys on a local
+/// insert can also identify the parent rows checked by the database.
+fn slow_run_tables<'a, P, C, V, W>(input: &BriefInput<'a, P, C, V, W>, app: &[&'a QueryStat<P, C, V, W>]) -> Waited {
+    fn record(names: &mut Vec<String>, name: String) {
         if !names.contains(&name) {
             names.push(name);
         }
     }
-    names
+
+    let grammar = input.profile.grammar();
+    let mut written = Vec::new();
+    let mut read = Vec::new();
+    let mut referenced = Vec::new();
+    for query in app {
+        let plan = (input.plan_for_query)(query).map(PlanInput::wire);
+        let Some(tables) = StatementTables::resolve(&query.text, plan, input.profile) else { continue };
+        match tables {
+            StatementTables::Read(tables) => {
+                for name in tables {
+                    record(&mut read, culprit_model::plan::format_plan_relation_for_grammar(name, grammar));
+                }
+            }
+            StatementTables::Write(target) => {
+                record(&mut written, culprit_model::plan::format_plan_relation_for_grammar(&target, grammar));
+                if !matches!(first_verb(main_statement(&query.text)), Some((0, "insert"))) {
+                    continue;
+                }
+                for key in input.foreign_keys.iter().filter(|key| key.table == target.relation.as_str()) {
+                    if (input.table_target)(&key.schema, &key.table).matches_relation(&target) {
+                        let schema = culprit_model::plan::format_plan_ident_for_grammar(&key.ref_schema, grammar);
+                        let table = culprit_model::plan::format_plan_ident_for_grammar(&key.ref_table, grammar);
+                        record(&mut referenced, format!("{schema}.{table}"));
+                    }
+                }
+            }
+        }
+    }
+    Waited::SlowRuns { written: if written.is_empty() { read } else { written }, referenced }
 }
 
 fn named_tables(tables: &[String]) -> String {

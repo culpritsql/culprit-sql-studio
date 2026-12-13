@@ -183,14 +183,6 @@ impl TableTarget {
     }
 }
 
-/// Whether an object name as an engine writes it (`[app].[orders]`, `"public"."orders"`, `db.dbo.orders`, `orders`)
-/// names `schema.table`.
-pub fn names_table(object: &str, schema: &str, table: &str) -> bool {
-    let o = object.to_ascii_lowercase().replace(['[', ']', '"', '`'], "");
-    let qualified = format!("{schema}.{table}").to_ascii_lowercase();
-    o == qualified || o.ends_with(&format!(".{qualified}")) || o == table.to_ascii_lowercase()
-}
-
 pub fn is_write_statement(text: &str) -> bool {
     let verb = main_statement(text).split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
     ["insert", "update", "delete", "merge", "copy", "replace", "upsert"]
@@ -216,31 +208,6 @@ pub fn first_verb(text: &str) -> Option<(usize, &'static str)> {
                 .map(|(at, _)| (at, k))
         })
         .min_by_key(|(at, _)| *at)
-}
-
-/// A dotted display label is only available when identifiers contain no embedded dots.
-pub fn write_target_in(text: &str, grammar: &GrammarProfile) -> Option<String> {
-    let relation = write_relation_for_grammar(text, grammar)?;
-    let parts = relation.qualified_parts().unwrap_or_else(|| vec![relation.relation.as_str()]);
-    parts.iter().all(|part| !part.contains('.')).then(|| parts.join(".").to_ascii_lowercase())
-}
-
-/// Display labels of the tables a write names. Decisions use the typed relation lookup.
-pub fn write_targets_for_portable<'g, P, C, V, W>(
-    q: &QueryStat<P, C, V, W>,
-    plan: Option<&culprit_model::plan::PortablePlan>,
-    grammar: impl FnOnce() -> &'g GrammarProfile,
-) -> Vec<String> {
-    let modified: Vec<String> = plan
-        .into_iter()
-        .flat_map(|p| p.nodes())
-        .filter(|n| n.kind == NodeKind::Modify)
-        .filter_map(|n| n.object.clone())
-        .collect();
-    if !modified.is_empty() {
-        return modified;
-    }
-    write_target_in(&q.text, grammar()).into_iter().collect()
 }
 
 /// A preparation step can replace a plan after pipeline admission, and a public check can be
