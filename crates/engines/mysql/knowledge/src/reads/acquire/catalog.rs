@@ -9,7 +9,7 @@ use crate::catalog::{
 };
 use crate::reads::session::Value;
 use crate::{
-    probe::Probe,
+    probe::{GrantSource, Probe},
     reads::Flavor,
     reads::native::catalog::{self, Kind},
     reads::session::{QueryRead, SameConnection},
@@ -17,9 +17,9 @@ use crate::{
     reads::variables as vars,
 };
 use culprit_model::{
-    Result,
+    Capability, MissingCapability, Result,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
-    t,
+    message,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
@@ -133,12 +133,12 @@ struct IndexUsage {
 
 type UsageByIndex = HashMap<(String, String), Option<IndexUsage>>;
 
-/// Indexes with their key columns, size and usage since the server started. The note explains missing usage counters.
+/// An index catalog remains useful when the separate read of its usage counters fails.
 pub async fn indexes(
     conn: &mut impl crate::reads::session::QueryRead,
     db: &str,
     probe: &Probe,
-) -> Result<(Vec<IndexStat>, Option<String>)> {
+) -> Result<(Vec<IndexStat>, Option<MissingCapability>)> {
     let sql = catalog::indexes_query(probe.flavor, &probe.version, true);
     let rows = query_with(conn, &sql, vec![Value::from(db)]).await?;
     let mut engines = crate::catalog::TableEngines::default();
@@ -147,7 +147,7 @@ pub async fn indexes(
         let engine = row.native_text("engine")?.unwrap_or_default();
         engines.record(&table, &engine);
     }
-    let (usage, usage_note) = if probe.performance_schema {
+    let (usage, missing_usage) = if probe.performance_schema {
         match query_with(conn, INDEX_USAGE_SQL, vec![Value::from(db)]).await {
             Ok(rows) => (
                 unique_measurements(rows.into_iter().map(|row| {
@@ -156,12 +156,22 @@ pub async fn indexes(
                 })),
                 None,
             ),
-            Err(e) => (HashMap::new(), Some(t!("provider.mysql.indexes.usage_failed", error = e.message))),
+            Err(error) => {
+                let reason = message!("provider.mysql.indexes.usage_failed", error = error.message_source());
+                let mut missing = MissingCapability::new(Capability::IndexUsage, reason);
+                if let Some(grant) = probe.read_grant(GrantSource::PerformanceSchema, &error) {
+                    missing = missing.with_action(grant, None);
+                }
+                (HashMap::new(), Some(missing))
+            }
         }
     } else if probe.userstat == Some(true) {
         match userstat_usage(conn, db, &rows).await {
             Ok(usage) => (usage, None),
-            Err(e) => (HashMap::new(), Some(t!("provider.mysql.indexes.userstat_failed", error = e.message))),
+            Err(error) => {
+                let reason = message!("provider.mysql.indexes.userstat_failed", error = error.message_source());
+                (HashMap::new(), Some(MissingCapability::new(Capability::IndexUsage, reason)))
+            }
         }
     } else {
         (HashMap::new(), None)
@@ -228,7 +238,7 @@ pub async fn indexes(
             counters_since: None,
         });
     }
-    Ok((out, usage_note))
+    Ok((out, missing_usage))
 }
 
 /// Attach optional measurements only after the scan has acquired its required definitions and usage.

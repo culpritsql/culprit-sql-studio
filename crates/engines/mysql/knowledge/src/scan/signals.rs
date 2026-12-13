@@ -17,15 +17,8 @@ use crate::{
 
 const PICOS_PER_MS: f64 = 1_000_000_000.0;
 
-pub const PS_GRANT: &str = "GRANT SELECT ON performance_schema.* TO";
-pub const SLOW_LOG_GRANT: &str = "GRANT SELECT ON mysql.slow_log TO";
 pub const PERMISSION_GRANT_HINT: &str =
     "GRANT PROCESS ON *.* TO <user>; GRANT SELECT ON performance_schema.* TO <user>;";
-
-pub fn statement_permission_hint(performance_schema: bool, grant_target: &str) -> String {
-    let grant = if performance_schema { PS_GRANT } else { SLOW_LOG_GRANT };
-    format!("{grant} {grant_target};")
-}
 
 pub const HISTORY_ERROR_TABLES: [&str; 2] = ["events_statements_history", "events_statements_history_long"];
 
