@@ -275,7 +275,7 @@ impl<R: SqlServerSession> Reader<R> {
     }
 
     fn acquisition_population(&self) -> Result<Population> {
-        Ok(if self.native_layout.ok_or_else(invalid_data)?.partitioned {
+        Ok(if self.profile.observed().ok_or_else(invalid_data)?.partitioned {
             Population::AllGroups
         } else {
             Population::Unpartitioned
@@ -284,10 +284,10 @@ impl<R: SqlServerSession> Reader<R> {
 
     fn batch_population_is_known(&self, population: Population) -> bool {
         match population {
-            Population::ReplicaGroup(_) => self.population_catalog.as_ref().is_some_and(|catalog| {
+            Population::ReplicaGroup(_) => self.membership.catalog().is_some_and(|catalog| {
                 population.identity().ok().flatten().is_some_and(|identity| catalog.contains(&identity))
             }),
-            Population::Unpartitioned => self.native_layout.is_some_and(|layout| !layout.partitioned),
+            Population::Unpartitioned => self.profile.observed().is_some_and(|layout| !layout.partitioned),
             Population::AllGroups => false,
         }
     }
