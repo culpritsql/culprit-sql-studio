@@ -13,6 +13,33 @@ use culprit_model::{
     resources::{Signal, SignalUnit},
 };
 
+fn versioning_candidate(query: &crate::QueryStat) -> bool {
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+    culprit_checks::lock_time::row_versioning_candidate(query, owner, culprit_model::CheckPlans::new(&roster))
+}
+
+#[test]
+fn versioning_eligibility_distinguishes_native_lock_hints_from_quoted_values_and_refuses_unknown_hints() {
+    let mut read = fixture("mssql-demo.json").workload.unwrap().queries[0].clone();
+    read.plan = None;
+    for (text, expected) in [
+        ("SELECT id FROM dbo.jobs WHERE state = 'UPDLOCK'", true),
+        ("SELECT id FROM dbo.jobs WITH (UPDLOCK, ROWLOCK)", false),
+        ("SELECT id FROM dbo.jobs WITH (NOT_A_HINT)", false),
+        ("SELECT id FROM dbo.jobs WITH (UPDLOCK, XLOCK)", false),
+        ("SELECT id FROM dbo.jobs WITH (HOLDLOCK)", false),
+    ] {
+        read.text = text.into();
+        assert_eq!(versioning_candidate(&read), expected, "{text}");
+    }
+    read.text = "SELECT id FROM dbo.jobs".into();
+    assert!(versioning_candidate(&read));
+    read.plan = fixture("postgres-demo.json").workload.unwrap().queries.into_iter().find_map(|q| q.plan);
+    assert!(read.plan.is_some());
+    assert!(!versioning_candidate(&read));
+}
+
 fn set(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.retain(|x| !x.name.eq_ignore_ascii_case(name));
     s.settings.push(Setting { name: name.into(), value: value.into(), default_value: None, scope: "server".into() });
@@ -147,7 +174,7 @@ fn schema_and_unknown_aggregate_lock_waits_require_resource_investigation_before
     for native_type in [Some("LCK_M_SCH_S"), Some("LCK_M_S"), None] {
         let mut s = fixture("mssql-demo.json");
         let w = s.workload.as_mut().unwrap();
-        let read = w.queries.iter_mut().find(|query| super::row_versioning_candidate(query, None)).unwrap();
+        let read = w.queries.iter_mut().find(|query| versioning_candidate(query)).unwrap();
         read.waits = vec![WaitStat {
             mechanism: None,
             category: culprit_model::waits::WaitClass::Lock.category().into(),
@@ -194,7 +221,7 @@ fn rcsi_absence_requires_qualified_lock_measurements_for_every_captured_read() {
     use culprit_model::waits::{QueryWaitCoverage, WaitClass};
     let mut s = fixture("mssql-demo.json");
     let workload = s.workload.as_mut().unwrap();
-    let mut read = workload.queries.iter().find(|q| super::row_versioning_candidate(q, None)).unwrap().clone();
+    let mut read = workload.queries.iter().find(|q| versioning_candidate(q)).unwrap().clone();
     read.waits =
         vec![WaitStat { mechanism: None, category: "IO".into(), wait_type: None, wait_ms: Some(100.0), tasks: None }];
     read.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: true });

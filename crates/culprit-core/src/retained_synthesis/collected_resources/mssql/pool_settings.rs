@@ -1,9 +1,10 @@
 //! Original Settings rows reuse the same pure report as authenticated local originals.
 use super::super::{EvidenceCapture, Result, SnapshotDataset};
-use crate::collected_resource_analysis::CollectedPoolSettingsAnalysis;
+use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use culprit_evidence::original_projection::state::CapturedRows;
+use culprit_mssql::resources::pool::settings::report::PoolSettingsReport;
 use culprit_protocol::settings::SettingObservation;
-pub fn pool_settings(capture: &EvidenceCapture) -> Result<CollectedPoolSettingsAnalysis> {
+pub fn pool_settings(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<Box<PoolSettingsReport>>> {
     let inputs = CapturedRows::<SettingObservation>::sources(capture, SnapshotDataset::Settings)?;
     let mut rows = Vec::new();
     for input in inputs {
@@ -15,8 +16,5 @@ pub fn pool_settings(capture: &EvidenceCapture) -> Result<CollectedPoolSettingsA
             observations: &rows,
             read_complete: capture.is_read_complete(),
         })?;
-    Ok(CollectedPoolSettingsAnalysis {
-        context: culprit_evidence::original_projection::context::from_capture(capture),
-        report: Box::new(report),
-    })
+    Ok(capture.with_report(Box::new(report)))
 }

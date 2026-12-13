@@ -2,13 +2,14 @@
 use super::super::{
     CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, SourceObservation, invalid,
 };
-use crate::collected_resource_analysis::CollectedPageTaskHolderAnalysis;
+use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
+use culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 
-pub fn page_task_holders(capture: &EvidenceCapture) -> Result<CollectedPageTaskHolderAnalysis> {
+pub fn page_task_holders(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<PageTaskHolderReport>> {
     let input =
         CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageTaskHolders)))?;
     let SourceObservation::Snapshot {
@@ -48,8 +49,5 @@ pub fn page_task_holders(capture: &EvidenceCapture) -> Result<CollectedPageTaskH
         observation,
         Some(&source),
     )?;
-    Ok(CollectedPageTaskHolderAnalysis {
-        context: culprit_evidence::original_projection::context::from_capture(capture),
-        report,
-    })
+    Ok(capture.with_report(report))
 }

@@ -1,12 +1,15 @@
 //! Reconstruct only exact authenticated population points, with no synthetic workload or cross-capture join.
-use crate::collected_resource_analysis::CollectedRuntimeDistributionAnalysis;
+use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::collected_resources::*;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+use culprit_mysql_portable::reports::RuntimeDistributionReport;
 
-pub fn runtime_distributions(capture: &EvidenceCapture) -> Result<CollectedRuntimeDistributionAnalysis> {
+pub fn runtime_distributions(
+    capture: &EvidenceCapture,
+) -> Result<CollectedResourceAnalysis<RuntimeDistributionReport>> {
     let inputs = CapturedState::sources(
         capture,
         SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)),
@@ -28,8 +31,5 @@ pub fn runtime_distributions(capture: &EvidenceCapture) -> Result<CollectedRunti
     }
     let report = culprit_core::analysis::runtime_distributions::explain(&observations, &sources)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    Ok(CollectedRuntimeDistributionAnalysis {
-        context: culprit_evidence::original_projection::context::from_capture(capture),
-        report,
-    })
+    Ok(capture.with_report(report))
 }

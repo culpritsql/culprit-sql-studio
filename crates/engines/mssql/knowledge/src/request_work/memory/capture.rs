@@ -1,7 +1,12 @@
 //! Original request coordinates and rows from the held execution-grant source.
-use super::NativeExecutionGrant;
-use culprit_model::NativeIdentity;
-use culprit_protocol::{LocalResourceReadScope, NativeReadContext, request_work::NativeRequestOrigin};
+use super::{NativeExecutionGrant, focused::ActivityRequestMemoryFocusResult};
+use crate::request_work::participant::{MssqlRequestFocus, is_result_output};
+use culprit_model::{NativeIdentity, Result};
+use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
+use culprit_protocol::activity::{
+    ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession,
+};
+use culprit_protocol::{CollectionStop, LocalResourceReadScope, NativeReadContext, request_work::NativeRequestOrigin};
 
 pub struct GrantLookup {
     pub origin: NativeRequestOrigin,
@@ -21,4 +26,56 @@ pub struct GrantRead {
     pub complete_scope: bool,
     pub participants: Option<GrantParticipants>,
     pub grants: Vec<NativeExecutionGrant>,
+}
+
+impl GrantLookup {
+    pub fn for_request<N: RequestSession, L: ActivityLock>(
+        focus: &ActivityRequestFocus<RequestPoint<N, L>>,
+        execution: Option<&LocalResourceReadScope>,
+    ) -> Result<Self> {
+        if focus.source != ACTIVITY_SESSIONS_SOURCE
+            || !focus.is_request_memory_focus()
+            || focus.database_writable.is_none()
+            || execution.is_some() && !focus.output_memory_wait().is_some_and(is_result_output)
+        {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        Ok(Self {
+            origin: focus.request_origin().into_owned(),
+            epoch: focus.epoch.clone(),
+            execution: execution.cloned(),
+        })
+    }
+}
+
+impl GrantParticipants {
+    /// The same native membership proof applies to a focused snapshot and an output-wait answer.
+    pub fn bind<N: RequestSession + Clone, L: ActivityLock + Clone>(
+        self,
+        focus: &ActivityRequestFocus<RequestPoint<N, L>>,
+        context: &NativeReadContext,
+        grants: &[NativeExecutionGrant],
+    ) -> Result<ActivityRequestMemoryFocusResult<RequestPoint<N, L>>> {
+        if focus.source != ACTIVITY_SESSIONS_SOURCE || !focus.matches_original_scope(context) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let (membership, subject, resource, peers) = match self {
+            Self::Observed { subject, resource, peers } => {
+                (RequestMemoryMembership::Observed, Some(subject), resource, peers)
+            }
+            Self::Unverified => (RequestMemoryMembership::Unverified, None, None, Vec::new()),
+            Self::NotObserved => (RequestMemoryMembership::NotObserved, None, None, Vec::new()),
+        };
+        let result = ActivityRequestMemoryFocusResult {
+            focus: focus.clone(),
+            observed_from: context.observed_from.clone(),
+            observed_until: context.observed_until.clone(),
+            source: FocusSourceState::Matched,
+            membership,
+            subject,
+            resource,
+            peers,
+        };
+        result.matches_observations(grants).then_some(result).ok_or_else(|| CollectionStop::InvalidPage.error())
+    }
 }

@@ -346,14 +346,13 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
             "family" => {}
             _ => unreachable!(),
         }
-        let fixture = if shape == "foreign-native-format" {
-            Fixture::for_foreign_owner_refusal(source, rows).await
-        } else {
-            Fixture::new(source, rows).await
-        };
         let family =
             if shape == "family" { EvidenceFamily::ResourceSamples } else { EvidenceFamily::OperationalSamples };
-        let capture = fixture.read_families(&[family]).await;
+        let capture = if shape == "foreign-native-format" {
+            Fixture::read_for_foreign_owner_refusal(source, rows, family).await
+        } else {
+            Fixture::new(source, rows).await.read_families(&[family]).await
+        };
         let error =
             collected_resources::compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster())
                 .unwrap_err();

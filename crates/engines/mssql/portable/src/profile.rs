@@ -916,6 +916,14 @@ fn connection_churn_spec(server: ServerPolicyInput<'_>) -> Option<ConnectionChur
 }
 
 static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
+    locking_read_clauses: &[],
+    #[cfg(not(feature = "native-profile"))]
+    locking_table_hint: None,
+    #[cfg(feature = "native-profile")]
+    locking_table_hint: Some(|text| {
+        crate::plan::sql::mssql_retained_lock_relations(text).map(|tables| !tables.is_empty())
+    }),
+    reports_row_locks: false,
     inspect_hints: Some(crate::plan::sql::statement_hints),
     not_in: Some(culprit_model::PlanNotInWork {
         kind: culprit_model::NotInWorkKind::AntiJoin,

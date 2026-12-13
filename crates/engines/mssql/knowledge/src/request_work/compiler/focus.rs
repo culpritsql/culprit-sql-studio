@@ -1,18 +1,78 @@
 //! Compiler admission follow-ups name one affected native request, never a pool member or memory owner.
-use super::{CompilerGatewayFacts, CompilerParticipants};
+use super::{CompilerGatewayFacts, CompilerLookup, CompilerParticipants, CompilerRead};
 use crate::operations::compiler_receipts::{CompilationAdmissionReport, CompilerInput, CompilerPoint};
 use crate::request_work::participant::MssqlRequestFocus;
 use crate::{
     facts::snapshot::SnapshotSample, read_sources::query_store::COMPILATION_GATEWAYS,
     request_work::participant::RequestObservation,
 };
-use culprit_model::{NativeIdentity, Result};
+use culprit_model::{NativeIdentity, Result, coverage::StateSourceCoverage, identity::FocusedRequestMembership};
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::StateSnapshotDescription;
-use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
-use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, NativeReadContext};
+use culprit_protocol::activity::{
+    ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession,
+};
+use culprit_protocol::{CollectionStop, CollectionSubject, DiagnosticEvidenceRef, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+impl CompilerLookup {
+    pub fn for_request<N: RequestSession, L: ActivityLock>(
+        focus: &ActivityRequestFocus<RequestPoint<N, L>>,
+        subject: &CollectionSubject,
+        partition: Option<&SourcePartition>,
+    ) -> Result<Self> {
+        let invalid = || CollectionStop::InvalidPage.error();
+        if focus.source != ACTIVITY_SESSIONS_SOURCE || !focus.is_compilation_admission_focus() {
+            return Err(invalid());
+        }
+        let shared = match subject {
+            CollectionSubject::Database => None,
+            CollectionSubject::ConfiguredConnection { .. } => return Err(invalid()),
+            CollectionSubject::Shared { resource } => Some((resource.clone(), partition.ok_or_else(invalid)?.clone())),
+        };
+        Ok(Self {
+            origin: focus.request_origin().into_owned(),
+            epoch: focus.epoch.clone(),
+            query_hash: focus.original.query_hash.clone(),
+            shared,
+        })
+    }
+}
+
+impl CompilerRead {
+    pub fn focus_result<Row: Clone>(
+        &self,
+        focus: &ActivityRequestFocus<Row>,
+    ) -> ActivityCompilationAdmissionFocusResult<Row> {
+        let membership = match self.membership {
+            FocusedRequestMembership::Observed => CompilationAdmissionMembership::Observed,
+            FocusedRequestMembership::NotObserved => CompilationAdmissionMembership::NotObserved,
+            FocusedRequestMembership::Unavailable => CompilationAdmissionMembership::Unverified,
+        };
+        ActivityCompilationAdmissionFocusResult {
+            focus: focus.clone(),
+            observed_from: self.context.observed_from.clone(),
+            observed_until: self.context.observed_until.clone(),
+            source: FocusSourceState::Matched,
+            membership,
+            gateways: self.gateways.iter().map(|sample| sample.identity().clone()).collect(),
+        }
+    }
+
+    /// The request and gateway rows share one receipt. A failed gateway read cannot establish absence.
+    pub fn coverage(&self) -> Result<StateSourceCoverage> {
+        let count = u32::try_from(self.gateways.len() + usize::from(self.waiter.is_some()))
+            .map_err(|_| CollectionStop::InvalidPage.error())?;
+        let mut coverage =
+            StateSourceCoverage::observed(COMPILATION_GATEWAYS.id.into(), count, self.is_complete_scope());
+        if let Some(error) = &self.gateway_failure {
+            coverage.error_code = Some(error.code);
+            coverage.stopped = Some(CollectionStop::from_error(error));
+        }
+        Ok(coverage)
+    }
+}
 
 /// The host lends the original payload. SQL Server owns the gateway source, counters and exact row key.
 pub trait CompilerEvidence: SnapshotSample {

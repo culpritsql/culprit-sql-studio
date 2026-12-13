@@ -5,18 +5,21 @@ use super::{
     Roster, SnapshotDataset, invalid, mssql::memory_failures::MemoryBuffer, remap_integrity,
 };
 use crate::{
-    RetainedFailureReport, collected_resource_analysis::CollectedRetainedFailureAnalysis, facts::EngineFact,
+    RetainedFailureReport, collected_resource_analysis::CollectedResourceAnalysis, facts::EngineFact,
     telemetry::CollectionDescription,
 };
 use culprit_evidence::original_projection::{admit_records_in, validate_native_records};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind, locate_error};
 use culprit_protocol::CollectionTarget;
 
-pub fn memory_failures(capture: &EvidenceCapture) -> Result<CollectedRetainedFailureAnalysis> {
+pub fn memory_failures(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<RetainedFailureReport>> {
     Buffer::memory(capture.source())?.collected(capture, None)
 }
 
-pub fn memory_failures_in(capture: &EvidenceCapture, roster: &Roster) -> Result<CollectedRetainedFailureAnalysis> {
+pub fn memory_failures_in(
+    capture: &EvidenceCapture,
+    roster: &Roster,
+) -> Result<CollectedResourceAnalysis<RetainedFailureReport>> {
     Buffer::memory(capture.source())?.collected(capture, Some(roster))
 }
 
@@ -26,11 +29,14 @@ pub fn memory_failures_from_original(
     Buffer::memory(original.source())?.replay(original, None)
 }
 
-pub fn native_failures(capture: &EvidenceCapture) -> Result<CollectedRetainedFailureAnalysis> {
+pub fn native_failures(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<RetainedFailureReport>> {
     Buffer::events(capture.source())?.collected(capture, None)
 }
 
-pub fn native_failures_in(capture: &EvidenceCapture, roster: &Roster) -> Result<CollectedRetainedFailureAnalysis> {
+pub fn native_failures_in(
+    capture: &EvidenceCapture,
+    roster: &Roster,
+) -> Result<CollectedResourceAnalysis<RetainedFailureReport>> {
     Buffer::events(capture.source())?.collected(capture, Some(roster))
 }
 
@@ -72,15 +78,16 @@ impl<'a> Buffer<'a> {
         }
     }
 
-    fn collected(self, capture: &EvidenceCapture, roster: Option<&Roster>) -> Result<CollectedRetainedFailureAnalysis> {
+    fn collected(
+        self,
+        capture: &EvidenceCapture,
+        roster: Option<&Roster>,
+    ) -> Result<CollectedResourceAnalysis<RetainedFailureReport>> {
         if !capture.families().contains(&EvidenceFamily::OperationalSamples) {
             return Err(unsupported());
         }
         let report = self.replay(&capture.verified_original()?, roster)?;
-        Ok(CollectedRetainedFailureAnalysis {
-            context: culprit_evidence::original_projection::context::from_capture(capture),
-            report,
-        })
+        Ok(capture.with_report(report))
     }
 
     fn replay(

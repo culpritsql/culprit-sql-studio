@@ -181,6 +181,10 @@ pub use crate::PlanTemporaryTableUse;
 #[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]
 pub struct PlanNodeFacts {
+    /// Positive native row-lock operation. This describes the requested work, not observed contention.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub locks_rows: Option<bool>,
     /// A native index spool established by the plan reader. The portable spool kind alone cannot establish this.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

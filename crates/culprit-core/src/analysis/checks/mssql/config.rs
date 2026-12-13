@@ -5,8 +5,9 @@ use culprit_model::finding::Finding;
 use culprit_mssql::config_check::{CandidateRead, MssqlConfigInput};
 
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::checks::config::{kit::Bound, row_versioning_candidate};
+use crate::analysis::checks::config::kit::Bound;
 use crate::analysis::support::{indexed_app_queries, query_handle};
+use culprit_checks::lock_time::row_versioning_candidate;
 use culprit_model::engine_access::EngineAccess;
 
 pub struct MssqlConfigDiagnosis(culprit_mssql::config_check::MssqlConfigDiagnosis);
@@ -20,7 +21,7 @@ impl MssqlConfigDiagnosis {
         access.require_owner(&snapshot.server.engine)?;
         access.require_owner(culprit_portable_roster::engine_ids::MSSQL)?;
         let candidates = indexed_app_queries(snapshot, access.profile())
-            .filter(|(_, query)| row_versioning_candidate(query, Some(plans)))
+            .filter(|(_, query)| row_versioning_candidate(query, access.resolved(), plans))
             .map(|(query_index, query)| CandidateRead {
                 query_index,
                 handle: query_handle(query),

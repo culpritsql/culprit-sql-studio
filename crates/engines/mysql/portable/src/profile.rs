@@ -1159,6 +1159,9 @@ fn leading_wildcard_wording(_: bool, _: &str) -> Message {
 }
 
 static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
+    locking_read_clauses: &[&["FOR", "UPDATE"], &["FOR", "SHARE"], &["LOCK", "IN", "SHARE", "MODE"]],
+    locking_table_hint: None,
+    reports_row_locks: false,
     inspect_hints: None,
     not_in: Some(culprit_model::PlanNotInWork {
         kind: culprit_model::NotInWorkKind::DependentPredicate,

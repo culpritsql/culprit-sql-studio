@@ -48,6 +48,19 @@ impl<'a, D: EvidenceDomain> Envelope<'a, D> {
         self.prepare(ordinal, row, D::prepare_row)
     }
 
+    /// Reproduce the projection of an older, sealed archive for the reader rejection tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn fixture_input(&self, ordinal: usize, row: &ExportedRecord<D::Row>) -> Result<ProjectedRow> {
+        let refusal = match self.input(ordinal, row) {
+            Ok(valid) => return Ok(valid),
+            Err(error) => error,
+        };
+        super::test_support::retained::assert_owner_refusal(&refusal);
+        // validate_row checked the stream, capture, batch, ordinal and payload receipt before the owner.
+        let receipt = &self.batch.rows[ordinal - 1];
+        self.project(ordinal, row, &receipt.payload_digest, D::prepare_row)
+    }
+
     pub fn input_in(
         &self,
         ordinal: usize,
@@ -64,6 +77,16 @@ impl<'a, D: EvidenceDomain> Envelope<'a, D> {
         prepare: impl FnOnce(&mut ProjectedRow, PublicationRow<'_, D::Source, ExportedRecord<D::Row>>) -> Result<()>,
     ) -> Result<ProjectedRow> {
         let receipt = self.batch.validate_row(&self.manifest.source, &self.manifest.capture, ordinal, row)?;
+        self.project(ordinal, row, &receipt.payload_digest, prepare)
+    }
+
+    fn project(
+        &self,
+        ordinal: usize,
+        row: &ExportedRecord<D::Row>,
+        payload_digest: &str,
+        prepare: impl FnOnce(&mut ProjectedRow, PublicationRow<'_, D::Source, ExportedRecord<D::Row>>) -> Result<()>,
+    ) -> Result<ProjectedRow> {
         let context = self.context.clone();
         let revision = super::publication::capture_revision(&row.capture)?;
         let mut output = ProjectedRow::default();
@@ -85,7 +108,7 @@ impl<'a, D: EvidenceDomain> Envelope<'a, D> {
             dataset: context.optional.dataset,
             source_continuity: context.continuity,
             payload_object: json!(self.batch.object),
-            native_payload_digest: json!(receipt.payload_digest),
+            native_payload_digest: json!(payload_digest),
             row_ordinal: json!(ordinal),
             batch_id: json!(row.batch_id),
             record_id: json!(row.record_id),
