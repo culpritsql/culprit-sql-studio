@@ -7,7 +7,7 @@ use std::collections::HashMap;
 pub fn assess(catalog: StatisticsCatalog<'_>) -> StatisticsAssessment {
     let setting = |name| Setting::named(catalog.settings, name).map(|row| row.value.trim());
     let automatic_updates =
-        !crate::catalog::settings::database_option_is_off(catalog.settings, "is_auto_update_stats_on");
+        crate::catalog::settings::database_option(catalog.settings, "is_auto_update_stats_on") != Some(false);
     let level = setting("compatibility_level").and_then(|value| value.parse().ok());
     let stale = stale_statistics(catalog.statistics, level, |schema, table| {
         catalog

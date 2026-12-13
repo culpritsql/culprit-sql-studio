@@ -173,10 +173,22 @@ impl SettingRow {
     }
 }
 
-/// Only an unambiguous reading in database scope can justify advice to enable an option.
-pub(crate) fn database_option_is_off(settings: &[Setting], name: &str) -> bool {
+/// Configuration advice requires a single authoritative reading at database scope.
+/// Contradictory captures and unsupported values do not prove either state.
+pub(crate) fn database_option(settings: &[Setting], name: &str) -> Option<bool> {
     let mut matched = settings.iter().filter(|row| row.name.eq_ignore_ascii_case(name));
-    matched.next().is_some_and(|row| row.scope == "database" && row.is_off()) && matched.next().is_none()
+    let option = matched.next()?;
+    if option.scope != "database" || matched.next().is_some() {
+        return None;
+    }
+    if option.is_off() {
+        return Some(false);
+    }
+    matches!(option.value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes").then_some(true)
+}
+
+pub fn read_committed_snapshot(settings: &[Setting]) -> Option<bool> {
+    database_option(settings, "is_read_committed_snapshot_on")
 }
 
 /// A database-scoped read can return new settings on a newer server. Publish

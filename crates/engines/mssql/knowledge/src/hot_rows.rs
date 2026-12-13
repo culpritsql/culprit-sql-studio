@@ -30,7 +30,6 @@ pub struct ContentionRead {
     pub taken_at: String,
     pub earlier: Option<String>,
     pub minutes: Option<u32>,
-    pub rcsi_off: bool,
     pub indexes: Vec<IndexWaits>,
     pub statements: Vec<LockedStatement>,
 }
@@ -71,7 +70,9 @@ impl Diagnosis for HotRowsDiagnosis {
         &DECLARATION
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        Ok(contended_tables(scan.contribution(&self.0)?).into_iter().map(decision).collect())
+        let reading = scan.contribution(&self.0)?;
+        let rcsi_off = crate::catalog::settings::read_committed_snapshot(&scan.base().fields().settings) == Some(false);
+        Ok(contended_tables(reading, rcsi_off).into_iter().map(decision).collect())
     }
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         verdict(case)
@@ -114,7 +115,7 @@ pub struct ContendedTable {
     rcsi_off: bool,
 }
 
-fn contended_tables(reading: &ContentionRead) -> Vec<ContendedTable> {
+fn contended_tables(reading: &ContentionRead, rcsi_off: bool) -> Vec<ContendedTable> {
     let mut by_table = BTreeMap::<(&str, &str), Vec<&IndexWaits>>::new();
     for index in &reading.indexes {
         if index.waits >= 1.0 && index.wait_ms > 0.0 {
@@ -202,7 +203,7 @@ fn contended_tables(reading: &ContentionRead) -> Vec<ContendedTable> {
                 severity,
                 actionability,
                 locked,
-                rcsi_off: reading.rcsi_off,
+                rcsi_off,
             }
         })
         .collect();

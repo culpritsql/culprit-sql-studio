@@ -72,9 +72,6 @@ fn contention(
         taken_at: snapshot.taken_at.clone(),
         earlier: earlier.map(|before| before.taken_at.clone()),
         minutes: snapshot.options.as_ref().map(|options| options.window_in_minutes()),
-        rcsi_off: snapshot
-            .setting("is_read_committed_snapshot_on")
-            .is_some_and(|setting| !crate::analysis::config::is_on(&setting.value)),
         indexes,
         statements,
     }
