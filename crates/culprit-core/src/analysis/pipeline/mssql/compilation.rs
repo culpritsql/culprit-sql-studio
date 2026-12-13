@@ -4,7 +4,7 @@ use crate::SnapshotDraft as Snapshot;
 pub(crate) fn explain(
     snapshot: &mut Snapshot,
     engine: culprit_model::engine_access::EngineAccess,
-) -> Option<crate::CompilationReport> {
+) -> Option<culprit_mssql::query_store::compilation::report::CompilationReport> {
     let captured = crate::facts::mssql::query_compilation(snapshot)?;
     let mut source = snapshot.sources.iter().find(|source| *source.source == *captured.source).cloned();
     // The source can also expose database-wide totals. The validated point independently establishes its own

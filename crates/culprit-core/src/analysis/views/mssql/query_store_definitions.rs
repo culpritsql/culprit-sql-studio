@@ -1,6 +1,10 @@
 //! One original Query Store definition index; source receipts and logical namespace are independent of time windows.
 
-use crate::{query_store_statement_report::*, telemetry::*};
+use culprit_mssql_portable::reports::compilation::{
+    QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
+};
+
+use crate::telemetry::*;
 use culprit_model::{Error, Result, locate_error};
 use culprit_model::{
     error_detail::CollectionStop,

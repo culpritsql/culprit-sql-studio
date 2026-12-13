@@ -1,5 +1,4 @@
 use super::{CompilationBaseline, CompilationComparisonReport, CompilationEvidence, Result};
-use crate::CompilationComparisonIssue as Issue;
 use crate::analysis::views::compilation::tests::{native, observation};
 use crate::telemetry::*;
 use culprit_model::coverage::SourceOutcome;
@@ -11,6 +10,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_mssql::query_store::compilation::baseline::MAX_QUERY_COMPILATION_OBSERVATIONS;
+use culprit_mssql_portable::reports::compilation::CompilationComparisonIssue as Issue;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn compare(

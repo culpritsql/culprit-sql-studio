@@ -1,6 +1,8 @@
 //! Independent original replay through the existing full-population identity/conflict policy.
 use crate::SnapshotDraft as Snapshot;
-pub(crate) fn explain(snapshot: &Snapshot) -> Option<Vec<crate::InstanceResourceReport>> {
+pub(crate) fn explain(
+    snapshot: &Snapshot,
+) -> Option<Vec<culprit_mssql::resources::instance::report::InstanceResourceReport>> {
     super::recorded_operational::explain(
         &crate::facts::mssql::numa_nodes(snapshot),
         crate::analysis::instance_resources::explain_numa_recorded,

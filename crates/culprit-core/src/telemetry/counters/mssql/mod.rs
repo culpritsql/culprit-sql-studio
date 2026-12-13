@@ -2,7 +2,7 @@ mod numa_nodes;
 mod process_cpu;
 
 pub use numa_nodes::{
-    MSSQL_CPU_NODES_SOURCE, MSSQL_MEMORY_NODES_SOURCE, MSSQL_NUMA_NODES_SOURCE, MssqlNumaNodeKind, MssqlNumaNodePoint,
+    MSSQL_CPU_NODES_SOURCE, MSSQL_MEMORY_NODES_SOURCE, MSSQL_NUMA_NODES_SOURCE, MssqlNumaNodePoint,
     numa_node_candidate, numa_node_header_is_valid,
 };
 pub use process_cpu::{

@@ -33,7 +33,7 @@ use ts_rs::TS;
 #[ts(export)]
 pub struct CollectedStorageAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::StorageReport>,
+    pub report: Box<culprit_mssql::resources::space::report::StorageReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -122,7 +122,7 @@ pub struct CollectedStatementGrantAnalysis {
 pub struct CollectedCacheEntryMemoryAnalysis {
     pub context: CollectedEvidenceContext,
     pub baseline_context: Option<CollectedEvidenceContext>,
-    pub report: crate::CacheEntryMemoryReport,
+    pub report: culprit_mssql_portable::reports::cache_memory::CacheEntryMemoryReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -146,7 +146,7 @@ pub struct CollectedCompilationAnalysis {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub baseline_context: Option<CollectedEvidenceContext>,
-    pub report: crate::CompilationReport,
+    pub report: culprit_mssql::query_store::compilation::report::CompilationReport,
     /// Independently authenticated original definitions. Neither its runtime interval nor its client read clocks
     /// replace the native compiler acquisition bounds or baseline receipt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,7 +158,7 @@ pub struct CollectedCompilationAnalysis {
 #[ts(export)]
 pub struct CollectedCompilerAdmissionAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: crate::CompilerAdmissionReport,
+    pub report: culprit_mssql_portable::reports::admission::CompilerAdmissionReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -208,7 +208,7 @@ pub struct CollectedConnectionOutcomeAnalysis {
 #[ts(export)]
 pub struct CollectedConfiguredLogRateAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::ConfiguredLogRateReport>,
+    pub report: Box<culprit_mssql::configured_log_rates::ConfiguredLogRateReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -239,7 +239,7 @@ pub struct CollectedCompletedSpillAnalysis {
 #[ts(export)]
 pub struct CollectedCounterRatioAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: crate::CounterRatioReport,
+    pub report: culprit_mssql_portable::reports::performance::CounterRatioReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -253,14 +253,14 @@ pub struct CollectedWaitCounterAnalysis {
 #[ts(export)]
 pub struct CollectedMemoryClerkAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::MemoryClerkReport>,
+    pub report: Box<culprit_mssql::resources::memory_clerks::report::MemoryClerkReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
 pub struct CollectedHyperscaleLogComponentAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::HyperscaleLogComponentReport>,
+    pub report: Box<culprit_mssql::resources::hyperscale_log_components::HyperscaleLogComponentReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -275,14 +275,14 @@ pub struct CollectedPerformanceCounterAnalysis {
 #[ts(export)]
 pub struct CollectedInstanceResourceAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::InstanceResourceReport>,
+    pub report: Box<culprit_mssql::resources::instance::report::InstanceResourceReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
 pub struct CollectedTempdbMetadataMemoryAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::TempdbMetadataMemoryReport>,
+    pub report: Box<culprit_mssql::resources::tempdb_metadata_memory::report::TempdbMetadataMemoryReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -338,7 +338,7 @@ pub struct CollectedFullTextPopulationAnalysis {
 #[ts(export)]
 pub struct CollectedPoolSettingsAnalysis {
     pub context: crate::collected_analysis::CollectedEvidenceContext,
-    pub report: Box<crate::PoolSettingsReport>,
+    pub report: Box<culprit_mssql::resources::pool::settings::report::PoolSettingsReport>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]

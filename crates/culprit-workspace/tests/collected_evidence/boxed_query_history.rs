@@ -52,7 +52,7 @@ async fn boxed_history_sdk_keeps_query_global_data_local_acquisition_and_origina
     let entry = &analysis.report.entries[0];
     assert_eq!(entry.executions, "9007199254740993");
     let statement = entry.statement.as_ref().unwrap();
-    assert_eq!(statement.binding, culprit_core::query_store_statement_report::QueryStoreStatementBinding::Captured);
+    assert_eq!(statement.binding, culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding::Captured);
     assert!(
         statement.definition.is_some() && statement.preview.as_deref().is_some_and(|sql| !sql.is_empty()),
         "one original capture may bind its own SQL without qualifying a global DATA namespace"
@@ -69,7 +69,7 @@ async fn boxed_history_sdk_keeps_query_global_data_local_acquisition_and_origina
     let definition_read = analysis.report.definition_read.as_ref().unwrap();
     assert_eq!(
         definition_read.namespace,
-        culprit_core::query_store_statement_report::QueryStoreDefinitionNamespace::Unverified
+        culprit_mssql_portable::reports::compilation::QueryStoreDefinitionNamespace::Unverified
     );
     assert_eq!(definition_read.selected_rows, 1);
     assert_eq!(definition_read.observed_rows, 1);
@@ -111,12 +111,12 @@ async fn an_independently_captured_boxed_companion_cannot_borrow_sql_from_a_qual
     let statement = analysis.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(
         statement.binding,
-        culprit_core::query_store_statement_report::QueryStoreStatementBinding::SourceUnverified
+        culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding::SourceUnverified
     );
     assert!(statement.preview.is_none() && statement.definition.is_none());
     assert_eq!(
         analysis.report.definition_read.as_ref().unwrap().namespace,
-        culprit_core::query_store_statement_report::QueryStoreDefinitionNamespace::Unverified
+        culprit_mssql_portable::reports::compilation::QueryStoreDefinitionNamespace::Unverified
     );
     assert_eq!(analysis.context.source, source);
     assert!(

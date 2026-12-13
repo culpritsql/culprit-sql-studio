@@ -1,51 +1,15 @@
 //! Informational current native pool configuration, independent of demand, historical samples and member SLOs.
-use culprit_model::{
-    Error, ErrorCode, Result, SharedResourceIdentity, SourceState, StateSourceCoverage, format, i18n::Message,
-    locate_error, message, t,
-};
+use culprit_model::{Error, Result, SourceState, StateSourceCoverage, format, i18n::Message, locate_error, message, t};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use super::{MSSQL_POOL_SETTING_NAMES, MssqlPoolSettingsMembership};
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct PoolSettingField {
-    pub key: String,
-    pub label: String,
-    pub native_value: Option<String>,
-    pub unit: String,
-    pub value: Option<String>,
-    pub explanation: String,
-}
+pub use culprit_mssql_portable::reports::capacity::PoolSettingField;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct PoolSettingsReport {
-    pub target: Option<CollectionTarget>,
-    pub elastic_pool: Option<SharedResourceIdentity>,
-    pub elastic_pool_error: Option<ErrorCode>,
-    pub member_database: Option<String>,
-    pub logical_server: Option<String>,
-    pub context: Option<ObservationReadContext>,
-    pub native_source: Option<StateSourceCoverage>,
-    pub source_state: SourceState,
-    pub native_rows: u32,
-    pub observed_rows: u32,
-    pub read_complete: bool,
-    pub observed_at: Option<String>,
-    pub title: String,
-    pub summary: String,
-    pub fields: Vec<PoolSettingField>,
-    pub limitations: Vec<String>,
-    pub investigation: String,
-    pub verify: String,
-}
+pub type PoolSettingsReport = culprit_mssql_portable::reports::capacity::PoolSettingsReport<
+    culprit_protocol::CollectionTarget,
+    culprit_protocol::ObservationReadContext,
+>;
 
 pub struct PoolSettingInput<'a> {
     pub name: &'a str,
@@ -175,6 +139,7 @@ mod tests {
     use super::*;
     use crate::resources::pool::settings::{MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsPoint};
     use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceKind};
+    use culprit_model::{ErrorCode, SharedResourceIdentity};
     use culprit_protocol::SourcePartition;
 
     fn membership(

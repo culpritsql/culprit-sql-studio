@@ -1,11 +1,13 @@
 //! Select retained wait drill-downs for the shared presentation boundary.
 
+use crate::reports::mssql::{CompilationReport, InstanceResourceReport};
 use culprit_core::{
-    CompilationReport, CompilerAdmissionReport, CompletedSpillReport, InstanceResourceReport, PageWaitReport,
-    PerformanceCounterReport, Report, ResolvedReport, StatementWorkReport, TaskSpaceReport, facts, source_id,
+    CompletedSpillReport, PageWaitReport, PerformanceCounterReport, Report, ResolvedReport, StatementWorkReport,
+    TaskSpaceReport, facts, source_id,
     telemetry::{CACHED_RUNTIME_READ_SOURCE, INSTANCE_RESOURCES_SOURCE, StatementCounterSnapshot},
 };
 use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, t};
+use culprit_mssql_portable::reports::admission::CompilerAdmissionReport;
 use culprit_protocol::reports::{
     connection_outcome_report::ConnectionOutcomeReport, wait_counter_report::WaitCounterReport,
 };

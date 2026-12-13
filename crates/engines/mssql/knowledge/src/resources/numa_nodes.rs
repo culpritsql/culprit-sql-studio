@@ -5,47 +5,46 @@ use culprit_model::{
     native_counters::{CounterNature, CounterUnit, NativeCounterSet},
 };
 use culprit_protocol::CollectionStop;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 pub const MSSQL_NUMA_NODES_SOURCE: &str = "mssql-numa-node-state";
 pub const MSSQL_CPU_NODES_SOURCE: &str = "cpu-node-state";
 pub const MSSQL_MEMORY_NODES_SOURCE: &str = "memory-node-state";
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub enum MssqlNumaNodeKind {
-    Cpu,
-    Memory,
+pub use culprit_mssql_portable::reports::instance::MssqlNumaNodeKind;
+/// Native read declarations and sample recognition stay beside the processor sources.
+pub trait NumaNodeRead: Sized {
+    fn object(self) -> &'static str;
+    fn source(self) -> &'static str;
+    fn fields(self) -> &'static [MssqlNativeField];
+    fn identity_column(self) -> &'static str;
+    fn from_sample(sample: &NativeCounterSet) -> Result<Self>;
 }
-impl MssqlNumaNodeKind {
-    pub const ALL: [Self; 2] = [Self::Cpu, Self::Memory];
-    pub fn object(self) -> &'static str {
+
+impl NumaNodeRead for MssqlNumaNodeKind {
+    fn object(self) -> &'static str {
         match self {
             Self::Cpu => "sys.dm_os_nodes",
             Self::Memory => "sys.dm_os_memory_nodes",
         }
     }
-    pub fn source(self) -> &'static str {
+    fn source(self) -> &'static str {
         match self {
             Self::Cpu => MSSQL_CPU_NODES_SOURCE,
             Self::Memory => MSSQL_MEMORY_NODES_SOURCE,
         }
     }
-    pub fn fields(self) -> &'static [MssqlNativeField] {
+    fn fields(self) -> &'static [MssqlNativeField] {
         match self {
             Self::Cpu => CPU_FIELDS,
             Self::Memory => MEMORY_FIELDS,
         }
     }
-    pub fn identity_column(self) -> &'static str {
+    fn identity_column(self) -> &'static str {
         match self {
             Self::Cpu => "node_id",
             Self::Memory => "memory_node_id",
         }
     }
-    pub fn from_sample(sample: &NativeCounterSet) -> Result<Self> {
+    fn from_sample(sample: &NativeCounterSet) -> Result<Self> {
         Self::ALL
             .into_iter()
             .find(|kind| sample.identity.qualifiers.get("native_object").map(String::as_str) == Some(kind.object()))

@@ -1,6 +1,7 @@
 //! The already-qualified report supplies values; presentation neither joins raw rows nor exports native proof.
 use crate::LocalSnapshotAnalysis;
-use culprit_core::{TempdbMetadataMemoryEntry, TempdbMetadataMemoryReport};
+use crate::reports::mssql::TempdbMetadataMemoryReport;
+use culprit_mssql_portable::reports::memory::TempdbMetadataMemoryEntry;
 use serde_json::{Value, json};
 
 pub(super) fn value(analysis: &LocalSnapshotAnalysis, report: &TempdbMetadataMemoryReport) -> Value {

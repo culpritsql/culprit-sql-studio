@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::instance_resources::InstanceResourceCase;
 use crate::capture_fixtures::instance_resources::instance_resource_evidence;
 use crate::presentation::waits::wire::instance_resources::value as public_json;
+use crate::reports::mssql::InstanceResourceReport;
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::disclosure::SqlDisclosure;

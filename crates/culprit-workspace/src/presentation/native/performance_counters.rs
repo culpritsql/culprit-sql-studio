@@ -1,8 +1,9 @@
 //! Bounded output uses shared exact display values and keeps every finite qualification.
 use super::statement::preview;
 use super::{SourceQualification, Summary, render_summary};
-use culprit_core::{PerformanceCounterPopulation, PerformanceCounterReport};
+use culprit_core::PerformanceCounterReport;
 use culprit_model::{format, t};
+use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
 
 pub fn performance_counters(report: &PerformanceCounterReport) -> String {
     let mut text = render_summary(
@@ -72,7 +73,9 @@ pub fn performance_counters(report: &PerformanceCounterReport) -> String {
         if let Some(resource) = &entry.resource_governor {
             let mut fields =
                 vec![(t!("view.performance_counters.native.governor_pool_id"), resource.native_pool_id.as_deref())];
-            if resource.kind == culprit_core::telemetry::MssqlResourceGovernorCounterKind::WorkloadGroup {
+            if resource.kind
+                == culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind::WorkloadGroup
+            {
                 fields.insert(
                     0,
                     (t!("view.performance_counters.native.governor_group_id"), resource.native_group_id.as_deref()),

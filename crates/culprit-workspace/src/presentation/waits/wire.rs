@@ -490,14 +490,14 @@ fn mask_query_identity(
 }
 
 pub fn compilation_value(
-    compilation: &culprit_core::CompilationReport,
+    compilation: &crate::reports::mssql::CompilationReport,
     policy: SqlDisclosure,
 ) -> culprit_model::error::Result<Value> {
     compilation_value_with(compilation, policy, &IdentityMasker::unstamped())
 }
 
 pub fn compilation_value_with(
-    compilation: &culprit_core::CompilationReport,
+    compilation: &crate::reports::mssql::CompilationReport,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> culprit_model::error::Result<Value> {
@@ -545,12 +545,15 @@ pub fn compilation_value_with(
     Ok(value)
 }
 
-pub fn compiler_admission_value(admission: &culprit_core::CompilerAdmissionReport, policy: SqlDisclosure) -> Value {
+pub fn compiler_admission_value(
+    admission: &culprit_mssql_portable::reports::admission::CompilerAdmissionReport,
+    policy: SqlDisclosure,
+) -> Value {
     compiler_admission_value_with(admission, policy, &IdentityMasker::unstamped())
 }
 
 pub fn compiler_admission_value_with(
-    admission: &culprit_core::CompilerAdmissionReport,
+    admission: &culprit_mssql_portable::reports::admission::CompilerAdmissionReport,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Value {
@@ -737,7 +740,7 @@ pub fn replication_value_with(
 }
 
 fn compilation_entry(
-    entry: &culprit_core::CompilationExplanation,
+    entry: &crate::reports::mssql::CompilationExplanation,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> culprit_model::error::Result<Value> {

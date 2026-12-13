@@ -3,9 +3,8 @@ use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{ActivityObservation, SourceReadExecutionScope};
 pub use culprit_mssql::request_work::memory::{
-    ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState, GrantStatementRelationship,
-    MAX_REQUEST_MEMORY_OBSERVATIONS, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation,
-    RequestGrantAssociation,
+    ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState, MAX_REQUEST_MEMORY_OBSERVATIONS,
+    MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation, RequestGrantAssociation,
 };
 use culprit_protocol::CollectionStop;
 pub type ExecutionGrantObservation =

@@ -13,6 +13,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;

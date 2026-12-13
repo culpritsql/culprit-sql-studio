@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::Recovery;
 use crate::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases;
+use crate::reports::mssql::CompilationReport;
 use culprit_core::analysis::compilation::{
     CompilationEvidence, QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord,
 };

@@ -261,7 +261,7 @@ fn render(
 
 pub(super) fn into_report(
     presentation: PerformanceCounterPresentation,
-    ratios: Option<Box<crate::CounterRatioReport>>,
+    ratios: Option<Box<culprit_mssql_portable::reports::performance::CounterRatioReport>>,
 ) -> PerformanceCounterReport {
     PerformanceCounterReport {
         population: presentation.population,

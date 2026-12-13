@@ -1,5 +1,5 @@
 use super::{SourceQualification, Summary, render_summary};
-use culprit_core::HyperscaleLogComponentReport;
+use crate::reports::mssql::HyperscaleLogComponentReport;
 use culprit_model::t;
 pub fn hyperscale_log_components(report: &HyperscaleLogComponentReport) -> String {
     let mut text = render_summary(

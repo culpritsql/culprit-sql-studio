@@ -1,13 +1,13 @@
 use super::*;
-use culprit_core::{
-    InstanceResourceReport, SchedulerEntry, SchedulerField, SchedulerFieldAvailability, SchedulerReport, telemetry::*,
-};
+use crate::reports::mssql::{InstanceResourceReport, SchedulerReport};
+use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
     native_counters::{CounterNature, CounterUnit},
 };
+use culprit_mssql_portable::reports::instance::{SchedulerEntry, SchedulerField, SchedulerFieldAvailability};
 use culprit_protocol::{DiagnosticCaptureRef, ObservationReadContext};
 
 fn report() -> InstanceResourceReport {
@@ -150,8 +150,10 @@ fn compact_spinlock_diagnostics_keep_the_raw_value_but_withhold_the_measurement_
     field.native_name = "spinlock_wait_count".into();
     field.value = None;
     field.availability = SchedulerFieldAvailability::InstrumentationUnqualified;
-    field.unqualified =
-        Some(culprit_core::SchedulerUnqualifiedValue { native_value: "0".into(), required_global_trace_flag: 8134 });
+    field.unqualified = Some(culprit_mssql_portable::reports::instance::SchedulerUnqualifiedValue {
+        native_value: "0".into(),
+        required_global_trace_flag: 8134,
+    });
     report.schedulers.as_mut().unwrap().entries[0].fields.push(field);
     let value = value(&report, granted_policy());
     let field = &value["schedulers"]["entries"][0]["fields"][1];
@@ -195,12 +197,12 @@ fn original_numa_child_preserves_independent_coverage_bounds_nulls_and_bounded_n
 #[test]
 fn compact_cpu_populations_bound_fields_and_hide_manifest_and_native_owner_from_retained_originals() {
     let mut report = report();
-    let fields = vec![culprit_core::InstanceResourceField {
+    let fields = vec![culprit_mssql_portable::reports::instance::InstanceResourceField {
         key: "total_cpu_usage_ms".into(),
         label: "native CPU milliseconds".into(),
         value: Some("9007199254740993".into()),
     }];
-    let population = culprit_core::ProcessCpuPopulationReport {
+    let population = culprit_mssql_portable::reports::instance::ProcessCpuPopulationReport {
         native_source: StateSourceCoverage::collected(MSSQL_CPU_POOLS_SOURCE.into(), 7),
         source_state: SourceState::Collected,
         read_complete: true,
@@ -211,14 +213,14 @@ fn compact_cpu_populations_bound_fields_and_hide_manifest_and_native_owner_from_
         summary: "original point".into(),
         limitations: vec!["no query ownership".into()],
         entries: (0..7)
-            .map(|id| culprit_core::InstanceResourceGroup {
+            .map(|id| culprit_mssql_portable::reports::instance::InstanceResourceGroup {
                 key: id.to_string(),
                 title: format!("pool {id}"),
                 fields: fields.clone(),
             })
             .collect(),
     };
-    let cpu = culprit_core::ProcessCpuReport {
+    let cpu = crate::reports::mssql::ProcessCpuReport {
         capture: Some(DiagnosticCaptureRef {
             capture: CaptureIdentity { observation_id: "original".into(), revision: None },
             manifest_sha256: "private-manifest".into(),

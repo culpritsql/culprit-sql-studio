@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
 use crate::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
+use crate::reports::mssql::TempdbMetadataMemoryReport;
 use culprit_core::analysis::tempdb_metadata_memory::{TempdbMetadataMemoryEvidence, explain};
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;

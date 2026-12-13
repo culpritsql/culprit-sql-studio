@@ -6,26 +6,11 @@ pub const MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND: &str = "sql-server-resource-gove
 pub const MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE: &str = "sqlserver-resource-governor-counters-v1";
 pub const MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY: &str = "resource_governor_requested";
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum MssqlResourceGovernorCounterKind {
-    WorkloadGroup,
-    ResourcePool,
-}
-impl MssqlResourceGovernorCounterKind {
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::WorkloadGroup => "workload-group",
-            Self::ResourcePool => "resource-pool",
-        }
-    }
-    pub fn object_family(self) -> &'static str {
-        match self {
-            Self::WorkloadGroup => "Workload Group Stats",
-            Self::ResourcePool => "Resource Pool Stats",
-        }
+pub use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
+pub fn counter_object_family(kind: MssqlResourceGovernorCounterKind) -> &'static str {
+    match kind {
+        MssqlResourceGovernorCounterKind::WorkloadGroup => "Workload Group Stats",
+        MssqlResourceGovernorCounterKind::ResourcePool => "Resource Pool Stats",
     }
 }
 
@@ -110,7 +95,7 @@ impl<'a> MssqlResourceGovernorCounterSet<'a> {
             || pool.is_none() && started.is_some()
             || sample.counters.iter().any(|counter| {
                 counter.native_instance.as_deref() != Some(name.as_str())
-                    || !counter.native_object.ends_with(&format!(":{}", kind.object_family()))
+                    || !counter.native_object.ends_with(&format!(":{}", counter_object_family(kind)))
                     || counter.reset != culprit_model::ResetMarker::Unknown
             })
         {

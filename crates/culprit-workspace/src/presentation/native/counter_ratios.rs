@@ -1,8 +1,8 @@
 //! This text projection shares the native ratio decision and exact display values with the app and SDK.
 use super::statement::preview;
 use super::{SourceQualification, Summary, render_summary};
-use culprit_core::CounterRatioReport;
 use culprit_model::t;
+use culprit_mssql_portable::reports::performance::CounterRatioReport;
 
 pub fn counter_ratios(report: &CounterRatioReport) -> String {
     let mut rendered = render_summary(

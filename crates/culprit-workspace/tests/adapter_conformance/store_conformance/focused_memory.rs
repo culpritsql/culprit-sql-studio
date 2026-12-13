@@ -4,6 +4,7 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 

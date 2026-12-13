@@ -12,6 +12,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_model::{identity::DatabaseIdentity, time::ResetMarker};
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn private_context(snapshot: &SnapshotDraft) -> NativeReadContext {

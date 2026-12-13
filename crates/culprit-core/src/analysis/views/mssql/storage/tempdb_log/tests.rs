@@ -1,4 +1,3 @@
-use crate::StorageEntry;
 use crate::analysis::views::mssql::storage::explain;
 use crate::telemetry::OperationalSpace;
 use crate::telemetry::{StoragePopulation, StorageRead};
@@ -6,6 +5,7 @@ use culprit_model::coverage::{SourceState, StateSourceCoverage};
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::plan::digest;
 use culprit_model::t;
+use culprit_mssql_portable::reports::storage::StorageEntry;
 use culprit_protocol::{CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition};
 
 fn read() -> StorageRead {

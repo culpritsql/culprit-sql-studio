@@ -1,8 +1,7 @@
 use super::{QueryStoreDefinitionEvidence, Result};
-use crate::CompilationReport;
 use crate::analysis::views::compilation::tests::{native, observation};
 use crate::analysis::views::mssql::compilation::{CompilationEvidence, QueryStoreDefinitionRecord};
-use crate::{query_store_statement_report::*, telemetry::*};
+use crate::telemetry::*;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
@@ -11,6 +10,8 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_model::{DatabaseIdentity, DatabaseLocation, t};
+use culprit_mssql::query_store::compilation::report::CompilationReport;
+use culprit_mssql_portable::reports::compilation::{QueryStoreDefinitionNamespace, QueryStoreStatementBinding};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, QueryHistoryDescription, QueryHistoryPopulationBinding,
     SourcePartition, TelemetryStream,

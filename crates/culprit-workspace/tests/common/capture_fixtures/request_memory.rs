@@ -1,7 +1,7 @@
 use super::{
     CollectionDescription, ExecutionGrantObservation, ExecutionGrantResourceObservation, ExecutionGrantState,
-    GrantStatementRelationship, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation, ObjectDefinitionFact,
-    RequestGrantAssociation, SourceObservation, TelemetryRecord,
+    MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation, ObjectDefinitionFact, RequestGrantAssociation,
+    SourceObservation, TelemetryRecord,
 };
 use crate::capture_fixtures::{
     grant_output::output_wait_grant_evidence,
@@ -13,6 +13,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceKind},
     plan::DefinitionPayload,
 };
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::SourcePartition;
 
 /// Current reservations and waiters share a bounded read, not an inferred causal edge. Unknown request ownership

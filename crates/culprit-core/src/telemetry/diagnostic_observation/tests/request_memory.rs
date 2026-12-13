@@ -9,10 +9,11 @@ use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityRequestFocus, ActivityRequestMemoryFocusResult, DiagnosticFocus, DiagnosticMemoryRow, DiagnosticReport,
-    ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantState, GrantStatementRelationship,
-    MAX_DIAGNOSTIC_INPUTS, RequestGrantAssociation, RequestMemoryMembership, analyze_diagnostic_memory,
+    ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantState, MAX_DIAGNOSTIC_INPUTS,
+    RequestGrantAssociation, RequestMemoryMembership, analyze_diagnostic_memory,
 };
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::ActivityWaitClass;
 
 fn memory_actor() -> ActivityObservation {

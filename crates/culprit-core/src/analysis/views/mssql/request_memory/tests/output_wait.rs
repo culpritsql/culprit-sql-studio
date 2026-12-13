@@ -1,7 +1,7 @@
 use super::{
-    ActivitySessionContext, ActivityWait, ExecutionGrantObservation, ExecutionGrantState, GrantStatementRelationship,
-    MemoryParticipantsReport, RequestGrantAssociation, RequestMemoryEvidence, SourceState, associated, context,
-    coverage, explain_read, observation, t,
+    ActivitySessionContext, ActivityWait, ExecutionGrantObservation, ExecutionGrantState, MemoryParticipantsReport,
+    RequestGrantAssociation, RequestMemoryEvidence, SourceState, associated, context, coverage, explain_read,
+    observation, t,
 };
 use crate::MemoryParticipantExplanation;
 use crate::MemoryParticipantMechanism;
@@ -9,6 +9,7 @@ use culprit_model::{
     identity::{NativeIdentity, SessionLifecycle},
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn bound_grant(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation {

@@ -400,7 +400,10 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
         EngineAccess::admitted(owner),
     )
     .unwrap();
-    assert_eq!(report.population, culprit_core::PerformanceCounterPopulation::SharedPool);
+    assert_eq!(
+        report.population,
+        culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SharedPool
+    );
     let resources = culprit_core::analysis::instance_resources::explain_source(&original, &observations, true).unwrap();
     assert_eq!(resources.schedulers.unwrap().entries.len(), 1);
     assert!(resources.groups.is_empty());

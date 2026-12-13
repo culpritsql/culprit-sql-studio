@@ -21,19 +21,19 @@ pub(super) fn attach(response: &mut Value, report: &Report, policy: SqlDisclosur
     }
 }
 
-pub fn value(report: &culprit_core::InstanceResourceReport, policy: SqlDisclosure) -> Value {
+pub fn value(report: &crate::reports::mssql::InstanceResourceReport, policy: SqlDisclosure) -> Value {
     value_with(report, policy, &IdentityMasker::unstamped())
 }
 
 pub fn value_with(
-    report: &culprit_core::InstanceResourceReport,
+    report: &crate::reports::mssql::InstanceResourceReport,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Value {
     render(report, Some(policy), masker)
 }
 
-pub(crate) fn local_operator_value(report: &culprit_core::InstanceResourceReport) -> Value {
+pub(crate) fn local_operator_value(report: &crate::reports::mssql::InstanceResourceReport) -> Value {
     render(report, None, &IdentityMasker::unstamped())
 }
 
@@ -61,7 +61,7 @@ fn disclosed_observation(raw: &str, policy: Option<SqlDisclosure>, masker: &Iden
 }
 
 fn render(
-    report: &culprit_core::InstanceResourceReport,
+    report: &crate::reports::mssql::InstanceResourceReport,
     policy: Option<SqlDisclosure>,
     masker: &IdentityMasker<'_>,
 ) -> Value {
@@ -98,7 +98,7 @@ fn render(
 }
 
 fn numa_value(
-    nodes: &culprit_core::NumaNodeReport,
+    nodes: &crate::reports::mssql::NumaNodeReport,
     policy: Option<SqlDisclosure>,
     masker: &IdentityMasker<'_>,
 ) -> Value {
@@ -113,7 +113,7 @@ fn numa_value(
 }
 
 fn scheduler_value(
-    report: &culprit_core::SchedulerReport,
+    report: &crate::reports::mssql::SchedulerReport,
     policy: Option<SqlDisclosure>,
     masker: &IdentityMasker<'_>,
 ) -> Value {
@@ -151,11 +151,14 @@ fn bounded(value: &str) -> String {
 mod tests;
 
 const CPU_FIELD_LIMIT: usize = 8;
-fn cpu_field(field: &culprit_core::InstanceResourceField, policy: Option<SqlDisclosure>) -> Value {
+fn cpu_field(
+    field: &culprit_mssql_portable::reports::instance::InstanceResourceField,
+    policy: Option<SqlDisclosure>,
+) -> Value {
     json!({"key":bounded(&field.key),"label":bounded(&field.label),"value":field.value.as_deref().map(|v| disclosed_value(v, policy))})
 }
 fn cpu_value(
-    cpu: &culprit_core::ProcessCpuReport,
+    cpu: &crate::reports::mssql::ProcessCpuReport,
     policy: Option<SqlDisclosure>,
     masker: &IdentityMasker<'_>,
 ) -> Value {

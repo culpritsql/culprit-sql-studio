@@ -12,7 +12,7 @@ fn saved_report() -> Report {
     )))
     .unwrap();
     report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(vec![PerformanceCounterReport {
-        population: culprit_core::PerformanceCounterPopulation::SharedServer,
+        population: culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SharedServer,
         native_database_id: None,
         database: None,
         context: None,
@@ -90,7 +90,7 @@ fn compact_output_keeps_counts_and_exact_display_text_without_native_labels_or_r
 fn saved_counter_collection_keeps_independent_qualifications_and_withdrawn_selected_scope() {
     let mut report = saved_report();
     let mut selected = report.sections.performance_counters().unwrap_or_default()[0].clone();
-    selected.population = culprit_core::PerformanceCounterPopulation::SelectedDatabase;
+    selected.population = culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SelectedDatabase;
     selected.source_state = Some(SourceState::Unavailable);
     selected.summary = culprit_model::t!("view.performance_counters.sharing_withheld");
     selected.source_reason = Some(selected.summary.clone());
@@ -122,7 +122,7 @@ fn saved_counter_collection_keeps_independent_qualifications_and_withdrawn_selec
 #[test]
 fn selected_report_read_bounds_survive_compact_projection_without_native_owner_proof() {
     let mut counters = saved_report().sections.performance_counters().unwrap()[0].clone();
-    counters.population = culprit_core::PerformanceCounterPopulation::SelectedDatabase;
+    counters.population = culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SelectedDatabase;
     counters.database = Some("original-database".into());
     counters.native_database_id = Some("7".into());
     counters.context = Some(ObservationReadContext::Native {

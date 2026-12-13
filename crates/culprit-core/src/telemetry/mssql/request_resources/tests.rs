@@ -1,6 +1,6 @@
 use super::{
     ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState,
-    GrantStatementRelationship, NativeReadContext, RequestGrantAssociation, RequestMemorySnapshot,
+    NativeReadContext, RequestGrantAssociation, RequestMemorySnapshot,
 };
 use crate::telemetry::TelemetryRecord;
 use culprit_model::MeasurementScope;
@@ -8,6 +8,7 @@ use culprit_model::SharedResourceKind;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION};
 use culprit_model::{ActivityScopeBasis, NativeIdentity, SharedResourceIdentity};
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(super) fn context(at: &str) -> NativeReadContext {

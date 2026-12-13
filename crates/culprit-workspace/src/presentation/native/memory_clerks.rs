@@ -1,6 +1,6 @@
 //! Exact field labels and source qualifications come from the same report as the SDK and UI.
 use super::{SourceQualification, Summary, render_summary};
-use culprit_core::MemoryClerkReport;
+use crate::reports::mssql::MemoryClerkReport;
 use culprit_model::{format, t};
 
 pub fn memory_clerks(report: &MemoryClerkReport) -> String {

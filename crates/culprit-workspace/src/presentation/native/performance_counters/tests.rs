@@ -7,6 +7,7 @@ use crate::reports::fixtures::ReportFixture;
 use culprit_core::analysis::performance_counters::PerformanceCounterEvidence;
 use culprit_core::telemetry::*;
 use culprit_model::{format, native_counters::CounterRatioKind, t};
+use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
 
 #[test]
 fn original_governor_output_keeps_native_ids_local_clock_and_partial_unknown_values_in_the_existing_bound() {

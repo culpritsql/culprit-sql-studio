@@ -1,8 +1,8 @@
 //! Project the shared cache-entry explanations without exporting their original SQL or revising pair ownership.
 
 use super::*;
-use culprit_core::{CacheEntryContextDifference, CacheEntryMemoryReport};
 use culprit_model::t;
+use culprit_mssql_portable::reports::cache_memory::{CacheEntryContextDifference, CacheEntryMemoryReport};
 
 const MAX_CACHE_ENTRY_METRICS: usize = 3;
 const MAX_CACHE_ENTRY_LIMITATIONS: usize = 8;
@@ -76,7 +76,7 @@ fn append_population_comparison(text: &mut String, report: &CacheEntryMemoryRepo
 
 fn retained_title<'a>(
     report: &'a CacheEntryMemoryReport,
-    entry: &culprit_core::CacheEntryRetainedChange,
+    entry: &culprit_mssql_portable::reports::cache_memory::CacheEntryRetainedChange,
 ) -> Option<&'a str> {
     let comparison = report.comparison.as_ref()?;
     if entry.baseline_observation_key == entry.observation_key

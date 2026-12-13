@@ -2,46 +2,11 @@
 
 use crate::resources::log_rates::ConfiguredLogRateRead;
 use culprit_model::{Error, Metric, Result, SourceState, format, locate_error, t};
-use culprit_protocol::NativeReadContext;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum ConfiguredLogRateScope {
-    UserWorkloadGroup,
-    UserResourcePool,
-    DatabaseEngineInstance,
-}
+pub use culprit_mssql_portable::reports::capacity::{ConfiguredLogRateEntry, ConfiguredLogRateScope};
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct ConfiguredLogRateEntry {
-    pub scope: ConfiguredLogRateScope,
-    pub bytes_per_second: Option<String>,
-    pub title: String,
-    pub explanation: String,
-    pub metric: Metric,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct ConfiguredLogRateReport {
-    pub context: NativeReadContext,
-    pub source_state: SourceState,
-    pub source_reason: Option<String>,
-    pub read_complete: bool,
-    pub native_rows: u32,
-    pub observed_rows: u32,
-    pub observed_at: Option<String>,
-    pub workload_group_id: Option<String>,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub entries: Vec<ConfiguredLogRateEntry>,
-}
+pub type ConfiguredLogRateReport =
+    culprit_mssql_portable::reports::capacity::ConfiguredLogRateReport<culprit_protocol::NativeReadContext>;
 
 pub fn explain(read: &ConfiguredLogRateRead, read_complete: bool) -> Result<ConfiguredLogRateReport> {
     if !read.is_valid_read(read_complete) {

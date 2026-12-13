@@ -8,7 +8,7 @@ use culprit_model::native_counters::NativeCounterSet;
 use culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS;
 use culprit_mssql::resources::{
     counter_samples::{CounterReadBinding, counter_read_binding},
-    numa_nodes::MssqlNumaNodePoint,
+    numa_nodes::{MssqlNumaNodePoint, NumaNodeRead},
     processor::{MssqlProcessCpuPoint, PROCESSOR_TOPOLOGY_SOURCE},
 };
 
