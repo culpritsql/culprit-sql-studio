@@ -66,10 +66,45 @@ impl<'a, T> CapturedRows<'a, T> {
         {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         }
-        if !source.target().is_valid() || !native.is_valid() {
+        let records = capture.records().iter().map(|record| T::read(source, &record.row().record));
+        Self::group(source.target(), native, records, capture.is_read_complete())
+    }
+
+    /// Reopen the same source populations when a projection already holds the original
+    /// receipts. Restore stream order before splitting rows by their declared source.
+    pub fn from_original<Row: RetainedRecord + 'a>(
+        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+    ) -> Result<Vec<Self>>
+    where
+        Row::Source: SnapshotEnvelope,
+        T: SnapshotRow<Row>,
+    {
+        let source = original.source();
+        let native = source.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        let stream = T::FAMILY.stream();
+        if native.dataset.snapshot_streams().first() != Some(&stream) {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
+        }
+        let selected = super::references::ordered_stream(original, stream)?;
+        if original.captured_rows(stream) != Some(native.records)
+            || original.selected_streams().count() != 1
+            || selected.len() != original.records().len()
+        {
             return Err(locate_error!(invalid()));
         }
-        let records = capture.records().iter().map(|record| T::read(source, &record.row().record));
+        let records = selected.into_iter().map(|record| T::read(source, &record.row().record));
+        Self::group(source.target(), native, records, original.is_read_complete())
+    }
+
+    fn group<Dataset: SnapshotStreams>(
+        target: &'a CollectionTarget,
+        native: &'a StateSnapshotDescription<Dataset>,
+        records: impl Iterator<Item = Option<(&'a str, &'a T)>>,
+        read_complete: bool,
+    ) -> Result<Vec<Self>> {
+        if !target.is_valid() || !native.is_valid() {
+            return Err(locate_error!(invalid()));
+        }
         let grouped = by_source(&native.sources, records)?;
         Ok(native
             .sources
@@ -78,10 +113,10 @@ impl<'a, T> CapturedRows<'a, T> {
             .map(|(coverage, rows)| Self {
                 coverage,
                 rows,
-                target: source.target(),
+                target,
                 observed_from: &native.observed_from,
                 observed_until: &native.observed_until,
-                read_complete: capture.is_read_complete(),
+                read_complete,
             })
             .collect())
     }

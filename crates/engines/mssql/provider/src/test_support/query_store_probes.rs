@@ -62,14 +62,13 @@ const EMPTY_LOOKUP_INVENTORY_SQL: &str = r#"SELECT /* culprit */ COUNT_BIG(*) AS
 FROM sys.query_store_query q
 LEFT JOIN sys.query_store_query_text t ON t.query_text_id=q.query_text_id
 OPTION(MAXDOP 1)"#;
-pub(crate) async fn seed<M: serde::Serialize>(
+pub(crate) async fn seed(
     fixture: &OwnedSourceFixture,
     directory: &Path,
     cancellation: &CollectionCancellation,
     count: usize,
     policy: ProbePolicy,
     receipt_name: &str,
-    bind_metrics: fn(crate::SourceReadMetrics) -> M,
 ) -> Result<BTreeMap<String, NativeQueryIdentity>> {
     validate_count(count)?;
     let mut owner = ReadSession::new(
@@ -94,7 +93,7 @@ pub(crate) async fn seed<M: serde::Serialize>(
         directory,
         receipt_name,
         &json!({
-            "queries":owner.queries(),"read_metrics":owner.source_metrics().map(bind_metrics),"client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
+            "queries":owner.queries(),"read_metrics":owner.source_metrics(),"client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
             "error":result.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code),
             "error_detail":result.as_ref().ok().and_then(|result|result.as_ref().err()).and_then(|error|error.detail),
             "panicked":result.is_err(),"shutdown":shutdown_state(shutdown),"probe_policy":policy,

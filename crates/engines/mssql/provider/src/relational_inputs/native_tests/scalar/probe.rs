@@ -40,6 +40,15 @@ enum Projection {
 }
 
 impl Projection {
+    /// Only the grant experiment includes native session costs in private metadata receipts.
+    fn metadata_metrics(self, metrics: Option<crate::SourceReadMetrics>) -> Option<crate::SourceReadMetrics> {
+        match self {
+            Self::GrantedGroupedRows => metrics,
+            #[cfg(any(test, feature = "native-test-support"))]
+            Self::PayloadBytes | Self::NonNullRows => None,
+        }
+    }
+
     fn statement(self) -> &'static str {
         match self {
             #[cfg(any(test, feature = "native-test-support"))]
@@ -90,15 +99,6 @@ pub struct Probe {
     cancellation: CollectionCancellation,
     database: String,
     native_work: NativeWork,
-    bind_receipt: Option<fn(crate::SourceReadMetrics) -> serde_json::Value>,
-}
-#[cfg(test)]
-pub(super) fn metrics_json(work: Option<crate::SourceReadMetrics>) -> Option<serde_json::Value> {
-    work.map(test_receipt)
-}
-#[cfg(test)]
-pub(super) fn test_receipt(work: crate::SourceReadMetrics) -> serde_json::Value {
-    serde_json::json!(work)
 }
 impl Probe {
     #[cfg(any(test, feature = "native-test-support"))]
@@ -110,7 +110,6 @@ impl Probe {
             Projection::PayloadBytes,
             "scalar-reuse-actor",
             CollectionCancellation::default(),
-            None,
         )
         .await
     }
@@ -123,7 +122,6 @@ impl Probe {
             Projection::NonNullRows,
             "scalar-reuse-actor",
             CollectionCancellation::default(),
-            None,
         )
         .await
     }
@@ -133,7 +131,6 @@ impl Probe {
         coverage: IndexCoverage,
         application: &str,
         cancellation: &CollectionCancellation,
-        bind_receipt: fn(crate::SourceReadMetrics) -> serde_json::Value,
     ) -> Self {
         Self::with_projection(
             fixture,
@@ -142,7 +139,6 @@ impl Probe {
             Projection::GrantedGroupedRows,
             application,
             cancellation.clone(),
-            Some(bind_receipt),
         )
         .await
     }
@@ -153,7 +149,6 @@ impl Probe {
         projection: Projection,
         application_name: &str,
         cancellation: CollectionCancellation,
-        bind_receipt: Option<fn(crate::SourceReadMetrics) -> serde_json::Value>,
     ) -> Self {
         owned_case::require_active(&cancellation).unwrap();
         let mut application =
@@ -238,7 +233,6 @@ impl Probe {
             cancellation,
             database: database.into(),
             native_work: NativeWork::after_setup(),
-            bind_receipt,
         }
     }
     #[cfg(any(test, feature = "native-test-support"))]
@@ -405,7 +399,7 @@ impl Probe {
                     &serde_json::json!({
                         "phase":phase,"transition":transition,"metadata_queries":original_reader.queries(),
                         "metadata_query_cap":metadata_query_cap,
-                        "metadata_read_metrics":original_reader.source_metrics().and_then(|work| self.bind_receipt.map(|bind| bind(work))),
+                        "metadata_read_metrics":self.projection.metadata_metrics(original_reader.source_metrics()),
                         "shutdown":format!("{shutdown:?}"),"same_original_read_session_owner":true,
                         "current_metadata_is_a_fallback":false,"original_source_unavailable_preserved":true,
                         "cache_transition_cause_established":false,"native_cost_approved":false,
@@ -430,14 +424,13 @@ fn phase(stage: &'static str, reader: &impl crate::read::NativeRead) {
 
 #[cfg(test)]
 mod receipt_tests {
-    use super::test_receipt;
+    use super::Projection;
     use culprit_mssql_knowledge::resources::session_read::{
         MssqlSessionReadWork, NativeReadSettlement, NativeReadWorkIssue, SourceSessionWork,
     };
     use culprit_protocol::read_metrics::ClientReadMetrics;
 
-    #[test]
-    fn test_receipt_serializes_native_session_work_alongside_client_metrics() {
+    fn measurement() -> crate::SourceReadMetrics {
         let client =
             ClientReadMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates: vec![] };
         let session: SourceSessionWork = MssqlSessionReadWork {
@@ -446,7 +439,20 @@ mod receipt_tests {
             issue: Some(NativeReadWorkIssue::NativeScopeUnqualified),
             interval: None,
         };
-        let encoded = test_receipt(crate::SourceReadMetrics::unqualified(client, Some(session)));
+        crate::SourceReadMetrics::unqualified(client, Some(session))
+    }
+
+    #[test]
+    fn only_a_grant_probe_with_observed_work_emits_metadata_metrics() {
+        for projection in [Projection::PayloadBytes, Projection::NonNullRows] {
+            assert!(projection.metadata_metrics(Some(measurement())).is_none());
+        }
+        assert!(Projection::GrantedGroupedRows.metadata_metrics(None).is_none());
+    }
+
+    #[test]
+    fn test_receipt_serializes_native_session_work_alongside_client_metrics() {
+        let encoded = serde_json::json!(Projection::GrantedGroupedRows.metadata_metrics(Some(measurement())));
         assert_eq!(encoded["active_tasks"], 0);
         assert_eq!(encoded["native_session_work"]["profile"], "engine");
         assert_eq!(encoded["native_session_work"]["observation"]["engine"], "mssql");

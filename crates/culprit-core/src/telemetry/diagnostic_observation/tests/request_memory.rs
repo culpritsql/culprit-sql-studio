@@ -7,6 +7,7 @@ use super::{
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::NativeDataset;
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     ActivityRequestFocus, ActivityRequestMemoryFocusResult, DiagnosticFocus, DiagnosticMemoryRow, DiagnosticReport,
     ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS, analyze_diagnostic_memory,
@@ -271,7 +272,7 @@ fn an_exact_waiting_or_granted_point_explains_the_original_request_without_claim
         assert_eq!(episode.first, observed.checkpoint.episodes[0].first);
         assert_eq!(episode.latest, observed.checkpoint.episodes[0].latest);
         assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Analyzed);
-        assert!(matches!(episode.report, Some(DiagnosticReport::RequestMemory { .. })));
+        assert!(matches!(episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory { .. }))));
         assert!(episode.recovery.is_none());
         assert!(update.revisions[0].inputs.contains(&focus(&observed).parent));
     }
@@ -303,7 +304,9 @@ fn the_original_subject_is_found_by_native_identity_and_every_peer_receipt_enter
         analyze_diagnostic_memory(&source, &input, &native, &baseline.checkpoint, "2020-01-01T01:00:00Z", None)
             .unwrap();
     let revision = &update.revisions[0];
-    let DiagnosticReport::RequestMemory { observation, peers } = revision.episode.report.as_ref().unwrap() else {
+    let DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory { observation, peers }) =
+        revision.episode.report.as_ref().unwrap()
+    else {
         panic!()
     };
     assert_eq!(*observation, rows.last().unwrap().0, "the first row is a peer, not a representative original");
@@ -341,10 +344,10 @@ fn a_larger_plugin_roster_preserves_raw_evidence_and_records_explicit_analysis_b
 fn restored_grant_peers_keep_their_own_receipt_and_original_metrics_in_any_order() {
     let baseline = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let (source, _, rows) = with_peers(focus(&baseline), 2);
-    let report = DiagnosticReport::RequestMemory {
+    let report = DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory {
         observation: rows[2].0.clone(),
         peers: vec![rows[0].0.clone(), rows[1].0.clone()],
-    };
+    });
     assert!(report.matches_request_memory_input(&source, rows.iter().rev().map(|(receipt, row)| (receipt, row))));
     let mut changed = rows[0].1.clone();
     changed.wait_ms = Some("10000".into());
@@ -364,7 +367,10 @@ fn focused_grant_receipts_cannot_claim_a_position_outside_their_read() {
     let (source, input, mut rows) = with_peers(focus(&baseline), 1);
     rows[0].0.row_ordinal = rows.len() as u32;
     assert!(rows[0].0.is_valid());
-    let detached = DiagnosticReport::RequestMemory { observation: rows[1].0.clone(), peers: vec![rows[0].0.clone()] };
+    let detached = DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory {
+        observation: rows[1].0.clone(),
+        peers: vec![rows[0].0.clone()],
+    });
     assert!(!detached.is_valid());
     let native =
         rows.iter().map(|(reference, observation)| DiagnosticMemoryRow { reference, observation }).collect::<Vec<_>>();

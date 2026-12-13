@@ -92,17 +92,11 @@ async fn native_task_allocations_keep_checked_current_context_without_allocator_
 #[tokio::test]
 #[ignore = "requires an owned nonce-labelled loopback SQL Server and CULPRIT_NATIVE_COST_RECEIPT_DIR"]
 async fn owned_task_space_cost_matrix_preserves_native_work_and_settlement() {
-    use culprit_mssql_provider::native_test_support::{
-        MeasurementReceipt, TaskSpaceReceipts, run_task_space_cost_matrix,
-    };
+    use culprit_mssql_provider::native_test_support::{TaskSpaceReceipts, run_task_space_cost_matrix};
     let recipe =
         super::super::recipes::declarations().into_iter().find(|recipe| recipe.id == "mssql.task-space").unwrap();
     run_task_space_cost_matrix(TaskSpaceReceipts {
         recipe: serde_json::json!(recipe),
-        read_work: |work| {
-            let bound = culprit_core::telemetry::ReadWorkMetrics::from(work);
-            MeasurementReceipt { valid: bound.is_valid(), metrics: serde_json::json!(bound) }
-        },
         snapshot: |snapshot| serde_json::json!(culprit_core::facts::mssql::bind_task_space_snapshot(snapshot)),
     })
     .await;

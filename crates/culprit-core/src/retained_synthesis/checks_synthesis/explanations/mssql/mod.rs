@@ -9,6 +9,7 @@ use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
 use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::NativeDataset;
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     CollectionDescription, CompilerAdmissionSnapshot, ExportedRecord, PageWaitObservation, SourceObservation,
 };
@@ -326,21 +327,26 @@ impl MssqlRetainedExplanation for crate::facts::MssqlFact {
     ) -> Result<Explanation> {
         use crate::facts::MssqlFact;
         match (self, report) {
-            (MssqlFact::FocusedRequestMemoryScope { .. }, DiagnosticReport::RequestMemory { .. }) => {
-                request_memory(original, position, owner, roster)
-            }
-            (MssqlFact::FocusedCompilationAdmissionScope { .. }, DiagnosticReport::CompilationAdmission { .. }) => {
-                compilation(original, position)
-            }
-            (MssqlFact::FocusedPageWaitScope { .. }, DiagnosticReport::PageWait { .. }) => {
-                page(original, position, owner)
-            }
-            (MssqlFact::PageWaitWritersScope { .. }, DiagnosticReport::PageWaitWriters { .. }) => {
-                writers(original, position, owner)
-            }
-            (MssqlFact::PageTaskHoldersScope { .. }, DiagnosticReport::PageTaskHolders { .. }) => {
-                holders(original, position)
-            }
+            (
+                MssqlFact::FocusedRequestMemoryScope { .. },
+                DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory { .. }),
+            ) => request_memory(original, position, owner, roster),
+            (
+                MssqlFact::FocusedCompilationAdmissionScope { .. },
+                DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { .. }),
+            ) => compilation(original, position),
+            (
+                MssqlFact::FocusedPageWaitScope { .. },
+                DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. }),
+            ) => page(original, position, owner),
+            (
+                MssqlFact::PageWaitWritersScope { .. },
+                DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { .. }),
+            ) => writers(original, position, owner),
+            (
+                MssqlFact::PageTaskHoldersScope { .. },
+                DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders { .. }),
+            ) => holders(original, position),
             _ => Err(locate_error!(invalid())),
         }
     }
@@ -379,8 +385,8 @@ impl DiagnosticEpisode {
             ));
         }
         if let Some(report) = &self.report
-            && let DiagnosticReport::PageWaitWriters { page, .. } | DiagnosticReport::PageTaskHolders { page, .. } =
-                report
+            && let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { page, .. })
+            | DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders { page, .. }) = report
             && page.as_ref() == reference
         {
             let Some((original, position)) = originals.resolve(report.evidence())? else {

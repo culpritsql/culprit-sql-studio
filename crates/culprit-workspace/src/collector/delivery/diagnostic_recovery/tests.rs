@@ -6,6 +6,7 @@ use crate::collector::delivery::file_store::FileRecoveryStore;
 use crate::collector::delivery::recovery::stage_and_commit;
 use culprit_core::evidence::{CommittedRange, RangeManifest};
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, error_detail::DeliveryProblem, plan::digest, time::SourceContinuity,
@@ -325,7 +326,10 @@ async fn owned_report_rejects_replaced_lineage_even_when_native_payload_and_rece
     )
     .unwrap();
     let mut episode = fixture.episode.clone();
-    episode.report = Some(DiagnosticReport::PageWait { observation: reference, blocking_contexts: vec![] });
+    episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+        observation: reference,
+        blocking_contexts: vec![],
+    }));
     let authenticated =
         authenticate_owned_report(&fixture.store, &fixture.native, &episode, &mut BTreeSet::new()).await.unwrap();
     assert_eq!(authenticated.key().unwrap(), fixture.intent.key().unwrap());

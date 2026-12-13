@@ -2,7 +2,6 @@
 //! The existing page fixture retains the database, gate, worker handles and all failure cleanup.
 pub use crate::activity::mars_census_fixture::{CensusArchive, MarsActorChild, run_mars_case};
 pub use crate::activity::tempdb::{TaskSpaceReceipts, run_task_space_cost_matrix, with_task_space_fixture};
-pub use crate::read::measurement::MeasurementReceipt;
 
 /// Script rows at the native reader boundary of an isolated installed provider.
 pub mod scripted {

@@ -1,6 +1,7 @@
 //! A report authenticates its complete row population before the caller resolves any earlier captures.
 use super::{CollectionDescription, DiagnosticEpisode, DiagnosticReport, Result, TelemetryRecord};
 use crate::telemetry::DiagnosticOriginalRow;
+use crate::telemetry::NativeDiagnosticReport;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::DiagnosticEvidenceRef;
 
@@ -13,24 +14,24 @@ impl DiagnosticReport {
     ) -> Result<()> {
         let valid = match self {
             Self::OriginalObservation { .. } => false,
-            Self::PageWait { .. } => true, // Its selected point and original Activity frame supply the proof.
+            Self::Native(NativeDiagnosticReport::PageWait { .. }) => true, // Its selected point and original Activity frame supply the proof.
             Self::Blocking { .. } => {
                 self.matches_blocking_input(episode, source, select(rows, TelemetryRecord::activity_observation)?)
             }
-            Self::RequestMemory { .. } => self.matches_request_memory_input(
+            Self::Native(NativeDiagnosticReport::RequestMemory { .. }) => self.matches_request_memory_input(
                 source,
                 select(rows, |record| record.operational()?.body.execution_grant())?,
             ),
             Self::CurrentRequestWork { .. } => {
                 self.matches_current_request_work_input(source, select(rows, TelemetryRecord::operational)?)
             }
-            Self::CompilationAdmission { .. } => {
+            Self::Native(NativeDiagnosticReport::CompilationAdmission { .. }) => {
                 self.matches_compiler_admission_input(source, select(rows, TelemetryRecord::operational)?)
             }
-            Self::PageWaitWriters { .. } => {
+            Self::Native(NativeDiagnosticReport::PageWaitWriters { .. }) => {
                 self.matches_writer_input(source, select(rows, TelemetryRecord::operational)?)
             }
-            Self::PageTaskHolders { .. } => {
+            Self::Native(NativeDiagnosticReport::PageTaskHolders { .. }) => {
                 self.matches_task_holder_input(source, select(rows, TelemetryRecord::operational)?)
             }
         };

@@ -1,3 +1,4 @@
+use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_model::error_detail::DeliveryProblem;
 mod planning;
 use super::*;
@@ -46,7 +47,9 @@ async fn attach_page_contexts(
         .await?;
     let frame = original.activity_frame()?;
     for revision in &mut update.revisions {
-        let Some(DiagnosticReport::PageWait { observation, blocking_contexts }) = &mut revision.episode.report else {
+        let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, blocking_contexts })) =
+            &mut revision.episode.report
+        else {
             continue;
         };
         if observation.capture_ref() != input.parent {

@@ -66,8 +66,6 @@ pub trait MarsActorChild {
 #[async_trait::async_trait(?Send)]
 pub trait CensusArchive {
     type Original;
-    fn measurement_receipt(work: SourceReadMetrics) -> crate::read::measurement::MeasurementReceipt;
-    fn validate_measurement(work: &SourceReadMetrics) -> bool;
     fn validate_frame(frame: &ActivityFrame<MssqlActivityPoint>) -> Result<()>;
     fn spawn_actor(&self, dll: &Path, envs: &[(&str, std::ffi::OsString)]) -> std::io::Result<Box<dyn MarsActorChild>>;
 
@@ -328,6 +326,10 @@ async fn witness(
     )
 }
 
+fn valid_census_measurement(work: &SourceReadMetrics) -> bool {
+    work.is_valid() && !work.has_unconfirmed_work() && work.session.is_some() && work.client.is_settled()
+}
+
 async fn measure<A: CensusArchive>(
     fixture: &OwnedSourceFixture,
     directory: &Path,
@@ -345,12 +347,11 @@ async fn measure<A: CensusArchive>(
     };
     let io = Box::pin(owned_case::admitted(
         cancellation,
-        crate::test_support::measured_read_with_receipt(
+        crate::test_support::measured_read_with_observer(
             fixture.pool.clone(),
             fixture.port,
             fixture.pool.fixture_config(&fixture.database, "culprit-cost-observer"),
             budget.clone(),
-            A::measurement_receipt,
         ),
     ))
     .await?;
@@ -365,11 +366,11 @@ async fn measure<A: CensusArchive>(
     let shutdown = reader.close().await;
     let quiet = reader.fixture_session_mut().is_quiet().await;
     let metrics = reader.session().source_metrics();
-    let valid_metrics = metrics.as_ref().is_some_and(A::validate_measurement);
+    let valid_metrics = metrics.as_ref().is_some_and(valid_census_measurement);
     let saved = save_cost_receipt(
         directory,
         &format!("idle-connection-cost-{population}-{round}"),
-        &json!({"population":population,"round":round,"source_queries":reader.query_count(),"source_accounting":reader.session().report(),"source_scope":reader.session().scope(),"metrics":metrics.map(|work| A::measurement_receipt(work).metrics),"shutdown":shutdown_state(shutdown),"quiet":quiet.as_ref().ok(),"source_cost_qualified":false,"error":result.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code)}),
+        &json!({"population":population,"round":round,"source_queries":reader.query_count(),"source_accounting":reader.session().report(),"source_scope":reader.session().scope(),"metrics":metrics,"shutdown":shutdown_state(shutdown),"quiet":quiet.as_ref().ok(),"source_cost_qualified":false,"error":result.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code)}),
     );
     let read = match result {
         Ok(result) => result?,

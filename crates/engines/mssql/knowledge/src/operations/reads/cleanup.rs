@@ -4,21 +4,40 @@ use crate::cleanup::capture::CleanupRead;
 use crate::cleanup::capture::CleanupRow;
 use crate::local_source::Context;
 use crate::operations::reads::{open_transactions, version_store};
+use crate::operations::transactions::{MssqlCleanupHorizon, oldest_open_transaction};
 use crate::row::invalid_data;
 use crate::session::FrozenDeclaration;
 use crate::session::SqlServerSession;
 use crate::sources;
 use culprit_model::{ObservationBounds, SharedResourceKind, StateSourceCoverage};
 use culprit_model::{Result, Source};
+use culprit_model::{error_detail::DeliveryProblem, resources::OpenTransaction};
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CleanupFamily {
     Horizon,
     Tempdb,
     Persistent,
 }
 impl CleanupFamily {
+    /// The same declaration names a live read, an empty source and a retained row.
+    pub fn declared(source: &str) -> Option<Self> {
+        FAMILIES.into_iter().find(|family| family.source().name == source)
+    }
+
+    /// Embedders may supply their own source. A built-in read can only describe its declared family.
+    pub fn accepts_source(self, source: &str) -> bool {
+        Self::declared(source).is_none_or(|declared| declared == self)
+    }
+
+    pub fn explains_cleanup(self) -> bool {
+        match self {
+            Self::Horizon | Self::Persistent => true,
+            Self::Tempdb => false,
+        }
+    }
+
     pub fn source(self) -> &'static Source {
         match self {
             Self::Horizon => &sources::OPEN_TRANSACTIONS,
@@ -46,6 +65,44 @@ const AUTHORITY_QUERIES: u32 = 3;
 const MAX_FAMILY_QUERIES: u32 = 1 + 1 + 3;
 const SNAPSHOT_CLOCK_QUERIES: u32 = 1;
 pub const MAX_READER_QUERIES: u32 = 2 * AUTHORITY_QUERIES + MAX_FAMILY_QUERIES + SNAPSHOT_CLOCK_QUERIES;
+
+/// A single cleanup read can carry one horizon and one measurement from each
+/// version store. A missing row is independent of the other sources' outcomes.
+#[derive(Default)]
+pub struct RetainedCleanup<'a> {
+    horizon: Option<&'a MssqlCleanupHorizon>,
+    tempdb_bytes: Option<f64>,
+    persistent: bool,
+}
+
+impl<'a> RetainedCleanup<'a> {
+    pub fn record(&mut self, source: &str, sample: Option<CleanupPoint<'a>>) -> Result<()> {
+        match (CleanupFamily::declared(source), sample) {
+            (Some(CleanupFamily::Horizon), Some(CleanupPoint::Horizon(point))) if self.horizon.is_none() => {
+                self.horizon = Some(point);
+            }
+            (Some(CleanupFamily::Tempdb), Some(CleanupPoint::Tempdb(bytes))) if self.tempdb_bytes.is_none() => {
+                self.tempdb_bytes = Some(bytes);
+            }
+            (Some(CleanupFamily::Persistent), Some(CleanupPoint::Persistent)) if !self.persistent => {
+                self.persistent = true;
+            }
+            (None, None) => {}
+            _ => return Err(DeliveryProblem::Integrity.error()),
+        }
+        Ok(())
+    }
+
+    pub fn oldest(&self) -> Option<OpenTransaction> {
+        oldest_open_transaction(self.horizon?, self.tempdb_bytes)
+    }
+}
+
+pub enum CleanupPoint<'a> {
+    Horizon(&'a MssqlCleanupHorizon),
+    Tempdb(f64),
+    Persistent,
+}
 
 pub struct Capture {
     host: String,
@@ -139,6 +196,13 @@ impl FrozenDeclaration for Capture {
         Ok(true)
     }
 }
+pub fn has_local_cleanup_owner(context: &NativeReadContext) -> bool {
+    context.target.engine() == crate::ID
+        && context.has_qualified_local_owner()
+        && matches!(context.partition, SourcePartition::InstanceLocal { member: Some(ref member), .. }
+            if member.kind == SharedResourceKind::Instance)
+}
+
 pub fn cleanup_read_context(before: &Context, observed_until: &str) -> Result<NativeReadContext> {
     let partition = if before.is_qualified() { before.source_partition()? } else { SourcePartition::Target };
     let context = NativeReadContext {

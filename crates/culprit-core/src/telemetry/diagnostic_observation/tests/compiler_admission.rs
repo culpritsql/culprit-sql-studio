@@ -5,6 +5,7 @@ use super::{
     StateSourceCoverage, TelemetryRecord, actor, digest, observe, request_memory,
 };
 use crate::telemetry::NativeDataset;
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, CompilerWaiterObservation, DiagnosticCompilerRow,
     DiagnosticReport, analyze_diagnostic_compilation_admission,
@@ -135,7 +136,9 @@ fn retained_compiler_receipts_must_name_the_observed_native_waiter_and_gateways(
     let (source, _, rows) = captured(focus, true);
     let prerequisite = CompilationAdmissionReport { observation: rows[0].0.clone(), gateways: vec![rows[1].0.clone()] };
     let matches = |prerequisite: &CompilationAdmissionReport| {
-        let report = DiagnosticReport::CompilationAdmission { report: Box::new(prerequisite.clone()) };
+        let report = DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission {
+            report: Box::new(prerequisite.clone()),
+        });
         let observed = prerequisite.references().zip(rows.iter().map(|(_, row)| row));
         report.matches_compiler_admission_input(&source, observed)
     };

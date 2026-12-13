@@ -5,6 +5,7 @@ use super::{
     DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, PageWaitRequestState, ReferencedObservation,
     Result, SourceObservation, TelemetryRecord, invalid,
 };
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{PageTaskHolderFocus, PageTaskHolderObservation};
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, holders::PageTaskHolderRelation, writers::PageWriterTargetState,
@@ -91,11 +92,11 @@ fn apply_result(
     row: &DiagnosticPageTaskHolderRow<'_>,
     point: &PageTaskHolderObservation,
 ) {
-    episode.report = Some(DiagnosticReport::PageTaskHolders {
+    episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders {
         observation: row.reference.clone(),
         page: Box::new(focus.page.clone()),
         parent: Box::new(focus.participant.parent.clone()),
-    });
+    }));
     let issue = match point.target_state {
         PageWriterTargetState::ChangedTarget => Some(DiagnosticAnalysisIssue::SourceChanged),
         PageWriterTargetState::NoLongerObserved => Some(DiagnosticAnalysisIssue::NativeContextGone),

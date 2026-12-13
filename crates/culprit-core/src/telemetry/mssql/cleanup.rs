@@ -4,10 +4,7 @@ pub type CleanupSnapshot = culprit_mssql::operations::transactions::CleanupSnaps
 
 impl culprit_mssql::operations::transactions::CleanupSample for crate::Observation {
     fn is_cleanup_sample(&self) -> bool {
-        matches!(
-            self.body.cleanup_observation(),
-            Some(CleanupObservation::Horizon(_) | CleanupObservation::VersionStore(_))
-        )
+        matches!(self.cleanup_point(), Some(CleanupObservation::Horizon(_) | CleanupObservation::VersionStore(_)))
     }
 }
 #[cfg(test)]

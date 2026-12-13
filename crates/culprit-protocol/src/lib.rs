@@ -43,10 +43,12 @@ mod credentials;
 mod custody;
 mod delivery;
 mod diagnostic_capture;
+mod diagnostic_inputs;
 pub use diagnostic_capture::{
     CheckpointEpisode, DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCheckpoint,
     DiagnosticCheckpointPart, DiagnosticInputIneligibility, DiagnosticLifecycle, DiagnosticScopeKey,
 };
+pub use diagnostic_inputs::{DiagnosticInputs, MAX_DIAGNOSTIC_INPUTS};
 mod diagnostic_restore;
 pub mod diagnostic_revision;
 pub mod diagnostic_scope;
