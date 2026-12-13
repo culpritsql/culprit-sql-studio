@@ -10,37 +10,16 @@ use culprit_model::{
     Error, Result, Severity, format,
     plan::{
         ContributionInput, INDEX_KEEPS_AT_MOST, InsightArea, InsightDraft, NodeKind, PlanContributions, PlanInsight,
-        PlanKind, PlanNode, PlanRelationName, PlanRuleId, PortablePlan, SqlIdent, subtree_share,
+        PlanKind, PlanNode, PlanRelationName, PortablePlan, SqlIdent, subtree_share,
     },
     plan_facts::PlanParentRelationship,
     t,
 };
 
-use super::OwnerFacts;
+use super::{OwnerFacts, PostgresPlanRule};
 
 pub(super) static HOOKS: PlanContributions<OwnerFacts> =
     PlanContributions { compare_runtime_inputs: None, insights, view: |_, _, _| Ok(()) };
-
-#[derive(Clone, Copy)]
-enum PostgresPlanRule {
-    PartitionFiltering,
-    HeapFetches,
-    LossyBitmap,
-    WorkersShort,
-    Jit,
-}
-
-impl PostgresPlanRule {
-    const fn id(self) -> PlanRuleId {
-        PlanRuleId::from_static(match self {
-            Self::PartitionFiltering => "partition-filtering",
-            Self::HeapFetches => "heap-fetches",
-            Self::LossyBitmap => "lossy-bitmap",
-            Self::WorkersShort => "workers-short",
-            Self::Jit => "jit",
-        })
-    }
-}
 
 fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<PlanInsight>) -> Result<()> {
     if input.plan.engine != crate::ID || input.policy.id() != crate::ID {

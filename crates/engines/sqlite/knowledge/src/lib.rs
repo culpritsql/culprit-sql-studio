@@ -14,6 +14,7 @@ pub mod evidence;
 pub mod file;
 pub mod foreign_key_words;
 pub mod guidance;
+pub mod plan_labels;
 pub mod reads;
 pub mod retained_catalog;
 pub mod scan;

@@ -6,33 +6,13 @@ use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Contributions, Scan};
 use culprit_checks::plan_insights::{PlanInsightReading, PlanInsightsDiagnosis};
-use culprit_model::finding::{Category, CheckInfo, FindingCause};
-use culprit_model::{Capability, CheckId, FindingId, SnapshotBase, t};
-use culprit_model::{PlanRuleId, PortablePlanRule};
-use culprit_model::{engine_access::EngineAccess, plan::PlanKind};
-use culprit_mssql_portable::plan::MssqlPlanRule;
-use culprit_plans::insights::PlanInsight;
+use culprit_model::finding::{Category, CheckInfo};
+use culprit_model::{Capability, CheckId, SnapshotBase, engine_access::EngineAccess, t};
 
 const ID: &str = "plan-insights";
 
-/// Rules whose findings other checks already produce, with the evidence and wording users know. A plan's own
-/// missing-index request isn't one of them: `missing-index` reads the server's list of requests, which a restart
-/// empties, so the plan's request is a finding of its own until refine finds a `missing-index` or `filtered-scan`
-/// finding for the same table and key ("a plan's index request is the finding for its table and key").
-const COVERED: &[PlanRuleId] = &[
-    MssqlPlanRule::ImplicitConversion.id(),
-    PortablePlanRule::Spill.id(),
-    PortablePlanRule::NoJoinPredicate.id(),
-    MssqlPlanRule::MissingStatistics.id(),
-    PortablePlanRule::ScanFilter.id(),
-];
-
 /// Queries below this share of database time aren't worth a finding, however odd their plan.
 pub(crate) use culprit_checks::plan_insights::MIN_SHARE;
-
-/// The engine's own verdict, shown on a plan without costs to say how much it matters (SQLite builds an index for itself
-/// on every run): Low on the plan alone, weighed here by the statement's share of database time.
-const AUTOMATIC_INDEX: PlanRuleId = PlanRuleId::from_static("automatic-index");
 
 pub fn plan_insights_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
@@ -43,15 +23,6 @@ pub fn plan_insights_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         requires: vec![Capability::QueryPlans],
         description: t!("check.plan_insights.info.description"),
     }
-}
-
-fn insight_subject_key(rule: &PlanRuleId, target: &str) -> String {
-    format!("{rule}:{target}")
-}
-
-pub(crate) fn automatic_index_finding_id(table: &str) -> Option<culprit_model::FindingId> {
-    let key = insight_subject_key(&AUTOMATIC_INDEX, &table.to_ascii_lowercase());
-    FindingId::new(&CheckId::parse(ID).ok()?, &key).ok()
 }
 
 check!(
@@ -81,48 +52,26 @@ fn bind_for(
             continue;
         }
         let Some(input) = check_query_plan(q, Some(plans)) else { continue };
-        let view = input.admitted_view();
-        let plan = view.wire();
-        for (insight, plan_share) in
-            crate::analysis::plan_advice::catalog_insights_with_shares_in(snapshot, q, view, context, source.policies())
-        {
-            if COVERED.contains(&insight.rule) {
-                continue;
-            }
-            let step = insight.nodes.first().copied().filter(|_| !whole_plan(plan, &insight));
-            let object =
-                plan.nodes().into_iter().find(|node| Some(node.id) == step).and_then(|node| node.object.clone());
-            let cause = match &insight.rule {
-                rule if [PortablePlanRule::NonSargable.id(), PortablePlanRule::LeadingWildcard.id()].contains(rule) => {
-                    Some(FindingCause::PredicateRewrite)
-                }
-                rule if [PortablePlanRule::BigSort.id(), PlanRuleId::from_static("temp-table-sort")].contains(rule) => {
-                    Some(FindingCause::Sort)
-                }
-                rule if *rule == PortablePlanRule::Spill.id() => Some(FindingCause::Spill),
-                rule if *rule == MssqlPlanRule::MissingIndexHint.id() => Some(FindingCause::IndexRequest),
-                rule if *rule == AUTOMATIC_INDEX => Some(FindingCause::AutomaticIndex),
-                _ => None,
-            };
-            let table_gone = culprit_plans::insights::table_gone(plan, &insight).is_some();
-            readings.push(PlanInsightReading {
-                position,
-                insight,
-                plan_share,
-                step,
-                object,
-                cause,
-                table_gone,
-                actual: plan.kind == PlanKind::Actual,
-                weighed: plan.weighed(),
-            });
-        }
+        readings.extend(PlanInsightReading::from_plan(
+            source.engine(),
+            source.policies(),
+            position,
+            input.wire().portable(),
+            || {
+                crate::analysis::plan_advice::catalog_insights_with_shares_in(
+                    snapshot,
+                    q,
+                    input.admitted_view(),
+                    context,
+                    source.policies(),
+                )
+            },
+        ));
     }
     PlanInsightsDiagnosis::bind(
         CheckId::parse(ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, base), readings),
         crate::analysis::support::query_handle_of,
-        crate::native_spec(source.engine()).plan_rule_labels(),
     )
 }
 
@@ -154,25 +103,99 @@ fn plan_insights(snapshot: &Snapshot) -> Vec<Finding> {
     crate::analysis::checks::test_kit_run(&PlanInsightsCheck, snapshot)
 }
 
-/// Rules about the whole plan that weigh it by a time of their own (compiling it, JIT-compiling it) rather than a share
-/// of a step's cost.
-const TIMED_WHOLE_PLAN: &[PlanRuleId] =
-    &[PortablePlanRule::SlowCompile.id(), culprit_model::PlanRuleId::from_static("jit")];
-
-/// An insight about the plan as a whole (it runs on one CPU, the optimizer stopped searching, its compile, a grant for
-/// the whole run): it points at the plan's root with a rule's own weight, or a time of its own, not at a step whose
-/// share of the cost is the problem.
-fn whole_plan(plan: &culprit_portable_roster::BuiltinPlan, i: &PlanInsight) -> bool {
-    i.nodes.first() == Some(&plan.root.id) && (i.fixed_weight || TIMED_WHOLE_PLAN.contains(&i.rule))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{COVERED, PlanKind, plan_insights, t};
+    use super::{plan_insights, t};
+    use culprit_model::{PlanRuleId, PortablePlanRule, plan::PlanKind};
+    use culprit_mssql_portable::plan::MssqlPlanRule;
+
+    const COVERED: &[PlanRuleId] = &[
+        MssqlPlanRule::ImplicitConversion.id(),
+        PortablePlanRule::Spill.id(),
+        PortablePlanRule::NoJoinPredicate.id(),
+        MssqlPlanRule::MissingStatistics.id(),
+        PortablePlanRule::ScanFilter.id(),
+    ];
 
     fn report(name: &str) -> crate::Report {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name);
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn only_the_owner_can_assign_native_finding_roles() {
+        use culprit_check_kit::plan_rule_labels::InsightRole;
+        use culprit_model::finding::FindingCause;
+        use culprit_mysql_portable::plan::MysqlPlanRule;
+        use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
+        use culprit_postgres_portable::plan::PostgresPlanRule;
+        use culprit_sqlite_portable::plan::SqlitePlanRule;
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let policies = crate::engines::builtin_analysis_policies();
+        let native = [
+            (MSSQL, MssqlPlanRule::KeyLookups.id(), InsightRole::KeyLookup),
+            (MSSQL, MssqlPlanRule::ImplicitConversion.id(), InsightRole::Covered),
+            (MSSQL, MssqlPlanRule::MissingIndexHint.id(), InsightRole::Cause(FindingCause::IndexRequest)),
+            (MYSQL, MysqlPlanRule::TemporarySort.id(), InsightRole::Cause(FindingCause::Sort)),
+            (POSTGRES, PostgresPlanRule::Jit.id(), InsightRole::TimedRoot),
+            (SQLITE, SqlitePlanRule::AutomaticIndex.id(), InsightRole::Cause(FindingCause::AutomaticIndex)),
+        ];
+        for engine in roster.engines() {
+            let policy = policies.plan_for_engine(engine);
+            for (owner, id, role) in &native {
+                assert_eq!(
+                    policy.insight(id).map(|rule| rule.role),
+                    (engine.id() == *owner).then_some(*role),
+                    "{engine:?} {id}",
+                );
+            }
+            if [CLICKHOUSE, YUGABYTE].contains(&engine.id()) {
+                assert!(policy.insight_rules.is_empty());
+            }
+            for rule in policy.insight_rules {
+                assert_eq!(policy.insight(&rule.id).unwrap().role, rule.role);
+            }
+            assert_eq!(policy.insight(&PortablePlanRule::SlowCompile.id()).unwrap().role, InsightRole::TimedRoot);
+            assert_eq!(policy.insight(&PortablePlanRule::Spill.id()).unwrap().role, InsightRole::Covered);
+            assert!(policy.insight(&PlanRuleId::from_static("unregistered")).is_none());
+        }
+    }
+
+    #[test]
+    fn a_foreign_plan_never_reaches_catalog_qualification_and_undeclared_rules_are_silent() {
+        use culprit_portable_roster::engine_ids::{MSSQL, MYSQL};
+
+        let snapshot = report("mssql-demo.report.json").snapshot;
+        let (plan, example) = snapshot
+            .queries()
+            .iter()
+            .find_map(|query| {
+                let plan = query.plan.as_ref()?;
+                Some((plan.portable(), plan.insights.as_ref()?.items.first()?.clone()))
+            })
+            .unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let policies = crate::engines::builtin_analysis_policies();
+        let foreign = roster.require(&MYSQL).unwrap();
+        assert_eq!(
+            super::PlanInsightReading::from_plan(foreign, policies, 0, plan, || {
+                panic!("a foreign plan cannot access the scan catalog")
+            })
+            .count(),
+            0
+        );
+
+        let owner = roster.require(&MSSQL).unwrap();
+        let count = |rule| {
+            let mut item = example.clone();
+            item.rule = rule;
+            super::PlanInsightReading::from_plan(owner, policies, 0, plan, || vec![(item, None)]).count()
+        };
+        assert_eq!(count(MssqlPlanRule::KeyLookups.id()), 1);
+        assert_eq!(count(MssqlPlanRule::ImplicitConversion.id()), 0);
+        assert_eq!(count(culprit_mysql_portable::plan::MysqlPlanRule::TemporarySort.id()), 0);
+        assert_eq!(count(PlanRuleId::from_static("unregistered")), 0);
     }
 
     #[test]

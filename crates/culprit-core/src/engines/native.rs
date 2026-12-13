@@ -66,11 +66,6 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    /// Engine-declared display labels for engine-specific plan rules.
-    fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
-        &[]
-    }
-
     /// Node table kinds preserved across plan catalog enrichment when no catalog override applies.
     fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
         &[]
@@ -273,12 +268,6 @@ pub trait NativeEngineSpec: Send + Sync {
         _snapshot: &'a crate::SnapshotDraft,
     ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         Ok(Vec::new())
-    }
-
-    /// Optimizer diagnoses supplied by the owner of the prepared scan.
-    /// Owner diagnoses whose witnesses borrow from the prepared scan and its admitted base.
-    fn key_lookup_rule(&self) -> Option<culprit_model::plan::PlanRuleId> {
-        None
     }
 
     fn check_plan_warnings(
