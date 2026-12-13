@@ -896,83 +896,8 @@ mod advisor;
 pub use advisor::index_advice;
 pub(crate) use advisor::{digest_advice, project_advice_messages};
 
-/// One shared disclosure projection for [`culprit_core::Verification`] across MCP, CLI, and Markdown export.
-pub fn verification(
-    verification: &mut culprit_core::Verification,
-    masked_finding_ids: Option<&BTreeMap<String, String>>,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) {
-    if policy.allows_original() {
-        return;
-    }
-    redact_verification(verification, masked_finding_ids, masker);
-}
-
-/// Redact a [`culprit_core::Verification`] unconditionally (used by [`verification`] and redacted Markdown export).
-pub fn redact_verification(
-    verification: &mut culprit_core::Verification,
-    masked_finding_ids: Option<&BTreeMap<String, String>>,
-    masker: &IdentityMasker<'_>,
-) {
-    use culprit_model::REDACTED_PLACEHOLDER;
-
-    let opaque = |value: &mut String| {
-        if !value.is_empty() {
-            *value = "…".to_owned();
-        }
-    };
-    let opaque_opt = |value: &mut Option<String>| {
-        if let Some(text) = value
-            && !text.is_empty()
-        {
-            *text = "…".to_owned();
-        }
-    };
-    let culprit_core::Verification {
-        connection: _,
-        before_report_id,
-        after_report_id,
-        before_taken_at,
-        after_taken_at,
-        summary,
-        findings,
-        new_findings,
-    } = verification;
-    for id in [before_report_id, after_report_id].into_iter().flatten() {
-        masker.mask_scan_id(id);
-    }
-    for taken_at in [before_taken_at, after_taken_at] {
-        if culprit_model::parse_utc_instant(taken_at).is_err() {
-            opaque(taken_at);
-        }
-    }
-    for finding in findings.iter_mut() {
-        let culprit_core::VerifiedFinding { id, title, status, before, after, note } = finding;
-        if *status == culprit_core::VerifyStatus::Unknown && before.is_none() && after.is_none() {
-            *id = "[unknown]".into();
-            *title = REDACTED_PLACEHOLDER.into();
-            opaque_opt(note);
-            continue;
-        }
-        *id =
-            masked_finding_ids.and_then(|known| known.get(id.as_str()).cloned()).unwrap_or_else(|| "[unknown]".into());
-        opaque(title);
-        opaque_opt(before);
-        opaque_opt(after);
-        opaque_opt(note);
-    }
-    for finding in new_findings.iter_mut() {
-        let culprit_core::VerifiedFinding { id, title, status: _, before, after, note } = finding;
-        *id =
-            masked_finding_ids.and_then(|known| known.get(id.as_str()).cloned()).unwrap_or_else(|| "[unknown]".into());
-        opaque(title);
-        opaque_opt(before);
-        opaque_opt(after);
-        opaque_opt(note);
-    }
-    *summary = culprit_core::verification::summary(findings, new_findings.len());
-}
+mod verification;
+pub use verification::{VerificationIdentities, redact_verification, verification};
 
 /// One shared disclosure projection for a timeline event inside [`changes`] and the events tool.
 pub fn change_event(event: &mut culprit_core::ChangeEvent, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
@@ -1584,7 +1509,8 @@ mod tests {
                 note: None,
             }],
         };
-        redact_verification(&mut verification, Some(&known), &masker);
+        let identities = VerificationIdentities { finding_ids: known, before_owned: false };
+        redact_verification(&mut verification, Some(&identities), &masker);
         assert_eq!(verification.before_report_id.as_deref(), Some(kept_scan));
         assert_eq!(verification.after_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
         assert_eq!(verification.before_taken_at, "…");

@@ -1126,9 +1126,9 @@ impl CulpritMcp {
                 let mut verified = self.authorized_result(&successor, &a.connection, result)?;
                 let policy = self.publication_sql(&successor, &a.connection)?;
                 let masker = successor.identity_masker()?;
-                crate::disclosure::verification(
+                culprit_workspace::presentation::disclosure::verification(
                     &mut verified.verification,
-                    &verified.masked_finding_ids,
+                    Some(&verified.identities),
                     policy,
                     &masker,
                 );

@@ -368,10 +368,20 @@ pub(crate) fn unique_finding_match<'f>(
     allows_original: bool,
     masker: &IdentityMasker<'_>,
 ) -> Option<(usize, &'f Finding)> {
+    unique_scoped_finding_match(findings.into_iter().map(|finding| (finding, masker)), requested, allows_original)
+}
+
+/// Each finding must be resolved using the aliases of the scan that produced it.
+pub(crate) fn unique_scoped_finding_match<'f, 'm, 's: 'm>(
+    findings: impl IntoIterator<Item = (&'f Finding, &'m IdentityMasker<'s>)>,
+    requested: &str,
+    allows_original: bool,
+) -> Option<(usize, &'f Finding)> {
     let mut matching = findings
         .into_iter()
         .enumerate()
-        .filter(|(_, finding)| matches_finding_id(finding, requested, allows_original, masker));
+        .filter(|(_, (finding, masker))| matches_finding_id(finding, requested, allows_original, masker))
+        .map(|(index, (finding, _))| (index, finding));
     let selected = matching.next()?;
     matching.all(|(_, other)| other.id == selected.1.id).then_some(selected)
 }
