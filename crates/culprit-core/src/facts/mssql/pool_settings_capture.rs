@@ -37,7 +37,7 @@ fn bind_frame(frame: PoolSettingsFrame) -> Result<FrozenObservation> {
         sources: vec![frame.coverage],
         records: records.len().try_into().map_err(|_| culprit_mssql::row::invalid_data())?,
     };
-    if !frame.membership.matches_target(&frame.target) || !pool_settings_match_snapshot(&frame.membership, &snapshot) {
+    if !frame.membership.matches_target(&frame.target) || !frame.membership.matches_snapshot(&snapshot) {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(FrozenObservation {

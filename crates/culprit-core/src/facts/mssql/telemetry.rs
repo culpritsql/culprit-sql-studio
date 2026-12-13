@@ -6,15 +6,11 @@ use culprit_mssql::request_work::page_waits::capture::ActivityPageRoster;
 use culprit_mssql::{
     plan_cache::memory::CacheEntryMemoryFocus,
     request_work::page_waits::capture::ActivityRequestSelector,
-    resources::{
-        performance::{database_performance_candidate, validate_database_performance_identity},
-        pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
-    },
+    resources::{performance::database_performance_candidate, pool::settings::MSSQL_POOL_SETTINGS_SOURCE},
 };
 
 use culprit_mssql::columnstore_rowgroups::ColumnstoreSelection;
 use culprit_mssql::operations::full_text_populations::FullTextSelection;
-use culprit_mssql::operations::table_memory::TableMemoryCoverage;
 
 use culprit_mssql_portable::reports::{columnstore::MssqlColumnstoreTarget, full_text::MssqlFullTextPopulationTarget};
 
@@ -46,7 +42,6 @@ pub(crate) trait MssqlCaptureFact {
     fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus>;
     fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus>;
     fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>>;
-    fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
     fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>>;
     fn scope_partition_is_consistent(
         &self,
@@ -136,89 +131,6 @@ impl MssqlCaptureFact for MssqlFact {
                 culprit_mssql::request_work::page_waits::task_population_focus_key(activity).map(Some)
             }
             _ => Ok(None),
-        }
-    }
-
-    fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
-        if self.snapshot_dataset() != Some(snapshot.dataset) || !snapshot.is_valid() {
-            return false;
-        }
-        match self {
-            Self::FocusedRequestMemoryScope { result } => {
-                result.is_valid()
-                    && snapshot.records as usize
-                        == result.peers.len() + usize::from(result.membership == RequestMemoryMembership::Observed)
-                    && snapshot.observed_from == result.observed_from
-                    && snapshot.observed_until == result.observed_until
-            }
-            Self::BackupHistoryScope { .. } => backup_history_header_is_valid(snapshot),
-            Self::SuspectPagesScope { native_database, .. } => {
-                suspect_pages_header_is_valid(snapshot) && validate_database_performance_identity(native_database)
-            }
-            Self::MssqlAgentJobsScope { metadata } => agent_metadata_matches_snapshot(metadata, snapshot),
-            Self::MssqlPoolCurrentScope { authority } => pool_authority_matches_snapshot(authority, snapshot),
-            Self::MssqlPoolSettingsScope { membership } => pool_settings_match_snapshot(membership, snapshot),
-            Self::MssqlReplicationScope { scope, .. } => scope.validates_coverage(&snapshot.sources),
-            Self::TableMemoryScope { target, metadata, .. } => {
-                table_memory_header_is_valid(snapshot) && target.is_valid() && metadata.is_valid()
-            }
-            Self::ColumnstoreRowgroupsScope { target, index_type, .. } => {
-                columnstore_rowgroup_header_is_valid(snapshot)
-                    && target.is_valid()
-                    && culprit_mssql::columnstore_rowgroups::is_columnstore_index_type(*index_type)
-            }
-            Self::FullTextPopulationsScope { target, metadata, .. } => {
-                full_text_population_header_is_valid(snapshot, metadata) && target.is_valid()
-            }
-            Self::CacheEntryMemoryScope { focus } => focus.is_valid(),
-            Self::DatabasePerformanceCountersScope { native_database, .. } => {
-                database_performance_header_is_valid(snapshot)
-                    && validate_database_performance_identity(native_database)
-            }
-            Self::PageWaitTargetsScope { original_activity, .. } => {
-                original_activity.as_ref().is_none_or(DiagnosticCaptureRef::is_valid)
-                    && culprit_mssql::request_work::page_waits::validates_target_coverage(&snapshot.sources)
-            }
-            Self::FocusedPageWaitScope { result } => {
-                result.is_valid()
-                    && culprit_mssql::request_work::page_waits::capture::matches_focused_snapshot(
-                        snapshot,
-                        &result.observed_from,
-                        &result.observed_until,
-                    )
-            }
-            Self::PageTaskHoldersScope { focus, database_writable } => {
-                focus.is_valid()
-                    && culprit_mssql::request_work::page_waits::holders::validates_scope_header(
-                        snapshot.records,
-                        &snapshot.sources,
-                        *database_writable,
-                        focus.participant.database_writable,
-                        &focus.original_observed_until,
-                        &snapshot.observed_from,
-                    )
-            }
-            Self::PageWaitWritersScope { focus, database_writable } => {
-                focus.is_valid()
-                    && culprit_mssql::request_work::page_waits::writers::validates_scope_header(
-                        snapshot.records,
-                        *database_writable,
-                        focus.waiter.participant.database_writable,
-                    )
-            }
-            Self::FocusedCompilationAdmissionScope { result } => {
-                result.is_valid()
-                    && culprit_mssql::request_work::compiler::validates_focused_admission_header(
-                        snapshot.records,
-                        result.gateways.len(),
-                        result.membership == CompilationAdmissionMembership::Observed,
-                        &snapshot.observed_from,
-                        &snapshot.observed_until,
-                        &result.observed_from,
-                        &result.observed_until,
-                    )
-            }
-            _ => false,
         }
     }
 

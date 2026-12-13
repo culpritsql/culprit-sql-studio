@@ -89,6 +89,16 @@ pub struct MssqlPoolSettingsMembership {
 }
 
 impl MssqlPoolSettingsMembership {
+    pub fn matches_snapshot<D>(
+        &self,
+        snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
+    ) -> bool {
+        let [source] = snapshot.sources.as_slice() else { return false };
+        snapshot.is_valid()
+            && matches!(snapshot.dataset, culprit_protocol::DatasetFields::Settings)
+            && self.matches_read(source, snapshot.records, &snapshot.observed_from, &snapshot.observed_until)
+    }
+
     pub fn is_valid(&self) -> bool {
         self.database.comparison(&self.database).allows_comparison()
             && self.database.engine == crate::ID

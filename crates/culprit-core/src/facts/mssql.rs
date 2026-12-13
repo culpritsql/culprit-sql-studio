@@ -12,6 +12,7 @@ use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 use culprit_model::{ActivityKey, identity::NativeIdentity};
 use culprit_protocol::NativeReadContext;
 
+mod focus;
 mod logical_capture;
 pub(super) mod sharing;
 pub use logical_capture::LogicalBinding;

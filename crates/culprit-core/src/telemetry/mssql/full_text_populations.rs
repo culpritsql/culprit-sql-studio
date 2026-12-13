@@ -1,31 +1,14 @@
-use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
+use super::{CollectionDescription, NativeReadContext, Result};
 use crate::telemetry::CapturedOperationalRead;
-use crate::telemetry::NativeDataset;
-use crate::telemetry::{SourceObservation, StateSnapshotDescription};
+use crate::telemetry::SourceObservation;
 use crate::{
     Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
 };
-use culprit_model::{ObservationBounds, SourceContinuity};
+use culprit_model::SourceContinuity;
 use culprit_mssql::operations::full_text_populations::{FullTextPopulationRead, FullTextPopulationReport};
-use culprit_mssql::operations::full_text_populations::{
-    MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
-};
-use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_mssql_portable::reports::full_text::MssqlFullTextPopulationMetadata;
+use culprit_mssql::operations::full_text_populations::{MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation};
 use culprit_protocol::CollectionStop;
-pub fn full_text_population_header_is_valid(
-    snapshot: &StateSnapshotDescription,
-    metadata: &MssqlFullTextPopulationMetadata,
-) -> bool {
-    snapshot.is_valid()
-        && metadata.is_valid()
-        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::FullTextPopulations))
-        && ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
-            .is_some_and(|bounds| bounds.contains(&metadata.observed_at))
-        && snapshot.records <= MAX_FULL_TEXT_POPULATIONS
-        && matches!(snapshot.sources.as_slice(), [coverage] if coverage.source == MSSQL_FULL_TEXT_POPULATIONS_SOURCE)
-}
 pub fn full_text_population_context(source: &CollectionDescription) -> Result<NativeReadContext> {
     original(source).map(FullTextPopulationRead::into_context)
 }
@@ -48,7 +31,7 @@ fn original(source: &CollectionDescription) -> Result<FullTextPopulationRead<'_>
     };
     if source.source != MSSQL_FULL_TEXT_POPULATIONS_SOURCE
         || source.continuity != SourceContinuity::Unverified
-        || !full_text_population_header_is_valid(snapshot, metadata)
+        || !source.observation.covers_request()
     {
         return Err(culprit_model::locate_error!(invalid()));
     }

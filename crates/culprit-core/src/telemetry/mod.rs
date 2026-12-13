@@ -97,26 +97,24 @@ pub use mssql::{
     MssqlWorkerRequest, MssqlWorkerStarvationPoint, PageTaskHolderFocus, PageTaskHolderObservation,
     PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
     RecordedChangeCaptureHistories, RequestMemorySnapshot, StatementGrantSnapshot, WaitCounterSnapshot,
-    backup_history_context, backup_history_header_is_valid, bind_cached_relational_inputs,
-    bind_retained_parameter_context, bind_retained_relational_inputs, cached_plan_proofs_match,
-    cached_relational_inputs_match, cached_statement_read_id, cached_statement_read_key, cdc_from_capture,
-    cdc_from_original, cdc_header_is_valid, change_feed_from_capture, change_feed_from_original,
-    columnstore_point_fits_source, columnstore_rowgroup_context, columnstore_rowgroup_header_is_valid,
+    backup_history_context, bind_cached_relational_inputs, bind_retained_parameter_context,
+    bind_retained_relational_inputs, cached_plan_proofs_match, cached_relational_inputs_match,
+    cached_statement_read_id, cached_statement_read_key, cdc_from_capture, cdc_from_original, cdc_header_is_valid,
+    change_feed_from_capture, change_feed_from_original, columnstore_point_fits_source, columnstore_rowgroup_context,
     compilation_baseline_from_observations, compilation_baseline_from_snapshot, compilation_counter_point,
     compiler_gateway_facts, configured_log_rate_read, execution_profile_fits_source, full_text_population_context,
-    full_text_population_header_is_valid, full_text_populations_from_capture, full_text_populations_from_original,
-    mssql_pool_current_authority, page_wait_fits_source, parameter_context_matches_source,
-    request_memory_acquisition_context, retained_plan_proofs_match, retained_relational_inputs_match,
-    retained_suspect_pages, source_supports_parameter_context, source_supports_relational_inputs, suspect_page_context,
-    suspect_page_observation, suspect_page_sample, suspect_pages_header_is_valid, table_memory_context,
-    table_memory_from_capture, table_memory_from_original, table_memory_header_is_valid, valid_change_capture_header,
-    worker_point_fits_source,
+    full_text_populations_from_capture, full_text_populations_from_original, mssql_pool_current_authority,
+    page_wait_fits_source, parameter_context_matches_source, request_memory_acquisition_context,
+    retained_plan_proofs_match, retained_relational_inputs_match, retained_suspect_pages,
+    source_supports_parameter_context, source_supports_relational_inputs, suspect_page_context,
+    suspect_page_observation, suspect_page_sample, table_memory_context, table_memory_from_capture,
+    table_memory_from_original, valid_change_capture_header, worker_point_fits_source,
 };
 pub(crate) use mssql::{
     backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,
     database_properties_point_fits_source, instance_resource_point_fits_source, pool_accepts_operational,
-    pool_authority_matches_snapshot, qualified_backup_original, qualified_columnstore_original,
-    request_grant_fits_source, retained_suspect_pages_from_captured, selected_suspect_pages_description,
+    qualified_backup_original, qualified_columnstore_original, request_grant_fits_source,
+    retained_suspect_pages_from_captured, selected_suspect_pages_description,
 };
 pub use mssql::{
     cdc_point_fits_source, change_feed_point_fits_source, database_properties_read, full_text_point_fits_source,
@@ -138,8 +136,8 @@ mod parallel_workers;
 mod payloads;
 mod performance_counters;
 pub use performance_counters::{
-    RecordedPerformanceCounters, database_performance_context, database_performance_header_is_valid,
-    database_performance_sample_fits_source, resource_governor_fits_source,
+    RecordedPerformanceCounters, database_performance_context, database_performance_sample_fits_source,
+    resource_governor_fits_source,
 };
 mod postgres;
 #[cfg(test)]
@@ -275,8 +273,8 @@ pub use jobs::{
     event_metadata_matches_source,
 };
 pub(crate) use jobs::{
-    agent_accepts_row, agent_metadata_matches_snapshot, agent_metadata_matches_source, event_metadata_matches_snapshot,
-    timescale_metadata_accepts, timescale_metadata_matches_snapshot, timescale_metadata_matches_source,
+    agent_accepts_row, agent_metadata_matches_source, event_metadata_matches_snapshot, timescale_metadata_accepts,
+    timescale_metadata_matches_snapshot, timescale_metadata_matches_source,
 };
 pub use maintenance_progress::{MaintenanceProgressSnapshot, bind_postgres_maintenance, bind_yugabyte_maintenance};
 pub(crate) use maintenance_progress::{
@@ -317,7 +315,7 @@ pub use runtime::{RuntimeMeasurement, RuntimeMeasurementExt};
 pub use settings::{
     CapturedPoolSettingsRead, NativeSettingsContext, NativeSettingsFormat, PostgresSettingsRead,
     RecordedPoolSettingsRead, SettingDefaultSource, SettingNature, SettingObservation, mssql_pool_settings_membership,
-    pool_settings_match_snapshot, validate_mssql_pool_settings_read,
+    validate_mssql_pool_settings_read,
 };
 pub use state::{
     NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription, is_cached_runtime,

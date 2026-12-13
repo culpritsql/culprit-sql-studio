@@ -1,21 +1,12 @@
-use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
+use super::{CollectionDescription, NativeReadContext, Result};
 use crate::facts::{EngineFact, MssqlFact};
 use crate::telemetry::CapturedOperationalRead;
-use crate::telemetry::NativeDataset;
-use crate::telemetry::{SourceObservation, StateSnapshotDescription};
+use crate::telemetry::SourceObservation;
 use crate::{Observation, ObservationBody};
 use culprit_model::SourceContinuity;
 use culprit_mssql::operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory};
 use culprit_mssql::operations::table_memory::{TableMemoryRead, TableMemoryReport};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
-pub fn table_memory_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
-    snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TableMemory))
-        && snapshot.records <= 1
-        && matches!(snapshot.sources.as_slice(), [source] if source.source == MSSQL_TABLE_MEMORY_SOURCE
-            && source.records == snapshot.records)
-}
 
 /// Original selected object, native source/clock and role only; no recursive CollectionDescription validation.
 pub fn table_memory_context(source: &CollectionDescription) -> Result<NativeReadContext> {
@@ -40,7 +31,7 @@ fn original(source: &CollectionDescription) -> Result<TableMemoryRead<'_>> {
     };
     if source.source != MSSQL_TABLE_MEMORY_SOURCE
         || source.continuity != SourceContinuity::Unverified
-        || !table_memory_header_is_valid(snapshot)
+        || !source.observation.covers_request()
     {
         return Err(culprit_model::locate_error!(invalid()));
     }

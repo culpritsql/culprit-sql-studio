@@ -1,11 +1,9 @@
 //! Retained database-native backup metadata is not collector recovery, an event feed or a restore guarantee.
 
-use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
-use crate::telemetry::NativeDataset;
-use crate::telemetry::{SourceObservation, StateSnapshotDescription};
+use super::{CollectionDescription, NativeReadContext, Result};
+use crate::telemetry::SourceObservation;
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_mssql::backup_history::BackupHistoryCoverage;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 
 use culprit_mssql::backup_history::{MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE};
@@ -19,12 +17,6 @@ pub(crate) fn backup_history_point_fits_source(
     point.fits_original(&context, scope, coverage.records)
 }
 
-pub fn backup_history_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
-    snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory))
-        && matches!(snapshot.sources.as_slice(), [source]
-            if culprit_mssql::backup_history::valid_coverage(source, snapshot.records))
-}
 /// The same nonrecursive original-header guard serves raw source-fit and canonical consumers, including empty reads.
 pub fn backup_history_context(source: &CollectionDescription) -> Result<NativeReadContext> {
     qualified_backup_original(source).map(|(context, _, _)| context)
@@ -51,7 +43,7 @@ pub(crate) fn qualified_backup_original(
     };
     if source.source != MSSQL_BACKUP_HISTORY_SOURCE
         || source.continuity != SourceContinuity::Unverified
-        || !backup_history_header_is_valid(snapshot)
+        || !source.observation.covers_request()
         || !scope.matches_context(&context)
     {
         return Err(culprit_model::locate_error!(invalid()));
