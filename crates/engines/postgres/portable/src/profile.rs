@@ -789,7 +789,7 @@ fn unknown_counter_start_key(_: ServerPolicyInput<'_>) -> Option<&'static str> {
 fn leading_wildcard_wording(named: bool, column: &str) -> Message {
     message!(
         "insight.leading_wildcard.fix.postgres",
-        named = MessageValue::keyword(if named { "true" } else { "false" }),
+        named = MessageValue::keyword(if named { "true" } else { "other" }),
         column = column
     )
 }

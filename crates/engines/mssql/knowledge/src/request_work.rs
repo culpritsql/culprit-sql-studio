@@ -88,13 +88,13 @@ pub fn details(work: RequestWorkReader<'_>) -> RequestWorkDetails {
                 "view.current_request_work.mssql.plan",
                 from = from,
                 until = until,
-                payload = MessageValue::keyword(if available { "available" } else { "unavailable" })
+                payload = MessageValue::keyword(if available { "available" } else { "other" })
             )
         }
         PlanReading::Unavailable { reason } => message!(
             "view.current_request_work.mssql.plan_unavailable",
             reason = MessageValue::keyword(match reason {
-                MssqlCurrentPlanUnavailable::NotObserved => "not-observed",
+                MssqlCurrentPlanUnavailable::NotObserved => "other",
                 MssqlCurrentPlanUnavailable::ChangedDuringRead => "changed",
                 MssqlCurrentPlanUnavailable::Ambiguous => "ambiguous",
                 MssqlCurrentPlanUnavailable::PermissionDenied => "denied",

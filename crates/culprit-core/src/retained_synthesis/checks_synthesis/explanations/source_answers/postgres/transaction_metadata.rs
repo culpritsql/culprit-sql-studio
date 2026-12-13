@@ -177,22 +177,22 @@ fn append_continuation_context(
         "view.transaction_metadata.continuation.recorded",
         from = culprit_model::i18n::MessageValue::Timestamp(later.result_context.observed_from.as_str().to_string()),
         until = culprit_model::i18n::MessageValue::Timestamp(later.result_context.observed_until.as_str().to_string()),
-        state = match later.source_state {
+        state = culprit_model::i18n::MessageValue::keyword(match later.source_state {
             crate::SourceState::Collected => "collected",
             crate::SourceState::Partial => "partial",
             crate::SourceState::Empty => "empty",
             crate::SourceState::Unavailable => "unavailable",
             crate::SourceState::NotApplicable => "not-applicable",
-        }
+        })
     ));
     explanation.add_limitation(crate::message!(
         "view.transaction_metadata.continuation.request",
-        end = match later.request_end {
+        end = culprit_model::i18n::MessageValue::keyword(match later.request_end {
             Some(BlockingRequestState::SameStatement) => "same",
             Some(BlockingRequestState::Changed) => "changed",
             Some(BlockingRequestState::Missing) => "missing",
-            _ => "unavailable",
-        }
+            _ => "other",
+        })
     ));
     if resolved_point(originals, later)?.is_none() {
         explanation.add_limitation(crate::message!("view.transaction_metadata.continuation.unavailable"));

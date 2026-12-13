@@ -12,16 +12,20 @@ pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> 
             let kind = match input.qualified_kind() {
                 RelationalInputKind::TableValuedParameter => "tvp",
                 RelationalInputKind::LocalTableVariable => "local",
-                _ => "unknown",
+                _ => "other",
             };
-            lines.push(crate::message!("view.execution_profile.input.kind", node = digits(node.node_id), kind = kind));
+            lines.push(crate::message!(
+                "view.execution_profile.input.kind",
+                node = digits(node.node_id),
+                kind = MessageValue::keyword(kind)
+            ));
             if let ExecutionInputRows::SerialScan { returned, estimated } = comparison {
                 lines.push(crate::message!(
                     "view.execution_profile.input.output",
                     node = digits(node.node_id),
                     rows = digits(returned),
                     estimate = digits(estimated),
-                    comparison = if comparison.exceeds_estimate() { "above" } else { "within" }
+                    comparison = MessageValue::keyword(if comparison.exceeds_estimate() { "above" } else { "other" })
                 ));
             }
             if let Some(output) = &node.output_so_far {
@@ -70,7 +74,7 @@ pub(super) fn limitations(evidence: &CurrentExecutionProfileEvidence) -> Vec<Mes
                 ExecutionInputRowsUnavailable::ParallelOrMultipleThreads => "parallel",
                 ExecutionInputRowsUnavailable::RepeatedOrUnknownScans => "repeated",
                 ExecutionInputRowsUnavailable::NativeTicksUnavailable => "ticks",
-                ExecutionInputRowsUnavailable::OutputCountsUnavailable => "counts",
+                ExecutionInputRowsUnavailable::OutputCountsUnavailable => "other",
             };
             lines.push(message!(
                 "view.execution_profile.input.denominator",

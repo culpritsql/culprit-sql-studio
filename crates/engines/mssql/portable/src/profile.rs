@@ -925,13 +925,13 @@ fn not_in_spools(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_mo
 fn leading_wildcard_wording(named: bool, column: &str) -> Message {
     message!(
         "insight.leading_wildcard.fix.mssql",
-        named = MessageValue::keyword(if named { "true" } else { "false" }),
+        named = MessageValue::keyword(if named { "true" } else { "other" }),
         column = column
     )
 }
 
 fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Message {
-    message!("insight.non_sargable.fix.mssql", column = input.column, table = input.table, function = input.function)
+    message!("insight.non_sargable.fix.mssql", column = input.column, function = input.function)
 }
 
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Message, Option<culprit_model::AdviceSql>) {

@@ -137,7 +137,11 @@ pub fn explain_with_slrus<Actor: TransactionActor>(
         for horizon in holder.horizons.iter().filter(|horizon| horizon.protects.contains(&CleanupHorizon::Data)) {
             retainers.push(culprit_model::message!(
                 "view.transaction_metadata.retainer",
-                scope = if holder.scope == MeasurementScope::Server { "server" } else { "database" },
+                scope = culprit_model::i18n::MessageValue::keyword(if holder.scope == MeasurementScope::Server {
+                    "server"
+                } else {
+                    "database"
+                }),
                 source = holder.source.as_str(),
                 name = holder.name.as_str(),
                 field = horizon.native_name.as_str(),
@@ -176,7 +180,7 @@ fn append_slru_words(report: &mut TransactionMetadataReport) {
             PostgresSlruChange::Unavailable { kind, reason } => slru_lines.push(culprit_model::message!(
                 "view.transaction_metadata.slru.unavailable",
                 family = family(*kind),
-                reason = gap(*reason)
+                reason = culprit_model::i18n::MessageValue::keyword(gap(*reason))
             )),
             PostgresSlruChange::Observed {
                 native_name, observed_from, observed_until, stats_reset, counters, ..

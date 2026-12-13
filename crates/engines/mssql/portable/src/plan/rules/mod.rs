@@ -268,7 +268,7 @@ fn plural_n(n: f64) -> f64 {
 }
 
 fn known(yes: bool) -> &'static str {
-    if yes { "true" } else { "false" }
+    if yes { "true" } else { "other" }
 }
 
 fn rows_text(n: f64) -> String {

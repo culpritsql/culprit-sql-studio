@@ -1,6 +1,7 @@
 //! Native conflict evidence preserves exact counters, clocks and uncertainty during recovery.
 
-use culprit_model::t;
+use culprit_model::i18n::Message;
+
 use culprit_model::{
     i18n::{MessageValue, ReportText},
     message,
@@ -94,14 +95,14 @@ pub fn limitations(changes: &[RecoveryConflictChange]) -> Vec<ReportText> {
 }
 
 impl PostgresRecoveryConflictKind {
-    pub fn description(self) -> String {
+    pub fn description(self) -> Message {
         match self {
-            Self::Tablespace => t!("incident.pg_recovery.reason.tablespace"),
-            Self::Lock => t!("incident.pg_recovery.reason.lock"),
-            Self::Snapshot => t!("incident.pg_recovery.reason.snapshot"),
-            Self::BufferPin => t!("incident.pg_recovery.reason.bufferpin"),
-            Self::Deadlock => t!("incident.pg_recovery.reason.deadlock"),
-            Self::LogicalSlot => t!("incident.pg_recovery.reason.logicalslot"),
+            Self::Tablespace => message!("incident.pg_recovery.reason.tablespace"),
+            Self::Lock => message!("incident.pg_recovery.reason.lock"),
+            Self::Snapshot => message!("incident.pg_recovery.reason.snapshot"),
+            Self::BufferPin => message!("incident.pg_recovery.reason.bufferpin"),
+            Self::Deadlock => message!("incident.pg_recovery.reason.deadlock"),
+            Self::LogicalSlot => message!("incident.pg_recovery.reason.logicalslot"),
         }
     }
 }

@@ -79,13 +79,13 @@ fn append_actions(report: &mut CurrentExecutionProfileReport, kinds: BTreeSet<Ex
     }
 }
 
-fn append_point(observation: &ParallelOperatorObservation, key: &str, messages: &mut Vec<Message>) {
+fn append_point(observation: &ParallelOperatorObservation, key: &'static str, messages: &mut Vec<Message>) {
     use crate::i18n::MessageValue;
     messages.push(crate::message!(
         "view.execution_profile.operator_context.point",
         node = digits(observation.node_id),
         thread = digits(observation.thread_id),
-        kind = key,
+        kind = MessageValue::keyword(key),
         profile_from = MessageValue::Timestamp(observation.profile_observed_from.as_str().to_string()),
         profile_until = MessageValue::Timestamp(observation.profile_observed_until.as_str().to_string()),
         task_at = MessageValue::Timestamp(observation.task_observed_at.as_str().to_string())
