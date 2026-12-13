@@ -1,6 +1,6 @@
 //! Existing interactive display and optional native plan inspection; no application statement is executed.
 use super::*;
-use crate::MysqlPlan;
+use crate::reads::acquire::native_plan::MysqlPlan;
 use culprit_model::{format, plan::PlanKind, t};
 
 /// What MySQL can say about a running statement, where it says no more.
@@ -50,10 +50,10 @@ pub(super) async fn plan<R: QueryRead>(
     if flavor == Flavor::Mysql && !with_plan {
         return Ok(PlanEvidence::default());
     }
-    if !culprit_mysql_knowledge::activity::live_plan_supported(flavor, version) {
+    if !crate::activity::live_plan_supported(flavor, version) {
         return Ok(PlanEvidence { note: Some(mariadb_no_analyze()), ..Default::default() });
     }
-    let sql = culprit_mysql_knowledge::activity::live_plan_sql(flavor, session);
+    let sql = crate::activity::live_plan_sql(flavor, session);
     let record = match reader.explain(&sql).await {
         Ok(record) => record,
         Err(error) if optional(&error) => {
@@ -74,7 +74,7 @@ pub(super) async fn plan<R: QueryRead>(
         return Err(CollectionStop::ByteLimit.error());
     }
     let kind = if flavor == Flavor::Mariadb { PlanKind::Actual } else { PlanKind::Estimated };
-    let mut plan = match crate::native_plan::parse_in(
+    let mut plan = match crate::reads::acquire::native_plan::parse_in(
         &json,
         kind,
         point.sql.as_deref(),
@@ -117,7 +117,8 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Mys
     progress.taken_at = point.observation.observed_at.clone();
     progress.statement = point.sql.clone();
     progress.state = Some(point.state.clone());
-    progress.wait = crate::native::activity::waiting_on_lock(Some(&point.state), false).map(|_| point.state.clone());
+    progress.wait =
+        crate::reads::native::activity::waiting_on_lock(Some(&point.state), false).map(|_| point.state.clone());
     progress.elapsed_ms =
         work.timer_wait_ps.as_deref().and_then(|value| value.parse::<u64>().ok()).map(|ps| ps as f64 / 1_000_000_000.0);
     progress.rows_examined = work
@@ -139,7 +140,7 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Mys
     progress.note = plan.note;
     if let Some(plan) = plan.plan {
         if flavor == Flavor::Mariadb {
-            progress.nodes = crate::native_plan::progress(&plan);
+            progress.nodes = crate::reads::acquire::native_plan::progress(&plan);
         }
         if with_plan {
             progress.plan = Some(*plan);

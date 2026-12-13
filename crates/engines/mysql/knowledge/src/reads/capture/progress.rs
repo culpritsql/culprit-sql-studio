@@ -1,3 +1,4 @@
+//! One bounded native read feeds interactive progress and retained current-request evidence.
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES;
 pub const MAX_SOURCE_QUERIES: u32 = 24;
@@ -17,4 +18,303 @@ pub fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
     budget.statement_timeout_ms = budget.statement_timeout_ms.min(MAX_STATEMENT_MS);
     budget.total_timeout_ms = budget.total_timeout_ms.min(MAX_TOTAL_MS);
     budget
+}
+
+use crate::reads::{
+    Flavor,
+    native::{self as source_native, local_context::Context},
+    session::{QueryRead, SessionHost},
+};
+use crate::request_work::{
+    MysqlCurrentRequestRead, MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlProgress,
+    MysqlStageObservation, MysqlStageUnavailable, valid_current_request_read,
+};
+use culprit_model::{
+    Result, StateSourceCoverage,
+    identity::{ActivityScopeBasis, FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_protocol::request_work::{FocusedRequestOutcome, FocusedRequestRead, RequestOrigin};
+use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
+
+mod live;
+mod native;
+mod session;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod test_support;
+
+const SOURCE: &str = crate::reads::sources::CURRENT_REQUEST_WORK.name;
+#[derive(Clone, Copy)]
+enum PlanRead {
+    None,
+    Live { with_plan: bool },
+}
+impl PlanRead {
+    async fn context<R: QueryRead>(self, reader: &mut R, host: &impl SessionHost) -> Result<Context> {
+        match self {
+            Self::None => Context::capture(reader, host.target()).await,
+            Self::Live { .. } => Context::capture_live(reader, host.target()).await,
+        }
+    }
+    fn is_live(self) -> bool {
+        matches!(self, Self::Live { .. })
+    }
+}
+pub struct Captured {
+    pub snapshot: MysqlCurrentRequestRead,
+    point: Option<Box<native::StatementPoint>>,
+    plan: live::PlanEvidence,
+    flavor: Flavor,
+    running: Option<bool>,
+    session: Option<session::Capture>,
+}
+
+async fn capture_from<R: QueryRead>(
+    reader: &mut R,
+    host: &impl SessionHost,
+    session: u64,
+    origin: Option<RequestOrigin<'_>>,
+    budget: &CollectionBudget,
+    plan_read: PlanRead,
+) -> Result<Captured> {
+    if session == 0 {
+        return Err(source_native::invalid());
+    }
+    if origin.is_some_and(|origin| origin.actor.session.id != session.to_string()) {
+        return Err(source_native::invalid());
+    }
+    let before = plan_read.context(reader, host).await?;
+    let initial = before.current_context().ok_or_else(|| CollectionStop::SourceChanged.error())?;
+    let initial_binding = bind_original(origin, &initial)?;
+    let statement = if before.instrumented {
+        match native::statement(
+            reader,
+            session,
+            &before.connection.database_name,
+            before.instrumented,
+            budget.max_sql_bytes as usize,
+            host.owner().grammar(),
+        )
+        .await
+        {
+            Ok(statement) => statement,
+            Err(error) if plan_read.is_live() && source_native::local_context::unavailable(&error) => {
+                native::StatementRead::Unavailable
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        native::StatementRead::Unavailable
+    };
+    let mut running = match &statement {
+        native::StatementRead::Observed(_) => Some(true),
+        native::StatementRead::Idle => Some(false),
+        _ => None,
+    };
+    let independent_session = if plan_read.is_live()
+        && matches!(statement, native::StatementRead::Unavailable | native::StatementRead::NotObserved)
+    {
+        Some(session::read(reader, session, &before, budget.max_sql_bytes as usize).await?)
+    } else {
+        None
+    };
+    let (mut point, mut membership) = match statement {
+        native::StatementRead::Observed(point) => (Some(point), FocusedRequestMembership::Observed),
+        native::StatementRead::NotObserved | native::StatementRead::Idle => {
+            (None, FocusedRequestMembership::NotObserved)
+        }
+        native::StatementRead::Unavailable | native::StatementRead::Foreign => {
+            (None, FocusedRequestMembership::Unavailable)
+        }
+    };
+    let mut binding = initial_binding;
+    if let Some(current) = &point {
+        if origin.is_some_and(|origin| {
+            current.observation.actor != *origin.actor
+                || current.observation.statement_identity != *origin.statement_identity
+        }) {
+            point = None;
+            running = None;
+            membership = FocusedRequestMembership::NotObserved;
+            binding = changed_binding(initial_binding, false);
+        } else {
+            membership = FocusedRequestMembership::Observed;
+        }
+    } else if membership == FocusedRequestMembership::NotObserved {
+        binding = changed_binding(initial_binding, true);
+    }
+    let mut plan = live::PlanEvidence::default();
+    if let Some(current) = &mut point {
+        let stage = read_stage(reader, &before, &current.observation.work).await?;
+        current.observation.work.stage = stage;
+        if let PlanRead::Live { with_plan } = plan_read
+            && initial.has_qualified_local_owner()
+        {
+            plan = live::plan(
+                reader,
+                (before.connection.flavor, &before.connection.version),
+                host.owner().plan_policy(),
+                session,
+                current,
+                with_plan,
+                budget.max_plan_bytes as usize,
+            )
+            .await?;
+        }
+        let rechecked = native::statement(
+            reader,
+            session,
+            &before.connection.database_name,
+            before.instrumented,
+            budget.max_sql_bytes as usize,
+            host.owner().grammar(),
+        )
+        .await?;
+        match rechecked {
+            native::StatementRead::Observed(after) if same_statement(&current.observation, &after.observation) => {}
+            native::StatementRead::Unavailable => {
+                point = None;
+                running = None;
+                plan = live::PlanEvidence::default();
+                membership = FocusedRequestMembership::Unavailable;
+                binding = initial_binding;
+            }
+            rechecked => {
+                point = None;
+                running = None;
+                plan = live::PlanEvidence::default();
+                membership = FocusedRequestMembership::NotObserved;
+                binding = changed_binding(initial_binding, matches!(rechecked, native::StatementRead::NotObserved));
+            }
+        }
+    }
+    let after = plan_read.context(reader, host).await?;
+    let context = before.checked_context(&after).ok_or_else(|| CollectionStop::SourceChanged.error())?;
+    if let Some(session) = &independent_session {
+        session.validate(&context)?;
+    }
+    if !after.instrumented {
+        point = None;
+        running = None;
+        plan = live::PlanEvidence::default();
+        membership = FocusedRequestMembership::Unavailable;
+        binding = initial_binding;
+    } else if let Some(reason) = unavailable_stage(&after)
+        && let Some(point) = &mut point
+    {
+        point.observation.work.stage = MysqlStageObservation::Unavailable { reason };
+    }
+    let complete = context.has_qualified_local_owner()
+        && membership == FocusedRequestMembership::Observed
+        && point.as_ref().is_some_and(|point| {
+            !matches!(
+                point.observation.work.stage,
+                MysqlStageObservation::Unavailable { .. } | MysqlStageObservation::Unlinked
+            ) && point.observation.scope == ActivityScopeBasis::RequestDatabase
+        });
+    let mut coverage = StateSourceCoverage::observed(SOURCE.into(), u32::from(point.is_some()), complete);
+    if !complete {
+        coverage.stopped = Some(CollectionStop::SourceUnavailable);
+    }
+    let observations = point.iter().map(|point| point.observation.clone()).collect();
+    let snapshot =
+        FocusedRequestRead { context, coverage, outcome: FocusedRequestOutcome { binding, membership }, observations };
+    if !valid_current_request_read(&snapshot, origin) {
+        return Err(source_native::invalid());
+    }
+    Ok(Captured { snapshot, point, plan, flavor: before.connection.flavor, running, session: independent_session })
+}
+
+fn same_statement(before: &MysqlCurrentRequestWorkObservation, after: &MysqlCurrentRequestWorkObservation) -> bool {
+    before.actor == after.actor
+        && before.statement_identity == after.statement_identity
+        && before.database == after.database
+        && before.scope == after.scope
+}
+fn bind_original(origin: Option<RequestOrigin<'_>>, context: &NativeReadContext) -> Result<FocusedRequestBinding> {
+    let Some(origin) = origin else { return Ok(FocusedRequestBinding::Independent) };
+    if origin.scope_changed(context) {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    if origin.matches_scope(context) {
+        return Ok(FocusedRequestBinding::Matched);
+    }
+    if matches!(origin.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }) {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    Ok(FocusedRequestBinding::UnverifiedOriginalScope)
+}
+fn changed_binding(original: FocusedRequestBinding, missing: bool) -> FocusedRequestBinding {
+    if original != FocusedRequestBinding::Matched {
+        original
+    } else if missing {
+        FocusedRequestBinding::ParticipantMissing
+    } else {
+        FocusedRequestBinding::ParticipantChanged
+    }
+}
+
+async fn read_stage<R: QueryRead>(
+    reader: &mut R,
+    context: &Context,
+    request: &MysqlCurrentRequestWork,
+) -> Result<MysqlStageObservation> {
+    if let Some(reason) = unavailable_stage(context) {
+        return Ok(MysqlStageObservation::Unavailable { reason });
+    }
+    match native::stage(reader, request, context.connection.flavor, &context.connection.version).await {
+        Ok(stage) => Ok(stage),
+        Err(error) if optional(&error) => Ok(MysqlStageObservation::Unavailable {
+            reason: if error.code == culprit_model::ErrorCode::PermissionDenied {
+                MysqlStageUnavailable::PermissionDenied
+            } else {
+                MysqlStageUnavailable::Unsupported
+            },
+        }),
+        Err(error) => Err(error),
+    }
+}
+fn unavailable_stage(context: &Context) -> Option<MysqlStageUnavailable> {
+    match context.stages_instrumented {
+        Some(true) => None,
+        Some(false) => Some(MysqlStageUnavailable::InstrumentationDisabled),
+        None => Some(MysqlStageUnavailable::NotCollected),
+    }
+}
+fn optional(error: &culprit_model::Error) -> bool {
+    error.detail.is_none()
+        && matches!(
+            error.code,
+            culprit_model::ErrorCode::PermissionDenied
+                | culprit_model::ErrorCode::Unsupported
+                | culprit_model::ErrorCode::NotFound
+        )
+}
+
+impl Captured {
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub fn has_plan(&self) -> bool {
+        self.plan.plan.is_some()
+    }
+}
+
+pub async fn current_request(
+    reader: &mut impl QueryRead,
+    host: &impl SessionHost,
+    session: u64,
+    origin: Option<RequestOrigin<'_>>,
+    budget: &CollectionBudget,
+) -> Result<Captured> {
+    capture_from(reader, host, session, origin, budget, PlanRead::None).await
+}
+
+pub async fn interactive(
+    reader: &mut impl QueryRead,
+    host: &impl SessionHost,
+    session: u64,
+    budget: &CollectionBudget,
+    with_plan: bool,
+) -> Result<MysqlProgress> {
+    capture_from(reader, host, session, None, budget, PlanRead::Live { with_plan })
+        .await
+        .map(|captured| live::project(&session.to_string(), captured, with_plan))
 }
