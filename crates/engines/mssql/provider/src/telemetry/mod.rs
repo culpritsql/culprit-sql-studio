@@ -14,7 +14,6 @@ mod cleanup;
 #[cfg(feature = "native-test-support")]
 pub use cleanup::control_fixture::{CleanupActor, CleanupControlWork, CleanupFixture};
 mod counter_capture;
-use culprit_mssql_knowledge::subject::observation as database_observation;
 #[cfg(test)]
 mod scripted_profile;
 pub use counter_capture::CounterCapture;
