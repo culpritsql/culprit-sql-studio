@@ -10,9 +10,8 @@ use culprit_model::error::Error;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, valid_digest};
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::{CollectionBudget, CollectionStop, DiagnosticEvidenceRef, canonical_time};
+use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, canonical_time};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
 
 mod origin;
@@ -46,39 +45,25 @@ impl CachedRuntimeRead {
         if !valid_description(description, snapshot) {
             return false;
         }
-        let mut counts = snapshot
-            .sources
-            .iter()
-            .map(|source| (source.source.as_str(), (source, 0usize)))
-            .collect::<BTreeMap<_, _>>();
-        let mut keys = BTreeSet::new();
-        let mut rows = 0usize;
-        for observation in observations {
-            rows += 1;
-            if rows > CollectionBudget::upper_limits().max_snapshot_rows as usize {
-                return false;
+        let rows = observations.into_iter().map(|row| {
+            if !row.is_valid() {
+                return Err(culprit_model::locate_error!(invalid()));
             }
-            let Some((coverage, count)) = counts.get_mut(observation.source.as_str()) else { return false };
-            if !observation.is_valid()
-                || !matches!(
-                    &observation.body,
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                        crate::facts::MssqlFact::MssqlCachedRuntime(_)
-                    ))
-                )
-                || !matches!(
-                    coverage.state,
-                    culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
-                )
-                || !keys.insert((observation.source.as_str(), observation.key.as_str()))
-            {
-                return false;
-            }
-            *count += 1;
+            Self::sample(row)?;
+            Ok((row.source.as_str(), row.key.as_str()))
+        });
+        culprit_mssql::plan_cache::runtime::population::validate(&snapshot.sources, read_complete, rows, None).is_ok()
+    }
+
+    pub(crate) fn sample(
+        row: &crate::Observation,
+    ) -> Result<&culprit_mssql::plan_cache::runtime::CachedStatementRuntime> {
+        match &row.body {
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlCachedRuntime(sample),
+            )) => Ok(sample),
+            _ => Err(culprit_model::locate_error!(invalid())),
         }
-        counts.values().all(|(source, count)| {
-            *count <= source.records as usize && (!read_complete || *count == source.records as usize)
-        })
     }
 
     /// An opaque reference to this original read, not a native incarnation or an authenticated archive receipt.
@@ -122,8 +107,6 @@ fn valid_description(description: &CollectionDescription, snapshot: &StateSnapsh
         && valid_key(&description.source)
         && description.partition_is_consistent()
         && snapshot.is_valid()
-        && snapshot.sources.iter().map(|source| u64::from(source.records)).sum::<u64>()
-            <= u64::from(CollectionBudget::upper_limits().max_snapshot_rows)
 }
 
 /// This source-owned read key covers runtime or separately acquired definition observations. It grants no archive authority.
