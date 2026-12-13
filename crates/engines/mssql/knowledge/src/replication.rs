@@ -1,4 +1,5 @@
 //! SQL Server native replica inventories and recovery gates.
+pub mod reads;
 use culprit_model::{i18n::Message, message};
 pub mod hyperscale;
 pub mod recovery;
