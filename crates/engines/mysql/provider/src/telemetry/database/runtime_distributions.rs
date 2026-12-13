@@ -2,6 +2,12 @@ use super::*;
 use crate::rows::Value;
 use crate::{read::test_support::Read, rows::Rec};
 use culprit_model::SourceState;
+use culprit_model::{ErrorCode, ResetMarker};
+use culprit_mysql_knowledge::reads::{
+    capture::runtime_distributions::{RuntimeDistributions, bounded_budget},
+    native::runtime_distributions as distributions,
+};
+use culprit_protocol::CollectionStop;
 use culprit_protocol::{CollectionReadFields, TelemetryStream, connection::ConnectionSpec};
 use culprit_read::FrozenStream;
 
@@ -59,7 +65,7 @@ fn histogram(low: u64, high: u64, count: u64) -> Rec {
         ("runs", count.into()),
     ])
 }
-fn reader() -> Reader<Read> {
+fn reader() -> Reader<Read, RuntimeDistributions> {
     let mut replies = vec![context("2020-01-01T12:00:00.100000Z"), columns()];
     replies.push(Ok(vec![Rec::from_values(vec![
         ("digest", DIGEST.into()),
@@ -72,12 +78,18 @@ fn reader() -> Reader<Read> {
     replies.push(context("2020-01-01T12:00:00.400000Z"));
     replies.push(context("2020-01-01T12:00:00.500000Z"));
     replies.push(columns());
-    Reader { io: Read::with(replies), connector: connector(), budget: bounded_budget(&budget()), context: None }
+    Reader {
+        query: RuntimeDistributions,
+        io: Read::with(replies),
+        connector: connector(),
+        budget: bounded_budget(&budget()),
+        context: None,
+    }
 }
 
 #[tokio::test]
 async fn construction_and_close_admit_no_native_work() {
-    let mut source = source(connector(), &budget());
+    let mut source = source(connector(), RuntimeDistributions, &budget());
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);

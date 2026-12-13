@@ -1,10 +1,8 @@
 //! An interactive process-list point has a session default database, never a native request generation.
 use super::*;
-use crate::rows::Value;
+use crate::activity::{ProgressSessionPoint as Point, decode_progress_session, progress_session_query};
+use crate::reads::session::Value;
 use culprit_model::t;
-use culprit_mysql_knowledge::activity::{
-    ProgressSessionPoint as Point, decode_progress_session, progress_session_query,
-};
 
 pub(super) struct Capture {
     point: Option<Point>,
@@ -37,7 +35,7 @@ pub(super) async fn read<R: QueryRead>(
             context.connection.connection_id,
             &context.connection.database_name,
             sql_bytes,
-            crate::connect::TAG,
+            crate::reads::session::TAG,
         )?,
         _ => return Err(source_native::invalid()),
     };

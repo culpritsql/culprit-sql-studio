@@ -18,3 +18,155 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
         ..requested.clone()
     }
 }
+
+use super::{database::DatabaseQuery, profile::CaptureHost};
+use crate::reads::native::{metadata::ConnectionContext, statements};
+use crate::{
+    frozen_capture::FrozenCapture,
+    reads::{
+        native::{self, metadata},
+        session::QueryRead,
+    },
+};
+use culprit_model::Result;
+use culprit_model::{
+    Error, ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, StateSourceCoverage,
+    workload::StatementRuntimeDistribution,
+};
+use culprit_protocol::CollectionStop;
+use std::collections::BTreeSet;
+pub struct RuntimeDistributions;
+impl DatabaseQuery for RuntimeDistributions {
+    type Context = (ConnectionContext, BTreeSet<String>);
+    fn budget(requested: &CollectionBudget) -> CollectionBudget {
+        bounded_budget(requested)
+    }
+    async fn observe(
+        &self,
+        reader: &mut impl QueryRead,
+        host: &impl CaptureHost,
+        budget: &CollectionBudget,
+    ) -> Result<(FrozenCapture, Self::Context)> {
+        let before = metadata::connection_context(reader, host.target()).await?;
+        if !before.performance_schema {
+            return Err(Error::new(ErrorCode::Unsupported, culprit_model::message!("collection.unsupported")));
+        }
+        let columns = statements::columns(reader).await?;
+        if !["SCHEMA_NAME", "DIGEST"].iter().all(|column| columns.contains(*column)) {
+            return Err(native::invalid());
+        }
+        let digest_limit = (budget.max_snapshot_rows as usize).div_ceil(2).min(distributions::MAX_DIGESTS);
+        let mut selected = distributions::read_summary(reader, &before.database_name, &columns, digest_limit).await?;
+        let selected_complete = selected.len() <= digest_limit;
+        selected.truncate(digest_limit);
+        let mut digests = BTreeSet::new();
+        let mut points = Vec::new();
+        for row in selected {
+            let typed = distributions::retained_summary(&row, &before.database_name)?;
+            if !digests.insert(typed.digest.clone()) {
+                return Err(native::invalid());
+            }
+            if let Some(distribution) = typed.distribution() {
+                points.push(StatementRuntimeDistribution {
+                    identity: NativeIdentity::new(typed.digest).qualified("schema", &before.database_name),
+                    scope: MeasurementScope::Database,
+                    observed_at: culprit_model::UtcInstant::parse(&typed.observed_at).map_err(|_| native::invalid())?,
+                    reset: ResetMarker::Unknown,
+                    distribution: distributions::valid_observation(distribution),
+                });
+            }
+        }
+        let summary_supported = columns.contains("QUANTILE_95") || columns.contains("QUANTILE_99");
+        let features = crate::reads::ServerFeatures {
+            flavor: before.flavor,
+            version: &before.version,
+            performance_schema: before.performance_schema,
+            slow_log_table: false,
+            quantile_columns: summary_supported,
+        };
+        use crate::reads::{Availability, AvailabilityRule};
+        let histogram_supported = AvailabilityRule::StatementHistogram.available(features) == Availability::Available;
+        let digests: Vec<_> = digests.into_iter().collect();
+        let remaining = (budget.max_snapshot_rows as usize).saturating_sub(points.len());
+        let histogram_digests = &digests[..digests.len().min(remaining)];
+        let histogram_limited = histogram_supported && histogram_digests.len() < digests.len();
+        let mut histogram_error = None;
+        if histogram_supported && !histogram_digests.is_empty() {
+            match distributions::read_histograms(
+                reader,
+                &before.database_name,
+                histogram_digests,
+                distributions::MAX_TOTAL_BINS,
+            )
+            .await
+            {
+                Ok(histograms) => {
+                    for point in histograms {
+                        points.push(StatementRuntimeDistribution {
+                            identity: NativeIdentity::new(point.digest).qualified("schema", &before.database_name),
+                            scope: MeasurementScope::Database,
+                            observed_at: culprit_model::UtcInstant::parse(&point.observed_at)
+                                .map_err(|_| native::invalid())?,
+                            reset: ResetMarker::Unknown,
+                            distribution: point.distribution,
+                        });
+                    }
+                }
+                Err(error) if error.code == ErrorCode::PermissionDenied => histogram_error = Some(error.code),
+                Err(error) => return Err(error),
+            }
+        }
+        let output_truncated = points.len() > budget.max_snapshot_rows as usize;
+        points.truncate(budget.max_snapshot_rows as usize);
+        let after = metadata::connection_context(reader, host.target()).await?;
+        if !before.same_source(&after) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let bounds = ObservationBounds::new(&before.at, &after.at).ok_or_else(native::invalid)?;
+        if points.iter().any(|point| !point.is_valid() || !bounds.contains(&point.observed_at)) {
+            return Err(native::invalid());
+        }
+        let mut sources = Vec::new();
+        for (source, supported, error) in [
+            (distributions::SUMMARY, summary_supported, None),
+            (distributions::HISTOGRAM, histogram_supported, histogram_error),
+        ] {
+            let count = points.iter().filter(|point| point.distribution.source == source).count() as u32;
+            sources.push(if !supported || error.is_some() {
+                StateSourceCoverage::unavailable(source.into(), error.unwrap_or(ErrorCode::Unsupported), None)
+            } else {
+                // Native containers, independent resets and monitoring-session membership are not fully qualified.
+                // A bounded successful read is retained as partial evidence, never complete workload coverage.
+                let mut coverage = StateSourceCoverage::observed(source.into(), count, false);
+                if !selected_complete || histogram_limited || output_truncated {
+                    coverage.stopped = Some(CollectionStop::RowLimit);
+                }
+                coverage
+            });
+        }
+        let database = before.database.clone();
+        let observed_from = before.at.clone();
+
+        Ok((
+            FrozenCapture::RuntimeDistributions {
+                database,
+                observed_from,
+                observed_until: after.at,
+                points,
+                coverage: sources,
+            },
+            (before, columns),
+        ))
+    }
+    async fn verify(
+        &self,
+        reader: &mut impl QueryRead,
+        host: &impl CaptureHost,
+        before: &Self::Context,
+    ) -> Result<bool> {
+        let (before, columns) = before;
+        let after = metadata::connection_context(reader, host.target()).await?;
+        let after_columns = statements::columns(reader).await?;
+        Ok(before.same_source(&after) && *columns == after_columns)
+    }
+}

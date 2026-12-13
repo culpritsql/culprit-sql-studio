@@ -7,13 +7,12 @@ use culprit_read::FrozenStream;
 use test_support::*;
 
 async fn collect(reader: &mut Read, focus: Option<&NativeRequestOrigin>) -> Result<Captured> {
-    capture_from(
+    current_request(
         reader,
-        &connector(),
+        connector().as_ref(),
         7,
         focus.map(NativeRequestOrigin::as_origin),
         &bounded_budget(&CollectionBudget::default()),
-        PlanRead::None,
     )
     .await
 }
@@ -62,7 +61,7 @@ async fn participant_changes_never_install_the_current_row_or_a_plan_by_numeric_
         assert!(captured.snapshot.observations.is_empty());
         assert!(!captured.snapshot.coverage.complete_scope);
         assert_eq!(captured.snapshot.coverage.state, SourceState::Partial);
-        assert!(captured.plan.plan.is_none());
+        assert!(!captured.has_plan());
     }
 }
 
