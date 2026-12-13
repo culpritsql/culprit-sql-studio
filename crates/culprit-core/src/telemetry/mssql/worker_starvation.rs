@@ -1,16 +1,9 @@
 //! Bind the native worker point to its original read and the admitted generation authority.
 use super::{CollectionDescription, SnapshotDataset};
-use crate::telemetry::CapturedActivity;
-use crate::telemetry::NativeDataset;
 use crate::telemetry::{
-    ActivityObservation, DiagnosticOriginalCondition, SnapshotCaptureHeader, SourceObservation, SourceReadQuestion,
-    TelemetryRecord,
+    ActivityObservation, NativeDataset, SnapshotCaptureHeader, SourceObservation, SourceReadQuestion,
 };
-use culprit_model::ActivityScopeBasis;
-use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
-use culprit_mssql::operations::queues::QueueKind;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
-use culprit_protocol::ActivityWaitClass;
 
 pub type MssqlWorkerRequest = culprit_mssql::request_work::workers::MssqlWorkerRequest<ActivityObservation>;
 pub type MssqlWorkerStarvationPoint =
@@ -41,34 +34,13 @@ impl crate::Observation {
         }
         match &self.body {
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) => {
-                self.source == crate::source_id::WORKER_QUEUE
-                    && queue.kind == QueueKind::WorkerTasks
-                    && queue.count.parse::<u64>().is_ok_and(|count| count > 0)
+                queue.has_waiting_workers(self.source.as_str())
             }
             crate::ObservationBody::CounterSet(sample) if self.source == crate::source_id::SCHEDULERS => {
                 culprit_mssql::resources::schedulers::positive_worker_queue(sample)
             }
             _ => false,
         }
-    }
-}
-
-pub(in crate::telemetry) fn original_worker_queue_matches(
-    source: &CollectionDescription,
-    row: &TelemetryRecord,
-) -> bool {
-    match row {
-        TelemetryRecord::Activity(request) => {
-            request.has_session_generation_authority_for_engine(&source.target.engine())
-                && request.statement_identity.is_some()
-                && request.scope == ActivityScopeBasis::RequestDatabase
-                && request.wait.as_ref().is_some_and(|wait| wait.class == Some(ActivityWaitClass::WorkerQueue))
-        }
-        TelemetryRecord::Operational(_) => matches!(
-            DiagnosticOriginalCondition::from_record(source, row),
-            Some(DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue))
-        ),
-        _ => false,
     }
 }
 

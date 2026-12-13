@@ -46,6 +46,13 @@ impl CommandCompletion {
         Some(Self { fraction: percent / 100.0, command: row.string("command").trim().into() })
     }
 
+    pub fn estimate(self) -> culprit_protocol::query_progress::StatementEstimate {
+        culprit_protocol::query_progress::StatementEstimate::Command {
+            fraction: self.fraction,
+            basis: Self::basis(&self.command),
+        }
+    }
+
     pub fn basis(command: &str) -> String {
         culprit_model::t!("provider.mssql.progress.own_estimate", command = command)
     }

@@ -10,17 +10,16 @@ pub fn statement_work_in(
 ) -> Result<CollectedStatementWorkAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::StatementCounters)?;
     input.database()?;
-    let observations = input.into_rows();
-    let snapshot = crate::telemetry::StatementCounterSnapshot::from_source(
+    let read = crate::telemetry::StatementCounterSnapshot::retained_read(
         capture.source(),
-        observations.into_iter().cloned().collect(),
+        input.rows().iter().map(|row| row.statement_point()),
+        capture.is_read_complete(),
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let engine =
         crate::retained_synthesis::retained_access::RetainedAccess::resolve(roster, capture.source().target.engine())?;
-    let report = culprit_core::analysis::statement_work::explain_in(
-        &snapshot,
-        capture.is_read_complete(),
+    let report = crate::analysis::statement_work::explain_read(
+        &read,
         culprit_model::engine_access::EngineAccess::admitted(engine.owner()),
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;

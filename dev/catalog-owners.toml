@@ -2651,6 +2651,7 @@ prefixes = [
 [owners."feature.workload"]
 fragment = "crates/culprit-protocol/locales/workload"
 prefixes = [
+  "view.progress.",
   "window.comparison.",
   "window.reader.",
 ]

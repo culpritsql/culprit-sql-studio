@@ -13144,6 +13144,7 @@
   "view.process_cpu.summary.recorded": "The engine recorded native process CPU evidence at this point.",
   "view.process_cpu.summary.unavailable": "Native process CPU totals are unavailable.",
   "view.process_cpu.title": "Native process CPU totals",
+  "view.progress.weighted_rows": "Rows each operator has produced against the optimizer's estimate, weighted by cost",
   "view.provider_acquisition.coverage.complete": "All declared reader accounting was retained. Native cost qualification is separate.",
   "view.provider_acquisition.coverage.partial": "Some acquisition accounting is unavailable; recorded counts are not a complete total.",
   "view.provider_acquisition.coverage.unavailable": "Reader accounting was not retained for this operation.",

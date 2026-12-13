@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "view.progress.weighted_rows": "cd534e72ce1c46ddb8448e8c794c5e062d228fb83ca80128ad9e8b36eac88cc7",
       "window.comparison.boundary": "d63eb175674c313b4ff0da3cecbff009029f45cce66b6d67283dbd15bc9bfcc7",
       "window.comparison.denominator": "f5acc9733fba269e4c5ccec015781e509941aca9dd75fc46f85dcdcb6cf5717e",
       "window.comparison.original": "a42358284e1cf2a2ae445e9fefa4f79512f835c6d9c723b44a8c470a6d764c9c",
@@ -40,6 +41,7 @@
       "window.reader.workload_not_requested": "fd9d2181b5f7821f4f5b7f2f6bad393f4ad5d9f48d99c93a2ea16aff2dbde996"
     }
   },
+  "view.progress.weighted_rows": "各演算子が出力した行数とオプティマイザーの見積もりを比較し、コストで重み付けした値",
   "window.comparison.boundary": "比較期間はネイティブ区間の境界全体に従い、要求された分割点での日割り・按分は行われません。",
   "window.comparison.denominator": "いずれかの期間に正確に表現可能な完全な実行時間の分母がないため、クエリレイテンシは利用できません。",
   "window.comparison.original": "選択された元データのいずれかが不完全なため、期間比較は利用できません。",

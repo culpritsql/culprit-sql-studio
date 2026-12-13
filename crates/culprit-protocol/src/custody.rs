@@ -7,6 +7,7 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub(crate) mod canonical;
 pub(super) mod original_receipts;
 
 pub const EXPORT_FORMAT_VERSION: u32 = 95;
@@ -231,13 +232,6 @@ pub trait CaptureExport: Sized {
         record: Self,
         owner: culprit_model::Engine,
     ) -> Result<ExportedRecord<Self>>;
-    fn evidence_reference(
-        source: &Self::Source,
-        manifest_sha256: &str,
-        row: &ExportedRecord<Self>,
-        row_ordinal: u32,
-    ) -> Result<DiagnosticEvidenceRef>;
-    fn validate_canonical(reference: &DiagnosticEvidenceRef, source: &Self::Source, record: &Self) -> Result<()>;
 }
 
 /// Native validation of a payload after the durable envelope and receipt have been matched.
@@ -248,6 +242,14 @@ pub trait RetainedRecord:
     + PartialEq
     + Serialize
 {
+    /// Native reconstruction checks the original producer and must not issue a new admission handle.
+    fn reconstruct_export(
+        source: &Self::Source,
+        capture: &CaptureIdentity,
+        record: Self,
+    ) -> Result<ExportedRecord<Self>>;
+    fn receipt_scope_id(source: &Self::Source) -> Result<String>;
+    fn declared_population(source: &Self::Source) -> Option<crate::captured_snapshot::CapturedStreamRows>;
     fn source_owner(source: &Self::Source) -> culprit_model::EngineId;
     fn stream(&self) -> TelemetryStream;
     fn native_identity(&self) -> NativeRecordIdentity;
@@ -430,20 +432,6 @@ pub struct DiagnosticEvidenceRef {
     pub row_ordinal: u32,
 }
 impl DiagnosticEvidenceRef {
-    pub fn from_export<Row: CaptureExport>(
-        source: &Row::Source,
-        manifest_sha256: &str,
-        row: &ExportedRecord<Row>,
-        row_ordinal: u32,
-    ) -> Result<Self> {
-        Row::evidence_reference(source, manifest_sha256, row, row_ordinal)
-    }
-
-    /// Check canonical row binding. Authentication of the capture and manifest remains the caller's responsibility.
-    pub fn validate_canonical_record<Row: CaptureExport>(&self, source: &Row::Source, record: &Row) -> Result<()> {
-        Row::validate_canonical(self, source, record)
-    }
-
     /// Compare the full identity without allocating a fresh copy for each candidate capture.
     pub fn belongs_to(&self, capture: &DiagnosticCaptureRef) -> bool {
         self.capture == capture.capture

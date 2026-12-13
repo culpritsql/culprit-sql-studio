@@ -161,7 +161,7 @@ fn project_cache(
 ) -> Result<()> {
     // Captured reads are indivisible. A new source or key must never acquire
     // the original receipt, nor repair an invalid uncaptured payload.
-    if !read.is_valid() || matches!(read.origin, CachedRuntimeReadOrigin::Captured { .. }) {
+    if !read.is_valid() || matches!(read.origin, CachedRuntimeReadOrigin::Captured(_)) {
         return Err(CollectionStop::InvalidPage.error());
     }
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut read.description.observation

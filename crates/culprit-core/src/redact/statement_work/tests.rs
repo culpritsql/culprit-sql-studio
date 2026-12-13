@@ -1,6 +1,5 @@
 use super::{StatementCounterSnapshot, redact};
 use crate::redact::SourceLabels;
-use crate::telemetry::StatementCounterEvidence as _;
 use culprit_model::{
     MeasurementScope, coverage::SourceState, error::ErrorDetail, identity::DatabaseIdentity, time::ResetMarker,
 };
@@ -160,6 +159,6 @@ fn a_genuine_partial_archive_roster_keeps_its_original_counts_and_exact_positive
     assert_eq!(shared.observations.len(), 1);
     assert!(shared.is_valid_read(false) && !shared.is_valid());
     let crate::ObservationBody::StatementCounters(point) = &shared.observations[0].body else { panic!() };
-    assert_eq!(point.outcomes().unwrap().errors.as_deref(), Some("9007199254740993"));
+    assert_eq!(point.outcomes(None::<()>).unwrap().errors.as_deref(), Some("9007199254740993"));
     assert_eq!(point.reset, ResetMarker::Unknown);
 }

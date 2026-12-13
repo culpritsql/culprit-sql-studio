@@ -2,6 +2,7 @@ use super::*;
 use crate::MssqlCapturedAnalysis;
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_protocol::TelemetryStream;
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
 
 use culprit_core::collected_analysis::CollectedAnalysisRecord;
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;

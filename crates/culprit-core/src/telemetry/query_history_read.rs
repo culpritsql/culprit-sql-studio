@@ -3,10 +3,10 @@
 export_bindings!(QueryHistoryFragment, CapturedQueryHistoryRow, CapturedQueryHistoryRead,);
 
 use super::{
-    CapturedReadRef, CapturedRecordReference, CollectionDescription, Deserialize, ExportedRecord, Result,
-    RuntimeMeasurement, Serialize, TS, TelemetryRecord,
+    CollectionDescription, Deserialize, ExportedRecord, Result, RuntimeMeasurement, Serialize, TS, TelemetryRecord,
 };
 use culprit_model::{error_detail::CollectionStop, runtime_measurement::WaitMeasurement, time::ObservationBounds};
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference};
 use culprit_protocol::{CollectionTarget, ReferenceCoverage, SourcePartition, TelemetryStream};
 use std::collections::BTreeSet;
 
@@ -114,7 +114,8 @@ impl CapturedQueryHistoryRead {
         if ObservationBounds::new(&self.collected_from, &self.collected_until).is_none() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        self.read.validate_history(
+        Self::validate_rows(
+            &self.read,
             &self.description,
             stream,
             &self.reference_coverage,
@@ -123,12 +124,10 @@ impl CapturedQueryHistoryRead {
             |row| (&row.reference, row.fragment.record()),
         )
     }
-}
 
-impl CapturedReadRef {
     /// Check every original position even when a report displays only the beginning of a read.
-    pub(crate) fn validate_history<'a, Row>(
-        &self,
+    pub(crate) fn validate_rows<'a, Row>(
+        read: &CapturedReadRef,
         source: &CollectionDescription,
         stream: TelemetryStream,
         coverage: &ReferenceCoverage,
@@ -136,10 +135,10 @@ impl CapturedReadRef {
         rows: &'a [Row],
         original: impl Fn(&'a Row) -> (&'a CapturedRecordReference, TelemetryRecord),
     ) -> Result<u32> {
-        let selected = self
+        let selected = read
             .captured_rows(stream)
             .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
-        if self.streams.len() != 1
+        if read.streams.len() != 1
             || !matches!(stream, TelemetryStream::QueryRuntime | TelemetryStream::QueryWaits)
             || !matches!(source.target, CollectionTarget::Database(_))
             || source.partition != SourcePartition::Target
@@ -151,7 +150,7 @@ impl CapturedReadRef {
         {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let receipt = self.bind(source)?;
+        let receipt = read.bind(source)?;
         let mut positions = BTreeSet::new();
         for row in rows {
             let (reference, record) = original(row);

@@ -136,9 +136,7 @@ pub(in crate::scan) const HYPERSCALE_LOG_COMPONENTS: Operational = Operational {
 
 pub(in crate::scan) const CACHED_RUNTIME: RegisteredRead<CachedRuntimeRead> = RegisteredRead {
     engine: engine_ids::MSSQL,
-    validate: |read, _| {
-        require_valid(matches!(read.origin, CachedRuntimeReadOrigin::Captured { .. }) && read.is_valid())
-    },
+    validate: |read, _| require_valid(matches!(read.origin, CachedRuntimeReadOrigin::Captured(_)) && read.is_valid()),
     append: |snapshot, read| {
         require_empty(facts::cached_runtime(snapshot))?;
         require_valid(read.matches_native_database(snapshot))?;

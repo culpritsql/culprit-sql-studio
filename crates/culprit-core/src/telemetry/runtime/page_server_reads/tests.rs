@@ -1,7 +1,4 @@
-use crate::telemetry::{
-    CapturedReadRef, CapturedRecordReference, CapturedStreamRows, CollectionDescription, ExportedRecord,
-    RuntimeMeasurement, SourceObservation, TelemetryRecord,
-};
+use crate::telemetry::{CollectionDescription, ExportedRecord, RuntimeMeasurement, SourceObservation, TelemetryRecord};
 use culprit_model::NativeIdentity;
 use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, TelemetryInterval};
 use culprit_model::{
@@ -13,6 +10,7 @@ use culprit_mssql::query_store::page_server_reads::matches_declaration;
 use culprit_mssql_portable::reports::page_reads::{
     PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
 };
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
 use culprit_protocol::{QueryHistoryDescription, QueryHistoryPopulationBinding};
 use culprit_protocol::{SourcePartition, TelemetryStream};
 

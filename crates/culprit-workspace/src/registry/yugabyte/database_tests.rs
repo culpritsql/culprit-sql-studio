@@ -228,7 +228,7 @@ async fn live_copy_progress_keeps_native_counters_and_rejects_retained_results_a
     assert!(progress.running == Some(true) && progress.statement.as_deref().unwrap().starts_with("/* leading"));
     assert!(progress.phase.as_deref().unwrap().contains("rows reported processed"));
     assert!(progress.note.as_deref().unwrap().contains("completed transactions"));
-    assert!(progress.percent.is_none() && progress.phase_percent.is_none() && progress.nodes.is_empty());
+    assert!(progress.estimate.is_none() && progress.phase_percent.is_none() && progress.nodes.is_empty());
     assert!(progress.plan.is_none(), "native command progress does not require an estimated query plan");
     assert!(!progress.phase.as_deref().unwrap().contains("source file"), "STDIN has no known file size");
     let global = provider.fixture_connector().connect_observed(INTERACTIVE).await.unwrap();
@@ -236,7 +236,7 @@ async fn live_copy_progress_keeps_native_counters_and_rejects_retained_results_a
     let (cluster, _) = native::read_session_progress(&global, &id, false).await.unwrap();
     let cluster = culprit_core::facts::yugabyte::bind_progress(cluster);
     assert!(cluster.phase.as_deref().is_some_and(|p| p.starts_with("COPY FROM PIPE: IN PROGRESS")));
-    assert!(cluster.percent.is_none());
+    assert!(cluster.estimate.is_none());
     let mut spec = local_spec();
     spec.user = Some(role.clone());
     let limited = YugabyteProvider::new(&spec).unwrap().query_progress(&id, false).await.unwrap();
@@ -315,7 +315,7 @@ async fn live_index_progress_reports_backfill_rows_without_a_guessed_percentage(
                 provider.query_progress(&id, false).await.map(culprit_core::facts::yugabyte::bind_progress).unwrap();
             let running = progress.running == Some(true);
             if progress.phase.is_some() {
-                assert!(progress.percent.is_none() && progress.phase_percent.is_none() && progress.nodes.is_empty());
+                assert!(progress.estimate.is_none() && progress.phase_percent.is_none() && progress.nodes.is_empty());
                 let backfilling = progress.phase.as_deref().unwrap().contains("table rows processed");
                 seen.push(progress);
                 if backfilling {
@@ -954,7 +954,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
             |plan| plan.engine == engine_ids::YUGABYTE && plan.kind != culprit_model::plan::PlanKind::Actual
         )
     );
-    assert!(progress.nodes.is_empty() && progress.percent.is_none());
+    assert!(progress.nodes.is_empty() && progress.estimate.is_none());
     let sample = provider.wait_sample(1).await.unwrap();
     assert_eq!(sample.engine, engine_ids::YUGABYTE);
     assert!(sample.seconds >= 1.0 && sample.active_sessions.is_some_and(|n| n >= 1.0));

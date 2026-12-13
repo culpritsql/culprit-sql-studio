@@ -4,7 +4,6 @@ use crate::statement_metrics::Instruments;
 use crate::{
     DocdbRead, YugabyteRow,
     docdb::{StatementEpochSource, statement_epochs_sql},
-    retries::RetryCounts,
 };
 use crate::{
     reads::probe::{Probe, node_id},
@@ -313,25 +312,13 @@ pub async fn read(
     })
 }
 
-fn retries(row: &Columns<'_>) -> Result<RetryCounts> {
-    RetryCounts::from_native(
-        row.value("total_retries")?,
-        row.value("conflict_retries")?,
-        row.value("read_restart_retries")?,
-    )
-}
-
 fn decode_statement(row: &Row, instruments: Instruments) -> Result<Option<QueryStat>> {
     let columns = Columns(row);
     let calls = columns.finite("calls")?;
     let elapsed = columns.finite("ms")?;
     let (Some(calls), Some(ms)) = (calls.filter(|n| *n > 0.0), elapsed) else { return Ok(None) };
     let mean = ms / calls;
-    let counts = retries(&columns)?;
-    let mut measurements = instruments.measurements(row);
-    measurements.retries = counts.total;
-    measurements.conflict_retries = counts.conflicts;
-    measurements.read_restarts = counts.read_restarts;
+    let measurements = instruments.measurements(row)?;
     Ok(Some(QueryStat {
         recompile_on_execution: None,
         id: columns.text("id")?.to_owned(),

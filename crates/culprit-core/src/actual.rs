@@ -1,160 +1,19 @@
 //! What actually happened when a statement ran: runtime counters on plan operators (actual plans, the last actual plan
 //! SQL Server kept, live progress), and the progress of a statement that is still running.
 
-#[cfg(test)]
-export_bindings!(QueryProgress,);
-
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-use culprit_model::EngineId;
+use culprit_model::actual::{ActualSummary, TriggerTiming};
 #[cfg(test)]
 use culprit_model::plan::{PlanKind, PlanNode};
-use culprit_portable_roster::BuiltinPlan as Plan;
-
 #[cfg(test)]
 mod page_server_io;
 
-use culprit_model::actual::{ActualSummary, NodeProgress, NodeState, TriggerTiming};
-use culprit_model::plan::actual::own_times;
+pub type QueryProgress = culprit_protocol::query_progress::QueryProgress<
+    culprit_portable_roster::BuiltinPlan,
+    crate::telemetry::CurrentRequestWorkSnapshot,
+    RequestPageReport,
+>;
 
-/// A statement that is running right now, as far along as the engine can say.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-pub struct QueryProgress {
-    pub session: String,
-    pub engine: EngineId,
-    pub taken_at: String,
-    /// `None` means the current request was not established; only an observed idle point supplies `Some(false)`.
-    pub running: Option<bool>,
-    pub state: Option<String>,
-    pub wait: Option<String>,
-    pub wait_ms: Option<f64>,
-    pub elapsed_ms: Option<f64>,
-    pub cpu_ms: Option<f64>,
-    pub logical_reads: Option<f64>,
-    /// Source-qualified current-request lifetime count, retained exactly; never a historical average.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub page_server_reads: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub page_server_reads_report: Option<Box<culprit_mssql_portable::reports::page_reads::PageServerReadExplanation>>,
-    /// Rows the statement has examined so far (MySQL).
-    pub rows_examined: Option<f64>,
-    pub statement: Option<String>,
-    /// The plan being executed. SQL Server fills in the actual counters so far; Postgres and MySQL give the estimated
-    /// plan, sent once per statement (`with_plan`).
-    pub plan: Option<Plan>,
-    /// Per-operator progress; empty when the engine doesn't report it.
-    pub nodes: Vec<NodeProgress>,
-    /// How far along the whole statement is, 0..1, and what that number is based on.
-    pub percent: Option<f64>,
-    pub percent_basis: Option<String>,
-    /// The operator doing most of the work right now.
-    pub hot_node: Option<u32>,
-    /// A maintenance step the engine reports progress for (Postgres CREATE INDEX/VACUUM/COPY…, MySQL stages).
-    pub phase: Option<String>,
-    pub phase_percent: Option<f64>,
-    pub phase_percent_basis: Option<String>,
-    /// Why the view is coarser than full per-operator progress on this engine or server, in plain language.
-    pub note: Option<String>,
-    pub current_work: Option<Box<crate::telemetry::CurrentRequestWorkSnapshot>>,
-    pub current_work_report:
-        Option<Box<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkReport>>,
-    /// Independent session observations carry no request-generation or cached-plan ownership.
-    pub session_context: Option<Box<SessionProgressContext>>,
-    /// An opaque cache key from native request ownership, not SQL text or a session number alone.
-    pub request_key: Option<String>,
-}
-
-use culprit_protocol::activity::SessionProgressContext;
-
-impl QueryProgress {
-    /// Bind only a running request to its native page-server count. A session is not an individual request.
-    pub fn explain_page_server_reads(&mut self) -> culprit_model::Result<()> {
-        if self.running != Some(true) || self.session_context.is_some() {
-            self.page_server_reads = None;
-            return Ok(());
-        }
-        self.page_server_reads_report = self
-            .page_server_reads
-            .as_deref()
-            .map(culprit_mssql::query_store::page_server_reads::report::explain_request)
-            .transpose()?
-            .map(Box::new);
-        Ok(())
-    }
-
-    pub fn unobserved(session: &str, engine: EngineId, taken_at: String) -> QueryProgress {
-        QueryProgress {
-            session: session.to_string(),
-            engine,
-            taken_at,
-            running: None,
-            state: None,
-            wait: None,
-            wait_ms: None,
-            elapsed_ms: None,
-            cpu_ms: None,
-            logical_reads: None,
-            page_server_reads: None,
-            page_server_reads_report: None,
-            rows_examined: None,
-            statement: None,
-            plan: None,
-            nodes: Vec::new(),
-            percent: None,
-            percent_basis: None,
-            hot_node: None,
-            phase: None,
-            phase_percent: None,
-            phase_percent_basis: None,
-            note: None,
-            current_work: None,
-            current_work_report: None,
-            session_context: None,
-            request_key: None,
-        }
-    }
-
-    /// Overall progress from per-operator progress, weighting each operator by its estimated cost, and the operator
-    /// working hardest right now (most time of its own among those still running).
-    pub fn summarize_nodes(&mut self) {
-        let Some(plan) = &self.plan else { return };
-        if self.nodes.is_empty() {
-            return;
-        }
-        let costs: std::collections::HashMap<u32, f64> =
-            plan.nodes().iter().map(|n| (n.id, n.self_cost.max(plan.total_cost.max(1e-9) * 0.001))).collect();
-        let (mut done, mut weight) = (0.0, 0.0);
-        for node in &self.nodes {
-            let w = costs.get(&node.node_id).copied().unwrap_or(0.0);
-            if let Some(f) = node.fraction() {
-                done += w * f;
-                weight += w;
-            }
-        }
-        if weight > 0.0 {
-            self.percent = Some((done / weight).clamp(0.0, 0.99));
-            self.percent_basis =
-                Some("Rows each operator has produced against the optimizer's estimate, weighted by cost".to_string());
-        }
-        let own = self_times_from_progress(plan, &self.nodes);
-        self.hot_node = self
-            .nodes
-            .iter()
-            .filter(|n| n.state == NodeState::Running)
-            .filter_map(|n| own.get(&n.node_id).map(|t| (n.node_id, *t)))
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, _)| id);
-    }
-}
-
-fn self_times_from_progress(plan: &Plan, nodes: &[NodeProgress]) -> std::collections::HashMap<u32, f64> {
-    let elapsed: std::collections::HashMap<u32, f64> =
-        nodes.iter().filter_map(|n| n.elapsed_ms.or(n.cpu_ms).map(|t| (n.node_id, t))).collect();
-    own_times(&plan.root, &|node| elapsed.get(&node.id).copied())
-}
+pub type RequestPageReport = culprit_mssql_portable::reports::page_reads::PageServerReadExplanation;
 
 pub fn actual_summary_in(view: crate::engines::PlanView<'_>) -> Option<ActualSummary> {
     culprit_model::plan::actual::actual_summary_for(view.wire().portable(), || trigger_timings_in(view))
@@ -280,7 +139,7 @@ mod tests {
     #[test]
     fn progress_weights_operators_by_cost() {
         let p = plan(node(0, 0.0, 1.0, 0.0, 1.0, vec![node(1, 0.0, 1000.0, 0.0, 9.0, vec![])]));
-        let mut progress = QueryProgress::unobserved("52", culprit_portable_roster::engine_ids::MSSQL, String::new());
+        let mut progress = QueryProgress::unobserved("52", p.engine.clone(), String::new());
         progress.running = Some(true);
         progress.plan = Some(p);
         progress.nodes = vec![
@@ -304,9 +163,25 @@ mod tests {
             },
         ];
         progress.summarize_nodes();
-        let pct = progress.percent.unwrap();
+        let pct = progress.estimate.as_ref().unwrap().fraction();
         assert!((pct - 0.45).abs() < 0.01, "{pct}");
         assert_eq!(progress.hot_node, Some(1), "the scan does the work; the root only waits on it");
+
+        let command =
+            culprit_protocol::query_progress::StatementEstimate::Command { fraction: 0.3, basis: "native".into() };
+        progress.estimate = Some(command.clone());
+        progress.summarize_nodes();
+        assert_eq!(progress.estimate, Some(command));
+        progress.estimate = None;
+        for id in [0, 27] {
+            let mut ambiguous = progress.clone();
+            ambiguous.nodes[1].node_id = id;
+            ambiguous.summarize_nodes();
+            assert!(ambiguous.estimate.is_none() && ambiguous.hot_node.is_none() && ambiguous.nodes.is_empty());
+        }
+        progress.running = Some(false);
+        progress.summarize_nodes();
+        assert!(progress.estimate.is_none() && progress.hot_node.is_none() && progress.nodes.is_empty());
     }
 
     #[test]

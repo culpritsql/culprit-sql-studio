@@ -100,6 +100,32 @@ fn the_same_hash_in_different_native_cache_entries_remains_separate() {
 }
 
 #[test]
+fn ambiguous_cache_receipts_never_hide_an_independent_grant_or_authorize_a_finding() {
+    let mut snapshot = snapshot();
+    let first = snapshot.pressure.as_ref().unwrap().native.grants[0].clone();
+    let mut conflicting = first.clone();
+    conflicting.observations[0].total_grant_kibibytes = Some("90000000".into());
+    assert_eq!(first.key().unwrap(), conflicting.key().unwrap());
+    assert!(first.is_valid() && conflicting.is_valid());
+
+    let mut independent = first.clone();
+    independent.capture.observation_id = "independent-grant-read".into();
+    independent.observations[0].context.identity.plan_handle = "0xAABB".into();
+    let expected_key = independent.key().unwrap();
+
+    for (a, b) in [(&first, &conflicting), (&conflicting, &first)] {
+        let grants = &mut snapshot.pressure.as_mut().unwrap().native.grants;
+        *grants = vec![a.clone(), independent.clone(), b.clone()];
+        assert!(statement_grants::explain(grants, &[]).is_err());
+        let findings = memory_grant(&snapshot);
+        assert_eq!(findings.len(), 1);
+        let receipt = findings[0].facts.statement_grant.as_ref().unwrap();
+        assert_eq!(receipt.snapshot_key, expected_key);
+        assert_eq!(receipt.identity, independent.observations[0].context.identity);
+    }
+}
+
+#[test]
 fn overlapping_reads_do_not_sum_the_same_qualified_entries_counters() {
     let mut snapshot = snapshot();
     let mut again = snapshot.pressure.as_ref().unwrap().native.grants[0].clone();

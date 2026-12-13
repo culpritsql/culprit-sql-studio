@@ -7,13 +7,12 @@ ActivityPeriod.ts
 ActivityReferenceCoverage.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
-BlockingReport.ts
 CachedPlanIdentity.ts
 CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
 CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSettingsRead.ts
-CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
-CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
-CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
+CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts
+CapturedSourceAcquisition.ts
+CatalogObjectRef.ts Category.ts CategoryCount.ts
 CleanupHolder.ts
 CollectedBackupHistoryAnalysis.ts
 CollectedBlockingAnalysis.ts CollectedCacheEntryMemoryAnalysis.ts CollectedCachedPlanAnalysis.ts
@@ -77,10 +76,8 @@ IndexUsageScope.ts
 JobEntry.ts JobEntryKind.ts
 JobExecutionDiagnostics.ts JobExecutionIdentity.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
-LogRateGovernanceReason.ts MaintenanceBlockingReport.ts
-MetadataQueueCascade.ts
-MetadataQueueEvidence.ts
-MetadataQueueReport.ts MetadataQueueResource.ts
+LogRateGovernanceReason.ts
+MetadataQueueResource.ts
 MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
 MssqlPoolOperationalRead.ts
@@ -96,9 +93,7 @@ ObjectDefinitionFact.ts
 ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservedProbeAttempt.ts
 ObservedScanAttempt.ts OpenTransaction.ts
 NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
-OutboxEntry.ts OutboxStatus.ts OutputBlockingCase.ts
-OutputBlockingDependency.ts OutputBlockingEvidence.ts
-OutputBlockingReport.ts
+OutboxEntry.ts OutboxStatus.ts
 ParallelWorkerCounts.ts
 PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
@@ -108,7 +103,7 @@ ProviderAcquisitionReport.ts
 ProviderIncident.ts ProviderIncidentSource.ts
 QueryCosts.ts
 QueryHint.ts QueryHistoryFragment.ts
-QueryProgress.ts QueryRef.ts
+QueryRef.ts
 QueryStat.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts
 ReadableSecondaryRecoveryAnswer.ts
@@ -145,15 +140,14 @@ SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts
 SpacePart.ts SpaceUsage.ts
 StatementCounterSnapshot.ts StatementEvidence.ts
-StatementGrantReference.ts StatementGrantSnapshot.ts
+StatementGrantSnapshot.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
-StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts
+StatementWorkBaseline.ts
 Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableDdl.ts TableDdlItem.ts
 TableStat.ts TableStorage.ts
 TelemetryRange.ts TelemetryRecord.ts
-TemporaryWorkExplanation.ts
 TimescaleContinuousAggregate.ts
 TimescaleInvalidation.ts TimescaleJobLastRun.ts TimescaleJobProcedure.ts TimescaleJobProcedureOrigin.ts
 TimescaleJobRun.ts TimescaleJobRunVisibility.ts TimescaleJobRunWindow.ts TimescaleJobState.ts

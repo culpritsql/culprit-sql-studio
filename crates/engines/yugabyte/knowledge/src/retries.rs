@@ -4,16 +4,16 @@ use culprit_model::Counter;
 
 use crate::docdb::NodeId;
 use culprit_model::{
-    Severity,
+    Metric, Severity,
     finding::{Actionability, Confidence},
-    format, t,
+    format, key, t,
 };
 
 const MIN_CALLS: u64 = 10;
 const MIN_RETRIES: u64 = 10;
 const CALLS_PER_RETRY: u64 = 2;
 
-pub use culprit_yugabyte_portable::reports::StatementRetryCounts;
+use culprit_yugabyte_portable::reports::StatementRetryCounts;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
@@ -33,6 +33,18 @@ pub struct RetryCase<'a> {
     pub stopped: bool,
 }
 
+/// Only recorded reasons are displayed. A missing native column is not a measured zero.
+pub fn outcome_metrics(counts: &StatementRetryCounts) -> Vec<Metric> {
+    [
+        (key!("view.statement_work.outcome.retries"), counts.total.as_ref()),
+        (key!("view.statement_work.outcome.conflicts"), counts.conflicts.as_ref()),
+        (key!("view.statement_work.outcome.read_restarts"), counts.read_restarts.as_ref()),
+    ]
+    .into_iter()
+    .filter_map(|(label, value)| Some(Metric::said_text(label, format::digits(value?.clone()))))
+    .collect()
+}
+
 impl RetryCounts {
     /// The native decoder passes the exact integer text for columns known to exist in this instrumentation layout.
     pub fn from_native(
@@ -45,6 +57,11 @@ impl RetryCounts {
             conflicts: conflicts.map(Counter::parse).transpose()?,
             read_restarts: read_restarts.map(Counter::parse).transpose()?,
         })
+    }
+
+    pub fn recorded(&self) -> Option<StatementRetryCounts> {
+        let text = |value: Option<Counter>| value.map(|count| count.get().to_string());
+        StatementRetryCounts::recorded(text(self.total), text(self.conflicts), text(self.read_restarts))
     }
 
     pub fn checked_total(&self) -> Option<Counter> {

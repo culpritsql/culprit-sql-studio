@@ -2,10 +2,11 @@
 use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
+use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
 mod hyperscale_log_components;
 use super::{
-    CaptureIdentity, CapturedOperationalRead, CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription,
-    CollectionStop, DiagnosticCaptureRef, RecordedOperationalRead, Result, StateSourceCoverage, TelemetryRecord,
+    CaptureIdentity, CapturedOperationalRead, CollectionDescription, CollectionStop, DiagnosticCaptureRef,
+    RecordedOperationalRead, Result, StateSourceCoverage, TelemetryRecord,
 };
 use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::{CaptureRevision, error::ErrorCode, error_detail::DeliveryProblem};
@@ -463,6 +464,10 @@ fn a_numeric_equality_cannot_substitute_different_bytes_in_an_unrelated_original
     sample.counters[0].value = MeasurementValue::Real(-0.0);
     assert_eq!(changed.observations, original.observations);
     assert!(changed.observations[2].is_valid());
+    let receipt = &original.captured_references().unwrap()[2];
+    let row = |read: &CapturedOperationalRead| TelemetryRecord::Operational(read.observations[2].clone());
+    receipt.validate_canonical_record(&original.description, &row(&original)).unwrap();
+    assert!(receipt.validate_canonical_record(&changed.description, &row(&changed)).is_err());
     assert!(!changed.is_valid());
     assert!(changed.captured_references().is_err());
 }

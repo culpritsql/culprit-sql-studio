@@ -56,7 +56,7 @@ impl CachedRuntimeRead {
             Self::sample(row)?;
             Ok((row.source.as_str(), row.key.as_str()))
         });
-        culprit_mssql::read_contract::population::validate(&snapshot.sources, read_complete, rows, None).is_ok()
+        culprit_protocol::captured_snapshot::population::validate(&snapshot.sources, read_complete, rows, None).is_ok()
     }
 
     pub(crate) fn sample(

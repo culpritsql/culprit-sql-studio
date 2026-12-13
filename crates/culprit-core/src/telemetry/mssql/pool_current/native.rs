@@ -76,6 +76,6 @@ impl MssqlPoolOperationalRead {
             }
             Ok((row.source.as_str(), row.key.as_str()))
         });
-        culprit_mssql::read_contract::population::validate(&snapshot.sources, complete, keys, None).is_ok()
+        culprit_protocol::captured_snapshot::population::validate(&snapshot.sources, complete, keys, None).is_ok()
     }
 }

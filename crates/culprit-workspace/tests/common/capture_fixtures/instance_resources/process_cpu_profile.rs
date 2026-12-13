@@ -4,7 +4,7 @@ use super::{
 };
 pub use crate::fixture_admission::cases::ProcessCpuIntervalCase;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::{CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, SnapshotDataset};
+use culprit_core::telemetry::{CapturedOperationalRead, ExportedRecord, SnapshotDataset};
 use culprit_model::native_counters::CounterNature;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity};
 use culprit_model::{
@@ -19,6 +19,7 @@ use culprit_mssql::resources::processor::{
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub fn process_cpu_interval_evidence(

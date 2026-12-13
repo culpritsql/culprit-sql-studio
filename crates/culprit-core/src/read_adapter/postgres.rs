@@ -72,12 +72,7 @@ impl<R: NativePagedCapture<Header = PageHeader, Row = PageRow, Settings = u32, W
         }
         Ok(description)
     }
-    fn record(
-        &self,
-        row: &PageRow,
-        header: &PageHeader,
-        description: &CollectionDescription,
-    ) -> Result<SnapshotRecord> {
+    fn record(&self, row: PageRow, header: &PageHeader, description: &CollectionDescription) -> Result<SnapshotRecord> {
         let (source, record) = bind_row(row, header, description)?;
         let complete_scope = !matches!(header.read, PageRead::Cleanup) || scope_complete(&source, header.standby);
         Ok(SnapshotRecord { source, record, complete_scope })
@@ -90,7 +85,7 @@ fn settings_context(version: u32) -> NativeSettingsContext {
     NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: version.to_string() }
 }
 fn bind_row(
-    row: &PageRow,
+    row: PageRow,
     header: &PageHeader,
     description: &CollectionDescription,
 ) -> Result<(String, TelemetryRecord)> {
@@ -102,14 +97,13 @@ fn bind_row(
                 TelemetryRecord::Operational(Observation::sample(
                     source,
                     sample.key()?,
-                    ObservationBody::StatementCounters(sample.clone()),
+                    ObservationBody::StatementCounters(sample),
                 )),
             ))
         }
         PageRow::StatementDefinition(identity, original) => {
             let source = "pg_stat_statements";
-            let definition =
-                original.clone().bind(identity.clone(), description, header.max_sql_bytes, header.owner.grammar())?;
+            let definition = original.bind(identity, description, header.max_sql_bytes, header.owner.grammar())?;
             if header.execution.is_some() && definition.id != definition.identity.definition_id(description)? {
                 return Err(CollectionStop::InvalidPage.error());
             }
@@ -122,9 +116,9 @@ fn bind_row(
             ))
         }
         PageRow::Catalog(kind, raw) => {
-            let definition = raw.bind(*kind, &header.database_oid)?;
+            let definition = raw.bind(kind, &header.database_oid)?;
             let source = kind.source();
-            let record = if *kind == culprit_protocol::CatalogDefinitionKind::Statistics {
+            let record = if kind == culprit_protocol::CatalogDefinitionKind::Statistics {
                 let counters = NativeCounterSet {
                     ratios: vec![],
                     ratio_gaps: vec![],
@@ -146,19 +140,17 @@ fn bind_row(
             };
             Ok((source.into(), record))
         }
-        PageRow::Setting(row) => {
-            Ok(("pg_settings".into(), TelemetryRecord::Setting(row.clone().into_observation(None)?)))
-        }
+        PageRow::Setting(row) => Ok(("pg_settings".into(), TelemetryRecord::Setting(row.into_observation(None)?))),
         PageRow::CatalogCounters(source, row) => Ok((
-            (*source).into(),
+            source.into(),
             TelemetryRecord::Operational(Observation::sample(
-                *source,
+                source,
                 row.catalog.key()?,
-                ObservationBody::CatalogCounters(row.clone()),
+                ObservationBody::CatalogCounters(row),
             )),
         )),
         PageRow::Replication(row) => {
-            let point = crate::facts::postgres::bind_replication_point(row.as_ref().clone());
+            let point = crate::facts::postgres::bind_replication_point(*row);
             Ok((point.source.clone(), TelemetryRecord::Replication(point)))
         }
         PageRow::Table(set) => {
@@ -168,20 +160,19 @@ fn bind_row(
                 TelemetryRecord::Operational(Observation::sample(
                     source,
                     set.key()?,
-                    ObservationBody::CounterSet(Box::new(set.clone())),
+                    ObservationBody::CounterSet(Box::new(set)),
                 )),
             ))
         }
-        PageRow::Counters(source, counters) => Ok((
-            source.clone(),
-            TelemetryRecord::Operational(Observation::from_counters(source.clone(), counters.clone())?),
-        )),
+        PageRow::Counters(source, counters) => {
+            Ok((source.clone(), TelemetryRecord::Operational(Observation::from_counters(source, counters)?)))
+        }
         PageRow::Retention(holder) => Ok((
             holder.source.clone(),
             TelemetryRecord::Operational(Observation::engine_sample(
                 holder.source.clone(),
                 holder.key()?,
-                crate::facts::PostgresFact::Retention(holder.clone()).into(),
+                crate::facts::PostgresFact::Retention(holder).into(),
             )),
         )),
         PageRow::RetentionCoverage(coverage) => Ok((
@@ -189,7 +180,7 @@ fn bind_row(
             TelemetryRecord::Operational(Observation::engine_sample(
                 RetentionCoverage::SOURCE,
                 coverage.key()?,
-                crate::facts::PostgresFact::RetentionCoverage(coverage.clone()).into(),
+                crate::facts::PostgresFact::RetentionCoverage(coverage).into(),
             )),
         )),
     }

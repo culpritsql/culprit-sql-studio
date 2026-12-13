@@ -30,20 +30,20 @@ impl TelemetryRecord {
             _ => true,
         }
     }
-}
 
-pub(in crate::telemetry::source_read) fn cleanup_attention(row: &TelemetryRecord) -> bool {
-    let TelemetryRecord::Operational(crate::Observation {
-        body:
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCleanupHorizon(
-                horizon,
-            ))),
-        ..
-    }) = row
-    else {
-        return false;
-    };
-    horizon.oldest_confirmed.as_deref().is_some_and(MssqlCleanupTransaction::needs_cleanup_investigation)
+    fn cleanup_boundary(&self) -> Option<&MssqlCleanupTransaction> {
+        let TelemetryRecord::Operational(crate::Observation {
+            body:
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+                )),
+            ..
+        }) = self
+        else {
+            return None;
+        };
+        horizon.oldest_confirmed.as_deref()
+    }
 }
 
 mod answers;

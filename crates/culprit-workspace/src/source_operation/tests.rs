@@ -494,9 +494,17 @@ async fn progress_refuses_a_foreign_reply_and_omits_an_excluded_optional_plan() 
             .unwrap();
     let foreign = crate::fixture_admission::plan_with_owner(&plan, engine_ids::MYSQL);
     reply.plan = Some(foreign);
+    reply.request_key = Some("foreign-request".into());
     *state.progress.lock().unwrap() = Some(reply.clone());
     let shown = workspace.execution().query_progress("pilot", "42", true).await.unwrap();
-    assert!(shown.plan.is_none());
+    assert!(shown.plan.is_none() && shown.request_key.is_none());
+    assert_eq!((shown.running, shown.elapsed_ms), (Some(true), Some(12.0)));
+    let full = workspace_with_roster(home.path(), &state, culprit_portable_roster::builtin_roster());
+    let shown = full.execution().query_progress("pilot", "42", true).await.unwrap();
+    assert!(
+        shown.plan.is_none() && shown.request_key.is_none(),
+        "membership in the roster does not confer request ownership"
+    );
     assert_eq!((shown.running, shown.elapsed_ms), (Some(true), Some(12.0)));
 
     reply.plan = Some(plan);

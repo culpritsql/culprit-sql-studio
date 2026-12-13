@@ -46,10 +46,6 @@ mod captured_operational_read;
 mod captured_reference;
 mod captured_snapshot;
 pub use captured_operational_read::{CapturedOperationalRead, RecordedOperationalRead};
-pub use captured_reference::{
-    CapturedPosition, CapturedReadBinding, CapturedReadRef, CapturedRecordReference, CapturedStreamRows,
-};
-pub use captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
 mod catalog;
 pub(crate) use catalog::MssqlDefinitionFact;
 mod collection_activity;

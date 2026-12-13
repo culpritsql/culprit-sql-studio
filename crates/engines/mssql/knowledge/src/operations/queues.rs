@@ -46,6 +46,13 @@ pub struct QueueSample {
     pub minimum_wait_ms: u32,
 }
 impl QueueSample {
+    /// Only attributed members of the native worker task queue establish pressure.
+    pub fn has_waiting_workers(&self, source: &str) -> bool {
+        self.kind == QueueKind::WorkerTasks
+            && source == self.kind.source_id()
+            && self.count.parse::<u64>().is_ok_and(|count| count > 0)
+    }
+
     pub fn attribution_complete(&self) -> bool {
         self.unattributed_count.parse::<u64>() == Ok(0)
     }

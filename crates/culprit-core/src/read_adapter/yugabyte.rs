@@ -53,25 +53,16 @@ where
         })
     }
 
-    fn record(
-        &self,
-        row: &PageRow,
-        header: &PageHeader,
-        description: &CollectionDescription,
-    ) -> Result<SnapshotRecord> {
+    fn record(&self, row: PageRow, header: &PageHeader, description: &CollectionDescription) -> Result<SnapshotRecord> {
         let source = header.read.source();
         let record = match (header.read, row) {
-            (PageRead::Statements, PageRow::StatementCounters(sample)) => {
-                TelemetryRecord::Operational(Observation::sample(
-                    source,
-                    sample.key()?,
-                    ObservationBody::StatementCounters(Box::new(sample.clone())),
-                ))
-            }
+            (PageRead::Statements, PageRow::StatementCounters(sample)) => TelemetryRecord::Operational(
+                Observation::sample(source, sample.key()?, ObservationBody::StatementCounters(Box::new(sample))),
+            ),
             (PageRead::Definitions, PageRow::StatementDefinition(id, row)) => object(
                 source,
-                ObjectDefinitionFact::Statement(Box::new(row.clone().bind(
-                    id.clone(),
+                ObjectDefinitionFact::Statement(Box::new(row.bind(
+                    id,
                     description,
                     header.max_sql_bytes,
                     header.owner.grammar(),
@@ -79,9 +70,11 @@ where
             )?,
             (PageRead::Plans, PageRow::RetainedPlan(row)) => retained(row, header, description)?,
             (PageRead::Schema(SchemaRead::Settings), PageRow::Setting(row)) => {
-                TelemetryRecord::Setting(row.clone().into_observation(Some(&header.node))?)
+                TelemetryRecord::Setting(row.into_observation(Some(&header.node))?)
             }
-            (PageRead::Schema(_), PageRow::Catalog(..) | PageRow::Relation(_)) => match header.catalog(row)? {
+            (PageRead::Schema(_), catalog @ (PageRow::Catalog(..) | PageRow::Relation(_))) => match header
+                .catalog(&catalog)?
+            {
                 CatalogEvidence::Definition(catalog) => object(source, ObjectDefinitionFact::NativeCatalog(catalog))?,
                 CatalogEvidence::Counters(evidence) => TelemetryRecord::Operational(Observation::sample(
                     source,
@@ -103,25 +96,26 @@ fn object(source: &str, fact: ObjectDefinitionFact) -> Result<TelemetryRecord> {
     ObjectDefinitionRecord::new(source.into(), fact).map(TelemetryRecord::ObjectDefinition)
 }
 
-fn retained(row: &RetainedPlanRow, header: &PageHeader, source: &CollectionDescription) -> Result<TelemetryRecord> {
+fn retained(row: RetainedPlanRow, header: &PageHeader, source: &CollectionDescription) -> Result<TelemetryRecord> {
     let id = row.identity.definition_id(source)?;
     let plan = match &row.body {
         PlanBody::Observed(text) => plan_in(text, header.owner.plan_policy()),
         PlanBody::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },
     };
+    let counters = row.lifetime_counters(&id, &header.node);
     let definition = NativeRetainedPlan {
         definition: PlanDefinition {
-            id: id.clone(),
-            identity: row.identity.clone(),
+            id,
+            identity: row.identity,
             query_definition_id: None,
             engine_version: Some(header.version.clone()),
             native_properties: RetainedPlanRow::native_properties(),
             source_text_bytes: row.bytes.map(|bytes| bytes.to_string()),
             plan,
         },
-        counters: row.lifetime_counters(&id, &header.node),
-        first_used: row.first_used.clone(),
-        last_used: row.last_used.clone(),
+        counters,
+        first_used: row.first_used,
+        last_used: row.last_used,
     };
     object(PLAN_CACHE, ObjectDefinitionFact::RetainedPlan(Box::new(definition)))
 }
@@ -224,25 +218,25 @@ where
     }
     fn record(
         &self,
-        row: &culprit_protocol::SnapshotRecord<OperationalRow>,
+        row: culprit_protocol::SnapshotRecord<OperationalRow>,
         _: &OperationalHeader,
         _: &CollectionDescription,
     ) -> Result<SnapshotRecord> {
         let source = row.source.as_str();
-        let point = match &row.record {
+        let point = match row.record {
             OperationalRow::Counters(set) => {
-                Observation::sample(source, set.key()?, ObservationBody::CounterSet(Box::new(set.clone())))
+                Observation::sample(source, set.key()?, ObservationBody::CounterSet(Box::new(set)))
             }
             OperationalRow::Termination(event) => Observation::sample(
                 source,
                 event.key()?,
                 ObservationBody::Engine(crate::facts::EngineFact::Yugabyte(
-                    culprit_yugabyte_knowledge::evidence::YugabyteFact::Termination(Box::new(event.clone())),
+                    culprit_yugabyte_knowledge::evidence::YugabyteFact::Termination(Box::new(event)),
                 )),
             ),
         };
         Ok(SnapshotRecord {
-            source: row.source.clone(),
+            source: row.source,
             complete_scope: row.complete_scope,
             record: TelemetryRecord::Operational(point),
         })

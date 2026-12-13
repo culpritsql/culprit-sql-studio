@@ -68,7 +68,9 @@ pub(super) fn present_in(
     engine: ResolvedEngine,
     roster: &Roster,
 ) -> Result<QueryProgress> {
-    if progress.session != session {
+    if progress.session != session
+        || progress.estimate.as_ref().is_some_and(|estimate| !(0.0..=1.0).contains(&estimate.fraction()))
+    {
         return Err(invalid());
     }
     // The reply, wire envelope and portable plan each consume one level of the owner walk.
@@ -90,18 +92,19 @@ pub(super) fn present_in(
     OwnerVisitor::walk(&(&progress.current_work, &progress.session_context), &mut |id| *id == engine.id())
         .map_err(walk_error)?;
     let plan_policy = admitted_plan_policy(&progress, roster)?;
-    if plan_policy.is_none() {
-        progress.plan = None;
+    if plan_policy.is_none() && progress.plan.take().is_some() {
+        progress.request_key = None;
+        progress.nodes.clear();
     }
     if progress.session_context.is_some() {
         progress.request_key = None;
     }
     explain_current_work(&mut progress, engine.spec())?;
-    progress.explain_page_server_reads()?;
+    explain_request_pages(&mut progress, engine)?;
+    progress.summarize_nodes();
     if progress.running != Some(true) {
         progress.request_key = None;
         progress.plan = None;
-        progress.nodes.clear();
     }
     if let (Some(plan), Some(policy)) = (&mut progress.plan, plan_policy) {
         let view = PlanView::open(plan, policy)?;
@@ -126,6 +129,9 @@ thread_local! {
 fn admitted_plan_policy(progress: &QueryProgress, roster: &Roster) -> Result<Option<culprit_model::PlanPolicy>> {
     let Some(plan) = &progress.plan else { return Ok(None) };
     require_plan_owner(plan)?;
+    if plan.engine_id() != &progress.engine {
+        return Ok(None);
+    }
     let Ok(engine) = roster.resolve(&plan.engine) else { return Ok(None) };
     roster.admit_value(plan)?;
     Ok(Some(engine.plan_policy()))
@@ -151,9 +157,20 @@ fn validate_session_point(progress: &QueryProgress) -> Result<()> {
         || progress.current_work.is_some()
         || progress.plan.is_some()
         || !progress.nodes.is_empty()
-        || progress.percent.is_some()
+        || progress.estimate.is_some()
     {
         return Err(invalid());
+    }
+    Ok(())
+}
+
+/// A page count has request scope only on the owning engine's running native request.
+fn explain_request_pages(progress: &mut QueryProgress, engine: ResolvedEngine) -> Result<()> {
+    if progress.running != Some(true) || progress.session_context.is_some() {
+        progress.page_server_reads = None;
+    } else if let Some(pages) = progress.page_server_reads.as_deref() {
+        progress.page_server_reads_report =
+            Some(Box::new(culprit_core::native_spec(engine).explain_request_pages(pages)?));
     }
     Ok(())
 }

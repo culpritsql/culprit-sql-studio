@@ -1,14 +1,16 @@
 import type { MeasurementScope } from "../gen/MeasurementScope";
 import type { ResetMarker } from "../gen/ResetMarker";
+import type { SharedDetail } from "../gen/SharedDetail";
 import type { StatementCounterSnapshot } from "../gen/StatementCounterSnapshot";
-import type { StatementWorkEntry } from "../gen/StatementWorkEntry";
-import type { StatementWorkReport } from "../gen/StatementWorkReport";
 import { findingMetric } from "../lib/format";
 import { key, t } from "../lib/i18n";
 import { nativeIdentityKey } from "../lib/native-identity";
 import { observationRows } from "../lib/observation-rows";
 import { NativeReference, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
+
+export type StatementWorkReport = Extract<SharedDetail, { kind: "statement_work" }>["body"];
+type StatementWorkEntry = StatementWorkReport["entries"][number];
 
 const STANDARD_OUTCOMES: readonly string[] = [key("view.statement_work.outcome.errors"), key("view.statement_work.outcome.warnings")];
 

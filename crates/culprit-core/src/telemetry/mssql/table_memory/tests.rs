@@ -2,8 +2,8 @@ use super::{CollectionDescription, table_memory_context, table_memory_point_fits
 use crate::telemetry::CollectionSelection;
 use crate::telemetry::SnapshotInput;
 use crate::telemetry::{
-    CapturedOperationalRead, CapturedSnapshotPosition, CollectionRequest, ExportedRecord, FocusedRecipeKind,
-    RecipeSelector, RecordedOperationalRead, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    CapturedOperationalRead, CollectionRequest, ExportedRecord, FocusedRecipeKind, RecipeSelector,
+    RecordedOperationalRead, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{NativeDataset, SnapshotDataset};
 use culprit_model::SharedResourceKind;
@@ -16,6 +16,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::table_memory::MssqlTableMemoryMetadata;
 use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
+use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition};
 use culprit_protocol::{CollectionSubject, DiagnosticCaptureRef};
 fn target() -> MssqlObjectIdentity {

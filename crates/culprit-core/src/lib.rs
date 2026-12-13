@@ -122,7 +122,7 @@ pub use crate::derived_diagnosis::{
 };
 pub use crate::events::ChangeEvent;
 pub use crate::facts::EngineFact;
-pub use crate::finding_facts::{FindingFacts, StatementGrantReference};
+pub use crate::finding_facts::FindingFacts;
 pub use crate::incident_read::{IncidentAnalysisContext, IncidentEvidenceRelationship, IncidentReadReport};
 pub use crate::local_capture_analysis::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, LocalSnapshotReport};
 pub use crate::observation::{Observation, ObservationBody};
@@ -158,13 +158,19 @@ pub use crate::reports::retained_failure_report::RetainedFailureReport;
 pub use crate::reports::source_overhead_report::{
     CollectedSourceOverheadAnalysis, SourceOverheadCaptureSummary, SourceOverheadEvidence, SourceOverheadReport,
 };
-pub use crate::reports::statement_work_report::{
-    StatementOutcomeCounts, StatementWorkEntry, StatementWorkReport, TemporaryWorkExplanation,
-};
+pub type StatementOutcomeCounts = culprit_model::reports::statement_outcomes::StatementOutcomeCounts<
+    culprit_yugabyte_portable::reports::StatementRetryCounts,
+>;
+pub type StatementWorkEntry = culprit_protocol::reports::statement_work_report::StatementWorkEntry<
+    culprit_yugabyte_portable::reports::StatementRetryCounts,
+>;
+pub type StatementWorkReport = culprit_protocol::reports::statement_work_report::StatementWorkReport<
+    culprit_yugabyte_portable::reports::StatementRetryCounts,
+>;
 pub use crate::reports::{
     blocking_report, cached_plan_report, jobs_report, maintenance_blocking_report, maintenance_progress_report,
     page_server_read_report, page_wait_report, query_runtime_report, query_wait_report, retained_failure_report,
-    source_overhead_report, statement_work_report,
+    source_overhead_report,
 };
 pub use crate::runtime_population::{PopulationAcquisition, PopulationSnapshots};
 pub use crate::source_acquisition::{

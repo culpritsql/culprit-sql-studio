@@ -87,7 +87,10 @@ pub(super) trait PostgresRecords {
         result: &ActivityBlockingFocusResult,
     ) -> bool;
     fn maintenance_point(&self) -> Option<&PostgresMaintenanceProgressObservation>;
-    fn maintenance_progress_entry(&self) -> culprit_model::Result<crate::MaintenanceProgressEntry>;
+    fn maintenance_progress_entry(
+        &self,
+        limitations: &mut Vec<String>,
+    ) -> culprit_model::Result<crate::MaintenanceProgressEntry>;
     fn matches_current_request_work_snapshot(
         &self,
         profile: CurrentRequestWorkProfile,
@@ -248,12 +251,17 @@ impl PostgresRecords for PostgresFact {
         }
     }
 
-    fn maintenance_progress_entry(&self) -> culprit_model::Result<crate::MaintenanceProgressEntry> {
+    fn maintenance_progress_entry(
+        &self,
+        limitations: &mut Vec<String>,
+    ) -> culprit_model::Result<crate::MaintenanceProgressEntry> {
         use culprit_model::{Error, locate_error, t};
         let row = self
             .maintenance_point()
             .ok_or_else(|| locate_error!(Error::invalid(t!("view.maintenance_progress.invalid"))))?;
-        crate::analysis::maintenance_progress::entry_from_postgres(row)
+        let entry = crate::analysis::maintenance_progress::entry_from_postgres(row)?;
+        Self::collect_maintenance_limitations([self], limitations);
+        Ok(entry)
     }
 
     fn matches_current_request_work_snapshot(

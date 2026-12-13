@@ -106,8 +106,7 @@ fn closed_progress_text(text: &str) -> bool {
         "pending",
         "rollback",
     ];
-    const ROWS_BASIS: &str = "Rows each operator has produced against the optimizer's estimate, weighted by cost";
-    text == ROWS_BASIS || SESSION.iter().any(|known| text.eq_ignore_ascii_case(known))
+    SESSION.iter().any(|known| text.eq_ignore_ascii_case(known))
 }
 
 fn admit_closed_progress_text(value: &mut Option<String>) {
@@ -1087,8 +1086,7 @@ pub fn query_progress(
         statement,
         plan,
         nodes: _,
-        percent: _,
-        percent_basis,
+        estimate,
         hot_node: _,
         phase,
         phase_percent: _,
@@ -1105,7 +1103,13 @@ pub fn query_progress(
     admit_closed_progress_text(state);
     admit_closed_progress_text(wait);
     admit_closed_progress_text(phase);
-    admit_closed_progress_text(percent_basis);
+    use culprit_protocol::query_progress::StatementEstimate;
+    match estimate {
+        Some(StatementEstimate::Command { fraction: _, basis }) => {
+            *basis = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+        }
+        Some(StatementEstimate::OperatorRows { fraction: _ }) | None => {}
+    }
     admit_closed_progress_text(phase_percent_basis);
     if let Some(reads) = page_server_reads {
         bound_page_server_reads(reads);
@@ -1257,7 +1261,7 @@ mod tests {
         let policy = SqlDisclosure::redacted(owner);
         let masker = IdentityMasker::unstamped();
         let kept_at = "2026-10-11T12:00:00Z";
-        let rows_basis = "Rows each operator has produced against the optimizer's estimate, weighted by cost";
+        use culprit_protocol::query_progress::StatementEstimate;
 
         let mut progress = culprit_core::QueryProgress::unobserved(
             "42",
@@ -1268,7 +1272,7 @@ mod tests {
         progress.state = Some("CANARY_STATE".into());
         progress.wait = Some("CANARY_WAIT".into());
         progress.phase = Some("CANARY_PHASE".into());
-        progress.percent_basis = Some("CANARY_BASIS".into());
+        progress.estimate = Some(StatementEstimate::Command { fraction: 0.5, basis: "CANARY_BASIS".into() });
         progress.phase_percent_basis = Some("CANARY_PHASE_BASIS".into());
         query_progress(&mut progress, policy, &masker, &roster).unwrap();
         assert_eq!(progress.taken_at, "…", "an unparseable progress time is withheld");
@@ -1276,19 +1280,28 @@ mod tests {
         assert_eq!(progress.state.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
         assert_eq!(progress.wait.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
         assert_eq!(progress.phase.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
-        assert_eq!(progress.percent_basis.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(progress.estimate.unwrap().basis(), culprit_model::REDACTED_PLACEHOLDER);
         assert_eq!(progress.phase_percent_basis.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
 
         let mut kept =
             culprit_core::QueryProgress::unobserved("42", culprit_portable_roster::engine_ids::MSSQL, kept_at.into());
         kept.page_server_reads = Some("9007199254740993".into());
         kept.state = Some("active".into());
-        kept.percent_basis = Some(rows_basis.into());
+        kept.estimate = Some(StatementEstimate::OperatorRows { fraction: 0.42 });
         query_progress(&mut kept, policy, &masker, &roster).unwrap();
         assert_eq!(kept.taken_at, kept_at);
         assert_eq!(kept.page_server_reads.as_deref(), Some("9007199254740993"));
         assert_eq!(kept.state.as_deref(), Some("active"));
-        assert_eq!(kept.percent_basis.as_deref(), Some(rows_basis));
+        assert_eq!(kept.estimate.unwrap().basis(), culprit_model::t!("view.progress.weighted_rows"));
+
+        let mut disguised =
+            culprit_core::QueryProgress::unobserved("42", culprit_portable_roster::engine_ids::MSSQL, kept_at.into());
+        disguised.estimate = Some(StatementEstimate::Command {
+            fraction: 0.42,
+            basis: culprit_model::t!("view.progress.weighted_rows"),
+        });
+        query_progress(&mut disguised, policy, &masker, &roster).unwrap();
+        assert_eq!(disguised.estimate.unwrap().basis(), culprit_model::REDACTED_PLACEHOLDER);
 
         let mut event = culprit_core::ChangeEvent::new(
             culprit_model::events::EventKind::Restart,

@@ -331,11 +331,7 @@ pub fn bind_progress(
     progress.plan = read.plan.map(bind_plan).transpose()?;
     progress.nodes = read.nodes;
     progress.note = read.note;
-    progress.summarize_nodes();
-    if let Some(completion) = read.command_completion {
-        progress.percent = Some(completion.fraction);
-        progress.percent_basis = Some(CommandCompletion::basis(&completion.command));
-    }
+    progress.estimate = read.command_completion.map(CommandCompletion::estimate);
     Ok(progress)
 }
 

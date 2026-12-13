@@ -1,7 +1,10 @@
 //! Typed capture framing and session settlement over portable model values.
 
 mod statement_counters;
-pub use statement_counters::{StatementCounter, StatementCounterSample, StatementDistribution, StatementQueryMetrics};
+pub use statement_counters::{
+    StatementCounter, StatementCounterRead, StatementCounterSample, StatementDistribution, StatementPoint,
+    StatementQueryMetrics,
+};
 mod sample_history;
 pub use sample_history::{SampleHistoryDescription, SampleHistoryHeader};
 
@@ -26,6 +29,7 @@ mod capture_files;
 mod capture_headers;
 pub mod capture_history;
 pub mod capture_references;
+pub mod captured_snapshot;
 pub use capture_headers::{
     ActivityCaptureHeader, FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotCompletionHeader,
     SourceReadHeader,
@@ -87,6 +91,7 @@ mod retained_plan;
 pub use retained_plan::RetainedActualPlanRequest;
 pub mod query_definitions;
 mod query_history;
+pub mod query_progress;
 pub use query_history::{
     QueryExecutionPopulation, QueryHistoryDescription, QueryHistoryPopulationBinding,
     QueryHistoryPopulationBindingEntry,

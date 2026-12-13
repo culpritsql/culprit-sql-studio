@@ -3,14 +3,14 @@
 use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::{invalid, receipts::verify_export};
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticReport,
-    DiagnosticSignal, ExportedRecord, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    mssql_request_work_fits_source,
+    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, ExportedRecord,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, mssql_request_work_fits_source,
 };
 use culprit_model::Result;
 use culprit_mssql::source_read::current_work::CurrentWorkSelection;
+use culprit_mssql::source_read::prerequisite::selection::ReadTrigger;
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::{ActivityCondition, DiagnosticEvidenceRef, DiagnosticLifecycle};
+use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticLifecycle};
 
 fn selected_work<'a>(
     question: MssqlQuestion,
@@ -60,8 +60,7 @@ impl SourceReadFocus {
         let selected = SourceReadQuestion::Mssql(question);
         if episode.lifecycle == DiagnosticLifecycle::Resolved && selected.requires_live_episode()
             || episode.source_reads.get(selected).is_some()
-            || !matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
-            || !matches!(&episode.report, Some(DiagnosticReport::CurrentRequestWork { observation }) if observation == reference)
+            || !matches!(episode.mssql_read_trigger(), Some(ReadTrigger::CurrentWork(observation)) if observation == reference)
         {
             return Ok(None);
         }

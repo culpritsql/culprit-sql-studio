@@ -332,6 +332,12 @@ fn export_protocol_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_PROTOCOL_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
     crate::capture_history::RecordedRead::<()>::export(&config).unwrap();
+    crate::captured_snapshot::CapturedReadRef::export(&config).unwrap();
+    crate::captured_snapshot::CapturedStreamRows::export(&config).unwrap();
+    crate::captured_snapshot::CapturedPosition::export(&config).unwrap();
+    crate::captured_snapshot::CapturedRecordReference::export(&config).unwrap();
+    crate::captured_snapshot::CapturedSnapshotOrigin::export(&config).unwrap();
+    crate::captured_snapshot::CapturedSnapshotPosition::export(&config).unwrap();
     crate::read_metrics::ReadWorkMetrics::<()>::export(&config).unwrap();
     crate::read_metrics::ReadWorkSummary::<()>::export(&config).unwrap();
     StatementCounterSample::export(&config).unwrap();
@@ -405,6 +411,8 @@ fn export_protocol_declarations() {
     ObservationFrame::export(&config).unwrap();
     DiagnosticInputIneligibility::export(&config).unwrap();
     DiagnosticLifecycle::export(&config).unwrap();
+    query_progress::StatementEstimate::export(&config).unwrap();
+    query_progress::QueryProgress::<(), (), ()>::export(&config).unwrap();
     DiagnosticRecoveryProof::export(&config).unwrap();
     crate::diagnostic_scope::DiagnosticScope::<()>::export(&config).unwrap();
     crate::diagnostic_scope::DiagnosticPopulation::<()>::export(&config).unwrap();
@@ -629,6 +637,9 @@ fn export_protocol_declarations() {
     reports::session_census_report::SessionCensusField::export(&config).unwrap();
     reports::session_census_report::SessionCensusEntry::export(&config).unwrap();
     reports::session_census_report::SessionCensusReport::export(&config).unwrap();
+    reports::statement_work_report::StatementWorkReport::<()>::export(&config).unwrap();
+    reports::statement_work_report::StatementWorkEntry::<()>::export(&config).unwrap();
+    reports::statement_work_report::TemporaryWorkExplanation::export(&config).unwrap();
     reports::session_census_report::SessionClientGroupKey::export(&config).unwrap();
     reports::session_census_report::SessionCensusClientGroup::export(&config).unwrap();
     reports::session_census_report::SessionCensusClientGroups::export(&config).unwrap();

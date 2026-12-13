@@ -1,14 +1,13 @@
 use super::{
-    CollectionDescription, MeasurementValue, NativeQueryIdentity, NativeReadContext, RuntimeMetricKey,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition,
-    StateSourceCoverage, StatementCounterSnapshot,
+    CollectionDescription, NativeQueryIdentity, NativeReadContext, SharedResourceIdentity, SharedResourceKind,
+    SnapshotDataset, SourceObservation, SourcePartition, StateSourceCoverage, StatementCounterSnapshot,
 };
 use crate::telemetry::StatementCounterEvidence as _;
 use crate::telemetry::{
     ExportedRecord, PagedSnapshotDescription, SnapshotCaptureHeader, SourceCompletion, StateSnapshotDescription,
     TelemetryRecord,
 };
-use culprit_model::runtime_measurement::RuntimeMetricUnit;
+use culprit_model::runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit};
 use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity};
 use culprit_model::{MeasurementScope, coverage::SourceState, identity::DatabaseIdentity, time::ResetMarker};
 use culprit_protocol::{StatementCounter, StatementCounterSample};
@@ -73,18 +72,18 @@ fn source_declared_error_and_warning_totals_preserve_large_zero_and_missing_valu
     let point = sample(Some("9007199254740993"), Some("0"));
     assert!(point.is_valid());
     assert_eq!(
-        point.outcomes().unwrap(),
-        crate::StatementOutcomeCounts {
+        point.outcomes(None::<()>).unwrap(),
+        culprit_model::reports::statement_outcomes::StatementOutcomeCounts {
             errors: Some("9007199254740993".into()),
             warnings: Some("0".into()),
             ..Default::default()
         }
     );
-    assert!(point.outcomes().unwrap().is_recorded());
+    assert!(point.outcomes(None::<()>).unwrap().is_recorded());
     let missing = sample(None, Some(&u64::MAX.to_string()));
-    assert_eq!(missing.outcomes().unwrap().errors, None);
-    assert_eq!(missing.outcomes().unwrap().warnings.as_deref(), Some("18446744073709551615"));
-    assert!(!sample(None, None).outcomes().unwrap().is_recorded());
+    assert_eq!(missing.outcomes(None::<()>).unwrap().errors, None);
+    assert_eq!(missing.outcomes(None::<()>).unwrap().warnings.as_deref(), Some("18446744073709551615"));
+    assert!(!sample(None, None).outcomes(None::<()>).unwrap().is_recorded());
 }
 
 #[test]
@@ -95,7 +94,7 @@ fn native_names_do_not_gain_error_meaning_and_invalid_units_or_real_counts_are_r
         unit: RuntimeMetricUnit::Count,
         total: MeasurementValue::Integer("999".into()),
     });
-    assert!(!opaque.outcomes().unwrap().is_recorded());
+    assert!(!opaque.outcomes(None::<()>).unwrap().is_recorded());
     for (unit, value) in [
         (RuntimeMetricUnit::Bytes, MeasurementValue::Integer("1".into())),
         (RuntimeMetricUnit::Count, MeasurementValue::Real(1.0)),
@@ -104,7 +103,7 @@ fn native_names_do_not_gain_error_meaning_and_invalid_units_or_real_counts_are_r
         let mut invalid = sample(Some("1"), None);
         invalid.totals[1].unit = unit;
         invalid.totals[1].total = value;
-        assert!(!invalid.is_valid() && invalid.outcomes().is_err());
+        assert!(!invalid.is_valid() && invalid.outcomes(None::<()>).is_err());
     }
 }
 
@@ -115,7 +114,7 @@ fn schema_and_full_identity_remain_separate_while_counts_never_gain_a_reset_epoc
     right.identity.qualifiers.insert("schema".into(), "another-schema".into());
     assert_ne!(left.key().unwrap(), right.key().unwrap());
     assert_eq!(left.reset, ResetMarker::Unknown);
-    assert_eq!(left.outcomes().unwrap(), right.outcomes().unwrap());
+    assert_eq!(left.outcomes(None::<()>).unwrap(), right.outcomes(None::<()>).unwrap());
 }
 
 #[test]
@@ -186,7 +185,7 @@ fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_nativ
     let crate::ObservationBody::StatementCounters(point) = &retained.observations[0].body else { panic!() };
     assert_eq!(retained.context.as_ref().unwrap().target.database().unwrap().database, database_token);
     assert!(point.identity.qualifiers["schema"].starts_with("redacted-"));
-    assert_eq!(point.outcomes().unwrap().errors.as_deref(), Some("9007199254740993"));
+    assert_eq!(point.outcomes(None::<()>).unwrap().errors.as_deref(), Some("9007199254740993"));
     assert_eq!(point.reset, ResetMarker::Unknown);
     let json = serde_json::to_string(retained).unwrap();
     for private in [
