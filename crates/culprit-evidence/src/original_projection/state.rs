@@ -156,6 +156,14 @@ impl<'a, T> CapturedRows<'a, T> {
         }
     }
 
+    /// Borrow the native slice shape for a focused read, including a gap with no retained point.
+    pub fn focused_rows(&self) -> Result<&'a [T]> {
+        Ok(match self.single_row()? {
+            Some(row) => std::slice::from_ref(row),
+            None => &[],
+        })
+    }
+
     pub fn outcome(&self) -> Result<SourceOutcome> {
         read_outcome(self.coverage, self.rows.len(), self.read_complete)
     }

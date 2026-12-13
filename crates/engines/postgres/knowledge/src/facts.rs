@@ -155,18 +155,17 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
         self.is_maintenance_progress_sample()
     }
 
-    pub fn collect_maintenance_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
-    where
+    pub fn collect_maintenance_limitations<'a>(
+        facts: impl IntoIterator<Item = &'a Self, IntoIter: Clone>,
+        limitations: &mut Vec<String>,
+    ) where
         Self: 'a,
     {
-        let works: Vec<_> = facts
-            .into_iter()
-            .filter_map(|fact| match fact {
-                Self::MaintenanceProgress(row) => Some(&row.work),
-                _ => None,
-            })
-            .collect();
-        crate::maintenance_progress::limitations(works.into_iter(), limitations);
+        let works = facts.into_iter().filter_map(|fact| match fact {
+            Self::MaintenanceProgress(row) => Some(&row.work),
+            _ => None,
+        });
+        crate::maintenance_progress::limitations(works, limitations);
     }
 
     pub fn commit_context_summary(&self) -> Option<ReportText> {

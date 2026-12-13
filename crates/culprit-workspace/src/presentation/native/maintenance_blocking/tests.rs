@@ -47,20 +47,10 @@ fn report(
     }
     let maintenance_refs = references(&fixture.maintenance_source, &fixture.maintenance_rows, "progress", "1");
     let blocking_refs = references(&fixture.blocking_source, &fixture.blocking_rows, "blocking", "2");
-    let (snapshot, result) = fixture.maintenance_source.observation.maintenance_progress_result().unwrap();
-    let progress = MaintenanceProgressSnapshot {
-        source: snapshot.sources[0].source.clone(),
-        context: fixture.maintenance_source.snapshot_read_context().unwrap(),
-        coverage: snapshot.sources[0].clone(),
-        result: result.clone(),
-        observations: fixture
-            .maintenance_rows
-            .iter()
-            .map(|row| {
-                let TelemetryRecord::Operational(point) = row else { panic!() };
-                point.clone()
-            })
-            .collect(),
+    let progress = match fixture.maintenance_rows.as_slice() {
+        [] => &[],
+        [TelemetryRecord::Operational(point)] => std::slice::from_ref(point),
+        _ => panic!(),
     };
     let rows = fixture
         .blocking_rows
@@ -75,7 +65,7 @@ fn report(
     explain(
         MaintenanceProgressEvidence {
             source: &fixture.maintenance_source,
-            snapshot: &progress,
+            observations: progress,
             observation: maintenance_refs.first(),
             read_complete: progress_complete,
         },
