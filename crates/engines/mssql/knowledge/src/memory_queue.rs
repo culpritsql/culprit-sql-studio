@@ -1,5 +1,6 @@
 //! Interpret SQL Server's measured memory queue and qualified native grant points independently.
 
+use culprit_check_kit::wait_policy::DatabaseWaitWindow;
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement,
 };
@@ -61,9 +62,6 @@ impl Diagnosis for MemoryQueueDiagnosis {
         let point = scan.contribution(&self.point)?;
         let fields = scan.base().fields();
         let workload = fields.workload.as_ref();
-        let windowed = scan
-            .application_queries()
-            .any(|(_, query)| query.waits.iter().any(|wait| wait.wait_ms.is_some_and(|ms| ms > 0.0)));
         let profile = scan.engine().spec();
         let engine_label =
             profile.product(&scan.server().product).map_or_else(|| profile.label(), |product| product.label);
@@ -74,7 +72,7 @@ impl Diagnosis for MemoryQueueDiagnosis {
             engine_label,
             basis,
         };
-        let mut cases = aggregate_queues(scan, windowed && profile.rounds_windowed_workload_to_intervals())
+        let mut cases = aggregate_queues(scan)
             .into_iter()
             .map(|aggregate| wrap(QueueBasis::Aggregate(aggregate)))
             .collect::<Vec<_>>();
@@ -133,7 +131,9 @@ struct AggregateQueue {
     confidence: Confidence,
 }
 
-fn aggregate_queues(scan: &Scan<'_>, windowed: bool) -> Vec<AggregateQueue> {
+fn aggregate_queues(scan: &Scan<'_>) -> Vec<AggregateQueue> {
+    let window = DatabaseWaitWindow::for_scan(scan);
+    let windowed = matches!(window, DatabaseWaitWindow::Workload(_));
     let fields = scan.base().fields();
     let total =
         fields.waits.iter().map(|wait| wait.wait_ms.filter(|ms| ms.is_finite() && *ms >= 0.0)).sum::<Option<f64>>();
@@ -147,11 +147,9 @@ fn aggregate_queues(scan: &Scan<'_>, windowed: bool) -> Vec<AggregateQueue> {
     // A share needs an amount behind it: 6% of a few seconds of waiting over hours is nobody queueing.
     let pressure = fields.pressure.as_ref();
     let uptime = pressure.and_then(|pressure| pressure.uptime_hours);
-    let window = if windowed { fields.workload.as_ref().and_then(Workload::measurement_hours) } else { uptime }
-        .filter(|hours| *hours >= culprit_model::time::RATE_MIN_HOURS);
     let signal =
         |key| pressure.and_then(|pressure| pressure.signal(&MetricKey::from_static(key))).map(|signal| signal.value);
-    let memory_per_hour = window.map(|h| memory / h);
+    let memory_per_hour = window.hours().map(|h| memory / h);
     let history = share.is_some_and(|share| share >= 0.05) && memory_per_hour.is_some_and(|m| m >= MINUTE_MS);
     // Memory grants alone (RESOURCE_SEMAPHORE), from the wait totals since the server started. The Memory category
     // also holds allocation waits (CMEMTHREAD, MEMORY_ALLOCATION_EXT), which no grant change helps.

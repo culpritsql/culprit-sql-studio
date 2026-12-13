@@ -1,13 +1,11 @@
 //! A later compiler-admission read explains the retained affected request without asserting recovery or ownership.
 use super::{
-    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
-    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticExecutionBinding, DiagnosticFocusUpdate,
-    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, ReferencedObservation, Result,
-    SourceObservation, TelemetryRecord, invalid,
+    CollectionDescription, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
+    DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticReport,
+    ReferencedObservation, Result, SourceObservation, TelemetryRecord, focused_checkpoint, invalid,
 };
 use crate::telemetry::NativeDiagnosticReport;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
-use culprit_protocol::CollectionTarget;
 
 pub type DiagnosticCompilerRow<'a> = ReferencedObservation<'a, crate::Observation>;
 
@@ -19,6 +17,7 @@ pub fn analyze_diagnostic_compilation_admission(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
+    let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
@@ -30,14 +29,8 @@ pub fn analyze_diagnostic_compilation_admission(
     };
     if !source.observation.covers_request()
         || !result.focus.matches_capture_scope(source)
-        || !input.is_valid()
-        || !previous.is_valid()
-        || previous.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
         || previous.target != result.focus.target
-        || input.source_scope_id != source.captured_range()?.scope_id
         || rows.len() != snapshot.records as usize
-        || intent.is_some_and(|intent| !intent.matches_result_source(source))
-        || matches!(source.target, CollectionTarget::Shared(_)) && intent.is_none()
     {
         return Err(culprit_model::locate_error!(invalid()));
     }
@@ -48,14 +41,10 @@ pub fn analyze_diagnostic_compilation_admission(
         }
         row.reference.validate_canonical_record(source, &TelemetryRecord::Operational(row.observation.clone()))?;
     }
-    let mut revisions = Vec::new();
-    let mut episodes = Vec::new();
-    for before in &previous.episodes {
-        let mut next = before.clone();
-        if before.owes_primary_analysis()
-            && before.matches_compilation_admission_focus(&result.focus)
-            && intent.is_none_or(|intent| intent.matches_episode(before))
-        {
+    checkpoint.apply(
+        [&result.focus.parent],
+        |before| before.owes_primary_analysis() && before.matches_compilation_admission_focus(&result.focus),
+        |next| {
             if let Some(report) = &report {
                 next.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission {
                     report: Box::new(report.clone()),
@@ -76,38 +65,7 @@ pub fn analyze_diagnostic_compilation_admission(
                 });
             }
             // A missing current waiter or idle gateway does not prove the original request disappeared.
-            if let Some(mut revision) = DiagnosticRevision::between(Some(before), next.clone(), analyzed_at)? {
-                if !revision.inputs.contains(&result.focus.parent) {
-                    revision.inputs.push(result.focus.parent.clone());
-                }
-                if let Some(DiagnosticInvestigationIntent {
-                    execution: DiagnosticExecutionBinding::Shared { owner },
-                    ..
-                }) = intent
-                    && !revision.inputs.contains(owner)
-                {
-                    revision.inputs.push(owner.as_ref().clone());
-                }
-                revision.id = revision.expected_id()?;
-                if !revision.is_valid() {
-                    return Err(culprit_model::locate_error!(invalid()));
-                }
-                next = revision.episode.clone();
-                revisions.push(revision);
-            }
-        }
-        if next.retained_in_checkpoint() {
-            episodes.push(next);
-        }
-    }
-    let checkpoint = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: previous.target.clone(),
-        input: input.clone(),
-        episodes,
-    };
-    if !checkpoint.is_valid() {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    Ok(DiagnosticFocusUpdate { revisions, checkpoint })
+            Ok(())
+        },
+    )
 }

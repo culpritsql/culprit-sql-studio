@@ -82,16 +82,11 @@ impl<Row> MssqlDiagnosticFocus<Row> {
     }
 
     pub fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
-        let mut references = vec![&self.participant().parent];
         match self {
-            Self::PageWaitWriters { focus } => {
-                references.push(&focus.page);
-                references.extend(focus.candidates.iter().map(|candidate| &candidate.parent));
-            }
-            Self::PageTaskHolders { focus } => references.push(&focus.page),
-            _ => {}
+            Self::PageWaitWriters { focus } => focus.references().collect(),
+            Self::PageTaskHolders { focus } => vec![&focus.participant.parent, &focus.page],
+            _ => vec![&self.participant().parent],
         }
-        references
     }
 }
 

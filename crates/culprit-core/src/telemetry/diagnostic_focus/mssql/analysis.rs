@@ -1,7 +1,8 @@
 use super::super::analysis::PriorEpisode;
 use super::{
     DiagnosticCheckpoint, DiagnosticFocusUpdate, Result, TelemetryRecord, analyze_diagnostic_compilation_admission,
-    analyze_diagnostic_memory, analyze_diagnostic_page_task_holders, analyze_diagnostic_page_writers, analyze_focus,
+    analyze_diagnostic_memory, analyze_diagnostic_page_task_holders, analyze_diagnostic_page_wait,
+    analyze_diagnostic_page_writers,
 };
 use crate::telemetry::FocusedAnalysis;
 use crate::telemetry::FocusedAnalysisInput;
@@ -29,7 +30,7 @@ impl MssqlFocusFact for crate::facts::MssqlFact {
 
 fn page(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate> {
     let rows = input.observations(|record| record.operational()?.body.page_wait())?;
-    analyze_focus(input.source, input.capture, &rows, checkpoint, input.analyzed_at, input.intent)
+    analyze_diagnostic_page_wait(input.source, input.capture, &rows, checkpoint, input.analyzed_at, input.intent)
 }
 
 fn memory(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate> {

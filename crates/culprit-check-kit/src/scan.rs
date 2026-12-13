@@ -127,7 +127,7 @@ pub struct Scan<'s> {
     engine: Engine,
     contributions: &'s Contributions,
     file_stamps: Option<&'s culprit_model::RedactionStamps>,
-    application_queries: OnceLock<Vec<(usize, &'s QueryStat)>>,
+    application_positions: OnceLock<Vec<usize>>,
 }
 
 impl<'s> Scan<'s> {
@@ -136,7 +136,7 @@ impl<'s> Scan<'s> {
     pub fn open(base: &'s SnapshotBase, engine: Engine, contributions: &'s Contributions) -> Result<Self> {
         let claims = OwnerVisitor::collect(contributions).map_err(|_| EngineRefusal::InvalidSource)?;
         Self::check_origins(base, contributions)?;
-        let scan = Self { base, engine, contributions, file_stamps: None, application_queries: OnceLock::new() };
+        let scan = Self { base, engine, contributions, file_stamps: None, application_positions: OnceLock::new() };
         if scan.server().engine != engine.id() {
             return Err(EngineRefusal::InvalidSource.into());
         }
@@ -208,12 +208,21 @@ impl<'s> Scan<'s> {
     /// The admitted engine classifies each original statement once. Retaining its position
     /// keeps native observations aligned when earlier catalog queries are excluded.
     pub fn application_queries(&self) -> impl Iterator<Item = (usize, &'s QueryStat)> + '_ {
-        self.application_queries
+        let queries = self.base.queries();
+        self.application_positions
             .get_or_init(|| {
-                crate::statement_handle::indexed_app_queries(self.base.queries(), self.engine.spec()).collect()
+                crate::statement_handle::indexed_app_queries(queries, self.engine.spec())
+                    .map(|(position, _)| position)
+                    .collect()
             })
             .iter()
-            .copied()
+            .map(move |&position| (position, &queries[position]))
+    }
+
+    /// A check selected for a specific acquisition may recompute evidence directly
+    /// from this scan without accepting the caller's copy of its measurements.
+    pub fn require_origin(&self, origin: &SectionProvenance) -> Result<()> {
+        if Self::matches_origin(self.base, origin) { Ok(()) } else { Err(EngineRefusal::InvalidSource.into()) }
     }
 
     /// Reopen an owner projection against the exact admitted scan that supplied its evidence.
@@ -222,9 +231,7 @@ impl<'s> Scan<'s> {
         contribution: &'a Contributed<T>,
     ) -> Result<&'a T> {
         let claims = OwnerVisitor::collect(contribution).map_err(|_| EngineRefusal::InvalidSource)?;
-        if !Self::matches_origin(self.base, &contribution.provenance) {
-            return Err(EngineRefusal::InvalidSource.into());
-        }
+        self.require_origin(&contribution.provenance)?;
         let owner = self.engine.id();
         claims.admit(
             |id| if *id == owner { Ok(()) } else { Err(EngineRefusal::InvalidSource) },

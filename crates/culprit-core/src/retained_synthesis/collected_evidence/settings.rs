@@ -1,24 +1,20 @@
-//! One native Settings original feeds the installed pure pipeline without query-history or current catalog claims.
-
-use culprit_evidence::original_projection::state::complete_catalog;
-use culprit_postgres_knowledge::settings::cohort::{PostgresSettingsAcquisition, PostgresSettingsContext};
-use culprit_protocol::settings::SettingObservation;
-
+//! One native settings original feeds the installed pure pipeline without current catalog claims.
 use super::{
     AnalysisOrigin, OriginalProjection, Result, RetainedAccess, Roster, SourceState, finish_retained_report, invalid,
     settings_snapshot_in,
 };
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{Report, telemetry::*};
-use culprit_evidence::original_projection::analysis::report_limitations;
-use culprit_evidence::original_projection::references::verified_range;
-use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
-use culprit_model::locate_error;
-use culprit_model::time::canonical_time;
-use culprit_postgres_knowledge::settings::cohort::RecordedConfigurationCoverage;
-use culprit_protocol::TelemetryStream;
+use culprit_evidence::original_projection::{analysis::report_limitations, settings::recorded::RecordedSettings};
+use culprit_model::{
+    catalog::Setting,
+    derived_diagnosis::{CollectedAnalysisLimitation, DerivedContextIssue},
+    locate_error,
+};
+use culprit_postgres_knowledge::settings::cohort::{
+    PostgresSettingsAcquisition, PostgresSettingsContext, RecordedConfigurationCoverage,
+};
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
-use std::collections::BTreeSet;
 
 pub struct RetainedSettingsAnalysis {
     pub report: Report,
@@ -37,148 +33,114 @@ pub fn analyze_settings_original_in(
     )
 }
 
-pub(crate) fn analyze_settings_original_impl(
+pub(super) fn analyze_settings_original_impl(
     original: &dyn OriginalProjection<NativeProjection>,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     engine: RetainedAccess<'_>,
 ) -> Result<RetainedSettingsAnalysis> {
-    let header = validate_original(original)?;
-    let projection = project_settings(original)?;
-    let mut limitations = report_limitations(&DerivedFindingScope::Settings, projection.complete);
-    let mut snapshot =
-        settings_snapshot_in(original, projection.settings, &header.observed_until, pipeline, engine.roster())?;
-    let metadata = original.source().observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
-    let owner = engine.owner();
-    if !metadata.apply_server_metadata_in(&mut snapshot.server, owner) {
-        return Err(locate_error!(invalid()));
-    }
-    if metadata.format == NativeSettingsFormat::AzureSqlManagedInstanceSettings {
-        snapshot.server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlManagedInstance), owner)?;
-    }
-    snapshot.observations.extend(projection.native);
-    let empty = snapshot.settings.is_empty();
-    let outcome = snapshot
-        .sources
-        .iter_mut()
-        .find(|outcome| outcome.source == culprit_model::coverage::sources::SETTINGS)
-        .ok_or_else(|| locate_error!(invalid()))?;
-    outcome.state = if !projection.complete {
-        SourceState::Partial
-    } else if empty {
-        SourceState::Empty
-    } else {
-        SourceState::Collected
-    };
-    outcome.reason = if projection.recovery_limited {
-        Some(culprit_model::message!("engine.collected_analysis.recovery_settings").into())
-    } else {
-        (!projection.complete).then(|| culprit_model::message!("engine.collected_analysis.partial_settings").into())
-    };
-    let report =
-        finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
-    Ok(RetainedSettingsAnalysis { report, limitations })
+    let captured = RecordedSettings::read::<NativeRange>(original)?;
+    SettingsProjection::prepare(captured)?.analyze(pipeline, engine)
 }
 
-fn validate_original(original: &dyn OriginalProjection<NativeProjection>) -> Result<&StateSnapshotDescription> {
-    let source = original.source();
-    let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    let execution = source.observation.snapshot_acquisition_context().ok_or_else(|| locate_error!(invalid()))?;
-    if header.dataset != SnapshotDataset::Settings
-        || !source.partition_is_consistent()
-        || !header.is_valid()
-        || !execution.has_qualified_local_owner()
-        || execution.database_writable.is_none()
-        || execution.target != source.target
-        || canonical_time(&header.observed_from)? != canonical_time(&execution.observed_from)?
-        || canonical_time(&header.observed_until)? != canonical_time(&execution.observed_until)?
-        || !source
-            .observation
-            .snapshot_settings_context()
-            .is_some_and(|context| context.is_valid_for(source.target.engine()))
-        || original.records().len() > header.records as usize
-    {
-        return Err(locate_error!(invalid()));
-    }
-    verified_range::<NativeRange>(original)?;
-    Ok(header)
-}
-/// The proof reader still authenticates each row. This attaches those same native facts, not a new source.
-pub fn settings_read(original: &dyn OriginalProjection<NativeProjection>) -> Result<PostgresSettingsRead> {
-    validate_original(original)?;
-    postgres_read(original)
-}
-
-fn postgres_read(original: &dyn OriginalProjection<NativeProjection>) -> Result<PostgresSettingsRead> {
-    let source = original.source();
-    let observations = observations(original)?;
-    let context = source.observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
-    if context.format != NativeSettingsFormat::PostgresSettings {
-        return Err(locate_error!(invalid()));
-    }
-    let read = PostgresSettingsRead {
-        settings_context: PostgresSettingsContext::new(context.version.clone()),
-        observations,
-        population_complete: complete_catalog(original),
-        acquisition: PostgresSettingsAcquisition::Completed {
-            context: Box::new(
-                source.observation.snapshot_acquisition_context().ok_or_else(|| locate_error!(invalid()))?.clone(),
-            ),
-        },
-    };
-    if !read.is_valid() {
-        return Err(locate_error!(invalid()));
-    }
-    Ok(read)
-}
-
-struct SettingsProjection {
-    settings: Vec<culprit_model::catalog::Setting>,
+/// The role limitation and the eventual findings refer to the same qualified native read.
+pub(in crate::retained_synthesis) struct SettingsProjection<'a> {
+    original: &'a dyn OriginalProjection<NativeProjection>,
+    metadata: &'a NativeSettingsContext,
+    observed_until: &'a str,
+    settings: Vec<Setting>,
     native: Option<Observation>,
     complete: bool,
     recovery_limited: bool,
 }
-fn project_settings(original: &dyn OriginalProjection<NativeProjection>) -> Result<SettingsProjection> {
-    let context = original.source().observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
-    match context.format {
-        NativeSettingsFormat::PostgresSettings => {
-            let read = postgres_read(original)?;
-            let recorded = read.recorded_configuration(original.source().target.database());
-            Ok(SettingsProjection {
-                settings: recorded.settings,
-                native: Some(read.into()),
-                complete: recorded.coverage == RecordedConfigurationCoverage::Complete,
-                recovery_limited: recorded.coverage == RecordedConfigurationCoverage::RecoveryLimited,
-            })
+
+impl<'a> SettingsProjection<'a> {
+    pub(in crate::retained_synthesis) fn prepare(captured: RecordedSettings<'a, TelemetryRecord>) -> Result<Self> {
+        let original = captured.original();
+        let source = original.source();
+        let metadata = source.observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
+        let mut projection = Self {
+            original,
+            metadata,
+            observed_until: captured.observed_until(),
+            settings: Vec::new(),
+            native: None,
+            complete: false,
+            recovery_limited: false,
+        };
+        match metadata.format {
+            NativeSettingsFormat::PostgresSettings => {
+                let read = PostgresSettingsRead {
+                    settings_context: PostgresSettingsContext::new(metadata.version.clone()),
+                    observations: captured.rows().cloned().collect(),
+                    population_complete: captured.is_complete(),
+                    acquisition: PostgresSettingsAcquisition::Completed {
+                        context: Box::new(captured.acquisition().clone()),
+                    },
+                };
+                if !read.is_valid() {
+                    return Err(locate_error!(invalid()));
+                }
+                let recorded = read.recorded_configuration(source.target.database());
+                projection.settings = recorded.settings;
+                projection.complete = recorded.coverage == RecordedConfigurationCoverage::Complete;
+                projection.recovery_limited = recorded.coverage == RecordedConfigurationCoverage::RecoveryLimited;
+                projection.native = Some(read.into());
+            }
+            NativeSettingsFormat::MysqlGlobalVariables
+            | NativeSettingsFormat::MariaDbGlobalVariables
+            | NativeSettingsFormat::MssqlSettings
+            | NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
+                projection.settings = captured.rows().filter_map(|row| metadata.project(row)).collect();
+                projection.complete = captured.is_complete()
+                    && !projection.settings.is_empty()
+                    && projection.settings.len() == captured.rows().len();
+            }
         }
-        NativeSettingsFormat::MysqlGlobalVariables | NativeSettingsFormat::MariaDbGlobalVariables => {
-            let observations = observations(original)?;
-            let settings: Vec<_> = observations.iter().filter_map(|setting| context.project(setting)).collect();
-            let complete =
-                complete_catalog(original) && !observations.is_empty() && settings.len() == observations.len();
-            Ok(SettingsProjection { settings, native: None, complete, recovery_limited: false })
-        }
-        NativeSettingsFormat::MssqlSettings | NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
-            let observations = observations(original)?;
-            let settings: Vec<_> = observations.iter().filter_map(|setting| context.project(setting)).collect();
-            let complete =
-                complete_catalog(original) && !observations.is_empty() && settings.len() == observations.len();
-            Ok(SettingsProjection { settings, native: None, complete, recovery_limited: false })
-        }
+        Ok(projection)
     }
-}
-fn observations(original: &dyn OriginalProjection<NativeProjection>) -> Result<Vec<SettingObservation>> {
-    let source = original.source();
-    let mut keys = BTreeSet::new();
-    let mut observations = Vec::new();
-    for row in original.records() {
-        let TelemetryRecord::Setting(native) = &row.row().record else { return Err(locate_error!(invalid())) };
-        if !native.is_valid()
-            || !keys.insert((&native.namespace, &native.name))
-            || !source.observation.accepts_snapshot_record(TelemetryStream::SettingObservations, &native.source)
-        {
+
+    pub(in crate::retained_synthesis) fn role_limitation(&self) -> Option<DerivedContextIssue> {
+        self.recovery_limited.then_some(DerivedContextIssue::MaintenanceInactiveInRecovery)
+    }
+    pub(in crate::retained_synthesis) fn original(&self) -> &'a dyn OriginalProjection<NativeProjection> {
+        self.original
+    }
+    pub(in crate::retained_synthesis) fn analyze(
+        self,
+        pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
+        engine: RetainedAccess<'_>,
+    ) -> Result<RetainedSettingsAnalysis> {
+        let mut limitations = report_limitations(&DerivedFindingScope::Settings, self.complete);
+        let mut snapshot =
+            settings_snapshot_in(self.original, self.settings, self.observed_until, pipeline, engine.roster())?;
+        let owner = engine.owner();
+        if !self.metadata.apply_server_metadata_in(&mut snapshot.server, owner) {
             return Err(locate_error!(invalid()));
         }
-        observations.push(native.clone());
+        if self.metadata.format == NativeSettingsFormat::AzureSqlManagedInstanceSettings {
+            snapshot.server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlManagedInstance), owner)?;
+        }
+        snapshot.observations.extend(self.native);
+        let empty = snapshot.settings.is_empty();
+        let outcome = snapshot
+            .sources
+            .iter_mut()
+            .find(|outcome| outcome.source == culprit_model::coverage::sources::SETTINGS)
+            .ok_or_else(|| locate_error!(invalid()))?;
+        outcome.state = if !self.complete {
+            SourceState::Partial
+        } else if empty {
+            SourceState::Empty
+        } else {
+            SourceState::Collected
+        };
+        outcome.reason = if self.recovery_limited {
+            Some(culprit_model::message!("engine.collected_analysis.recovery_settings").into())
+        } else {
+            (!self.complete).then(|| culprit_model::message!("engine.collected_analysis.partial_settings").into())
+        };
+        let report =
+            finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
+        Ok(RetainedSettingsAnalysis { report, limitations })
     }
-    Ok(observations)
 }

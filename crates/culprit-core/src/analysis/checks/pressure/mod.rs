@@ -2,7 +2,6 @@
 //! back, results the application reads slowly, cloud tier limits, forced checkpoints and row-lock waits. Pure functions
 //! of the snapshot's waits, pressure signals and resource samples.
 
-pub(crate) use crate::analysis::support::app_queries_in;
 pub(crate) use crate::{Finding, Pressure, SnapshotDraft as Snapshot};
 pub(crate) use culprit_check_kit::settings::parse_epoch_seconds;
 #[cfg(test)]
@@ -98,17 +97,4 @@ pub(crate) fn graded_declarations() -> [&'static culprit_check_kit::CheckDecl; 4
         &crate::analysis::checks::mssql::memory_queue::DECLARATION,
         &crate::analysis::checks::mssql::compile_queue::DECLARATION,
     ]
-}
-
-/// How long the database-level waits (`snapshot.waits`) cover, and whether that is a measured window (Query Store's
-/// intervals) rather than totals since the server started. `None` when unknown or under an hour.
-pub(crate) fn waits_window(snapshot: &Snapshot, access: EngineAccess) -> (Option<f64>, bool) {
-    let windowed = access.profile().rounds_windowed_workload_to_intervals()
-        && app_queries_in(snapshot, access).any(|q| q.waits.iter().any(|w| w.wait_ms.is_some_and(|ms| ms > 0.0)));
-    let hours = if windowed {
-        snapshot.workload.as_ref().and_then(|w| w.measurement_hours())
-    } else {
-        pressure(snapshot).and_then(|p| p.uptime_hours)
-    };
-    (hours.filter(|h| *h >= culprit_model::workload::RATE_MIN_HOURS), windowed)
 }

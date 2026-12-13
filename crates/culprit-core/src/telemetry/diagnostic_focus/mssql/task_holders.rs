@@ -1,9 +1,9 @@
 //! Guarded current task relationships answer only their own original point question, without recovery claims.
 use super::{
-    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
-    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate,
-    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, PageWaitRequestState, ReferencedObservation,
-    Result, SourceObservation, TelemetryRecord, invalid,
+    CollectionDescription, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
+    DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticReport,
+    PageWaitRequestState, ReferencedObservation, Result, SourceObservation, TelemetryRecord, focused_checkpoint,
+    invalid,
 };
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{PageTaskHolderFocus, PageTaskHolderObservation};
@@ -21,6 +21,7 @@ pub fn analyze_diagnostic_page_task_holders(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
+    let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
@@ -31,14 +32,9 @@ pub fn analyze_diagnostic_page_task_holders(
     };
     let context = source.snapshot_read_context()?;
     if !source.observation.covers_request()
-        || !input.is_valid()
-        || !previous.is_valid()
-        || previous.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
         || previous.target != focus.participant.target
-        || input.source_scope_id != source.captured_range()?.scope_id
         || rows.len() != snapshot.records as usize
         || rows.len() != 1
-        || intent.is_some_and(|intent| !intent.matches_result_source(source))
     {
         return Err(culprit_model::locate_error!(invalid()));
     }
@@ -56,34 +52,14 @@ pub fn analyze_diagnostic_page_task_holders(
         return Err(culprit_model::locate_error!(invalid()));
     }
     row.reference.validate_canonical_record(source, &TelemetryRecord::Operational(row.observation.clone()))?;
-    let mut revisions = Vec::new();
-    let mut episodes = Vec::new();
-    for before in &previous.episodes {
-        let mut next = before.clone();
-        if before.analysis.needs_work()
-            && before.matches_page_task_holder_focus(focus)
-            && intent.is_none_or(|intent| intent.matches_episode(before))
-        {
-            apply_result(&mut next, focus, row, point);
-            if let Some(revision) = DiagnosticRevision::between(Some(before), next.clone(), analyzed_at)? {
-                next = revision.episode.clone();
-                revisions.push(revision);
-            }
-        }
-        if next.retained_in_checkpoint() {
-            episodes.push(next);
-        }
-    }
-    let checkpoint = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: previous.target.clone(),
-        input: input.clone(),
-        episodes,
-    };
-    if !checkpoint.is_valid() {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    Ok(DiagnosticFocusUpdate { revisions, checkpoint })
+    checkpoint.apply(
+        [],
+        |before| before.analysis.needs_work() && before.matches_page_task_holder_focus(focus),
+        |next| {
+            apply_result(next, focus, row, point);
+            Ok(())
+        },
+    )
 }
 
 fn apply_result(

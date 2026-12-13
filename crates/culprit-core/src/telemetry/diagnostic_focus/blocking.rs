@@ -1,8 +1,8 @@
 //! A current lock closure may explain its exact original request; it never proves historical recovery.
-use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticRevision, invalid};
+use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, focused_checkpoint, invalid};
 use crate::telemetry::{
-    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION,
-    DiagnosticActivityRow, DiagnosticEpisode, DiagnosticInvestigationIntent, DiagnosticReport,
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, DiagnosticActivityRow,
+    DiagnosticEpisode, DiagnosticInvestigationIntent, DiagnosticReport,
 };
 use culprit_model::error::Result;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
@@ -18,18 +18,10 @@ pub fn analyze_diagnostic_blocking(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
+    let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
     let Some((_, result)) = source.observation.focused_blocking_result() else {
         return Err(culprit_model::locate_error!(invalid()));
     };
-    if !input.is_valid()
-        || !previous.is_valid()
-        || previous.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
-        || source.target.telemetry_id()? != previous.target.telemetry_id()?
-        || input.source_scope_id != source.captured_range()?.scope_id
-        || intent.is_some_and(|intent| !intent.matches_result_source(source))
-    {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
     let borrowed = rows
         .iter()
         .map(|row| {
@@ -41,14 +33,10 @@ pub fn analyze_diagnostic_blocking(
     if !frame.accepts_focused_blocking(result) {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    let mut revisions = Vec::new();
-    let mut episodes = Vec::new();
-    for before in &previous.episodes {
-        let mut next = before.clone();
-        if before.analysis.needs_work()
-            && before.matches_blocking_focus(&result.focus)
-            && intent.is_none_or(|intent| intent.matches_episode(before))
-        {
+    checkpoint.apply(
+        [&result.focus.parent],
+        |before| before.analysis.needs_work() && before.matches_blocking_focus(&result.focus),
+        |next| {
             if result.binding == FocusedRequestBinding::Matched
                 && result.membership == FocusedRequestMembership::Observed
                 && let Some(waiter) = frame.row(&result.focus.original.key).and_then(|row| row.reference)
@@ -80,32 +68,9 @@ pub fn analyze_diagnostic_blocking(
             }
             // All rows describe this later bounded read. Disappearance/reuse at its final guard cannot resolve
             // the original incident, and an unqualified original is never upgraded by current native authority.
-            if let Some(mut revision) = DiagnosticRevision::between(Some(before), next.clone(), analyzed_at)? {
-                if !revision.inputs.contains(&result.focus.parent) {
-                    revision.inputs.push(result.focus.parent.clone());
-                }
-                revision.id = revision.expected_id()?;
-                if !revision.is_valid() {
-                    return Err(culprit_model::locate_error!(invalid()));
-                }
-                next = revision.episode.clone();
-                revisions.push(revision);
-            }
-        }
-        if next.retained_in_checkpoint() {
-            episodes.push(next);
-        }
-    }
-    let checkpoint = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: previous.target.clone(),
-        input: input.clone(),
-        episodes,
-    };
-    if !checkpoint.is_valid() {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    Ok(DiagnosticFocusUpdate { revisions, checkpoint })
+            Ok(())
+        },
+    )
 }
 
 impl DiagnosticReport {

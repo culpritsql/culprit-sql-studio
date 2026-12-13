@@ -1,6 +1,8 @@
 //! A later lookup can explain retained evidence without rewriting its original native observation.
-use super::{DiagnosticCheckpoint, DiagnosticRevision, Error};
+use super::{DiagnosticCheckpoint, Error};
 use culprit_model::error_detail::CollectionStop;
+mod lifecycle;
+use lifecycle::focused_checkpoint;
 mod analysis;
 pub use analysis::{FocusedAnalysis, FocusedAnalysisInput, ReferencedObservation};
 mod blocking;
@@ -11,15 +13,14 @@ pub use current_request_work::{DiagnosticCurrentRequestWorkRow, analyze_diagnost
 pub(crate) use mssql::MssqlFocusFact;
 pub use mssql::{
     DiagnosticCompilerRow, DiagnosticFocusRow, DiagnosticMemoryRow, DiagnosticPageTaskHolderRow,
-    DiagnosticPageWriterRow, analyze_diagnostic_compilation_admission, analyze_diagnostic_focus,
-    analyze_diagnostic_focus_with_intent, analyze_diagnostic_memory, analyze_diagnostic_page_task_holders,
-    analyze_diagnostic_page_writers,
+    DiagnosticPageWriterRow, analyze_diagnostic_compilation_admission, analyze_diagnostic_memory,
+    analyze_diagnostic_page_task_holders, analyze_diagnostic_page_wait, analyze_diagnostic_page_writers,
 };
 
-pub struct DiagnosticFocusUpdate {
-    pub revisions: Vec<DiagnosticRevision>,
-    pub checkpoint: DiagnosticCheckpoint,
-}
+pub type DiagnosticFocusUpdate = culprit_protocol::diagnostic_revision::DiagnosticFocusUpdate<
+    crate::telemetry::DiagnosticEpisode,
+    crate::telemetry::DiagnosticInvestigationEvent,
+>;
 
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()

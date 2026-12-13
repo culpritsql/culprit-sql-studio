@@ -29,8 +29,7 @@ pub mod statement_counters;
 pub use catalog_findings::{RetainedCatalogAnalysis, analyze_catalog_originals_in, supports_catalog_findings};
 pub(crate) use operational::analyze_operational_original_registered;
 pub use operational::{RetainedOperationalAnalysis, analyze_operational_original_in, supports_operational};
-pub(crate) use settings::analyze_settings_original_impl;
-pub use settings::{RetainedSettingsAnalysis, settings_read};
+pub use settings::RetainedSettingsAnalysis;
 #[cfg(test)]
 mod tests;
 pub mod window;

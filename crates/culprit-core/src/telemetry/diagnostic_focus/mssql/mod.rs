@@ -1,10 +1,10 @@
 //! SQL Server focused diagnostic follow-up transitions (page waits, compiler admission, page writers, task holders).
-use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticRevision, ReferencedObservation, invalid};
+use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, ReferencedObservation, focused_checkpoint, invalid};
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
-    ActivityWaitFocusResult, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode,
-    DiagnosticExecutionBinding, DiagnosticInvestigationIntent, DiagnosticRecoveryProof, DiagnosticReport,
-    PageWaitObservation, SourceObservation, TelemetryRecord, supports_page_wait_writers,
+    ActivityWaitFocusResult, CollectionDescription, DiagnosticEpisode, DiagnosticInvestigationIntent,
+    DiagnosticRecoveryProof, DiagnosticReport, PageWaitObservation, SourceObservation, TelemetryRecord,
+    supports_page_wait_writers,
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
@@ -26,34 +26,8 @@ pub use task_holders::{DiagnosticPageTaskHolderRow, analyze_diagnostic_page_task
 
 pub type DiagnosticFocusRow<'a> = ReferencedObservation<'a, PageWaitObservation>;
 
-pub fn analyze_diagnostic_focus(
-    source: &CollectionDescription,
-    input: &DiagnosticCaptureRef,
-    rows: &[DiagnosticFocusRow<'_>],
-    previous: &DiagnosticCheckpoint,
-    analyzed_at: &str,
-) -> Result<DiagnosticFocusUpdate> {
-    analyze_focus(source, input, rows, previous, analyzed_at, None)
-}
-
-/// The caller authenticates the sealed intent, original parent and shared owner before this pure transition.
-pub fn analyze_diagnostic_focus_with_intent(
-    source: &CollectionDescription,
-    input: &DiagnosticCaptureRef,
-    rows: &[DiagnosticFocusRow<'_>],
-    previous: &DiagnosticCheckpoint,
-    analyzed_at: &str,
-    intent: &DiagnosticInvestigationIntent,
-) -> Result<DiagnosticFocusUpdate> {
-    if !intent.matches_result_source(source)
-        || previous.target.telemetry_id()? != intent.focus.target().telemetry_id()?
-    {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    analyze_focus(source, input, rows, previous, analyzed_at, Some(intent))
-}
-
-fn analyze_focus(
+/// Verify the exact admitted execution before a shared observation can revise a database incident.
+pub fn analyze_diagnostic_page_wait(
     source: &CollectionDescription,
     input: &DiagnosticCaptureRef,
     rows: &[DiagnosticFocusRow<'_>],
@@ -61,6 +35,7 @@ fn analyze_focus(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
+    let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
@@ -69,15 +44,7 @@ fn analyze_focus(
     else {
         return Err(culprit_model::locate_error!(invalid()));
     };
-    if !source.observation.covers_request()
-        || !input.is_valid()
-        || !previous.is_valid()
-        || previous.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
-        || input.source_scope_id != source.captured_range()?.scope_id
-        || intent.is_none() && source.target.telemetry_id()? != previous.target.telemetry_id()?
-        || rows.len() > 1
-        || rows.len() != snapshot.records as usize
-    {
+    if !source.observation.covers_request() || rows.len() > 1 || rows.len() != snapshot.records as usize {
         return Err(culprit_model::locate_error!(invalid()));
     }
     for row in rows {
@@ -95,49 +62,14 @@ fn analyze_focus(
             )),
         )?;
     }
-    let mut revisions = Vec::new();
-    let mut episodes = Vec::new();
-    for before in &previous.episodes {
-        let mut next = before.clone();
-        if before.analysis.needs_work()
-            && before.matches_page_wait_focus(&result.focus)
-            && intent.is_none_or(|intent| intent.matches_episode(before))
-        {
-            apply_result(&mut next, source, result, input, rows.first())?;
-            if let Some(mut revision) = DiagnosticRevision::between(Some(before), next.clone(), analyzed_at)? {
-                if !revision.inputs.contains(&result.focus.participant().parent) {
-                    revision.inputs.push(result.focus.participant().parent.clone());
-                }
-                if let Some(DiagnosticInvestigationIntent {
-                    execution: DiagnosticExecutionBinding::Shared { owner },
-                    ..
-                }) = intent
-                    && !revision.inputs.contains(owner)
-                {
-                    revision.inputs.push(owner.as_ref().clone());
-                }
-                revision.id = revision.expected_id()?;
-                if !revision.is_valid() {
-                    return Err(culprit_model::locate_error!(invalid()));
-                }
-                next = revision.episode.clone();
-                revisions.push(revision);
-            }
-        }
-        if next.retained_in_checkpoint() {
-            episodes.push(next);
-        }
-    }
-    let checkpoint = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: previous.target.clone(),
-        input: input.clone(),
-        episodes,
-    };
-    if !checkpoint.is_valid() {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    Ok(DiagnosticFocusUpdate { revisions, checkpoint })
+    checkpoint.apply(
+        [&result.focus.participant().parent],
+        |before| before.analysis.needs_work() && before.matches_page_wait_focus(&result.focus),
+        |next| {
+            apply_result(next, source, result, input, rows.first());
+            Ok(())
+        },
+    )
 }
 
 fn apply_result(
@@ -146,7 +78,7 @@ fn apply_result(
     result: &ActivityWaitFocusResult,
     input: &DiagnosticCaptureRef,
     row: Option<&DiagnosticFocusRow<'_>>,
-) -> Result<()> {
+) {
     if let Some(row) = row {
         episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
             observation: row.reference.clone(),
@@ -180,7 +112,7 @@ fn apply_result(
     }
     // A delayed lookup remains historical evidence; it cannot clear or weaken a newer native observation.
     if ObservationBounds::new(&episode.last_seen_at, &result.observed_until).is_none() {
-        return Ok(());
+        return;
     }
     if episode.lifecycle != DiagnosticLifecycle::Resolved
         && result.source == FocusSourceState::Matched
@@ -194,5 +126,4 @@ fn apply_result(
     } else if episode.lifecycle != DiagnosticLifecycle::Resolved && !result.permits_page_lookup() {
         episode.lifecycle = DiagnosticLifecycle::Uncertain;
     }
-    Ok(())
 }

@@ -6,14 +6,15 @@ use crate::{
     original_projection::{
         ExportProjection, OriginalProjection, SelectedOriginals, admit_records_in, invalid,
         references::verified_range,
-        settings,
-        state::{SnapshotEnvelope, complete_catalog},
+        settings::{self, projection::SettingSource, recorded::RecordedSettings},
+        state::{SnapshotEnvelope, SnapshotRow, complete_catalog},
         validate_native_records,
     },
 };
 use culprit_model::{Result, Roster, derived_diagnosis::DerivedContextIssue as Issue, locate_error};
 use culprit_protocol::{
-    CatalogHeads, DatasetFields, RetainedRecord, StateSnapshotDescription, synthesis_catalog::CatalogRole,
+    CatalogHeads, DatasetFields, RetainedRecord, StateSnapshotDescription, settings::SettingObservation,
+    synthesis_catalog::CatalogRole,
 };
 
 type Original<'a, Row> = &'a dyn OriginalProjection<ExportProjection<Row>>;
@@ -27,6 +28,7 @@ struct Candidate<'a, Row: RetainedRecord, Dataset> {
 pub struct ReplayCatalog<'a, Row: RetainedRecord> {
     pub selection: CatalogSelection<'a, Row>,
     pub changes: settings::Selection<'a, ExportProjection<Row>>,
+    pub primary_settings: Option<RecordedSettings<'a, Row>>,
 }
 
 pub struct CatalogInputs<'a, D: EvidenceDomain> {
@@ -91,7 +93,11 @@ where
         originals: &SelectedOriginals<'a, ExportProjection<D::Row>>,
         policy: CatalogPolicy,
         roster: &Roster,
-    ) -> Result<ReplayCatalog<'a, D::Row>> {
+    ) -> Result<ReplayCatalog<'a, D::Row>>
+    where
+        D::Source: SettingSource,
+        SettingObservation: SnapshotRow<D::Row>,
+    {
         let primary = originals.primary();
         let inputs = if primary.source().supports_standalone_catalog() {
             Self::standalone(primary, originals.all())?
@@ -99,12 +105,17 @@ where
             Self::companions(primary, originals.all())
         };
         let mut settings = settings::Candidates::new(primary.collected_from())?;
+        let mut primary_settings = None;
         if let Some(header) = primary.source().snapshot().filter(|header| header.dataset == DatasetFields::Settings) {
-            Self::authenticate(primary)?;
+            if primary.source().has_settings_acquisition() {
+                primary_settings = Some(RecordedSettings::read::<D>(primary)?);
+            } else {
+                Self::authenticate(primary)?;
+            }
             settings.consider(0, primary, header, policy.qualify(primary.source(), primary.source()))?;
         }
         let selection = inputs.rank(policy, roster, Some(&mut settings))?;
-        Ok(ReplayCatalog { selection, changes: settings.finish()? })
+        Ok(ReplayCatalog { selection, changes: settings.finish()?, primary_settings })
     }
 
     pub fn select(self, policy: CatalogPolicy, roster: &Roster) -> Result<CatalogSelection<'a, D::Row>> {
