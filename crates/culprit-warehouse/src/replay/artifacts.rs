@@ -9,7 +9,7 @@ use culprit_evidence::{
         publication::PublishedSource,
     },
     original_projection::context::read_metrics,
-    reader_contract::archive::{ArchiveSource, RetainedPlan},
+    reader_contract::archive::RetainedPlan,
 };
 use culprit_model::{
     Result, Roster,
@@ -364,7 +364,7 @@ impl<D: ArchiveDomain> ArtifactProjection<D> {
             engine: target::<D>(metadata.source())?.engine(),
             scope: self.group.scope.clone(),
             source: metadata.source().source_name().into(),
-            native_clock: metadata.source().native_clock(),
+            native_clock: metadata.source().observation_envelope().native_clock(),
             collected_from: metadata.collected_from().into(),
             collected_until: metadata.collected_until().into(),
             artifacts,

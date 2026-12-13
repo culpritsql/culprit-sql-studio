@@ -10,8 +10,8 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DefinitionReference, DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticCaptureRef,
-    DiagnosticEvidenceRef, ExportedRecord, IncidentDatabaseSelector, PublishedResourceCoverage,
-    PublishedResourceWindow, SourcePartition, WarehouseIncidentReplies, WindowNativeClock, WindowRowPlacement,
+    DiagnosticEvidenceRef, ExportedRecord, IncidentDatabaseSelector, PublishedResourceWindow, SourcePartition,
+    WarehouseIncidentReplies, WindowNativeClock, WindowRowPlacement,
     derived_diagnosis::DerivedDiagnosisDescription,
     reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryReport},
 };
@@ -21,12 +21,7 @@ pub trait ArchiveSource: PublishedSource {
     type Collection: Serialize + Send + Sync;
     fn collection(&self) -> Self::Collection;
     fn partition(&self) -> &SourcePartition;
-    fn snapshot_or_activity_bounds(&self) -> Option<(&str, &str)>;
-    fn coverage(&self) -> PublishedResourceCoverage;
-    fn native_clock(&self) -> WindowNativeClock;
     fn companion_primary(&self) -> Option<culprit_protocol::WarehousePrimary>;
-    fn is_query_history(&self) -> bool;
-    fn diagnosis(&self) -> Option<&DerivedDiagnosisDescription>;
 }
 
 /// A locator shown to the user still requires authentication against the selected namespace when opened.

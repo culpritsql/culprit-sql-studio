@@ -5,11 +5,11 @@ use super::{
     invalid, reference,
 };
 use crate::replay::target;
+use culprit_evidence::analytical::publication::PublishedSource;
 use culprit_evidence::{
     delivery::evidence::range_id_for,
     reader_contract::archive::{
-        AnalysisContext, ArchiveSource, ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow,
-        PublishedAnswers,
+        AnalysisContext, ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow, PublishedAnswers,
     },
 };
 use culprit_model::{derived_diagnosis::DerivedInputRole, plan::digest};
@@ -31,7 +31,7 @@ pub(super) async fn read<D: ArchiveDomain>(
     let mut bodies = BTreeMap::new();
     let mut covered = BTreeSet::new();
     for capture in captures {
-        let Some(description) = capture.source().diagnosis() else { continue };
+        let Some(description) = capture.source().observation_envelope().diagnosis() else { continue };
         let analysis = reference(&capture)?;
         let mut complete = capture.is_read_complete();
         let mut observation_ids = BTreeSet::new();
@@ -132,7 +132,10 @@ pub(super) async fn read<D: ArchiveDomain>(
         ));
     }
     for capture in assembly.captures.values() {
-        if capture.source().is_query_history() {
+        if matches!(
+            capture.source().observation_envelope(),
+            culprit_protocol::source_observation::SourceObservationEnvelope::QueryHistory(_)
+        ) {
             let original = reference(capture)?;
             if !covered.contains(&original.key()?) {
                 gaps.push(WarehouseWindowGap::RawWithoutPublishedAnalysis { original });
@@ -163,7 +166,7 @@ pub(super) fn place<D: ArchiveDomain>(
                 .or_else(|| assembly.metadata.get(&range).map(EvidenceCaptureMetadata::source));
             basis.push(
                 input.capture.clone(),
-                source.map(ArchiveSource::native_clock).unwrap_or(WindowNativeClock::Unknown),
+                source.map(|source| source.observation_envelope().native_clock()).unwrap_or(WindowNativeClock::Unknown),
             )?;
         }
         let native_clock = basis.single_clock();

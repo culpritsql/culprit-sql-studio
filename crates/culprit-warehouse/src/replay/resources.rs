@@ -128,7 +128,8 @@ async fn discover<D: ArchiveDomain>(
             Err(error) => return Err(error),
         };
         if !culprit_evidence::analytical::evidence::matches_resource_hint(&hint, &range)?
-            || content == PublishedResourceContent::DerivedDiagnosis && range.manifest().source.diagnosis().is_none()
+            || content == PublishedResourceContent::DerivedDiagnosis
+                && range.manifest().source.observation_envelope().diagnosis().is_none()
         {
             return Err(DeliveryProblem::Integrity.error());
         }
@@ -201,12 +202,12 @@ fn project<D: ArchiveDomain>(
         collected_from: metadata.collected_from().into(),
         collected_until: metadata.collected_until().into(),
         native_time: native_time::<D>(source),
-        coverage: source.coverage(),
+        coverage: source.observation_envelope().resource_coverage(),
     })
 }
 
 pub(super) fn native_bounds<D: ArchiveDomain>(source: &D::Source) -> Option<(String, String)> {
-    if let Some((from, until)) = source.snapshot_or_activity_bounds() {
+    if let Some((from, until)) = source.observation_envelope().snapshot_or_activity_bounds() {
         return Some((from.into(), until.into()));
     }
     match D::captured_range(source).ok()?.range {
