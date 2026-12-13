@@ -257,9 +257,7 @@ pub fn same_bindings(before: &Point, after: &Point) -> bool {
                             after
                                 .statements
                                 .iter()
-                                .find(|other| {
-                                    statement.context.identity.key().ok() == other.context.identity.key().ok()
-                                })
+                                .find(|other| statement.context.identity.same_statement(&other.context.identity))
                                 .is_some_and(|other| {
                                     matches_context(&statement.context, &other.context)
                                         && matches_context(&other.context, &statement.context)

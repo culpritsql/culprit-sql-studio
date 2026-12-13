@@ -102,7 +102,7 @@ impl RequestOrigin<'_> {
     }
 
     pub fn scope_changed(&self, context: &NativeReadContext) -> bool {
-        self.target.telemetry_id().ok() != context.target.telemetry_id().ok()
+        !self.target.same_resource(&context.target)
             || matches!((self.database_writable, context.database_writable), (Some(before), Some(after)) if before != after)
             || match (self.partition, &context.partition) {
                 (
@@ -120,7 +120,7 @@ impl RequestOrigin<'_> {
     pub fn matches_scope(&self, context: &NativeReadContext) -> bool {
         context.has_qualified_local_owner()
             && matches!(self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
-            && self.target.telemetry_id().ok() == context.target.telemetry_id().ok()
+            && self.target.same_resource(&context.target)
             && *self.partition == context.partition
             && self.database_writable == context.database_writable
     }
@@ -278,6 +278,13 @@ mod tests {
         original.partition = &original_partition;
         original.database_writable = Some(true);
         assert!(original.matches_scope(&current));
+        let mut unknown = current.clone();
+        let CollectionTarget::Database(database) = &mut unknown.target else { unreachable!() };
+        database.database.clear();
+        let unresolved = RequestOrigin { target: &unknown.target, ..original };
+        assert!(unresolved.scope_changed(&unknown));
+        assert!(!unresolved.matches_scope(&unknown));
+
         current.database_writable = Some(false);
         assert!(original.scope_changed(&current));
         assert!(!original.matches_scope(&current));

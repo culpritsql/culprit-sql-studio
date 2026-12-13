@@ -112,7 +112,7 @@ impl CacheEntryMemoryFocus {
             && ObservationBounds::new(&self.context.observed_until, &entry.observed_at).is_some()
             && entry.statements.iter().all(|current| {
                 self.statements.iter().any(|original| {
-                    original.identity.key().ok() == current.context.identity.key().ok()
+                    original.identity.same_statement(&current.context.identity)
                         && original.database_id == current.context.database_id
                         && original.source_text_bytes.as_deref().is_none_or(|bytes| {
                             current

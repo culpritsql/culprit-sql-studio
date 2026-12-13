@@ -191,10 +191,7 @@ impl CollectionDescription {
         }
         if let SourceObservation::Diagnostics(description) = &self.observation
             && (!description.is_valid()
-                || description
-                    .scope_bindings
-                    .values()
-                    .any(|scope| scope.target.telemetry_id().ok() != self.target.telemetry_id().ok()))
+                || description.scope_bindings.values().any(|scope| !scope.target.same_resource(&self.target)))
         {
             return false;
         }
