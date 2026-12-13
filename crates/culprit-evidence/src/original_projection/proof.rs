@@ -173,8 +173,7 @@ pub trait OriginalProjection<D: OriginalProjectionTypes> {
         self.gaps().is_empty()
     }
     fn reference(&self, position: usize) -> Result<DiagnosticEvidenceRef> {
-        let row = self.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
-        D::reference(self.source(), self.original(), row)
+        super::references::reference_at(self, position)
     }
 }
 fn invalid() -> culprit_model::Error {

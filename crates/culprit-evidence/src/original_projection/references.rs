@@ -194,9 +194,7 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
         let matches = positions.lookup(reference)?.into_iter();
         let count = original.captured_rows(reference.stream);
         let Some(position) = unique_position(reference, count, original.gaps(), matches)? else { return Ok(None) };
-        let row = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
-        let actual = ExportProjection::<Row>::reference(original.source(), original.original(), row)
-            .map_err(|_| locate_error!(invalid()))?;
+        let actual = reference_at(original, position).map_err(|_| locate_error!(invalid()))?;
         if &actual != reference {
             return Err(locate_error!(invalid()));
         }
@@ -239,6 +237,16 @@ pub(crate) fn stream_complete<D: OriginalProjectionTypes>(
 ) -> bool {
     original.selected_streams().any(|selected| selected == stream)
         && !original.gaps().iter().any(|gap| gap.stream.is_none_or(|missing| missing == stream))
+}
+
+/// Issue the canonical receipt from the original row, preserving its stream ordinal
+/// even if a custom projection supplies a different convenience lookup.
+pub fn reference_at<D: OriginalProjectionTypes>(
+    original: &(impl OriginalProjection<D> + ?Sized),
+    position: usize,
+) -> Result<DiagnosticEvidenceRef> {
+    let row = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
+    D::reference(original.source(), original.original(), row)
 }
 
 /// Replay the original positions and payloads under their authenticated source.
