@@ -2,25 +2,27 @@ use super::*;
 use culprit_model::t;
 
 use crate::capture_fixtures::database_properties::DatabasePropertiesCase;
-use culprit_core::telemetry::*;
-#[test]
-fn text_retains_native_code_unknown_zero_clock_and_original_source_without_configuration_advice() {
-    let (source, rows) = crate::capture_fixtures::database_properties::database_properties_evidence(
-        DatabasePropertiesCase::UnknownCodes,
-    );
-    let rows = rows
-        .into_iter()
-        .map(|row| {
-            let TelemetryRecord::Operational(row) = row else { panic!() };
-            row
-        })
-        .collect();
-    let read = culprit_core::telemetry::database_properties_read(&source, rows, true).unwrap();
+use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
+
+fn replay(case: DatabasePropertiesCase) -> (DatabasePropertiesRead, DatabasePropertiesReport) {
+    let (source, rows) = crate::capture_fixtures::database_properties::database_properties_evidence(case);
+    let read = culprit_core::telemetry::database_properties_read(
+        &source,
+        rows.iter().map(|record| record.operational().unwrap()),
+        true,
+    )
+    .unwrap();
     let report = culprit_mssql::catalog::database_properties::explain(
         &read,
         culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     )
     .unwrap();
+    (read, report)
+}
+
+#[test]
+fn text_retains_native_code_unknown_zero_clock_and_original_source_without_configuration_advice() {
+    let (_, report) = replay(DatabasePropertiesCase::UnknownCodes);
     let rendered = database_properties(&report);
     assert!(rendered.contains("255"));
     assert!(rendered.contains("ONLINE"));
@@ -39,20 +41,7 @@ fn a_native_no_record_sentinel_and_unknown_metadata_keep_distinct_plain_text_val
         (DatabasePropertiesCase::NoRecordedCheckDb, t!("view.database_properties.checkdb_not_recorded")),
         (DatabasePropertiesCase::UnknownValues, t!("view.database_properties.unknown")),
     ] {
-        let (source, rows) = crate::capture_fixtures::database_properties::database_properties_evidence(case);
-        let rows = rows
-            .into_iter()
-            .map(|row| {
-                let TelemetryRecord::Operational(row) = row else { panic!() };
-                row
-            })
-            .collect();
-        let read = culprit_core::telemetry::database_properties_read(&source, rows, true).unwrap();
-        let report = culprit_mssql::catalog::database_properties::explain(
-            &read,
-            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-        )
-        .unwrap();
+        let (read, report) = replay(case);
         let rendered = database_properties(&report);
         assert!(rendered.contains(&t!(
             "view.counter_ratios.cli.metric",
@@ -79,20 +68,7 @@ fn canonical_auto_shrink_configuration_and_unknown_are_rendered_without_a_shrink
         (DatabasePropertiesCase::Exact, t!("view.database_properties.disabled")),
         (DatabasePropertiesCase::UnknownValues, t!("view.database_properties.unknown")),
     ] {
-        let (source, rows) = crate::capture_fixtures::database_properties::database_properties_evidence(case);
-        let rows = rows
-            .into_iter()
-            .map(|row| match row {
-                TelemetryRecord::Operational(row) => row,
-                _ => panic!(),
-            })
-            .collect();
-        let read = culprit_core::telemetry::database_properties_read(&source, rows, true).unwrap();
-        let report = culprit_mssql::catalog::database_properties::explain(
-            &read,
-            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-        )
-        .unwrap();
+        let (_, report) = replay(case);
         let text = database_properties(&report);
         assert!(text.contains(&t!(
             "view.counter_ratios.cli.metric",
@@ -126,20 +102,7 @@ fn canonical_standby_and_delayed_durability_states_are_present_without_restore_o
             t!("view.database_properties.state.forced"),
         ),
     ] {
-        let (source, rows) = crate::capture_fixtures::database_properties::database_properties_evidence(case);
-        let rows = rows
-            .into_iter()
-            .map(|row| match row {
-                TelemetryRecord::Operational(row) => row,
-                _ => panic!(),
-            })
-            .collect();
-        let read = culprit_core::telemetry::database_properties_read(&source, rows, true).unwrap();
-        let report = culprit_mssql::catalog::database_properties::explain(
-            &read,
-            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-        )
-        .unwrap();
+        let (_, report) = replay(case);
         assert_eq!(
             report.fields.iter().find(|field| field.key == key).unwrap().value.as_deref(),
             Some(expected.as_str())
@@ -158,20 +121,7 @@ fn canonical_service_broker_configuration_and_unknown_render_without_enablement_
         (DatabasePropertiesCase::Exact, t!("view.database_properties.disabled")),
         (DatabasePropertiesCase::UnknownValues, t!("view.database_properties.unknown")),
     ] {
-        let (source, rows) = crate::capture_fixtures::database_properties::database_properties_evidence(case);
-        let rows = rows
-            .into_iter()
-            .map(|row| match row {
-                TelemetryRecord::Operational(row) => row,
-                _ => panic!(),
-            })
-            .collect();
-        let read = culprit_core::telemetry::database_properties_read(&source, rows, true).unwrap();
-        let report = culprit_mssql::catalog::database_properties::explain(
-            &read,
-            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-        )
-        .unwrap();
+        let (_, report) = replay(case);
         let rendered = database_properties(&report);
         assert!(rendered.contains(&t!(
             "view.counter_ratios.cli.metric",
@@ -187,23 +137,7 @@ fn canonical_service_broker_configuration_and_unknown_render_without_enablement_
 #[test]
 fn canonical_catalog_features_keep_their_exact_field_values_and_limits_in_plain_text() {
     for case in DatabasePropertiesCase::ALL {
-        let (source, rows) = crate::capture_fixtures::database_properties::database_properties_evidence(case);
-        if rows.is_empty() {
-            continue;
-        }
-        let rows = rows
-            .into_iter()
-            .map(|row| match row {
-                TelemetryRecord::Operational(row) => row,
-                _ => panic!(),
-            })
-            .collect();
-        let read = culprit_core::telemetry::database_properties_read(&source, rows, true).unwrap();
-        let report = culprit_mssql::catalog::database_properties::explain(
-            &read,
-            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-        )
-        .unwrap();
+        let (_, report) = replay(case);
         let rendered = database_properties(&report);
         for key in [
             "native_database_id",

@@ -1,22 +1,13 @@
 use super::*;
 use crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases;
 use crate::reports::mssql::ConfiguredLogRateReport;
-use culprit_core::telemetry::*;
+use culprit_core::telemetry::configured_log_rate_read;
 use culprit_model::t;
 
 fn report(case: usize) -> ConfiguredLogRateReport {
     let (source, rows) = configured_log_rate_evidence_cases().remove(case);
-    let point = rows.into_iter().find_map(|row| match row {
-        TelemetryRecord::Operational(culprit_core::Observation {
-            body:
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point),
-                )),
-            ..
-        }) => Some(*point),
-        _ => None,
-    });
-    let read = configured_log_rate_read(&source, point).unwrap();
+    let read =
+        configured_log_rate_read(&source, rows.iter().map(|record| record.operational().unwrap()), true).unwrap();
     culprit_mssql::configured_log_rates::explain(&read, true).unwrap()
 }
 
