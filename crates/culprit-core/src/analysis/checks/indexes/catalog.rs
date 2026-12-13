@@ -4,7 +4,12 @@ use crate::analysis::support::index_filter_evidence;
 use culprit_check_kit::index_remedy::{self, CatalogIndex, IndexFix, IndexShape};
 use culprit_model::engine_access::EngineAccess;
 
-fn catalog<'a>(snapshot: &'a Snapshot, shape: IndexShape<'_>, linked: &[&QueryStat]) -> Vec<CatalogIndex<'a>> {
+fn catalog<'a>(
+    snapshot: &'a Snapshot,
+    shape: IndexShape<'_>,
+    linked: &[&QueryStat],
+    access: EngineAccess,
+) -> Vec<CatalogIndex<'a>> {
     snapshot
         .indexes
         .iter()
@@ -17,7 +22,7 @@ fn catalog<'a>(snapshot: &'a Snapshot, shape: IndexShape<'_>, linked: &[&QuerySt
             name: &index.name,
             keys: index.key_names(),
             include: &index.include,
-            filter: index_filter_evidence(index, linked),
+            filter: index_filter_evidence(access.grammar(), index, linked),
             equality_usable: index.can_seek(shape.equality),
             is_disabled: index.is_disabled,
             is_clustered: index.is_clustered,
@@ -27,13 +32,17 @@ fn catalog<'a>(snapshot: &'a Snapshot, shape: IndexShape<'_>, linked: &[&QuerySt
         .collect()
 }
 
-pub(crate) fn serving_index<'a>(snapshot: &'a Snapshot, shape: IndexShape<'_>) -> Option<(&'a IndexStat, Vec<String>)> {
-    let (row, keys) = index_remedy::serving_index(&catalog(snapshot, shape, &[]), shape)?;
+pub(crate) fn serving_index<'a>(
+    snapshot: &'a Snapshot,
+    shape: IndexShape<'_>,
+    access: EngineAccess,
+) -> Option<(&'a IndexStat, Vec<String>)> {
+    let (row, keys) = index_remedy::serving_index(&catalog(snapshot, shape, &[], access), shape)?;
     Some((&snapshot.indexes[row], keys))
 }
 
 pub(crate) fn fix(snapshot: &Snapshot, shape: IndexShape<'_>, linked: &[&QueryStat], access: EngineAccess) -> IndexFix {
-    let indexes = catalog(snapshot, shape, linked);
+    let indexes = catalog(snapshot, shape, linked, access);
     index_remedy::choose_fix(
         &indexes,
         shape,

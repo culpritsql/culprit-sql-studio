@@ -14,9 +14,6 @@ use culprit_model::engine_access::EngineAccess;
 use culprit_model::t;
 use culprit_model::workload::QueryStat as PortableQuery;
 use culprit_mssql::included_columns::LargeIncludes;
-pub(crate) use culprit_mssql::index_filter::{compared_to, is_literal};
-#[cfg(test)]
-pub(crate) use culprit_mssql::index_filter::{filter_equalities, same_literal};
 use culprit_mssql::optimizer_index_check as optimizer;
 use std::sync::LazyLock;
 
@@ -36,8 +33,6 @@ mod parameterized;
 pub(crate) use candidates::merge_candidates;
 pub(crate) use candidates::{asking_queries, merge_candidates_in};
 pub(crate) use culprit_mssql::optimizer_requests::Candidate;
-#[cfg(test)]
-pub(crate) use parameterized::compares_to_parameter;
 pub(crate) use parameterized::{ParameterizedFilter, Remainder};
 
 pub fn missing_index_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
@@ -173,7 +168,7 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     }
 
     fn serving(&self, candidate: &Candidate) -> Option<(&'a PortableIndex, Vec<String>)> {
-        let (index, keys) = catalog::serving_index(self.snapshot, candidate.shape())?;
+        let (index, keys) = catalog::serving_index(self.snapshot, candidate.shape(), self.access)?;
         Some((self.portable_index(index)?, keys))
     }
 
@@ -224,6 +219,6 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     }
 
     fn readable_filter(&self, filter: &str) -> String {
-        culprit_mssql::index_filter::readable_filter(filter)
+        culprit_check_kit::index_filter::readable_filter(filter)
     }
 }

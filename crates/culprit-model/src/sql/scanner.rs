@@ -135,6 +135,11 @@ impl<'grammar> ScanOptions<'grammar> {
         Self { archive_quotes: false, ..Self::for_fingerprint(grammar) }
     }
 
+    /// Inspect source text in one of the grammar's possible session modes.
+    pub fn for_statement_mode(grammar: &'grammar GrammarProfile, mode: SqlMode) -> Self {
+        Self { double_quote: mode.double_quote, backslash_override: Some(mode.backslash), ..Self::for_editor(grammar) }
+    }
+
     pub fn for_redact(grammar: &'grammar GrammarProfile, double_quote: DoubleQuote) -> Self {
         Self {
             grammar,

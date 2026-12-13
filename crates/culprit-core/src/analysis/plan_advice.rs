@@ -337,7 +337,7 @@ fn lookup_advice(
                     ix.schema.eq_ignore_ascii_case(&schema)
                         && ix.table.eq_ignore_ascii_case(&table)
                         && ix.name.eq_ignore_ascii_case(name)
-                        && fits_index_filter(ix, &[query])
+                        && fits_index_filter(policy.grammar(), ix, &[query])
                 })
             });
         if let Some(index) = index
