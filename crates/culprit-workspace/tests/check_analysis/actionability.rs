@@ -209,7 +209,7 @@ fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
         .unwrap()
     };
     assert_eq!(classify(s.clone()).actionability, Actionability::Information);
-    s.contention_before = culprit_core::ContentionBaseline::from_scan(&old, &s);
+    s.contention_before = s.index_baselines_from(&old).contention;
     let f = classify(s.clone());
     assert_eq!(f.actionability, Actionability::History);
     assert!(f.title.starts_with("No new lock waits"));
@@ -234,18 +234,18 @@ fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
     s.options = Some(culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(60).unwrap());
     assert_eq!(classify(s.clone()).actionability, Actionability::Information);
     s.contention_before.as_mut().unwrap().indexes.values_mut().for_each(|c| c.waits = 1000.0);
-    assert!(s.contention_before.as_ref().unwrap().since(&s.indexes[0]).is_none());
+    assert!(s.contention_before.as_ref().unwrap().since(&s.index_counters(), &s.indexes[0].base).is_none());
     assert_eq!(classify(s.clone()).actionability, Actionability::Information);
     old.server.started_at = None;
-    assert!(culprit_core::ContentionBaseline::from_scan(&old, &s).is_some());
+    assert!(s.index_baselines_from(&old).contention.is_some());
     old.server.started_at = Some("2026-10-18T09:00:00Z".into());
-    assert!(culprit_core::ContentionBaseline::from_scan(&old, &s).is_some());
+    assert!(s.index_baselines_from(&old).contention.is_some());
     old.indexes[0].contention.as_mut().unwrap().source_owner = None;
-    assert!(culprit_core::ContentionBaseline::from_scan(&old, &s).is_none());
+    assert!(s.index_baselines_from(&old).contention.is_none());
     old.indexes[0].contention.as_mut().unwrap().source_owner =
         s.indexes[0].contention.as_ref().unwrap().source_owner.clone();
     old.taken_at = "2026-10-18T13:00:00Z".into();
-    assert!(culprit_core::ContentionBaseline::from_scan(&old, &s).is_none());
+    assert!(s.index_baselines_from(&old).contention.is_none());
 }
 
 #[test]
@@ -259,12 +259,12 @@ fn a_known_index_reset_prevents_comparison_even_when_its_counts_grew() {
     let counters = previous.indexes[0].contention.as_mut().unwrap();
     counters.row_lock_waits = 0.0;
     counters.row_lock_wait_ms = 0.0;
-    let baseline = culprit_core::ContentionBaseline::from_scan(&previous, &current).unwrap();
-    let increase = baseline.since(&current.indexes[0]).unwrap();
+    let baseline = current.index_baselines_from(&previous).contention.unwrap();
+    let increase = baseline.since(&current.index_counters(), &current.indexes[0].base).unwrap();
     assert_eq!(increase.waits, 100.0);
     current.indexes[0].contention.as_mut().unwrap().reset =
         culprit_model::time::ResetMarker::At("2026-10-18T11:00:00Z".into());
-    assert!(baseline.since(&current.indexes[0]).is_none());
+    assert!(baseline.since(&current.index_counters(), &current.indexes[0].base).is_none());
 }
 
 #[test]
@@ -274,18 +274,18 @@ fn missing_or_unowned_escalation_counters_are_unknown_and_native_qualified_zero_
     current.indexes[0].contention = Some(IndexContention::default());
     let mut previous = current.clone();
     previous.taken_at = "2026-10-18T10:00:00Z".into();
-    assert!(culprit_core::EscalationBaseline::from_scan(&previous, &current).is_none());
+    assert!(current.index_baselines_from(&previous).escalations.is_none());
     current.indexes[0].contention = Some(native_contention());
     previous.indexes[0].contention = Some(native_contention());
-    let baseline = culprit_core::EscalationBaseline::from_scan(&previous, &current).unwrap();
+    let baseline = current.index_baselines_from(&previous).escalations.unwrap();
     let index = &current.indexes[0];
     let (schema, table) = (index.schema.clone(), index.table.clone());
-    assert_eq!(baseline.since(&current, &schema, &table), Some(0.0));
+    assert_eq!(baseline.since(&current.index_counters(), &schema, &table), Some(0.0));
     current.indexes[0].contention.as_mut().unwrap().lock_escalations = 2.0;
-    assert_eq!(baseline.since(&current, &schema, &table), Some(2.0));
-    assert_eq!(baseline.since(&current, "missing", "table"), None);
+    assert_eq!(baseline.since(&current.index_counters(), &schema, &table), Some(2.0));
+    assert_eq!(baseline.since(&current.index_counters(), "missing", "table"), None);
     current.indexes[0].contention = None;
-    assert_eq!(baseline.since(&current, &schema, &table), None);
+    assert_eq!(baseline.since(&current.index_counters(), &schema, &table), None);
 }
 
 #[test]

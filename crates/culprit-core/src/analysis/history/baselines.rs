@@ -1,6 +1,6 @@
 //! Select bounded, earlier observations. Each source owner checks its own counter populations.
 use super::{ResolvedEngine, ScanHistory, Snapshot};
-use crate::{ContentionBaseline, EscalationBaseline, operations};
+use crate::operations;
 use culprit_checks::history::baselines::{CounterWindow, MAX_COUNTER_READS, UnchangedCounters};
 use culprit_model::period::epoch;
 use culprit_model::resources::SizeBaseline;
@@ -84,32 +84,23 @@ pub fn apply_operations(
     // The immediate scan can include every retained plan and query. Only disk reads need owned snapshots.
     let candidates =
         immediate.into_iter().map(|(age, p)| (age, Cow::Borrowed(p))).chain(saved.map(|(age, p)| (age, Cow::Owned(p))));
+    let counters = snapshot.index_counters();
+    let candidates = candidates.map(|(age, prior)| {
+        let indexes = counters.baselines_from(prior.index_counters());
+        (age, (prior, indexes))
+    });
     let Some(baselines) = window.choose(
         candidates,
-        |prior| {
-            EscalationBaseline::from_scan(prior, snapshot).is_some()
-                || ContentionBaseline::from_scan(prior, snapshot).is_some()
+        |(_, points)| points.escalations.is_some() || points.contention.is_some(),
+        |(_, points)| UnchangedCounters {
+            escalations: points.unchanged_escalations,
+            contention: points.unchanged_locks,
         },
-        |prior| unchanged_counters(prior, snapshot),
     ) else {
         return;
     };
 
-    operations::compare_in(&baselines.closest, snapshot, engine);
-    snapshot.escalations_before =
-        baselines.escalations().and_then(|prior| EscalationBaseline::from_scan(prior, snapshot));
-    snapshot.contention_before =
-        baselines.contention().and_then(|prior| ContentionBaseline::from_scan(prior, snapshot));
-}
-
-fn unchanged_counters(previous: &Snapshot, current: &Snapshot) -> UnchangedCounters {
-    let measured = || current.indexes.iter().filter(|index| index.contention.is_some());
-    UnchangedCounters {
-        escalations: EscalationBaseline::from_scan(previous, current).is_some_and(|baseline| {
-            measured().all(|index| baseline.since(current, &index.schema, &index.table) == Some(0.0))
-        }),
-        contention: ContentionBaseline::from_scan(previous, current).is_some_and(|baseline| {
-            measured().all(|index| baseline.since(index).is_some_and(|d| d.waits == 0.0 && d.wait_ms == 0.0))
-        }),
-    }
+    operations::compare_in(&baselines.closest.0, snapshot, engine);
+    snapshot.escalations_before = baselines.escalations().and_then(|(_, points)| points.escalations.clone());
+    snapshot.contention_before = baselines.contention().and_then(|(_, points)| points.contention.clone());
 }

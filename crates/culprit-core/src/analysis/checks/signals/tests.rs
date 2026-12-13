@@ -691,7 +691,7 @@ fn with_earlier_scan(mut s: Snapshot, counts: &[(&str, f64)], started_at: Option
             .expect("native index point");
         i.contention.as_mut().unwrap().lock_escalations = *n;
     }
-    s.escalations_before = crate::EscalationBaseline::from_scan(&earlier, &s);
+    s.escalations_before = s.index_baselines_from(&earlier).escalations;
     s
 }
 
@@ -761,7 +761,7 @@ fn escalations_since_the_previous_scan_are_high_and_counted() {
     assert!(ambiguous.escalations_before.is_none());
     // The actual controlled native points 2,2→3,2 establish exactly one new escalation.
     let s = with_earlier_scan(s, &[("pk_orders", 2.0), ("ix_orders_created_at", 2.0)], None);
-    assert_eq!(s.escalations_before.as_ref().unwrap().since(&s, "dbo", "orders"), Some(1.0));
+    assert_eq!(s.escalations_before.as_ref().unwrap().since(&s.index_counters(), "dbo", "orders"), Some(1.0));
     let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert_eq!(f.title, "Row locks on orders escalated to a table lock once since Oct 11, 06:00 UTC");

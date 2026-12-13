@@ -206,13 +206,13 @@ mod telemetry_model {
                 pub histograms: Option<Vec<culprit_model::catalog::ColumnHistogram>>,
                 /// The lock escalations an earlier scan counted (SQL Server), set from the scans Culprit keeps or a previous
                 /// digest: what tells escalations since then from old ones. `None` without an earlier scan to compare with.
-                pub escalations_before: Option<crate::signals::EscalationBaseline>,
+                pub escalations_before: Option<culprit_mssql::catalog::index_operations::contention::history::EscalationBaseline>,
                 /// Exact compiler counters from one earlier native read, independent of selected runtime populations.
                 #[serde(skip_serializing_if = "Option::is_none")]
                 #[ts(optional)]
                 pub compilations_before: Option<culprit_mssql::query_store::compilation::baseline::CompilationBaseline>,
                 /// Per-index lock counters read by an earlier scan of this database; absent without comparable history.
-                pub contention_before: Option<crate::signals::ContentionBaseline>,
+                pub contention_before: Option<culprit_mssql::catalog::index_operations::contention::history::ContentionBaseline>,
                 /// pg_stat_statements' eviction rounds an earlier scan counted, set from the scans Culprit keeps: what tells rounds
                 /// since then from old ones, since the count outlives restarts and a higher limit. `None` without an earlier scan
                 /// that read them.

@@ -253,6 +253,8 @@ fn export_engine_declarations() {
     crate::catalog::index_operations::contention::IndexContention::export(&config).unwrap();
     crate::catalog::index_operations::contention::IndexLockCounts::export(&config).unwrap();
     crate::catalog::index_operations::contention::IndexEscalationCounts::export(&config).unwrap();
+    crate::catalog::index_operations::contention::history::ContentionBaseline::export(&config).unwrap();
+    crate::catalog::index_operations::contention::history::EscalationBaseline::export(&config).unwrap();
     crate::catalog::projection::MssqlIndexExt::export(&config).unwrap();
     crate::catalog::projection::MssqlTableExt::export(&config).unwrap();
     crate::operations::queues::QueueKind::export(&config).unwrap();

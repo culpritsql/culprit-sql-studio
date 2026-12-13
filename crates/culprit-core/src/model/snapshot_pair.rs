@@ -10,15 +10,16 @@ use culprit_mssql::suspect_pages::{SuspectPagesRead, validate_scan_read};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
-    Observation, SNAPSHOT_FORMAT, WorkloadNative, WorkloadPlanSlot,
-    signals::{ContentionBaseline, EscalationBaseline},
-    telemetry::ResourceMeasurement,
+    Observation, SNAPSHOT_FORMAT, WorkloadNative, WorkloadPlanSlot, telemetry::ResourceMeasurement,
     waits::PressureNative,
 };
 use culprit_model::error::Result;
 use culprit_mssql::{
     catalog::{
-        index_operations::contention::IndexContention,
+        index_operations::contention::{
+            IndexContention,
+            history::{ContentionBaseline, EscalationBaseline},
+        },
         projection::{MssqlIndexExt, MssqlTableExt},
     },
     plan_cache::PlanCacheUse,
