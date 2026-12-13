@@ -194,10 +194,7 @@ pub(super) fn not_in(cx: &Cx) -> Vec<Draft> {
         nodes.extend(work.iter().map(|w| w.id));
         let mut d = Draft::new(PortablePlanRule::NotIn.id(), InsightArea::Query, impact, nodes);
         d.title = word(rule.title, &[]);
-        d.detail = match rule.kind {
-            NotInWorkKind::AntiJoin => Message::catalog(rule.detail, &[("op", n.op.as_str().into())]),
-            _ => Message::catalog(rule.detail, &[]),
-        };
+        d.detail = (rule.detail)(&n.op);
         d.fix = message!("insight.not_in.fix");
         d.verify = message!("insight.not_in.verify");
         out.push(d);
@@ -332,7 +329,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
                     got = format::plan_rows(rows_out(outer))
                 ),
                 if let Some(wording) = loop_wording {
-                    Message::catalog(wording.misjudged_detail, &[])
+                    (wording.misjudged_detail)()
                 } else {
                     message!("insight.nested_loops.detail.misjudged_hash")
                 },
@@ -374,7 +371,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
             message!("insight.nested_loops.fix.hint")
         } else if misjudged && repeated {
             if let Some(wording) = loop_wording {
-                Message::catalog(wording.estimate_fix, &[("outer", outer_name.as_str().into())])
+                (wording.estimate_fix)(&outer_name)
             } else {
                 message!("insight.nested_loops.fix.estimate", outer = &outer_name)
             }
@@ -387,7 +384,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
             message!("insight.nested_loops.fix.condition", outer = &outer_name)
         };
         d.verify = if let Some(wording) = loop_wording {
-            Message::catalog(wording.verify, &[("inner", inner_name.as_str().into())])
+            (wording.verify)(&inner_name)
         } else if hinted {
             message!("insight.nested_loops.verify.hint")
         } else if repeated {
@@ -587,10 +584,8 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
         } else {
             t!("insight.correlated_subquery.title", n = runs, count = count, named = named, outer = &outer_name)
         };
-        d.detail = match first_object_label(cx.input.policy().grammar(), n) {
-            Some(table) => Message::catalog(rule.detail_with_table, &[("table", table.as_str().into())]),
-            None => Message::catalog(rule.detail, &[]),
-        };
+        let table = first_object_label(cx.input.policy().grammar(), n);
+        d.detail = (rule.detail)(table.as_deref());
         d.fix = message!("insight.correlated_subquery.fix");
         d.verify = message!("insight.correlated_subquery.verify");
         out.push(d);
