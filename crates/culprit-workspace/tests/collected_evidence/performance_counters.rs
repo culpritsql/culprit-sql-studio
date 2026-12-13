@@ -98,6 +98,28 @@ async fn missing_governor_body_keeps_original_native_counts_and_never_falls_back
     }));
 }
 
+#[test]
+fn shared_counter_reads_cannot_replace_partial_coverage_with_collected() {
+    let (source, records) = crate::capture_fixtures::performance_counters::performance_counter_evidence(
+        PerformanceCounterCase::NativePartial,
+    );
+    let coverage = &source.observation.snapshot().unwrap().sources[0];
+    let TelemetryRecord::Operational(row) = &records[0] else { panic!("counter sample") };
+    let engine = culprit_model::engine_access::EngineAccess::admitted(
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
+    );
+    let explain = |outcome| {
+        culprit_core::analysis::performance_counters::explain_source_in(&source, outcome, &[row], true, engine)
+    };
+    let original = explain(coverage).unwrap();
+    assert_eq!(original.source_state, Some(SourceState::Partial));
+    assert_eq!(original.read_complete, Some(true));
+
+    let replaced = culprit_model::StateSourceCoverage::collected(coverage.source.clone(), coverage.records);
+    assert!(replaced.is_valid());
+    assert!(explain(&replaced).is_err());
+}
+
 #[tokio::test]
 async fn authentic_shared_counter_captures_use_the_pure_report_with_exact_native_rows_and_no_extra_recovery_reads() {
     for case in PerformanceCounterCase::ALL {
