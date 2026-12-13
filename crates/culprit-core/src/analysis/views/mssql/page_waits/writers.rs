@@ -1,20 +1,19 @@
 //! A writer list is an observed original roster with selected native access proof, never a latch-owner list.
 
+use culprit_mssql::request_work::page_waits::PageWaitRequestState;
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
-use culprit_mssql::request_work::page_waits::{PageWaitRequestState, writers::PageWriterRelation};
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
 use culprit_model::NativeActivityIdentity;
 use culprit_protocol::{NativeReadContext, NativeRecordIdentity};
 use std::collections::BTreeSet;
 
-use crate::{
-    PageWaitWriterExplanation, PageWaitWriterReport, maintenance::classify_maintenance_for_grammar, telemetry::*,
-};
+use crate::{maintenance::classify_maintenance_for_grammar, telemetry::*};
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{Result, locate_error};
 use culprit_mssql::request_work::page_waits::report::{
     insert_hotspot::EndOfLeafInsert,
-    writers::{self as owner_words, WriterWords},
+    writers::{self as owner_words, PageWaitWriterExplanation, PageWaitWriterReport, WriterWords},
 };
 use culprit_protocol::maintenance::{MaintenanceClassification, MaintenanceClassificationIssue};
 

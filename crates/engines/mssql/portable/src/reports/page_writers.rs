@@ -1,12 +1,10 @@
 //! A selected plan's object/index write access is distinct from physical-page contribution or latch ownership.
 
-use culprit_mssql::request_work::page_waits::{
-    PageWaitRequestState,
-    writers::{MssqlPageWriteAccess, PageWriterRelation, PageWriterTargetState},
+use super::{
+    page_holders::{PageWaitRequestState, PageWriterTargetState},
+    page_waits::MappedPageTarget,
 };
-
-use culprit_mssql::request_work::page_waits::MappedPageTarget;
-
+use crate::plan::MssqlPageWriteAccess;
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
@@ -14,31 +12,42 @@ use culprit_model::{
     identity::NativeIdentity,
     plan::{ActivityClient, DefinitionPayload},
 };
-use culprit_protocol::DiagnosticEvidenceRef;
-use culprit_protocol::maintenance::MaintenanceClassification;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+#[ts(export)]
+pub enum PageWriterRelation {
+    TargetObjectWrite,
+    ReadOnlyPlan,
+    OtherTarget,
+    Unsupported,
+    Unavailable,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-pub struct PageWaitWriterReport {
+pub struct PageWaitWriterReport<EvidenceRef, NativeContext, Maintenance> {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<String>,
-    pub original_page: DiagnosticEvidenceRef,
+    pub original_page: EvidenceRef,
     /// Checked target from the original page observation, separate from the later target-state verdict.
-    pub original_target: Box<MappedPageTarget>,
+    pub original_target: Box<MappedPageTarget<NativeContext>>,
     pub focus_key: String,
     pub target_state: Option<PageWriterTargetState>,
     pub title: ReportText,
     pub summary: ReportText,
     pub limitations: Vec<ReportText>,
-    pub entries: Vec<PageWaitWriterExplanation>,
+    pub entries: Vec<PageWaitWriterExplanation<EvidenceRef, Maintenance>>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-pub struct PageWaitWriterExplanation {
-    pub parent: DiagnosticEvidenceRef,
+pub struct PageWaitWriterExplanation<EvidenceRef, Maintenance> {
+    pub parent: EvidenceRef,
     pub request: ActivityKey,
     pub statement: NativeIdentity,
     /// Fresh redacted payload and client labels only when exact request and native generation are qualified.
@@ -50,7 +59,7 @@ pub struct PageWaitWriterExplanation {
     pub accesses: Vec<MssqlPageWriteAccess>,
     /// Current guarded SQL can identify maintenance syntax. This does not identify who acquired a latch or
     /// establish that this statement allocated earlier temporary objects or caused another request's wait.
-    pub maintenance: MaintenanceClassification,
+    pub maintenance: Maintenance,
     pub title: ReportText,
     pub explanation: ReportText,
     pub investigation: ReportText,

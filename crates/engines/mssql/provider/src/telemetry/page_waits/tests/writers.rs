@@ -2,8 +2,9 @@ use super::*;
 use crate::{activity::page_targets::writers::test_replies, telemetry::page_writers};
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
 use culprit_mssql_knowledge::request_work::page_waits::writers::{
-    NativeWriterObservation, PageWaitWriterRequest, PageWriterRelation, WriterLookup,
+    NativeWriterObservation, PageWaitWriterRequest, WriterLookup,
 };
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::{
     CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id,
 };

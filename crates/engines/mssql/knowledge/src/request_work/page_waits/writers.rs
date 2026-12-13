@@ -93,17 +93,7 @@ impl NativeWriterObservation {
 
 pub use culprit_mssql_portable::reports::page_holders::PageWriterTargetState;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum PageWriterRelation {
-    TargetObjectWrite,
-    ReadOnlyPlan,
-    OtherTarget,
-    Unsupported,
-    Unavailable,
-}
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

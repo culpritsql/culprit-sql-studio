@@ -1,10 +1,10 @@
 //! Sealed native fixture facts exercise two-stage ownership; no receipt here qualifies production query cost.
 
 use culprit_mssql::request_work::page_waits::{
-    PageWaitRelation, PageWaitRequestState, PageWaitResolution,
-    writers::{MssqlPageWritePlanProof, PageWriterRelation},
+    PageWaitRelation, PageWaitRequestState, PageWaitResolution, writers::MssqlPageWritePlanProof,
 };
 use culprit_mssql_portable::reports::focus::FocusSourceState;
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::recipes::RecipeSubject;
 
 use super::{

@@ -8,9 +8,20 @@ use culprit_model::{
 
 use super::super::{
     PageWaitRequestState,
-    writers::{MssqlPageWriteAccess, PageWriteOperation, PageWriterRelation, PageWriterTargetState},
+    writers::{MssqlPageWriteAccess, PageWriteOperation, PageWriterTargetState},
 };
 use super::insert_hotspot::EndOfLeafInsert;
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
+
+pub type PageWaitWriterReport = culprit_mssql_portable::reports::page_writers::PageWaitWriterReport<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::NativeReadContext,
+    culprit_protocol::maintenance::MaintenanceClassification,
+>;
+pub type PageWaitWriterExplanation = culprit_mssql_portable::reports::page_writers::PageWaitWriterExplanation<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::maintenance::MaintenanceClassification,
+>;
 
 pub struct WriterWords {
     pub title: ReportText,

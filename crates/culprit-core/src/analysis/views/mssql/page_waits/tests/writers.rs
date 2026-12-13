@@ -11,10 +11,9 @@ use culprit_model::{
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRequestState,
-    writers::{
-        MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterRelation, PageWriterTargetState,
-    },
+    writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterTargetState},
 };
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::{
     DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition,
     TelemetryStream, batch_id,

@@ -1,8 +1,9 @@
 //! Composed writer binding and focused counter-role admission tests over `MssqlBinding`.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, writers::PageWriterRelation};
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
 use culprit_mssql_portable::capture::MssqlDataset;
 
