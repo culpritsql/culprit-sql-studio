@@ -1,16 +1,15 @@
 //! One selected metadata-ticket question preserves candidates and the native pending-edge limitation.
 use super::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, MysqlAnswer, MysqlPrerequisite,
-    Result, SourceReadFocus,
+    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, MysqlPrerequisite, Result,
+    SourceReadFocus,
 };
 use crate::blocking::MetadataQueueEvidence;
 use crate::telemetry::MetadataLockContextReceipt;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticSignal, MetadataLockContextDescription, SourceObservation,
-    SourceReadAnswer, SourceReadExecutionScope, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
-    TelemetryRecord,
+    ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, DiagnosticSignal,
+    MetadataLockContextDescription, SourceObservation, SourceReadExecutionScope, SourceReadPrerequisite,
+    SourceReadQuestion, TelemetryRecord,
 };
 use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
@@ -179,35 +178,5 @@ impl culprit_mysql_knowledge::source_question::MetadataLockQueueEvidence for Met
             && self.issues.contains(&MetadataQueueIssue::PendingBlockerNotExposed)
             && self.candidates.len() <= MAX_BLOCKING_PARTICIPANTS as usize
             && self.candidates.iter().all(|candidate| candidate.is_valid())
-    }
-}
-
-impl DiagnosticEpisode {
-    pub fn complete_metadata_lock_read(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        if !self.is_valid()
-            || !self.needs_question(&intent.focus)
-            || !intent.matches_episode(self)
-            || !intent.matches_result_source(source)
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let answer = reopen_mysql_metadata_lock_answer(focus, original_source, original, source, capture, rows)?;
-        self.transition_source_read(
-            focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(Box::new(answer)))),
-            },
-        )
     }
 }

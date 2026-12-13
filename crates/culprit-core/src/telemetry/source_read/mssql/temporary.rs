@@ -1,10 +1,9 @@
 //! Authenticate the cleanup receipt, source question and full task roster before native interpretation.
-use super::{MssqlAnswer, TelemetryRecord};
+use super::TelemetryRecord;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, ExportedRecord,
-    SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, SourceReadStageState,
+    CollectionDescription, ExportedRecord, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadQuestion,
 };
 use culprit_model::error::Result;
 use culprit_mssql::source_read::temporary::MAX_TEMPORARY_ANSWER_TASKS;
@@ -76,36 +75,6 @@ impl SourceReadFocus {
             result_context,
             snapshot.coverage_state()?,
             &tasks,
-        )
-    }
-}
-
-impl DiagnosticEpisode {
-    pub fn complete_temporary_resource_read(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        if !self.is_valid()
-            || !self.needs_question(&intent.focus)
-            || !intent.matches_episode(self)
-            || !intent.matches_result_source(source)
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let answer = focus.temporary_resource_answer(original_source, original, source, capture, rows)?;
-        self.transition_source_read(
-            focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(Box::new(answer)))),
-            },
         )
     }
 }

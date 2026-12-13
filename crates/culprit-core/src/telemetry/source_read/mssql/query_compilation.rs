@@ -1,12 +1,11 @@
 //! Authenticate the historical runtime receipt and the selected compilation capture before
 //! binding their retained native query candidates.
-use super::{MssqlAnswer, MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord};
+use super::{MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
-    DiagnosticOriginalCondition, ExportedRecord, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
-    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStageState, compilation_counter_point,
+    CollectionDescription, DiagnosticOriginalCondition, ExportedRecord, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    compilation_counter_point,
 };
 use culprit_model::error::Result;
 use culprit_model::{NativePlanIdentity, ObservationBounds};
@@ -112,33 +111,6 @@ impl SourceReadFocus {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(answer)
-    }
-}
-
-impl DiagnosticEpisode {
-    pub fn complete_query_compilation_read(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        if !intent.matches_episode(self) || !intent.matches_result_source(source) || !self.needs_question(&intent.focus)
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        let answer = focus.query_compilation_answer(original_source, original, source, capture, rows)?;
-        self.transition_source_read(
-            focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(Box::new(answer)))),
-            },
-        )
     }
 }
 
