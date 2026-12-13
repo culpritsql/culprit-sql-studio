@@ -1,6 +1,7 @@
 //! Publish the scope actually observed for the selected SQL Server replication families.
 
 use culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
@@ -38,14 +39,13 @@ pub fn bind_replication_frame(frame: ReplicationFrame) -> Result<FrozenObservati
     };
     Ok(FrozenObservation { description, records })
 }
-pub fn bind_replication_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ReplicationFrame, Work = W>>,
+pub fn bind_replication_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ReplicationFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<ReplicationFrame, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<ReplicationFrame, SourceReadMetrics>>> {
     request.subject.require_database()?;
     if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Replication) {
         return Err(invalid_data());
     }
-    FrozenSource::new(BoundFrozenReader::new(reader, |frame, _| bind_replication_frame(frame), work), request)
+    FrozenSource::new(BoundFrozenReader::new(reader, |frame, _| bind_replication_frame(frame)), request)
 }

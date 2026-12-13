@@ -7,6 +7,7 @@ use super::{
 use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_mssql::query_store::history::{HistoryMetadata, HistoryRecheck, HistoryRow};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_protocol::{SourceShutdown, TelemetryStream};
 use culprit_read::{NativeHistoryCapture, PagedProgress, invalid_source};
 
@@ -14,16 +15,14 @@ pub struct QueryStoreSource<R: NativeHistoryCapture> {
     native: R,
     progress: PagedProgress,
     description: Option<CollectionDescription>,
-    work: fn(R::Work) -> ReadWorkMetrics,
 }
 
 impl<R: NativeHistoryCapture> QueryStoreSource<R> {
-    pub fn new(native: R, work: fn(R::Work) -> ReadWorkMetrics) -> Self {
+    pub fn new(native: R) -> Self {
         Self {
             native,
             progress: PagedProgress::new(TelemetryCollection::QueryHistory.source_streams()),
             description: None,
-            work,
         }
     }
 }
@@ -31,7 +30,12 @@ impl<R: NativeHistoryCapture> QueryStoreSource<R> {
 #[async_trait::async_trait]
 impl<R> TelemetrySource for QueryStoreSource<R>
 where
-    R: NativeHistoryCapture<Header = HistoryMetadata, Row = HistoryRow, Completion = HistoryRecheck>,
+    R: NativeHistoryCapture<
+            Header = HistoryMetadata,
+            Row = HistoryRow,
+            Completion = HistoryRecheck,
+            Work = SourceReadMetrics,
+        >,
 {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.progress.describing()?;
@@ -44,7 +48,7 @@ where
         self.native.query_count()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.native.read_metrics().map(self.work)
+        self.native.read_metrics().map(Into::into)
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
         self.progress.reading(stream, cursor)?;

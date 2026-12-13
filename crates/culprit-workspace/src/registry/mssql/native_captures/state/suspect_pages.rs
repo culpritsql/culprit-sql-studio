@@ -91,7 +91,7 @@ fn run<'a>(
         let work = AssertUnwindSafe(work(&mut control, cancellation, fixture, originals)).catch_unwind().await;
         // Settle the control session even if archive assertions fail.
         let settlement = Box::pin(control.finish(cancellation)).await;
-        let metrics = settlement.metrics.map(culprit_core::facts::mssql::bind_reader_work);
+        let metrics = settlement.metrics.map(culprit_core::telemetry::ReadWorkMetrics::from);
         let saved = save_cost_receipt(
             &receipt_directory(),
             "suspect-page-manufactured-history-control",

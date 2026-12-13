@@ -6,7 +6,7 @@ use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 
 use super::*;
-use culprit_core::facts::mssql::{LogicalBinding, bind_activity_point, bind_reader_work};
+use culprit_core::facts::mssql::{LogicalBinding, bind_activity_point};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest,
     time::SourceContinuity,
@@ -74,7 +74,7 @@ pub(super) fn original_focus() -> ActivityRequestFocus {
 }
 
 fn bind(script: Script, request: &CollectionRequest) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
-    let (binding, focus) = LogicalBinding::admit(request, QueryCompilation, bind_reader_work).unwrap();
+    let (binding, focus) = LogicalBinding::admit(request, QueryCompilation).unwrap();
     let (native, trace) = script.capture(&request.budget, focus);
     (Box::new(binding.bind(native, request).unwrap()), trace)
 }

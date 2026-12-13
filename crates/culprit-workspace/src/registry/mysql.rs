@@ -219,7 +219,7 @@ fn bind_native_source(
     };
     match source {
         MysqlNativeSource::Frozen(reader) => {
-            Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen, Into::into), request)?))
+            Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen), request)?))
         }
         MysqlNativeSource::Paged(reader) => {
             Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), request)?))

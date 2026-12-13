@@ -94,9 +94,6 @@ where
         Ok(SnapshotRecord { source: source.into(), record, complete_scope: true })
     }
 
-    fn work(&self, work: ClientReadMetrics) -> ReadWorkMetrics {
-        work.into()
-    }
     fn settings(&self, settings: Infallible) -> Result<NativeSettingsContext> {
         match settings {}
     }
@@ -252,8 +249,5 @@ where
     }
     fn settings(&self, settings: Infallible) -> Result<NativeSettingsContext> {
         match settings {}
-    }
-    fn work(&self, work: ClientReadMetrics) -> ReadWorkMetrics {
-        work.into()
     }
 }

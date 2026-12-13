@@ -1,4 +1,4 @@
-use super::{MssqlBinding, bind_source_metrics, builtin_guard};
+use super::{MssqlBinding, builtin_guard};
 use culprit_core::{
     read_adapter::{GuardedTelemetrySource, SourceProfileGuard},
     telemetry::{CollectionRequest, SourceProfileAdmission, TelemetrySource},
@@ -16,7 +16,7 @@ impl MssqlBinding {
             require_retained_cache_budget(&request.budget)?;
         }
         let guard = builtin_guard(request, admission)?;
-        let (binding, focus) = culprit_core::facts::mssql::CacheBinding::admit(request, read, bind_source_metrics)?;
+        let (binding, focus) = culprit_core::facts::mssql::CacheBinding::admit(request, read)?;
         let reader =
             self.0.open_cache(read, &request.budget, focus, guard.as_ref().map(SourceProfileGuard::native_guard))?;
         let source = binding.bind(reader, request)?;

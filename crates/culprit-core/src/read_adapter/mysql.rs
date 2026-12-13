@@ -326,10 +326,6 @@ where
     fn settings(&self, settings: MysqlSettingsFrame) -> Result<crate::telemetry::NativeSettingsContext> {
         Ok(mysql_settings_context(settings))
     }
-
-    fn work(&self, work: ClientReadMetrics) -> crate::telemetry::ReadWorkMetrics {
-        work.into()
-    }
 }
 
 fn mysql_settings_context(settings: MysqlSettingsFrame) -> crate::telemetry::NativeSettingsContext {

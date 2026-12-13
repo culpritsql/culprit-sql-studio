@@ -2,6 +2,7 @@
 use super::bind_activity_point;
 use crate::telemetry::{PageWaitObservation, PageWaitSnapshot};
 use culprit_mssql::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 
 pub fn bind_page_wait(row: NativePageWait) -> PageWaitObservation {
@@ -93,17 +94,16 @@ pub fn page_population_request(
 }
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
-    telemetry::{CollectionRequest, ReadWorkMetrics},
+    telemetry::CollectionRequest,
 };
 use culprit_mssql::request_work::page_waits::capture::{
     PagePopulation, PagePopulationRead, PagePopulationSelection, PageWaitFocusCheck, PageWaitLookup,
 };
-pub fn bind_page_population_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = PagePopulationRead, Work = W>>,
+pub fn bind_page_population_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = PagePopulationRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> culprit_model::error::Result<FrozenSource<BoundFrozenReader<PagePopulationRead, W>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_page_population, work), request)
+) -> culprit_model::error::Result<FrozenSource<BoundFrozenReader<PagePopulationRead, SourceReadMetrics>>> {
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_page_population), request)
 }
 fn bind_page_population(
     mut read: PagePopulationRead,

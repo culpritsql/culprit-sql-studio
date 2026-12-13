@@ -7,12 +7,12 @@ use crate::{
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::catalog::settings::{LocalSettingsFormat, SETTINGS_CAPTURE_SOURCE, SettingsFrame, bounded_budget};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
-pub fn bind_settings_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = SettingsFrame, Work = W>>,
+pub fn bind_settings_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = SettingsFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<SettingsFrame, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<SettingsFrame, SourceReadMetrics>>> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Settings) {
@@ -20,7 +20,7 @@ pub fn bind_settings_capture<W: Send + 'static>(
     }
     let request = CollectionRequest { budget: bounded_budget(&request.budget), ..request.clone() };
     FrozenSource::with_envelope(
-        BoundFrozenReader::new(reader, |frame, _| bind_frame(frame), work),
+        BoundFrozenReader::new(reader, |frame, _| bind_frame(frame)),
         &request,
         super::STATE_RECORD_ENVELOPE,
     )

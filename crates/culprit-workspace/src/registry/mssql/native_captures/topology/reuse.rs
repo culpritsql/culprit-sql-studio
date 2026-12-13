@@ -98,7 +98,7 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
         &serde_json::json!({
             "body_error":result.as_ref().ok().and_then(|outcome|outcome.as_ref().err()),"panicked":result.is_err(),
             "source_reader_queries":queries,"source_reader_total_allowance_including_setup":REBUILD_TOTAL_QUERIES,
-            "reader_metrics":settled.metrics.map(culprit_core::facts::mssql::bind_reader_work),"reader_shutdown":shutdown_state(shutdown),
+            "reader_metrics":settled.metrics.map(culprit_core::telemetry::ReadWorkMetrics::from),"reader_shutdown":shutdown_state(shutdown),
         "quiet_canonical_capture_cap":1,"quiet_capture_total_dispatch_cap_including_setup":quiet_total_cap,
         "fixture_dispatch_cap_including_all_session_setup_and_database_cleanup":REBUILD_FIXTURE_DISPATCH_CAP,
         "combined_dispatch_cap":REBUILD_TOTAL_QUERIES + quiet_total_cap + REBUILD_FIXTURE_DISPATCH_CAP,

@@ -7,6 +7,7 @@ use crate::{
 };
 use culprit_model::error::Result;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql::{
     native_failures::extended_events::ExtendedEventsFrame, read_sources::native_failures::NATIVE_FAILURES,
     row::invalid_data,
@@ -42,27 +43,22 @@ pub fn bind_extended_events(frame: ExtendedEventsFrame) -> Result<FrozenObservat
     Ok(FrozenObservation { description, records })
 }
 
-pub fn bind_extended_events_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ExtendedEventsFrame, Work = W>>,
+pub fn bind_extended_events_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ExtendedEventsFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<ExtendedEventsFrame, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<ExtendedEventsFrame, SourceReadMetrics>>> {
     if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::NativeFailures) {
         return Err(invalid_data());
     }
     FrozenSource::new(
-        BoundFrozenReader::new(
-            reader,
-            |frame, request| {
-                let capture = bind_extended_events(frame)?;
-                capture
-                    .description
-                    .matches_request(request)
-                    .map_err(|error| invalid_data().with_diagnostic_from(&error))?;
-                Ok(capture)
-            },
-            work,
-        ),
+        BoundFrozenReader::new(reader, |frame, request| {
+            let capture = bind_extended_events(frame)?;
+            capture
+                .description
+                .matches_request(request)
+                .map_err(|error| invalid_data().with_diagnostic_from(&error))?;
+            Ok(capture)
+        }),
         request,
     )
 }
