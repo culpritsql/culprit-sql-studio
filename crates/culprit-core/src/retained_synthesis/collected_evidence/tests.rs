@@ -962,6 +962,65 @@ async fn borrowed_query_analysis_distinguishes_unselected_runtime_from_an_empty_
 }
 
 #[tokio::test]
+async fn counter_only_replay_still_requires_the_issued_scope_positions_and_digests() {
+    use culprit_model::derived_diagnosis::CollectedAnalysisLimit;
+    use statement_counters::{StatementCounterOutcome, analyze_statement_counters_in};
+
+    let (source, rows) = captures::statement_work();
+    let capture = ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        464,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
+    let original = capture.verified_original().unwrap();
+    let pipeline = culprit_core::analysis::Pipeline::builtin();
+    let roster = culprit_portable_roster::builtin_roster();
+    let catalogs = catalogs::CatalogContext::default();
+    let analyze =
+        |input: &BorrowedProjection<'_>| analyze_statement_counters_in(input, &[input], &pipeline, &catalogs, &roster);
+    let valid = || BorrowedProjection::from_proof(&original);
+    let StatementCounterOutcome::CounterOnly { limitations } = analyze(&valid()).unwrap() else { panic!() };
+    assert!(limitations.contains(&CollectedAnalysisLimit::MissingQueryDefinition));
+    assert!(!limitations.contains(&CollectedAnalysisLimit::RuntimeBounds));
+
+    let mut accepted = Vec::new();
+    let mut refuse = |case, input: &BorrowedProjection<'_>| match analyze(input) {
+        Ok(_) => accepted.push(case),
+        Err(error) => {
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)))
+        }
+    };
+    let mut foreign = valid();
+    foreign.receipt.source_scope_id = digest(b"another database");
+    assert!(foreign.receipt.is_valid());
+    refuse("foreign scope", &foreign);
+    let row = &original.records()[0];
+    let mut input = valid();
+    input.rows.as_mut().unwrap()[0] = crate::evidence::OriginalProjectionRecord::new(
+        row.row(),
+        original.records()[1].row_ordinal(),
+        row.native_payload_sha256().into(),
+    );
+    refuse("duplicate position", &input);
+    input.rows.as_mut().unwrap()[0] =
+        crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"another payload"));
+    refuse("wrong payload", &input);
+    input.rows.as_mut().unwrap().remove(0);
+    input.gaps.push(EvidenceGap {
+        stream: Some(TelemetryStream::OperationalSamples),
+        batch_id: Some(row.batch_id().into()),
+        row_ordinal: Some(row.row_ordinal() + 1),
+        reason: culprit_protocol::EvidenceGapReason::MissingRows,
+    });
+    let StatementCounterOutcome::CounterOnly { limitations } = analyze(&input).unwrap() else { panic!() };
+    assert!(limitations.contains(&CollectedAnalysisLimit::RuntimeBounds));
+    assert!(accepted.is_empty(), "counter-only replay accepted: {accepted:?}");
+}
+
+#[tokio::test]
 async fn borrowed_query_analysis_requires_the_original_scope_runtime_receipts_and_positions() {
     let (source, rows) = captures::orders_history();
     let capture = ReadOnlyFixture::capture_selected(
