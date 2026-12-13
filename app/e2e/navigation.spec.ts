@@ -78,3 +78,39 @@ test("Theme colors follow system and explicit choices with the original palettes
     }
   }
 });
+
+test("Query columns sort by keyboard and announce the active order", async ({ page }) => {
+  await openConnection(page, "pg-demo");
+  await page.keyboard.press("3");
+  const grid = page.locator("table.grid").first();
+  const byTime = grid.getByRole("columnheader", { name: "DB time", exact: true });
+  const byRuns = grid.getByRole("columnheader", { name: "Runs", exact: true });
+  await expect(byTime).toHaveAttribute("aria-sort", "descending");
+  await byRuns.getByRole("button").press("Space");
+  await expect(byRuns).toHaveAttribute("aria-sort", "descending");
+  await expect(byTime).not.toHaveAttribute("aria-sort");
+  await byTime.getByRole("button").press("Enter");
+  await expect(byTime).toHaveAttribute("aria-sort", "descending");
+  await expect(byRuns).not.toHaveAttribute("aria-sort");
+});
+
+test("The timeline mark dialog keeps focus and Cancel never submits its draft", async ({ page }) => {
+  await openConnection(page, "pg-demo");
+  const trigger = page.getByRole("button", { name: "Mark", exact: true });
+  await trigger.click();
+  const dialog = page.locator(".mark-pop");
+  const text = dialog.getByRole("textbox", { name: "What happened" });
+  await expect(text).toBeFocused();
+  await text.fill("cancelled release");
+  await text.press("Shift+Tab");
+  await expect(dialog.getByRole("button", { name: "Mark", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(text).toBeFocused();
+  await dialog.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.press("Enter");
+  await expect(text).toHaveValue("cancelled release");
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+});

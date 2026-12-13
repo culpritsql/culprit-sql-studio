@@ -6,7 +6,7 @@ import { NativeEventsImport } from "./NativeEvents";
 import { PlanCatalog } from "../components/PlanCatalog";
 import { WorkspaceWelcome } from "../components/WorkspaceWelcome";
 import { PlanCompare } from "./PlanCompare";
-import { LookToggle as PlanLookToggle, type PlanLook, rememberedLook as rememberedPlanLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
+import { comparisonCost, LookToggle as PlanLookToggle, type PlanLook, rememberedLook as rememberedPlanLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
 import { PlanSurface } from "../components/PlanSurface";
 import type { Plan } from "../gen/Plan";
 import { api, type ApiError } from "../lib/api";
@@ -33,13 +33,6 @@ import { EngineBoundary } from "../components/EngineBoundary";
 import { engineFacts, planEngineName } from "../lib/engines";
 import { keys } from "../lib/keys";
 import { copyAndTell } from "../lib/clipboard";
-
-function cost(value: number): string {
-  if (value < 10) return value.toFixed(3);
-  if (value < 100) return value.toFixed(1);
-  if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`;
-  return value >= 1e4 ? `${Math.round(value / 1e3)}K` : value.toFixed(0);
-}
 
 function nodeCount(plan: Plan): number {
   const walk = (n: Plan["root"]): number => 1 + n.children.reduce((s, c) => s + walk(c), 0);
@@ -220,7 +213,7 @@ function PlanRow({ item, active }: { item: LoadedPlan; active: boolean }) {
         <span className="plan-row-meta">
           {item.plan.facts.estimated_cost_unavailable
             ? t("ui.plans.row_meta_no_cost", { engine: planEngineName(item.plan), kind: item.plan.kind })
-            : t("ui.plans.row_meta", { engine: planEngineName(item.plan), kind: item.plan.kind, cost: cost(item.plan.total_cost) })}
+            : t("ui.plans.row_meta", { engine: planEngineName(item.plan), kind: item.plan.kind, cost: comparisonCost(item.plan.total_cost) })}
         </span>
         {item.origin !== item.name && <span className="plan-row-origin">{item.origin}</span>}
       </button>

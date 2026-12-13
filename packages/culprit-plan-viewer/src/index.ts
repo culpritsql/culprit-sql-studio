@@ -12,6 +12,7 @@ export {
   allNodes,
   bindPlanViewerClipboard,
   bindPlanViewerI18n,
+  comparisonCost,
   estRows,
   findingNoShareReason,
   noShareReason,

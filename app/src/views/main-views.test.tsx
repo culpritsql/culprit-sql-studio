@@ -8,6 +8,8 @@ import { t } from "../lib/i18n";
 import { fromRust, partial } from "../test/fixtures";
 import Dashboard from "./Dashboard";
 import { Overview } from "./Overview";
+import { Queries } from "./Queries";
+import { Connections } from "./Connections";
 
 test("Dashboard never borrows a previous model while selecting the current report", () => {
   const report = fromRust<Report>(demo);
@@ -32,4 +34,19 @@ test("Overview renders the report's takeaway as text and switches units only wit
   const daily = renderToStaticMarkup(<Overview report={report} />);
   expect(daily).toContain(t("ui.overview.db_time_per_day"));
   expect(daily).toContain(duration(12345));
+});
+
+test("Queries offers native sort controls and identifies the ordered column", () => {
+  const report = fromRust<Report>(demo);
+  const html = renderToStaticMarkup(<Queries report={report} />);
+  expect(html.match(/aria-sort="descending"/g)).toHaveLength(1);
+  expect(html).toContain(`<button type="button">${t("ui.queries.col.share")}</button>`);
+  expect(html).toContain(`>${t("ui.queries.col.runs")}</button>`);
+});
+
+test("Connections offers setup choices without starting a discovery or import", () => {
+  const html = renderToStaticMarkup(<Connections />);
+  expect(html).toContain(t("ui.connections.first_run.new_title"));
+  expect(html).toContain(t("ui.connections.first_run.import_title"));
+  expect(html).not.toContain('aria-busy="true"');
 });

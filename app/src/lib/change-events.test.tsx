@@ -24,6 +24,19 @@ function changes(events: ChangeEvent[]): Changes {
   });
 }
 
+test("only an original mark with a store identifier offers removal", () => {
+  const button = t("ui.change_timeline.remove_mark_named", { mark: "Release" });
+  const html = (event: ChangeEvent) => renderToStaticMarkup(
+    <AroundThen changes={changes([event])} onFocusQuery={() => {}} />,
+  );
+  const legacy = { ...recorded(), title: { text: "Release" } };
+  const editable = { ...legacy, id: "opaque", mark_id: "Deploy:Blue" };
+  expect(html(editable)).toContain(button);
+  expect(html(legacy)).not.toContain(button);
+  expect(html({ ...editable, source: "database" })).not.toContain(button);
+  expect(html({ ...editable, kind: "restart" })).not.toContain(button);
+});
+
 test("saved event text renders as plain text and never guesses raw catalog keys or renders the source object", () => {
   const raw = recorded();
   const catalog = { ...recorded(), id: "restart:native:2026-11-21T10:00:00Z", kind: "restart" as const,

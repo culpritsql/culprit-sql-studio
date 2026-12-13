@@ -63,9 +63,7 @@ export function AroundThen({ changes, onFocusQuery }: { changes: Changes; onFocu
   if (!events.length) return null;
   const limit = 6;
   const shown = all ? events : events.slice(0, limit);
-  const remove = async (e: ChangeEvent) => {
-    const id = e.id.split(":")[1];
-    if (!id) return;
+  const remove = async (id: string) => {
     try {
       await (await api()).unmark(changes.connection, id);
       eventsChanged();
@@ -82,6 +80,7 @@ export function AroundThen({ changes, onFocusQuery }: { changes: Changes; onFocu
       <ol className="around-list">
         {shown.map((e) => {
           const queries = linked.get(e.id) ?? [];
+          const markId = e.kind === "mark" && e.source === "mark" ? e.mark_id : null;
           return (
             <li key={e.id} className={`around-item ${queries.length || e.kind === "mark" || e.kind === "throttle" ? "" : "dim"}`}>
               <span className={`tc-ev-dot ${eventTone(e.kind)}`} title={KIND_LABEL[e.kind]}>
@@ -100,8 +99,8 @@ export function AroundThen({ changes, onFocusQuery }: { changes: Changes; onFocu
                     {t("ui.change_timeline.may_explain", { n: queries.length })}
                   </button>
                 )}
-                {e.kind === "mark" && e.source === "mark" && (
-                  <button type="button" className="icon-btn" title={t("ui.change_timeline.remove_mark")} aria-label={t("ui.change_timeline.remove_mark_named", { mark: e.title.text })} onClick={() => void remove(e)}>
+                {markId && (
+                  <button type="button" className="icon-btn" title={t("ui.change_timeline.remove_mark")} aria-label={t("ui.change_timeline.remove_mark_named", { mark: e.title.text })} onClick={() => void remove(markId)}>
                     <X size={12} />
                   </button>
                 )}
