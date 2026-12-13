@@ -34,6 +34,7 @@ impl WorkerStarvationAnswer {
             && self.point.is_valid()
             && self.result.capture != self.basis.capture
             && self.point.capture_ref() == self.result
+            && self.point.row_ordinal == 0
             && self.matches_worker_scope()
             && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && self.worker_scope.is_valid()

@@ -1,5 +1,5 @@
 //! An authenticated point answers one worker-resource question without declaring exclusive cause or recovery.
-use super::{MssqlAnswer, TelemetryRecord};
+use super::MssqlAnswer;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, ExportedRecord,
@@ -51,16 +51,13 @@ impl SourceReadFocus {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let (reference, row) = rows[0];
-        if reference.capture_ref() != *capture || reference.validate_canonical_record(source, &row.record).is_err() {
+        if reference.capture_ref() != *capture {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let TelemetryRecord::Operational(crate::Observation {
-            body:
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlWorkerStarvation(point),
-                )),
-            ..
-        }) = &row.record
+        let observation = super::original_point(source, reference, row)?;
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlWorkerStarvation(point),
+        )) = &observation.body
         else {
             return Err(culprit_model::locate_error!(invalid()));
         };
