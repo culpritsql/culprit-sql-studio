@@ -58,16 +58,16 @@ impl SynthesisInput {
         let description = &diagnosis.description;
         if description.analyzer != *analyzer
             || description.recorded_at != self.recorded_at
+            || description.display != *self.display()
             || self.derived_context_issues().iter().any(|issue| !description.context_issues.contains(issue))
             || !description.input_read_complete
             || description.inputs.len() != self.captures().count()
-            || description.inputs.iter().any(|input| {
-                !self.captures().any(|capture| capture.original() == &input.capture)
+            // Assessments use indexes into this exact primary-first input order.
+            || description.inputs.iter().zip(self.captures()).any(|(input,capture)| {
+                &input.capture != capture.original()
                     || input.catalog.as_ref().is_some_and(|catalog| {
-                        self.captures().find(|capture| capture.original() == &input.capture).is_none_or(|capture| {
-                            catalog.observed_from != capture.collected_from()
-                                || catalog.observed_until != capture.collected_until()
-                        })
+                        catalog.observed_from != capture.collected_from()
+                            || catalog.observed_until != capture.collected_until()
                     })
             })
         {
