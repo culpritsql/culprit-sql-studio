@@ -15,14 +15,13 @@ pub async fn on_catalog<T>(
     open(reader).await?;
     let result = read(reader).await;
     let rollback = reader.batch_execute("ROLLBACK").await;
-    result.and_then(|value| rollback.map(|_| value))
+    after_release(result, rollback)
 }
 
 async fn open(reader: &mut impl QueryRead) -> Result<()> {
     let setup = format!("{}; {}", tagged("BEGIN READ ONLY"), tagged(CATALOG_PATH));
     if let Err(error) = reader.batch_execute(&setup).await {
-        let _ = reader.batch_execute("ROLLBACK").await;
-        return Err(error);
+        return after_release(Err(error), reader.batch_execute("ROLLBACK").await);
     }
     Ok(())
 }
@@ -45,17 +44,24 @@ pub async fn begin(client: &mut impl QueryRead, elevated: bool, policy: &PlanPol
     Ok(())
 }
 
+/// If cleanup is uncertain, callers must stop using the session, even when
+/// the first error would normally permit a plan with typed placeholders.
+pub(crate) fn after_release<T>(operation: Result<T>, released: Result<()>) -> Result<T> {
+    released.map_err(|_| culprit_protocol::CollectionStop::CancellationUnconfirmed.error())?;
+    operation
+}
+
 /// Always attempt both operations, even when a failed transaction could not be rolled back.
 pub async fn end(client: &mut impl QueryRead) -> Result<()> {
     let rollback = client.batch_execute("ROLLBACK").await;
     let unlock = client.batch_execute("SELECT pg_catalog.pg_advisory_unlock_all()").await;
-    rollback.and(unlock)
+    after_release(Ok(()), rollback.and(unlock))
 }
 
 /// A successful plan is only usable after the associated transaction and locks are released.
 pub(crate) async fn finish<T>(client: &mut impl QueryRead, result: Result<T>) -> Result<T> {
-    let released = end(client).await;
-    result.and_then(|out| released.map(|()| out))
+    end(client).await?;
+    result
 }
 
 #[cfg(test)]

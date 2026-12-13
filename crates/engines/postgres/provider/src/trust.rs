@@ -20,11 +20,7 @@ pub(crate) async fn session_is_own(client: &WireClient, pid: i32) -> culprit_mod
 
 pub(crate) mod recorded;
 
-pub(crate) fn withheld(owners: &[String]) -> culprit_model::Error {
-    use culprit_model::{Error, ErrorCode, message};
-    Error::new(ErrorCode::PermissionDenied, message!("provider.pgwire.plans.withheld", owners = owners.join(", ")))
-        .with_hint(message!("provider.pgwire.plans.monitoring_login"))
-}
+pub(crate) use culprit_postgres_knowledge::reads::workload::withheld;
 
 pub(crate) fn not_its_own() -> culprit_model::Error {
     use culprit_model::{Error, ErrorCode, message};

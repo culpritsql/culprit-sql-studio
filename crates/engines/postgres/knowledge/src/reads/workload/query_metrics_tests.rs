@@ -1,5 +1,5 @@
 use super::*;
-use crate::rows::Row;
+use culprit_protocol::text_query::Row;
 
 fn native_row(calls: Option<&str>, total: Option<&str>) -> Row {
     let mut fields = vec![("calls".into(), calls.map(str::to_owned)), ("total_ms".into(), total.map(str::to_owned))];
@@ -70,8 +70,7 @@ fn scan_refuses_missing_or_inexact_required_totals_instead_of_defaulting_them_to
 fn parallel_worker_totals_use_installed_columns_and_preserve_both_counts() {
     let row = query_stat(&native_row(Some("4"), Some("20"))).unwrap();
     assert_eq!(row.costs.unwrap().parallel_workers.unwrap().counts(), Some((10, 6)));
-    let relation =
-        culprit_postgres_knowledge::probe::statements_relation("public", crate::fixture_owner().spec()).unwrap();
+    let relation = crate::probe::statements_relation("public", crate::reads::fixture_owner().spec()).unwrap();
     assert!(!statements_base(&relation, 180_000, false).contains("parallel_workers_launched"));
     assert!(statements_base(&relation, 180_000, true).contains("sum(parallel_workers_launched)::text"));
 }

@@ -6,7 +6,7 @@ use crate::{
     read::{ApplicationReadScope, ReadSession},
     rows::quote_ident_for,
     sources,
-    workload::collect_workload,
+    workload::Planner,
 };
 use culprit_model::{
     Capability, Coverage, Environment, Result, catalog::StatisticsInfo, snapshot_options::SnapshotOptions,
@@ -34,7 +34,7 @@ pub async fn snapshot(
     };
 
     let (workload, schema, misc, shared_resources) = tokio::join!(
-        collect_workload(&mut primary, &probe, options),
+        culprit_postgres_knowledge::reads::workload::collect_workload(&Planner, &mut primary, &probe, options),
         async {
             let mut client = ReadSession::application(connector.clone(), COLLECTOR, scope.clone());
             let result = Ok::<_, culprit_model::Error>((
