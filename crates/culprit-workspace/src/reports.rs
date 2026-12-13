@@ -1539,7 +1539,16 @@ mod tests {
         let owner = roster.require(&engine_ids::MSSQL).unwrap();
         rebase_on_scans_in(&dir, &mut current, &roster, owner).unwrap();
         assert_eq!(current.contention_before.as_ref().unwrap().taken_at, old.snapshot.taken_at);
-        assert_eq!(current.contention_before.as_ref().unwrap().since(&current.indexes[0]).unwrap().waits, 0.0);
+        assert_eq!(
+            current
+                .contention_before
+                .as_ref()
+                .unwrap()
+                .since(&current.index_counters(), &current.indexes[0].base)
+                .unwrap()
+                .waits,
+            0.0
+        );
         assert_eq!(contents(), original);
         // A matching probe uptime cannot let the nearest point's unknown counter generation borrow an older one.
         let mut unknown = make("20261018T113000", "2026-10-18T11:30:00Z");

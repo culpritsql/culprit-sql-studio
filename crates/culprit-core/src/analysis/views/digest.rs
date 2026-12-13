@@ -270,7 +270,7 @@ fn event_count_since(
         return None;
     }
     let (schema, table) = tables.first()?;
-    baseline.since(&report.snapshot, schema, table)
+    baseline.since(&report.snapshot.index_counters(), schema, table)
 }
 
 #[cfg(test)]
@@ -595,8 +595,7 @@ mod tests {
         assert_ne!(previous.findings.last().unwrap().metrics[0].label, english_label);
         previous.snapshot.taken_at = "2026-10-10T06:00:00Z".into();
         let mut current = with_native_escalations(report(), 7.0);
-        current.snapshot.escalations_before =
-            crate::EscalationBaseline::from_scan(&previous.snapshot, &current.snapshot);
+        current.snapshot.escalations_before = current.snapshot.index_baselines_from(&previous.snapshot).escalations;
         let d = {
             let report: &crate::Report = &current;
             let roster =

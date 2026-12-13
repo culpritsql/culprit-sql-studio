@@ -89,6 +89,7 @@ pub(crate) fn bind(
         })
         .collect();
     let before = snapshot.escalations_before.as_ref();
+    let counters = snapshot.index_counters();
     let statements = crate::analysis::portable::application_query_positions(source);
     let writes = |schema: &str, table: &str| {
         statements
@@ -129,7 +130,7 @@ pub(crate) fn bind(
             TableReading {
                 schema: schema.to_owned(),
                 table: table.to_owned(),
-                delta: before.and_then(|before| before.since(snapshot, schema, table)),
+                delta: before.and_then(|before| before.since(&counters, schema, table)),
                 writes: writes_on_table,
                 reads: read_candidates(snapshot, access, plans, schema, table),
                 foreign_keys,

@@ -2,7 +2,7 @@
 use crate::common::assert_recorded_workload_note;
 use culprit_checks::history::trends::{self, Counters};
 use culprit_core::analysis::history::{self, Preparation, counters as snapshot_counters};
-use culprit_core::{EscalationBaseline, SnapshotDraft as Snapshot, analysis::history::eviction_comparison};
+use culprit_core::{SnapshotDraft as Snapshot, analysis::history::eviction_comparison};
 use culprit_model::reports::verification::VerifyStatus;
 use culprit_model::{MeasurementScope, changes::Period, identity::DatabaseIdentity, time::MeasurementPeriod};
 use culprit_mssql::catalog::index_operations::contention::IndexContention;
@@ -41,11 +41,25 @@ fn build(s: &mut Snapshot, history: &[Counters]) {
     Preparation::Scan { previous: None, recorded: vec![] }.prepare_workload(s, &history);
 }
 
+fn bind_index_endpoint(scan: &mut Snapshot, host: &str) {
+    scan.bind_identity(DatabaseIdentity::server(engine_ids::MSSQL, &scan.server.database, host, 1433, None));
+}
+
+fn index_snapshot(host: &str, at: &str) -> Snapshot {
+    let mut scan: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
+    scan.taken_at = at.into();
+    scan.id = at.replace(['-', ':'], "");
+    scan.indexes.truncate(1);
+    scan.indexes[0].contention = Some(native_contention());
+    bind_index_endpoint(&mut scan, host);
+    scan
+}
+
 fn native_contention() -> IndexContention {
     use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
     IndexContention {
         source_owner: Some(SharedResourceIdentity {
-            engine: engine_ids::POSTGRES,
+            engine: engine_ids::MSSQL,
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new("controlled-native-cluster"),
             native: NativeIdentity::new("controlled-native-member"),
@@ -150,19 +164,23 @@ fn a_mismatched_database_leaves_a_translatable_workload_explanation() {
 #[test]
 fn every_counter_baseline_checks_database_identity_itself() {
     let mut old = snapshot("first.example", "2026-10-10T00:00:00Z", 100.0, 10.0);
-    old.indexes.truncate(1);
-    old.indexes[0].contention = Some(native_contention());
     old.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::new(2));
     let mut same = snapshot("first.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
-    same.indexes = old.indexes.clone();
     same.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::new(4));
     assert!(eviction_comparison(&old, &same).is_some());
-    assert!(EscalationBaseline::from_scan(&old, &same).is_some());
-    assert!(culprit_core::ContentionBaseline::from_scan(&old, &same).is_some());
     same.bind_identity(DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "second.example", 5432, None));
     assert!(eviction_comparison(&old, &same).is_none());
-    assert!(EscalationBaseline::from_scan(&old, &same).is_none());
-    assert!(culprit_core::ContentionBaseline::from_scan(&old, &same).is_none());
+    assert!(!old.same_database(&same));
+
+    let old = index_snapshot("first.example", "2026-10-10T00:00:00Z");
+    let mut same = index_snapshot("first.example", "2026-10-11T00:00:00Z");
+    let matched = same.index_baselines_from(&old);
+    assert!(matched.escalations.is_some());
+    assert!(matched.contention.is_some());
+    bind_index_endpoint(&mut same, "second.example");
+    let different = same.index_baselines_from(&old);
+    assert!(different.escalations.is_none());
+    assert!(different.contention.is_none());
     assert!(!old.same_database(&same));
 }
 
@@ -286,30 +304,38 @@ fn every_selected_window_retains_actual_source_coverage() {
 
 #[test]
 fn persisted_growth_and_reread_baselines_skip_another_endpoint() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
-    let engine = roster.require(&engine_ids::POSTGRES).unwrap();
+    let old = snapshot("first.example", "2026-10-09T00:00:00Z", 100.0, 10.0);
+    let current = snapshot("second.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
+    let rebased = reread_on_original_endpoint(old, current);
+    assert!(rebased.contention_before.is_none());
+    assert!(rebased.escalations_before.is_none());
+
+    let old = index_snapshot("first.example", "2026-10-09T00:00:00Z");
+    let current = index_snapshot("second.example", "2026-10-11T00:00:00Z");
+    let rebased = reread_on_original_endpoint(old, current);
+    assert!(rebased.contention_before.is_some());
+    assert!(rebased.escalations_before.is_some());
+}
+
+fn reread_on_original_endpoint(old: Snapshot, mut current: Snapshot) -> Snapshot {
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&old.server.engine)).unwrap();
+    let engine = roster.require(&old.server.engine).unwrap();
+    let originally_read = old.identity.clone().unwrap();
     let dir = std::env::temp_dir().join(format!("culprit-measurement-baselines-{}", std::process::id()));
-    let mut old = snapshot("first.example", "2026-10-09T00:00:00Z", 100.0, 10.0);
-    old.indexes.truncate(1);
-    old.indexes[0].contention = Some(native_contention());
-    let indexes = old.indexes.clone();
     culprit_workspace::reports::save(
         &dir,
         &culprit_core::analysis::analyze_admitted(old, &[], &roster, engine).unwrap(),
     )
     .unwrap();
-    let mut current = snapshot("second.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
-    current.indexes = indexes;
     assert!(history::growth_baseline(&SavedHistory::new(&dir, &roster), &current).is_none());
     culprit_workspace::reports::rebase_on_scans_for_roster(&dir, &mut current, &roster).unwrap();
     assert!(current.contention_before.is_none());
     assert!(current.escalations_before.is_none());
-    current.bind_identity(DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "first.example", 5432, None));
+    current.bind_identity(originally_read);
     assert!(history::growth_baseline(&SavedHistory::new(&dir, &roster), &current).is_some());
     culprit_workspace::reports::rebase_on_scans_for_roster(&dir, &mut current, &roster).unwrap();
-    assert!(current.contention_before.is_some());
-    assert!(current.escalations_before.is_some());
     std::fs::remove_dir_all(dir).unwrap();
+    current
 }
 
 #[test]

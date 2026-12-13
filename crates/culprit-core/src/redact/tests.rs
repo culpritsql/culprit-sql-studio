@@ -900,8 +900,15 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
         redaction_stamps: None,
     });
     snapshot.escalations_before =
-        Some(crate::EscalationBaseline { reference: reference.clone(), ..Default::default() });
-    snapshot.contention_before = Some(crate::ContentionBaseline { reference: reference.clone(), ..Default::default() });
+        Some(culprit_mssql::catalog::index_operations::contention::history::EscalationBaseline {
+            reference: reference.clone(),
+            ..Default::default()
+        });
+    snapshot.contention_before =
+        Some(culprit_mssql::catalog::index_operations::contention::history::ContentionBaseline {
+            reference: reference.clone(),
+            ..Default::default()
+        });
     snapshot.evictions_before = Some(CountBaseline {
         count: culprit_model::Counter::new(9_007_199_254_740_993),
         restarted: false,

@@ -38,6 +38,7 @@ fn contention(
     plans: culprit_model::engine_access::CheckPlans<'_>,
 ) -> ContentionRead {
     let earlier = snapshot.contention_before.as_ref();
+    let counters = snapshot.index_counters();
     let mut tables = std::collections::BTreeSet::new();
     let indexes = snapshot
         .indexes
@@ -52,7 +53,9 @@ fn contention(
                 waits: c.lock_waits(),
                 wait_ms: c.lock_wait_ms(),
                 escalations: c.lock_escalations,
-                delta: earlier.and_then(|before| before.since(index)).map(|delta| (delta.waits, delta.wait_ms)),
+                delta: earlier
+                    .and_then(|before| before.since(&counters, &index.base))
+                    .map(|delta| (delta.waits, delta.wait_ms)),
             })
         })
         .collect();

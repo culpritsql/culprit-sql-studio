@@ -629,7 +629,7 @@ impl Reports<'_> {
                     .snapshot
                     .report_comparison(&current.snapshot)
                     .allows_comparison()
-                    .then(|| culprit_core::EscalationBaseline::from_scan(&previous.snapshot, &current.snapshot))
+                    .then(|| current.snapshot.index_baselines_from(&previous.snapshot).escalations)
                     .flatten();
             }
             if current.snapshot.evictions_before.is_none() {

@@ -4,8 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 use async_trait::async_trait;
 use culprit_core::analysis::history::{Preparation, counters};
 use culprit_core::{
-    ContentionBaseline, EscalationBaseline, LiveState, Provider, SnapshotDraft as Snapshot,
-    analysis::history::eviction_comparison, signals::size_baseline,
+    LiveState, Provider, SnapshotDraft as Snapshot, analysis::history::eviction_comparison, signals::size_baseline,
 };
 use culprit_model::resources::{OperationalCounter, OperationalCounterKind};
 use culprit_model::{
@@ -285,8 +284,8 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
     current.clear_counters();
     culprit_core::facts::sqlite::set_file_health(&mut current, None);
     current.workload.as_mut().unwrap().history_inputs.clear();
-    current.escalations_before = Some(EscalationBaseline::from_scan(&previous, &current).unwrap());
-    current.contention_before = Some(ContentionBaseline::from_scan(&previous, &current).unwrap());
+    current.escalations_before = Some(current.index_baselines_from(&previous).escalations.unwrap());
+    current.contention_before = Some(current.index_baselines_from(&previous).contention.unwrap());
     current.sizes_before = Some(size_baseline(&previous).unwrap());
     let refs = current.baseline_references();
     for purpose in [BaselinePurpose::Escalations, BaselinePurpose::Contention, BaselinePurpose::TableGrowth] {

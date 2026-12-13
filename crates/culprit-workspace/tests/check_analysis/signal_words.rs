@@ -1893,7 +1893,7 @@ fn hot(before_hours: Option<f64>, rcsi: &str, counts: &[IndexWaits]) -> Vec<Owne
     }
     if let Some(hours) = before_hours {
         before.taken_at = iso_from_epoch(epoch_seconds(&s.taken_at).expect("a time") - hours * 3600.0);
-        s.contention_before = culprit_core::signals::ContentionBaseline::from_scan(&before, &s);
+        s.contention_before = s.index_baselines_from(&before).contention;
         assert!(s.contention_before.is_some(), "a comparable earlier scan");
     }
     run("hot-rows", &s)
@@ -3706,7 +3706,7 @@ fn scanned_before(s: &mut Snapshot, hours: f64, table: &str, escalations: f64, r
             }
         }
     }
-    s.escalations_before = culprit_core::EscalationBaseline::from_scan(&before, s);
+    s.escalations_before = s.index_baselines_from(&before).escalations;
 }
 
 #[test]
