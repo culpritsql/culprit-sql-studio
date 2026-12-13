@@ -17,6 +17,8 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+pub mod window;
+
 pub struct CapturedTotals {
     executions: u128,
     time_ms: Option<f64>,
