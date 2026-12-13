@@ -1,8 +1,7 @@
-use culprit_evidence::analytical::schema::Field;
 use culprit_evidence::analytical::{
     RowProjection,
     projection::{self, ScalarType},
-    schema::LogicalSchema,
+    schema::{Field, LogicalSchema, ProjectedRow},
 };
 use culprit_store_clickhouse::schema::*;
 use serde_json::Value;
@@ -20,10 +19,10 @@ fn schema() -> Schema {
         LogicalSchema::new(
             "ScalarFixture",
             [
-                Field::required("Counter", "/counter", ScalarType::ExactCounter),
-                Field::optional("Label", "/label", ScalarType::String),
-                Field::required("At", "/at", ScalarType::Timestamp),
-                Field::required("Details", "/details", ScalarType::JsonContainer),
+                Field::required("Counter", ScalarType::ExactCounter),
+                Field::optional("Label", ScalarType::String),
+                Field::required("At", ScalarType::Timestamp),
+                Field::required("Details", ScalarType::JsonContainer),
             ],
         )
         .unwrap(),
@@ -46,9 +45,36 @@ fn verification_casts_keep_native_columns_visible_to_filters_and_sorting() {
 }
 
 #[test]
+fn nullable_columns_require_a_producer_and_a_distinct_schema_digest() {
+    use culprit_model::{error::ErrorDetail, error_detail::DeliveryProblem};
+    let label_schema = |field| Schema::new(LogicalSchema::new("LabelFixture", [field]).unwrap()).unwrap();
+    let nullable = label_schema(Field::optional("Label", ScalarType::String));
+    let required = label_schema(Field::required("Label", ScalarType::String));
+    assert_ne!(nullable.digest(), required.digest());
+    assert_eq!(
+        nullable.project(&ProjectedRow::default()).unwrap_err().detail,
+        Some(ErrorDetail::Delivery(DeliveryProblem::Integrity))
+    );
+    let unknown = ProjectedRow::from_cells([("Label", Value::Null)]).unwrap();
+    assert_eq!(nullable.project(&unknown).unwrap(), [Value::Null]);
+    assert!(required.project(&unknown).is_err());
+}
+
+fn scalar_input(label: Value, at: &str) -> ProjectedRow {
+    ProjectedRow::from_cells([
+        ("Counter", json!("18446744073709551615")),
+        ("Label", label),
+        ("At", json!(at)),
+        ("Details", json!({"unicode":"字段","n":1})),
+    ])
+    .unwrap()
+}
+
+#[test]
 fn logical_nulls_exact_counters_and_nanoseconds_survive_the_native_layout() {
     let schema = schema();
-    let input = json!({"counter":"18446744073709551615","label":null,"at":"2026-11-11T10:00:00.123456789+02:00","details":{"unicode":"字段","n":1}});
+    let at = "2026-11-11T10:00:00.123456789+02:00";
+    let input = scalar_input(Value::Null, at);
     let values = schema.project(&input).unwrap();
     let encoded: Value = serde_json::from_slice(&schema.encode(&values).unwrap()).unwrap();
     assert!(encoded["Label"].is_null());
@@ -63,8 +89,7 @@ fn logical_nulls_exact_counters_and_nanoseconds_survive_the_native_layout() {
         encoded["Details"].clone(),
     ];
     assert_eq!(schema.returned_digest(&returned).unwrap(), projection::digest(&values).unwrap());
-    let mut empty = input.clone();
-    empty["label"] = json!("");
+    let empty = scalar_input(json!(""), at);
     assert_ne!(projection::digest(&values).unwrap(), projection::digest(&schema.project(&empty).unwrap()).unwrap());
     let mut altered = returned;
     altered[2] = json!((native_timestamp_nanos(&values[2]) - 1).to_string());
@@ -73,7 +98,7 @@ fn logical_nulls_exact_counters_and_nanoseconds_survive_the_native_layout() {
 #[test]
 fn unrepresentable_dates_and_bad_returned_types_fail_instead_of_wrapping() {
     for at in ["1500-01-01T00:00:00Z", "2500-01-01T00:00:00Z", "2026-11-11T08:00:00"] {
-        assert!(schema().project(&json!({"counter":"1","label":null,"at":at,"details":{}})).is_err());
+        assert!(schema().project(&scalar_input(Value::Null, at)).is_err());
     }
     assert!(schema().returned_digest(&[json!("1"), Value::Null, json!("not-a-clock"), json!("{}")]).is_err());
     assert!(schema().returned_digest(&[json!("1")]).is_err());
