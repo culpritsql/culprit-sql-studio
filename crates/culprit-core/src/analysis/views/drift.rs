@@ -2,14 +2,12 @@
 
 use crate::analysis::indexes::IndexCatalogRows;
 use crate::analysis::support::supports_online_index_in;
-use crate::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide, IndexStat, Report, SnapshotDraft as Snapshot};
+use crate::{IndexStat, Report, SnapshotDraft as Snapshot};
 use culprit_check_kit::index_definition::IndexDefinitionMatch;
 #[cfg(test)]
 use culprit_checks::views::drift::same_type;
-use culprit_checks::views::drift::{
-    DriftIndex, DriftInput, DriftItemOutput, DriftKindOutput, DriftOutput, DriftPresenceOutput, DriftSideId,
-    DriftSideOutput, DriftSnapshot, DriftTable,
-};
+use culprit_checks::views::drift::{DriftIndex, DriftInput, DriftSideId, DriftSnapshot, DriftTable};
+use culprit_model::reports::drift::Drift;
 
 pub fn drift_in(
     a: &Report,
@@ -47,15 +45,14 @@ pub fn drift_with_policies(
         DriftSideId::B => sb.indexes.get(index_pos).and_then(|ix| create_sql(sa, ix, a_engine.profile())),
     };
 
-    let output = culprit_checks::views::drift::drift(DriftInput {
+    culprit_checks::views::drift::drift(DriftInput {
         a: &snap_a,
         b: &snap_b,
         profiles: (a_engine.profile(), b_engine.profile()),
         non_config_settings,
         compare_sharding: &compare_sharding,
         create_index_sql: &create_index_sql,
-    });
-    map_output(output)
+    })
 }
 
 fn build_tables(s: &Snapshot) -> Vec<DriftTable<'_>> {
@@ -121,51 +118,6 @@ fn build_snapshot<'a>(
     }
 }
 
-fn map_side(side: DriftSideOutput) -> DriftSide {
-    DriftSide {
-        connection: side.connection,
-        environment: side.environment,
-        engine: side.engine,
-        product: side.product,
-        version: side.version,
-        database: side.database,
-        taken_at: side.taken_at,
-    }
-}
-
-fn map_item(item: DriftItemOutput) -> DriftItem {
-    DriftItem {
-        kind: match item.kind {
-            DriftKindOutput::Index => DriftKind::Index,
-            DriftKindOutput::Table => DriftKind::Table,
-            DriftKindOutput::Column => DriftKind::Column,
-            DriftKindOutput::Setting => DriftKind::Setting,
-            DriftKindOutput::Version => DriftKind::Version,
-        },
-        presence: match item.presence {
-            DriftPresenceOutput::OnlyA => DriftPresence::OnlyA,
-            DriftPresenceOutput::OnlyB => DriftPresence::OnlyB,
-            DriftPresenceOutput::Different => DriftPresence::Different,
-            DriftPresenceOutput::Renamed => DriftPresence::Renamed,
-        },
-        subject: item.subject,
-        title: item.title,
-        a: item.a,
-        b: item.b,
-        sql: item.sql,
-        sql_for: item.sql_for,
-    }
-}
-
-fn map_output(output: DriftOutput) -> Drift {
-    Drift {
-        a: map_side(output.a),
-        b: map_side(output.b),
-        summary: output.summary,
-        items: output.items.into_iter().map(map_item).collect(),
-    }
-}
-
 /// The statement that creates `index` (as defined on the other side) in `target`. Primary keys and clustered indexes
 /// reshape the table, so they are left to a person.
 fn create_sql(
@@ -215,7 +167,8 @@ fn create_sql(
 
 #[cfg(test)]
 mod tests {
-    use super::{DriftKind, DriftPresence, Report, Snapshot, create_sql, same_type};
+    use super::{Report, Snapshot, create_sql, same_type};
+    use culprit_model::reports::drift::{DriftKind, DriftPresence};
 
     #[test]
     fn unique_hypertable_index_requires_every_target_dimension() {

@@ -94,6 +94,7 @@ NATIVE_PLAN = {
     """.split()),
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
+    Drift DriftItem DriftKind DriftPresence DriftSide
     Dashboard ItemKind Tile TileItem TileKey TileMetric TileStatus
     Digest DigestChanges DigestCounts DigestDay DigestDeadlockPattern DigestDeadlocks DigestDetail
     DigestFinding DigestIndexAdvice DigestIndexCreate DigestIndexDrop DigestMetric DigestQuery DigestTopQuery

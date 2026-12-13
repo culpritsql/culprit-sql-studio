@@ -1989,8 +1989,8 @@ fn cli_import_review_renders_not_imported_options_counts_and_skipped_notices_wit
 
 #[test]
 fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds_banners_and_database() {
-    use culprit_core::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
     use culprit_model::Environment;
+    use culprit_model::reports::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
 
     let side = |conn: &str, db: &str, product: &str, version: &str| DriftSide {
         connection: conn.into(),
@@ -2081,8 +2081,8 @@ fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds
 
 #[test]
 fn cli_drift_disclosure_covers_column_and_setting_items() {
-    use culprit_core::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
     use culprit_model::Environment;
+    use culprit_model::reports::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
 
     let side = |conn: &str, db: &str| DriftSide {
         connection: conn.into(),

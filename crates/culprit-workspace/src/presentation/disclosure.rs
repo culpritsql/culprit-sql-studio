@@ -4,6 +4,7 @@
 //! exhaustively (no `..`) so adding any new field breaks the build until an explicit disclosure rule
 //! is assigned to it.
 
+use culprit_model::reports::drift::{Drift, DriftItem};
 use std::collections::BTreeMap;
 
 use crate::reports::mssql::QueryStoreStatementExplanation;
@@ -669,11 +670,11 @@ pub fn sanitize_product_label(product: &str, engine: culprit_model::ResolvedEngi
 }
 
 fn drift_summary_from_items(
-    drift: &culprit_core::Drift,
+    drift: &Drift,
     engine_a: culprit_model::ResolvedEngine,
     engine_b: culprit_model::ResolvedEngine,
 ) -> String {
-    use culprit_core::{DriftKind, DriftPresence};
+    use culprit_model::reports::drift::{DriftKind, DriftPresence};
     use culprit_model::{format, i18n, key, t};
     if drift.a.engine != drift.b.engine {
         return t!(
@@ -684,8 +685,7 @@ fn drift_summary_from_items(
             engine_b = engine_b.spec().label()
         );
     }
-    let real: Vec<&culprit_core::DriftItem> =
-        drift.items.iter().filter(|i| i.presence != DriftPresence::Renamed).collect();
+    let real: Vec<&DriftItem> = drift.items.iter().filter(|i| i.presence != DriftPresence::Renamed).collect();
     let renamed = drift.items.len() - real.len();
     let counted = |noun: &str, n: usize| {
         i18n::t(noun, &[("n", i18n::Arg::Number(n as f64)), ("count", i18n::Arg::Text(n.to_string()))])
@@ -714,18 +714,18 @@ fn drift_summary_from_items(
     summary.join(" ")
 }
 
-/// One shared disclosure projection for [`culprit_core::Drift`] across CLI and MCP surfaces.
+/// CLI and MCP publish [`Drift`] through this shared disclosure projection.
 pub fn drift(
-    drift: &mut culprit_core::Drift,
+    drift: &mut Drift,
     a: SqlDisclosure,
     b: SqlDisclosure,
     masker_a: &IdentityMasker<'_>,
     masker_b: &IdentityMasker<'_>,
     roster: &culprit_model::Roster,
 ) -> Result<()> {
-    use culprit_core::{DriftKind, DriftPresence};
     use culprit_model::REDACTED_PLACEHOLDER;
     use culprit_model::disclosure::SqlFragment;
+    use culprit_model::reports::drift::{DriftKind, DriftPresence};
     use culprit_model::t;
 
     if a.allows_original() && b.allows_original() {
@@ -1565,25 +1565,25 @@ mod tests {
 
     #[test]
     fn drift_product_label_uses_engine_declared_products_and_rejects_raw_banners() {
+        use culprit_model::reports::drift::DriftSide;
         let roster = culprit_portable_roster::builtin_roster();
         let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
         let masker = IdentityMasker::unstamped();
 
-        let make_side =
-            |conn: &str, engine: culprit_model::EngineId, product: &str, version: &str| culprit_core::DriftSide {
-                connection: conn.into(),
-                environment: culprit_model::Environment::Staging,
-                engine,
-                product: product.into(),
-                version: version.into(),
-                database: "secret_db".into(),
-                taken_at: "2026-10-11T12:00:00Z".into(),
-            };
+        let make_side = |conn: &str, engine: culprit_model::EngineId, product: &str, version: &str| DriftSide {
+            connection: conn.into(),
+            environment: culprit_model::Environment::Staging,
+            engine,
+            product: product.into(),
+            version: version.into(),
+            database: "secret_db".into(),
+            taken_at: "2026-10-11T12:00:00Z".into(),
+        };
 
         // Declared engine product variant TimescaleDB on Postgres must survive via engine.spec().products(),
         // while arbitrary server banner text collapses to the engine's declared primary label.
-        let mut pg_drift = culprit_core::Drift {
+        let mut pg_drift = Drift {
             a: make_side(
                 "primary",
                 culprit_portable_roster::engine_ids::POSTGRES,
@@ -1606,7 +1606,7 @@ mod tests {
         assert!(!pg_drift.b.product.contains("prod-billing-01"));
 
         // Declared engine product variant MariaDB on MySQL also survives via engine.spec().products().
-        let mut mysql_drift = culprit_core::Drift {
+        let mut mysql_drift = Drift {
             a: make_side(
                 "primary",
                 culprit_portable_roster::engine_ids::MYSQL,
