@@ -1,12 +1,13 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import type { ChangeEvent } from "../gen/ChangeEvent";
 import type { CloudSignals } from "../gen/CloudSignals";
 import type { EventKind } from "../gen/EventKind";
 import type { EventLog } from "../gen/EventLog";
 import type { EventsRequest } from "../gen/EventsRequest";
-import { api, errorMessage, type ApiError } from "./api";
+import { api, type ApiError } from "./api";
 import { dateLocale } from "./format";
-import { t } from "./i18n";
+import { t, useLanguage } from "./i18n";
+import { useResource, type ResourceState } from "./use-resource";
 
 /** What each kind of change is called in a legend or a chip, read in the app's language each time it is shown. */
 export const KIND_LABEL: Record<EventKind, string> = {
@@ -97,6 +98,7 @@ export function useEventsVersion(): number {
       return () => listeners.delete(l);
     },
     () => version,
+    () => version,
   );
 }
 
@@ -104,50 +106,59 @@ export function eventsRequest(fields: Partial<EventsRequest> = {}): EventsReques
   return { start: null, end: null, hours: null, cloud: null, refresh: false, ...fields };
 }
 
-/** Events between `from` and `to` (ms). Saved scans and marks answer at once; cloud metrics follow when they arrive. */
-export function useEvents(connection: string | null, from: number, to: number): EventLog | null {
-  const [log, setLog] = useState<EventLog | null>(null);
-  const v = useEventsVersion();
-  // Minutes are precise enough for a chart, and keep one fetch per render burst.
-  const start = Number.isFinite(from) ? new Date(Math.floor(from / 60_000) * 60_000).toISOString() : null;
-  const end = Number.isFinite(to) ? new Date(Math.ceil(to / 60_000) * 60_000).toISOString() : null;
-  useEffect(() => {
-    if (!connection || !start || !end || start >= end) return;
-    let cancelled = false;
-    const load = (cloud: boolean) =>
-      api()
-        .then((client) => client.events(connection, eventsRequest({ start, end, cloud })))
-        .then((next) => !cancelled && setLog(next))
-        .catch(() => {});
-    // Local history first, then again with the cloud's metrics (seconds on the first call, cached after).
-    void load(false).then(() => load(true));
-    return () => {
-      cancelled = true;
-    };
-  }, [connection, start, end, v]);
-  return log;
+type EventRange = { connection: string; start: string; end: string };
+
+export function eventRange(connection: string | null, from: number, to: number): EventRange | null {
+  if (!connection || !Number.isFinite(from) || !Number.isFinite(to) || from >= to) return null;
+  const minute = 60_000;
+  return {
+    connection,
+    start: new Date(Math.floor(from / minute) * minute).toISOString(),
+    end: new Date(Math.ceil(to / minute) * minute).toISOString(),
+  };
+}
+
+async function eventLog(range: EventRange, cloud: boolean, signal: AbortSignal) {
+  const { connection, start, end } = range;
+  return (await api(signal)).events(connection, eventsRequest({ start, end, cloud }));
+}
+
+/** Show fast local results while cloud metrics load. Preserve those results alongside
+ * an error if only the expanded read fails. */
+export function eventResults(local: ResourceState<EventLog>, full: ResourceState<EventLog>) {
+  if (full.status === "ready") return { log: full.value, error: null };
+  return {
+    log: local.status === "ready" ? local.value : null,
+    error: full.status === "error" ? full.error : local.status === "error" ? local.error : null,
+  };
+}
+
+export function useEvents(connection: string | null, from: number, to: number, snapshot: string) {
+  const language = useLanguage();
+  const revision = useEventsVersion();
+  const range = eventRange(connection, from, to);
+  const start = range?.start;
+  const end = range?.end;
+  const request = useMemo(() => connection && start && end ? { connection, start, end, language, revision, snapshot } : null,
+    [connection, start, end, language, revision, snapshot]);
+  const local = useResource(request, (key, signal) => eventLog(key, false, signal));
+  const settled = local.status === "ready" || local.status === "error";
+  const full = useResource(settled ? request : null, (key, signal) => eventLog(key, true, signal));
+  return { ...eventResults(local, full), retry: local.reload };
 }
 
 export type CloudState = { status: "loading" } | { status: "ready"; signals: CloudSignals } | { status: "none" } | { status: "error"; error: ApiError };
 
 /** What the cloud measured over the last `hours`; `none` when the connection isn't a cloud database. */
 export function useCloud(connection: string, hours: number, refresh: number): CloudState {
-  const request = JSON.stringify([connection, hours]);
-  const [state, setState] = useState<{ request: string; value: CloudState }>({ request, value: { status: "loading" } });
-  useEffect(() => {
-    let cancelled = false;
-    setState((s) => (s.request === request && s.value.status === "ready" ? s : { request, value: { status: "loading" } }));
-    api()
-      .then((client) => client.cloud(connection, eventsRequest({ hours, refresh: refresh > 0 })))
-      .then((signals) => !cancelled && setState({ request, value: { status: "ready", signals } }))
-      .catch((e) => {
-        if (cancelled) return;
-        const error = errorMessage(e);
-        setState({ request, value: error.code === "unsupported" ? { status: "none" } : { status: "error", error } });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [connection, hours, refresh, request]);
-  return state.request === request ? state.value : { status: "loading" };
+  const language = useLanguage();
+  const request = useMemo(() => ({ connection, hours, refresh, language }), [connection, hours, refresh, language]);
+  const cloud = useResource(request, async (key, signal) =>
+    (await api(signal)).cloud(key.connection, eventsRequest({ hours: key.hours, refresh: key.refresh > 0 })));
+  switch (cloud.status) {
+    case "ready": return { status: "ready", signals: cloud.value };
+    case "error": return cloud.error.code === "unsupported" ? { status: "none" } : cloud;
+    case "idle":
+    case "loading": return { status: "loading" };
+  }
 }

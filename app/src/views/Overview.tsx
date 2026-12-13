@@ -16,6 +16,7 @@ import { planFlags, trendNote, WorkloadTrend } from "../components/Trends";
 import { chartEvents } from "../components/ChangeTimeline";
 import { MarkButton } from "../components/MarkButton";
 import { useEvents } from "../lib/events";
+import { ResourceFailure } from "../components/ResourceFailure";
 import type { Flag, Range } from "../components/TimeChart";
 import { CheckedFine } from "../components/CheckedFine";
 import { WorkloadUnlock } from "../components/WorkloadUnlock";
@@ -220,7 +221,7 @@ function Header({
   const end = w?.timeline ? Date.parse(w.timeline.end) : Date.now();
   const start = w?.timeline?.starts[0] ? Date.parse(w.timeline.starts[0]) : NaN;
   // Marks, schema and settings changes, restarts and cloud throttling on a lane under the chart.
-  const log = useEvents(w?.timeline ? snapshot.connection : null, start, end);
+  const { log, error, retry } = useEvents(w?.timeline ? snapshot.connection : null, start, end, snapshot.id);
   const events = useMemo(
     () =>
       chartEvents(log?.events ?? [], (r) =>
@@ -281,6 +282,7 @@ function Header({
         </div>
       </div>
       <HealthLine report={report} onOpen={onOpenWaits} nodeSummary={resolveNativeNodeHealthSummary(report.snapshot)} />
+      <ResourceFailure error={error} retry={retry} />
       {w?.timeline && w.timeline.starts.length >= 2 ? (
         <WorkloadTrend
           timeline={w.timeline}
