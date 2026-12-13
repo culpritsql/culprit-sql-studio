@@ -1,4 +1,7 @@
 //! Settled native originals from the common scan shared by every selected Query Store population.
+pub mod catalog;
+pub mod coverage;
+pub mod resources;
 mod sessions;
 pub use sessions::{ScanSessions, application_budget, query_store_budget};
 

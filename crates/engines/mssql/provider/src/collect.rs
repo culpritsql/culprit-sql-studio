@@ -4,25 +4,34 @@ use culprit_mssql_knowledge::plan_cache::reads::advice;
 use std::future::Future;
 use std::time::Instant;
 
-use culprit_model::{
-    Capability, Coverage, MissingCapability, Result, UtcInstant, catalog::Setting, snapshot_options::SnapshotOptions,
-};
+use culprit_model::{Capability, Coverage, Result, UtcInstant, catalog::Setting, snapshot_options::SnapshotOptions};
 
 use crate::{
     MssqlProvider, operations, pressure,
-    probe::{self, Probe, QueryStoreProbe},
+    probe::{self, Probe},
     read::{NativeRead, ReadSession},
     resources, signals, sources, workload,
 };
 pub(crate) mod populations;
 use culprit_mssql_knowledge::catalog::{
-    database_properties::DatabasePropertiesRead,
-    indexes::MssqlIndexedViewCatalog,
-    projection::{CatalogRows, ProjectedIndex},
-    reads::{database_properties::collect_posture, indexes::lifetime::usage_counted_since},
+    database_properties::DatabasePropertiesRead, reads::database_properties::collect_posture,
 };
-use culprit_mssql_knowledge::scan::{MssqlAcquisition, ScanSessions};
+#[cfg(test)]
+pub(crate) use culprit_mssql_knowledge::scan::coverage::index_usage_unreadable;
+pub(crate) use culprit_mssql_knowledge::scan::coverage::{
+    plan_cache_unreadable, query_store_account, server_state_unreadable, unparsed_plans,
+};
+use culprit_mssql_knowledge::scan::{
+    MssqlAcquisition, ScanSessions,
+    catalog::collect_schema,
+    resources::{ResourcePart, resource_part},
+};
 use culprit_mssql_knowledge::scan_workload::Workload;
+#[cfg(test)]
+use culprit_mssql_knowledge::{
+    catalog::reads::indexes::lifetime::usage_counted_since,
+    scan::catalog::{collect_index_usage_lifetime, restrict_catalog_scope},
+};
 
 /// What a part of the scan's sources could read: the shared account every provider keeps (`culprit_model::Coverage`).
 type Outcome = Coverage;
@@ -77,13 +86,6 @@ impl WorkloadPart {
 }
 
 #[derive(Default)]
-struct SchemaPart {
-    indexed_views: Option<Box<MssqlIndexedViewCatalog>>,
-    rows: CatalogRows,
-    outcome: Outcome,
-}
-
-#[derive(Default)]
 struct MiscPart {
     pressure: Option<pressure::PressureReading>,
     cleanup: culprit_mssql_knowledge::cleanup::capture::ScanCleanup,
@@ -97,109 +99,11 @@ struct MiscPart {
     outcome: Outcome,
 }
 
-#[derive(Default)]
-struct ResourcePart {
-    samples: Vec<resources::Sample>,
-    signals: Vec<culprit_model::resources::Signal>,
-    outcome: Outcome,
-}
-fn resource_part(result: Result<Vec<resources::Sample>>, include_pressure: bool, grant: &str) -> ResourcePart {
-    let mut part = ResourcePart::default();
-    let result = result.map_err(|error| {
-        if error.code == culprit_model::ErrorCode::PermissionDenied { error.with_hint(grant.to_owned()) } else { error }
-    });
-    if include_pressure {
-        part.outcome.read(&sources::RESOURCE_USE, result.as_ref().map(|_| ()).map_err(Clone::clone));
-    }
-    if let Some(samples) = part.outcome.read(&sources::RESOURCES, result) {
-        part.outcome.completed(&sources::RESOURCES, samples.len());
-        part.outcome.delivered(Capability::ResourceUsage);
-        if include_pressure {
-            part.signals = pressure::resource_signals(&resources::Summary::from_samples(&samples));
-        }
-        part.samples = samples;
-    }
-    part
-}
 async fn collect_resources(provider: &MssqlProvider, probe: &Probe) -> ResourcePart {
     if !probe.is_azure_sql_database() {
         return ResourcePart::default();
     }
     resource_part(resources::snapshot(provider.pool.clone()).await, probe.can_read_dmvs(), &probe.grant_hint())
-}
-
-/// A readable options row allows the workload read to establish its own coverage.
-pub(crate) fn query_store_account(outcome: &mut Outcome, probe: &Probe) {
-    match &probe.query_store {
-        QueryStoreProbe::UnsupportedVersion => {
-            outcome.not_applicable(
-                &sources::QUERY_STORE,
-                culprit_model::message!("provider.mssql.capability.query_store_requires"),
-            );
-            outcome.lacking(
-                Capability::IntervalHistory,
-                culprit_model::message!("provider.mssql.capability.query_store_missing"),
-                None,
-            );
-        }
-        QueryStoreProbe::Failed(error) => {
-            if error.code == culprit_model::ErrorCode::PermissionDenied {
-                outcome.source_failed_with_action(&sources::QUERY_STORE, error, Some(probe.monitoring_action()));
-            } else {
-                outcome.source_failed(&sources::QUERY_STORE, error);
-            }
-        }
-        QueryStoreProbe::Present(qs) if !qs.readable() => {
-            outcome.recorded(&sources::QUERY_STORE, culprit_model::SourceState::Unavailable, qs.unavailable_message());
-            outcome.missing_capability(MissingCapability::sql(
-                Capability::IntervalHistory,
-                qs.limited_history_message(),
-                culprit_model::AdviceSql::from_fragment(
-                    culprit_mssql_portable::advice_fragments::ENABLE_CURRENT_QUERY_STORE,
-                ),
-            ));
-        }
-        QueryStoreProbe::Present(_) => {}
-    }
-}
-
-/// Query Store plans whose XML couldn't be read.
-pub(crate) fn unparsed_plans(count: usize) -> culprit_model::i18n::Message {
-    culprit_model::message!(
-        "provider.mssql.note.unparsed_plans",
-        n = count,
-        count = culprit_model::i18n::MessageValue::Digits(count.to_string())
-    )
-}
-
-/// This login can't read the plan cache either.
-pub(crate) fn plan_cache_unreadable(outcome: &mut Outcome, probe: &Probe) {
-    let missing = probe.missing_dmv_capability(
-        Capability::PlanCache,
-        culprit_model::message!("provider.mssql.capability.plan_cache_unreadable"),
-    );
-    outcome.recorded(&sources::PLAN_CACHE, culprit_model::SourceState::Unavailable, missing.reason.message());
-    outcome.missing_capability(missing);
-}
-
-/// Index usage counters this login can't read.
-pub(crate) fn index_usage_unreadable(outcome: &mut Outcome, probe: &Probe) {
-    outcome.missing_capability(probe.missing_dmv_capability(
-        Capability::IndexUsage,
-        culprit_model::message!("provider.mssql.capability.index_usage_unreadable"),
-    ));
-}
-
-/// What the server state views would have delivered, without the permission to read them.
-pub(crate) fn server_state_unreadable(outcome: &mut Outcome, probe: &Probe) {
-    for capability in [Capability::MissingIndexes, Capability::WaitStats] {
-        outcome.missing_capability(
-            probe.missing_dmv_capability(
-                capability,
-                culprit_model::message!("provider.mssql.capability.no_server_state"),
-            ),
-        );
-    }
 }
 
 async fn collect_workload<R: NativeRead>(
@@ -307,126 +211,6 @@ async fn collect_plan_cache(
         part.accept(&sources::PLAN_CACHE, Capability::PlanCache, result);
     }
     Ok(part)
-}
-
-async fn collect_index_usage_lifetime(
-    client: &mut impl NativeRead,
-    probe: &Probe,
-    indexes: &mut [ProjectedIndex],
-    outcome: &mut Outcome,
-) {
-    let since = match usage_counted_since(client, probe.started_at.as_deref(), chrono::Utc::now).await {
-        Ok(since) => since,
-        Err(_) => {
-            outcome.note(sources::INDEXES.name, culprit_model::message!("provider.mssql.index_usage.lifetime_unknown"));
-            None
-        }
-    };
-    indexes.iter_mut().for_each(|index| index.row.counters_since = since.clone());
-}
-
-async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPart {
-    let mut part = SchemaPart::default();
-    let dmv = probe.can_read_dmvs();
-    let grant = || probe.grant_hint();
-    let out = &mut part.outcome;
-    let mut catalog_complete = probe.can_view_definition == Some(true);
-    let mut indexed_views = Vec::new();
-    let mut retained_index_rows = None;
-    let mut parent_prefix_complete = false;
-    if let Some(read) = sources::read(out, &sources::TABLES, crate::tables::application(client, dmv).await, grant) {
-        out.completed(&sources::TABLES, read.tables.len());
-        catalog_complete &= read.complete_scope;
-        part.rows.tables = read.tables;
-        out.delivered(Capability::TableStats);
-    }
-    if let Some(read) = sources::read(out, &sources::INDEXES, crate::indexes::application(client, dmv).await, grant) {
-        out.completed(&sources::INDEXES, read.retained_index_rows);
-        if !read.parent_prefix_complete {
-            out.partial(&sources::INDEXES, culprit_model::message!("provider.mssql.indexed_views.parent_prefix"));
-        }
-        retained_index_rows = Some(read.retained_index_rows as u32);
-        parent_prefix_complete = read.parent_prefix_complete;
-        indexed_views = read.indexed_views;
-        part.rows.indexes = read.table_indexes;
-        if read.with_usage {
-            collect_index_usage_lifetime(client, probe, &mut part.rows.indexes, out).await;
-            out.delivered(Capability::IndexUsage);
-        } else {
-            index_usage_unreadable(out, probe);
-        }
-    }
-    part.rows.columns = sources::read_rows(out, &sources::COLUMNS, crate::columns::application(client).await, grant)
-        .unwrap_or_default();
-    part.rows.foreign_keys =
-        sources::read_rows(out, &sources::FOREIGN_KEYS, crate::foreign_keys::application(client).await, grant)
-            .unwrap_or_default();
-    part.rows.constraints =
-        sources::read_rows(out, &sources::CONSTRAINTS, crate::constraints::read(client).await, grant)
-            .unwrap_or_default();
-    if let Some(read) = sources::read(out, &sources::STATISTICS, crate::statistics::application(client).await, grant) {
-        out.completed(&sources::STATISTICS, read.statistics.len());
-        if !read.properties_complete {
-            out.partial(&sources::STATISTICS, culprit_model::message!("provider.mssql.statistics.partial_properties"));
-        }
-        part.rows.statistics = read.statistics;
-        out.delivered(Capability::Statistics);
-    }
-    if dmv {
-        let missing = crate::missing_indexes::application(client).await;
-        if let Some(read) = sources::read(out, &sources::MISSING_INDEXES, missing, grant) {
-            out.completed(&sources::MISSING_INDEXES, read.indexes.len());
-            if let Some(error) = read.query_link_failure {
-                out.source_failed(&sources::MISSING_INDEXES, &error);
-            }
-            part.rows.missing_indexes = read.indexes;
-            out.delivered(Capability::MissingIndexes);
-        }
-    }
-    match crate::catalog_visibility::complete(client).await {
-        Ok(complete) => catalog_complete &= complete,
-        Err(error) => out.sources_failed(sources::SCHEMA, &error),
-    }
-    if !catalog_complete {
-        let reason = if probe.can_view_definition.is_none() {
-            probe::permission_unknown("VIEW DEFINITION")
-        } else {
-            culprit_model::message!("provider.mssql.catalog.partial_metadata")
-        };
-        restrict_catalog_scope(out, reason);
-    }
-    part.indexed_views =
-        out.outcomes().into_iter().find(|source| source.source == sources::INDEXES.name).map(|source| {
-            Box::new(MssqlIndexedViewCatalog {
-                parent_prefix_complete: parent_prefix_complete
-                    && catalog_complete
-                    && matches!(
-                        source.state,
-                        culprit_model::SourceState::Collected | culprit_model::SourceState::Empty
-                    ),
-                source,
-                retained_index_rows,
-                indexes: indexed_views,
-            })
-        });
-    part
-}
-
-fn restrict_catalog_scope(outcome: &mut Outcome, reason: culprit_model::i18n::Message) {
-    let collected = outcome.outcomes();
-    let mut restricted = false;
-    for source in sources::SCHEMA {
-        if collected.iter().any(|result| {
-            result.source == source.name
-                && matches!(result.state, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty)
-        }) {
-            outcome.recorded(source, culprit_model::SourceState::Partial, reason.clone());
-            restricted = true;
-        }
-    }
-    if restricted {
-        outcome.note(culprit_model::coverage::CATALOG_SOURCE, reason);
-    }
 }
 
 async fn collect_misc(
