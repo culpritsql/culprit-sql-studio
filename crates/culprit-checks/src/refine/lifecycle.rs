@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::merge::complete_queries;
+use culprit_check_kit::evidence::{last_ran_by_first_scan, ran_once, shared_silence, silent_long_enough};
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::workload_finding::{index_work_is_material, slow_log_only};
 use culprit_model::dialect::GrammarProfile;
@@ -13,8 +14,8 @@ use culprit_model::{Fix, Severity, format, t};
 
 use super::{
     MAX_REFINE_SQL_BYTES, PortableFacts, RefinableFinding, RefineContext, RefineLimitation, RefinePlan, RefineSnapshot,
-    RefineTable, TableCatalogIndex, WriteSuccessorIndex, about_queries, admitted_query_plan, last_ran_by_first_scan,
-    query_quiet, query_stopped, ran_once, try_creates_something_for, try_table_gone_indexed, write_targets_portable,
+    RefineTable, TableCatalogIndex, WriteSuccessorIndex, about_queries, admitted_query_plan, try_creates_something_for,
+    try_table_gone_indexed, write_targets_portable,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,24 +146,27 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: 
                     continue;
                 }
                 let Some(w) = s.workload else { continue };
-                let observed: Vec<_> = f.queries.iter().filter_map(|r| w.query(&r.id)).collect();
-                let last = observed.iter().filter_map(|q| q.last_seen.clone()).max_by(|a, b| {
+                let mut queries = Vec::with_capacity(f.queries.len());
+                let mut missing = Vec::new();
+                for reference in &f.queries {
+                    match w.query(&reference.id) {
+                        Some(query) => queries.push(query),
+                        None => missing.push(reference.id.clone()),
+                    }
+                }
+                let last = queries.iter().filter_map(|q| q.last_seen.as_deref()).max_by(|a, b| {
                     parse_epoch_seconds(a).partial_cmp(&parse_epoch_seconds(b)).unwrap_or(std::cmp::Ordering::Equal)
                 });
-                push(at, Change::LastSeen(last), Vec::new());
-                // Missing linked queries cannot establish that ALL statements stopped or ran once.
-                let Some(queries) = complete_queries(s, f_entry).filter(|q| !q.is_empty()) else {
-                    let missing = f.queries.iter().filter(|r| w.query(&r.id).is_none()).map(|r| r.id.clone()).collect();
+                push(at, Change::LastSeen(last.map(str::to_owned)), Vec::new());
+                if !missing.is_empty() || queries.is_empty() {
                     push(at, Change::MissingQueries(missing), Vec::new());
                     continue;
-                };
+                }
+                let Some((seconds, last)) = shared_silence(w, &queries, !s.workload_absence_problem) else { continue };
                 let one = queries.len() == 1;
-                let silences: Vec<_> =
-                    queries.iter().filter_map(|q| query_stopped(s.workload, s.workload_absence_problem, q)).collect();
-                if silences.len() == queries.len()
-                    && let Some((seconds, last)) = silences.into_iter().min_by(|a, b| a.0.total_cmp(&b.0))
-                {
-                    let by_first_scan = last_ran_by_first_scan(w, &last);
+                let by_first_scan = last_ran_by_first_scan(w, last);
+                let last = last.to_owned();
+                if silent_long_enough(seconds) {
                     let successor = if one {
                         match successor_index.as_ref().expect("built for Stopped").find_for(
                             s,
@@ -182,14 +186,7 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: 
                     };
                     push(at, Change::Stopped { seconds, last, one, by_first_scan, successor }, Vec::new());
                 } else {
-                    let quiet: Vec<_> =
-                        queries.iter().filter_map(|q| query_quiet(s.workload, s.workload_absence_problem, q)).collect();
-                    if quiet.len() == queries.len()
-                        && let Some((seconds, last)) = quiet.into_iter().min_by(|a, b| a.0.total_cmp(&b.0))
-                    {
-                        let by_first_scan = last_ran_by_first_scan(w, &last);
-                        push(at, Change::Quiet { seconds, last, one, by_first_scan }, Vec::new());
-                    }
+                    push(at, Change::Quiet { seconds, last, one, by_first_scan }, Vec::new());
                 }
             }
             Policy::Once if !f.inactive && about_queries(f_entry) => {

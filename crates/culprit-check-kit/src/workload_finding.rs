@@ -475,7 +475,7 @@ pub fn index_work_is_material<P, C, V, W>(
 ) -> bool {
     let Some(w) = workload else { return false };
     let current: Vec<_> =
-        queries.iter().copied().filter(|q| !crate::evidence::query_is_history(w, q, complete_workload)).collect();
+        queries.iter().copied().filter(|q| !crate::evidence::query_is_history(Some(w), q, complete_workload)).collect();
     let Some(impact) = query_impact(w, &current) else { return false };
     amount_severity_of(Some(w), &current, impact.share) >= Severity::Medium
         || current.iter().any(|q| q.executions > 0.0 && w.statement_mean_ms(q) >= MATERIAL_MS)

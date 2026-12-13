@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use culprit_check_kit::evidence::ran_once;
 use culprit_check_kit::statement_handle::first_verb;
 use culprit_check_kit::table_advice::dead_share;
 use culprit_model::catalog::TableStat;
@@ -16,8 +17,7 @@ use crate::large_rows::{StatementUse, TableContext, restate as restate_large_row
 
 use super::{
     MAX_REFINE_SQL_BYTES, RefinableFinding, RefineContext, RefinePlan, RefineQueryCosts, RefineSnapshot, RefineTable,
-    admitted_query_plan, finding_table, leaf, merge, names_table_for_grammar, position_on, ran_once,
-    write_targets_portable,
+    admitted_query_plan, finding_table, leaf, merge, names_table_for_grammar, position_on, write_targets_portable,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

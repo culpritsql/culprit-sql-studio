@@ -97,11 +97,10 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     }
 
     fn all_stopped(&self, linked: &[&PortableQuery]) -> bool {
-        culprit_checks::refine::all_stopped(
-            self.base.fields().workload.as_ref(),
-            self.snapshot.workload_absence_problem().is_some(),
-            linked,
-        )
+        self.base.fields().workload.as_ref().is_some_and(|workload| {
+            let complete = culprit_check_kit::evidence::complete_workload(workload, &self.snapshot.sources);
+            culprit_check_kit::evidence::all_stopped(workload, linked, complete)
+        })
     }
 
     fn tuning(&self) -> Option<&culprit_mssql::workload_advice::TuningAdvice> {

@@ -118,7 +118,7 @@ impl<'a, P, C, V, W> DashboardQueries<'a, P, C, V, W> {
         let rows = app_queries_with_profile(&w.queries, profile, monitoring)
             .map(|query| Statement {
                 query,
-                is_history: query_is_history(w, query, complete),
+                is_history: query_is_history(Some(w), query, complete),
                 share: w.statement_share(query),
             })
             .collect();

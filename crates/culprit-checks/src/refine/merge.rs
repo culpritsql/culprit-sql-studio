@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use culprit_check_kit::evidence::query_is_history;
 use culprit_check_kit::index_findings::score_for_share;
 use culprit_check_kit::workload_finding::query_impact;
 use culprit_model::finding::{Actionability, Impact, QueryRef, SubjectKind};
@@ -9,7 +10,7 @@ use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
 use culprit_model::workload::QueryStat;
 use culprit_model::{Severity, format, key};
 
-use super::{RefinableFinding, RefinePlan, RefineSnapshot, RefineTable, query_is_history, share_of_listed};
+use super::{RefinableFinding, RefinePlan, RefineSnapshot, RefineTable, share_of_listed};
 
 pub fn trace<F: RefinableFinding>(rule: &str, findings: &[F], from: usize, into: usize) -> RefinementDecision {
     let source = findings[from].finding();
@@ -51,7 +52,7 @@ impl<F: RefinableFinding> Absorption<F> {
                     .queries
                     .iter()
                     .filter_map(|r| w.query(&r.id))
-                    .any(|q| query_is_history(s.workload, s.workload_absence_problem, q))
+                    .any(|q| query_is_history(s.workload, q, !s.workload_absence_problem))
             });
         let of_listed = |f: &F| f.finding().impact.db_time_share.is_none() || share_of_listed(s.workload, f).is_some();
         let listed_share = if (target.impact.db_time_share.is_some() || source_ref.impact.db_time_share.is_some())
