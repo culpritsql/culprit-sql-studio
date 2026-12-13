@@ -215,7 +215,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     SessionCensusClientGroups SessionClientDatabase RecentClientPopulationCoverage SessionCensusRecentClients
     DerivedDiagnosisDescription DerivedFindingAssessment DerivedFindingEvaluations DerivedFindingScope
     DerivedInputReference DerivedChangeEvaluation DerivedChange DerivedQuery DerivedCause
-    DerivedIncidentMessages IncidentEvidenceMessages
+    DerivedIncidentMessages IncidentEvidenceMessages DiagnosticInputIneligibility
     HeadKind
 """.split())
 

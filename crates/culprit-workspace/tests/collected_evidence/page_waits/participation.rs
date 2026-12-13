@@ -101,6 +101,9 @@ impl Investigation {
         else {
             unreachable!()
         };
+        // A focused capture covers the recheck itself, not the enclosing multi-request sample.
+        snapshot.observed_from = page.observed_from.clone();
+        snapshot.observed_until = page.observed_until.clone();
         snapshot.records = 1;
         snapshot.sources = vec![StateSourceCoverage::observed(page.source.clone(), 1, false)];
         page_source.observation = SourceObservation::Snapshot {

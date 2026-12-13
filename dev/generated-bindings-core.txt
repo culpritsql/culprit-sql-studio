@@ -69,7 +69,7 @@ DerivedQueryIdentity.ts
 DiagnosticAnalysisIssue.ts DiagnosticAttemptReceipt.ts
 DiagnosticCaptureRef.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticExecutionBinding.ts DiagnosticFocus.ts
-DiagnosticInputIneligibility.ts DiagnosticInputQualification.ts DiagnosticInvestigationEvent.ts
+DiagnosticInputQualification.ts DiagnosticInvestigationEvent.ts
 DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts DiagnosticInvestigationOutcome.ts
 DiagnosticOriginalCondition.ts DiagnosticPopulation.ts DiagnosticRecoveryProof.ts
 DiagnosticReport.ts DiagnosticRevision.ts DiagnosticScope.ts DiagnosticSignal.ts DiagnosticSourceKind.ts

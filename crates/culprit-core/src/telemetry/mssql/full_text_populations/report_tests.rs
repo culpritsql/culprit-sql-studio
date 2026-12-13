@@ -1,9 +1,9 @@
 use super::{
-    CollectionDescription, FullTextPopulationReport, NativeReadContext, SnapshotDataset, SourceContinuity,
-    SourceObservation, StateSnapshotDescription, full_text_populations_from_original,
+    CollectionDescription, FullTextPopulationReport, NativeReadContext, SourceContinuity, SourceObservation,
+    full_text_populations_from_original,
 };
-use crate::telemetry::NativeDataset;
 use crate::telemetry::TelemetryRecord;
+use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::t;
 use culprit_model::{
     DatabaseIdentity, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState,
