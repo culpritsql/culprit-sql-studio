@@ -1804,26 +1804,95 @@ def installed_frozen_datasets(root, engine, rust):
     return found
 
 
-def installed_instance_datasets(engine, host, provider):
-    """Trace one registered instance read through its selector, host acceptance and native driver."""
+def catalog_method(source, owner, method):
+    impl = re.search(rf"\bimpl {owner}\s*\{{", source)
+    if not impl:
+        return ""
+    end = after_balanced(source, impl.end(), BRACES, "{")
+    return rust_function_body(source[impl.end():end - 1], method)
+
+
+def installed_selection_catalog(root, engine, rust, host):
+    """Only credit a Knowledge mapping reached by the installed selector and its admission path."""
+    module = root / "crates/engines" / engine / "knowledge/src/read_request"
+    if not module.with_suffix(".rs").is_file() or not (module / "catalog.rs").is_file():
+        return ""
+    parent = mask_tokens(rust.read(module.with_suffix(".rs")).code, literals=True)
+    if not re.search(r"\bmod catalog\s*;", parent):
+        return ""
+    catalog = mask_tokens(rust.read(module / "catalog.rs").code, literals=True)
+    prepare = rust_function_body(host, f"prepare_{engine}_capture")
+    selector = f"{engine}_read_selector"
+    if not all((
+        re.search(rf"\b{selector}\(declaration.kind\)\.matches\(request\)", prepare),
+        re.search(r"\bselector:\s*bind\(self\.kind\),", catalog_method(catalog, "ReadDeclaration", "descriptor")),
+        re.search(rf"\.descriptor\({selector},", host),
+    )):
+        return ""
+    return catalog
+
+
+def uses_native_collection(engine, host, catalog, variant, projection):
     select = rust_function_body(host, f"{engine}_read_selector")
+    collection = catalog_method(catalog, "ReadKind", "collection")
+    return (
+        re.search(rf"\bReadKind::{variant}\(_\)(?:\s*\|\s*ReadKind::\w+(?:\(_\))?)*"
+                  r"\s*=>\s*RecipeSelector::Collection\(kind\.collection\(\)\)", select)
+        and re.search(rf"\bSelf::{variant}\((\w+)\)\s*=>\s*TelemetryCollection::Snapshot\(\1{projection}\)", collection)
+    )
+
+
+def installed_instance_datasets(engine, host, provider, catalog):
+    """Trace one registered instance read through its selector, host acceptance and native driver."""
     prepare = rust_function_body(host, f"{engine}_capture_selection")
     discovery = rust_function_body(host, f"bind_{engine}_instance")
-    mapping = f"{engine}_instance_dataset"
     if not all((
-        re.search(rf"\bInstance\(read\)\s*=>\s*snapshot\({mapping}\(read\)\)", select),
-        re.search(rf"\bReadKind::Instance\(read\)\s*=>\s*\{{\s*let dataset = {mapping}\(read\);", prepare),
+        uses_native_collection(engine, host, catalog, "Instance", r"\.dataset\(\)"),
+        re.search(r"\bReadKind::Instance\(read\)\s*=>\s*\{\s*let dataset = read\.dataset\(\);", prepare),
         re.search(r"\brequest\.selection\s*==\s*CollectionSelection::plain_snapshot\(dataset\)", prepare),
         re.search(r"\bCaptureSelection::Instance\s*\{\s*identity:\s*resource,\s*read\s*\}", prepare),
-        re.search(rf"\bTelemetryCollection::Snapshot\({mapping}\(read\)\)", discovery),
+        re.search(r"\bTelemetryCollection::Snapshot\(read\.dataset\(\)\)", discovery),
         re.search(r"\bCaptureSelection::Instance\s*\{\s*identity,\s*read\s*\}\s*=>\s*"
                   r"instance::source\(connector,\s*identity,\s*read,\s*budget\)", provider),
     )):
         return {}
     handlers = set(re.findall(r"\bInstanceRead::(\w+)\s*=>\s*open::<\1>\(", provider))
     return {read: dataset for read, dataset in re.findall(
-        r"\bInstanceRead::(\w+)\s*=>\s*SnapshotDataset::(\w+)\s*,", rust_function_body(host, mapping)
+        r"\bSelf::(\w+)\s*=>\s*DatasetFields::(\w+)\s*,", catalog_method(catalog, "InstanceRead", "dataset")
     ) if read in handlers}
+
+
+def installed_page_datasets(root, engine, rust, host, provider, catalog):
+    """Join the installed recipe to the native page kind and the returned header through that same kind."""
+    prepare = rust_function_body(host, f"{engine}_capture_selection")
+    if not all((
+        uses_native_collection(engine, host, catalog, "Snapshot", r"\.snapshot_kind\(\)\.dataset\(\)"),
+        re.search(r"\brequest\.selection\s*!=\s*CollectionSelection::plain_snapshot\(recipe\.snapshot_kind\(\)\.dataset\(\)\)", prepare),
+        re.search(r"\bCaptureSelection::Paged\(recipe\.snapshot_kind\(\)\)", prepare),
+        re.search(r"\bCaptureSelection::Paged\(kind\)\s*=>\s*\{\s*return Ok\(\w+::Paged\(paged_native_source\(connector,\s*kind,\s*budget\)\)\)", provider),
+        re.search(r"\bread:\s*PagedRead::new\(kind,\s*budget\)", rust_function_body(provider, "paged_native_source")),
+        re.search(r"\bPagedSnapshotDescription\s*\{\s*dataset:\s*header\.kind\.dataset\(\),", host),
+    )):
+        return {}
+    page = root / "crates/engines" / engine / "knowledge/src/reads/capture/paged.rs"
+    if not page.is_file():
+        return {}
+    recipe = rust_function_body(mask_tokens(rust.read(page).code, literals=True), "snapshot_kind")
+    snapshot = re.search(r"\bfn snapshot_kind\(self\)\s*->\s*(\w+)", rust.read(page).code)
+    if not snapshot:
+        return {}
+    kind = snapshot[1]
+    mapping = catalog_method(catalog, kind, "dataset")
+    datasets = dict(re.findall(r"\bSelf::(\w+)\s*=>\s*DatasetFields::(\w+)\s*,", mapping))
+    routes = {read: {datasets[returned]} for read, returned in re.findall(
+        rf"\bSelf::(\w+)\s*=>\s*{kind}::(\w+)\s*,", recipe
+    ) if returned in datasets}
+    if (re.search(rf"\bSelf::Catalog\((\w+)\)\s*=>\s*{kind}::Catalog\(\1\)", recipe)
+            and re.search(r"\bSelf::Catalog\((\w+)\)\s*=>\s*match \1\s*\{", mapping)):
+        for kinds, dataset in re.findall(r"((?:Kind::\w+)(?:\s*\|\s*Kind::\w+)*)\s*=>\s*DatasetFields::(\w+)", mapping):
+            for name in re.findall(r"Kind::(\w+)", kinds):
+                routes[name] = {dataset}
+    return routes
 
 
 def registered_capture_datasets(root, engine, provider_files, rust):
@@ -1848,7 +1917,10 @@ def registered_capture_datasets(root, engine, provider_files, rust):
     model = root / "crates/culprit-protocol/src/dataset.rs"
     model_syntax = mask_tokens(rust.read(model).code, literals=True) if model.is_file() else ""
     variants = native_dataset_bindings(host, "\n".join(binding_calls), model_syntax)
-    instances = installed_instance_datasets(engine, host, provider) if typed_route else {}
+    catalog = installed_selection_catalog(root, engine, rust, host) if typed_route else ""
+    instances = installed_instance_datasets(engine, host, provider, catalog) if catalog else {}
+    if catalog:
+        variants.update(installed_page_datasets(root, engine, rust, host, provider, catalog))
     native_datasets = dict(re.findall(
         r"(\w+)\s*=>\s*(?:snapshot\(SnapshotDataset|RecipeSelector::Focused\(FocusedRecipeKind)::(\w+)\)", host
     ))

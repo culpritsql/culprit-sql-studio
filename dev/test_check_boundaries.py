@@ -5619,24 +5619,49 @@ class SemanticBoundaryTests(unittest.TestCase):
             (recipes, "driver.read_page_stream(recipe", "driver.read_page_stream(other"),
         ))
 
+    def test_paged_catalog_preserves_the_native_selection_and_header(self):
+        knowledge = "crates/engines/mysql/knowledge/src"
+        recipes = knowledge + "/reads/capture/recipes.rs"
+        catalog = knowledge + "/read_request/catalog.rs"
+        driver = "crates/engines/mysql/provider/src/telemetry/mod.rs"
+        host = "crates/culprit-core/src/read_adapter/mysql.rs"
+        self.assert_installed_dataset("mysql", "Sequences", (
+            (recipes, "Recipe::Catalog(native::catalog::Kind::Sequences)", "Recipe::Catalog(native::catalog::Kind::Tables)"),
+            (knowledge + "/read_request.rs", "mod catalog;", "mod unrelated;"),
+            (catalog, "Kind::Sequences => DatasetFields::Sequences", "Kind::Sequences => DatasetFields::Tables"),
+            (catalog, "Self::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.snapshot_kind().dataset())",
+             "Self::Snapshot(recipe) => TelemetryCollection::Snapshot(DatasetFields::Settings)"),
+            (knowledge + "/reads/capture/paged.rs", "Self::Catalog(kind) => MysqlSnapshotKind::Catalog(kind)",
+             "Self::Catalog(kind) => MysqlSnapshotKind::Catalog(other)"),
+            (host, "plain_snapshot(recipe.snapshot_kind().dataset())", "plain_snapshot(SnapshotDataset::Settings)"),
+            (host, "CaptureSelection::Paged(recipe.snapshot_kind())", "CaptureSelection::Paged(other)"),
+            (host, "dataset: header.kind.dataset()", "dataset: SnapshotDataset::Settings"),
+            (driver, "paged_native_source(connector, kind, budget)", "paged_native_source(connector, other, budget)"),
+            (driver, "read: PagedRead::new(kind, budget)", "read: PagedRead::new(other, budget)"),
+        ))
+
     def test_mysql_host_selected_capture_requires_the_actual_knowledge_read_and_dispatch(self):
         driver = "crates/engines/mysql/provider/src/telemetry/mod.rs"
         recipes = "crates/engines/mysql/knowledge/src/reads/capture/recipes.rs"
         self.assert_installed_dataset("mysql", "NativeFailures", (
             (recipes, "ReadKind::Instance(InstanceRead::NativeFailures)", "ReadKind::Instance(InstanceRead::ThreadPool)"),
             (recipes, "kind: self.acquisition,", "kind: ReadKind::Jobs,"),
-            ("crates/culprit-core/src/read_adapter/mysql.rs",
-             "InstanceRead::NativeFailures => SnapshotDataset::NativeFailures",
-             "InstanceRead::NativeFailures => SnapshotDataset::Operational"),
+            ("crates/engines/mysql/knowledge/src/read_request/catalog.rs",
+             "Self::NativeFailures => DatasetFields::NativeFailures", "Self::NativeFailures => DatasetFields::Operational"),
             ("crates/culprit-core/src/read_adapter/mysql.rs",
              "CaptureSelection::Instance { identity: resource, read }",
              "CaptureSelection::Instance { identity: resource, read: InstanceRead::ThreadPool }"),
+            ("crates/engines/mysql/knowledge/src/read_request/catalog.rs",
+             "Self::Instance(read) => TelemetryCollection::Snapshot(read.dataset())",
+             "Self::Instance(read) => TelemetryCollection::Snapshot(DatasetFields::Operational)"),
+            ("crates/engines/mysql/knowledge/src/read_request/catalog.rs",
+             "selector: bind(self.kind)", "selector: bind(ReadKind::Jobs)"),
             ("crates/culprit-core/src/read_adapter/mysql.rs",
-             "Instance(read) => snapshot(mysql_instance_dataset(read))",
-             "Instance(read) => snapshot(SnapshotDataset::Operational)"),
+             "mysql_read_selector(declaration.kind).matches(request)", "unrelated.matches(request)"),
             ("crates/culprit-core/src/read_adapter/mysql.rs",
-             "TelemetryCollection::Snapshot(mysql_instance_dataset(read))",
-             "TelemetryCollection::Snapshot(SnapshotDataset::Operational)"),
+             "let dataset = read.dataset();", "let dataset = SnapshotDataset::Operational;"),
+            ("crates/culprit-core/src/read_adapter/mysql.rs",
+             "TelemetryCollection::Snapshot(read.dataset())", "TelemetryCollection::Snapshot(SnapshotDataset::Operational)"),
             ("crates/engines/mysql/provider/src/telemetry/mod.rs",
              "instance::source(connector, identity, read, budget)",
              "instance::source(connector, identity, InstanceRead::ThreadPool, budget)"),
