@@ -15,13 +15,13 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     plan::{DefinitionPayload, digest},
 };
-use culprit_protocol::{ActivityWaitOwner, TelemetryStream};
 #[cfg(feature = "collector")]
 use std::time::Duration;
 #[cfg(feature = "collector")]
 use {
     culprit_model::{error::Result, limits::OperationGuard},
     culprit_portable_roster::BuiltinPlan as Plan,
+    culprit_protocol::{ActivityWaitOwner, TelemetryStream},
 };
 
 #[cfg(feature = "mssql-native-tests")]
