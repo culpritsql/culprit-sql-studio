@@ -181,6 +181,53 @@ def matches(pattern, value, bindings=None):
             and all(matches(a, b, bindings) for a, b in zip(pattern.args, value.args)))
 
 
+class InferredWrappers:
+    """Fold repeated unary constructors only when no indexed Rust matcher distinguishes them.
+
+    The concrete storage graph stays intact. Only the next speculative substitution for a
+    bounded parameter is redundant. Matching every subpattern matters for a specialization
+    such as Outer<Reader<Reader<T>>> before the outer owner has been inferred.
+    """
+    def __init__(self, storage, patterns, holders):
+        self.observed = {storage.canonical(value) for value in holders}
+        self.by_owner = defaultdict(set)
+        for pattern in patterns:
+            self._index(storage.canonical(pattern))
+        # Associated outputs can unwrap their receiver and expose a different field type.
+        # Keep the ordinary depth refusal for such cycles and for branching type arguments.
+        self.projected = {storage.canonical(pattern).name for implementations in storage.projections.values()
+                          for pattern, _ in implementations}
+
+    def _index(self, pattern):
+        if pattern.name[0] == SYMBOL or pattern in self.by_owner[pattern.name]:
+            return
+        self.by_owner[pattern.name].add(pattern)
+        for argument in pattern.args:
+            self._index(argument)
+
+    def _match(self, pattern, value):
+        bindings = {}
+        if not matches(pattern, value, bindings):
+            return None
+        # A parameter may recur in a sibling argument, as in Pair<Reader<T>, T>.
+        # Preserve its exact binding whenever the sibling could name it in the source.
+        return {key: bound for key, bound in bindings.items() if bound in self.observed}
+
+    def repeats(self, value, holders):
+        if value in self.observed:
+            return False
+        nested = value
+        while len(nested.args) == 1 and nested.name not in self.projected:
+            nested, = nested.args
+            if nested not in holders:
+                return False
+            if nested.name == value.name:
+                patterns = self.by_owner[value.name]
+                if all(self._match(p, nested) == self._match(p, value) for p in patterns):
+                    return True
+        return False
+
+
 class Storage:
     """An edge is between actual instantiations. A safe specialization cannot inherit another's trait violation."""
     def __init__(self, definitions, projections, local_items, associated):
