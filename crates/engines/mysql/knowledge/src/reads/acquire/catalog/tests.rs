@@ -47,6 +47,48 @@ fn warning_count(warnings: u64) -> Rec {
 }
 
 #[test]
+fn only_a_denied_performance_schema_read_offers_an_index_usage_grant() {
+    use culprit_model::{AdviceDisclosure, Error, ErrorCode};
+    use culprit_mysql_portable::PROFILE;
+
+    crate::reads::testing::complete(async {
+        for (instrumented, code, grant) in [
+            (true, ErrorCode::PermissionDenied, true),
+            (true, ErrorCode::Timeout, false),
+            (true, ErrorCode::QueryFailed, false),
+            (false, ErrorCode::PermissionDenied, false),
+        ] {
+            let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, instrumented);
+            probe.userstat = Some(true);
+            probe.user = r"o'brien\@host's".into();
+            let mut read = Read::with(vec![
+                Ok(vec![index("orders", "PRIMARY")]),
+                Ok(vec![]),
+                Err(Error::new(code, "usage unavailable")),
+            ]);
+            let (catalog, missing) = indexes(&mut read, "shop", &probe).await.unwrap();
+            assert_eq!(catalog.len(), 1);
+            assert!(catalog[0].reads.is_none() && catalog[0].writes.is_none());
+            let missing = missing.unwrap();
+            assert_eq!(missing.capability, Capability::IndexUsage);
+            assert!(missing.reason.source().is_some() && missing.reason.text().contains("usage unavailable"));
+            assert!(missing.fix.is_none());
+            assert_eq!(missing.action.is_some(), grant);
+            if let Some(action) = missing.action {
+                assert_eq!(
+                    action.sql.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
+                    r"GRANT SELECT ON performance_schema.* TO 'o''brien\\'@'host''s';"
+                );
+                assert_eq!(
+                    action.sql.render(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
+                    "GRANT SELECT ON performance_schema.* TO [login-name]@[server];"
+                );
+            }
+        }
+    });
+}
+
+#[test]
 fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions() {
     crate::reads::testing::complete(async {
         let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mysql, true);

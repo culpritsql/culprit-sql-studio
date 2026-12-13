@@ -11,7 +11,7 @@ use crate::workload_advice::originals::{
     NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics,
 };
 use culprit_model::Result;
-use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::time::canonical_time;
 use culprit_protocol::CollectionStop;
 
@@ -205,7 +205,7 @@ fn recommendation(row: &NativeRow, layout: &Layout) -> Result<NativeTuningRecomm
         regressed: plan_statistics(row, "regressed")?,
         recommended: plan_statistics(row, "recommended")?,
         script: script
-            .map(unredacted_payload)
+            .map(DefinitionPayload::for_native_display)
             .unwrap_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }),
         index,
         valid_since_without_offset: local(row, "native_valid_since")?,
@@ -250,17 +250,8 @@ fn hint_payload(row: &NativeRow) -> Result<DefinitionPayload> {
         (Some(bytes), Some(value))
             if bytes <= PAYLOAD_NATIVE_BYTES && value.encode_utf16().count() as i64 * 2 == bytes =>
         {
-            Ok(unredacted_payload(value))
+            Ok(DefinitionPayload::for_native_display(value))
         }
         _ => Err(invalid_data()),
-    }
-}
-/// Native application display keeps SQL intact. ExportedRecord owns redaction before any durable write.
-fn unredacted_payload(text: String) -> DefinitionPayload {
-    DefinitionPayload::Available {
-        sha256: culprit_model::Digest::sha256(text.as_bytes()),
-        text,
-        redaction_version: REDACTION_VERSION,
-        recompile_on_execution: None,
     }
 }

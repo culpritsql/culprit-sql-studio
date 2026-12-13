@@ -1,4 +1,5 @@
 //! Native setting families own queries and interpretation once; app and export project the same observations.
+pub mod capture;
 use crate::catalog::database_properties::DatabasePropertiesObservation;
 use crate::catalog::settings::{SettingRow, SettingsCatalog};
 use crate::query_store::options::OptionNature;

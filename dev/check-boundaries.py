@@ -1169,14 +1169,25 @@ SNAPSHOT_BINDER = re.compile(r"\bfn\s+(\w+)\s*\([^{};]*\)\s*->\s*SnapshotDataset
 NATIVE_REGISTRATION = re.compile(r'\bRegistration::(snapshot|baseline|investigation)\s*\(\s*"([^"]+)"\s*,')
 
 
-def native_dataset_bindings(host, provider):
+def catalog_definition_arms(model):
+    converter = re.search(r"\bimpl From<(?:\w+::)*CatalogDefinitionKind> for SnapshotDataset\s*\{", model)
+    if not converter:
+        return ""
+    end = after_balanced(model, converter.end(), BRACES, "{")
+    return rust_function_body(model[converter.end():end - 1], "from")
+
+
+def native_dataset_bindings(host, provider, model=""):
     """Only credit host bindings that the provider actually calls."""
     variants = {}
     for method in SNAPSHOT_BINDER.finditer(host):
         if not re.search(rf"\b{method[1]}\s*\(", provider):
             continue
         end = after_balanced(host, method.end(), BRACES, "{")
-        for arm in NATIVE_DATASET_ARM.finditer(host, method.end(), end):
+        mapping = host[method.end():end]
+        if re.search(r"\b\w+::Catalog\((\w+)\)\s*=>\s*\1\.into\(\)", mapping):
+            mapping += "\n" + catalog_definition_arms(model)
+        for arm in NATIVE_DATASET_ARM.finditer(mapping):
             for selector in re.findall(r"::(\w+)", arm[1]):
                 variants.setdefault(selector, set()).add(arm[2])
     for source, target in re.findall(r"\bSelf::(\w+)\s*=>\s*\w+::(\w+)\s*,", provider):
@@ -1244,6 +1255,59 @@ def installed_telemetry_delegates(routes, syntax, provider, rust):
     return captures, paged_captures
 
 
+def recipe_module(root, engine, rust, path):
+    """Follow a driver's Knowledge import, never an unrelated declaration in the same engine."""
+    if not path or path[0] != f"culprit_{engine}_knowledge":
+        return ""
+    source = (root / "crates/engines" / engine / "knowledge/src").joinpath(*path[1:]).with_suffix(".rs")
+    return rust.read(source).code if source.is_file() else ""
+
+
+def registration_table(code):
+    syntax = mask_tokens(code, literals=True)
+    table = re.search(r"\bconst REGISTRATIONS\s*:[^=]+?=\s*&\[", syntax)
+    if not table:
+        return []
+    end = after_balanced(syntax, table.end(), BRACKETS, "[")
+    return [(code[table.end():end - 1], syntax[table.end():end - 1])]
+
+
+def installed_route_catalog(root, engine, rust, routes):
+    """The host binds a registry re-exported by the selected driver from Knowledge."""
+    imported = dict(module_imports(routes)).get("REGISTRATIONS")
+    if imported != (f"culprit_{engine}_provider", "recipes", "REGISTRATIONS"):
+        return []
+    declarations = rust_function_body(routes, "declarations")
+    opened = rust_function_body(routes, "open")
+    if not (re.fullmatch(r"\s*REGISTRATIONS\.iter\(\)\.map\(bind_descriptor\)\.collect\(\)\s*", declarations)
+            and re.search(r"\bREGISTRATIONS\.iter\(\)\.find\(", opened)
+            and re.search(r"\bopen_route\(registration\.route,\s*driver,\s*&bounded\)", opened)):
+        return []
+    driver = root / "crates/engines" / engine / "provider/src/lib.rs"
+    if not driver.is_file():
+        return []
+    exports = mask_tokens(rust.read(driver).code, literals=True)
+    module = re.search(r"\bpub use ((?:\w+::)+recipes);", exports)
+    return registration_table(recipe_module(root, engine, rust, path_parts(module[1]))) if module else []
+
+
+def installed_read_catalog(root, engine, rust, provider):
+    """The host selects declared reads, then dispatches the same selection to its native driver."""
+    if not re.fullmatch(r"\s*telemetry::recipes\(\)\s*", rust_function_body(provider, "declared_reads")):
+        return []
+    driver = root / "crates/engines" / engine / "provider/src/telemetry/mod.rs"
+    if not driver.is_file():
+        return []
+    native = mask_tokens(rust.read(driver).code, literals=True)
+    if not re.fullmatch(r"\s*recipes::read_declarations\(\)\s*", rust_function_body(native, "recipes")):
+        return []
+    code = recipe_module(root, engine, rust, dict(module_imports(native)).get("recipes"))
+    declarations = rust_function_body(mask_tokens(code, literals=True), "read_declarations")
+    if not re.fullmatch(r"\s*REGISTRATIONS\.iter\(\)\.map\(Registration::declaration\)\.collect\(\)\s*", declarations):
+        return []
+    return registration_table(code)
+
+
 def installed_dataset_routes(root, engine, provider, rust):
     """Recognize the composition root's installed adapter and its handoff to a real native reader."""
     registry = root / "crates/culprit-workspace/src/registry.rs"
@@ -1266,17 +1330,21 @@ def installed_dataset_routes(root, engine, provider, rust):
     paged = any(native_reader_exists(provider, name) for name in direct)
     for match in re.finditer(r"Self::Snapshot\(recipe\)\s*=>\s*(\w+(?:::\w+)*)\(driver,\s*request,\s*recipe\)", syntax):
         paged |= match[1] in paged_captures
-    return ([(code, syntax)] if paged else []), installed_capture_datasets(syntax, provider, captures)
+    installed = installed_route_catalog(root, engine, rust, syntax) if paged else []
+    registrations = "".join(table for _, table in installed)
+    if paged:
+        installed.append((code, syntax))
+    return installed, installed_capture_datasets(syntax, provider, captures, registrations)
 
 
-def installed_capture_datasets(syntax, provider, delegates=()):
-    registered = set(re.findall(r"\bRegistration\s*\{[^{}]*\broute\s*:\s*Route::(\w+)[^{}]*\}", syntax))
+def installed_capture_datasets(syntax, provider, delegates=(), registrations=""):
+    registered = set(re.findall(r"\bRegistration\s*\{[^{}]*\broute\s*:\s*Route::(\w+)[^{}]*\}", syntax + registrations))
     datasets = dict(re.findall(
-        r"\bSelf::(\w+)\s*=>\s*(?:\{\s*)?TelemetryCollection::Snapshot\(SnapshotDataset::(\w+)\)", syntax
+        r"\b(?:Self|Route)::(\w+)\s*=>\s*(?:\{\s*)?TelemetryCollection::Snapshot\(SnapshotDataset::(\w+)\)", syntax
     ))
     acquired = set()
-    for arm in re.finditer(r"\b(Self::\w+(?:\s*\|\s*Self::\w+)*)\s*=>\s*", syntax):
-        selectors = registered.intersection(re.findall(r"Self::(\w+)", arm[1]), datasets)
+    for arm in re.finditer(r"\b((?:Self|Route)::\w+(?:\s*\|\s*(?:Self|Route)::\w+)*)\s*=>\s*", syntax):
+        selectors = registered.intersection(re.findall(r"::(\w+)", arm[1]), datasets)
         if not selectors:
             continue
         if syntax[arm.end():].startswith("{"):
@@ -1313,8 +1381,21 @@ def installed_native_selector(root, engine, provider, host, rust):
 def installs_recipe_catalog(registry, recipes, engine):
     install = rust_function_body(registry, f"{engine}_registration")
     declarations = rust_function_body(recipes, "declarations")
+    installed = rust_function_body(recipes, "registered_declarations")
     return (re.search(rf"\b{engine}::recipes::declarations\s*\(", install)
-            and re.search(r"\bREGISTRATIONS\.iter\(\)\.map\(Registration::descriptor\)\.collect\(\)", declarations))
+            and re.fullmatch(r"\s*registered_declarations\(\)\.to_vec\(\)\s*", declarations)
+            and re.fullmatch(
+                r"\s*static\s+(\w+)\s*:[^=]+=\s*(?:\w+::)*LazyLock::new\(\|\|\s*"
+                r"REGISTRATIONS\.iter\(\)\.map\(Registration::descriptor\)\.collect\(\)\);\s*&\1\s*",
+                installed,
+            ))
+
+
+def module_imports(syntax):
+    for statement in USE.finditer(syntax):
+        end = syntax.index(";", statement.end())
+        for parts, alias in import_paths(syntax[statement.end():end]):
+            yield alias, parts
 
 
 def installed_streamed_datasets(root, engine, rust, family):
@@ -1350,7 +1431,9 @@ def installed_streamed_datasets(root, engine, rust, family):
         (delegate, rf"self\.0\.open_{family}\(read,\s*&request\.budget\b"),
         (syntax(routes.parent / "lib.rs"), rf"\btelemetry::open_{family}\(\s*self\.pool\.clone\(\),\s*read,"),
         (syntax(routes / "mod.rs"), rf"\buse streamed::{family}::open as open_{family}\s*;"),
-        (native, rf"\b{kind}Reader::new\(\$recipe,\s*io,"),
+        (rust_function_body(native, "open"), r"\bOk\(from_reader\(io,\s*read,\s*budget,"),
+        (rust_function_body(native, "from_reader"),
+         rf"\bStreamReader::bind\(io,\s*{kind}Declaration::new\(\$recipe,\s*budget\b"),
     )
     if any(not re.search(pattern, source) for source, pattern in route):
         return set()
@@ -1359,22 +1442,25 @@ def installed_streamed_datasets(root, engine, rust, family):
     if any(not re.search(pattern, delegate) for pattern in transfer):
         return set()
 
-    imports = {}
-    for statement in USE.finditer(native):
-        end = native.index(";", statement.end())
-        for parts, alias in import_paths(native[statement.end():end]):
-            if parts[:2] == ("crate", "telemetry") and len(parts) == 4:
-                imports[alias] = parts[-2:]
+    # Resolve both a directly imported recipe and a recipe selected through
+    # its imported module. It must come from the declaration bound to this IO.
+    imports = dict(module_imports(native))
+    declaration = imports.get(f"{kind}Declaration", ())
+    if not declaration or declaration[0] != f"culprit_{engine}_knowledge" or declaration[-1] != f"{kind}Capture":
+        return set()
+    owner = declaration[:-1]
+    capture = routes.parents[2].joinpath("knowledge/src", *owner[1:])
     bindings = native_dataset_bindings(syntax(host), recipes)
     datasets = set()
     for selector, path in re.findall(rf"\b{kind}Read::(\w+)\s*=>\s*reader!\((\w+(?:::\w+)?)\)", native):
         if selector not in registered:
             continue
-        target = path.split("::") if "::" in path else imports.get(path)
-        if not target:
+        name, *suffix = path.split("::")
+        target = (*imports.get(name, ()), *suffix)
+        if target[:-2] != owner:
             continue
-        module, reader = target
-        recipe = syntax(routes / f"{module}.rs")
+        module, reader = target[-2:]
+        recipe = syntax(capture / f"{module}.rs")
         impl = re.search(rf"\bimpl {kind}Recipe for {reader}\s*\{{", recipe)
         if impl:
             end = after_balanced(recipe, impl.end(), BRACES, "{")
@@ -1419,6 +1505,47 @@ def constructs_frozen_reader(module, concrete):
             and re.fullmatch(rf"\s*{boxed}\s*{io},[^;]*\}}\s*\)\s*", rust_function_body(module, constructor)))
 
 
+def bound_frozen_declaration(reader):
+    """Follow a single acquired session through a direct or delegated constructor."""
+    opening = rust_function_body(reader, "open")
+    acquire = re.search(r"\blet (?:mut )?(\w+)\s*=\s*ReadSession::collection\(\s*pool,", opening)
+    if not acquire:
+        return None
+    io = acquire[1]
+    delegated = re.search(rf"\bOk\(\s*(\w+)\(\s*{io},[^;]*\)\s*\)\s*$", opening)
+    constructor = rust_function_body(reader, delegated[1]) if delegated else opening
+    binding = re.search(rf"\bBox::new\(\s*FrozenReader::bind\({io},\s*(\w+)\s*\)\s*\)\s*\)?\s*$", constructor)
+    if not binding:
+        return None
+    declaration = re.search(rf"\blet {binding[1]}\s*=\s*(\w+)::new\(", constructor[:binding.start()])
+    return declaration[1] if declaration else None
+
+
+def declared_frozen_frame(syntax, provider, reader, declaration):
+    transport = syntax(provider / "read/frozen.rs")
+    if not (re.search(r"NativeFrozenCapture for FrozenReader<R, D>\s*\{\s*type Frame = D::Frame;", transport)
+            and re.fullmatch(r"\s*self\.declaration\.observe\(&mut self\.io\)\.await\s*",
+                             rust_function_body(transport, "observe"))):
+        return None
+    engine = provider.parents[1]
+    for alias, parts in module_imports(reader):
+        if alias not in {declaration, "*"} or parts[0] != f"culprit_{engine.name}_knowledge":
+            continue
+        name = declaration if alias == "*" else parts[-1]
+        source = syntax(engine.joinpath("knowledge/src", *parts[1:-1]).with_suffix(".rs"))
+        implementation = re.search(
+            rf"\bimpl (?:\w+::)*FrozenDeclaration for {name}\s*\{{\s*type Frame\s*=\s*(\w+)", source
+        )
+        if not implementation:
+            continue
+        end = after_balanced(source, source.index("{", implementation.start()) + 1, BRACES, "{")
+        observe = rust_function_body(source[implementation.end():end], "observe")
+        if (re.search(r"\b\w+\(\s*io\b[^;]*?\.await\b", observe)
+                and re.search(rf"\bNativeFrozenCapture<Frame\s*=\s*{implementation[1]}\b", reader)):
+            return implementation[1]
+    return None
+
+
 def native_frozen_frame(syntax, provider, opening):
     constructor = rust_function_body(syntax(provider / "lib.rs"), opening)
     native = re.search(r"\b(\w+)::(open(?:_\w+)?)\(\s*self\.pool\.clone\(\)", constructor)
@@ -1434,6 +1561,8 @@ def native_frozen_frame(syntax, provider, opening):
         reader = syntax(provider / f"{module}.rs")
     else:
         return None
+    if declaration := bound_frozen_declaration(reader):
+        return declared_frozen_frame(syntax, provider, reader, declaration)
     implementation = re.search(r"\bNativeFrozenCapture for (\w+)[^{;]*\{\s*type Frame\s*=\s*(\w+)", reader)
     if not implementation or not constructs_frozen_reader(reader, implementation[1]):
         return None
@@ -1575,8 +1704,13 @@ def registered_capture_datasets(root, engine, provider_files, rust):
     binding_calls = [syntax for _, syntax in sources]
     if typed_route:
         binding_calls.append(host)
-    variants = native_dataset_bindings(host, "\n".join(binding_calls))
-    native_datasets = dict(re.findall(r"(\w+)\s*=>\s*snapshot\(SnapshotDataset::(\w+)\)", host))
+        sources.extend(installed_read_catalog(root, engine, rust, provider))
+    model = root / "crates/culprit-core/src/telemetry/state.rs"
+    model_syntax = mask_tokens(rust.read(model).code, literals=True) if model.is_file() else ""
+    variants = native_dataset_bindings(host, "\n".join(binding_calls), model_syntax)
+    native_datasets = dict(re.findall(
+        r"(\w+)\s*=>\s*(?:snapshot\(SnapshotDataset|RecipeSelector::Focused\(FocusedRecipeKind)::(\w+)\)", host
+    ))
     for code, syntax in sources:
         for call in NATIVE_REGISTRATION.finditer(code):
             if not syntax.startswith("Registration::", call.start()):
@@ -1604,6 +1738,22 @@ def registered_capture_datasets(root, engine, provider_files, rust):
     return declared
 
 
+def verify_runtime_dataset_inventory(registry, portable):
+    name = "shared_snapshot_datasets_have_two_installed_provider_owners"
+    syntax = mask_tokens(registry, literals=True)
+    test = rust_function_body(syntax, name)
+    shared = re.search(r"\blet shared\s*=\s*\[([^\]]*)\]\s*;", test)
+    if not shared or not re.search(rf"#\[test\]\s*fn {name}\(", syntax):
+        raise RuntimeError(f"missing Workspace runtime dataset inventory in {name}")
+    actual = Counter(re.findall(r"\bSnapshotDataset::(\w+)\b", shared[1]))
+    expected = Counter(portable)
+    if actual != expected:
+        raise RuntimeError(
+            f"Workspace runtime dataset inventory in {name} differs from SnapshotDataset: "
+            f"missing {sorted(expected - actual)}, extra or repeated {sorted(actual - expected)}"
+        )
+
+
 def verify_dataset_owners(root, rust=None):
     rust = rust or RustSources(root)
     model = root / "crates/culprit-core/src/telemetry/state.rs"
@@ -1613,6 +1763,9 @@ def verify_dataset_owners(root, rust=None):
     if rust.strict and not variants:
         raise RuntimeError(f"cannot identify production SnapshotDataset in {model}")
     portable = {variant for variant in variants if engine_tag(variant) not in ENGINE_DIRS}
+    if rust.strict:
+        registry = root / "crates/culprit-workspace/src/registry.rs"
+        verify_runtime_dataset_inventory(registry.read_text(), portable)
     owners = {variant: set() for variant in portable}
     for provider in root.glob("crates/engines/*/provider"):
         engine = provider.parent.name
@@ -1620,11 +1773,16 @@ def verify_dataset_owners(root, rust=None):
         for name in registered_capture_datasets(root, engine, provider_files, rust) & portable:
             owners[name].add(engine)
         for path in provider_files:
-            # This is a minimum. Giving a provider credit for a suffix discarded by the original
-            # rule could turn a one-owner rejection into a pass. Keep its exact evidence text.
-            for name in DATASET_EMISSION.findall(re.sub(r"//[^\n]*", "", rust.read(path).raw)):
-                if name in owners:
-                    owners[name].add(engine)
+            # Count only live selectors. Keep the historical line cutoff as a second
+            # constraint so a previously discarded suffix cannot supply the missing owner.
+            source = rust.read(path)
+            evidence = re.sub(r"//[^\n]*", lambda m: " " * len(m[0]), source.raw)
+            claimed = [m for m in DATASET_EMISSION.finditer(evidence) if m[1] in owners]
+            if claimed:
+                syntax = mask_tokens(without_doc_attributes(source.code), literals=True)
+                for match in claimed:
+                    if syntax[match.start(1):match.end(1)] == match[1]:
+                        owners[match[1]].add(engine)
     for name, engines in sorted(owners.items()):
         if len(engines) < 2:
             raise RuntimeError(f"shared SnapshotDataset::{name} needs two provider owners, found {sorted(engines)}")

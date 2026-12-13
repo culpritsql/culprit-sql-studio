@@ -201,3 +201,18 @@ async fn a_small_query_cap_cannot_skip_final_native_database_verification() {
     assert_eq!(source.query_count(), 10);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
+
+#[tokio::test]
+async fn cancelled_point_acquisition_cannot_reuse_the_previous_database_clock() {
+    let mut script = replies();
+    let closing_owner = script.len() - 3;
+    script.insert(closing_owner, Err(ReadError::Stopped(CollectionStop::Cancelled)));
+    let mut capture = source(script, &budget());
+    capture.observe().await.unwrap();
+    let error = capture.observe().await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
+    let attempts = capture.query_count();
+    assert!(capture.verify().await.is_err());
+    assert_eq!(capture.query_count(), attempts);
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
+}

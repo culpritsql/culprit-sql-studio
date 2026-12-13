@@ -1786,7 +1786,6 @@
   "ui.overview.headline.no_workload": "Workload statistics are unavailable, so findings come from schema and index statistics.",
   "ui.overview.headline.nothing": "Nothing stands out.",
   "ui.overview.headline.nothing_over": "Nothing stands out over {span}.",
-  "ui.overview.headline.top_share": "The top ones touch {share} of database time over {span}.",
   "ui.overview.hide_context": "Hide information and history ({count})",
   "ui.overview.hide_dismissed": "Hide {count} dismissed",
   "ui.overview.last_ran": "Last ran {ago}",

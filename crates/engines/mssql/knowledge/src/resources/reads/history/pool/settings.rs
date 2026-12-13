@@ -1,4 +1,5 @@
 //! An explicitly selected native pool configuration point; no numeric ResourceGovernor identity is inferred.
+pub mod capture;
 use super::*;
 use crate::catalog::settings::{SettingRow, SettingsCatalog};
 use crate::query_store::options::OptionNature;

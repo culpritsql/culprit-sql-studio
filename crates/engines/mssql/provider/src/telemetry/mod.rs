@@ -14,7 +14,6 @@ mod cleanup;
 #[cfg(feature = "native-test-support")]
 pub use cleanup::control_fixture::{CleanupActor, CleanupControlWork, CleanupFixture};
 mod counter_capture;
-use culprit_mssql_knowledge::subject::observation as database_observation;
 #[cfg(test)]
 mod scripted_profile;
 pub use counter_capture::CounterCapture;
@@ -32,7 +31,6 @@ mod pool_settings;
 pub use pool_settings::PoolSettingsCapture;
 pub(crate) use pool_settings::open as open_pool_settings;
 mod missing_indexes;
-use culprit_mssql_knowledge::session::MAX_BUFFERED_FAMILY_ROWS;
 use culprit_mssql_knowledge::session::clock as native_clock;
 pub use missing_indexes::MissingIndexCapture;
 pub(crate) use missing_indexes::open as open_missing_indexes;
