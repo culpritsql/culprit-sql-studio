@@ -50,4 +50,12 @@ fn source_read_public_context_keeps_only_snapshot_and_opaque_question_execution_
     {
         assert!(!encoded.contains(canary), "{canary}");
     }
+    let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } =
+        &mut source.observation
+    else {
+        panic!("source-read fixture lost its typed header")
+    };
+    assert!(header.published_snapshot(&snapshot, "private-execution-proof".into()).is_err());
+    header.focus_key = "private-native-focus".into();
+    assert!(super::super::observation(&source).is_err());
 }
