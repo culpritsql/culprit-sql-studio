@@ -1,7 +1,7 @@
 //! Native scheduler points and retained run outcomes share one explanation, without historical ownership joins.
 use crate::{JobExecutionProjection, JobsReport, facts::EngineFact};
 use culprit_model::reports::jobs::MAX_JOB_EXECUTION_ENTRIES;
-use culprit_model::{Error, Result, SourceState, coverage::source_outcome, locate_error, t};
+use culprit_model::{Error, Result, SourceState, coverage::source_outcome, locate_error, message, t};
 use std::collections::BTreeMap;
 pub(crate) mod executions;
 mod shared;
@@ -80,7 +80,7 @@ impl SnapshotJobsRead<'_> {
             for entry in &mut report.entries {
                 entry.row.occurred_at = None;
             }
-            report.limitations.push(t!("view.observations.limit.namespace"));
+            report.limitations.push(message!("view.observations.limit.namespace").into());
         }
         Ok(report)
     }
@@ -145,13 +145,16 @@ fn explain_admitted(
     let (schedule, read_complete) = fact.native_schedule().ok_or_else(|| locate_error!(invalid()))?;
     let mut report = schedule.explain(read_complete, max_entries, executions, engine, roster)?;
     shared::place_executions(&mut report)?;
-    report.limitations.push(t!("view.jobs.execution.limit.records"));
-    report.limitations.push(t!("view.jobs.execution.limit.cause"));
-    report.limitations.push(t!(
-        "view.jobs.execution.limit.placement",
-        placed = report.executions.assessment.utc_placed_records,
-        unplaced = report.executions.assessment.unplaced_records
-    ));
+    report.limitations.push(message!("view.jobs.execution.limit.records").into());
+    report.limitations.push(message!("view.jobs.execution.limit.cause").into());
+    report.limitations.push(
+        message!(
+            "view.jobs.execution.limit.placement",
+            placed = report.executions.assessment.utc_placed_records,
+            unplaced = report.executions.assessment.unplaced_records
+        )
+        .into(),
+    );
     Ok(report)
 }
 /// Native records only. Read completion and native source coverage remain independent.
