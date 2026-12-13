@@ -17,6 +17,7 @@ use culprit_model::{
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CompletedSpillState;
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, SourceShutdown,
     TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
@@ -53,7 +54,7 @@ async fn attach(
     attachment: ScanAttachment,
     original: LocalCaptureById,
 ) -> Result<Box<culprit_core::Report>> {
-    crate::observed::run(workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    crate::observed::run(workspace, ProviderReadKind::Scan, async |operation| {
         let route = workspace.capture_local_scan(name, attachment)?;
         route.attach(&options(), None, original, operation).await
     })
@@ -327,7 +328,7 @@ fn assert_captured(report: &culprit_core::Report, original: &Captured) {
 async fn a_ready_original_capture_is_authenticated_before_one_normal_scan_and_survives_saved_report_replay() {
     let captured = Captured::new(false).await;
     let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Quiescent);
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
                 "shop",
@@ -369,7 +370,7 @@ async fn a_ready_original_capture_is_authenticated_before_one_normal_scan_and_su
 async fn the_population_api_attaches_a_partial_native_population_once_without_copying_it_into_execution_groups() {
     let captured = Captured::new(true).await;
     let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Quiescent);
-    let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let reports = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_populations_with_completed_capture(
                 "shop",
@@ -409,7 +410,7 @@ async fn a_proven_native_database_rename_and_endpoint_alias_preserve_the_origina
         snapshot.bind_identity(database);
     }
     let (_home, workspace, _) = captured.workspace(batch, SourceShutdown::Quiescent);
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
                 "shop",
@@ -448,7 +449,7 @@ async fn unknown_or_conflicting_native_database_authority_refuses_attachment_bef
         }
         let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
         let selected = SnapshotOptions { workload_population: Some(NativeIdentity::new("7")), ..options() };
-        let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_with_completed_capture(
                     "shop",
@@ -495,7 +496,7 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
     let mut batch = captured.batch();
     culprit_core::facts::mssql::set_cached_runtime(&mut batch.requested, Some(Box::new(existing)));
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
-    let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
                 "shop",
@@ -537,7 +538,7 @@ async fn cancellation_tampering_and_local_byte_refusal_cannot_construct_a_scan_p
         } else {
             CompletedCaptureBudget::default()
         };
-        let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_with_completed_capture(
                     "shop",
@@ -571,7 +572,7 @@ async fn cancellation_tampering_and_local_byte_refusal_cannot_construct_a_scan_p
 async fn unconfirmed_scan_shutdown_withholds_the_attached_original_and_all_report_populations() {
     let captured = Captured::new(false).await;
     let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Unconfirmed);
-    let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
                 "shop",
@@ -599,7 +600,7 @@ async fn dropping_a_native_scan_future_preserves_existing_ownership_debt_and_nev
     let cancellation = CollectionCancellation::default();
     let selected_options = options();
     {
-        let scanning = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let scanning = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_with_completed_capture(
                     "shop",
@@ -629,7 +630,7 @@ async fn ordinary_scans_do_not_read_or_attach_existing_local_captures() {
     let captured = Captured::new(false).await;
     let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Quiescent);
     std::fs::write(captured.body(), b"not an exported record\n").unwrap();
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace.scan("shop", &options(), operation).await
     })
     .await

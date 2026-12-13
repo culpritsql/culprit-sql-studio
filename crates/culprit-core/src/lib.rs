@@ -131,8 +131,7 @@ pub use crate::provider::{
 };
 pub use crate::provider_observation::{
     MAX_PROVIDER_ACQUISITION_BYTES, MAX_PROVIDER_READERS, ProviderAcquisitionSummary, ProviderAttempt, ProviderCall,
-    ProviderFactoryObservation, ProviderFactoryOutcome, ProviderFactorySpan, ProviderOperationObservation,
-    ProviderReadContext, ProviderReadFailure, ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition,
+    ProviderFactoryObservation, ProviderOperationObservation, ProviderReadContext, ProviderReadObservation,
     ProviderReaderObservation, ProviderReaderObserver, ProviderReaderSummary,
 };
 pub use crate::published_resources::{PublishedDatabaseResource, PublishedResources};

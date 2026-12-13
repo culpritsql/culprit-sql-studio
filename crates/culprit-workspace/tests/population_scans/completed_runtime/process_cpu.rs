@@ -5,6 +5,7 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::provider_observation::ProviderReadKind;
 
 #[tokio::test]
 async fn two_explicit_cpu_originals_share_one_scan_owner_and_survive_offline_report_recovery() {
@@ -33,7 +34,7 @@ async fn two_explicit_cpu_originals_share_one_scan_owner_and_survive_offline_rep
             culprit_mssql_portable::capture::MssqlDataset::ProcessCpu,
         )),
     );
-    let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let result = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_populations_with_completed_captures(
                 "shop",
@@ -100,7 +101,7 @@ async fn plural_row_or_byte_exhaustion_and_any_pre_cancelled_original_refuse_bef
             )),
         );
         assert!(
-            crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
+            crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| workspace
                 .scan_populations_with_completed_captures(
                     "shop",
                     &options(),
@@ -146,7 +147,7 @@ async fn conflicting_completed_cpu_attempts_are_rejected_before_any_factory_or_o
         ..original.input(&delivery, &cancellation)
     };
     let (_home, workspace, state) = original.workspace(snapshots(), SourceShutdown::Quiescent);
-    let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_captures(
                 "shop",
@@ -188,7 +189,7 @@ async fn exact_repeated_originals_remain_idempotent_without_an_invented_two_poin
         )),
     );
     let (_home, workspace, state) = original.workspace(snapshots(), SourceShutdown::Quiescent);
-    let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let result = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_captures(
                 "shop",
@@ -251,7 +252,7 @@ async fn expired_original_worker_queue_does_not_open_the_native_scan_factory() {
         )),
     );
     let (_home, workspace, state) = original.workspace(snapshots(), SourceShutdown::Quiescent);
-    let outcome = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let outcome = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_captures(
                 "shop",

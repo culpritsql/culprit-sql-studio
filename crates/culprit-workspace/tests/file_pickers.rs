@@ -2,6 +2,7 @@
 //! application writes chosen as the connection's query log. The native dialog only returns a path; everything after
 //! it (the connection's input, adding it, checking and keeping the log, the scan that reads it) runs here.
 
+use culprit_protocol::provider_observation::ProviderReadKind;
 use std::path::{Path, PathBuf};
 
 use culprit_model::{Environment, WorkloadKind, snapshot_options::SnapshotOptions};
@@ -131,7 +132,7 @@ async fn a_virtual_tables_logged_statements_belong_to_the_database() {
     .unwrap();
     add_file(&ws, "app", &dir.join("app.db")).unwrap();
     ws.connections().set_query_log("app", Some(&log)).unwrap();
-    let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("app", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -201,7 +202,7 @@ async fn a_chosen_query_log_is_checked_kept_and_read_by_the_scan() {
         Some(dir.canonicalize().unwrap())
     );
 
-    let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("app", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -212,7 +213,7 @@ async fn a_chosen_query_log_is_checked_kept_and_read_by_the_scan() {
 
     let info = ws.connections().set_query_log("app", None).expect("removed");
     assert_eq!(info.query_log, None);
-    let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("app", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -243,7 +244,7 @@ async fn jsonl_and_ndjson_query_logs_are_auto_discovered_for_sqlite() {
     let info = add_file(&ws, "app", &dir.join("app.db")).expect("added");
     assert!(info.query_log.as_deref().is_some_and(|p| p.ends_with("queries.ndjson")), "{:?}", info.query_log);
 
-    let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("app", &SnapshotOptions::default(), operation).await
     })
     .await

@@ -33,9 +33,10 @@ impl WireObserver for Observation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{ProviderReadKind, ProviderReadObservation};
+    use culprit_core::ProviderReadObservation;
     use culprit_portable_roster::engine_ids;
     use culprit_protocol::SourceShutdown;
+    use culprit_protocol::provider_observation::ProviderReadKind;
     use culprit_protocol::provider_observation::{
         ProviderReadCoverage, ProviderReadDisposition, ProviderSetupAccounting,
     };

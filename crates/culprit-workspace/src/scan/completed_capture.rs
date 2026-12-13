@@ -251,7 +251,7 @@ impl Workspace {
         budget: CompletedCaptureBudget,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<PopulationReports>> {
-        observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
+        observation.require_kind(culprit_protocol::provider_observation::ProviderReadKind::Scan)?;
         let started = Instant::now();
         validate_selection(&inputs)?;
         let mut allowance = OriginalReadAllowance::new(budget, started)?;

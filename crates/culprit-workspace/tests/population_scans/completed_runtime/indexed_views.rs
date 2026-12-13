@@ -3,13 +3,14 @@ use crate::capture_fixtures::indexed_views::IndexedViewsCase;
 use crate::capture_fixtures::indexed_views::indexed_views_evidence;
 use culprit_model::coverage::SourceState;
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::provider_observation::ProviderReadKind;
 #[tokio::test]
 async fn original_view_catalog_is_authenticated_once_and_replayed_independently_of_current_scan_objects() {
     for case in IndexedViewsCase::ALL {
         let (source, rows) = indexed_views_evidence(case);
         let captured = Captured::from_source("shop", source.clone(), rows).await;
         let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let result = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
                     "shop",
@@ -66,7 +67,7 @@ async fn sharing_withdraws_original_view_proof_without_rebinding_it_to_the_curre
     let (source, rows) = indexed_views_evidence(IndexedViewsCase::Present);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, _) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
                 "shop",
@@ -122,7 +123,7 @@ async fn cancelled_or_unconfirmed_scan_cannot_persist_a_view_original_or_native_
         if cause == "cancelled" {
             cancellation.cancel();
         }
-        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let result = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_with_completed_capture(
                     "shop",

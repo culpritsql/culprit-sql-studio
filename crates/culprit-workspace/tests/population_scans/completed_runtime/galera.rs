@@ -3,6 +3,7 @@ use crate::capture_fixtures::galera::GaleraCase;
 use crate::capture_fixtures::galera::galera_evidence;
 use culprit_core::Report;
 use culprit_model::coverage::SourceState;
+use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalSnapshotAnalysis;
 
@@ -33,7 +34,7 @@ async fn native_group_original_attaches_only_after_scan_settlement_and_replays_w
         let (source, rows) = galera_evidence(case);
         let captured = Captured::from_source("shop", source.clone(), rows).await;
         let (_home, workspace, state) = captured.workspace(mysql_snapshots(), SourceShutdown::Quiescent);
-        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let result = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
                     "shop",
@@ -117,7 +118,7 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
         let result = if cause == "cancelled" {
             let cancellation = CollectionCancellation::default();
             cancellation.cancel();
-            crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+            crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
                 workspace
                     .scan_with_completed_capture(
                         "shop",

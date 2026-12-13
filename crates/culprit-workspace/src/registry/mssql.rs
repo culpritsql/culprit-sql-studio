@@ -829,10 +829,11 @@ mod tests {
     use culprit_protocol::SourceShutdown;
 
     use super::*;
-    use culprit_core::{ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition};
+    use culprit_core::ProviderReadObservation;
     use culprit_protocol::provider_observation::{
         ProviderReadCoverage, ProviderReadDisposition, ProviderSetupAccounting,
     };
+    use culprit_protocol::provider_observation::{ProviderReadKind, ProviderReaderDisposition};
 
     #[test]
     fn catalog_change_binds_the_original_trigger_time_and_parent_table() {

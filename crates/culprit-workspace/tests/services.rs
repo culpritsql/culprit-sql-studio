@@ -586,9 +586,11 @@ async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
                 ..Default::default()
             })
             .unwrap();
-        let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
-            ws.scan("cloud", &SnapshotOptions::default(), operation).await
-        })
+        let report = crate::observed::run(
+            &ws,
+            culprit_protocol::provider_observation::ProviderReadKind::Scan,
+            async |operation| ws.scan("cloud", &SnapshotOptions::default(), operation).await,
+        )
         .await
         .unwrap();
         let snapshot = &report.snapshot;

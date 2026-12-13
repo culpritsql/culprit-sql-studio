@@ -13,7 +13,7 @@ pub(crate) fn fixture_reader(name: &str, engine: &culprit_model::EngineId) -> cu
 
 pub(crate) async fn run<T>(
     workspace: &culprit_workspace::Workspace,
-    kind: culprit_core::ProviderReadKind,
+    kind: culprit_protocol::provider_observation::ProviderReadKind,
     start: impl std::ops::AsyncFnOnce(
         culprit_core::ProviderOperationObservation,
     ) -> culprit_model::error::Result<culprit_core::ProviderCall<T>>,

@@ -406,8 +406,9 @@ async fn verify_interrupted_read(provider: &ClickHouseBinding) {
 
 #[test]
 fn statement_observer_preserves_settlement_and_abandonment() {
-    use culprit_core::{ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition};
+    use culprit_core::ProviderReadObservation;
     use culprit_protocol::provider_observation::ProviderSetupAccounting;
+    use culprit_protocol::provider_observation::{ProviderReadKind, ProviderReaderDisposition};
 
     let observation =
         ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Probe).unwrap();

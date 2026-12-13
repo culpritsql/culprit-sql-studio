@@ -15,6 +15,7 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::provider_observation::ProviderReadKind;
 
 #[path = "../tests/session_actions/support.rs"]
 mod session_action_support;
@@ -120,12 +121,12 @@ async fn a_connection_saved_without_a_password_never_sends_one_left_under_its_na
     let shop_id = ws.connections().id("shop").unwrap();
     ws.secrets.set("shop", &"old-server-password".into()).unwrap();
     ws.secrets.set(&shop_id, &"old-id-password".into()).unwrap();
-    let _ = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+    let _ = crate::tests::observe_provider(&ws, ProviderReadKind::Probe, async |operation| {
         ws.connections().probe(crate::ProbeRequest::Saved("shop"), operation).await
     })
     .await;
     ws.connections().set_password("shop", &"new-password".into()).unwrap();
-    let _ = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+    let _ = crate::tests::observe_provider(&ws, ProviderReadKind::Probe, async |operation| {
         ws.connections().probe(crate::ProbeRequest::Saved("shop"), operation).await
     })
     .await;
@@ -512,7 +513,7 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
             ..Default::default()
         };
         async move {
-            observe_provider(workspace, culprit_core::ProviderReadKind::Probe, async |operation| {
+            observe_provider(workspace, ProviderReadKind::Probe, async |operation| {
                 workspace.connections().probe(crate::ProbeRequest::Draft(&new), operation).await
             })
             .await
@@ -540,7 +541,7 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
             ..Default::default()
         })
         .unwrap();
-    let e = observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+    let e = observe_provider(&ws, ProviderReadKind::Probe, async |operation| {
         ws.connections().probe(crate::ProbeRequest::Saved("from-env"), operation).await
     })
     .await
@@ -596,7 +597,7 @@ fn periods_and_pasted_deadlocks_that_cannot_be_read_say_why_in_english() {
 
 pub(crate) async fn observe_provider<T>(
     workspace: &crate::Workspace,
-    kind: culprit_core::ProviderReadKind,
+    kind: ProviderReadKind,
     start: impl std::ops::AsyncFnOnce(
         culprit_core::ProviderOperationObservation,
     ) -> culprit_model::error::Result<culprit_core::ProviderCall<T>>,

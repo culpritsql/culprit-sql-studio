@@ -3,13 +3,22 @@
 use crate::telemetry::*;
 use culprit_model::{
     EngineId,
-    error::{Error, ErrorCode, Result},
+    error::{Error, Result},
 };
 use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     time::ObservationBounds,
 };
 use culprit_protocol::SourceAdmissionRoute;
+use culprit_protocol::provider_observation::{
+    ProviderFactoryOutcome, ProviderFactorySpan, ProviderReadFailure, ProviderReadKind, ProviderReaderDisposition,
+};
+fn required_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    reader: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    Option::<T>::deserialize(reader)
+}
+
 use culprit_protocol::provider_observation::{
     ProviderReadCoverage, ProviderReadDisposition, ProviderReadGap, ProviderSetupAccounting,
 };
@@ -23,24 +32,6 @@ pub use runtime::{
 
 pub const MAX_PROVIDER_READERS: usize = 32;
 pub const MAX_PROVIDER_ACQUISITION_BYTES: usize = 128 * 1024;
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum ProviderReadKind {
-    Probe,
-    Scan,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum ProviderReaderDisposition {
-    Pending,
-    Quiescent,
-    Unconfirmed,
-    Abandoned,
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -79,46 +70,6 @@ impl ProviderReaderSummary {
             }
         }
     }
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct ProviderReadFailure {
-    pub code: ErrorCode,
-    #[serde(deserialize_with = "required_nullable")]
-    pub stop: Option<CollectionStop>,
-}
-impl ProviderReadFailure {
-    pub fn from_error(error: &Error) -> Self {
-        let stop = match error.detail {
-            Some(culprit_model::error::ErrorDetail::CollectionStopped(reason)) => Some(reason),
-            _ => None,
-        };
-        Self { code: error.code, stop }
-    }
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum ProviderFactoryOutcome {
-    Pending,
-    Constructed,
-    Rejected { code: ErrorCode },
-    Abandoned,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct ProviderFactorySpan {
-    pub client_started_at: String,
-    #[serde(deserialize_with = "required_nullable")]
-    pub client_finished_at: Option<String>,
-    #[serde(deserialize_with = "required_nullable")]
-    pub client_elapsed_ms: Option<f64>,
-    pub outcome: ProviderFactoryOutcome,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -320,11 +271,6 @@ fn valid_client_time(value: &str) -> bool {
 }
 fn valid_elapsed(value: f64) -> bool {
     value.is_finite() && value >= 0.0
-}
-fn required_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    reader: D,
-) -> std::result::Result<Option<T>, D::Error> {
-    Option::<T>::deserialize(reader)
 }
 fn invalid() -> Error {
     DeliveryProblem::Integrity.error()

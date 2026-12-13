@@ -3,7 +3,7 @@ use super::{
     CollectionStop, EngineId, Instant, ProviderAcquisitionSummary, ProviderFactorySpan, ProviderReadContext,
     ProviderReadFailure, ProviderReadKind, Result, SourceAdmissionRoute, freeze, invalid, locked, now,
 };
-use crate::ProviderFactoryOutcome;
+use culprit_protocol::provider_observation::ProviderFactoryOutcome;
 use culprit_protocol::provider_observation::{ProviderReadDisposition, ProviderReadGap};
 pub struct ProviderOperationObservation {
     pub(super) context: ProviderReadContext,

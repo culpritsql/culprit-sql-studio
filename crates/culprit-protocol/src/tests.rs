@@ -579,6 +579,11 @@ fn export_protocol_declarations() {
     ScheduledCollection::<()>::export(&config).unwrap();
     provider_observation::ProviderReadCoverage::export(&config).unwrap();
     provider_observation::ProviderReadDisposition::export(&config).unwrap();
+    provider_observation::ProviderReadKind::export(&config).unwrap();
+    provider_observation::ProviderReaderDisposition::export(&config).unwrap();
+    provider_observation::ProviderFactoryOutcome::export(&config).unwrap();
+    provider_observation::ProviderFactorySpan::export(&config).unwrap();
+    provider_observation::ProviderReadFailure::export(&config).unwrap();
     provider_observation::ProviderReadGap::export(&config).unwrap();
     provider_observation::ProviderSetupAccounting::export(&config).unwrap();
     reports::commit_pipeline::CommitPipelineContextBinding::export(&config).unwrap();

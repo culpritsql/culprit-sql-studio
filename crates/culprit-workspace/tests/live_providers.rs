@@ -6,6 +6,7 @@ use culprit_model::{
 #[cfg(feature = "sqlite")]
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_workspace::{NewConnection, Workspace};
 use std::time::Duration;
 
@@ -178,7 +179,7 @@ async fn scan_opt_ins(workspace: &Workspace, mut options: SnapshotOptions) -> Bo
     let requested = SnapshotOptIn::requested(&options).collect::<Vec<_>>();
     let report = tokio::time::timeout(
         COLLECTION_BUDGET,
-        crate::observed::run(workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        crate::observed::run(workspace, ProviderReadKind::Scan, async |operation| {
             workspace.scan("opt-ins", &options, operation).await
         }),
     )
@@ -306,7 +307,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     let options = SnapshotOptions { plans: 1, ..SnapshotOptions::default() };
     let report = tokio::time::timeout(
         COLLECTION_BUDGET,
-        crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace.scan("opt-ins", &options, operation).await
         }),
     )
@@ -369,12 +370,11 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
             ..Default::default()
         })
         .unwrap();
-    let sqlite_report =
-        crate::observed::run(&sqlite_workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            sqlite_workspace.scan("opt-ins", &options, operation).await
-        })
-        .await
-        .unwrap();
+    let sqlite_report = crate::observed::run(&sqlite_workspace, ProviderReadKind::Scan, async |operation| {
+        sqlite_workspace.scan("opt-ins", &options, operation).await
+    })
+    .await
+    .unwrap();
     let projections = |r: &culprit_core::Report| {
         serde_json::json!({
             "server_engine": r.snapshot.server.engine,
@@ -419,7 +419,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
             (unknown.code, unknown.message.clone(), unknown.hint.clone())
         );
     }
-    let scan_error = crate::observed::run(&excluded_replay, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let scan_error = crate::observed::run(&excluded_replay, ProviderReadKind::Scan, async |operation| {
         excluded_replay.scan("opt-ins", &options, operation).await
     })
     .await
@@ -521,7 +521,7 @@ async fn scan_admits_an_engine_without_a_driver_as_a_distinct_refusal() {
         )) if id == engine_ids::POSTGRES
     ));
     let options = SnapshotOptions::default();
-    let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace.scan("no-driver", &options, operation).await
     })
     .await

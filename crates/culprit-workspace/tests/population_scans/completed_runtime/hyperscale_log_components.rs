@@ -9,6 +9,7 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourceShutdown};
 
 async fn capture(case: usize) -> Captured {
@@ -62,7 +63,7 @@ async fn one_completed_component_capture_attaches_once_after_shutdown_and_replay
         let captured = capture(case).await;
         let source = captured.source().clone();
         let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Quiescent);
-        let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let reports = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
                     "shop",
@@ -140,7 +141,7 @@ async fn unproven_or_contradictory_current_database_cannot_receive_historical_co
         }
         let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
         assert!(
-            crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
+            crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| workspace
                 .scan_with_completed_capture(
                     "shop",
                     &options(),
@@ -176,7 +177,7 @@ async fn an_existing_requested_component_population_is_never_overwritten() {
         .unwrap();
     culprit_core::facts::mssql::set_hyperscale_log_components(&mut batch.requested, Some(Box::new(read)));
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
-    let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
                 "shop",
@@ -214,7 +215,7 @@ async fn component_capture_tamper_connection_cancel_and_local_bounds_refuse_befo
         }
         let connection = if failure == "connection" { "another-saved-connection" } else { "shop" };
         assert!(
-            crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
+            crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| workspace
                 .scan_with_completed_capture(connection, &options(), request, operation)
                 .await)
             .await
@@ -229,7 +230,7 @@ async fn component_capture_tamper_connection_cancel_and_local_bounds_refuse_befo
 async fn unconfirmed_native_scan_cannot_publish_the_independent_component_original() {
     let captured = capture(0).await;
     let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Unconfirmed);
-    let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
                 "shop",
