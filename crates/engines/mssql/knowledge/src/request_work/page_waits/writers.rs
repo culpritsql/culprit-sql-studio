@@ -34,7 +34,7 @@ pub struct PageWaitWriterRequest {
 impl PageWaitWriterRequest {
     /// The original waiter may itself be selected. A second participant needs a
     /// separate row in that same frame, with its own request and statement.
-    pub fn valid_roster(
+    pub(super) fn valid_roster(
         waiter: &DiagnosticEvidenceRef,
         origin: culprit_protocol::request_work::RequestOrigin<'_>,
         candidates: &[Self],
@@ -42,6 +42,7 @@ impl PageWaitWriterRequest {
         let mut keys = BTreeSet::new();
         let other_rows = candidates.iter().map(|candidate| &candidate.parent).filter(|parent| *parent != waiter);
         (1..=MAX_PAGE_WAIT_WRITER_CANDIDATES).contains(&candidates.len())
+            && matches!(&waiter.native_key, culprit_protocol::NativeRecordIdentity::Activity(key) if key == origin.actor)
             && DiagnosticEvidenceRef::are_distinct(std::iter::once(waiter).chain(other_rows))
             && candidates.iter().all(|candidate| {
                 candidate.parent.capture == waiter.capture

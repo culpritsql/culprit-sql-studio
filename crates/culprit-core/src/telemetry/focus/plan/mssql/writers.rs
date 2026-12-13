@@ -1,18 +1,14 @@
 //! A second question uses the original Activity population and one authenticated mapped-page result.
 
 use super::{
-    ActivityScopeBasis, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticEvidenceRef,
-    DiagnosticFocus, DiagnosticFocusPlan, PageWaitObservation, Result, invalid, verify_page_reference,
+    CollectionDescription, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
+    DiagnosticFocusPlan, PageWaitObservation, Result, invalid, verify_page_reference,
 };
 use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityWaitFocus, DiagnosticReport, PageWaitWriterFocus, SourceObservation,
 };
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
-use culprit_mssql::request_work::page_waits::{
-    PageWaitRelation, PageWaitRequestState, PageWaitResolution, writers::MAX_PAGE_WAIT_WRITER_CANDIDATES,
-};
-use culprit_protocol::ActivityWaitOwner;
 
 /// Reconstruct bounded candidates from a caller-authenticated original frame. The original page and every
 /// selected request retain separate receipts; this proves neither latch ownership nor all possible writers.
@@ -116,21 +112,10 @@ fn supports_writer_target(
     page: &PageWaitObservation,
     original: &ActivityWaitFocus,
 ) -> bool {
-    page.resource == original.resource
-        && source.target == original.participant().target
+    source.target == original.participant().target
         && source.partition == original.participant().partition
         && source.is_partition_qualified()
-        && page.task_wait.is_none()
-        && page.resolution == PageWaitResolution::ObservedAtBothBounds
-        && page
-            .observed_address
-            .zip(page.target.as_deref())
-            .is_some_and(|(address, target)| address.matches_focused_target(&page.resource, target))
-        && [&page.before_check, &page.after_check].into_iter().all(|check| {
-            check.as_ref().is_some_and(|check| {
-                check.request == PageWaitRequestState::SameStatement && check.wait == PageWaitRelation::OriginalObserved
-            })
-        })
+        && page.supports_writers(&original.resource)
 }
 
 fn verify_page(
@@ -155,44 +140,9 @@ fn verify_page(
 
 fn original_candidates(original: &ActivityWaitFocus, frame: &ActivityFrameEvidence<'_>) -> Vec<PageWaitWriterRequest> {
     let participant = original.participant();
-    let owners = participant
-        .original
-        .wait
-        .iter()
-        .flat_map(|wait| &wait.owners)
-        .filter_map(ActivityWaitOwner::session)
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut candidates = frame
-        .rows()
-        .filter(|row| {
-            !row.observation.idle
-                && row.observation.scope == ActivityScopeBasis::RequestDatabase
-                && row.observation.key.request.is_some()
-                && row.observation.statement_identity.is_some()
-                && row.reference.is_some()
-        })
-        .collect::<Vec<_>>();
-    // Original waiter first, exact native owner-session contexts next, then the stable native request order.
-    // Selection is a bounded investigation roster, never a statement that omitted requests cannot write.
-    candidates.sort_by_key(|row| {
-        let priority = if row.observation.key == participant.original.key {
-            0
-        } else if owners.contains(&row.observation.key.session) {
-            1
-        } else {
-            2
-        };
-        (priority, &row.observation.key)
-    });
-    candidates
-        .into_iter()
-        .take(MAX_PAGE_WAIT_WRITER_CANDIDATES)
-        .filter_map(|row| {
-            Some(PageWaitWriterRequest {
-                parent: row.reference?.clone(),
-                key: row.observation.key.clone(),
-                statement_identity: row.observation.statement_identity.clone()?,
-            })
-        })
-        .collect()
+    PageWaitWriterRequest::select(
+        &participant.original.key,
+        participant.original.wait.as_ref().map_or(&[], |wait| wait.owners.as_slice()),
+        frame.rows().filter_map(|row| Some((row.observation, row.reference?))),
+    )
 }
