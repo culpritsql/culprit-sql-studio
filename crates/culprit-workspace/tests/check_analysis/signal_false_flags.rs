@@ -1023,6 +1023,30 @@ fn big_read(text: &str, executions: f64, window_hours: f64) -> Report {
 }
 
 #[test]
+fn the_summary_and_diagnosis_agree_on_whether_rows_reach_the_client() {
+    use culprit_model::workload::assessment::StatementMetric;
+
+    for (sql, sends) in [
+        ("SELECT TOP(100000) @last = o.id FROM shop.orders o", false),
+        ("SELECT o.id INTO/* scratch */#recent FROM shop.orders o", false),
+        ("WITH recent AS (SELECT id FROM shop.orders) SELECT @last = id FROM recent", false),
+        ("SELECT 'copy into a table', id FROM shop.orders", true),
+        ("SELECT /* INTO #scratch */ id FROM shop.orders", true),
+        ("SELECT [into], id FROM shop.orders", true),
+    ] {
+        let report = big_read(sql, 100.0, 24.0);
+        let position = report.snapshot.queries().iter().position(|row| row.text == sql).unwrap();
+        let summary = report.summary.workload_assessment.as_ref().unwrap();
+        let displayed = summary.statements[position]
+            .signals
+            .iter()
+            .any(|signal| matches!(signal.detail, StatementMetric::Result { .. }));
+        assert_eq!(displayed, sends, "summary for {sql}");
+        assert_eq!(!of(&report, "big-result").is_empty(), sends, "diagnosis for {sql}");
+    }
+}
+
+#[test]
 fn selects_into_a_table_or_variable_and_exports_are_not_big_results() {
     assert!(
         of(&big_read("SELECT o.* INTO #recent FROM dbo.orders o WHERE o.created_at > @P1", 100.0, 24.0), "big-result")
