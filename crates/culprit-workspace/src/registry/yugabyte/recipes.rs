@@ -6,7 +6,6 @@ use culprit_core::{
 };
 use culprit_model::error::{Error, ErrorCode, Result};
 
-use culprit_protocol::CollectionBudget;
 use culprit_yugabyte_provider::{
     YugabyteProvider,
     recipes::{REGISTRATIONS, Registration, Route},

@@ -1,7 +1,7 @@
 use super::*;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::resources::TransactionActivity;
-use culprit_pgwire_host::{NativeRead, QueryRead};
+use culprit_pgwire_host::{BorrowedQuery, NativeRead, QueryRead};
 use culprit_postgres_knowledge::retention::read::{Kind, acquire};
 use culprit_postgres_knowledge::retention::{CleanupHorizon, MAX_RETENTION_HOLDERS, RetentionQueryRelationship};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
@@ -76,11 +76,12 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     limited.password = Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap().into());
     let limited = PostgresProvider::new(&limited).unwrap();
     let client = inspection::held_connector(&limited).connect_unsettled_for_test(COLLECTOR).await.unwrap();
-    let probe = inspection::probe(&mut &client, "127.0.0.1", inspection::owner()).await;
+    let mut reader = BorrowedQuery(&client);
+    let probe = inspection::probe(&mut reader, "127.0.0.1", inspection::owner()).await;
     let pressure = match &probe {
         Ok(probe) => Some(
             inspection::collect_pressure(
-                &mut &client,
+                &mut reader,
                 probe,
                 culprit_model::DatabaseIdentity::server(
                     culprit_postgres_portable::ID,

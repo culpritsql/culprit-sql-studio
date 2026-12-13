@@ -6,7 +6,7 @@ use culprit_model::{
     workload::CounterScope,
 };
 use culprit_pgwire::rows::tagged;
-use culprit_pgwire_host::{BorrowedRead, COLLECTOR};
+use culprit_pgwire_host::{BorrowedQuery, BorrowedRead, COLLECTOR};
 use culprit_pgwire_host::{INTERACTIVE, query_one};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
@@ -377,7 +377,7 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
         assert!(
             coverage.outcomes().iter().any(|o| o.source == sources::WORKLOAD.name && o.state == SourceState::Partial)
         );
-        let mut indexes = native::read_indexes(&mut monitor.fixture_client()).await?;
+        let mut indexes = native::read_indexes(&mut BorrowedQuery(monitor.fixture_client())).await?;
         let (population, _) =
             native::read_index_usage(&mut BorrowedRead::new(&monitor), &p, &mut indexes, &mut coverage).await;
         assert_eq!(population, culprit_yugabyte_knowledge::scan::IndexPopulation::Unqualified);
