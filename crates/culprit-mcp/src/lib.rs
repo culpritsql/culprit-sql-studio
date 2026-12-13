@@ -89,6 +89,7 @@ impl Drop for CancelOnDrop {
 #[derive(Clone)]
 pub struct CulpritMcp {
     ws: Arc<Workspace>,
+    blocking: culprit_workspace::BlockingPool,
     options: Arc<Options>,
     local_captures: Option<Arc<dyn LocalCaptureReader>>,
     warehouse: Option<Arc<WarehouseDelegation>>,
@@ -110,6 +111,7 @@ pub struct CulpritMcp {
 impl CulpritMcp {
     pub fn new(ws: Arc<Workspace>, options: Options) -> CulpritMcp {
         CulpritMcp {
+            blocking: ws.blocking().clone(),
             ws,
             options: Arc::new(options),
             local_captures: None,

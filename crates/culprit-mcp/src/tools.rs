@@ -1100,8 +1100,7 @@ impl CulpritMcp {
                     return Ok(self.authorized_result(&source, &a.connection, Ok(published))?);
                 }
                 let server = self.clone();
-                self.ws
-                    .blocking()
+                self.blocking
                     .run(move || {
                         receipt.admit().map_err(ToolFailure::into_error)?;
                         let source = server.start_agent_read(&connections, &a.connection)?;
@@ -1151,8 +1150,7 @@ impl CulpritMcp {
                 let server = self.clone();
                 let client = client.to_owned();
                 let tool = tool.to_owned();
-                self.ws
-                    .blocking()
+                self.blocking
                     .run(move || Ok(server.dispatch_saved(&client, &tool, ToolCall { input, connections })))
                     .await?
             }),

@@ -969,7 +969,7 @@ async fn round_three_worker_refusals_precede_receipts() {
     add_shop(&server);
     // The test reader takes an original observation ID. Stats accepts only a scoped token.
     server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
-    let reader = std::sync::Arc::new(TwoWorkerReads { blocking: server.ws.blocking().clone(), ..Default::default() });
+    let reader = std::sync::Arc::new(TwoWorkerReads { blocking: server.blocking.clone(), ..Default::default() });
     let nested_server = server.clone().with_local_captures(reader.clone());
     let args = json!({"connection":"shop","analysis":"page_server_reads","observation_id":"a".repeat(32)});
     let mut nested = Box::pin(nested_server.handle("nested", LOCAL_CAPTURE_TOOL, args.as_object().unwrap().clone()));
@@ -978,7 +978,7 @@ async fn round_three_worker_refusals_precede_receipts() {
     for _ in 0..2 {
         let (entered, started) = tokio::sync::oneshot::channel();
         let (release, wait) = std::sync::mpsc::channel::<()>();
-        let task = tokio::spawn(server.ws.blocking().run(move || {
+        let task = tokio::spawn(server.blocking.run(move || {
             entered.send(()).unwrap();
             let _ = wait.recv();
             Ok(())
