@@ -85,6 +85,19 @@ fn empty_and_unavailable_sources_never_imply_a_healthy_distribution_or_parameter
 }
 
 #[test]
+fn a_late_runtime_point_cannot_contradict_the_scope_of_its_recorded_envelope() {
+    let first = row("summary", false);
+    let mut second = row("histogram", true);
+    let sources = [outcome("summary", SourceState::Collected), outcome("histogram", SourceState::Collected)];
+    let report = explain(&[&first, &second], &sources).unwrap();
+    assert_eq!(report.entries.len(), 2);
+    second.scope = MeasurementScope::Server;
+    for observations in [[&first, &second], [&second, &first]] {
+        assert!(explain(&observations, &sources).is_err());
+    }
+}
+
+#[test]
 fn duplicate_unowned_or_undeclared_points_and_contradictory_coverage_are_rejected() {
     let row = row("source", true);
     assert!(explain(&[&row, &row], &[outcome("source", SourceState::Partial)]).is_err());
