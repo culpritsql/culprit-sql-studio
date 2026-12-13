@@ -154,7 +154,6 @@ TimescaleReportedJobState.ts TransactionActivity.ts
 TuningAdvice.ts TuningFact.ts TuningObservation.ts
 TuningRecommendation.ts
 VerificationBasis.ts WaitClass.ts
-WaitCounterSnapshot.ts
 WaitMechanism.ts
 WarehouseAnalysisLimitations.ts WarehouseAwsProfile.ts WarehouseAzureProfile.ts WarehouseConnectionInfo.ts
 WarehouseConnectionRef.ts WarehouseConnectionSettings.ts WarehouseEndpoint.ts WarehouseIncidentView.ts
