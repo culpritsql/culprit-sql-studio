@@ -364,8 +364,13 @@ mod tests {
         let orders = s.tables.iter_mut().find(|t| t.name == "orders").unwrap();
         orders.rows = Some(100_000.0);
         orders.dead_rows = Some(50_000.0);
-        orders.storage =
-            Some(crate::TableStorage { options: vec!["autovacuum_enabled=false".into()], ..Default::default() });
+        orders.storage = Some(crate::TableStorage {
+            base: culprit_model::catalog::TableStorage {
+                options: vec!["autovacuum_enabled=false".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
         let findings = crate::analysis::checks::maintenance::dead_rows(&s);
         let base = findings.iter().find(|f| f.id == "dead-rows:public.orders").expect("base dead-rows finding");
         assert_eq!(base.severity, Severity::High);

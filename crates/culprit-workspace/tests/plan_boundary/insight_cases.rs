@@ -3264,22 +3264,24 @@ fn fixture_table_catalog(tables: &[CatalogTable], owner: &EngineId) -> culprit_c
     let index_template = snapshot.indexes[0].clone();
     snapshot.tables = tables
         .iter()
-        .map(|table| culprit_core::model::TableStat {
-            schema: table.schema.clone(),
-            name: table.name.clone(),
-            ..table_template.clone()
+        .map(|table| {
+            let mut derived_table = table_template.clone();
+            derived_table.base.schema = table.schema.clone();
+            derived_table.base.name = table.name.clone();
+            derived_table
         })
         .collect();
     snapshot.indexes = tables
         .iter()
         .flat_map(|table| {
-            table.indexes.iter().map(|index| culprit_core::model::IndexStat {
-                schema: table.schema.clone(),
-                table: table.name.clone(),
-                name: index.name.clone(),
-                columns: index.columns.clone(),
-                is_disabled: false,
-                ..index_template.clone()
+            table.indexes.iter().map(|index| {
+                let mut derived_index = index_template.clone();
+                derived_index.base.schema = table.schema.clone();
+                derived_index.base.table = table.name.clone();
+                derived_index.base.name = index.name.clone();
+                derived_index.base.columns = index.columns.clone();
+                derived_index.base.is_disabled = false;
+                derived_index
             })
         })
         .collect();

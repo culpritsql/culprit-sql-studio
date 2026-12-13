@@ -53,10 +53,7 @@ mod telemetry_model {
         Deserialize, QueryStat, Serialize, SessionActionRoute, SnapshotOptions, TS, Workload, scan_request,
         snapshot_pair,
     };
-    use culprit_model::{
-        Environment, IndexState, MissingCapability, ServerInfo, SessionAction, catalog::StatisticsInfo,
-        dialect::grammar::strip_direction,
-    };
+    use culprit_model::{Environment, MissingCapability, ServerInfo, SessionAction, catalog::StatisticsInfo};
     use culprit_protocol::Session;
 
     use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};
@@ -65,70 +62,31 @@ mod telemetry_model {
     #[ts(export)]
     #[derive(culprit_model::EngineOwners)]
     pub struct TableStat {
-        pub schema: String,
-        pub name: String,
-        pub rows: Option<f64>,
-        pub total_bytes: Option<f64>,
-        pub data_bytes: Option<f64>,
-        pub index_bytes: Option<f64>,
-        pub has_primary_key: bool,
-        pub is_heap: Option<bool>,
-        pub seq_scans: Option<f64>,
-        pub seq_rows_read: Option<f64>,
-        pub index_scans: Option<f64>,
-        pub inserts: Option<f64>,
-        pub updates: Option<f64>,
-        pub deletes: Option<f64>,
-        pub dead_rows: Option<f64>,
-        pub modifications_since_analyze: Option<f64>,
-        pub last_vacuum: Option<String>,
-        pub last_analyze: Option<String>,
-        pub forwarded_records: Option<f64>,
-        pub xid_age: Option<f64>,
-        /// Reads of a heap that followed a forwarding pointer to the row's new page, since the table's metadata was cached
-        /// (SQL Server).
-        pub forwarded_fetches: Option<f64>,
-        /// How updates land on its pages and how much is empty space (PostgreSQL).
-        pub storage: Option<crate::signals::TableStorage>,
+        #[serde(flatten)]
+        #[ts(flatten)]
+        pub base: culprit_model::catalog::TableStat<crate::signals::TableStorage>,
         /// SQL Server table-scoped catalog metadata; absent on other engines or when none was collected.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub mssql: Option<MssqlTableExt>,
-        /// Bytes of the table's own rows (its heap or clustered index) kept in the rows' pages. With `lob_bytes` and
-        /// `overflow_bytes`, how its data splits between the rows and the large values kept apart from them. `None` where
-        /// the engine doesn't say.
-        pub in_row_bytes: Option<f64>,
-        /// Bytes of large values kept apart from the rows: SQL Server's LOB pages (`nvarchar(max)`, `varbinary(max)`,
-        /// `xml`…), PostgreSQL's TOAST table.
-        pub lob_bytes: Option<f64>,
-        /// Bytes of variable-length values pushed off a row that outgrew its page (SQL Server row-overflow pages).
-        pub overflow_bytes: Option<f64>,
-        /// The partitioned table this one is a partition of (`schema.table`, PostgreSQL). Its rows, sizes and counters are
-        /// the partition's own; judge the table as a whole at the parent. `None` for a table that isn't a partition.
-        pub partition_of: Option<String>,
-        /// The latest its usage counters (scans, reads, writes) may have started over (UTC), when a scan saw them shrink
-        /// since the scan before without the server restarting: a statistics reset for the table, a database taken offline,
-        /// restored or failed over. What they count covers the time since then at least. `None`: as old as the server's.
-        pub counters_since: Option<String>,
-        // The engine's table kind (SQLite: "table" or "virtual"). Absent where not collected.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub kind: Option<String>,
-        // The table's original CREATE statement, where collected. Virtual tables must keep their module and options.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub definition: Option<String>,
     }
-
     impl TableStat {
-        pub fn qualified(&self) -> String {
-            format!("{}.{}", self.schema, self.name)
-        }
-
-        pub fn is_virtual(&self) -> bool {
-            self.kind.as_deref().is_some_and(|kind| kind.eq_ignore_ascii_case("virtual"))
-        }
-
         pub fn mssql_mut(&mut self) -> &mut MssqlTableExt {
             self.mssql.get_or_insert_with(MssqlTableExt::default)
+        }
+    }
+
+    impl std::ops::Deref for TableStat {
+        type Target = culprit_model::catalog::TableStat<crate::signals::TableStorage>;
+
+        fn deref(&self) -> &Self::Target {
+            &self.base
+        }
+    }
+
+    impl std::ops::DerefMut for TableStat {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.base
         }
     }
 
@@ -140,56 +98,11 @@ mod telemetry_model {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub mssql: Option<MssqlIndexExt>,
-        pub schema: String,
-        pub table: String,
-        pub name: String,
-        pub kind: String,
-        pub columns: Vec<String>,
-        pub include: Vec<String>,
-        pub filter: Option<String>,
-        pub is_unique: bool,
-        pub is_primary_key: bool,
-        pub is_clustered: bool,
-        pub is_disabled: bool,
-        /// Engine-specific availability. `is_disabled` remains the compatibility flag for optimizer unavailability.
-        pub state: Option<IndexState>,
-        /// Whether writes maintain it; unknown for an old invalid PostgreSQL index without indisready evidence.
-        pub maintained: Option<bool>,
-        /// Whether this index has a sqlite_stat1 entry; unknown on other engines or an unread catalog.
-        pub has_statistics: Option<bool>,
-        pub size_bytes: Option<f64>,
-        pub reads: Option<f64>,
-        pub writes: Option<f64>,
-        pub seeks: Option<f64>,
-        pub scans: Option<f64>,
-        pub lookups: Option<f64>,
-        pub last_read: Option<String>,
-        pub definition: Option<String>,
+        #[serde(flatten)]
+        #[ts(flatten)]
+        pub base: culprit_model::catalog::IndexStat,
         /// Lock and latch waits on this index (SQL Server).
         pub contention: Option<culprit_mssql::catalog::index_operations::contention::IndexContention>,
-        /// The latest it may have been created (UTC), set by a scan only when something says it may be new: an earlier
-        /// scan saw its table without it, or the database dated a change to its table that no earlier scan was there to
-        /// see, or its usage counters started over (`counters_since`). Its usage counters cover the time since at least.
-        /// `None`: as old as the counters, as far as anyone knows.
-        pub created_at_latest: Option<String>,
-        /// The partitioned index this one is a partition of (`schema.index`, PostgreSQL): every partition of a table gets its
-        /// own copy of the parent's index. Judge it (unused, duplicate) at the parent. `None` for an index of its own.
-        pub partition_of: Option<String>,
-        /// Per key column, what the index compares it by when that isn't the column type's default: an operator class
-        /// (`text_pattern_ops`, `jsonb_path_ops`) and/or a collation (`COLLATE "C"`), empty for a key that uses the
-        /// defaults. Two indexes on the same columns with different ones serve different queries, so neither duplicates
-        /// the other. `None` when every key uses the defaults, or the engine has no such thing.
-        pub opclasses: Option<Vec<String>>,
-        /// The latest its usage counters may have started over (UTC), when a scan saw them shrink or vanish since the scan
-        /// before without the server restarting: a database taken offline, restored or failed over (SQL Server keeps index
-        /// usage per database), an ALTER or OPTIMIZE of its table (MySQL), a statistics reset. No reads says nothing about
-        /// the time before it; `created_at_latest` moves to it too, so a check that waits for a young index waits for these
-        /// counters as well. `None`: as old as the server's counters, as far as anyone knows.
-        pub counters_since: Option<String>,
-        // Predicate relationships retained before shared-copy literal redaction; absent on ordinary collected indexes.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub filter_facts: Option<IndexFilterFacts>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub docdb: Option<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>,
@@ -200,54 +113,31 @@ mod telemetry_model {
             self.mssql.get_or_insert_with(MssqlIndexExt::default)
         }
 
-        pub fn same_filter(&self, other: &Self) -> bool {
-            match (&self.filter_facts, &other.filter_facts) {
-                (Some(a), Some(b)) => {
-                    a.fingerprint != culprit_model::REDACTED_PLACEHOLDER && a.fingerprint == b.fingerprint
-                }
-                (None, None) => self.filter == other.filter,
-                _ => false,
-            }
-        }
-        pub fn qualified_table(&self) -> String {
-            format!("{}.{}", self.schema, self.table)
-        }
-
-        pub fn key_names(&self) -> Vec<&str> {
-            self.columns.iter().map(|c| strip_direction(c)).collect()
-        }
-
-        /// Requested columns absent from both the key and included columns, in request order.
-        pub fn missing_includes(&self, requested: &[String]) -> Vec<String> {
-            culprit_model::catalog::missing_index_includes(&self.key_names(), &self.include, requested)
-        }
-
-        /// A DocDB lookup needs equality on every hash key before ordered keys can narrow a range. Missing native
-        /// metadata cannot establish that an LSM index serves a lookup; PostgreSQL's B-tree prefix rule is insufficient.
-        pub fn can_seek(&self, equality: &[String]) -> bool {
+        /// The ordered suffix is usable only after all known hash columns are bound.
+        /// Missing layout details cannot prove that a distributed index serves a lookup.
+        pub fn key_layout(&self) -> culprit_checks::indexes::catalog::KeyLayout<'_> {
+            use culprit_checks::indexes::catalog::KeyLayout;
             match &self.docdb {
-                Some(native) => {
-                    native.hash_columns.iter().all(|hash| equality.iter().any(|c| c.eq_ignore_ascii_case(hash)))
-                }
-                None => !self.kind.eq_ignore_ascii_case("lsm"),
-            }
-        }
-
-        /// Hash groups must agree in full, including when comparing only an ordered prefix. A longer composite hash
-        /// cannot serve a shorter hash key's lookups. Unknown LSM metadata never proves redundancy.
-        pub fn same_sharding(&self, other: &Self) -> bool {
-            match (&self.docdb, &other.docdb) {
-                (Some(a), Some(b)) => {
-                    a.hash_columns.len() == b.hash_columns.len()
-                        && a.hash_columns.iter().zip(&b.hash_columns).all(|(a, b)| a.eq_ignore_ascii_case(b))
-                }
-                (None, None) => !self.kind.eq_ignore_ascii_case("lsm") && !other.kind.eq_ignore_ascii_case("lsm"),
-                _ => false,
+                Some(detail) => KeyLayout::HashGroup(&detail.hash_columns),
+                None if self.kind.eq_ignore_ascii_case("lsm") => KeyLayout::Unknown,
+                None => KeyLayout::Ordered,
             }
         }
     }
 
-    use culprit_model::catalog::IndexFilterFacts;
+    impl std::ops::Deref for IndexStat {
+        type Target = culprit_model::catalog::IndexStat;
+
+        fn deref(&self) -> &Self::Target {
+            &self.base
+        }
+    }
+
+    impl std::ops::DerefMut for IndexStat {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.base
+        }
+    }
 
     use culprit_model::catalog::ColumnInfo;
 
@@ -256,11 +146,6 @@ mod telemetry_model {
     use culprit_model::catalog::MissingIndex;
 
     pub use culprit_model::waits::NamedWait as WaitStat;
-
-    /// The setting a provider adds when the connection reached a replica (a readable secondary, a standby, a replicating
-    /// MySQL): its value says which kind. A replica's usage counters count only the reads run on it, so they say nothing
-    /// about what the primary's workload uses.
-    pub const REPLICA_SETTING: &str = "replica";
 
     use culprit_model::catalog::Setting;
 
@@ -495,5 +380,5 @@ mod telemetry_model {
 }
 
 pub use telemetry_model::{
-    IndexStat, LiveState, REPLICA_SETTING, ResourceSample, SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
+    IndexStat, LiveState, ResourceSample, SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
 };

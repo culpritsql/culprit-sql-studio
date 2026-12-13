@@ -329,10 +329,8 @@ fn dead_rows_wait_for_the_tables_own_trigger_and_absorb_stale_statistics() {
     );
     // With its own lower trigger, the same dead rows are well past it.
     let t = s.tables.iter_mut().find(|t| t.name == "orders").unwrap();
-    t.storage = Some(TableStorage {
-        options: vec!["autovacuum_vacuum_scale_factor=0.05".into()],
-        ..t.storage.clone().unwrap_or_default()
-    });
+    t.storage.get_or_insert_with(TableStorage::default).base.options =
+        vec!["autovacuum_vacuum_scale_factor=0.05".into()];
     assert!(
         find(
             &{
