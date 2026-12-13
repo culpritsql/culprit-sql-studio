@@ -171,6 +171,43 @@ async fn public_focus_context_keeps_exact_work_identity_without_private_target_o
 }
 
 #[test]
+fn current_work_coverage_exposes_the_profile_and_observed_outcome_without_republishing_the_request() {
+    use crate::capture_fixtures::current_request_work::{
+        clickhouse_current_request_work_evidence, current_request_work_evidence_cases,
+    };
+    for (source, _) in
+        current_request_work_evidence_cases().into_iter().chain([clickhouse_current_request_work_evidence()])
+    {
+        let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
+        let focus_key = result.focus.as_deref().map(|focus| focus.key().unwrap());
+        let published = observation(&source).unwrap();
+        assert_eq!(
+            published,
+            serde_json::json!({
+                "kind":"current-request-work-context",
+                "data":{
+                    "snapshot":snapshot,
+                    "focus_key":focus_key,
+                    "profile":profile,
+                    "database_writable":result.database_writable,
+                    "binding":result.binding,
+                    "membership":result.membership,
+                },
+            })
+        );
+        let serialized = published.to_string();
+        for private in [
+            "private-current-work-client",
+            "private-current-work-login",
+            "private-current-work-sql",
+            "private_current_column_",
+        ] {
+            assert!(!serialized.contains(private), "{private}");
+        }
+    }
+}
+
+#[test]
 fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_observation_clock() {
     let (mut manifest, _) = crate::capture_fixtures::fixture();
     let parent = DiagnosticCaptureRef {

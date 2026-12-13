@@ -1,0 +1,234 @@
+//! Warehouse coverage exposes only public fields and opaque links to private original evidence.
+use super::SourceObservation;
+use crate::{
+    ActivityCaptureHeader, ActivitySnapshotDescription, DiagnosticCaptureDescription, DiagnosticCaptureRef,
+    EventHistoryDescription, FocusedSnapshotHeader, QueryHistoryDescription, SampleHistoryDescription,
+    SampleHistoryHeader, SnapshotCaptureHeader, SourceReadHeader, StateSnapshotDescription,
+    activity::{ActivityBlockingFocusResult, ActivityLock, RequestPoint, RequestSession},
+    derived_diagnosis::DerivedDiagnosisDescription,
+    request_work::FocusedRequestResult,
+};
+use culprit_model::{
+    CaptureIdentity, Result,
+    error_detail::DeliveryProblem,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    locate_error,
+    plan::digest,
+};
+use serde::Serialize;
+use serde_json::Value;
+
+#[derive(Serialize)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+enum PublicObservation<'a, D, Settings, Profile, Blocking> {
+    CollectorConnectionContext {
+        attempt: &'a CaptureIdentity,
+        snapshot_sha256: &'a str,
+        collector_started_at: &'a str,
+        collector_finished_at: &'a str,
+    },
+    QueryHistory(&'a QueryHistoryDescription),
+    FileFeed {
+        snapshot: &'a StateSnapshotDescription<D>,
+        bytes: u64,
+        sealed: bool,
+    },
+    RetainedSamples(&'a SampleHistoryDescription),
+    RetainedEvents(&'a EventHistoryDescription),
+    Activity(&'a ActivitySnapshotDescription),
+    Snapshot(&'a StateSnapshotDescription<D>),
+    SnapshotAcquisitionContext {
+        snapshot: &'a StateSnapshotDescription<D>,
+        settings_context: Option<&'a Settings>,
+        acquisition_key: String,
+        database_writable: bool,
+    },
+    LocalResourceContext {
+        snapshot: &'a StateSnapshotDescription<D>,
+        database_writable: bool,
+    },
+    MaintenanceProgressContext(FocusedRequestContext<'a, D>),
+    CurrentRequestWorkContext {
+        profile: &'a Profile,
+        #[serde(flatten)]
+        context: FocusedRequestContext<'a, D>,
+    },
+    DiagnosticContext(Value),
+    DerivedDiagnosis(&'a DerivedDiagnosisDescription),
+    #[serde(untagged)]
+    FocusedBlocking(Blocking),
+}
+
+#[derive(Serialize)]
+struct FocusedRequestContext<'a, D> {
+    snapshot: &'a StateSnapshotDescription<D>,
+    focus_key: Option<String>,
+    database_writable: Option<bool>,
+    binding: FocusedRequestBinding,
+    membership: FocusedRequestMembership,
+}
+impl<'a, D> FocusedRequestContext<'a, D> {
+    fn new<N: RequestSession, L: ActivityLock>(
+        snapshot: &'a StateSnapshotDescription<D>,
+        result: &FocusedRequestResult<RequestPoint<N, L>>,
+    ) -> Result<Self>
+    where
+        RequestPoint<N, L>: Serialize,
+    {
+        Ok(Self {
+            snapshot,
+            focus_key: result.focus.as_ref().map(|focus| focus.key()).transpose()?,
+            database_writable: result.database_writable,
+            binding: result.binding,
+            membership: result.membership,
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct DiagnosticContext<'a> {
+    controller_version: u32,
+    parent: &'a DiagnosticCaptureRef,
+    step_id: &'a str,
+    analyzed_at: &'a str,
+    records: u32,
+    checkpoint_records: u32,
+    scope_keys: Vec<&'a str>,
+}
+
+impl<Scope> DiagnosticCaptureDescription<Scope> {
+    /// The original scope bindings, including prior native identities, remain in the authenticated capture.
+    pub fn published_context(&self) -> Result<Value> {
+        serde_json::to_value(DiagnosticContext {
+            controller_version: self.controller_version,
+            parent: &self.parent,
+            step_id: &self.step_id,
+            analyzed_at: &self.analyzed_at,
+            records: self.records,
+            checkpoint_records: self.checkpoint_records,
+            scope_keys: self.scope_bindings.keys().map(String::as_str).collect(),
+        })
+        .map_err(|_| {
+            locate_error!(DeliveryProblem::Integrity.error(), "evidence.diagnostic_projection.context_serialize")
+        })
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+enum PublicRead<'a, D> {
+    SourceReadContext { snapshot: &'a StateSnapshotDescription<D>, focus_key: &'a str, execution_key: String },
+}
+
+impl SourceReadHeader {
+    /// The engine authenticates the execution scope before supplying its public identifier.
+    pub fn published_snapshot<D: Serialize>(
+        &self,
+        snapshot: &StateSnapshotDescription<D>,
+        execution_key: String,
+    ) -> Result<Value> {
+        serde_json::to_value(PublicRead::SourceReadContext { snapshot, focus_key: &self.focus_key, execution_key })
+            .map_err(|_| {
+                locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.source_read_serialize")
+            })
+    }
+}
+
+impl<D: Serialize, Settings: Serialize, Profile: Serialize, N: RequestSession, L: ActivityLock, Scope, Fact>
+    SourceObservation<
+        D,
+        Settings,
+        Profile,
+        FocusedRequestResult<RequestPoint<N, L>>,
+        ActivityBlockingFocusResult<RequestPoint<N, L>>,
+        Scope,
+        Fact,
+    >
+where
+    RequestPoint<N, L>: Serialize,
+{
+    /// Project unscoped observations. A native scope must go through its engine's narrower publication policy.
+    pub fn published_context(&self) -> Result<impl Serialize + '_> {
+        let projected: PublicObservation<'_, D, Settings, Profile, _> = match self {
+            Self::CollectorConnection(value) => PublicObservation::CollectorConnectionContext {
+                attempt: &value.attempt,
+                snapshot_sha256: &value.snapshot_sha256,
+                collector_started_at: &value.observed_from,
+                collector_finished_at: &value.observed_until,
+            },
+            Self::QueryHistory(value) => PublicObservation::QueryHistory(value),
+            Self::SampleHistory { header: SampleHistoryHeader::Retained(value), scope: None } => {
+                PublicObservation::RetainedSamples(value)
+            }
+            Self::EventHistory { history, scope: None } => PublicObservation::RetainedEvents(history),
+            Self::Activity { snapshot, header: None, scope: None } => PublicObservation::Activity(snapshot),
+            Self::Activity {
+                snapshot,
+                header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
+                scope: None,
+            } => PublicObservation::FocusedBlocking(result.published_context(snapshot)?),
+            Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::FileFeed(range)), scope: None } => {
+                PublicObservation::FileFeed {
+                    snapshot,
+                    bytes: range.bytes_read().ok_or_else(|| {
+                        locate_error!(
+                            DeliveryProblem::Integrity.error(),
+                            "evidence.publication_context.file_feed_bytes"
+                        )
+                    })?,
+                    sealed: range.end.sealed,
+                }
+            }
+            Self::Snapshot { snapshot, header: None, scope: None } => PublicObservation::Snapshot(snapshot),
+            Self::Snapshot {
+                snapshot,
+                header: Some(SnapshotCaptureHeader::Acquisition { execution, settings_context }),
+                scope: None,
+            } => PublicObservation::SnapshotAcquisitionContext {
+                snapshot,
+                settings_context: settings_context.as_ref(),
+                acquisition_key: digest(&serde_json::to_vec(execution).map_err(|_| {
+                    locate_error!(
+                        DeliveryProblem::Integrity.error(),
+                        "evidence.publication_context.acquisition_serialize"
+                    )
+                })?),
+                database_writable: execution.database_writable.ok_or_else(|| {
+                    locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.database_writable")
+                })?,
+            },
+            Self::Snapshot {
+                snapshot,
+                header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+                scope: None,
+            } => PublicObservation::LocalResourceContext { snapshot, database_writable: *database_writable },
+            Self::Snapshot {
+                snapshot,
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, result })),
+                scope: None,
+            } => PublicObservation::MaintenanceProgressContext(FocusedRequestContext::new(snapshot, result)?),
+            Self::Snapshot {
+                snapshot,
+                header:
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(profile), result })),
+                scope: None,
+            } => PublicObservation::CurrentRequestWorkContext {
+                profile,
+                context: FocusedRequestContext::new(snapshot, result)?,
+            },
+            Self::DerivedDiagnosis(value) => PublicObservation::DerivedDiagnosis(value),
+            Self::Diagnostics(value) => PublicObservation::DiagnosticContext(value.published_context()?),
+            Self::PagedSnapshot { .. }
+            | Self::Snapshot { .. }
+            | Self::Activity { .. }
+            | Self::SampleHistory { .. }
+            | Self::EventHistory { .. } => {
+                return Err(locate_error!(
+                    DeliveryProblem::Integrity.error(),
+                    "evidence.publication_context.observation"
+                ));
+            }
+        };
+        Ok(projected)
+    }
+}

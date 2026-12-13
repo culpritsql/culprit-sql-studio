@@ -16,6 +16,7 @@ use ts_rs::TS;
 mod admission;
 mod binding;
 mod capture;
+mod publication;
 mod range;
 pub use binding::*;
 pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
