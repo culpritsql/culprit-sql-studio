@@ -41,6 +41,10 @@ fn selected_parser_supplies_typed_node_context_without_copying_cached_runtime_or
     assert_eq!(nodes.len(), 1);
     assert_eq!(nodes[0].kind, culprit_model::plan::NodeKind::Scan);
     assert_eq!(nodes[0].parallel, Some(true));
+    assert!(
+        matches!(&nodes[0].predicate, DefinitionPayload::Available { recompile_on_execution: None, .. }),
+        "an operator predicate is an expression and carries no statement compilation decision",
+    );
     let MssqlCurrentRequestPlan::Observed { plan: DefinitionPayload::Available { sha256, .. }, .. } = native else {
         panic!()
     };
