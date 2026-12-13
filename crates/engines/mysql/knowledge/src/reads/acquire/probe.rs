@@ -13,11 +13,11 @@ pub use declared::{Probe, resolved_database};
 pub async fn probe(conn: &mut impl crate::reads::session::QueryRead, target: Target<'_>) -> Result<Probe> {
     let requested = target.requested_database()?;
     let row = conn
-        .read(&declared::probe_sql(), vec![Value::from(requested.as_str())], 1)
+        .read(&declared::probe_sql(), vec![Value::from(requested)], 1)
         .await?
         .pop()
         .ok_or_else(declared::no_server_information_error)?;
-    let database = resolved_database(&row, &requested)?;
+    let database = resolved_database(&row, requested)?;
     let size =
         query_with(conn, declared::DATABASE_SIZE_SQL, vec![Value::from(database.as_str())]).await?.into_iter().next();
     let uptime = vars::status(conn, &["Uptime"]).await.ok().and_then(|s| s.get("Uptime").copied());
