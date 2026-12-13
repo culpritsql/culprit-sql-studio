@@ -18,10 +18,11 @@ use {
 pub(in crate::telemetry) mod mssql;
 #[cfg(test)]
 use culprit_model::{coverage::SourceState, error::ErrorCode};
+pub(super) use culprit_mssql::dataset::LocalResourceRead;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_postgres_portable::capture::PostgresDataset;
-pub use mssql::{is_cached_runtime, is_mssql_database_catalog};
+pub use mssql::is_cached_runtime;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -37,23 +38,11 @@ pub enum NativeDataset {
 use culprit_protocol::RetainedPointFamily;
 pub type SnapshotDataset = culprit_protocol::DatasetFields<NativeDataset>;
 
-pub(super) enum LocalResourceRead {
-    Catalog,
-    Measurement,
-}
-
 pub(super) fn local_resource_read(snapshot: &StateSnapshotDescription) -> Option<LocalResourceRead> {
     if !snapshot.is_valid() {
         return None;
     }
-    match snapshot.dataset {
-        SnapshotDataset::Cleanup => Some(LocalResourceRead::Measurement),
-        SnapshotDataset::Native(NativeDataset::Mssql(dataset)) if dataset.is_local_resource_measurement() => {
-            Some(LocalResourceRead::Measurement)
-        }
-        dataset if is_mssql_database_catalog(dataset) => Some(LocalResourceRead::Catalog),
-        _ => None,
-    }
+    LocalResourceRead::for_dataset(snapshot.dataset.try_map_native(NativeDataset::mssql)?)
 }
 
 impl From<MysqlDataset> for NativeDataset {

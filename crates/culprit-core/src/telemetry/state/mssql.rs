@@ -12,23 +12,6 @@ pub fn is_cached_runtime(snapshot: SnapshotDataset) -> bool {
     snapshot == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))
 }
 
-/// Existing native SQL Server catalog profiles can retain an exact local database acquisition owner.
-/// This is data-shape eligibility, not live platform, permission, role or source admission.
-pub fn is_mssql_database_catalog(snapshot: SnapshotDataset) -> bool {
-    matches!(
-        snapshot,
-        SnapshotDataset::Tables
-            | SnapshotDataset::Indexes
-            | SnapshotDataset::Partitions
-            | SnapshotDataset::Columns
-            | SnapshotDataset::Statistics
-            | SnapshotDataset::ForeignKeys
-            | SnapshotDataset::CheckConstraints
-            | SnapshotDataset::Objects
-            | SnapshotDataset::Triggers
-    ) || matches!(snapshot, SnapshotDataset::Native(NativeDataset::Mssql(dataset)) if dataset.is_local_catalog())
-}
-
 pub(in crate::telemetry) fn accepts_unscoped_row(
     dataset: MssqlDataset,
     row: &crate::Observation,

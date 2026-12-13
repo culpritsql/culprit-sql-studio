@@ -125,14 +125,8 @@ impl CollectionDescription {
             scope: None,
         } = &self.observation
         {
-            return super::state::local_resource_read(snapshot).is_some_and(|read| match read {
-                super::state::LocalResourceRead::Catalog => {
-                    culprit_mssql::read_sources::owns_local_catalog_partition(&self.target, &self.partition)
-                }
-                super::state::LocalResourceRead::Measurement => true,
-            }) && self.target.database().is_some()
-                && matches!(&self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
-                && self.partition.is_qualified();
+            return super::state::local_resource_read(snapshot)
+                .is_some_and(|read| read.accepts_partition(&self.target, &self.partition));
         }
         if let SourceObservation::Activity {
             snapshot,

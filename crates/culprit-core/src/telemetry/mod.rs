@@ -312,7 +312,6 @@ pub use settings::{
 };
 pub use state::{
     NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription, is_cached_runtime,
-    is_mssql_database_catalog,
 };
 pub use statement_counters::{StatementCounterEvidence, StatementCounterSnapshot};
 pub use subject::{CollectionResource, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, ResourceDiscoveryRequest};

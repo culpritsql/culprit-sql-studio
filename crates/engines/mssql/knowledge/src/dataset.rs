@@ -19,8 +19,6 @@ pub trait DatasetRules: Sized {
     fn permits_plain_capture(self) -> bool;
     fn permits_target(self, target: &CollectionTarget) -> bool;
     fn is_commit_point(&self) -> bool;
-    fn is_local_catalog(&self) -> bool;
-    fn is_local_resource_measurement(&self) -> bool;
 }
 
 impl DatasetRules for MssqlDataset {
@@ -106,13 +104,40 @@ impl DatasetRules for MssqlDataset {
     fn is_commit_point(&self) -> bool {
         matches!(self, Self::DatabasePerformanceCounters | Self::HyperscaleLogComponents)
     }
+}
 
-    fn is_local_catalog(&self) -> bool {
-        matches!(self, Self::IndexOperations | Self::MissingIndexes)
+/// Which local readings may retain a database owner. The reader still has to verify its partition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalResourceRead {
+    Catalog,
+    Measurement,
+}
+
+impl LocalResourceRead {
+    pub fn for_dataset(dataset: DatasetFields<MssqlDataset>) -> Option<Self> {
+        match dataset {
+            DatasetFields::Tables
+            | DatasetFields::Indexes
+            | DatasetFields::Partitions
+            | DatasetFields::Columns
+            | DatasetFields::Statistics
+            | DatasetFields::ForeignKeys
+            | DatasetFields::CheckConstraints
+            | DatasetFields::Objects
+            | DatasetFields::Triggers
+            | DatasetFields::Native(MssqlDataset::IndexOperations | MssqlDataset::MissingIndexes) => {
+                Some(Self::Catalog)
+            }
+            DatasetFields::Cleanup | DatasetFields::Native(MssqlDataset::TaskSpace) => Some(Self::Measurement),
+            _ => None,
+        }
     }
 
-    fn is_local_resource_measurement(&self) -> bool {
-        *self == Self::TaskSpace
+    pub fn accepts_partition(self, target: &CollectionTarget, partition: &SourcePartition) -> bool {
+        target.database().is_some()
+            && matches!(partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
+            && partition.is_qualified()
+            && (self == Self::Measurement || crate::read_sources::owns_local_catalog_partition(target, partition))
     }
 }
 
