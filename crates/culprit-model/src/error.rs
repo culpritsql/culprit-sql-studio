@@ -209,6 +209,38 @@ impl Error {
             .or_else(|| self.hint.clone().map(Message::from))
     }
 
+    /// Record the reason for an auxiliary read failure without copying diagnostic output.
+    /// Only a complete, argument-free catalog sentence can stand in for its failure class.
+    pub fn summary_message(&self) -> Message {
+        if let Some(ErrorDetail::CollectionStopped(stop)) = self.detail {
+            return stop.message();
+        }
+        if let Some(message) =
+            self.localization.as_ref().and_then(|source| source.message.as_ref()).and_then(Self::static_message)
+        {
+            return message;
+        }
+        match self.diagnostic().and_then(|diagnostic| diagnostic.class) {
+            Some(FailureClass::Database { kind, .. }) => kind.message(),
+            Some(FailureClass::Io { kind, .. }) => kind.message(),
+            _ => match self.code {
+                ErrorCode::PermissionDenied | ErrorCode::AuthFailed => DatabaseFailure::Permission.message(),
+                ErrorCode::Timeout => DatabaseFailure::Timeout.message(),
+                ErrorCode::NotFound => DatabaseFailure::MissingObject.message(),
+                _ => DatabaseFailure::Other.message(),
+            },
+        }
+    }
+
+    pub fn summary_hint(&self) -> Option<Message> {
+        Self::static_message(self.localization.as_ref()?.hint.as_ref()?)
+    }
+
+    fn static_message(source: &Message) -> Option<Message> {
+        let Message::Catalog { arguments, .. } = source else { return None };
+        (arguments.is_empty() && source.is_catalog_message()).then(|| source.clone())
+    }
+
     pub fn with_detail(mut self, detail: ErrorDetail) -> Self {
         self.detail = Some(detail);
         self
@@ -425,6 +457,22 @@ pub fn mcp_operation_error(failure: Result<&AdmittedQueryFailure, &Error>) -> se
 mod tests {
     use super::*;
     use crate::error_detail::CollectionStop;
+
+    #[test]
+    fn auxiliary_failure_summaries_exclude_diagnostics_and_keep_the_typed_class() {
+        let private = "private-auxiliary-reply-318";
+        let failure = Error::database(ErrorCode::QueryFailed, DatabaseFailure::Contention, None)
+            .attach_native_detail(private.into())
+            .with_hint(private);
+        assert_eq!(failure.summary_message(), DatabaseFailure::Contention.message());
+        assert_eq!(failure.summary_hint(), None);
+        let stopped = failure.with_detail(ErrorDetail::CollectionStopped(CollectionStop::SourceNotReady));
+        assert_eq!(stopped.summary_message(), CollectionStop::SourceNotReady.message());
+
+        let mut static_reason = Error::new(ErrorCode::Timeout, crate::message!("model.limits.timeout"));
+        static_reason.message = private.into();
+        assert_eq!(static_reason.summary_message(), crate::message!("model.limits.timeout"));
+    }
 
     #[test]
     fn file_errors_keep_paths_local_and_never_repeat_custom_errors() {

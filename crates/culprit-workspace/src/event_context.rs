@@ -133,7 +133,13 @@ impl Timeline<'_> {
                         Ok(events) => events,
                         Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => return Err(error),
                         Err(error) => {
-                            out.notes.push(t!("engine.events.database_events_unavailable", error = &error.message));
+                            out.notes.push(
+                                culprit_model::message!(
+                                    "engine.events.database_events_unavailable",
+                                    error = error.summary_message()
+                                )
+                                .render(),
+                            );
                             Vec::new()
                         }
                     };
@@ -216,7 +222,10 @@ impl Timeline<'_> {
         {
             Ok(events) => events,
             Err(error) => {
-                notes.push(t!("engine.events.saved_events_unavailable", error = &error.message));
+                notes.push(
+                    culprit_model::message!("engine.events.saved_events_unavailable", error = error.summary_message())
+                        .render(),
+                );
                 Vec::new()
             }
         };
