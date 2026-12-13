@@ -54,7 +54,7 @@ pub struct ConnectionOutcomeReport {
     pub observed_rows: u32,
     pub mapped_rows: u32,
     pub entries_limited: bool,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<ConnectionOutcomeEntry>,

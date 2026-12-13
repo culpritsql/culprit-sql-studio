@@ -6,7 +6,7 @@ use culprit_model::{
 use culprit_model::{i18n::Message, message};
 
 pub struct MemoryFailureMeaning {
-    pub title: String,
+    pub title: ReportText,
     pub summary: String,
     pub limitations: Vec<ReportText>,
     pub entries: Vec<RetainedFailureExplanation>,
@@ -37,7 +37,7 @@ pub fn explain(evidence: &MemoryFailureSnapshot, source: Option<&SourceOutcome>)
         Some(SourceState::Collected | SourceState::Empty) => {}
     }
     Ok(MemoryFailureMeaning {
-        title: t!("view.memory_failures.title"),
+        title: culprit_model::message!("view.memory_failures.title").into(),
         summary: if evidence.observations.is_empty() {
             t!("view.memory_failures.summary.empty")
         } else {

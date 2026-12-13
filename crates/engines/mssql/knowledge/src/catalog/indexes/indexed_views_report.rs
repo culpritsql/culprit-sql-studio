@@ -82,7 +82,7 @@ fn report(
         observed_index_rows: 0,
         observed_view_indexes: observed,
         entries_limited: entries.len() < observed as usize,
-        title: t!("view.indexed_views.title"),
+        title: culprit_model::message!("view.indexed_views.title").into(),
         summary,
         qualification: t!("view.indexed_views.qualification"),
         entries,

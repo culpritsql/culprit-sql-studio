@@ -98,7 +98,7 @@ pub fn explain(read: &WaitCounterSnapshot, engine: EngineId) -> Result<WaitCount
         observed_rows: read.observations.len() as u32,
         presented_rows: entries.len() as u32,
         entries_limited,
-        title: t!("view.wait_counters.title"),
+        title: culprit_model::message!("view.wait_counters.title").into(),
         summary: if partial {
             t!("view.wait_counters.summary.partial")
         } else if read.observations.is_empty() {

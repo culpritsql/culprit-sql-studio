@@ -25,7 +25,7 @@ fn wait_report() -> WaitCounterReport {
         observed_rows: 30,
         presented_rows: 30,
         entries_limited: false,
-        title: culprit_model::t!("view.wait_counters.title"),
+        title: culprit_model::message!("view.wait_counters.title").into(),
         summary: culprit_model::t!("view.wait_counters.summary.partial"),
         limitations: vec![culprit_model::t!("view.pool_waits.original")],
         entries: (0..30)

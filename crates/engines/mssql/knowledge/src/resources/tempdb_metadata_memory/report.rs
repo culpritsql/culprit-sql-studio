@@ -112,7 +112,7 @@ pub fn explain_samples(
             .map(str::to_owned),
         native_rows: coverage.records,
         observed_rows: samples.len().try_into().map_err(|_| locate_error!(invalid()))?,
-        title: t!("view.tempdb_metadata_memory.title"),
+        title: culprit_model::message!("view.tempdb_metadata_memory.title").into(),
         summary: if metadata_enabled == Some(false) {
             t!("view.tempdb_metadata_memory.summary.disabled")
         } else if entries.is_empty() {

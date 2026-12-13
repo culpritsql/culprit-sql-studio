@@ -205,7 +205,7 @@ fn project_page_waits(report: &mut PageWaitReport, policy: SqlDisclosure, masker
     let PageWaitReport { source_state: _, source_reason, title, summary, recorded_incident, limitations, entries } =
         report;
     project_source_reason(source_reason, policy, masker);
-    mask_string(title, policy);
+    *title = project_report_text(title, policy, masker);
     mask_string(summary, policy);
     for limitation in limitations {
         *limitation = project_report_text(limitation, policy, masker);
@@ -267,7 +267,7 @@ fn project_query_compilation(report: &mut CompilationReport, policy: SqlDisclosu
         comparison,
     } = report;
     project_source_reason(source_reason, policy, masker);
-    mask_string(title, policy);
+    *title = project_report_text(title, policy, masker);
     mask_string(summary, policy);
     for limitation in limitations {
         *limitation = project_report_text(limitation, policy, masker);
@@ -322,7 +322,7 @@ fn project_page_server_reads(report: &mut PageServerReadReport, policy: SqlDiscl
     } = report;
     mask_string(source, policy);
     project_source_reason(source_reason, policy, masker);
-    mask_string(title, policy);
+    *title = project_report_text(title, policy, masker);
     mask_string(summary, policy);
     mask_strings(limitations, policy);
     *runtime_read = None;

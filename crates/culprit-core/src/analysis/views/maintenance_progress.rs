@@ -45,7 +45,7 @@ pub fn explain(snapshot: &MaintenanceProgressSnapshot, read_complete: bool) -> R
         observed_rows: snapshot.observations.len() as u32,
         binding: snapshot.result.binding,
         membership: snapshot.result.membership,
-        title: t!("view.maintenance_progress.title"),
+        title: culprit_model::message!("view.maintenance_progress.title").into(),
         summary: summary(snapshot),
         limitations,
         entries: snapshot.observations.iter().map(entry).collect::<Result<_>>()?,

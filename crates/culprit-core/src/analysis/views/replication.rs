@@ -85,7 +85,7 @@ pub fn explain_bounded(
         state_rows: state_rows as u32,
         presented_rows: entries.len() as u32,
         entries_limited,
-        title: t!("view.replication.title"),
+        title: culprit_model::message!("view.replication.title").into(),
         summary: t!(
             "view.replication.summary",
             n = snapshot.observations.len(),

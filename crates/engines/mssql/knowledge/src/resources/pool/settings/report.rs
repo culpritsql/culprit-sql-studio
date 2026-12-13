@@ -79,7 +79,7 @@ pub fn unavailable(reason: &Message) -> PoolSettingsReport {
         observed_rows: 0,
         read_complete: false,
         observed_at: None,
-        title: t!("view.pool_settings.title"),
+        title: culprit_model::message!("view.pool_settings.title").into(),
         summary: reason.render(),
         fields: vec![],
         limitations: limitations(),

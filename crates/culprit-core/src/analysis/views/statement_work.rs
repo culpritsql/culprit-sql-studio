@@ -104,7 +104,7 @@ fn explain_with(
             .coverage
             .error_code
             .map(|_| culprit_model::message!("view.statement_work.source_error").into()),
-        title: t!("view.statement_work.title"),
+        title: culprit_model::message!("view.statement_work.title").into(),
         summary: if entries.is_empty() {
             t!("view.statement_work.summary.empty")
         } else {

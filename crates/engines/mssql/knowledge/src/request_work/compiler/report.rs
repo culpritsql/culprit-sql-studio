@@ -77,7 +77,7 @@ pub fn explain_rows(
     Ok(CompilerAdmissionReport {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
-        title: t!("view.compiler_admission.title"),
+        title: culprit_model::message!("view.compiler_admission.title").into(),
         summary: if rows.is_empty() {
             t!("view.compiler_admission.summary.empty")
         } else if waiters.is_empty() {

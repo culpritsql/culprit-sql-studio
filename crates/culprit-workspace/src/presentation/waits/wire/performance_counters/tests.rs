@@ -30,7 +30,7 @@ fn saved_report() -> Report {
         entries_limited: false,
         fields_withheld: false,
         missing_fields: vec![Metric::text("missing field", "unknown")],
-        title: "counter context".into(),
+        title: culprit_model::i18n::ReportText::display_only("counter context"),
         summary: "partial".into(),
         limitations: vec!["shared server, no owner".into()],
         ratios: None,

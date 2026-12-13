@@ -829,7 +829,7 @@ mod tests {
             definition_read: None,
             source_state: Some(SourceState::Collected),
             source_reason: None,
-            title: "Retained compilations".into(),
+            title: culprit_model::i18n::ReportText::display_only("Retained compilations"),
             summary: "Native lifetime entries.".into(),
             limitations: vec![],
             entries: vec![],
@@ -906,7 +906,7 @@ mod tests {
             state_rows: 1,
             presented_rows: 5,
             entries_limited: false,
-            title: "Native replication".into(),
+            title: culprit_model::i18n::ReportText::display_only("Native replication"),
             summary: "Five original points.".into(),
             limitations: vec![
                 "A recorded error is not an application owner.".into(),
@@ -1055,7 +1055,7 @@ mod tests {
     #[test]
     fn cleanup_text_keeps_native_mechanisms_and_source_failures_with_a_bounded_entry_list() {
         let mut report = culprit_model::cleanup_report::CleanupReport {
-            title: "Cleanup evidence".into(),
+            title: culprit_model::i18n::ReportText::display_only("Cleanup evidence"),
             summary: "Eight native observations.".into(),
             sources: vec![SourceOutcome {
                 source: culprit_model::SourceId::parse("cleanup-source").expect("a valid source identifier"),
@@ -1201,7 +1201,7 @@ mod tests {
             incident_input_explanation: incident_input.explanation(),
             source_state: None,
             source_reason: Some(culprit_model::i18n::ReportText::display_only("native source reason")),
-            title: "retained diagnostics".into(),
+            title: culprit_model::i18n::ReportText::display_only("retained diagnostics"),
             summary: "observations are not incident counts".into(),
             limitations: vec![ReportText::display_only("native retained-buffer limitation")],
             entries: vec![],
@@ -1226,7 +1226,7 @@ mod tests {
         let report = MemoryParticipantsReport {
             source_state: Some(SourceState::Partial),
             source_reason: Some(culprit_model::i18n::ReportText::display_only("native ownership remains unresolved")),
-            title: "observed request-memory participants".into(),
+            title: culprit_model::i18n::ReportText::display_only("observed request-memory participants"),
             summary: "one waiter and one reservation".into(),
             limitations: vec![ReportText::display_only("only the recorded observation is covered")],
             admission_resources: vec![],
@@ -1313,7 +1313,7 @@ mod tests {
         let report = PageWaitReport {
             source_state: Some(SourceState::Partial),
             source_reason: Some(culprit_model::i18n::ReportText::display_only("page metadata visibility was partial")),
-            title: "observed page waits".into(),
+            title: culprit_model::i18n::ReportText::display_only("observed page waits"),
             summary: "one original waiter".into(),
             recorded_incident: None,
             limitations: vec![ReportText::display_only("an observed waiter is not a transient latch owner")],
@@ -1357,7 +1357,7 @@ mod tests {
             context: None,
             source_state: Some(SourceState::Partial),
             source_reason: Some(culprit_model::i18n::ReportText::display_only("native source is incomplete")),
-            title: "native statement work".into(),
+            title: culprit_model::i18n::ReportText::display_only("native statement work"),
             summary: "counter points, not a measured interval".into(),
             limitations: vec!["native reset remains unknown".into()],
             entries: (0..8)
