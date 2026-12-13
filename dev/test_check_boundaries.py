@@ -1028,6 +1028,19 @@ class FinalArchitectureTests(unittest.TestCase):
             (root / "Cargo.toml").write_text('[workspace.dependencies]\nculprit-core = "1"\n')
             return self.guard["Workspace"](root)
 
+    def test_cloud_and_query_log_cannot_import_native_reports_under_any_feature(self):
+        for package in ("culprit-cloud", "culprit-querylog"):
+            with self.subTest(package=package):
+                self.assertIn(package, BOUNDARIES.FINAL_ROOTS)
+                self.assertIn("culprit-core", BOUNDARIES.default_rules()[package])
+                workspace = self.fixture()
+                workspace.packages[package] = {
+                    "dependencies": {"reports": {"package": "culprit-core", "optional": True}},
+                    "features": {"restore": ["dep:reports"]},
+                }
+                with self.assertRaisesRegex(RuntimeError, rf"{package} .*forbidden manifest dependencies culprit-core"):
+                    BOUNDARIES.verify_final_manifest_graphs(workspace, {package}, [])
+
     def test_collector_journals_stay_independent_of_native_owners_under_all_features(self):
         for package in ("culprit-collector", "culprit-collector-host"):
             self.assertIn(package, BOUNDARIES.FINAL_SERVICES)
