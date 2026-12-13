@@ -10,7 +10,6 @@ mod temporary;
 mod workers;
 
 pub use execution_profile::CurrentExecutionPrerequisite;
-pub use output_grant::{OutputGrantRetentionReport, OutputGrantRetentionStatus};
 
 /// Validate both the canonical native record and the envelope actually supplied for this receipt.
 fn original_point<'a>(

@@ -5,10 +5,10 @@ use crate::retained_synthesis::checks_synthesis::explanations::source;
 use crate::retained_synthesis::checks_synthesis::queries;
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 
-use crate::telemetry::OutputGrantRetentionStatus;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::locate_error;
 use culprit_mssql::request_work::memory::ExecutionGrantState;
+use culprit_mssql_portable::reports::memory::OutputGrantRetentionStatus;
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &OutputGrantRetentionAnswer,

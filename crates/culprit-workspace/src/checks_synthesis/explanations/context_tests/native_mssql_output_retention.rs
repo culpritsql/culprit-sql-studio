@@ -19,6 +19,7 @@ use culprit_model::{NativeActivityIdentity, error::Result, identity::FocusedRequ
 use culprit_model::{blocking::OutputBlockingStatus, limits::OperationGuard};
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mssql_portable::reports::memory::OutputGrantRetentionStatus;
 use culprit_mssql_provider::native_test_support::{self, OUTPUT_STREAM_ROWS, OutputRetentionFixture, SourceEndpoint};
 use culprit_protocol::{CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
 use culprit_read::cancellation::CollectionCancellation;

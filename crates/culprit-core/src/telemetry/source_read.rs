@@ -29,10 +29,7 @@ mod postgres;
 mod preference;
 pub use preference::SourceReadContextReuse;
 mod readable_secondary_recovery;
-pub use mssql::{
-    CurrentExecutionPrerequisite, MssqlAnswer, MssqlPrerequisite, OutputGrantRetentionReport,
-    OutputGrantRetentionStatus,
-};
+pub use mssql::{CurrentExecutionPrerequisite, MssqlAnswer, MssqlPrerequisite};
 pub use mysql::{MetadataLockContextAnswer, MysqlAnswer, MysqlPrerequisite, reopen_mysql_metadata_lock_answer};
 pub use postgres::{PostgresAnswer, PostgresPrerequisite, TransactionMetadataContinuation};
 pub use readable_secondary_recovery::ReadableSecondaryRecoveryAnswer;
