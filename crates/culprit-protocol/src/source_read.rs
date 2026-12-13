@@ -10,6 +10,7 @@ pub use progress::{EpisodeQuestion, ReadProgress, StoredReport};
 mod policy;
 mod receipt;
 pub use policy::{QuestionDefinition, ReadPolicy, SnapshotQuestion, SnapshotRows};
+pub use receipt::SnapshotReceipts;
 mod scope;
 pub use scope::{ReadAuthority, SharedReadAuthority, SourceReadExecutionScope};
 mod stages;

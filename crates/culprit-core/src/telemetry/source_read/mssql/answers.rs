@@ -26,8 +26,12 @@ impl MssqlAnswer {
                 SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query })
                     if same_query_incarnation(query, &answer.query)),
             Self::WorkerStarvation(_) => true,
-            Self::RelationalInputs(answer) => focus.matches_relational_input_answer(answer),
-            Self::CurrentExecutionProfile(answer) => focus.matches_current_execution_profile_answer(answer),
+            Self::RelationalInputs(answer) => {
+                matches!(&focus.prerequisite, SourceReadPrerequisite::Mssql(proof) if answer.matches_prerequisite(proof))
+            }
+            Self::CurrentExecutionProfile(answer) => {
+                focus.execution_prerequisite().is_some_and(|proof| answer.matches_prerequisite(proof))
+            }
             Self::OutputGrantRetention(answer) => focus.matches_output_grant_answer(answer),
         }
     }

@@ -4,17 +4,16 @@ use crate::telemetry::source_read::{
     SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, invalid, receipts::verify_export,
 };
 use crate::telemetry::{
-    CollectionDescription, ExportedRecord, SnapshotCaptureHeader, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord,
+    CollectionDescription, ExportedRecord, SnapshotCaptureHeader, SourceObservation, TelemetryRecord,
 };
 use culprit_model::Result;
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, source_read::SnapshotReceipts};
 
 pub(in crate::telemetry::source_read) struct SourceReadSnapshot<'a> {
-    pub snapshot: &'a StateSnapshotDescription,
-    pub context: &'a NativeReadContext,
+    pub receipts: SnapshotReceipts,
+    pub records: u32,
     source: &'a CollectionDescription,
-    capture: &'a DiagnosticCaptureRef,
+    rows: &'a [(&'a DiagnosticEvidenceRef, &'a ExportedRecord)],
 }
 
 impl SourceReadFocus {
@@ -24,7 +23,8 @@ impl SourceReadFocus {
         original_source: &CollectionDescription,
         original: &ExportedRecord,
         source: &'a CollectionDescription,
-        capture: &'a DiagnosticCaptureRef,
+        capture: &DiagnosticCaptureRef,
+        rows: &'a [(&'a DiagnosticEvidenceRef, &'a ExportedRecord)],
     ) -> Result<SourceReadSnapshot<'a>> {
         let SourceObservation::Snapshot {
             snapshot,
@@ -34,41 +34,75 @@ impl SourceReadFocus {
         else {
             return Err(culprit_model::locate_error!(invalid()));
         };
-        if self.question != expected || source.observation.source_read_question() != Some(expected) {
+        // The canonical reader can retain a subset only for a native query selection.
+        let declared = snapshot.records as usize;
+        if self.question != expected
+            || source.observation.source_read_question() != Some(expected)
+            || !self.retains_result_rows()
+            || rows.len() > declared
+            || rows.len() < declared && !self.selects_result_rows()
+        {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let execution = SourceReadExecutionScope::from_context(expected, &header.execution)?;
-        if !self.matches_basis(original_source, original, &execution)
+        let basis_context = self
+            .authorized_original_context(original_source, &execution)
+            .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        if !self.matches_original(original_source, original)
             || !source.partition_is_consistent()
-            || !source.observation.covers_request()
             || header.focus_key != self.key()?
             || !capture.is_source_result_for(&self.basis)
             || source.captured_range()?.scope_id != capture.source_scope_id
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        Ok(SourceReadSnapshot { snapshot, context: &header.execution, source, capture })
+        let receipts = SnapshotReceipts {
+            basis: self.basis.as_ref().clone(),
+            basis_context,
+            result: capture.clone(),
+            result_context: header.execution.as_ref().clone(),
+            source_state: snapshot.coverage_state()?,
+        };
+        Ok(SourceReadSnapshot { receipts, records: snapshot.records, source, rows })
     }
 }
 
-impl SourceReadSnapshot<'_> {
+impl<'a> SourceReadSnapshot<'a> {
     /// Canonical validation reconstructs an export. Also verify the actual supplied envelope.
-    pub fn record<'r>(&self, receipt: &DiagnosticEvidenceRef, row: &'r ExportedRecord) -> Result<&'r TelemetryRecord> {
-        if !receipt.belongs_to(self.capture) {
+    fn record<'r>(&self, receipt: &DiagnosticEvidenceRef, row: &'r ExportedRecord) -> Result<&'r TelemetryRecord> {
+        if !receipt.belongs_to(&self.receipts.result) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         verify_export(self.source, receipt, row)?;
         Ok(&row.record)
     }
 
-    pub fn point<'r>(
-        &self,
-        receipt: &DiagnosticEvidenceRef,
-        row: &'r ExportedRecord,
-    ) -> Result<&'r crate::Observation> {
-        let TelemetryRecord::Operational(point) = self.record(receipt, row)? else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        Ok(point)
+    pub fn optional_record(&self) -> Result<Option<(&'a DiagnosticEvidenceRef, &'a TelemetryRecord)>> {
+        match self.rows {
+            [] => Ok(None),
+            [(receipt, row)] if receipt.row_ordinal == 0 => Ok(Some((*receipt, self.record(receipt, row)?))),
+            _ => Err(culprit_model::locate_error!(invalid())),
+        }
+    }
+
+    pub fn optional_point(&self) -> Result<Option<(&'a DiagnosticEvidenceRef, &'a crate::Observation)>> {
+        match self.optional_record()? {
+            Some((receipt, TelemetryRecord::Operational(point))) => Ok(Some((receipt, point))),
+            None => Ok(None),
+            _ => Err(culprit_model::locate_error!(invalid())),
+        }
+    }
+
+    pub fn single_point(&self) -> Result<(&'a DiagnosticEvidenceRef, &'a crate::Observation)> {
+        self.optional_point()?.ok_or_else(|| culprit_model::locate_error!(invalid()))
+    }
+
+    pub fn points(&self) -> impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a crate::Observation)>> + '_ {
+        self.rows.iter().map(|&(receipt, row)| {
+            let TelemetryRecord::Operational(point) = self.record(receipt, row)? else {
+                return Err(culprit_model::locate_error!(invalid()));
+            };
+            Ok((receipt, point))
+        })
     }
 }

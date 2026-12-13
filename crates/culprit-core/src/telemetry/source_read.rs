@@ -280,7 +280,7 @@ impl SourceReadFocus {
         row: &ExportedRecord,
         execution: &SourceReadExecutionScope,
     ) -> bool {
-        self.matches_original_structure(source, row) && self.matches_execution_scope(source, execution)
+        self.matches_original_structure(source, row) && self.authorized_original_context(source, execution).is_some()
     }
 
     pub fn matches_basis(
@@ -289,13 +289,19 @@ impl SourceReadFocus {
         row: &ExportedRecord,
         execution: &SourceReadExecutionScope,
     ) -> bool {
-        self.matches_original(source, row) && self.matches_execution_scope(source, execution)
+        self.matches_original(source, row) && self.authorized_original_context(source, execution).is_some()
     }
 
-    fn matches_execution_scope(&self, source: &CollectionDescription, execution: &SourceReadExecutionScope) -> bool {
-        execution.matches_target(&self.target)
-            && execution.accepts_question(self.question)
-            && self.original_context(source).is_ok_and(|context| execution.matches_original_context(&context))
+    fn authorized_original_context(
+        &self,
+        source: &CollectionDescription,
+        execution: &SourceReadExecutionScope,
+    ) -> Option<NativeReadContext> {
+        if !execution.matches_target(&self.target) || !execution.accepts_question(self.question) {
+            return None;
+        }
+        let context = self.original_context(source).ok()?;
+        execution.matches_original_context(&context).then_some(context)
     }
 }
 

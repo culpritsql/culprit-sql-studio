@@ -1,4 +1,4 @@
-use super::{MssqlPrerequisite, TelemetryRecord};
+use super::super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::MssqlAnswer;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DIAGNOSTIC_CONTROLLER_VERSION,
