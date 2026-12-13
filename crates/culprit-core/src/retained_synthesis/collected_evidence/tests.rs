@@ -865,6 +865,78 @@ impl OriginalProjection<NativeProjection> for BorrowedProjection<'_> {
     }
 }
 
+async fn revision_capture() -> EvidenceCapture {
+    let revision = crate::analysis::incident_history::tests::first();
+    let scope = &revision.episode.scope;
+    let parent = revision.episode.latest.capture_ref();
+    let source = CollectionDescription {
+        target: scope.target.clone(),
+        partition: SourcePartition::Target,
+        source: DIAGNOSTICS_SOURCE.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            controller_version: revision.controller_version,
+            parent: parent.clone(),
+            step_id: digest(b"retained-revision-step"),
+            analyzed_at: revision.analyzed_at.clone(),
+            records: 1,
+            checkpoint_records: 1,
+            scope_bindings: [(scope.key().unwrap(), scope.clone())].into(),
+        }),
+    };
+    let mut checkpoint = DiagnosticCheckpointPart {
+        id: String::new(),
+        controller_version: revision.controller_version,
+        target: scope.target.clone(),
+        input: parent,
+        part: 0,
+        parts: 1,
+        episodes: vec![revision.episode.clone()],
+    };
+    checkpoint.id = checkpoint.expected_id().unwrap();
+    let row = crate::Observation::sample(
+        DIAGNOSTICS_SOURCE,
+        revision.id.clone(),
+        crate::ObservationBody::DiagnosticRevision(Box::new(revision)),
+    );
+    ReadOnlyFixture::capture_selected(
+        source,
+        vec![TelemetryRecord::Operational(row), TelemetryRecord::DiagnosticCheckpoint(checkpoint)],
+        489,
+        "2020-01-01T12:00:02Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn revision_preparation_verifies_the_borrowed_digest_before_owner_admission() {
+    use crate::retained_synthesis::ChecksSynthesizer;
+    use culprit_evidence::original_projection::SelectedOriginals;
+
+    let capture = revision_capture().await;
+    let original = capture.verified_original().unwrap();
+    let service = ChecksSynthesizer::new(Arc::new(crate::analysis::Pipeline::builtin()), "revision-proof").unwrap();
+    let prepare = |input: &BorrowedProjection<'_>, roster: &Roster| {
+        let originals: [&dyn OriginalProjection<NativeProjection>; 1] = [input];
+        let selected = SelectedOriginals::check(&originals).unwrap();
+        service.prepare(selected, roster).map(drop)
+    };
+    let admitted = culprit_portable_roster::builtin_roster();
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let mut borrowed = BorrowedProjection::from_proof(&original);
+    prepare(&borrowed, &admitted).unwrap();
+    assert_owner_refusal(prepare(&borrowed, &excluded).unwrap_err(), &excluded, original.source().target.engine());
+
+    let row = &original.records()[0];
+    borrowed.rows.as_mut().unwrap()[0] =
+        crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"unrelated payload"));
+    for roster in [&admitted, &excluded] {
+        let error = prepare(&borrowed, roster).expect_err("the invalid receipt must fail before roster admission");
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    }
+}
+
 #[tokio::test]
 async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_position() {
     use culprit_evidence::original_projection::references::resolve;

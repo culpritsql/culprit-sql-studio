@@ -11,7 +11,7 @@ use culprit_protocol::{
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
-pub(super) fn first() -> DiagnosticRevision {
+pub(crate) fn first() -> DiagnosticRevision {
     let reference = DiagnosticEvidenceRef {
         capture: CaptureIdentity {
             observation_id: "native-first".into(),
