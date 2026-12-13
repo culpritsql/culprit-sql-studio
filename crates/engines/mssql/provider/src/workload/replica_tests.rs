@@ -28,12 +28,9 @@ async fn selected_secondary_history_keeps_query_plan_lifetime_and_own_original_c
     let mut reader = Reader::new(FakeRead::new(replies("READ_CAPTURE_SECONDARY", catalog)));
     let result = from_query_store(
         &mut reader,
-        &SnapshotOptions {
-            workload_population: Some(NativeIdentity::new("7")),
-            window_minutes: 60,
-            plans: 0,
-            ..Default::default()
-        },
+        &SnapshotOptions { workload_population: Some(NativeIdentity::new("7")), plans: 0, ..Default::default() }
+            .with_window_minutes(60)
+            .unwrap(),
     )
     .await
     .unwrap();
@@ -65,9 +62,12 @@ async fn selected_secondary_history_keeps_query_plan_lifetime_and_own_original_c
 #[tokio::test]
 async fn readable_history_survives_without_a_local_capture_or_complete_workload_claim() {
     let mut reader = Reader::new(FakeRead::new(replies("READ_ONLY", vec![replica(7, 42, None)])));
-    let result = from_query_store(&mut reader, &SnapshotOptions { window_minutes: 60, plans: 0, ..Default::default() })
-        .await
-        .unwrap();
+    let result = from_query_store(
+        &mut reader,
+        &SnapshotOptions { plans: 0, ..Default::default() }.with_window_minutes(60).unwrap(),
+    )
+    .await
+    .unwrap();
     assert_eq!(result.workload.population, Some(NativeIdentity::new("7")));
     assert_eq!(result.workload.total_executions, 2.0);
     assert_eq!(result.workload.queries[0].total_time_ms, 4.0);

@@ -2,6 +2,7 @@
 use crate::{
     Error, ErrorCode, Result,
     resources::{PopulationIntent, ScanRequestSummary},
+    window::WindowMinutes,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -16,7 +17,8 @@ pub struct SnapshotOptions {
     pub workload_population: Option<crate::NativeIdentity>,
     /// How far back to read workload history where the engine keeps it (Query Store), in minutes: `--window 6h` is
     /// 360, the default week 10080.
-    pub window_minutes: u32,
+    #[ts(as = "u32")]
+    pub window_minutes: WindowMinutes,
     /// How many of the heaviest queries to keep in the snapshot.
     pub top_queries: u32,
     /// How many of the heaviest queries to fetch and parse plans for.
@@ -56,7 +58,7 @@ impl Default for SnapshotOptions {
     fn default() -> Self {
         SnapshotOptions {
             workload_population: None,
-            window_minutes: 7 * crate::window::MINUTES_PER_DAY,
+            window_minutes: WindowMinutes::WEEK,
             top_queries: 60,
             plans: 25,
             collect_shared_resources: false,
@@ -75,7 +77,7 @@ impl SnapshotOptions {
         let population =
             if self.workload_population.is_some() { PopulationIntent::Explicit } else { PopulationIntent::Default };
         ScanRequestSummary {
-            window_minutes: self.window_minutes,
+            window_minutes: self.window_in_minutes(),
             top_queries: self.top_queries,
             plans: self.plans,
             population,
@@ -99,25 +101,13 @@ impl SnapshotOptions {
 
     /// The history window in minutes, a minute at least.
     pub fn window_in_minutes(&self) -> u32 {
-        self.window_minutes.max(1)
+        self.window_minutes.minutes()
     }
 
     /// These options with a bounded workload history window (`MIN_WINDOW_MINUTES..=MAX_WINDOW_MINUTES`).
     /// Rejects zero, negative, and above-ceiling values with [`ErrorCode::InvalidInput`] instead of clamping.
     pub fn with_window_minutes(self, minutes: impl TryInto<i128> + std::fmt::Display) -> Result<Self> {
-        let label = format!("{minutes}m");
-        let value =
-            minutes.try_into().map_err(|_| Error::invalid(crate::t!("model.window_input.too_long", text = &label)))?;
-        if value < 0 {
-            return Err(Error::invalid(crate::t!("model.window_input.invalid", text = &label)));
-        }
-        if value < i128::from(crate::window::MIN_WINDOW_MINUTES) {
-            return Err(Error::invalid(crate::t!("model.window_input.empty", text = &label)));
-        }
-        if value > i128::from(crate::window::MAX_WINDOW_MINUTES) {
-            return Err(Error::invalid(crate::t!("model.window_input.too_long", text = &label)));
-        }
-        Ok(SnapshotOptions { window_minutes: value as u32, ..self })
+        Ok(Self { window_minutes: WindowMinutes::checked(minutes)?, ..self })
     }
 }
 
@@ -129,7 +119,7 @@ mod tests {
     fn with_window_minutes_enforces_one_minute_to_ninety_days_without_clamping() {
         for minutes in [crate::window::MIN_WINDOW_MINUTES, 360, crate::window::MAX_WINDOW_MINUTES] {
             let options = SnapshotOptions::default().with_window_minutes(minutes).unwrap();
-            assert_eq!(options.window_minutes, minutes, "minutes={minutes}");
+            assert_eq!(options.window_in_minutes(), minutes, "minutes={minutes}");
         }
         let zero = SnapshotOptions::default().with_window_minutes(0u32).unwrap_err();
         assert_eq!(zero.code, ErrorCode::InvalidInput);
@@ -156,9 +146,16 @@ mod tests {
     #[test]
     fn a_window_is_kept_in_minutes_a_minute_at_least() {
         let six_hours = SnapshotOptions::default().with_window_minutes(360).unwrap();
-        assert_eq!(six_hours.window_minutes, 360);
+        assert_eq!(six_hours.window_in_minutes(), 360);
         assert_eq!(SnapshotOptions::default().window_in_minutes(), 7 * crate::window::MINUTES_PER_DAY);
-        assert_eq!(SnapshotOptions { window_minutes: 0, ..Default::default() }.window_in_minutes(), 1);
+        let encoded = serde_json::to_value(&six_hours).unwrap();
+        assert_eq!(encoded["window_minutes"], 360);
+        assert_eq!(serde_json::from_value::<SnapshotOptions>(encoded.clone()).unwrap(), six_hours);
+        for bad in [0, crate::window::MAX_WINDOW_MINUTES + 1, u32::MAX] {
+            let mut invalid = encoded.clone();
+            invalid["window_minutes"] = serde_json::json!(bad);
+            assert!(serde_json::from_value::<SnapshotOptions>(invalid).is_err());
+        }
     }
     #[test]
     fn shared_resource_collection_requires_an_explicit_request() {

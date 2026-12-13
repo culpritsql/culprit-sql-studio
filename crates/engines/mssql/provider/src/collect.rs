@@ -794,7 +794,7 @@ mod tests {
                 None,
             )),
         };
-        let options = SnapshotOptions { window_minutes: 60, ..Default::default() };
+        let options = SnapshotOptions::default().with_window_minutes(60).unwrap();
         let (part, _) =
             super::collect_workload(&provider, &probe, &options, || Reader::new(&mut native)).await.unwrap();
         assert_eq!(native.closed, 1);

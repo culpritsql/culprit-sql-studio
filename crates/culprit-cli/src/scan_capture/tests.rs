@@ -50,7 +50,7 @@ fn attaching_originals_requires_both_explicit_flags_and_preserves_independent_sc
     .unwrap();
     assert_eq!(parsed.captured.evidence_outbox, Some(PathBuf::from("outbox")));
     assert_eq!(parsed.captured.memory_clerks_capture.as_deref(), Some("observation"));
-    assert_eq!(parsed.snapshot_options().window_minutes, 360);
+    assert_eq!(parsed.snapshot_options().window_in_minutes(), 360);
     assert_eq!(parsed.snapshot_options().top_queries, 12);
     assert_eq!(parsed.snapshot_options().plans, 3);
     assert_eq!(parsed.query_log, Some(PathBuf::from("framework.jsonl")));
@@ -188,7 +188,7 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
     .unwrap();
     let report = observed_scan(&workspace, &parsed).await.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(report.snapshot.options.as_ref().unwrap().window_minutes, 360);
+    assert_eq!(report.snapshot.options.as_ref().unwrap().window_in_minutes(), 360);
     assert_eq!(report.snapshot.options.as_ref().unwrap().plans, 0);
     let original = culprit_core::facts::mssql::memory_clerks(&report.snapshot).unwrap();
     assert_eq!(original.description, source);

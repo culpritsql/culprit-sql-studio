@@ -20,7 +20,7 @@ pub(crate) async fn read(
     // Historical buffers are read locally. Global FDW views can materialize unbounded remote buffers before
     // applying LIMIT. Node identity remains explicit; no local poll claims all cluster history.
     probe.global = false;
-    let options = SnapshotOptions { window_minutes: 5, plans: 0, ..Default::default() };
+    let options = SnapshotOptions { plans: 0, ..Default::default() }.with_window_minutes(5)?;
     match kind {
         Kind::Database => {
             let rows = io.query(&database_counters_sql(probe.oid), 2).await?;

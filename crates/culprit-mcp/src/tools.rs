@@ -194,7 +194,8 @@ macro_rules! with_window {
 
 /// The window a tool reads, in minutes: `window` ("6h", "90m", "2d"), else `window_days`, else none.
 fn window_minutes(window: Option<&str>, window_days: Option<u32>) -> ToolResult<Option<u32>> {
-    use culprit_workspace::window::{WindowMinutes, WindowResolutionError};
+    use culprit_model::window::WindowMinutes;
+    use culprit_workspace::window::WindowResolutionError;
 
     culprit_workspace::window::resolve_window(window, window_days)
         .map(|resolved| resolved.map(WindowMinutes::minutes))

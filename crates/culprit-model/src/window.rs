@@ -9,6 +9,62 @@ pub const MAX_WINDOW_DAYS: u32 = 90;
 /// The longest window a scan reads: 90 days.
 pub const MAX_WINDOW_MINUTES: u32 = MAX_WINDOW_DAYS * MINUTES_PER_DAY;
 
+/// A workload window validated at construction and during wire decoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+#[serde(transparent)]
+pub struct WindowMinutes(u32);
+
+impl WindowMinutes {
+    pub(crate) const WEEK: Self = Self(7 * MINUTES_PER_DAY);
+
+    /// Validate raw minutes at an ingress that must withhold the submitted argument.
+    pub fn from_minutes(minutes: u32) -> Result<Self, String> {
+        Self::bounded(i128::from(minutes), crate::REDACTED_PLACEHOLDER)
+    }
+
+    pub fn from_days(days: u32) -> Result<Self, String> {
+        Self::bounded(i128::from(days) * i128::from(MINUTES_PER_DAY), crate::REDACTED_PLACEHOLDER)
+    }
+
+    pub fn parse(text: &str) -> Result<Self, String> {
+        parse_window_redacted(text).map(Self)
+    }
+
+    pub const fn minutes(self) -> u32 {
+        self.0
+    }
+
+    /// Keep the numeric label for a local option builder, including negative and oversized requests.
+    pub fn checked(minutes: impl TryInto<i128> + std::fmt::Display) -> crate::Result<Self> {
+        let label = format!("{minutes}m");
+        let value = minutes
+            .try_into()
+            .map_err(|_| crate::Error::invalid(crate::t!("model.window_input.too_long", text = &label)))?;
+        Self::bounded(value, &label).map_err(crate::Error::invalid)
+    }
+
+    fn bounded(value: i128, label: &str) -> Result<Self, String> {
+        if value < 0 {
+            return Err(crate::t!("model.window_input.invalid", text = label));
+        }
+        if value < i128::from(MIN_WINDOW_MINUTES) {
+            return Err(crate::t!("model.window_input.empty", text = label));
+        }
+        if value > i128::from(MAX_WINDOW_MINUTES) {
+            return Err(crate::t!("model.window_input.too_long", text = label));
+        }
+        Ok(Self(value as u32))
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for WindowMinutes {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        let raw = <u32 as serde::Deserialize>::deserialize(input)?;
+        Self::from_minutes(raw).map_err(serde::de::Error::custom)
+    }
+}
+
 /// Reads a window written as days, hours and minutes, each at most once and in that order: `6h`, `90m`, `2d`, `1d12h`.
 /// Returns the window in minutes, or a sentence saying what's wrong with it.
 pub fn parse_window(text: &str) -> Result<u32, String> {
@@ -54,13 +110,7 @@ fn parse_window_with_label(text: &str, label: &str) -> Result<u32, String> {
     if !digits.is_empty() || last_unit.is_none() {
         return Err(invalid());
     }
-    if total == 0 {
-        return Err(crate::t!("model.window_input.empty", text = label));
-    }
-    if total > u64::from(MAX_WINDOW_MINUTES) {
-        return Err(crate::t!("model.window_input.too_long", text = label));
-    }
-    Ok(total as u32)
+    WindowMinutes::bounded(i128::from(total), label).map(WindowMinutes::minutes)
 }
 
 /// The shortest exact way to write a window: `7d`, `6h`, `36h`, `90m`. It names the latest-scan pointer of each window,

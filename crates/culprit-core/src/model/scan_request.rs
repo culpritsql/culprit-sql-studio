@@ -26,16 +26,17 @@ impl RecordedScanRequest {
         Self { scan_request, native_workload_selector }
     }
 
-    pub(super) fn into_options(self) -> Result<Option<SnapshotOptions>, &'static str> {
+    pub(super) fn into_options(self) -> Result<Option<SnapshotOptions>, String> {
         if self.scan_request.as_ref().is_some_and(|summary| summary.population == PopulationIntent::Explicit)
             != self.native_workload_selector.is_some()
         {
-            return Err("the recorded population intent does not match the native workload selector");
+            return Err("the recorded population intent does not match the native workload selector".into());
         }
 
-        Ok(self.scan_request.map(|summary| SnapshotOptions {
+        let Some(summary) = self.scan_request else { return Ok(None) };
+        Ok(Some(SnapshotOptions {
             workload_population: self.native_workload_selector,
-            window_minutes: summary.window_minutes,
+            window_minutes: culprit_model::window::WindowMinutes::from_minutes(summary.window_minutes)?,
             top_queries: summary.top_queries,
             plans: summary.plans,
             collect_shared_resources: summary.collect_shared_resources,
@@ -80,6 +81,16 @@ mod tests {
             assert_eq!(encoded.get("native_workload_selector").is_some(), population == Some("explicit"));
             let restored = deserialize(encoded.clone()).unwrap();
             assert_eq!(serialize(&restored, serde_json::value::Serializer).unwrap(), encoded);
+        }
+    }
+
+    #[test]
+    fn a_recorded_window_is_checked_before_it_can_be_replayed() {
+        let request = serialize(&Some(SnapshotOptions::default()), serde_json::value::Serializer).unwrap();
+        for bad in [0, culprit_model::window::MAX_WINDOW_MINUTES + 1, u32::MAX] {
+            let mut invalid = request.clone();
+            invalid["scan_request"]["window_minutes"] = json!(bad);
+            assert!(deserialize(invalid).is_err());
         }
     }
 

@@ -47,7 +47,7 @@ pub(super) async fn read(
             );
             let workload = crate::workload::from_query_store(
                 &mut reader,
-                &SnapshotOptions { window_minutes: 60, plans: 16, top_queries: 128, ..Default::default() },
+                &SnapshotOptions { plans: 16, top_queries: 128, ..Default::default() }.with_window_minutes(60).unwrap(),
             )
             .await?;
             Ok((server, workload))

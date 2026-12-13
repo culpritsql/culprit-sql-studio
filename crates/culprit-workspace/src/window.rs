@@ -6,6 +6,7 @@
 //!   and provider reads) rejects out-of-range values with a typed error. Nothing is clamped silently.
 
 use culprit_core::Error;
+use culprit_model::window::WindowMinutes;
 pub use culprit_model::window::{MAX_WINDOW_DAYS, MAX_WINDOW_MINUTES, MIN_WINDOW_MINUTES, MINUTES_PER_DAY};
 
 /// Shortest accepted `--since` lookback in hours: 1 minute (`1/60` hour).
@@ -18,38 +19,6 @@ pub const MIN_WAIT_SAMPLE_SECONDS: u32 = 1;
 pub const MAX_WAIT_SAMPLE_SECONDS: u32 = 60;
 /// Longest accepted live wait sample duration in seconds on MCP agent surfaces.
 pub const MAX_AGENT_WAIT_SAMPLE_SECONDS: u32 = 30;
-
-/// A workload history window guaranteed to lie within `MIN_WINDOW_MINUTES..=MAX_WINDOW_MINUTES`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WindowMinutes(u32);
-
-impl WindowMinutes {
-    /// Validate a raw minute count in `1..=MAX_WINDOW_MINUTES`, returning the same localized error as text input.
-    pub fn from_minutes(minutes: u32) -> Result<Self, String> {
-        if (MIN_WINDOW_MINUTES..=MAX_WINDOW_MINUTES).contains(&minutes) {
-            return Ok(Self(minutes));
-        }
-        culprit_model::window::parse_window_redacted(&format!("{minutes}m")).map(Self)
-    }
-
-    /// Validate a raw whole-day count in `1..=MAX_WINDOW_DAYS`, returning the same localized error as text input.
-    pub fn from_days(days: u32) -> Result<Self, String> {
-        if (1..=MAX_WINDOW_DAYS).contains(&days) {
-            return Ok(Self(days * MINUTES_PER_DAY));
-        }
-        culprit_model::window::parse_window_redacted(&format!("{days}d")).map(Self)
-    }
-
-    /// Parse a human window string (`6h`, `90m`, `2d`, `1d12h`), rejecting `0` and `> 90d`.
-    pub fn parse(text: &str) -> Result<Self, String> {
-        culprit_model::window::parse_window_redacted(text).map(Self)
-    }
-
-    /// The bounded window in minutes (`1..=129_600`).
-    pub const fn minutes(self) -> u32 {
-        self.0
-    }
-}
 
 /// Failure when resolving mutually exclusive `window` text and `window_days`.
 #[derive(Clone, Debug, PartialEq, Eq)]

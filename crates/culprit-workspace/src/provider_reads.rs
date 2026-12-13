@@ -4,30 +4,16 @@ use culprit_core::{
 };
 use culprit_model::Roster;
 
-pub(crate) fn scan_options(
-    options: &culprit_core::SnapshotOptions,
-) -> culprit_core::Result<std::borrow::Cow<'_, culprit_core::SnapshotOptions>> {
-    crate::window::WindowMinutes::from_minutes(options.window_minutes).map_err(culprit_core::Error::invalid)?;
-    Ok(std::borrow::Cow::Borrowed(options))
-}
-
-#[cfg(test)]
 #[test]
-fn shared_scan_boundary_clamps_only_oversized_windows() {
+fn shared_scan_boundary_rejects_bad_windows_before_provider_work() {
+    let options = culprit_core::SnapshotOptions { top_queries: 13, ..Default::default() };
     for bad in [0, culprit_core::MAX_WINDOW_MINUTES + 1, u32::MAX] {
-        let options = culprit_core::SnapshotOptions { window_minutes: bad, top_queries: 13, ..Default::default() };
-        assert!(scan_options(&options).is_err(), "window_minutes={bad} must be rejected");
+        let error = options.clone().with_window_minutes(bad).unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
     }
-    let at_limit = culprit_core::SnapshotOptions {
-        window_minutes: culprit_core::MAX_WINDOW_MINUTES,
-        top_queries: 13,
-        ..Default::default()
-    };
-    let checked = scan_options(&at_limit).unwrap();
-    assert_eq!(checked.window_in_minutes(), culprit_core::MAX_WINDOW_MINUTES);
-    assert_eq!(checked.top_queries, 13);
-    assert!(matches!(scan_options(&at_limit).unwrap(), std::borrow::Cow::Borrowed(_)));
-    assert!(matches!(scan_options(&Default::default()).unwrap(), std::borrow::Cow::Borrowed(_)));
+    let at_limit = options.with_window_minutes(culprit_core::MAX_WINDOW_MINUTES).unwrap();
+    assert_eq!(at_limit.window_in_minutes(), culprit_core::MAX_WINDOW_MINUTES);
+    assert_eq!(at_limit.top_queries, 13);
 }
 
 /// Keep the native receipt and finalization while withholding a server that does not own this route.
