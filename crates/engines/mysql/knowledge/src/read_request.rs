@@ -23,11 +23,9 @@ pub enum ReadKind {
     Snapshot(Recipe),
 }
 
-impl ReadKind {
-    pub fn is_settings(self) -> bool {
-        matches!(self, Self::Snapshot(Recipe::Settings))
-    }
+mod catalog;
 
+impl ReadKind {
     pub fn profile(self, id: &str) -> bool {
         matches!(
             (id, self),
@@ -50,6 +48,10 @@ pub struct ReadDeclaration {
 }
 
 impl ReadDeclaration {
+    pub fn is_profiled_baseline(&self) -> bool {
+        self.purpose == culprit_protocol::RecipePurpose::Baseline && self.kind.profile(self.id)
+    }
+
     pub fn capture_budget(&self, requested: &CollectionBudget) -> Result<CollectionBudget> {
         let admitted = requested.intersection(&self.budget);
         admitted.validate()?;
