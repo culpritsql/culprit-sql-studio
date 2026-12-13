@@ -5,6 +5,7 @@ use crate::collector::{
 };
 use culprit_admission::SourceGate;
 use culprit_model::{error::Result, plan::digest};
+use culprit_protocol::connection_control::CollectorCaptureOutcome;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxCaptureState, ReadConnectionOutcome,
     ReadConnectionStage, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt,

@@ -1,212 +1,40 @@
-//! Collector-owned outcomes of existing configured-route attempts. These are never native availability samples.
-use culprit_protocol::CollectorConnectionOutcome;
-
-use super::{CollectionDescription, Deserialize, Result, Serialize, SourceObservation, TS};
-use culprit_model::error::ErrorCode;
-use culprit_model::{
-    CaptureIdentity,
-    error_detail::CollectionStop,
-    plan::digest,
-    time::{ObservationBounds, SourceContinuity, canonical_time},
-    valid_digest,
+//! Bind a collector control record to its authenticated native or configured source.
+use super::{CollectionDescription, SourceObservation};
+use culprit_model::{Result, time::SourceContinuity};
+use culprit_protocol::connection_control::{
+    COLLECTOR_CONNECTION_SOURCE, CollectorConnectionDescription, CollectorConnectionNativeLink,
+    CollectorConnectionObservation,
 };
-use culprit_protocol::{
-    CollectionStatus, CollectionTarget, OutboxCaptureState, ReadConnectionOutcome, ReadConnectionPhase,
-    ReadConnectionStage, ReadConnectionUse, ReadConnectionWork, SourcePartition, SourceWorkState,
-    collector_fleet::DiagnosticAttemptReceipt,
-};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
-pub const COLLECTOR_CONNECTION_SOURCE: &str = "collector-connection-control";
-pub const MAX_CONNECTION_CONTROL_BYTES: usize = 64 * 1024;
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum CollectorCaptureOutcome {
-    /// The API returned a manifest; its original status is retained independently.
-    Returned,
-    Failed {
-        code: ErrorCode,
-    },
-    /// The process did not retain the original API result. Recovery must not reconstruct it from a stop label.
-    Unknown,
-}
-
-/// An opaque link copied only from the same original authenticated native description, never a new admission proof.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct CollectorConnectionNativeLink {
-    pub resource_id: String,
-    pub source_scope_id: String,
-}
-impl CollectorConnectionNativeLink {
-    pub fn from_original(source: &CollectionDescription) -> Result<Option<Self>> {
-        if !source.partition_is_consistent()
-            || !source.is_partition_qualified()
-            || matches!(source.target, CollectionTarget::ConfiguredConnection(_))
-            || source
-                .target
-                .database()
-                .is_some_and(|database| database.incarnation.as_deref().is_none_or(str::is_empty))
+impl CollectionDescription {
+    pub fn native_connection_link(&self) -> Result<Option<CollectorConnectionNativeLink>> {
+        if !self.partition_is_consistent()
+            || !self.is_partition_qualified()
+            || matches!(self.target, CollectionTarget::ConfiguredConnection(_))
+            || self.target.database().is_some_and(|database| database.incarnation.as_deref().is_none_or(str::is_empty))
         {
             return Ok(None);
         }
-        Ok(Some(Self {
-            resource_id: source.target.telemetry_id()?,
-            source_scope_id: source.captured_range()?.scope_id,
+        Ok(Some(CollectorConnectionNativeLink {
+            resource_id: self.target.telemetry_id()?,
+            source_scope_id: self.captured_range()?.scope_id,
         }))
     }
-    fn is_valid(&self) -> bool {
-        valid_digest(&self.resource_id) && valid_digest(&self.source_scope_id)
-    }
-}
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct CollectorConnectionDescription {
-    pub attempt: CaptureIdentity,
-    /// Hash of the exact frozen collector control row, not a native source/body receipt.
-    pub snapshot_sha256: String,
-    pub observed_from: String,
-    pub observed_until: String,
-}
-impl CollectorConnectionDescription {
-    pub fn is_valid(&self) -> bool {
-        self.attempt.is_valid()
-            && self.attempt.revision.is_some()
-            && valid_digest(&self.snapshot_sha256)
-            && canonical_time(&self.observed_from).is_ok()
-            && canonical_time(&self.observed_until).is_ok()
+    pub(super) fn connection_attempt_header(&self) -> Option<&CollectorConnectionDescription> {
+        let SourceObservation::CollectorConnection(header) = &self.observation else { return None };
+        (header.is_valid()
+            && self.source == COLLECTOR_CONNECTION_SOURCE
+            && matches!(&self.target, CollectionTarget::ConfiguredConnection(target) if target.is_valid())
+            && self.partition == SourcePartition::Target
+            && self.continuity == SourceContinuity::Unverified)
+            .then_some(header)
     }
-    pub fn matches_source(&self, source: &CollectionDescription) -> bool {
-        self.is_valid()
-            && source.source == COLLECTOR_CONNECTION_SOURCE
-            && matches!(&source.target, CollectionTarget::ConfiguredConnection(target) if target.is_valid())
-            && source.partition == SourcePartition::Target
-            && source.continuity == SourceContinuity::Unverified
-    }
-}
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum CollectorConnectionOriginalEvidence {
-    NoNativeEvidence,
-    MayContainNativeEvidence,
-    ManifestUnavailable,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct CollectorConnectionObservation {
-    /// Original allocated attempt. A missing digest explicitly means no terminal native manifest was sealed.
-    pub original: DiagnosticAttemptReceipt,
-    pub original_state: OutboxCaptureState,
-    pub original_status: Option<CollectionStatus>,
-    pub original_evidence: CollectorConnectionOriginalEvidence,
-    pub source_work: SourceWorkState,
-    pub collector_outcome: CollectorCaptureOutcome,
-    pub collector_started_at: String,
-    /// Original terminal/recovery observation clock; not a server timestamp or outage onset.
-    pub collector_finished_at: String,
-    /// Original monotonic API lifetime only. None after interruption; never subtract wall clocks to fill it.
-    pub collector_elapsed_ms: Option<f64>,
-    /// Existing bounded recorder. Missing instrumentation remains unknown, never a successful zero-work attempt.
-    pub connections: Option<ReadConnectionWork>,
-    pub original_source_queries: Option<u32>,
-    pub native: Option<CollectorConnectionNativeLink>,
-}
-impl CollectorConnectionObservation {
-    pub fn is_valid(&self) -> bool {
-        self.original.is_valid()
-            && self.original.capture.revision.is_some()
-            && !matches!(self.original_state, OutboxCaptureState::Capturing | OutboxCaptureState::Evicting)
-            && canonical_time(&self.collector_started_at).is_ok()
-            && canonical_time(&self.collector_finished_at).is_ok()
-            && self.collector_elapsed_ms.is_none_or(|ms| ms.is_finite() && ms >= 0.0)
-            && (self.original.manifest_sha256.is_some() == self.original_status.is_some())
-            && self.connections.as_ref().is_none_or(ReadConnectionWork::is_valid)
-            && self.native.as_ref().is_none_or(CollectorConnectionNativeLink::is_valid)
-            && match self.original_evidence {
-                CollectorConnectionOriginalEvidence::ManifestUnavailable => self.original.manifest_sha256.is_none(),
-                CollectorConnectionOriginalEvidence::NoNativeEvidence => {
-                    self.original.manifest_sha256.is_some() && self.native.is_none()
-                }
-                CollectorConnectionOriginalEvidence::MayContainNativeEvidence => {
-                    self.original.manifest_sha256.is_some()
-                }
-            }
-            && (self.original.manifest_sha256.is_some()
-                || (self.original_status.is_none()
-                    && self.connections.is_none()
-                    && self.original_source_queries.is_none()
-                    && self.native.is_none()))
-            && (self.collector_outcome != CollectorCaptureOutcome::Unknown || self.collector_elapsed_ms.is_none())
-            && !(self.original_state == OutboxCaptureState::Ready && self.original.manifest_sha256.is_none())
+    pub fn accepts_connection_attempt(&self, row: &CollectorConnectionObservation) -> bool {
+        self.connection_attempt_header().is_some_and(|header| row.matches_attempt(header))
     }
-    pub fn snapshot_sha256(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        Ok(digest(&serde_json::to_vec(self).map_err(|_| culprit_model::locate_error!(invalid()))?))
-    }
-    pub fn fits_source(&self, source: &CollectionDescription) -> bool {
-        matches!(&source.observation, SourceObservation::CollectorConnection(header)
-            if header.matches_source(source) && header.attempt == self.original.capture
-                && header.observed_from == self.collector_started_at && header.observed_until == self.collector_finished_at
-                && self.snapshot_sha256().ok().as_ref() == Some(&header.snapshot_sha256))
-    }
-    /// This describes Culprit's recorded connection work, never native health or the configured fleet's availability.
-    pub fn connection_outcome(&self) -> CollectorConnectionOutcome {
-        let Some(work) = &self.connections else { return CollectorConnectionOutcome::Unknown };
-        if !self.is_valid() || self.source_work != SourceWorkState::Quiescent || work.has_unconfirmed_work() {
-            return CollectorConnectionOutcome::Unknown;
-        }
-        let phases = || work.attempts.iter().flat_map(|attempt| &attempt.phases);
-        if phases().any(|phase| matches!(phase.outcome, ReadConnectionOutcome::Failed { .. })) {
-            return CollectorConnectionOutcome::Failure;
-        }
-        if !work.has_complete_observation_roster()
-            || work.attempts.is_empty()
-            || phases().any(|phase| matches!(phase.outcome, ReadConnectionOutcome::Stopped { .. }))
-        {
-            return CollectorConnectionOutcome::Unknown;
-        }
-        if work.attempts.iter().all(|attempt| {
-            attempt.reader_generation.is_some()
-                && attempt.connection_use != ReadConnectionUse::Unknown
-                && attempt.phases.first().is_some_and(|phase| phase.outcome == ReadConnectionOutcome::Completed)
-        }) && (phases().any(|phase| {
-            phase.stage == ReadConnectionStage::FirstQuery && phase.outcome == ReadConnectionOutcome::Completed
-        }) || (self.original_status == Some(CollectionStatus::Complete)
-            && self.collector_outcome == CollectorCaptureOutcome::Returned))
-        {
-            CollectorConnectionOutcome::Success
-        } else {
-            CollectorConnectionOutcome::Unknown
-        }
-    }
-    /// Wall-clock regressions stay visible; monotonic durations remain their original independent evidence.
-    pub fn ordered_collector_clocks(&self) -> bool {
-        ObservationBounds::new(&self.collector_started_at, &self.collector_finished_at).is_some()
-            && self.connections.as_ref().is_none_or(|work| {
-                work.attempts
-                    .iter()
-                    .flat_map(|attempt| &attempt.phases)
-                    .all(ReadConnectionPhase::has_ordered_client_clocks)
-            })
-    }
-}
-fn invalid() -> culprit_model::error::Error {
-    CollectionStop::InvalidPage.error()
 }
 
 #[cfg(test)]

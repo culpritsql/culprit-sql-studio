@@ -48,6 +48,7 @@ pub use diagnostic_capture::{
     DiagnosticCheckpointPart, DiagnosticInputIneligibility, DiagnosticLifecycle, DiagnosticScopeKey,
 };
 mod diagnostic_restore;
+pub mod diagnostic_revision;
 mod file_feed;
 mod fleet_lifecycle;
 mod incident_read;
@@ -87,6 +88,7 @@ pub use query_history::{
 };
 mod dataset;
 pub use dataset::{DatasetFields, DeclaredDataset, NativeDatasetRules};
+pub mod connection_control;
 pub mod recipes;
 mod request;
 pub mod request_work;

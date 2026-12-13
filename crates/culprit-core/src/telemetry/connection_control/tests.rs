@@ -1,15 +1,18 @@
-use super::{
-    COLLECTOR_CONNECTION_SOURCE, CaptureIdentity, CollectionDescription, CollectionStatus, CollectionStop,
-    CollectionTarget, CollectorCaptureOutcome, CollectorConnectionDescription, CollectorConnectionObservation,
-    CollectorConnectionOriginalEvidence, DiagnosticAttemptReceipt, ErrorCode, OutboxCaptureState,
-    ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork, SourceContinuity,
-    SourceObservation, SourcePartition, SourceWorkState, digest,
-};
+use super::{CollectionDescription, CollectionTarget, SourceContinuity, SourceObservation, SourcePartition};
 use crate::telemetry::ConfiguredConnectionIdentityExt;
 use crate::telemetry::{CollectionRequest, CollectionSelection};
+use culprit_model::{CaptureIdentity, error::ErrorCode, error_detail::CollectionStop, plan::digest};
 use culprit_model::{CaptureRevision, ConfiguredConnectionIdentity, NativeQueryIdentity};
 use culprit_protocol::CollectorConnectionOutcome;
+use culprit_protocol::connection_control::{
+    COLLECTOR_CONNECTION_SOURCE, CollectorCaptureOutcome, CollectorConnectionDescription,
+    CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
+};
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
+use culprit_protocol::{
+    CollectionStatus, OutboxCaptureState, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse,
+    ReadConnectionWork, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt,
+};
 use culprit_protocol::{CollectionSubject, NativeReadContext, TelemetrySemantics, TelemetryStream};
 use culprit_read::ReadConnectionRecorder;
 
@@ -174,7 +177,7 @@ fn configured_control_cannot_be_rebound_to_database_native_rows_or_other_subject
         None,
     ));
     assert!(!source.partition_is_consistent());
-    assert!(!row.fits_source(&source));
+    assert!(!source.accepts_connection_attempt(&row));
 }
 #[test]
 fn client_clock_regression_keeps_original_monotonic_duration_and_changes_the_snapshot_identity() {

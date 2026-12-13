@@ -8,6 +8,9 @@ use culprit_model::{
 };
 use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::connection_control::{
+    CollectorCaptureOutcome, CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
+};
 use culprit_protocol::{
     CollectionStatus, CollectorConnectionOutcome, OutboxCaptureState, OutboxLimits, ReadConnectionOutcome,
     ReadConnectionStage, ReadConnectionUse, SourceShutdown, SourceWorkState, TelemetryStream,
@@ -189,7 +192,7 @@ async fn record(outbox: &mut Outbox, root: &Path, identity: &CaptureIdentity) ->
     let export: ExportedRecord = serde_json::from_slice(bytes.strip_suffix(b"\n").unwrap()).unwrap();
     let TelemetryRecord::CollectorConnection(row) = export.record else { panic!("canonical collector control row") };
     assert_eq!(manifest.description.as_ref().unwrap().target.database(), None);
-    assert!(row.fits_source(manifest.description.as_ref().unwrap()));
+    assert!(manifest.description.as_ref().unwrap().accepts_connection_attempt(&row));
     *row
 }
 #[tokio::test]

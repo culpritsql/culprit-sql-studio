@@ -2,6 +2,7 @@
 
 use culprit_admission::SourceGate;
 use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::connection_control::CollectorCaptureOutcome;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, TelemetryStream,
 };

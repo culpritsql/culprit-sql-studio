@@ -1,98 +1,105 @@
-//! One closed, nonrecursive reference walk for local synthesis and warehouse incident assembly.
-//! Naming an original is not authentication; each caller retains its existing verified read/session owner.
-
-use crate::telemetry::*;
-use culprit_model::error::Result;
-use culprit_model::error_detail::DeliveryProblem;
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
-use std::collections::BTreeSet;
-
-use culprit_protocol::{
-    DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
+//! Bind original evidence roles once for both immutable diagnostic revisions and warehouse ancestry.
+use crate::telemetry::{
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticInvestigationEvent,
+    DiagnosticInvestigationOutcome, DiagnosticRecoveryProof, MAX_DIAGNOSTIC_INPUTS, SourceReadStageState,
 };
-impl DiagnosticRevision {
-    pub fn referenced_evidence(&self) -> Result<Vec<DiagnosticAncestryReference<'_>>> {
-        if !self.is_valid() {
-            return Err(DeliveryProblem::Integrity.error());
+use culprit_model::Result;
+use culprit_protocol::{
+    DiagnosticAncestryRole as Role,
+    diagnostic_revision::{RevisionEpisode, RevisionEvent, RevisionEvidence},
+};
+
+impl RevisionEvent<DiagnosticEpisode> for DiagnosticInvestigationEvent {
+    fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
+        Self::matches_episode(self, episode)
+    }
+
+    fn key(&self) -> Result<String> {
+        Self::key(self)
+    }
+}
+
+impl RevisionEpisode<DiagnosticInvestigationEvent> for DiagnosticEpisode {
+    const CONTROLLER_VERSION: u32 = DIAGNOSTIC_CONTROLLER_VERSION;
+    const MAX_INPUTS: usize = MAX_DIAGNOSTIC_INPUTS;
+
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
+    }
+
+    fn accepts_successor(&self, next: &Self) -> bool {
+        self.id == next.id
+            && self.first == next.first
+            && self.signal == next.signal
+            && self.accepts_source_read_transition(next)
+    }
+
+    fn revision(&self) -> &str {
+        &self.revision
+    }
+
+    fn advance_to(&mut self, revision: u64) {
+        self.revision = revision.to_string();
+    }
+
+    fn event_key(&self) -> Option<&str> {
+        self.investigation_event.as_deref()
+    }
+
+    fn install_event(&mut self, key: String) {
+        self.investigation_event = Some(key);
+    }
+
+    fn visit_originals<'a>(
+        &'a self,
+        event: Option<&'a DiagnosticInvestigationEvent>,
+        walk: &mut RevisionEvidence<'a>,
+    ) -> Result<()> {
+        walk.related(Role::FirstObservation, &self.first)?;
+        walk.input(Role::LatestObservation, &self.latest)?;
+        if let Some(peak) = &self.peak {
+            walk.related(Role::PeakObservation, peak)?;
         }
-        let mut walk = References::default();
-        for reference in &self.inputs {
-            walk.record(DiagnosticAncestryRole::Input, reference)?;
+        for reference in self.signal.references() {
+            walk.input(Role::SignalEvidence, reference)?;
         }
-        let episode = &self.episode;
-        walk.record(DiagnosticAncestryRole::FirstObservation, &episode.first)?;
-        walk.record(DiagnosticAncestryRole::LatestObservation, &episode.latest)?;
-        if let Some(peak) = &episode.peak {
-            walk.record(DiagnosticAncestryRole::PeakObservation, peak)?;
-        }
-        for reference in episode.signal.references() {
-            walk.record(DiagnosticAncestryRole::SignalEvidence, reference)?;
-        }
-        if let Some(report) = &episode.report {
+        if let Some(report) = &self.report {
             for reference in report.references() {
-                walk.record(DiagnosticAncestryRole::ReportedEvidence, reference)?;
+                walk.input(Role::ReportedEvidence, reference)?;
             }
         }
-        for stage in episode.source_reads.iter() {
+        for stage in self.source_reads.iter() {
             for reference in stage.focus.references() {
-                walk.record(DiagnosticAncestryRole::SourceBasis, reference)?;
+                walk.input(Role::SourceBasis, reference)?;
             }
             if let Some(result) = stage.result() {
-                walk.capture(DiagnosticAncestryRole::SourceResult, result)?;
+                walk.capture(Role::SourceResult, result)?;
             }
             if let SourceReadStageState::Answered { answer } = &stage.state {
                 for reference in answer.references() {
-                    walk.record(DiagnosticAncestryRole::AnswerEvidence, reference)?;
+                    walk.input(Role::AnswerEvidence, reference)?;
                 }
             }
         }
-        if let Some(proof) = &episode.recovery {
-            walk.capture(DiagnosticAncestryRole::Recovery, proof.capture())?;
+        if let Some(proof) = &self.recovery {
+            walk.capture(Role::Recovery, proof.capture())?;
             if let Some(reference) = proof.observation() {
-                walk.record(DiagnosticAncestryRole::Recovery, reference)?;
+                walk.input(Role::Recovery, reference)?;
             }
             if let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof {
-                walk.record(DiagnosticAncestryRole::Recovery, parent)?;
+                walk.related(Role::Recovery, parent)?;
             }
         }
-        if let Some(event) = &self.investigation {
+        if let Some(event) = event {
             for reference in event.intent.focus.references() {
-                walk.record(DiagnosticAncestryRole::Investigation, reference)?;
+                walk.input(Role::Investigation, reference)?;
             }
             if let DiagnosticExecutionBinding::Shared { owner } = &event.intent.execution {
-                walk.record(DiagnosticAncestryRole::SharedExecutionOwner, owner)?;
+                walk.input(Role::SharedExecutionOwner, owner)?;
             }
             if let DiagnosticInvestigationOutcome::Captured { capture } = &event.outcome {
-                walk.capture(DiagnosticAncestryRole::Investigation, capture)?;
+                walk.capture(Role::Investigation, capture)?;
             }
-        }
-        Ok(walk.values)
-    }
-}
-#[derive(Default)]
-struct References<'a> {
-    values: Vec<DiagnosticAncestryReference<'a>>,
-    keys: BTreeSet<(DiagnosticAncestryRole, bool, String)>,
-}
-impl<'a> References<'a> {
-    fn record(&mut self, role: DiagnosticAncestryRole, reference: &'a DiagnosticEvidenceRef) -> Result<()> {
-        self.insert(role, true, reference.key()?, DiagnosticAncestryTarget::Record(reference))
-    }
-    fn capture(&mut self, role: DiagnosticAncestryRole, capture: &'a DiagnosticCaptureRef) -> Result<()> {
-        self.insert(role, false, capture.key()?, DiagnosticAncestryTarget::Capture(capture))
-    }
-    fn insert(
-        &mut self,
-        role: DiagnosticAncestryRole,
-        is_record: bool,
-        key: String,
-        target: DiagnosticAncestryTarget<'a>,
-    ) -> Result<()> {
-        if self.keys.insert((role, is_record, key)) {
-            if self.values.len() >= MAX_DIAGNOSTIC_ANCESTRY_LINKS {
-                return Err(DeliveryProblem::Capacity.error());
-            }
-            self.values.push(DiagnosticAncestryReference { role, target });
         }
         Ok(())
     }

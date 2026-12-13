@@ -1,5 +1,6 @@
 //! A native interval, retained samples and event/counter semantics are different contracts.
 use crate::telemetry::NativeDataset;
+use culprit_protocol::connection_control::CollectorConnectionDescription;
 #[cfg(test)]
 export_bindings!(SnapshotSelectionFocus, CollectionSelection, SourceObservation, CollectionDescription,);
 
@@ -8,10 +9,10 @@ use culprit_protocol::TelemetryRange;
 
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, ActivityWaitFocus,
-    CollectorConnectionDescription, CurrentRequestWorkProfile, DIAGNOSTICS_SOURCE, Deserialize, DiagnosticFocus,
-    DiagnosticScope, FocusedRecipeKind, FocusedRequestResult, NativeSettingsContext, PagedSnapshotDescription,
-    RecipeSelector, Result, Serialize, SnapshotCompletionHeader, SnapshotDataset, SourceCompletion,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TS, same_time,
+    CurrentRequestWorkProfile, DIAGNOSTICS_SOURCE, Deserialize, DiagnosticFocus, DiagnosticScope, FocusedRecipeKind,
+    FocusedRequestResult, NativeSettingsContext, PagedSnapshotDescription, RecipeSelector, Result, Serialize,
+    SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadQuestion, StateSnapshotDescription, TS, same_time,
 };
 use culprit_model::{
     CaptureIdentity,

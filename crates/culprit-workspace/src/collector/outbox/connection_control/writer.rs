@@ -3,6 +3,9 @@
 use super::*;
 use culprit_model::locate_error;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, time::SourceContinuity, valid_digest};
+use culprit_protocol::connection_control::{
+    COLLECTOR_CONNECTION_SOURCE, CollectorConnectionDescription, MAX_CONNECTION_CONTROL_BYTES,
+};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, OutboxCaptureState, SourcePartition,
     SourceWorkState, collector_fleet::DiagnosticAttemptReceipt,
@@ -129,7 +132,7 @@ pub(in crate::collector::outbox) fn complete_output(
     let snapshot = pending.snapshot.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     if pending.output.as_ref() != Some(&validated.manifest.capture)
         || source.target != CollectionTarget::ConfiguredConnection(pending.registration.target.clone())
-        || !snapshot.fits_source(source)
+        || !source.accepts_connection_attempt(snapshot)
         || snapshot.original.capture != header.attempt
         || validated.manifest.source_queries != 0
         || validated.manifest.read_metrics.is_some()

@@ -1,6 +1,7 @@
 //! Workspace authentication composes with the source-independent capture controller.
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::{RecipeExecutionAdmission, SourceProfileAdmission};
+use culprit_protocol::connection_control::CollectorCaptureOutcome;
 mod overhead;
 mod qualification;
 pub use overhead::inspect_source_overhead;
@@ -361,8 +362,8 @@ impl Workspace {
                 if admission.gate.is_closed() { SourceWorkState::Unconfirmed } else { SourceWorkState::Quiescent };
             let settlement = self.settle_collection(&admission).await;
             let outcome = match &result {
-                Ok(_) => culprit_core::telemetry::CollectorCaptureOutcome::Returned,
-                Err(error) => culprit_core::telemetry::CollectorCaptureOutcome::Failed { code: error.code },
+                Ok(_) => CollectorCaptureOutcome::Returned,
+                Err(error) => CollectorCaptureOutcome::Failed { code: error.code },
             };
             let authority = crate::connection::CaptureRoutePublication::new(self.connections().durable_routes(), route);
             let finished =

@@ -1,6 +1,7 @@
 use super::EvidenceCapture;
 use crate::telemetry::*;
 use culprit_evidence::reader_contract::archive::{ArchiveDomain, ArchiveSource, ArchivedRow};
+use culprit_protocol::connection_control::CollectorConnectionObservation;
 
 pub trait NativeCaptureRows {
     fn derived_description(&self) -> Option<&culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription>;
