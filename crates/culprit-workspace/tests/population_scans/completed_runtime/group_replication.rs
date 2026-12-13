@@ -17,7 +17,7 @@ async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
 }
 
 fn assert_original(report: &Report, source: &CollectionDescription) {
-    let groups = culprit_core::facts::mysql::group_replication(&report.snapshot);
+    let groups = culprit_core::facts::mysql::GROUP_REPLICATION.copies(&report.snapshot);
     let [RecordedOperationalRead::Captured { read }] = groups.as_slice() else { panic!() };
     assert!(read.is_valid());
     assert_eq!(&read.description, source);
@@ -25,8 +25,9 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(group.original.as_ref().unwrap().context, read.context().unwrap());
     assert!(group.limitations.contains(&culprit_model::t!("view.group_replication.limit.history")));
     assert_eq!(
-        culprit_core::facts::mysql::group_replication(report.evidence.as_ref().unwrap().collected.as_ref().unwrap()),
-        culprit_core::facts::mysql::group_replication(&report.snapshot)
+        culprit_core::facts::mysql::GROUP_REPLICATION
+            .copies(report.evidence.as_ref().unwrap().collected.as_ref().unwrap()),
+        culprit_core::facts::mysql::GROUP_REPLICATION.copies(&report.snapshot)
     );
 }
 #[tokio::test]
@@ -56,11 +57,11 @@ async fn native_group_original_attaches_only_after_scan_settlement_and_replays_w
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         assert!(
-            result
-                .populations
-                .iter()
-                .all(|report| culprit_core::facts::mysql::group_replication(&report.snapshot).is_empty()
-                    && report.sections.group_replication().is_none())
+            result.populations.iter().all(|report| culprit_core::facts::mysql::GROUP_REPLICATION
+                .iter(&report.snapshot)
+                .next()
+                .is_none()
+                && report.sections.group_replication().is_none())
         );
         let expected = serde_json::to_value(result.requested.sections.group_replication()).unwrap();
         let id = result.requested.snapshot.id.clone();
@@ -86,7 +87,7 @@ async fn independently_scoped_groups_and_members_coexist_without_borrowing_curre
     let first = Captured::from_source("shop", source.clone(), rows).await;
     let mut batch = mysql_snapshots();
     let prior = analyze(&first).await;
-    culprit_core::facts::mysql::set_group_replication(
+    culprit_core::facts::mysql::GROUP_REPLICATION.replace_for_test(
         &mut batch.requested,
         vec![RecordedOperationalRead::Captured { read: Box::new(prior.original().read().clone()) }],
     );
@@ -183,10 +184,10 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
     assert_eq!(replay.sections.group_replication().unwrap()[0].native_rows, None);
     assert!(replay.sections.group_replication().unwrap()[0].entries.is_empty());
     assert!(matches!(
-        culprit_core::facts::mysql::group_replication(&replay.snapshot).as_slice(),
+        culprit_core::facts::mysql::GROUP_REPLICATION.copies(&replay.snapshot).as_slice(),
         [RecordedOperationalRead::Unavailable { .. }]
     ));
-    let text = serde_json::to_string(&culprit_core::facts::mysql::group_replication(&replay.snapshot)).unwrap();
+    let text = serde_json::to_string(&culprit_core::facts::mysql::GROUP_REPLICATION.copies(&replay.snapshot)).unwrap();
     for private in [
         "9007199254740993",
         "aaaaaaaa-0000-4000-8000-000000000001",

@@ -376,7 +376,7 @@ impl ConfiguredConnectionIdentity {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct CaptureRevision {
     pub outbox_id: String,
@@ -384,7 +384,7 @@ pub struct CaptureRevision {
     pub sequence: String,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct CaptureIdentity {
     pub observation_id: String,

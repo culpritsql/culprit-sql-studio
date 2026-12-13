@@ -45,7 +45,7 @@ pub(in crate::scan) const PROCESS_CPU: Operational = Operational {
         require_valid(telemetry::cpu_profile_header_is_valid(&read.description))?;
         analysis::instance_resources::explain_captured(read).map(drop)
     },
-    append: facts::append_process_cpu_original,
+    append: |snapshot, read| facts::PROCESS_CPU_ORIGINALS.append(snapshot, read),
 };
 
 pub(super) const NUMA_NODES: Operational = Operational {
@@ -54,19 +54,19 @@ pub(super) const NUMA_NODES: Operational = Operational {
         require_valid(telemetry::numa_node_header_is_valid(&read.description))?;
         analysis::instance_resources::explain_captured(read).map(drop)
     },
-    append: facts::append_numa_node,
+    append: |snapshot, read| facts::NUMA_NODES.append(snapshot, read),
 };
 
 pub(in crate::scan) const INDEXED_VIEWS: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| analysis::indexed_views::explain_captured(read).map(drop),
-    append: facts::append_indexed_view_original,
+    append: |snapshot, read| facts::INDEXED_VIEW_ORIGINALS.append(snapshot, read),
 };
 
 pub(in crate::scan) const INDEX_CONFIGURATION: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| analysis::index_configuration::explain_captured(read).map(drop),
-    append: facts::append_index_configuration,
+    append: |snapshot, read| facts::INDEX_CONFIGURATIONS.append(snapshot, read),
 };
 
 pub(super) const CDC: Operational = Operational {
@@ -90,13 +90,13 @@ pub(in crate::scan) const MEMORY_CLERKS: Operational = Operational {
 pub(in crate::scan) const TABLE_MEMORY: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| telemetry::table_memory_from_capture(read).map(drop),
-    append: facts::append_table_memory,
+    append: |snapshot, read| facts::TABLE_MEMORY.append(snapshot, read),
 };
 
 pub(in crate::scan) const FULL_TEXT_POPULATIONS: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| telemetry::full_text_populations_from_capture(read).map(drop),
-    append: facts::append_full_text_population,
+    append: |snapshot, read| facts::FULL_TEXT_POPULATIONS.append(snapshot, read),
 };
 
 pub(in crate::scan) const TEMPDB_METADATA_MEMORY: Operational = Operational {

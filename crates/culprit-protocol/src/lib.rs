@@ -24,6 +24,7 @@ mod budget;
 mod capture;
 mod capture_files;
 mod capture_headers;
+pub mod capture_history;
 pub use capture_headers::{
     ActivityCaptureHeader, FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotCompletionHeader,
     SourceReadHeader,

@@ -13,6 +13,7 @@ pub mod clickhouse;
 pub mod mssql;
 pub mod mysql;
 pub mod postgres;
+pub mod recorded;
 pub mod sqlite;
 mod synthesis;
 pub mod yugabyte;

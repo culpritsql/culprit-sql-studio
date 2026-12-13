@@ -2,12 +2,12 @@
 use culprit_mssql_portable::capture::MssqlDataset;
 mod hyperscale_log_components;
 use super::{
-    CaptureIdentity, CaptureRevision, CapturedOperationalRead, CapturedSnapshotOrigin, CapturedSnapshotPosition,
-    CollectionDescription, CollectionStop, DeliveryProblem, DiagnosticCaptureRef, MAX_RECORDED_OPERATIONAL_READS,
-    RecordedOperationalRead, Result, StateSourceCoverage, TelemetryRecord, append_recorded_operational_read,
+    CaptureIdentity, CapturedOperationalRead, CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription,
+    CollectionStop, DiagnosticCaptureRef, MAX_RECORDED_OPERATIONAL_READS, RecordedOperationalRead, Result,
+    StateSourceCoverage, TelemetryRecord, append_recorded_operational_read,
 };
 use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription};
-use culprit_model::error::ErrorCode;
+use culprit_model::{CaptureRevision, error::ErrorCode, error_detail::DeliveryProblem};
 use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
 use culprit_model::{
@@ -519,9 +519,11 @@ fn replay_deduplicates_exact_originals_after_json_without_merging_distinct_captu
     ];
     let before = serde_json::to_vec(&originals).unwrap();
     originals = serde_json::from_slice(&before).unwrap();
-    let positions =
-        RecordedOperationalRead::replay_positions(&originals).into_iter().collect::<Result<Vec<_>>>().unwrap();
-    assert_eq!(positions, vec![0, 1, 2, 4]);
+    let entries = RecordedOperationalRead::replay(&originals).into_iter().collect::<Result<Vec<_>>>().unwrap();
+    assert_eq!(entries.len(), 4);
+    for (record, expected) in entries.into_iter().zip([0, 1, 2, 4]) {
+        assert!(std::ptr::eq(record, &originals[expected]));
+    }
     append_recorded_operational_read(&mut originals, Box::new(first)).unwrap();
     assert_eq!(serde_json::to_vec(&originals).unwrap(), before);
 }
@@ -539,10 +541,10 @@ fn both_orders_of_same_original_contradiction_withdraw_every_copy_and_append_can
             RecordedOperationalRead::Captured { read: Box::new(right) },
         ];
         let before = originals.clone();
-        let positions = RecordedOperationalRead::replay_positions(&originals);
-        assert_eq!(positions.len(), 1);
+        let entries = RecordedOperationalRead::replay(&originals);
+        assert_eq!(entries.len(), 1);
         assert!(matches!(
-            positions[0].as_ref().unwrap_err().detail,
+            entries[0].as_ref().unwrap_err().detail,
             Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict))
         ));
         let error = append_recorded_operational_read(&mut originals, Box::new(first.clone())).unwrap_err();
@@ -550,9 +552,9 @@ fn both_orders_of_same_original_contradiction_withdraw_every_copy_and_append_can
         assert_eq!(originals, before);
         // Other original identities remain independent of this refusal.
         append_recorded_operational_read(&mut originals, Box::new(another_capture(&first, 1))).unwrap();
-        let positions = RecordedOperationalRead::replay_positions(&originals);
-        assert!(positions[0].is_err());
-        assert_eq!(*positions[1].as_ref().unwrap(), 3);
+        let entries = RecordedOperationalRead::replay(&originals);
+        assert!(entries[0].is_err());
+        assert!(std::ptr::eq(*entries[1].as_ref().unwrap(), &originals[3]));
     }
 }
 
@@ -565,11 +567,11 @@ fn replay_finds_a_contradiction_beyond_display_limit_without_erasing_overflow_or
     }
     originals.push(RecordedOperationalRead::Captured { read: Box::new(conflicting_original(&first)) });
     let before = serde_json::to_vec(&originals).unwrap();
-    let positions = RecordedOperationalRead::replay_positions(&originals);
-    assert_eq!(positions.len(), MAX_RECORDED_OPERATIONAL_READS + 1);
-    assert!(positions[0].is_err(), "the visible prefix cannot lend a measured conflicting original");
-    for position in positions.into_iter().filter_map(Result::ok) {
-        let RecordedOperationalRead::Captured { read: selected } = &originals[position] else { panic!() };
+    let entries = RecordedOperationalRead::replay(&originals);
+    assert_eq!(entries.len(), MAX_RECORDED_OPERATIONAL_READS + 1);
+    assert!(entries[0].is_err(), "the visible prefix cannot lend a measured conflicting original");
+    for record in entries.into_iter().filter_map(Result::ok) {
+        let RecordedOperationalRead::Captured { read: selected } = record else { panic!() };
         assert_ne!(selected.origin.capture.capture, first.origin.capture.capture);
     }
     assert_eq!(serde_json::to_vec(&originals).unwrap(), before);

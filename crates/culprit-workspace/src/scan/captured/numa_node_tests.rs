@@ -49,7 +49,7 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
     let before = serde_json::to_vec(&snapshot.observations).unwrap();
     mssql::NUMA_NODES.admit(owner, read.clone()).unwrap().attach(&mut snapshot).unwrap();
     assert!(serde_json::to_vec(&snapshot.observations).unwrap() == before, "a repeat reordered the snapshot");
-    assert_eq!(culprit_core::facts::mssql::numa_nodes(&snapshot).len(), 1);
+    assert_eq!(culprit_core::facts::mssql::NUMA_NODES.iter(&snapshot).count(), 1);
     let original = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
     let client = serde_json::to_value(crate::reports::display(&original)).unwrap();
     assert_eq!(
@@ -72,10 +72,12 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
     let mut changed = read;
     changed.read_complete = false;
     assert!(mssql::NUMA_NODES.admit(owner, changed.clone()).unwrap().attach(&mut snapshot).is_err());
-    culprit_core::facts::mssql::push_numa_node(&mut snapshot, RecordedOperationalRead::Captured { read: changed });
-    let raw = culprit_core::facts::mssql::numa_nodes(&snapshot).clone();
+    let readings = culprit_core::facts::mssql::NUMA_NODES;
+    let mut raw = readings.copies(&snapshot);
+    raw.push(RecordedOperationalRead::Captured { read: changed });
+    readings.replace_for_test(&mut snapshot, raw.clone());
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
-    assert_eq!(culprit_core::facts::mssql::numa_nodes(&report.snapshot), raw);
+    assert_eq!(culprit_core::facts::mssql::NUMA_NODES.copies(&report.snapshot), raw);
     let report = report.sections.numa_nodes().unwrap();
     assert_eq!(report[0].source_state, culprit_model::coverage::SourceState::Unavailable);
     assert!(report[0].numa_nodes.as_ref().unwrap().context.is_none());
