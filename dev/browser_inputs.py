@@ -77,6 +77,18 @@ class BrowserInputs(PackageInputs):
             pending.extend(imported_files(source, roots, self.root))
         return {p.relative_to(self.root).as_posix() for p in visited}
 
+    def verify_directory(self, directory, *, package):
+        # Bun links installed dependencies below each workspace package. Source trees and
+        # the install root itself must still be real repository paths.
+        installed = directory / "node_modules" if package else None
+        pending = [directory]
+        while pending:
+            for child in pending.pop().iterdir():
+                if child.is_symlink() or not (child.is_file() or child.is_dir()):
+                    raise RuntimeError(f"invalid browser build input {child.relative_to(self.root)}")
+                if child.is_dir() and child != installed:
+                    pending.append(child)
+
     def filter_inputs(self):
         helper = Path("dev") / Path(__file__).name
         self.require_input(helper)
@@ -86,9 +98,7 @@ class BrowserInputs(PackageInputs):
                 directory = value.endswith("/")
                 path = self.require_input(value, directory=directory)
                 if directory:
-                    for child in path.rglob("*"):
-                        if child.is_symlink() or not (child.is_file() or child.is_dir()):
-                            raise RuntimeError(f"invalid browser build input {child.relative_to(self.root)}")
+                    self.verify_directory(path, package=value == group.get("package"))
                 names.add(value + "**" if directory else value)
         for manifest in self.workspace_manifests():
             relative = manifest.relative_to(self.root)

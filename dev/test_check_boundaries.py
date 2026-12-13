@@ -385,6 +385,28 @@ class BrowserWorkflowInputTests(unittest.TestCase):
             path.write_text(path.read_text().replace("    paths:\n", f'    paths:\n      - "{moved}"\n'))
         BOUNDARIES.verify_browser_filters(self.root)
 
+    def test_installed_dependencies_are_not_repository_inputs_but_source_symlinks_still_fail(self):
+        inputs = BOUNDARIES.BrowserInputs(self.root)
+        viewer = inputs.path("viewer", "package")
+        installed = viewer / "node_modules"
+        installed.mkdir()
+        target = self.root / "app/node_modules/lucide-react"
+        target.mkdir(parents=True)
+        (installed / "lucide-react").symlink_to(target, target_is_directory=True)
+        BOUNDARIES.verify_browser_filters(self.root)
+        nested = viewer / "src/node_modules"
+        nested.mkdir(parents=True)
+        (nested / "linked").symlink_to(target, target_is_directory=True)
+        with self.assertRaisesRegex(RuntimeError, "invalid browser build input"):
+            BOUNDARIES.verify_browser_filters(self.root)
+
+    def test_a_link_at_the_package_install_root_cannot_hide_browser_inputs(self):
+        inputs = BOUNDARIES.BrowserInputs(self.root)
+        installed = inputs.path("viewer", "package") / "node_modules"
+        installed.symlink_to(self.root / "app", target_is_directory=True)
+        with self.assertRaisesRegex(RuntimeError, "invalid browser build input"):
+            BOUNDARIES.verify_browser_filters(self.root)
+
     def test_stylesheet_relocated_behind_relative_symlink_is_rejected(self):
         declared = self.root / "packages/culprit-plan-viewer/src/styles.css"
         moved = self.root / "design/viewer-theme.css"
