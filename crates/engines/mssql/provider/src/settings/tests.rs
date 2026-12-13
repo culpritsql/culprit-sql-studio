@@ -147,7 +147,7 @@ async fn unconfirmed_close_discards_every_provisional_native_setting_and_its_cov
     assert!(values.settings.is_empty());
     assert!(values.database_properties.as_ref().unwrap().observation.is_none());
     for kind in [Kind::Database, Kind::Scoped, Kind::Server] {
-        let outcome = coverage.outcomes().iter().find(|row| row.source == kind.source().name).unwrap();
+        let outcome = coverage.outcomes().into_iter().find(|row| row.source == kind.source().name).unwrap();
         assert_eq!(outcome.state, SourceState::Unavailable);
     }
 }
