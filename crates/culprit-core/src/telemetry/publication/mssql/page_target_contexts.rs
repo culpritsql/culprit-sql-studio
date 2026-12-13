@@ -1,6 +1,10 @@
 //! Warehouse references disclose no native member names. Only the authenticated manifest can restore them;
 //! reference digests bind content and relationships, not independently measured native authority.
 
+use culprit_mssql::request_work::page_waits::PageScopeAdmission;
+
+use culprit_mssql::request_work::page_waits::PageTargetScope;
+
 use crate::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;

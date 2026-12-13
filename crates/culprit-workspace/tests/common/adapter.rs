@@ -1,5 +1,7 @@
 //! Warehouse adapter conformance inputs and assertions.
 
+use culprit_mssql::request_work::page_waits::PageTargetScope;
+
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::capture_fixtures::{

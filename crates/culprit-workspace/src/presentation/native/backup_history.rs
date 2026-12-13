@@ -1,6 +1,6 @@
 //! Backup history keeps the shared retained-metadata interpretation and bounded observation output.
 use super::{SourceQualification, Summary, append_remaining_limitations, native_work_summary};
-use culprit_core::BackupHistoryReport;
+use crate::reports::mssql::BackupHistoryReport;
 pub fn backup_history(report: &BackupHistoryReport) -> String {
     let mut text = native_work_summary(
         Summary {

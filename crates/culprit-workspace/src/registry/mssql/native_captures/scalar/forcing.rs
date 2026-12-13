@@ -1,13 +1,13 @@
 //! A configured forcing episode is independent context, never proof that forcing was applied or caused work.
 
 use super::*;
-use culprit_core::QueryStoreScope;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
     identity::SharedResourceKind,
     time::{ObservationBounds, SourceContinuity},
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
 use culprit_protocol::{CollectionStatus, SourcePartition, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
@@ -117,7 +117,7 @@ fn require_unforced(capture: &Captured, original_scope: &QueryStoreScope) {
     )));
 }
 
-fn tuning_report(capture: &Captured) -> culprit_core::TuningReport {
+fn tuning_report(capture: &Captured) -> culprit_mssql_portable::reports::tuning::TuningReport {
     let rows = capture
         .records
         .iter()

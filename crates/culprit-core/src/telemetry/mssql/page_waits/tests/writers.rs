@@ -19,6 +19,8 @@ use culprit_model::{
     identity::SessionLifecycle,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
+use culprit_mssql::request_work::page_waits::MappedPageIdentity;
+use culprit_mssql::request_work::page_waits::PageScopeAdmission;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{ActivityWaitOwner, UnknownWaitOwner};

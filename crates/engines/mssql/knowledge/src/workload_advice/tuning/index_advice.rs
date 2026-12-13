@@ -6,6 +6,7 @@ use crate::index_widening::{
     CreateAdvice, ExistingIndex, IndexFilter, IndexKey, IndexTarget, QueryStoreRequest, ReadMemberCoverage,
     RecommendedCreate, WideningDecision, assess_query_store_command, assess_widening,
 };
+use crate::workload_advice::QueryStorePolicy;
 use culprit_model::finding::{AdviceDisposition, IndexAdviceRole};
 use culprit_model::plan::MISESTIMATE_FACTOR;
 use culprit_model::{ResolvedServer, SqlIdent};

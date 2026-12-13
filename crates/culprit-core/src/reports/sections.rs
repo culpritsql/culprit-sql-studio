@@ -251,7 +251,7 @@ details! {
         memory_failures => MemoryFailures(Box<crate::retained_failure_report::RetainedFailureReport>),
         request_memory => RequestMemory(Box<crate::MemoryParticipantsReport>),
         session_memory => SessionMemory(Box<crate::MemoryParticipantsReport>),
-        page_waits => PageWaits(Box<crate::PageWaitReport>),
+        page_waits => PageWaits(Box<culprit_mssql::request_work::page_waits::report::PageWaitReport>),
         task_space => TaskSpace(Box<culprit_mssql_portable::reports::task_space::TaskSpaceReport>),
         query_compilation => QueryCompilation(Box<culprit_mssql::query_store::compilation::report::CompilationReport>),
         compiler_admission => CompilerAdmission(Box<culprit_mssql_portable::reports::admission::CompilerAdmissionReport>),

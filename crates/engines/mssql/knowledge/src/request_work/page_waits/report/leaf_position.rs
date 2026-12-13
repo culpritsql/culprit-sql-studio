@@ -1,5 +1,6 @@
 //! A recorded leaf link establishes position, never physical continuity, a split, a writer or a latch holder.
 use super::super::{MappedPageTarget, PageWaitTargetKind};
+use crate::request_work::page_waits::MappedPageIdentity;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LeafPosition {

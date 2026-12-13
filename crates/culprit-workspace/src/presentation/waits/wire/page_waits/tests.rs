@@ -1,8 +1,6 @@
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::{
-    PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport, PageWaitTaskReference,
-    Report,
-};
+use crate::reports::mssql::{PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport};
+use culprit_core::Report;
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
@@ -10,6 +8,7 @@ use culprit_model::{
     identity::NativeIdentity,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest},
 };
+use culprit_mssql_portable::reports::page_waits::PageWaitTaskReference;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream};
 use serde_json::{Value, json};
 
@@ -99,7 +98,7 @@ fn task_report(sql: DefinitionPayload) -> Report {
                     sql: original.sql,
                     client: original.client,
                 }),
-                blocking: culprit_core::PageWaitBlockingParticipation::unavailable(),
+                blocking: crate::reports::mssql::PageWaitBlockingParticipation::unavailable(),
                 title: "Observed task wait".into(),
                 explanation: ReportText::display_only("The later task waited on its recorded resource."),
                 investigation: ReportText::display_only("Keep current state separate from earlier context."),

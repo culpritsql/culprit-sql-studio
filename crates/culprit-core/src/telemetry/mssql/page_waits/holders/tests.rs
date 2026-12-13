@@ -1,11 +1,12 @@
 use super::{
     MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, PageTaskHolderFocus,
-    PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck,
+    PageTaskHolderObservation, PageTaskHolderRelation,
 };
 use crate::telemetry::{MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWriterTargetState};
 use culprit_model::NativeIdentity;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
+use culprit_mssql::request_work::page_waits::holders::PageTaskHolderTargetCheck;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{NativeRecordIdentity, SourcePartition};
 mod planning;

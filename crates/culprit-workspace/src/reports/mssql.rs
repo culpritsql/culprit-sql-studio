@@ -71,3 +71,35 @@ pub(crate) type CompletedSpillReference =
 
 pub(crate) type TableMemoryReport =
     culprit_mssql_portable::reports::table_memory::TableMemoryReport<culprit_protocol::NativeReadContext>;
+
+pub(crate) type BackupHistoryReport =
+    culprit_mssql_portable::reports::backup::BackupHistoryReport<culprit_protocol::NativeReadContext>;
+
+pub(crate) type PageTaskHolderTargetCheck =
+    culprit_mssql_portable::reports::page_waits::PageTaskHolderTargetCheck<culprit_protocol::NativeReadContext>;
+pub(crate) type PageWaitActivityReference =
+    culprit_mssql_portable::reports::page_waits::PageWaitActivityReference<culprit_protocol::DiagnosticEvidenceRef>;
+pub(crate) type PageWaitBlockingContext =
+    culprit_mssql_portable::reports::page_waits::PageWaitBlockingContext<culprit_protocol::DiagnosticEvidenceRef>;
+pub(crate) type PageWaitBlockingParticipation =
+    culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation<
+        culprit_protocol::DiagnosticEvidenceRef,
+        culprit_protocol::NativeReadContext,
+        culprit_protocol::activity::ActivityWaitOwner,
+    >;
+pub(crate) type PageWaitReport = culprit_mssql_portable::reports::page_waits::PageWaitReport<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::NativeReadContext,
+    culprit_protocol::activity::ActivityWaitOwner,
+>;
+pub(crate) type PageWaitRecordedIncident =
+    culprit_mssql_portable::reports::page_waits::PageWaitRecordedIncident<culprit_protocol::DiagnosticEvidenceRef>;
+pub(crate) type PageWaitRecordedRequest =
+    culprit_mssql_portable::reports::page_waits::PageWaitRecordedRequest<culprit_protocol::DiagnosticEvidenceRef>;
+pub(crate) type PageWaitExplanation = culprit_mssql_portable::reports::page_waits::PageWaitExplanation<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::NativeReadContext,
+    culprit_protocol::activity::ActivityWaitOwner,
+>;
+pub(crate) type MappedPageTarget =
+    culprit_mssql_portable::reports::page_waits::MappedPageTarget<culprit_protocol::NativeReadContext>;

@@ -1,9 +1,7 @@
 //! Statements that differ only in literals, plan-cache footprint, and the index advisor's consolidated view of a report.
 
 mod mssql;
-pub use mssql::{
-    AutomaticTuningOption, ForcedPlan, QueryHint, QueryStoreScope, RecommendedIndex, TuningAdvice, TuningRecommendation,
-};
+pub use mssql::{AutomaticTuningOption, ForcedPlan, QueryHint, RecommendedIndex, TuningAdvice, TuningRecommendation};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

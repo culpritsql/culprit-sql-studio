@@ -27,7 +27,7 @@ pub(super) fn populate_backup_history(
         read_complete: original.is_read_complete(),
     })?;
     set_source_state(snapshot, MSSQL_BACKUP_HISTORY_SOURCE, report.source_state, original.is_read_complete());
-    if let Some(days) = report.last_full_backup_days() {
+    if let Some(days) = culprit_mssql::backup_history::last_full_backup_days(&report) {
         snapshot.posture_or_insert_default().last_full_backup_days = Some(days);
         record_posture_collected(snapshot);
     }

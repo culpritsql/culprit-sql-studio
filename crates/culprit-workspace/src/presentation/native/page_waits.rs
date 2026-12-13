@@ -1,6 +1,6 @@
 //! A recorded incident is independent of current rows and retains only its authenticated original context.
 use super::{SourceQualification, Summary, blocking::line, render_summary, request_labels, statement};
-use culprit_core::{PageWaitExplanation, PageWaitRecordedIncident, PageWaitReport};
+use crate::reports::mssql::{PageWaitExplanation, PageWaitRecordedIncident, PageWaitReport};
 use culprit_model::{
     plan::{ActivityClient, DefinitionPayload},
     t,

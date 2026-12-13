@@ -575,12 +575,12 @@ pub fn compiler_admission_value_with(
     })
 }
 
-pub fn page_waits_value(pages: &culprit_core::PageWaitReport, policy: SqlDisclosure) -> Value {
+pub fn page_waits_value(pages: &crate::reports::mssql::PageWaitReport, policy: SqlDisclosure) -> Value {
     page_waits_value_with(pages, policy, &IdentityMasker::unstamped())
 }
 
 pub fn page_waits_value_with(
-    pages: &culprit_core::PageWaitReport,
+    pages: &crate::reports::mssql::PageWaitReport,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Value {

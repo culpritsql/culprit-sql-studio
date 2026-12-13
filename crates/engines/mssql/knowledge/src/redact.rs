@@ -2,6 +2,7 @@
 
 pub mod snapshot;
 
+use crate::request_work::page_waits::{MappedPageIdentity, PageScopeAdmission};
 use culprit_model::redact::{redact_native_identity, redact_native_qualifiers, redact_resource_identity};
 use culprit_model::redact::{visit_native_identity, visit_native_qualifiers, visit_resource_identity};
 use culprit_model::{NativeIdentity, Result, SensitiveKind, StampLookup};

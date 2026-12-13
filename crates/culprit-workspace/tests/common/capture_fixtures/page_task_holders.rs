@@ -3,9 +3,9 @@
 use super::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus, CollectionDescription,
     MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, MssqlPageTaskWait,
-    PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck,
-    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWriterTargetState, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageWaitObservation, PageWaitRelation,
+    PageWaitRequestState, PageWriterTargetState, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use crate::capture_fixtures::page_writers::{PageWriterCase, PageWriterFixture, page_writer_fixture};
 use crate::capture_fixtures::page_writers::{reference, retained};
@@ -17,6 +17,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     time::{ObservationBounds, SourceContinuity},
 };
+use culprit_mssql::request_work::page_waits::holders::PageTaskHolderTargetCheck;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 const PARENT_SEQUENCE: u64 = 830_001;

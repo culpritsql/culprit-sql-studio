@@ -145,32 +145,9 @@ impl PageWaitRecheck {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum PageTargetIdentityBasis {
-    DatabaseIncarnation,
-    LocalDatabaseFileEpoch,
-    /// The nondroppable tempdb primary file inside one verified native instance/process and database epoch.
-    /// This is not a persistent file GUID, continuous page identity, latch owner or cause attribution.
-    LocalTempdbPrimaryFileEpoch,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum PageWaitTargetKind {
-    IndexLeaf,
-    IndexBranch,
-    HeapData,
-    Pfs,
-    Gam,
-    Sgam,
-    Iam,
-    Unclassified,
-}
+pub use culprit_mssql_portable::reports::page_waits::{
+    PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
+};
 
 /// SQL Server's native numeric header layout, not a cross-provider page-type convention or proof of an owner.
 /// A provider must also observe rowstore catalog type 1/2 before publishing an index leaf/branch classification.
@@ -220,60 +197,32 @@ impl PageWaitAddress {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct PageHeaderFacts {
-    pub database_id: u32,
-    pub file_id: u32,
-    pub page_id: u32,
-    pub header_version: Option<u32>,
-    pub page_type: Option<u32>,
-    pub level: Option<u32>,
-    /// Native identifiers preserve signed representations; they are not nonnegative counters.
-    pub object_id: Option<String>,
-    pub index_id: Option<String>,
-    pub partition_id: Option<String>,
-    pub allocation_unit_id: Option<String>,
-    pub lsn: Option<String>,
-    pub next_file_id: Option<u32>,
-    pub next_page_id: Option<u32>,
+fn valid_header(header: &PageHeaderFacts) -> bool {
+    header.database_id > 0
+        && header.file_id > 0
+        && [&header.object_id, &header.index_id, &header.partition_id, &header.allocation_unit_id]
+            .into_iter()
+            .flatten()
+            .all(|value| value.len() <= 21 && value.parse::<i64>().is_ok())
+        && header.lsn.as_deref().is_none_or(identifier)
 }
 
-impl PageHeaderFacts {
+pub type PageTargetScope =
+    culprit_mssql_portable::reports::page_waits::PageTargetScope<culprit_protocol::NativeReadContext>;
+
+pub trait PageScopeAdmission {
+    fn is_valid(&self) -> bool;
+    /// Content binding only. This does not manufacture native authority or a new physical generation: the
+    /// provider must independently verify the resource, native identities and source bounds.
+    fn bind_identities(
+        &self,
+        database: NativeIdentity,
+        file: NativeIdentity,
+    ) -> Result<(NativeIdentity, NativeIdentity)>;
+}
+
+impl PageScopeAdmission for PageTargetScope {
     fn is_valid(&self) -> bool {
-        self.database_id > 0
-            && self.file_id > 0
-            && [&self.object_id, &self.index_id, &self.partition_id, &self.allocation_unit_id]
-                .into_iter()
-                .flatten()
-                .all(|value| value.len() <= 21 && value.parse::<i64>().is_ok())
-            && self.lsn.as_deref().is_none_or(identifier)
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct PageWaitObject {
-    pub native: NativeIdentity,
-    pub schema: String,
-    pub name: String,
-    pub index_name: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum PageTargetScope {
-    RequestDatabase,
-    /// The native resource reader's authority is independent of the affected request's database.
-    SharedResource {
-        context: Box<NativeReadContext>,
-    },
-}
-
-impl PageTargetScope {
-    pub fn is_valid(&self) -> bool {
         match self {
             Self::RequestDatabase => true,
             Self::SharedResource { context } => {
@@ -285,15 +234,12 @@ impl PageTargetScope {
             }
         }
     }
-
-    /// Content binding only. This does not manufacture native authority or a new physical generation: the
-    /// provider must independently verify the resource, native identities and source bounds.
-    pub fn bind_identities(
+    fn bind_identities(
         &self,
         database: NativeIdentity,
         file: NativeIdentity,
     ) -> Result<(NativeIdentity, NativeIdentity)> {
-        let Some(scope) = self.binding_key()? else { return Ok((database, file)) };
+        let Some(scope) = binding_key(self)? else { return Ok((database, file)) };
         let database = database.qualified("page_target_scope", &scope);
         let database_key = digest(
             &serde_json::to_vec(&database)
@@ -302,47 +248,37 @@ impl PageTargetScope {
         let file = file.qualified("page_target_scope", scope).qualified("page_target_database", database_key);
         Ok((database, file))
     }
+}
 
-    fn binding_key(&self) -> Result<Option<String>> {
-        match self {
-            Self::RequestDatabase => Ok(None),
-            Self::SharedResource { context } => {
-                if !self.is_valid() {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-                serde_json::to_vec(&(&context.target, &context.partition))
-                    .map(|bytes| Some(digest(&bytes)))
-                    .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+fn binding_key(target: &PageTargetScope) -> Result<Option<String>> {
+    match target {
+        PageTargetScope::RequestDatabase => Ok(None),
+        PageTargetScope::SharedResource { context } => {
+            if !target.is_valid() {
+                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
             }
+            serde_json::to_vec(&(&context.target, &context.partition))
+                .map(|bytes| Some(digest(&bytes)))
+                .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
         }
     }
-
-    fn matches_identities(&self, database: &NativeIdentity, file: &NativeIdentity) -> bool {
-        let Ok(Some(scope)) = self.binding_key() else {
-            return matches!(self, Self::RequestDatabase)
-                && !database.qualifiers.contains_key("page_target_scope")
-                && !file.qualifiers.contains_key("page_target_scope")
-                && !file.qualifiers.contains_key("page_target_database");
-        };
-        let Ok(bytes) = serde_json::to_vec(database) else { return false };
-        database.qualifiers.get("page_target_scope") == Some(&scope)
-            && file.qualifiers.get("page_target_scope") == Some(&scope)
-            && file.qualifiers.get("page_target_database") == Some(&digest(&bytes))
-    }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct MappedPageTarget {
-    pub scope: PageTargetScope,
-    pub identity_basis: PageTargetIdentityBasis,
-    pub database: NativeIdentity,
-    pub file: NativeIdentity,
-    pub header: PageHeaderFacts,
-    pub kind: PageWaitTargetKind,
-    /// Missing catalog visibility preserves the header without inventing an object or index label.
-    pub object: Option<PageWaitObject>,
+fn matches_identities(target: &PageTargetScope, database: &NativeIdentity, file: &NativeIdentity) -> bool {
+    let Ok(Some(scope)) = binding_key(target) else {
+        return matches!(target, PageTargetScope::RequestDatabase)
+            && !database.qualifiers.contains_key("page_target_scope")
+            && !file.qualifiers.contains_key("page_target_scope")
+            && !file.qualifiers.contains_key("page_target_database");
+    };
+    let Ok(bytes) = serde_json::to_vec(database) else { return false };
+    database.qualifiers.get("page_target_scope") == Some(&scope)
+        && file.qualifiers.get("page_target_scope") == Some(&scope)
+        && file.qualifiers.get("page_target_database") == Some(&digest(&bytes))
 }
+
+pub type MappedPageTarget =
+    culprit_mssql_portable::reports::page_waits::MappedPageTarget<culprit_protocol::NativeReadContext>;
 
 /// Index-wide point counters are independent of the request's short-lived wait and the page's later mapping.
 /// Equal endpoint catalog observations do not establish a continuous counter epoch or an individual latch owner.
@@ -412,17 +348,24 @@ impl PageIndexOperations {
     }
 }
 
-impl MappedPageTarget {
-    pub fn is_valid(&self) -> bool {
+pub trait MappedPageIdentity {
+    fn is_valid(&self) -> bool;
+    /// A stable catalog/file relation at checked bounds, not proof of uninterrupted physical page identity.
+    /// LSNs and next-page links may change during legitimate writes and do not supply an incarnation.
+    fn writer_target_key(&self) -> Result<String>;
+}
+
+impl MappedPageIdentity for MappedPageTarget {
+    fn is_valid(&self) -> bool {
         self.scope.is_valid()
             && self.database.is_valid()
             && self.file.is_valid()
-            && self.scope.matches_identities(&self.database, &self.file)
+            && matches_identities(&self.scope, &self.database, &self.file)
             && match self.identity_basis {
-                PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch => self.has_tempdb_primary_allocation_identity(),
+                PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch => has_tempdb_primary_allocation_identity(self),
                 _ => !self.file.qualifiers.get("kind").is_some_and(|kind| kind == MSSQL_TEMPDB_PRIMARY_FILE_KIND),
             }
-            && self.header.is_valid()
+            && valid_header(&self.header)
             && (self.kind == PageWaitTargetKind::Unclassified
                 || self.kind == classify_sql_server_page_header(&self.header))
             && self.object.as_ref().is_none_or(|object| {
@@ -432,30 +375,76 @@ impl MappedPageTarget {
                     && object.index_name.as_deref().is_none_or(identifier)
             })
     }
-
-    fn has_tempdb_primary_allocation_identity(&self) -> bool {
-        let PageTargetScope::SharedResource { context } = &self.scope else { return false };
-        let CollectionTarget::Shared(resource) = &context.target else { return false };
-        let SourcePartition::InstanceLocal { epoch: Some(epoch), .. } = &context.partition else { return false };
-        resource.engine == crate::ID
-            && resource.kind == SharedResourceKind::Instance
-            && self.database.id == "2"
-            && self.database.qualifiers.get("kind").is_some_and(|kind| kind == MSSQL_SHARED_TEMPDB_DATABASE_KIND)
-            && self.database.qualifiers.get("instance_epoch") == Some(epoch)
-            && self.database.qualifiers.get("database_created_without_offset").is_some_and(|at| valid_local_time(at))
-            && self.database.qualifiers.contains_key("database_guid")
-            && self.database.qualifiers.contains_key("recovery_fork_guid")
-            && self.file.id == "1"
-            && self.file.qualifiers.get("kind").is_some_and(|kind| kind == MSSQL_TEMPDB_PRIMARY_FILE_KIND)
-            && self.file.qualifiers.get("file_type").is_some_and(|kind| kind == "0")
-            && self.file.qualifiers.get("file_state").is_some_and(|state| state == "0")
-            && ["file_guid", "create_lsn", "drop_lsn"].iter().all(|key| !self.file.qualifiers.contains_key(*key))
-            && self.header.database_id == 2
-            && self.header.file_id == 1
-            && self.header.object_id.is_none()
-            && self.object.is_none()
-            && matches!(self.kind, PageWaitTargetKind::Pfs | PageWaitTargetKind::Gam | PageWaitTargetKind::Sgam)
+    fn writer_target_key(&self) -> Result<String> {
+        let Some(object) = &self.object else { return Err(culprit_model::locate_error!(invalid())) };
+        let index_type = object.native.qualifiers.get("index_type").map(String::as_str);
+        let index_id = self.header.index_id.as_deref();
+        let catalog_index = object.native.qualifiers.get("index_id").map(String::as_str);
+        let qualified_index = match self.kind {
+            PageWaitTargetKind::HeapData => {
+                index_type == Some("0") && index_id == Some("0") && object.index_name.is_none()
+            }
+            PageWaitTargetKind::IndexLeaf | PageWaitTargetKind::IndexBranch => {
+                matches!(index_type, Some("1" | "2"))
+                    && object.index_name.is_some()
+                    && index_id
+                        .is_some_and(|id| id.parse::<i32>().is_ok_and(|value| value > 0 && value.to_string() == id))
+            }
+            _ => false,
+        };
+        if !self.is_valid()
+            || !matches!(self.scope, PageTargetScope::RequestDatabase)
+            || !matches!(
+                self.kind,
+                PageWaitTargetKind::IndexLeaf | PageWaitTargetKind::IndexBranch | PageWaitTargetKind::HeapData
+            )
+            || self.header.object_id.as_deref() != Some(object.native.id.as_str())
+            || !object.native.qualifiers.contains_key("created_without_offset")
+            || !object.native.qualifiers.contains_key("modified_without_offset")
+            || !qualified_index
+            || catalog_index != index_id
+        {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        hash(&(
+            "mssql-page-writer-target-v1",
+            &self.database,
+            &self.file,
+            self.kind,
+            self.header.database_id,
+            self.header.file_id,
+            self.header.page_id,
+            &self.header.object_id,
+            &self.header.index_id,
+            &self.header.partition_id,
+            &self.header.allocation_unit_id,
+            object,
+        ))
     }
+}
+
+fn has_tempdb_primary_allocation_identity(target: &MappedPageTarget) -> bool {
+    let PageTargetScope::SharedResource { context } = &target.scope else { return false };
+    let CollectionTarget::Shared(resource) = &context.target else { return false };
+    let SourcePartition::InstanceLocal { epoch: Some(epoch), .. } = &context.partition else { return false };
+    resource.engine == crate::ID
+        && resource.kind == SharedResourceKind::Instance
+        && target.database.id == "2"
+        && target.database.qualifiers.get("kind").is_some_and(|kind| kind == MSSQL_SHARED_TEMPDB_DATABASE_KIND)
+        && target.database.qualifiers.get("instance_epoch") == Some(epoch)
+        && target.database.qualifiers.get("database_created_without_offset").is_some_and(|at| valid_local_time(at))
+        && target.database.qualifiers.contains_key("database_guid")
+        && target.database.qualifiers.contains_key("recovery_fork_guid")
+        && target.file.id == "1"
+        && target.file.qualifiers.get("kind").is_some_and(|kind| kind == MSSQL_TEMPDB_PRIMARY_FILE_KIND)
+        && target.file.qualifiers.get("file_type").is_some_and(|kind| kind == "0")
+        && target.file.qualifiers.get("file_state").is_some_and(|state| state == "0")
+        && ["file_guid", "create_lsn", "drop_lsn"].iter().all(|key| !target.file.qualifiers.contains_key(*key))
+        && target.header.database_id == 2
+        && target.header.file_id == 1
+        && target.header.object_id.is_none()
+        && target.object.is_none()
+        && matches!(target.kind, PageWaitTargetKind::Pfs | PageWaitTargetKind::Gam | PageWaitTargetKind::Sgam)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -666,56 +655,6 @@ impl<Request: PageWaitRequest> PageWaitSnapshot<Request> {
     }
 }
 
-impl MappedPageTarget {
-    /// A stable catalog/file relation at checked bounds, not proof of uninterrupted physical page identity.
-    /// LSNs and next-page links may change during legitimate writes and do not supply an incarnation.
-    pub fn writer_target_key(&self) -> Result<String> {
-        let Some(object) = &self.object else { return Err(culprit_model::locate_error!(invalid())) };
-        let index_type = object.native.qualifiers.get("index_type").map(String::as_str);
-        let index_id = self.header.index_id.as_deref();
-        let catalog_index = object.native.qualifiers.get("index_id").map(String::as_str);
-        let qualified_index = match self.kind {
-            PageWaitTargetKind::HeapData => {
-                index_type == Some("0") && index_id == Some("0") && object.index_name.is_none()
-            }
-            PageWaitTargetKind::IndexLeaf | PageWaitTargetKind::IndexBranch => {
-                matches!(index_type, Some("1" | "2"))
-                    && object.index_name.is_some()
-                    && index_id
-                        .is_some_and(|id| id.parse::<i32>().is_ok_and(|value| value > 0 && value.to_string() == id))
-            }
-            _ => false,
-        };
-        if !self.is_valid()
-            || !matches!(self.scope, PageTargetScope::RequestDatabase)
-            || !matches!(
-                self.kind,
-                PageWaitTargetKind::IndexLeaf | PageWaitTargetKind::IndexBranch | PageWaitTargetKind::HeapData
-            )
-            || self.header.object_id.as_deref() != Some(object.native.id.as_str())
-            || !object.native.qualifiers.contains_key("created_without_offset")
-            || !object.native.qualifiers.contains_key("modified_without_offset")
-            || !qualified_index
-            || catalog_index != index_id
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        hash(&(
-            "mssql-page-writer-target-v1",
-            &self.database,
-            &self.file,
-            self.kind,
-            self.header.database_id,
-            self.header.file_id,
-            self.header.page_id,
-            &self.header.object_id,
-            &self.header.index_id,
-            &self.header.partition_id,
-            &self.header.allocation_unit_id,
-            object,
-        ))
-    }
-}
 fn hash(value: &impl Serialize) -> Result<String> {
     serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
 }
