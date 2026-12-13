@@ -919,9 +919,25 @@ async fn reopened_incidents_require_the_original_history_links_and_source_metada
     let revisions = retained(&original).unwrap();
     let [(_, reference)] = revisions.entries() else { panic!("expected one revision") };
     let entry = explain_revisions(revisions.entries(), true).unwrap().entries.remove(0);
-    let bind =
-        |entry| NativeRange::bind_revision(original.source(), reference, original.records()[0].row(), entry).map(drop);
+    let mut description = crate::derived_diagnosis::tests::description();
+    description.inputs[0].capture = reference.capture_ref();
+    description.analysis_id = description.expected_analysis_id().unwrap();
+    assert!(description.is_valid());
+    let bind = |entry: &culprit_protocol::reports::incident_history_report::IncidentHistoryEntry| {
+        NativeRange::bind_revision(original.source(), reference, original.records()[0].row(), entry, &description)
+            .map(drop)
+    };
     bind(&entry).unwrap();
+
+    let mut contextual = entry.clone();
+    let mut extra = contextual.evidence[0].clone();
+    extra.capture = reference.capture_ref();
+    extra.reference = Some(reference.clone());
+    contextual.evidence.push(extra.clone());
+    bind(&contextual).unwrap();
+    contextual.evidence.push(extra);
+    assert!(bind(&contextual).is_err(), "a selected context row may not be repeated");
+
     for change in ["source", "scope", "count", "recipe", "version", "missing", "substituted", "extra"] {
         let mut stale = entry.clone();
         match change {

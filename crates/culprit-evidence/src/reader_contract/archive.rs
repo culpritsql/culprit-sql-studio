@@ -175,6 +175,7 @@ pub trait ArchiveDomain: EvidenceDomain<Source: ArchiveSource<Collection = Self:
         original: &DiagnosticEvidenceRef,
         row: &'a ExportedRecord<Self::Row>,
         entry: &IncidentHistoryEntry,
+        description: &DerivedDiagnosisDescription,
     ) -> Result<&'a Self::Revision>;
     fn ancestry(revision: &Self::Revision) -> Result<Vec<DiagnosticAncestryReference<'_>>>;
     fn history<'a>(
