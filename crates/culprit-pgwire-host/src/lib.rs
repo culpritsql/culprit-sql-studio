@@ -14,13 +14,12 @@ pub mod trust;
 pub use connect::{COLLECTOR, Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state};
 use culprit_pgwire::{ObservedSession, rows::Row};
 pub use executor::SqlExecutor;
-pub use policy::{GenericPlan, PlanPolicy, WirePolicy};
+pub use policy::{GenericPlan, PlanPolicy, PreparedPlan, WirePolicy};
 pub use read::{
     ApplicationReadScope, ArrayParameter, BorrowedQuery, NativeRead, NativeReadFailure, NativeResult, QueryRead,
     ReadSession, query as read_query, query_bounded as read_query_bounded, query_one as read_query_one,
 };
 pub use rows::{query, query_bounded, query_one};
-pub use trust::{elevated as elevated_login, elevated_read};
 
 pub use culprit_protocol::text_query::NoticeRead;
 
