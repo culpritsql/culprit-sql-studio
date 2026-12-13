@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::{ExitStatus, Output, Stdio};
 use std::time::Duration;
 
-const FIXTURE_TIMEOUT: Duration = Duration::from_secs(60);
+pub const FIXTURE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Native test executables and helper binaries need Cargo's dynamic library paths.
 fn program(executable: impl AsRef<OsStr>) -> Command {

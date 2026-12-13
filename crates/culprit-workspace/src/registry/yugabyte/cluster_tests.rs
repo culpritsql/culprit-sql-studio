@@ -251,24 +251,33 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     );
 }
 
+fn docker() -> culprit_process::fixture::Fixture {
+    // The smoke harness may select a disposable daemon via its Docker context.
+    let mut command = culprit_process::fixture::Fixture::program("docker");
+    for key in ["DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY", "DOCKER_TLS"]
+    {
+        if let Some(value) = std::env::var_os(key) {
+            command = command.env(key, value);
+        }
+    }
+    command
+}
+
 struct PausedNode(String);
 
 impl Drop for PausedNode {
-    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     fn drop(&mut self) {
         // Resume this fixture even if an assertion unwinds. Never select containers by a loose name prefix.
-        let result = std::process::Command::new("docker").args(["unpause", &self.0]).output();
+        let result = docker().args(["unpause", &self.0]).output();
         if !result.is_ok_and(|r| r.status.success()) {
             eprintln!("Could not resume owned YugabyteDB fixture {}", self.0);
         }
     }
 }
 
-#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 fn pause_fixture_node() -> PausedNode {
     let project = std::env::var("CULPRIT_YSQL_CLUSTER_PROJECT").unwrap_or_else(|_| "culprit-yugabyte-cluster".into());
-    let mut command = std::process::Command::new("docker");
-    command.args([
+    let mut command = docker().args([
         "ps",
         "--filter",
         &format!("label=com.docker.compose.project={project}"),
@@ -280,14 +289,14 @@ fn pause_fixture_node() -> PausedNode {
         "{{.ID}}",
     ]);
     if let Ok(owner) = std::env::var("CULPRIT_YSQL_CLUSTER_OWNER") {
-        command.args(["--filter", &format!("label=dev.culprit.smoke={owner}")]);
+        command = command.args(["--filter", &format!("label=dev.culprit.smoke={owner}")]);
     }
     let result = command.output().unwrap();
     assert!(result.status.success());
     let id = String::from_utf8(result.stdout).unwrap().trim().to_string();
     assert!(id.len() >= 12 && id.bytes().all(|b| b.is_ascii_hexdigit()), "exactly one owned fixture must match");
     let guard = PausedNode(id);
-    assert!(std::process::Command::new("docker").args(["pause", &guard.0]).output().unwrap().status.success());
+    assert!(docker().args(["pause", &guard.0]).output().unwrap().status.success());
     guard
 }
 
