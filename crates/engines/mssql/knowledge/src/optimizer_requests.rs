@@ -7,6 +7,15 @@ use culprit_model::{
 };
 use std::collections::BTreeSet;
 
+const MIN_LOOKUPS: f64 = 10.0;
+const MIN_IMPACT_PERCENT: f64 = 10.0;
+
+/// The native reader projects unsigned counters to f64. Apply the same domain on replay
+/// before adding counts, so even a merge of the largest native readings stays finite.
+fn native_count(value: f64) -> bool {
+    (0.0..=u64::MAX as f64).contains(&value) && value.fract() == 0.0
+}
+
 pub struct Candidate {
     pub schema: String,
     pub table: String,
@@ -23,8 +32,15 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    fn from(m: &MissingIndex) -> Candidate {
-        Candidate {
+    fn qualify(m: &MissingIndex) -> Option<Self> {
+        if !native_count(m.seeks) || !native_count(m.scans) {
+            return None;
+        }
+        let lookups = m.seeks + m.scans;
+        if lookups < MIN_LOOKUPS || !(MIN_IMPACT_PERCENT..=100.0).contains(&m.avg_impact_pct) {
+            return None;
+        }
+        Some(Self {
             schema: m.schema.clone(),
             table: m.table.clone(),
             equality: m.equality.clone(),
@@ -32,11 +48,15 @@ impl Candidate {
             include: m.include.clone(),
             seeks: m.seeks,
             scans: m.scans,
-            weight: m.avg_query_cost * (m.avg_impact_pct / 100.0) * (m.seeks + m.scans),
+            weight: m.avg_query_cost * (m.avg_impact_pct / 100.0) * lookups,
             impact_pct: m.avg_impact_pct,
             query_hashes: m.query_hashes.clone(),
             requests: vec![m.clone()],
-        }
+        })
+    }
+
+    pub fn lookups(&self) -> f64 {
+        self.seeks + self.scans
     }
 
     pub fn shape(&self) -> IndexShape<'_> {
@@ -80,11 +100,7 @@ impl Candidate {
 }
 
 pub fn merge_candidates<'a>(requests: impl IntoIterator<Item = &'a MissingIndex>) -> Vec<Candidate> {
-    let mut all: Vec<Candidate> = requests
-        .into_iter()
-        .filter(|m| m.seeks + m.scans >= 10.0 && m.avg_impact_pct >= 10.0)
-        .map(Candidate::from)
-        .collect();
+    let mut all: Vec<Candidate> = requests.into_iter().filter_map(Candidate::qualify).collect();
     all.sort_by(|a, b| b.keys().len().cmp(&a.keys().len()).then(b.weight.total_cmp(&a.weight)));
     let mut merged: Vec<Candidate> = Vec::new();
     for c in all {
@@ -227,13 +243,27 @@ mod tests {
     }
 
     #[test]
+    fn optimizer_admission_includes_the_thresholds_and_stays_within_native_percentages() {
+        let minimum = MissingIndex { seeks: 6.0, scans: 4.0, avg_impact_pct: 10.0, ..request() };
+        let maximum = MissingIndex { avg_impact_pct: 100.0, ..request() };
+        let quiet = MissingIndex { scans: 3.0, ..minimum.clone() };
+        let small = MissingIndex { avg_impact_pct: 9.99, ..request() };
+        let impossible = MissingIndex { avg_impact_pct: 101.0, ..request() };
+        let merged = merge_candidates([&minimum, &maximum, &quiet, &small, &impossible]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].requests.len(), 2);
+        assert_eq!(merged[0].impact_pct, 100.0);
+        assert_eq!(merged[0].lookups(), 30.0);
+    }
+
+    #[test]
     fn maximum_native_counters_remain_finite_even_when_several_requests_merge() {
         let max = u64::MAX as f64;
         let request = MissingIndex { seeks: max, scans: max, ..request() };
         let merged = merge_candidates([&request, &request]);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].requests.len(), 2);
-        let lookups = merged[0].seeks + merged[0].scans;
+        let lookups = merged[0].lookups();
         assert!(lookups.is_finite());
         assert_eq!(lookups, max * 4.0);
     }

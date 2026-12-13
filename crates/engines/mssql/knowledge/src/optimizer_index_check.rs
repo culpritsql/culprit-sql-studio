@@ -243,7 +243,7 @@ fn decide<'s>(base: &'s SnapshotBase, m: &dyn Measurements<'s>, mut c: Candidate
         return IndexRequest::Literal(literal_filter(m, c, linked, miss));
     }
     let rows = base.table(&c.schema, &c.table).and_then(|t| t.rows);
-    let lookups = c.seeks + c.scans;
+    let lookups = c.lookups();
     // Asked for only before the window: history once that is a day back, otherwise said and kept active.
     let asked = wanted_before_window(base, m.requests(), &c);
     // Asked for by statements that all stopped running: told in the past, as refine then marks it.
@@ -380,7 +380,7 @@ fn decision(case: IndexRequest<'_>) -> Decision<IndexCase<IndexRequest<'_>>> {
         out.evidence.last_seen = request.last_seen.clone();
     }
     out.metrics.extend([
-        IndexMetric::said(key!("check.missing_index.metric.lookups"), candidate.seeks + candidate.scans, Unit::Count),
+        IndexMetric::said(key!("check.missing_index.metric.lookups"), candidate.lookups(), Unit::Count),
         IndexMetric::said(key!("check.missing_index.metric.improvement"), candidate.impact_pct / 100.0, Unit::Ratio),
     ]);
     if let IndexRequest::Request(request) = &case
@@ -473,7 +473,7 @@ pub fn request_severity(
         let gain = (c.impact_pct / 100.0).clamp(0.0, 1.0);
         return severity_for_share(share * gain);
     }
-    let often = lookups_per_day(c.seeks + c.scans).is_some_and(|daily| daily >= 1000.0);
+    let often = lookups_per_day(c.lookups()).is_some_and(|daily| daily >= 1000.0);
     if c.impact_pct >= 70.0 && often { Severity::Medium } else { Severity::Low }
 }
 
@@ -571,7 +571,7 @@ fn request_words(r: &Request<'_>, context: &RequestWords<'_, '_>, native_fix: Op
     let keys = c.keys();
     let table_name = format!("{}.{}", c.schema, c.table);
     let key_text = format::list(&keys);
-    let lookups = c.seeks + c.scans;
+    let lookups = c.lookups();
     let tense = if r.history { "past" } else { "present" };
     let mut f = Words {
         title: t!("check.missing_index.title", table = &c.table, keys = &key_text, tense = tense),
@@ -741,7 +741,7 @@ fn literal_words(
     let index = miss.index;
     let columns = format::list(&miss.columns());
     let literals = miss.literals();
-    let lookups = c.seeks + c.scans;
+    let lookups = c.lookups();
     let n = linked.len().to_string();
     let index_keys: Vec<String> = index.key_names().iter().map(|k| k.to_string()).collect();
     let equality = &miss.keys[..miss.keys.len() - miss.missing_range.len()];
