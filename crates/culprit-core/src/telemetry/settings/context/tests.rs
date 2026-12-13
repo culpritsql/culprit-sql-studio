@@ -250,3 +250,29 @@ fn sql_server_settings_require_the_captured_catalog_scope_and_source() {
         assert!(foreign.to_mssql_setting().is_none());
     }
 }
+
+#[test]
+fn recorded_sql_server_settings_refuse_grouped_and_substituted_source_names() {
+    use crate::telemetry::SettingObservation;
+    use culprit_mssql::catalog::settings::{SettingRow, SettingsCatalog};
+    use culprit_mssql::query_store::options::OptionNature;
+    let context = NativeSettingsContext { format: NativeSettingsFormat::MssqlSettings, version: "16".into() };
+    for (catalog, field, wrong) in [
+        (SettingsCatalog::Scoped, "MAXDOP", SettingsCatalog::Database),
+        (SettingsCatalog::QueryStore, "actual_state_desc", SettingsCatalog::Database),
+        (SettingsCatalog::Database, "compatibility_level", SettingsCatalog::Scoped),
+        (SettingsCatalog::Server, "cost threshold for parallelism", SettingsCatalog::QueryStore),
+    ] {
+        let mut row = SettingRow::new(catalog, field.into(), OptionNature::Configuration, Some("5".into()));
+        if catalog == SettingsCatalog::Server {
+            row.value_in_use = Some("8".into());
+        }
+        let mut saved: SettingObservation = row.into();
+        assert!(context.project(&saved).is_some());
+        for source in [culprit_model::coverage::sources::SETTINGS, wrong.source()] {
+            saved.source = source.into();
+            assert!(context.project(&saved).is_none(), "{catalog:?}: {source}");
+            assert!(saved.to_mssql_setting().is_none());
+        }
+    }
+}
