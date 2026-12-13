@@ -172,7 +172,7 @@ async fn attach_plans(
     if probe.elevated {
         let owners = crate::family::session::foreign_code(client).await?;
         if !owners.is_empty() {
-            return Err(withheld(&owners));
+            return Err(crate::family::session::withheld(&owners));
         }
         // Before 14 pg_stat_statements can't tell a statement the login ran from one run inside a function on its
         // behalf (no toplevel): with track = all, another role's trigger code is recorded as this login's own.
@@ -228,12 +228,6 @@ async fn attach_plans(
         }
     }
     Ok(knowledge::plan_notes(planned, attempted, others))
-}
-
-pub fn withheld(owners: &[String]) -> culprit_model::Error {
-    use culprit_model::{Error, ErrorCode, message};
-    Error::new(ErrorCode::PermissionDenied, message!("provider.pgwire.plans.withheld", owners = owners.join(", ")))
-        .with_hint(message!("provider.pgwire.plans.monitoring_login"))
 }
 
 /// Run exactly one explain and release every temporary resource before returning.
