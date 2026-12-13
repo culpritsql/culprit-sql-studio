@@ -2,9 +2,7 @@ use culprit_model::{DatabaseIdentity, EngineId, SourceContinuity};
 use culprit_protocol::{CollectionDescriptionFields, CollectionTarget};
 
 use super::*;
-use crate::authority::fixture::{local, point};
-
-const LOCAL: SqlServerVersion = SqlServerVersion { edition: 3, major: 16 };
+use crate::authority::fixture::{BOXED_2022, local, point};
 
 fn read() -> CapturedRead<SuspectPages> {
     CapturedRead::<SuspectPages> {
@@ -40,14 +38,35 @@ fn read() -> CapturedRead<SuspectPages> {
 }
 
 #[test]
+fn version_admission_suspect_pages_scans_require_an_instance_and_selection_remains_narrower() {
+    for (edition, major, scan, selected) in [
+        (1, 16, false, false),
+        (2, 15, true, false),
+        (2, 16, true, true),
+        (3, 16, true, true),
+        (4, 16, true, true),
+        (5, 12, false, false),
+        (6, 16, false, false),
+        (8, 16, true, false),
+        (11, 16, false, false),
+        (73, 16, false, false),
+    ] {
+        let version = SqlServerVersion::from_native(edition, major).unwrap();
+        assert_eq!(READ.available_on(version, ReadRoute::Scan), scan, "{edition}/{major}");
+        assert_eq!(READ.available_on(version, ReadRoute::OptInScan), scan, "{edition}/{major}");
+        assert_eq!(READ.available_on(version, ReadRoute::Selected), selected, "{edition}/{major}");
+    }
+}
+
+#[test]
 fn routes_use_the_original_scan_and_selected_availability() {
-    let azure = SqlServerVersion { edition: 5, major: 16 };
-    let mi = SqlServerVersion { edition: 8, major: 16 };
-    let old = SqlServerVersion { major: 15, ..LOCAL };
-    assert!(READ.available_on(LOCAL, ReadRoute::Scan));
+    let azure = SqlServerVersion::from_native(5, 16).unwrap();
+    let mi = SqlServerVersion::from_native(8, 16).unwrap();
+    let old = SqlServerVersion::from_native(3, 15).unwrap();
+    assert!(READ.available_on(BOXED_2022, ReadRoute::Scan));
     assert!(READ.available_on(mi, ReadRoute::Scan));
     assert!(READ.available_on(old, ReadRoute::Scan));
-    assert!(READ.available_on(LOCAL, ReadRoute::Selected));
+    assert!(READ.available_on(BOXED_2022, ReadRoute::Selected));
     assert!(!READ.available_on(mi, ReadRoute::Selected));
     assert!(!READ.available_on(old, ReadRoute::Selected));
     assert!(!READ.available_on(azure, ReadRoute::Scan));

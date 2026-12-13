@@ -6,12 +6,11 @@ use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;
 use culprit_model::{Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind};
 
-const MIN_SUPPORTED_MAJOR: u32 = 11;
 const MIN_SYSTEM_HEALTH_MAJOR: u32 = 14;
 pub use crate::platform::INSTANCE_RESOURCE_EDITIONS as SUPPORTED_EDITIONS;
 
 pub fn supports_profile(edition: i64, major: u32) -> bool {
-    SUPPORTED_EDITIONS.contains(&edition) && major >= MIN_SUPPORTED_MAJOR
+    crate::SqlServerVersion::from_native(edition, major).is_ok_and(crate::SqlServerVersion::is_local_instance)
 }
 pub(crate) const IDENTITY: &str = r#"SELECT /* culprit */
  CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition,
@@ -108,7 +107,7 @@ pub fn observation(row: &crate::row::NativeRow) -> Result<Observation> {
     let edition = integer(row, "edition")?;
     let major = text(row, "major")?.parse::<u32>().map_err(|_| invalid_data())?;
     let observed_at = canonical_time(&text(row, "observed_at")?)?;
-    if !supports_profile(edition, major) {
+    if !crate::SqlServerVersion::from_native(edition, major)?.is_local_instance() {
         return Ok(Observation { edition, major, observed_at, native: None });
     }
     let identity = SharedResourceIdentity {

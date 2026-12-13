@@ -51,6 +51,7 @@ impl NativeDeployment {
 }
 
 use crate::SqlServerVersion;
+use std::num::NonZeroU32;
 
 pub const ENGINE_EDITION_PERSONAL: i64 = 1;
 pub const ENGINE_EDITION_STANDARD: i64 = 2;
@@ -77,15 +78,9 @@ pub const CATALOG_EDITIONS: &[i64] = &[
 /// The live probe requires an observed positive edition. Unknown positive codes keep their identity
 /// and are never admitted by a read that requires a qualified edition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EngineEdition(u32);
+pub struct EngineEdition(NonZeroU32);
 
 impl EngineEdition {
-    /// Historical editions use the original unsigned wire representation, including legacy zero.
-    /// No historical code grants a capability unless its edition was explicitly qualified.
-    pub const fn archived(code: u32) -> Self {
-        Self(code)
-    }
-
     pub const fn supports_agent(self) -> bool {
         matches!(self.code(), ENGINE_EDITION_STANDARD | ENGINE_EDITION_ENTERPRISE | ENGINE_EDITION_MANAGED_INSTANCE)
     }
@@ -107,19 +102,19 @@ impl EngineEdition {
     }
 
     pub const fn supports_current_type_schema(self, major: Option<u32>) -> bool {
-        self.is_managed() || matches!(major, Some(13..))
+        match major {
+            Some(0) => false,
+            Some(13..) => self.supports_catalog(),
+            _ => self.is_managed(),
+        }
     }
 
     pub fn from_native(value: i64) -> Result<Self> {
-        let value = crate::row::narrow::<u32>(value)?;
-        if value == 0 {
-            return Err(invalid_data());
-        }
-        Ok(Self(value))
+        NonZeroU32::new(crate::row::narrow(value)?).map(Self).ok_or_else(invalid_data)
     }
 
     pub const fn code(self) -> i64 {
-        self.0 as i64
+        self.0.get() as i64
     }
 
     pub const fn is_azure_database(self) -> bool {
@@ -141,11 +136,14 @@ impl EngineEdition {
 
 impl SqlServerVersion {
     pub fn from_native(edition: i64, major: u32) -> Result<Self> {
-        Ok(Self { edition: EngineEdition::from_native(edition)?.0, major })
+        Ok(Self {
+            edition: EngineEdition::from_native(edition)?.0,
+            major: NonZeroU32::new(major).ok_or_else(invalid_data)?,
+        })
     }
 
     pub const fn engine_edition(self) -> EngineEdition {
-        EngineEdition::archived(self.edition)
+        EngineEdition(self.edition)
     }
 
     pub const fn is_azure_database(self) -> bool {
@@ -153,15 +151,15 @@ impl SqlServerVersion {
     }
 
     pub const fn is_local_instance(self) -> bool {
-        self.engine_edition().supports_instance() && self.major >= 11
+        self.engine_edition().supports_instance() && self.major.get() >= 11
     }
 
     pub const fn supports_catalog(self) -> bool {
-        self.engine_edition().supports_catalog() && self.major >= 11
+        self.engine_edition().supports_catalog() && self.major.get() >= 11
     }
 
     pub const fn is_boxed_since(self, minimum_major: u32) -> bool {
-        self.engine_edition().is_boxed() && self.major >= minimum_major
+        self.engine_edition().is_boxed() && self.major.get() >= minimum_major
     }
 
     pub const fn supports_database_performance_counters(self) -> bool {
@@ -173,17 +171,18 @@ impl SqlServerVersion {
     }
 
     pub const fn supports_current_request_work(self) -> bool {
-        self.engine_edition().supports_instance() && self.major >= 16 || self.is_azure_database() && self.major >= 12
+        self.engine_edition().supports_instance() && self.major.get() >= 16
+            || self.is_azure_database() && self.major.get() >= 12
     }
 
     pub const fn supports_task_space(self) -> bool {
-        self.is_azure_database() && self.major >= 11 || self.is_boxed_since(16)
+        self.is_azure_database() && self.major.get() >= 11 || self.is_boxed_since(16)
     }
 
     /// The built-in profile reflects versions qualified against a live server.
     pub const fn supports_builtin_census(self) -> bool {
-        self.engine_edition().is_boxed() && self.major == 16
-            || self.engine_edition().is_managed() && matches!(self.major, 12..=17)
+        self.engine_edition().is_boxed() && self.major.get() == 16
+            || self.engine_edition().is_managed() && matches!(self.major.get(), 12..=17)
     }
 }
 
@@ -257,9 +256,7 @@ impl PlatformCapabilities {
         let major = observed_major
             .filter(|value| !value.is_empty())
             .or_else(|| product_version.split_once('.').map(|(major, _)| major))
-            .map(|major| {
-                major.parse::<std::num::NonZeroU32>().map(std::num::NonZeroU32::get).map_err(|_| invalid_data())
-            })
+            .map(|major| major.parse::<NonZeroU32>().map(NonZeroU32::get).map_err(|_| invalid_data()))
             .transpose()?;
         let edition = EngineEdition::from_native(integer(row, "engine_edition")?)?;
         let tier = optional_probe_text(row, "database_edition");
@@ -276,7 +273,7 @@ impl PlatformCapabilities {
 
     /// Archived records require both components. A missing product version is never written as zero.
     pub fn version(self) -> Option<SqlServerVersion> {
-        Some(SqlServerVersion { edition: self.edition.0, major: self.major? })
+        Some(SqlServerVersion { edition: self.edition.0, major: NonZeroU32::new(self.major?)? })
     }
 
     pub fn supports_instance(self) -> bool {
@@ -346,6 +343,46 @@ mod tests {
     }
 
     #[test]
+    fn version_admission_native_and_retained_values_require_both_positive_components() {
+        for (edition, major) in [(0, 16), (3, 0), (5, 0), (8, 0)] {
+            let encoded = serde_json::json!({ "edition": edition, "major": major });
+            assert!(serde_json::from_value::<SqlServerVersion>(encoded.clone()).is_err(), "{encoded}");
+            assert!(SqlServerVersion::from_native(edition, major).is_err(), "{encoded}");
+        }
+        let extra = serde_json::json!({ "edition": 3, "major": 16, "other": 1 });
+        assert!(serde_json::from_value::<SqlServerVersion>(extra).is_err());
+        let unknown = SqlServerVersion::from_native(73, 16).unwrap();
+        let encoded = serde_json::json!({ "edition": 73, "major": 16 });
+        assert_eq!(serde_json::to_value(unknown).unwrap(), encoded);
+        assert_eq!(serde_json::from_value::<SqlServerVersion>(encoded).unwrap(), unknown);
+        assert!(!unknown.supports_catalog());
+    }
+
+    #[test]
+    fn version_admission_current_schema_needs_a_qualified_platform() {
+        for (edition, major, allowed) in [
+            (0, 16, false),
+            (1, 16, false),
+            (2, 12, false),
+            (2, 13, true),
+            (3, 16, true),
+            (4, 17, true),
+            (5, 0, false),
+            (5, 12, true),
+            (6, 16, false),
+            (8, 0, false),
+            (8, 12, true),
+            (11, 16, false),
+            (73, 16, false),
+        ] {
+            assert_eq!(supports_current_type_schema(edition, major), allowed, "{edition}/{major}");
+        }
+        for edition in [ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE] {
+            assert!(EngineEdition::from_native(edition).unwrap().supports_current_type_schema(None));
+        }
+    }
+
+    #[test]
     fn missing_engine_edition_cannot_create_a_platform_or_enable_catalog_reads() {
         let row = NativeRow::of(&[
             ("engine_edition", Val::Null),
@@ -399,10 +436,7 @@ mod tests {
             assert_eq!(version.engine_edition().supports_catalog(), CATALOG_EDITIONS.contains(&edition));
         }
 
-        let legacy = SqlServerVersion { edition: 0, major: 16 };
-        assert!(!legacy.is_local_instance());
-        assert!(!legacy.supports_catalog());
-        assert!(!legacy.supports_builtin_census());
+        assert!(SqlServerVersion::from_native(0, 16).is_err());
     }
 
     #[test]

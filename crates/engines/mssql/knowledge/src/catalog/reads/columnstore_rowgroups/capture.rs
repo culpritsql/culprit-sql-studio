@@ -38,15 +38,10 @@ impl Capture {
         Self { host, port, target, limit, original: None }
     }
 }
-fn version(context: &Context) -> SqlServerVersion {
-    SqlServerVersion {
-        edition: u32::try_from(context.activity.edition).unwrap_or_default(),
-        major: context.activity.major,
-    }
-}
 
-fn require_owner(context: &Context, target: &MssqlColumnstoreTarget) -> Result<()> {
-    if !columnstore_rowgroups::available(version(context), ReadRoute::Selected) {
+fn require_owner(context: &Context, target: &MssqlColumnstoreTarget) -> Result<SqlServerVersion> {
+    let version = context.activity.version()?;
+    if !columnstore_rowgroups::available(version, ReadRoute::Selected) {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     if !context.is_qualified()
@@ -58,7 +53,7 @@ fn require_owner(context: &Context, target: &MssqlColumnstoreTarget) -> Result<(
     if context.database_id != target.table.database_id {
         return Err(CollectionStop::SourceChanged.error());
     }
-    Ok(())
+    Ok(version)
 }
 fn acquire_context(owner: &Context, until: String) -> Result<NativeReadContext> {
     Ok(NativeReadContext {
@@ -76,18 +71,18 @@ impl crate::session::FrozenDeclaration for Capture {
     async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<ColumnstoreFrame> {
         self.original = None;
         let before = Context::read(io, &self.host, self.port).await?;
-        require_owner(&before, &self.target)?;
+        let version = require_owner(&before, &self.target)?;
         let selected = native::target(io, &self.target).await?;
         let selected_target = columnstore_rowgroups::with_schema(&self.target, selected.target.schema.clone())?;
         let initial_context = acquire_context(&before, selected.observed_at.to_string())?;
         ColumnstoreWitness::bind(
-            version(&before),
+            version,
             read_contract::context(&initial_context)?,
             before.database_id,
             &selected_target,
             selected.clone(),
         )?;
-        if before.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
+        if version.is_azure_database() {
             crate::resources::reads::admission::admit_resources(io).await
         } else {
             crate::resources::reads::instance_admission::admit_instance_resources(io).await
@@ -98,7 +93,7 @@ impl crate::session::FrozenDeclaration for Capture {
         let (until, _) = crate::session::clock(io).await?;
         let context = acquire_context(&before, until)?;
         let witness = ColumnstoreWitness::bind(
-            version(&before),
+            version,
             read_contract::context(&context)?,
             before.database_id,
             &selected_target,
@@ -130,13 +125,13 @@ impl crate::session::FrozenDeclaration for Capture {
             return Ok(false);
         }
         let after = before.recheck(io, &self.host, self.port).await?;
-        require_owner(&after, &self.target)?;
+        let version = require_owner(&after, &self.target)?;
         if !before.same_source(&after) || before.database_wide != after.database_wide {
             return Ok(false);
         }
         let Ok(completed) = before.completed(&after) else {
             return Ok(false);
         };
-        Ok(witness.recheck(&final_target, &read_contract::context(&completed)?, version(&after)).is_ok())
+        Ok(witness.recheck(&final_target, &read_contract::context(&completed)?, version).is_ok())
     }
 }

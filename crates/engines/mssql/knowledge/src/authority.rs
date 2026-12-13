@@ -2,13 +2,15 @@ use culprit_model::{Digest, NativeIdentity, ObservationBounds, Result, SharedRes
 use culprit_mssql_portable::ID;
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
+use std::num::NonZeroU32;
 use ts_rs::TS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model)]
 pub struct SqlServerVersion {
-    pub edition: u32,
-    pub major: u32,
+    pub edition: NonZeroU32,
+    pub major: NonZeroU32,
 }
 
 /// The host obtains both operands independently from its qualified native database probe.
@@ -123,6 +125,11 @@ pub(crate) mod fixture {
     use super::*;
     use culprit_model::{DatabaseIdentity, SharedResourceIdentity};
     use culprit_protocol::CollectionTarget;
+
+    pub(crate) const BOXED_2022: SqlServerVersion = SqlServerVersion {
+        edition: NonZeroU32::new(crate::platform::ENGINE_EDITION_ENTERPRISE as u32).unwrap(),
+        major: NonZeroU32::new(16).unwrap(),
+    };
 
     pub(crate) const GUID: &str = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb";
     pub(crate) const FORK: &str = "cccccccc-1111-2222-3333-dddddddddddd";

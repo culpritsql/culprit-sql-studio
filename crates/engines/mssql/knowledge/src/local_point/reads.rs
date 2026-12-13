@@ -1,5 +1,4 @@
 //! A database-local DMV point requires the original database and held process at final verification.
-use crate::SqlServerVersion;
 use crate::declared_read::ReadRoute;
 use crate::local_point::{LocalPoint, LocalPointFrame, LocalPointSample};
 use crate::resources::performance::PROFILE;
@@ -14,10 +13,7 @@ use culprit_protocol::CollectionStop;
 use culprit_protocol::NativeReadContext;
 fn require_owner(point: LocalPoint, owner: &Identity) -> Result<&crate::local_source::Context> {
     if let Identity::LocalDatabase(local) = owner {
-        let version = SqlServerVersion {
-            edition: u32::try_from(local.activity.edition).unwrap_or_default(),
-            major: local.activity.major,
-        };
+        let version = local.activity.version()?;
         let available = match point {
             LocalPoint::SuspectPages => READ.available_on(version, ReadRoute::Selected),
             LocalPoint::DatabasePerformanceCounters => version.supports_database_performance_counters(),

@@ -52,7 +52,7 @@ pub async fn metadata(reader: &mut impl SqlServerSession, authority: &Authority)
 }
 impl Metadata {
     pub fn witness(&self, authority: &Authority, from: &str, until: &str) -> Result<contract::BackupWitness> {
-        let version = SqlServerVersion { edition: crate::row::narrow(authority.edition())?, major: authority.major() };
+        let version = SqlServerVersion::from_native(authority.edition(), authority.major())?;
         let observed = match self.scope.profile {
             MssqlBackupHistoryProfile::AzureSqlDatabase => contract::BackupAuthority::Azure {
                 database: AzureDatabaseAuthority {
