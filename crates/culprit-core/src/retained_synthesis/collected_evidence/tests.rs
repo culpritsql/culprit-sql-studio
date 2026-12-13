@@ -812,6 +812,64 @@ impl OriginalProjection<NativeProjection> for BorrowedProjection<'_> {
 }
 
 #[tokio::test]
+async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_position() {
+    use crate::retained_synthesis::checks_synthesis::incidents::resolve;
+    use culprit_protocol::DiagnosticEvidenceRef;
+
+    let (source, rows) = captures::orders_history();
+    let fixture = ReadOnlyFixture::capture_at(source, rows, 480, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await;
+    let read = fixture.read_selected(&[EvidenceFamily::QueryRuntime], EvidenceReadBudget::default()).await;
+    let skipped = fixture.read_selected(&[EvidenceFamily::QueryDefinitions], EvidenceReadBudget::default()).await;
+    let original = read.verified_original().unwrap();
+    let skipped = skipped.verified_original().unwrap();
+    let reference = original.reference(0).unwrap();
+    let row = &original.records()[0];
+    assert_eq!(skipped.original(), original.original());
+    assert!(resolve(&[&skipped], &reference).unwrap().is_none());
+    assert_eq!(resolve(&[&original], &reference).unwrap().unwrap().1, 0);
+
+    let mut accepted = Vec::new();
+    let mut reject = |case, input: &BorrowedProjection<'_>, pointer: &DiagnosticEvidenceRef| {
+        if resolve(&[input], pointer).is_ok() {
+            accepted.push(case);
+        }
+    };
+    let valid = || BorrowedProjection::from_proof(&original);
+    let mut outside = reference.clone();
+    outside.row_ordinal = original.captured_rows(reference.stream).unwrap();
+    reject("out of range", &valid(), &outside);
+
+    let mut duplicate = valid();
+    duplicate.rows.as_mut().unwrap().push(crate::evidence::OriginalProjectionRecord::new(
+        row.row(),
+        row.row_ordinal(),
+        row.native_payload_sha256().into(),
+    ));
+    reject("duplicate position", &duplicate, &reference);
+
+    let mut changed = row.row().clone();
+    let TelemetryRecord::QueryRuntime(measurement) = &mut changed.record else { panic!("runtime") };
+    measurement.executions = "4567".into();
+    let mut substituted = valid();
+    substituted.rows.as_mut().unwrap()[0] =
+        crate::evidence::OriginalProjectionRecord::new(&changed, row.row_ordinal(), row.native_payload_sha256().into());
+    reject("substituted body with copied digest", &substituted, &reference);
+
+    let mut missing = valid();
+    missing.rows.as_mut().unwrap().remove(0);
+    reject("missing complete row", &missing, &reference);
+    missing.gaps.push(EvidenceGap {
+        stream: Some(reference.stream),
+        batch_id: Some(reference.batch_id.clone()),
+        row_ordinal: Some(reference.row_ordinal + 1),
+        reason: culprit_protocol::EvidenceGapReason::MissingRows,
+    });
+    assert!(resolve(&[&missing], &reference).unwrap().is_none());
+    reject("out of range despite gap", &missing, &outside);
+    assert!(accepted.is_empty(), "accepted invalid incident evidence: {accepted:?}");
+}
+
+#[tokio::test]
 async fn borrowed_query_analysis_distinguishes_unselected_runtime_from_an_empty_original_batch() {
     let (source, rows) = captures::orders_history();
     let definitions = ReadOnlyFixture::capture_selected(
