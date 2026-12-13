@@ -22,12 +22,14 @@ fn project(
     primary: &dyn OriginalProjection<NativeProjection>,
     originals: &[&dyn OriginalProjection<NativeProjection>],
 ) -> (CatalogContext, SnapshotDraft) {
-    let context = CatalogContext::from_originals(primary, originals).unwrap();
-    let mut snapshot = crate::collected_evidence::settings_snapshot(
+    let context =
+        CatalogContext::from_originals_in(primary, originals, crate::fixture_admission::fixture_roster()).unwrap();
+    let mut snapshot = crate::collected_evidence::settings_snapshot_in(
         primary,
         vec![],
         primary.collected_until(),
         &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
     )
     .unwrap();
     context.apply(&mut snapshot);
@@ -83,11 +85,12 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
     );
     assert_eq!(state(&snapshot, source_id::CONSTRAINTS), SourceState::Collected);
     assert!(!snapshot.server.has(Capability::TableStats));
-    let analyses = crate::collected_evidence::analyze_original_with_catalogs(
+    let analyses = crate::collected_evidence::analyze_original_with_catalogs_in(
         &primary,
         &primary.original().key().unwrap(),
         &culprit_core::analysis::Pipeline::builtin(),
         &context,
+        crate::fixture_admission::fixture_roster(),
     )
     .unwrap();
     assert!(analyses.len() > 1, "the original retains independent native workload populations");

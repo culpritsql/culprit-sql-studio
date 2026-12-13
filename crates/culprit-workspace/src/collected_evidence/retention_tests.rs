@@ -8,6 +8,20 @@ use crate::capture_fixtures::query_populations::query_population_evidence;
 pub(super) mod fixture;
 use fixture::Fixture;
 
+fn analyze_with_limit(
+    capture: &culprit_core::evidence::EvidenceCapture,
+    population: Option<&culprit_core::telemetry::NativeIdentity>,
+    limit: usize,
+) -> culprit_core::Result<CollectedQueryAnalysis> {
+    analyze_with_limit_in(
+        capture,
+        population,
+        limit,
+        &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+    )
+}
+
 #[tokio::test]
 async fn one_explicit_group_fits_while_the_complete_combined_result_exceeds_the_same_limit() {
     let (source, records) = query_population_evidence();

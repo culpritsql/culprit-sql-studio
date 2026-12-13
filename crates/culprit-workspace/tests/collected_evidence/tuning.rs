@@ -147,7 +147,7 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
     let plans = Fixture::new(plan_source, plan_records).await;
     let plan_capture =
         plans.read_families_with_recovery(&[EvidenceFamily::ObjectDefinitions], RecoveryPayloadBudget::default()).await;
-    let plan = collected_resources::cached_plans(&plan_capture).unwrap();
+    let plan = collected_resources::cached_plans_in(&plan_capture, crate::fixture_admission::fixture_roster()).unwrap();
     #[cfg(feature = "mssql")]
     {
         let plan = plan.report.entries[0].plan.as_ref().unwrap();
@@ -169,7 +169,13 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
     fixture.unpublish();
     plans.unpublish();
     assert_eq!(serde_json::to_value(collected_resources::tuning(&capture).unwrap()).unwrap(), expected_tuning);
-    assert_eq!(serde_json::to_value(collected_resources::cached_plans(&plan_capture).unwrap()).unwrap(), expected_plan);
+    assert_eq!(
+        serde_json::to_value(
+            collected_resources::cached_plans_in(&plan_capture, crate::fixture_admission::fixture_roster()).unwrap()
+        )
+        .unwrap(),
+        expected_plan
+    );
     let rendered = serde_json::to_string(&tuning.report).unwrap() + &serde_json::to_string(&plan.report).unwrap();
     for private in [
         "private-original-compiled-canary",

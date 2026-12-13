@@ -526,7 +526,8 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     )
     .await;
     let shared_orig = shared_cap.verified_original().unwrap();
-    let page_exp = explanations::original_observation(&shared_orig, 0).unwrap();
+    let page_exp =
+        explanations::original_observation_in(&shared_orig, 0, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(page_exp.culprits.is_empty());
     let page_view =
         crate::collected_resources::page_waits_in(&shared_cap, None, &culprit_portable_roster::builtin_roster())

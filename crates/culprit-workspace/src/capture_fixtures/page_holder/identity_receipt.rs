@@ -152,6 +152,7 @@ impl<'a> PlannerRefusalReceipt<'a> {
     }
 }
 
+#[cfg(feature = "mssql-native-tests")]
 pub fn note(
     outcomes: &mut BTreeMap<String, u32>,
     frame: &ActivityFrameEvidence<'_>,

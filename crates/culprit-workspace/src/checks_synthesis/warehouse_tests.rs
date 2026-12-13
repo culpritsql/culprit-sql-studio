@@ -477,7 +477,9 @@ async fn archived_membership_failures_explain_the_native_verdict_and_recovery_wi
         else {
             panic!("expected a native provider failure")
         };
-        let report = explanations::IncidentExplanations::new(&[&original]).for_episode(&episode).unwrap();
+        let report = explanations::IncidentExplanations::new(&[&original])
+            .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
+            .unwrap();
         assert_eq!(report.mechanism, Some(incident.title()));
         assert_eq!(report.action, Some(incident.guidance()));
         assert_eq!(report.verify, Some(incident.verification()));

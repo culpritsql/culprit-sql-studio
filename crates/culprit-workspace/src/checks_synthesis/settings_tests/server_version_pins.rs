@@ -18,9 +18,12 @@ async fn retained_settings_keep_the_native_version_and_project_the_legacy_patch_
 
     let capture = read(source, records, EvidenceFamily::SettingObservations).await;
     let original = capture.verified_original().unwrap();
-    let retained =
-        crate::collected_evidence::analyze_settings_original(&original, &culprit_core::analysis::Pipeline::builtin())
-            .unwrap();
+    let retained = crate::collected_evidence::settings::analyze_settings_original_in(
+        &original,
+        &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+    )
+    .unwrap();
     let snapshot = &retained.report.snapshot;
     assert_eq!(snapshot.server.version, "9.6.24");
     assert_eq!(snapshot.server.product, "PostgreSQL 9.6.24");

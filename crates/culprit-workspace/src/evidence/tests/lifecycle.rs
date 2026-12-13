@@ -81,7 +81,13 @@ async fn committed_query_capture_reaches_the_existing_offline_analysis_with_exac
     let before = fixture.objects.snapshot();
     let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let analysis = crate::collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_in(
+        &capture,
+        None,
+        &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+    )
+    .unwrap();
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.context.records.len(), expected_records);
     assert!(!analysis.analyses[0].query_inputs.is_empty());
@@ -149,7 +155,8 @@ async fn explicit_recovery_payload_reads_restore_exact_native_details_and_report
         .sum::<u64>();
     assert_eq!(capture.metrics().recovery_bytes, expected_bytes);
     assert!(expected_bytes > 1024);
-    let analysis = crate::collected_resources::cached_plans(&capture).unwrap();
+    let analysis =
+        crate::collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(
         serde_json::to_value(&analysis.context.metrics).unwrap(),
         serde_json::to_value(capture.metrics()).unwrap()

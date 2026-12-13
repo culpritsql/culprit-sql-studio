@@ -254,7 +254,8 @@ async fn unqualified_task_point_has_no_caller_or_allocating_query_but_checked_ch
                 (),
                 move |input| {
                     let view = input.primary().verified_original()?;
-                    let explanation = explanations::original_observation(&view, 0)?;
+                    let explanation =
+                        explanations::original_observation_in(&view, 0, crate::fixture_admission::fixture_roster())?;
                     if qualified {
                         assert_eq!(explanation.candidates.len(), 1);
                         let caller = explanation.candidates[0].caller.as_ref().unwrap();

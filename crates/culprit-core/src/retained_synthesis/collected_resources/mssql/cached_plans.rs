@@ -15,11 +15,6 @@ use culprit_core::analysis::plan_presentation::PlanInput;
 use culprit_mssql::synthesis::cached_plans::{CachedPlanPayloadKind, payload_unavailable_explanation};
 use std::collections::BTreeSet;
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn cached_plans(capture: &EvidenceCapture) -> Result<CollectedCachedPlanAnalysis> {
-    cached_plans_in(capture, &culprit_portable_roster::builtin_roster())
-}
-
 pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<CollectedCachedPlanAnalysis> {
     let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } = &capture.source().observation
     else {
@@ -75,15 +70,6 @@ pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<Col
 
 /// Same pure native parser and insight owner for authenticated warehouse/local synthesis inputs.
 /// This input is not a proof token; public warehouse entry points still require EvidenceCapture.
-#[cfg(any(test, feature = "test-support"))]
-pub fn explain_cached_plan_original(
-    source: &CollectionDescription,
-    dataset: SnapshotDataset,
-    definition: &ObjectDefinitionRecord,
-) -> Result<CachedPlanEntry> {
-    explain_cached_plan_original_in(source, dataset, definition, &culprit_portable_roster::builtin_roster())
-}
-
 pub fn explain_cached_plan_original_in(
     source: &CollectionDescription,
     dataset: SnapshotDataset,

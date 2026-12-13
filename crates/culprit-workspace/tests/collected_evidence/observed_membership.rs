@@ -17,7 +17,7 @@ async fn physically_complete_archived_observed_groups_keep_exact_denominators_bu
         let fixture = Fixture::new(source, records.clone()).await;
         let capture = fixture.read().await;
         assert!(capture.is_read_complete() && capture.reference_coverage().complete);
-        let analysis = collected_evidence::analyze(&capture, None).unwrap();
+        let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
         assert_eq!(analysis.context.source, original);
         assert_eq!(analysis.context.records.len(), records.len());
         assert_eq!(
@@ -62,7 +62,7 @@ async fn physically_complete_archived_observed_groups_keep_exact_denominators_bu
                     "an overall membership gap is not a per-query clean result"
                 );
             }
-            let selected = collected_evidence::analyze(&capture, Some(identity)).unwrap();
+            let selected = crate::collected_evidence::analyze_capture(&capture, Some(identity)).unwrap();
             assert_eq!(
                 serde_json::to_value(&selected.analyses[0].workload).unwrap(),
                 serde_json::to_value(&result.workload).unwrap()

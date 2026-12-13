@@ -40,7 +40,9 @@ async fn a_canonical_local_catalog_keeps_exact_db_epoch_role_capture_and_acquisi
     let retained = capture(source, rows, 91, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await;
     assert!(retained.is_read_complete(), "{:?}", retained.gaps());
     let catalog = retained.verified_original().unwrap();
-    let context = CatalogContext::from_originals(&primary, &[&primary, &catalog]).unwrap();
+    let context =
+        CatalogContext::from_originals_in(&primary, &[&primary, &catalog], crate::fixture_admission::fixture_roster())
+            .unwrap();
     assert_eq!(context.inputs(), [1]);
     assert!(context.issues().contains(&DerivedContextIssue::AcquisitionCatalogOnly));
     let output = policy().analyze_originals(&[&primary, &catalog], "2020-01-01T12:02:00Z", &display(), vec![]).unwrap();
@@ -122,7 +124,12 @@ async fn canonical_local_catalogs_with_changed_identity_role_missing_role_partia
         let retained = capture(source, rows, 92, captured_at, EvidenceFamily::OperationalSamples).await;
         assert!(retained.is_read_complete(), "{case}: {:?}", retained.gaps());
         let catalog = retained.verified_original().unwrap();
-        let context = CatalogContext::from_originals(&primary, &[&primary, &catalog]).unwrap();
+        let context = CatalogContext::from_originals_in(
+            &primary,
+            &[&primary, &catalog],
+            crate::fixture_admission::fixture_roster(),
+        )
+        .unwrap();
         assert!(context.inputs().is_empty(), "{case}");
         let expected = match case {
             "partial" => DerivedContextIssue::PartialCatalog,

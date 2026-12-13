@@ -25,7 +25,7 @@ async fn canonical_pending_gate_and_granted_holder_have_distinct_roles_sql_calle
         assert_eq!(proof.affected[0].actor.session.id, "42");
         assert_eq!(proof.holders[0].granted_modes, ["AccessShareLock"]);
         assert_eq!(proof.requested_mode, "AccessExclusiveLock");
-        let explanation = explanations::blocking(&original).unwrap();
+        let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established);
         assert_eq!(explanation.culprits.len(), 2, "no duplicate generic gate owner");
         let gate = explanation
@@ -94,7 +94,7 @@ async fn labels_modes_parallel_groups_native_prefixes_and_reused_actors_cannot_m
         assert!(report.metadata_queue.evidence.cascades.is_empty(), "{case:?}");
         assert!(!report.metadata_queue.evidence.issues.is_empty(), "{case:?}");
         let original = capture.verified_original().unwrap();
-        let explanation = explanations::blocking(&original).unwrap();
+        let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
         assert!(explanation.victim_summary.is_none(), "{case:?}");
         assert!(
             explanation.culprits.iter().all(|query| query
@@ -124,7 +124,7 @@ async fn missing_canonical_rows_keep_partial_queue_evidence_and_causal_sql_canno
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let original = capture.verified_original().unwrap();
-    let actors = explanations::blocking(&original).unwrap();
+    let actors = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
     let mut holder = actors
         .culprits
         .iter()
@@ -206,7 +206,8 @@ async fn pg_cloud_standby_permission_and_single_object_lock_never_invent_escalat
             .report;
     assert_eq!(standby_report.metadata_queue.evidence.status, MetadataQueueStatus::Observed);
     let standby_original = standby_capture.verified_original().unwrap();
-    let standby_explanation = explanations::blocking(&standby_original).unwrap();
+    let standby_explanation =
+        explanations::blocking_in(&standby_original, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(standby_explanation.culprits.len(), 2);
     assert!(!standby_explanation.mechanism.as_deref().unwrap_or_default().to_ascii_lowercase().contains("escalat"));
 
@@ -223,7 +224,8 @@ async fn pg_cloud_standby_permission_and_single_object_lock_never_invent_escalat
     assert_eq!(direct_report.metadata_queue.evidence.status, MetadataQueueStatus::Unavailable);
     assert!(direct_report.metadata_queue.evidence.cascades.is_empty());
     let direct_original = direct_capture.verified_original().unwrap();
-    let direct_explanation = explanations::blocking(&direct_original).unwrap();
+    let direct_explanation =
+        explanations::blocking_in(&direct_original, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(
         direct_explanation
             .culprits

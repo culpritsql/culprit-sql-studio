@@ -169,12 +169,15 @@ async fn foreign_scope_future_partial_and_changed_generation_catalogs_remain_raw
         let index = index(&primary, "2020-01-01T10:01:00Z", 21, false, false).await;
         let index = index.verified_original().unwrap();
         let originals: Vec<&dyn OriginalProjection<NativeProjection>> = vec![&primary, &table, &index];
-        let context = CatalogContext::from_originals(&primary, &originals).unwrap();
-        let mut snapshot = crate::collected_evidence::settings_snapshot(
+        let context =
+            CatalogContext::from_originals_in(&primary, &originals, crate::fixture_admission::fixture_roster())
+                .unwrap();
+        let mut snapshot = crate::collected_evidence::settings_snapshot_in(
             &primary,
             vec![],
             primary.collected_until(),
             &culprit_core::analysis::Pipeline::builtin(),
+            crate::fixture_admission::fixture_roster(),
         )
         .unwrap();
         context.apply(&mut snapshot);
@@ -195,12 +198,18 @@ async fn native_filter_versions_are_distinct_after_redaction_and_unavailable_fil
     let mut projected = Vec::new();
     for capture in [&first, &second, &unavailable] {
         let original = capture.verified_original().unwrap();
-        let context = CatalogContext::from_originals(&primary, &[&primary, &original]).unwrap();
-        let mut snapshot = crate::collected_evidence::settings_snapshot(
+        let context = CatalogContext::from_originals_in(
+            &primary,
+            &[&primary, &original],
+            crate::fixture_admission::fixture_roster(),
+        )
+        .unwrap();
+        let mut snapshot = crate::collected_evidence::settings_snapshot_in(
             &primary,
             vec![],
             primary.collected_until(),
             &culprit_core::analysis::Pipeline::builtin(),
+            crate::fixture_admission::fixture_roster(),
         )
         .unwrap();
         context.apply(&mut snapshot);
@@ -345,7 +354,9 @@ async fn a_foreign_engine_original_and_hidden_server_settings_never_supply_datab
     .unwrap();
     let foreign_capture = fixture.read().await;
     let foreign = foreign_capture.verified_original().unwrap();
-    let context = CatalogContext::from_originals(&foreign, &[&foreign, &table]).unwrap();
+    let context =
+        CatalogContext::from_originals_in(&foreign, &[&foreign, &table], crate::fixture_admission::fixture_roster())
+            .unwrap();
     assert!(context.inputs().is_empty());
     assert!(context.issues().contains(&DerivedContextIssue::UnqualifiedCatalogScope));
     let (source, mut rows) = settings_rows(&primary, "2020-01-01T10:00:00Z", Some("8"), false);
@@ -353,7 +364,9 @@ async fn a_foreign_engine_original_and_hidden_server_settings_never_supply_datab
     setting.scope = MeasurementScope::Server;
     let hidden = capture(source, rows, 62, "2020-01-01T10:00:00Z", EvidenceFamily::SettingObservations).await;
     let hidden = hidden.verified_original().unwrap();
-    let context = CatalogContext::from_originals(&primary, &[&primary, &hidden]).unwrap();
+    let context =
+        CatalogContext::from_originals_in(&primary, &[&primary, &hidden], crate::fixture_admission::fixture_roster())
+            .unwrap();
     assert!(!context.settings_complete());
     assert!(context.issues().contains(&DerivedContextIssue::UnqualifiedCatalogScope));
 }
@@ -377,7 +390,12 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
         row.key = table.identity.key().unwrap();
         let table = capture(source, rows, 71, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await;
         let table = table.verified_original().unwrap();
-        let context = CatalogContext::from_originals(&primary, &[&primary, &table, &index]).unwrap();
+        let context = CatalogContext::from_originals_in(
+            &primary,
+            &[&primary, &table, &index],
+            crate::fixture_admission::fixture_roster(),
+        )
+        .unwrap();
         assert_eq!(!context.inputs().is_empty(), expected);
     }
     let (source, mut rows) = column_rows(&primary, "2020-01-01T10:02:00Z");
@@ -401,7 +419,12 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
     );
     let columns = capture(source, rows, 72, "2020-01-01T10:02:00Z", EvidenceFamily::ObjectDefinitions).await;
     let columns = columns.verified_original().unwrap();
-    let context = CatalogContext::from_originals(&primary, &[&primary, &columns, &index]).unwrap();
+    let context = CatalogContext::from_originals_in(
+        &primary,
+        &[&primary, &columns, &index],
+        crate::fixture_admission::fixture_roster(),
+    )
+    .unwrap();
     assert!(context.inputs().is_empty());
     assert!(context.issues().contains(&DerivedContextIssue::ChangedCatalogSubject));
 }
@@ -939,10 +962,12 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
     let col_orig = col_cap.verified_original().unwrap();
     let fk_orig = fk_cap.verified_original().unwrap();
     let idx_orig = idx_cap.verified_original().unwrap();
-    let retained = crate::collected_evidence::analyze_catalog_originals(
+    let retained = crate::collected_evidence::analyze_catalog_originals_in(
         &idx_orig,
         &[&idx_orig, &tbl_orig, &col_orig, &fk_orig],
         &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+        crate::fixture_admission::fixture_engine(idx_orig.source().target.engine()),
     )
     .unwrap();
     assert!(retained.issues.is_empty(), "expression index must not mark Indexes partial: {:?}", retained.issues);
@@ -1159,10 +1184,12 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
     let tbl_orig = tbl_cap.verified_original().unwrap();
     let col_orig = col_cap.verified_original().unwrap();
     let idx_orig = idx_cap.verified_original().unwrap();
-    let retained = crate::collected_evidence::analyze_catalog_originals(
+    let retained = crate::collected_evidence::analyze_catalog_originals_in(
         &fk_orig,
         &[&fk_orig, &tbl_orig, &col_orig, &idx_orig],
         &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+        crate::fixture_admission::fixture_engine(fk_orig.source().target.engine()),
     )
     .unwrap();
     assert!(retained.issues.is_empty(), "functional MySQL index must not poison Indexes: {:?}", retained.issues);
@@ -1395,10 +1422,12 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
     let col_orig = col_cap.verified_original().unwrap();
     let fk_orig = fk_cap.verified_original().unwrap();
     let ck_orig = ck_cap.verified_original().unwrap();
-    let retained = crate::collected_evidence::analyze_catalog_originals(
+    let retained = crate::collected_evidence::analyze_catalog_originals_in(
         &idx_orig,
         &[&idx_orig, &tbl_orig, &col_orig, &fk_orig, &ck_orig],
         &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+        crate::fixture_admission::fixture_engine(idx_orig.source().target.engine()),
     )
     .unwrap();
     assert!(retained.issues.is_empty(), "{:?}", retained.issues);
@@ -1502,7 +1531,12 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
     // Companion catalog context on PostgreSQL: s1 acts as companion Settings to s2
     let pg_s1_orig = pg_s1.verified_original().unwrap();
     let pg_s2_orig = pg_s2.verified_original().unwrap();
-    let pg_ctx = CatalogContext::from_originals(&pg_s2_orig, &[&pg_s2_orig, &pg_s1_orig]).unwrap();
+    let pg_ctx = CatalogContext::from_originals_in(
+        &pg_s2_orig,
+        &[&pg_s2_orig, &pg_s1_orig],
+        crate::fixture_admission::fixture_roster(),
+    )
+    .unwrap();
     assert!(pg_ctx.settings_complete(), "PostgreSQL companion settings must project cleanly: {:?}", pg_ctx.issues());
 
     // 2. MySQL SnapshotAcquisition Settings comparison
