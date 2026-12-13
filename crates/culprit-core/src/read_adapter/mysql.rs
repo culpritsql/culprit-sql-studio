@@ -18,7 +18,7 @@ use culprit_model::{
 };
 use culprit_mysql_knowledge::{
     blocking_capture::{BlockingCapture, BlockingDetail},
-    frozen_capture::{FrozenCapture, InstanceCapture},
+    frozen_capture::{FrozenCapture, InstanceCapture, instance::InstanceHeader},
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotRow},
     read_request::{BlockingRequest, CaptureSelection, ReadDeclaration, ReadKind},
     reads::sources,
@@ -517,28 +517,14 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
     match capture {
         FrozenCapture::Blocking(frame) => bind_mysql_blocking(*frame, request),
         FrozenCapture::ErrorLog { snapshot, complete_scope } => {
-            let records = snapshot.observations.len() as u32;
-            let resource = snapshot.resource.ok_or_else(super::invalid_source)?;
-            let source = sources::NATIVE_FAILURES.name;
-            let description = CollectionDescription {
-                target: CollectionTarget::Shared(resource),
-                partition: SourcePartition::Target,
-                source: "mysql-error-log".into(),
-                continuity: SourceContinuity::Unverified,
-                observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                    dataset: SnapshotDataset::NativeFailures,
-                    observed_from: snapshot.observed_from,
-                    observed_until: snapshot.observed_until,
-                    records,
-                    sources: vec![StateSourceCoverage::observed(source.into(), records, complete_scope)],
-                }),
-            };
+            let header = InstanceHeader::error_log(&request.subject, &snapshot, complete_scope)?;
+            let description = instance_description(header, None);
             let records = snapshot
                 .observations
                 .into_iter()
                 .map(|row| {
                     Ok(TelemetryRecord::Operational(Observation::engine_sample(
-                        source,
+                        sources::NATIVE_FAILURES.name,
                         row.key()?,
                         EngineFact::Mysql(MysqlFact::MysqlErrorLog(Box::new(row))),
                     )))
@@ -547,19 +533,8 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             Ok(FrozenObservation { description, records })
         }
         FrozenCapture::SessionMemory { snapshot, coverage } => {
-            let description = CollectionDescription {
-                target: CollectionTarget::Shared(snapshot.resource),
-                partition: SourcePartition::Target,
-                source: "mysql-session-memory".into(),
-                continuity: SourceContinuity::Unverified,
-                observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                    dataset: SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::SessionMemory)),
-                    observed_from: snapshot.observed_from,
-                    observed_until: snapshot.observed_until,
-                    records: snapshot.observations.len() as u32,
-                    sources: vec![coverage],
-                }),
-            };
+            let header = InstanceHeader::session_memory(&request.subject, &snapshot, coverage)?;
+            let description = instance_description(header, None);
             let records = snapshot
                 .observations
                 .into_iter()
@@ -728,6 +703,19 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             let records = events.into_iter().map(TelemetryRecord::Deadlock).collect();
             Ok(FrozenObservation { description, records })
         }
+    }
+}
+
+fn instance_description(header: InstanceHeader<NativeDataset>, scope: Option<MysqlFact>) -> CollectionDescription {
+    CollectionDescription {
+        target: header.target,
+        partition: header.partition,
+        source: header.source.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: match scope {
+            Some(scope) => SourceObservation::engine_snapshot(header.snapshot, scope),
+            None => SourceObservation::plain_snapshot(header.snapshot),
+        },
     }
 }
 
