@@ -9,7 +9,7 @@ use culprit_model::{
     derived_diagnosis::runtime::{RuntimeSummary, runtime_temporary_space},
     plan::DefinitionPayload,
     runtime_measurement::RuntimeMetricKey,
-    workload::{PlanHistory, PlanHistoryKind, Spread},
+    workload::Spread,
 };
 
 impl Plan<'_> {
@@ -76,13 +76,7 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
     variants
         .sort_by(|left, right| right.total_time_ms.total_cmp(&left.total_time_ms).then_with(|| left.id.cmp(&right.id)));
     let (plan_id, plan) = captured.map(|(_, id, plan)| (Some(id), plan)).unwrap_or_default();
-    let history = (!variants.is_empty()).then(|| PlanHistory {
-        source: culprit_model::LocalizedText::raw(source.to_owned()),
-        kind: PlanHistoryKind::Workload,
-        note: culprit_model::LocalizedText::new(culprit_model::message!("engine.collected_analysis.plan_population")),
-        captured_plan_id: plan_id.clone(),
-        captured_plan: None,
-    });
+    let history = super::plan_history(source, plan_id.as_deref());
     let DefinitionPayload::Available { text, .. } = first.query.sql else { return Err(locate_error!(invalid())) };
     let temporary_work = runtime_temporary_space(fragments.iter().map(|(_, row)| *row), source);
     if temporary_work.is_none()
