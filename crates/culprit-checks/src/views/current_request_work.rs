@@ -3,6 +3,7 @@ use super::focused_request::Status;
 use culprit_check_kit::request_work::{RequestWorkDetails, RequestWorkGuidance};
 use culprit_model::{Error, Result, locate_error, t};
 use culprit_model::{i18n::ReportText, message, plan::DefinitionPayload};
+use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
 use culprit_protocol::{
     NativeReadContext,
     reports::current_request_work_report::CurrentRequestWorkEntry,
@@ -70,6 +71,17 @@ pub fn report(
         limitations,
         entries: read.observations,
     }
+}
+
+pub fn incident<Q>(report: CurrentRequestWorkReport, key: &str) -> IncidentExplanation<Q> {
+    let mut explanation = report
+        .entries
+        .iter()
+        .find(|entry| entry.observation_key == key)
+        .map(|entry| IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify))
+        .unwrap_or_default();
+    explanation.add_limits(report.limitations);
+    explanation
 }
 
 fn limitations(
