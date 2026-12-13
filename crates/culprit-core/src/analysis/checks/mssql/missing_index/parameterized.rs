@@ -1,8 +1,9 @@
 //! Filtered-index parameter mismatch detection (`ParameterizedFilter`): when an existing filtered index would serve an
 //! optimizer request if its queries wrote the filter's literal instead of passing a parameter.
 
-use super::{Candidate, EngineAccess, IndexStat, QueryStat, compared_to, create_filtered_index_sql_in, widen_fix_in};
+use super::{Candidate, EngineAccess, IndexStat, QueryStat, create_filtered_index_sql_in, widen_fix_in};
 use crate::SnapshotDraft as Snapshot;
+use culprit_mssql::index_filter::compares_to_parameter;
 
 /// An existing filtered index that would serve a request if its queries wrote the filter as the index does. SQL Server
 /// matches a filtered index to a query only through the literal in its filter (`is_deleted = 0`), never through a
@@ -91,8 +92,10 @@ impl<'a> ParameterizedFilter<'a> {
             {
                 return None;
             }
-            let conditions =
-                culprit_mssql::index_filter::captured_equalities(index.filter_facts.as_ref(), index.filter.as_deref())?;
+            let conditions = culprit_check_kit::index_filter::captured_equalities(
+                index.filter_facts.as_ref(),
+                index.filter.as_deref(),
+            )?;
             let index_keys = || index.key_names().iter().map(|key| key.to_string()).collect();
             let (keys, missing_range) = candidate.parameterized_keys(&conditions, index_keys, |column| {
                 asking.iter().any(|query| compares_to_parameter(&query.text, &candidate.table, column))
@@ -100,9 +103,4 @@ impl<'a> ParameterizedFilter<'a> {
             Some(Self { index, keys, missing_range, conditions })
         })
     }
-}
-
-/// Whether `text` compares `table`'s `column` to a parameter: `[column] = @p`, `t.column = @p` or `@p = column`.
-pub(crate) fn compares_to_parameter(text: &str, table: &str, column: &str) -> bool {
-    compared_to(text, table, column, |value| value.starts_with('@') && value.len() > 1)
 }

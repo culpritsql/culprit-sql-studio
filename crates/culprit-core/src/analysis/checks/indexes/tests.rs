@@ -1,8 +1,9 @@
 use super::{
-    Snapshot, compared_to, counters_may_be_reset, duplicate_index, filter_equalities, filtered_scan, fits_index_filter,
-    same_literal, unindexed_fk, unused_index, watched_long_enough, widen_fix, widen_index, write_cost, write_cost_of,
+    Snapshot, counters_may_be_reset, duplicate_index, filtered_scan, fits_index_filter, unindexed_fk, unused_index,
+    watched_long_enough, widen_fix, widen_index, write_cost, write_cost_of,
 };
 use crate::engines::ExistingIndexAdvice as Widening;
+use culprit_check_kit::index_filter::{compared_to, filter_equalities, same_literal};
 use culprit_model::plan::NodeKind;
 mod filter_proof;
 mod usage_scope;
@@ -50,9 +51,13 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
     );
     assert!(!shared.indexes[0].same_filter(&shared.indexes[1]));
     assert!(shared.indexes[0].same_filter(&shared.indexes[2]));
+    let grammar = crate::analysis::test_engine_access(&s).grammar();
     for (original, hidden) in s.indexes.iter().zip(&shared.indexes) {
         for (query, hidden_query) in s.queries().iter().zip(shared.queries()) {
-            assert_eq!(fits_index_filter(original, &[query]), fits_index_filter(hidden, &[hidden_query]));
+            assert_eq!(
+                fits_index_filter(grammar, original, &[query]),
+                fits_index_filter(grammar, hidden, &[hidden_query])
+            );
         }
     }
     assert_eq!(
@@ -99,7 +104,7 @@ fn filters_made_of_literal_equalities() {
 
 #[test]
 fn a_parameter_compared_on_either_side() {
-    use crate::analysis::checks::mssql::missing_index::compares_to_parameter;
+    use culprit_mssql::index_filter::compares_to_parameter;
     assert!(compares_to_parameter(
         "select id from [t] where (([a] = @p0) and ([is_deleted] = @par1))",
         "t",
@@ -114,7 +119,9 @@ fn a_parameter_compared_on_either_side() {
 
 #[test]
 fn a_literal_compared_on_either_side() {
-    let fits = |text: &str, literal: &str| compared_to(text, "t", "status", |v| same_literal(v, literal));
+    let fits = |text: &str, literal: &str| {
+        compared_to(culprit_mssql_portable::filter_grammar(), text, "t", "status", |v| same_literal(v, literal))
+    };
     assert!(fits("SELECT id FROM t WHERE [t].[status] = N'open' AND a = @p", "'open'"));
     assert!(fits("SELECT id FROM t WHERE 'open' = status", "N'open'"));
     assert!(fits("SELECT id FROM t WHERE (status = (2))", "2"));
@@ -130,7 +137,11 @@ fn a_literal_compared_on_either_side() {
 // qualified by this table, or by the alias the statement gives it, is this table's.
 #[test]
 fn a_column_qualified_by_another_table_is_that_tables() {
-    let deleted = |text: &str| compared_to(text, "dispatch_intents", "is_deleted", |v| same_literal(v, "0"));
+    let deleted = |text: &str| {
+        compared_to(culprit_mssql_portable::filter_grammar(), text, "dispatch_intents", "is_deleted", |v| {
+            same_literal(v, "0")
+        })
+    };
     assert!(!deleted(
         "select [i].[id] from [app].[call_sessions] left join [app].[dispatch_intents] on [app].[dispatch_intents].[call_session_id] = [app].[call_sessions].[id] where [app].[call_sessions].[is_deleted] = 0"
     ));
