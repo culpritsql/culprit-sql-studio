@@ -1,4 +1,5 @@
 //! Bounded original selected-payload metadata, never a later module lookup or a runtime-value attestation.
+
 use super::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

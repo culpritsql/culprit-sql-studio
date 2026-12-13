@@ -2,7 +2,7 @@
 use super::{
     SourceQualification, Summary, append_remaining_limitations, native_metrics, native_work_summary, statement,
 };
-use culprit_core::reports::mssql::FullTextPopulationReport;
+use crate::reports::mssql::FullTextPopulationReport;
 
 pub fn full_text_populations(report: &FullTextPopulationReport) -> String {
     let target = report.original.as_ref().map(|original| {

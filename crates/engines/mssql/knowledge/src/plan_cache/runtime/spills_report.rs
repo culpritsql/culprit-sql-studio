@@ -1,125 +1,41 @@
 //! Completed cache statistics identify a statement incarnation, never a current request or spilling operator.
+
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Error, Metric, ResetMarker, Result, SourceOutcome, SourceState, StateSourceCoverage,
+    Error, Metric, Result, SourceOutcome, SourceState, StateSourceCoverage,
     error_detail::DeliveryProblem,
     format,
     i18n::LocalizedText,
     key, locate_error,
     plan::{DefinitionPayload, PayloadUnavailable},
-    t, valid_digest,
+    t,
     workload::StatementOrigin,
 };
-use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use culprit_protocol::NativeReadContext;
 
-use super::{CachedRuntimeMetric, CachedStatementContext, CachedStatementIdentity, CachedStatementRuntime};
+use super::{CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime};
 use crate::plan_cache::definitions::MssqlCachedPayload;
 
 const STATEMENT_PREVIEW_CHARACTERS: usize = 512;
 
-#[derive(Clone, Debug, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct CompletedSpillReport {
-    pub context: NativeReadContext,
-    pub sources: Vec<SourceOutcome>,
-    pub read_complete: bool,
-    pub native_rows: u32,
-    pub observed_rows: u32,
-    pub definition_context: Option<NativeReadContext>,
-    pub definition_sources: Vec<SourceOutcome>,
-    pub definition_read_complete: Option<bool>,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub entries: Vec<CompletedSpillEntry>,
-}
+pub type CompletedSpillReport = culprit_mssql_portable::reports::statements::CompletedSpillReport<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::NativeReadContext,
+>;
 
-#[derive(Clone, Debug, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct CompletedSpillEntry {
-    pub observation: CompletedSpillReference,
-    pub identity: CachedStatementIdentity,
-    pub database_id: u32,
-    pub origin: StatementOrigin,
-    pub reset: ResetMarker,
-    pub monitoring_template_id: Option<String>,
-    pub state: CompletedSpillState,
-    pub statement_binding: CompletedSpillStatementBinding,
-    pub definition: Option<CompletedSpillReference>,
-    /// Bounded redacted presentation only. The receipt identifies the original full payload in its own context.
-    pub statement_preview: Option<String>,
-    /// Presentation truncation of a complete authenticated native body, never warehouse preview completeness.
-    pub statement_preview_truncated: bool,
-    pub statement_unavailable: Option<PayloadUnavailable>,
-    pub title: String,
-    pub explanation: String,
-    pub metrics: Vec<Metric>,
-    pub investigation: String,
-    pub verify: String,
-}
+pub type CompletedSpillEntry =
+    culprit_mssql_portable::reports::statements::CompletedSpillEntry<culprit_protocol::DiagnosticEvidenceRef>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum CompletedSpillState {
-    RecordedSpills,
-    NoRecordedSpills,
-    Unavailable,
-}
+pub use culprit_mssql_portable::reports::statements::{CompletedSpillState, CompletedSpillStatementBinding};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum CompletedSpillStatementBinding {
-    NotRequested,
-    Matched,
-    DefinitionNotObserved,
-    SourceUnverified,
-    SourceChanged,
-}
+pub type CompletedSpillReference =
+    culprit_mssql_portable::reports::statements::CompletedSpillReference<culprit_protocol::DiagnosticEvidenceRef>;
 
-/// A native read position never pretends to be a sealed outbox/archive receipt.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum CompletedSpillReference {
-    NativeRead { read_key: String, observation_key: String },
-    Captured { reference: Box<DiagnosticEvidenceRef> },
-}
-
-impl CompletedSpillReference {
-    pub fn is_valid(&self) -> bool {
-        match self {
-            Self::NativeRead { read_key, observation_key } => valid_digest(read_key) && valid_digest(observation_key),
-            Self::Captured { reference } => reference.is_valid(),
-        }
-    }
-
-    pub fn captured(&self) -> Option<&DiagnosticEvidenceRef> {
-        match self {
-            Self::Captured { reference } => Some(reference),
-            Self::NativeRead { .. } => None,
-        }
-    }
-
-    fn position_key(&self) -> &str {
-        match self {
-            Self::NativeRead { observation_key, .. } => observation_key,
-            Self::Captured { reference } => &reference.record_id,
-        }
+fn position_key(position: &CompletedSpillReference) -> &str {
+    match position {
+        CompletedSpillReference::NativeRead { observation_key, .. } => observation_key,
+        CompletedSpillReference::Captured { reference } => &reference.record_id,
     }
 }
 
@@ -243,7 +159,7 @@ pub fn render(input: CompletedSpillRenderInput<'_>) -> Result<CompletedSpillRepo
             verify: t!("view.completed_spills.verify"),
         });
     }
-    entries.sort_by(|left, right| left.observation.position_key().cmp(right.observation.position_key()));
+    entries.sort_by(|left, right| position_key(&left.observation).cmp(position_key(&right.observation)));
     let mut limitations = vec![
         t!("view.completed_spills.limit.population"),
         t!("view.completed_spills.limit.cause"),
@@ -383,7 +299,9 @@ pub fn invalid() -> Error {
 mod tests {
     use super::*;
     use crate::plan_cache::runtime::CachedCounterDistribution;
+    use culprit_model::ResetMarker;
     use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceId};
+    use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
     use culprit_protocol::SourcePartition;
 
     fn context() -> NativeReadContext {

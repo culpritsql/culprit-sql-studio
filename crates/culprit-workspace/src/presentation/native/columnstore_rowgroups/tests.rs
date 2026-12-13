@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::columnstore_rowgroups::ColumnstoreRowgroupCase;
 use crate::capture_fixtures::columnstore_rowgroups::columnstore_rowgroup_evidence;
+use crate::reports::mssql::ColumnstoreRowgroupReport;
 use culprit_core::telemetry::TelemetryRecord;
 fn report(case: ColumnstoreRowgroupCase) -> ColumnstoreRowgroupReport {
     let (source, records) = columnstore_rowgroup_evidence(case);

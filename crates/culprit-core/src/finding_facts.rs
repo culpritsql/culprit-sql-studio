@@ -55,7 +55,7 @@ pub struct StatementGrantReference {
     pub observation_key: String,
     /// Read and native tuple locate a unique original row; consumers do not recreate the opaque hashes.
     pub capture: culprit_model::CaptureIdentity,
-    pub identity: crate::telemetry::CachedStatementIdentity,
+    pub identity: culprit_mssql_portable::reports::statements::CachedStatementIdentity,
 }
 
 /// No SQL or parameters: safe to keep in a digest between scans.

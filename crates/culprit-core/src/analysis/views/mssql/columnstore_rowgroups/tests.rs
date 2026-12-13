@@ -1,6 +1,6 @@
 use super::{
-    CollectionDescription, ColumnstoreRowgroupEvidence, ColumnstoreRowgroupReport, MssqlColumnstoreRowgroup,
-    MssqlColumnstoreTarget, Result, SnapshotDataset, SourceObservation, StateSnapshotDescription, explain,
+    CollectionDescription, ColumnstoreRowgroupEvidence, ColumnstoreRowgroupReport, MssqlColumnstoreRowgroup, Result,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, explain,
 };
 use culprit_model::{SourceState, t};
 use culprit_model::{
@@ -11,6 +11,7 @@ use culprit_model::{
 use culprit_mssql::columnstore_rowgroups::SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 fn original() -> (CollectionDescription, crate::Observation) {
     let context = NativeReadContext {

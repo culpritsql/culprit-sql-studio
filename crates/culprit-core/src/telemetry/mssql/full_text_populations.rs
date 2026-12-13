@@ -9,9 +9,9 @@ use culprit_model::{ObservationBounds, SourceContinuity};
 use culprit_mssql::operations::full_text_populations::{FullTextPopulationRead, FullTextPopulationReport};
 pub use culprit_mssql::operations::full_text_populations::{
     MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
-    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::full_text::MssqlFullTextPopulationMetadata;
 use culprit_protocol::CollectionStop;
 pub fn full_text_population_header_is_valid(
     snapshot: &StateSnapshotDescription,

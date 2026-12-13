@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::{coverage::SourceState, plan::digest};
+use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
 use culprit_protocol::TelemetryStream;
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::fixture_admission::cases::BackupHistoryCase;

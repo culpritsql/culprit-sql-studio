@@ -1,6 +1,5 @@
 //! Selected current populations, not a full-text history, freshness verdict or continuous index incarnation.
 use culprit_model::{Result, StateSourceCoverage, plan::digest, time::ObservationBounds};
-use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -19,45 +18,22 @@ pub struct FullTextPopulationFrame {
 
 pub const MAX_FULL_TEXT_POPULATIONS: u32 = 64;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct MssqlFullTextPopulationMetadata {
-    pub observed_at: String,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub schema: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub table: Option<String>,
-}
-impl MssqlFullTextPopulationMetadata {
-    pub fn is_valid(&self) -> bool {
-        culprit_model::time::canonical_time(&self.observed_at).is_ok()
-            && [&self.schema, &self.table]
-                .into_iter()
-                .all(|name| name.as_deref().is_none_or(|name| !name.is_empty() && name.len() <= 512))
-    }
+pub use culprit_mssql_portable::reports::full_text::{MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget};
+
+pub trait FullTextSelection: Sized {
+    fn is_valid(&self) -> bool;
+    fn key(&self) -> Result<String>;
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct MssqlFullTextPopulationTarget {
-    pub table: MssqlObjectIdentity,
-    pub table_modified_without_offset: String,
-    pub catalog_id: u32,
-    pub unique_index_id: u32,
-}
-impl MssqlFullTextPopulationTarget {
-    pub fn is_valid(&self) -> bool {
+impl FullTextSelection for MssqlFullTextPopulationTarget {
+    fn is_valid(&self) -> bool {
         self.table.is_valid()
             && [self.table.database_id, self.table.object_id, self.catalog_id, self.unique_index_id]
                 .into_iter()
                 .all(|id| (1..=i32::MAX as u32).contains(&id))
             && culprit_model::time::valid_local_time(&self.table_modified_without_offset)
     }
-    pub fn key(&self) -> Result<String> {
+    fn key(&self) -> Result<String> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }

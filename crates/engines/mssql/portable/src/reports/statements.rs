@@ -1,0 +1,214 @@
+//! SQL Server statements records shared by interpretation and presentation.
+use culprit_model::ResetMarker;
+use culprit_model::SourceOutcome;
+use culprit_model::StateSourceCoverage;
+use culprit_model::i18n::Message;
+use culprit_model::plan::PayloadUnavailable;
+use culprit_model::workload::StatementOrigin;
+use culprit_model::{
+    Counter, Metric, Result,
+    error_detail::CollectionStop,
+    plan::digest,
+    time::{canonical_local_time, valid_local_time},
+    valid_digest,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[ts(export)]
+pub struct StatementGrantReport {
+    pub sources: Vec<SourceOutcome>,
+    pub reads: Vec<StatementGrantRead>,
+    pub title: Message,
+    pub summary: Message,
+    pub limitations: Vec<Message>,
+    pub entries: Vec<StatementGrantExplanation>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[ts(export)]
+pub struct StatementGrantRead {
+    /// Identifies the original read without pooling overlapping Largest/Hashes selections.
+    pub snapshot_key: String,
+    pub source_scope_id: String,
+    pub coverage: Vec<StateSourceCoverage>,
+    /// Whether every selected original row was decoded. Native source coverage remains independent.
+    pub read_complete: bool,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[ts(export)]
+pub struct StatementGrantExplanation {
+    /// Together these identify one original row, including its native read bounds and source owner.
+    pub snapshot_key: String,
+    pub observation_key: String,
+    pub identity: CachedStatementIdentity,
+    pub title: Message,
+    pub explanation: Message,
+    pub metrics: Vec<Metric>,
+    pub investigation: Message,
+    pub verify: Message,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct CompletedSpillReport<EvidenceRef, NativeContext> {
+    pub context: NativeContext,
+    pub sources: Vec<SourceOutcome>,
+    pub read_complete: bool,
+    pub native_rows: u32,
+    pub observed_rows: u32,
+    pub definition_context: Option<NativeContext>,
+    pub definition_sources: Vec<SourceOutcome>,
+    pub definition_read_complete: Option<bool>,
+    pub title: String,
+    pub summary: String,
+    pub limitations: Vec<String>,
+    pub entries: Vec<CompletedSpillEntry<EvidenceRef>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct CompletedSpillEntry<EvidenceRef> {
+    pub observation: CompletedSpillReference<EvidenceRef>,
+    pub identity: CachedStatementIdentity,
+    pub database_id: u32,
+    pub origin: StatementOrigin,
+    pub reset: ResetMarker,
+    pub monitoring_template_id: Option<String>,
+    pub state: CompletedSpillState,
+    pub statement_binding: CompletedSpillStatementBinding,
+    pub definition: Option<CompletedSpillReference<EvidenceRef>>,
+    /// Bounded redacted presentation only. The receipt identifies the original full payload in its own context.
+    pub statement_preview: Option<String>,
+    /// Presentation truncation of a complete authenticated native body, never warehouse preview completeness.
+    pub statement_preview_truncated: bool,
+    pub statement_unavailable: Option<PayloadUnavailable>,
+    pub title: String,
+    pub explanation: String,
+    pub metrics: Vec<Metric>,
+    pub investigation: String,
+    pub verify: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum CompletedSpillState {
+    RecordedSpills,
+    NoRecordedSpills,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum CompletedSpillStatementBinding {
+    NotRequested,
+    Matched,
+    DefinitionNotObserved,
+    SourceUnverified,
+    SourceChanged,
+}
+
+/// A native read position never pretends to be a sealed outbox/archive receipt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum CompletedSpillReference<EvidenceRef> {
+    NativeRead { read_key: String, observation_key: String },
+    Captured { reference: Box<EvidenceRef> },
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+#[ts(export)]
+pub struct CachedStatementIdentity {
+    pub plan_handle: String,
+    pub sql_handle: String,
+    /// Native UTF-16 byte offsets, not Rust/JavaScript character offsets.
+    pub statement_start_bytes: u32,
+    pub statement_end_bytes: i32,
+    pub created_without_offset: String,
+    pub plan_generation: String,
+}
+
+impl CachedStatementIdentity {
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let mut canonical = self.clone();
+        canonical.plan_handle.make_ascii_lowercase();
+        canonical.sql_handle.make_ascii_lowercase();
+        canonical.created_without_offset = canonical_local_time(&self.created_without_offset)
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
+        canonical.plan_generation = self
+            .plan_generation
+            .parse::<u64>()
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?
+            .to_string();
+        serde_json::to_vec(&canonical)
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+    /// Zero native handles do not qualify the DMV's placeholder counters as measured work.
+    pub fn has_plan_handle(&self) -> bool {
+        nonzero_handle(&self.plan_handle)
+    }
+    /// A zero text token cannot establish original batch or module provenance.
+    pub fn has_sql_handle(&self) -> bool {
+        nonzero_handle(&self.sql_handle)
+    }
+    pub fn is_valid(&self) -> bool {
+        let handle = |value: &str| {
+            value.strip_prefix("0x").is_some_and(|hex| {
+                !hex.is_empty()
+                    && hex.len() <= 128
+                    && hex.len().is_multiple_of(2)
+                    && hex.bytes().all(|v| v.is_ascii_hexdigit())
+            })
+        };
+        handle(&self.plan_handle)
+            && handle(&self.sql_handle)
+            && Counter::from_native_decimal(&self.plan_generation).is_some()
+            && valid_local_time(&self.created_without_offset)
+            && self.statement_start_bytes.is_multiple_of(2)
+            && (self.statement_end_bytes == -1
+                || self.statement_end_bytes >= 0
+                    && (self.statement_end_bytes as u32).is_multiple_of(2)
+                    && self.statement_end_bytes as u32 >= self.statement_start_bytes)
+    }
+}
+
+fn nonzero_handle(value: &str) -> bool {
+    value.strip_prefix("0x").is_some_and(|hex| hex.bytes().any(|byte| byte != b'0'))
+}
+
+impl<EvidenceRef> CompletedSpillReference<EvidenceRef> {
+    /// Check native positions here. A sealed receipt must satisfy its own protocol owner.
+    pub fn is_valid_with(&self, validate_receipt: impl FnOnce(&EvidenceRef) -> bool) -> bool {
+        match self {
+            Self::NativeRead { read_key, observation_key } => valid_digest(read_key) && valid_digest(observation_key),
+            Self::Captured { reference } => validate_receipt(reference),
+        }
+    }
+
+    pub fn captured(&self) -> Option<&EvidenceRef> {
+        match self {
+            Self::Captured { reference } => Some(reference),
+            Self::NativeRead { .. } => None,
+        }
+    }
+}

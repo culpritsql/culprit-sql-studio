@@ -1,12 +1,10 @@
 //! One original cache handle and the exact native counters it qualifies.
 use culprit_model::{
-    Counter, Result,
-    plan::digest,
-    time::{canonical_local_time, valid_local_time, valid_reset},
+    Counter,
+    time::{valid_local_time, valid_reset},
     valid_digest,
     workload::StatementOrigin,
 };
-use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -16,68 +14,7 @@ fn valid_counter(value: &str) -> bool {
     Counter::from_native_decimal(value).is_some()
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct CachedStatementIdentity {
-    pub plan_handle: String,
-    pub sql_handle: String,
-    /// Native UTF-16 byte offsets, not Rust/JavaScript character offsets.
-    pub statement_start_bytes: u32,
-    pub statement_end_bytes: i32,
-    pub created_without_offset: String,
-    pub plan_generation: String,
-}
-impl CachedStatementIdentity {
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        let mut canonical = self.clone();
-        canonical.plan_handle.make_ascii_lowercase();
-        canonical.sql_handle.make_ascii_lowercase();
-        canonical.created_without_offset = canonical_local_time(&self.created_without_offset)
-            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
-        canonical.plan_generation = self
-            .plan_generation
-            .parse::<u64>()
-            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?
-            .to_string();
-        serde_json::to_vec(&canonical)
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
-    }
-    /// Zero native handles do not qualify the DMV's placeholder counters as measured work.
-    pub fn has_plan_handle(&self) -> bool {
-        nonzero_handle(&self.plan_handle)
-    }
-    /// A zero text token cannot establish original batch or module provenance.
-    pub fn has_sql_handle(&self) -> bool {
-        nonzero_handle(&self.sql_handle)
-    }
-    pub fn is_valid(&self) -> bool {
-        let handle = |value: &str| {
-            value.strip_prefix("0x").is_some_and(|hex| {
-                !hex.is_empty()
-                    && hex.len() <= 128
-                    && hex.len().is_multiple_of(2)
-                    && hex.bytes().all(|v| v.is_ascii_hexdigit())
-            })
-        };
-        handle(&self.plan_handle)
-            && handle(&self.sql_handle)
-            && valid_counter(&self.plan_generation)
-            && valid_local_time(&self.created_without_offset)
-            && self.statement_start_bytes.is_multiple_of(2)
-            && (self.statement_end_bytes == -1
-                || self.statement_end_bytes >= 0
-                    && (self.statement_end_bytes as u32).is_multiple_of(2)
-                    && self.statement_end_bytes as u32 >= self.statement_start_bytes)
-    }
-}
-
-fn nonzero_handle(value: &str) -> bool {
-    value.strip_prefix("0x").is_some_and(|hex| hex.bytes().any(|byte| byte != b'0'))
-}
+pub use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]

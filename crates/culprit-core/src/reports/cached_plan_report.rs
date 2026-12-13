@@ -11,7 +11,9 @@ export_bindings!(
     CachedPlanLimit,
 );
 
-use crate::{collected_analysis::CollectedEvidenceContext, telemetry::*};
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
+
+use crate::collected_analysis::CollectedEvidenceContext;
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::i18n::ReportText;
 use culprit_model::{identity::NativePlanIdentity, plan::PayloadUnavailable};

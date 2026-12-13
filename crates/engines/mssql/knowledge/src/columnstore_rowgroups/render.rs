@@ -115,28 +115,6 @@ fn quantity(key: &str, value: &Option<String>) -> Metric {
             .unwrap_or_else(|| t!("view.columnstore_rowgroups.unknown")),
     )
 }
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-pub struct ColumnstoreRowgroupEntry {
-    pub observation_key: String,
-    pub title: String,
-    pub observed_at: String,
-    pub partition_number: u32,
-    pub row_group_id: u32,
-    pub state: u8,
-    pub metrics: Vec<Metric>,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-pub struct ColumnstoreRowgroupReport {
-    pub context: NativeReadContext,
-    pub target: MssqlColumnstoreTarget,
-    pub source: SourceOutcome,
-    pub read_complete: bool,
-    pub native_rows: u32,
-    pub observed_rows: u32,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub investigation: String,
-    pub verify: String,
-    pub entries: Vec<ColumnstoreRowgroupEntry>,
-}
+pub use culprit_mssql_portable::reports::columnstore::ColumnstoreRowgroupEntry;
+pub type ColumnstoreRowgroupReport =
+    culprit_mssql_portable::reports::columnstore::ColumnstoreRowgroupReport<culprit_protocol::NativeReadContext>;

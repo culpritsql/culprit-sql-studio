@@ -4,9 +4,7 @@ use crate::telemetry::CapturedOperationalRead;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use crate::{Observation, ObservationBody};
 use culprit_model::SourceContinuity;
-pub use culprit_mssql::operations::table_memory::{
-    MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata,
-};
+pub use culprit_mssql::operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory};
 use culprit_mssql::operations::table_memory::{TableMemoryRead, TableMemoryReport};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;

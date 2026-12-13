@@ -1,15 +1,17 @@
 //! Selected current catalog rows. Rowgroup numbers and HoBTs establish neither continuity nor reclaimable bytes.
+
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::error::Error;
 use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_mssql::columnstore_rowgroups::ColumnstoreSelection;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 
 pub use culprit_mssql::columnstore_rowgroups::{
-    MAX_ROWS as MAX_COLUMNSTORE_ROWGROUPS, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget,
-    SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
+    MAX_ROWS as MAX_COLUMNSTORE_ROWGROUPS, MssqlColumnstoreRowgroup, SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
 };
+use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
 
 pub fn columnstore_point_fits_source(point: &MssqlColumnstoreRowgroup, source: &CollectionDescription) -> bool {
     let Ok((context, target, index_type, _)) = qualified_columnstore_original(source) else { return false };

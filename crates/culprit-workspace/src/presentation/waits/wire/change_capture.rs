@@ -1,5 +1,5 @@
 //! Canonical saved histories remain separate; this bounded projection supplies no current-DB join or new reference.
-use culprit_core::reports::mssql::ChangeCaptureHistory;
+use crate::presentation::change_capture::ChangeCaptureHistory;
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 

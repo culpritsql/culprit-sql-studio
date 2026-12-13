@@ -4,10 +4,10 @@ use crate::{
     },
     facts::{EngineFact, MssqlFact},
     telemetry::{
-        CachedStatementContext, CachedStatementIdentity, CollectionDescription, ExportedRecord, MssqlCachedDefinition,
-        MssqlCachedPayload, MssqlModuleParameters, MssqlRelationalInputBinding, ObjectDefinitionFact,
-        ObjectDefinitionRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-        bind_cached_relational_inputs, plan_in,
+        CachedStatementContext, CollectionDescription, ExportedRecord, MssqlCachedDefinition, MssqlCachedPayload,
+        MssqlModuleParameters, MssqlRelationalInputBinding, ObjectDefinitionFact, ObjectDefinitionRecord,
+        SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, bind_cached_relational_inputs,
+        plan_in,
     },
 };
 use culprit_model::{
@@ -21,6 +21,7 @@ use culprit_model::{
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::sql::mssql_procedure_table_parameters;
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 

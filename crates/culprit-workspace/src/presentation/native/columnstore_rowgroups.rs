@@ -1,6 +1,6 @@
 //! Selected current catalog values and qualifications come from the canonical report, never a new scan.
 use super::{SourceQualification, Summary, append_remaining_limitations, native_metrics, native_work_summary};
-use culprit_core::ColumnstoreRowgroupReport;
+use crate::reports::mssql::ColumnstoreRowgroupReport;
 pub fn columnstore_rowgroups(report: &ColumnstoreRowgroupReport) -> String {
     let mut text = native_work_summary(
         Summary {

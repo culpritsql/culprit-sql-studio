@@ -11,13 +11,13 @@ use super::{
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::{
     DiagnosticCheckpoint, DiagnosticObservationUpdate, DiagnosticOriginalCondition, DiagnosticOriginalRow,
-    MssqlCleanupHorizon, MssqlCleanupTransaction, TaskRequestCheck, TaskRequestState, TaskSpaceIdentity,
-    TaskSpaceObservation, TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
-    observe_diagnostic_original,
+    MssqlCleanupHorizon, MssqlCleanupTransaction, TaskRequestCheck, TaskRequestState, TaskSpaceObservation,
+    TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism, observe_diagnostic_original,
 };
 use culprit_model::NativeActivityIdentity;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
 
 struct Fixture {
     source: CollectionDescription,

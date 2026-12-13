@@ -1,7 +1,7 @@
 use super::{
     CollectionDescription, FullTextPopulationReport, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
-    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, NativeReadContext, SnapshotDataset,
-    SourceContinuity, SourceObservation, StateSnapshotDescription, full_text_populations_from_original,
+    NativeReadContext, SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription,
+    full_text_populations_from_original,
 };
 use crate::telemetry::TelemetryRecord;
 use culprit_model::t;
@@ -11,6 +11,7 @@ use culprit_model::{
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_mssql_portable::reports::full_text::{MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget};
 use culprit_protocol::SourcePartition;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

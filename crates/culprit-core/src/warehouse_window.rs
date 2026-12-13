@@ -201,7 +201,7 @@ pub struct WindowSpillPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
-    pub report: crate::CompletedSpillReport,
+    pub report: culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

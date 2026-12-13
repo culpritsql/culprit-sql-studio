@@ -4,6 +4,7 @@ use crate::{
 };
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_mssql::operations::table_memory::TableMemoryCoverage;
 use culprit_mssql::{
     operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, TableMemoryFrame, TableMemoryOrigin},
     row::invalid_data,

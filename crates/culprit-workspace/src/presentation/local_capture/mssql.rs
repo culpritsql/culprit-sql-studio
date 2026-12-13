@@ -287,7 +287,10 @@ fn native_workload_group_tempdb(grant: &culprit_core::telemetry::ExecutionGrantO
     })
 }
 
-fn task_space(analysis: &LocalSnapshotAnalysis, report: &culprit_core::TaskSpaceReport) -> Result<Value> {
+fn task_space(
+    analysis: &LocalSnapshotAnalysis,
+    report: &culprit_mssql_portable::reports::task_space::TaskSpaceReport,
+) -> Result<Value> {
     let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TaskSpace(task))) = single_source_fact(analysis, &entry.observation_key)? else {
             return Err(DeliveryProblem::Integrity.error());
@@ -314,7 +317,10 @@ fn task_space(analysis: &LocalSnapshotAnalysis, report: &culprit_core::TaskSpace
     ))
 }
 
-fn completed_spills(analysis: &LocalSnapshotAnalysis, report: &culprit_core::CompletedSpillReport) -> Result<Value> {
+fn completed_spills(
+    analysis: &LocalSnapshotAnalysis,
+    report: &crate::reports::mssql::CompletedSpillReport,
+) -> Result<Value> {
     let entries = report
         .entries
         .iter()

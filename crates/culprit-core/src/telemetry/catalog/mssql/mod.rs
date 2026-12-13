@@ -1,4 +1,5 @@
 //! SQL Server native catalog availability, datetime parsing, object definitions, and projections.
+
 use super::{CollectionStop, Result};
 
 mod projection;

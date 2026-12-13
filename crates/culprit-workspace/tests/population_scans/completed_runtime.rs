@@ -3,7 +3,7 @@
 use super::*;
 use crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases;
 use culprit_admission::SourceGate;
-use culprit_core::{CompletedSpillState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -14,6 +14,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::statements::CompletedSpillState;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, SourceShutdown,

@@ -53,3 +53,21 @@ pub(crate) type StorageReport = culprit_mssql_portable::reports::storage::Storag
     culprit_protocol::CollectionTarget,
     culprit_protocol::ObservationReadContext,
 >;
+
+pub(crate) type ColumnstoreRowgroupReport =
+    culprit_mssql_portable::reports::columnstore::ColumnstoreRowgroupReport<culprit_protocol::NativeReadContext>;
+
+pub(crate) type FullTextPopulationReport =
+    culprit_mssql_portable::reports::full_text::FullTextPopulationReport<culprit_protocol::NativeReadContext>;
+
+pub(crate) type CompletedSpillReport = culprit_mssql_portable::reports::statements::CompletedSpillReport<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::NativeReadContext,
+>;
+pub(crate) type CompletedSpillEntry =
+    culprit_mssql_portable::reports::statements::CompletedSpillEntry<culprit_protocol::DiagnosticEvidenceRef>;
+pub(crate) type CompletedSpillReference =
+    culprit_mssql_portable::reports::statements::CompletedSpillReference<culprit_protocol::DiagnosticEvidenceRef>;
+
+pub(crate) type TableMemoryReport =
+    culprit_mssql_portable::reports::table_memory::TableMemoryReport<culprit_protocol::NativeReadContext>;

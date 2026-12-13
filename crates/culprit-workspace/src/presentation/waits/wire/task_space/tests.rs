@@ -1,12 +1,14 @@
 use super::*;
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::{TaskAllocationActivity, TaskSpaceReport, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     ActivityKey, NativeActivityIdentity,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql_portable::reports::task_space::{TaskAllocationActivity, TaskSpaceReport};
+use culprit_mssql_portable::reports::task_space::{TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceIdentity};
 
 fn current(statement: DefinitionPayload) -> TaskSpaceCurrentRequest {
     TaskSpaceCurrentRequest {
