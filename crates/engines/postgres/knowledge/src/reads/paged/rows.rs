@@ -2,7 +2,7 @@
 use super::native::{self, metadata::Metadata};
 use crate::{
     family::catalog::DefinitionIdentity as _,
-    paged_capture::{PageRead as Recipe, PageRow},
+    paged_capture::{INDEXES, PageRead as Recipe, PageRow, STATEMENTS, TABLES},
     retention::{self, RetentionCoverage},
 };
 use culprit_model::{GrammarProfile, Result};
@@ -10,7 +10,7 @@ use culprit_protocol::CollectionBudget;
 use culprit_protocol::text_query::Row;
 pub(super) fn sources(recipe: Recipe, meta: &Metadata) -> Vec<String> {
     match recipe {
-        Recipe::Statements | Recipe::Definitions => vec!["pg_stat_statements".into()],
+        Recipe::Statements | Recipe::Definitions => vec![STATEMENTS.into()],
         Recipe::Operational => native::operational::selected_sources(meta, native::operational::Selection::Database)
             .into_iter()
             .map(str::to_owned)
@@ -21,9 +21,9 @@ pub(super) fn sources(recipe: Recipe, meta: &Metadata) -> Vec<String> {
                 .map(str::to_owned)
                 .collect()
         }
-        Recipe::Settings => vec!["pg_settings".into()],
-        Recipe::Tables => vec!["pg_stat_user_tables".into()],
-        Recipe::Indexes => vec!["pg_index".into()],
+        Recipe::Settings => vec![crate::family::settings::SOURCE.into()],
+        Recipe::Tables => vec![TABLES.into()],
+        Recipe::Indexes => vec![INDEXES.into()],
         Recipe::Replication => native::replication::sources(meta.standby),
         Recipe::Sequences => vec![crate::catalog_scan::SEQUENCES_SOURCE.into()],
         Recipe::Cleanup => crate::retention::read::sources(),
@@ -114,7 +114,7 @@ pub(super) fn decode(
             }
             PageRow::StatementDefinition(identity, original)
         }
-        Recipe::Settings => PageRow::Setting(native::settings::decode(row)?),
+        Recipe::Settings => PageRow::Setting(native::settings::decode(row)?.into_observation(None)?),
         Recipe::Catalog(kind) => {
             let declaration = native::catalog::DefinitionRead::new(
                 kind,
@@ -122,16 +122,19 @@ pub(super) fn decode(
                 native::catalog::DefinitionText::Withheld,
                 budget.max_snapshot_rows as usize + 1,
             );
-            PageRow::Catalog(kind, declaration.decode(row)?)
+            let catalog = declaration.decode(row)?.bind(kind, &meta.database_oid_string())?;
+            let evidence = if kind == culprit_protocol::CatalogDefinitionKind::Statistics {
+                catalog.measured(culprit_model::MeasurementScope::Database, vec![])
+            } else {
+                culprit_model::catalog::CatalogEvidence::Definition(Box::new(catalog))
+            };
+            PageRow::Catalog(kind, evidence)
         }
         Recipe::Tables => PageRow::Table(native::relations::table(row, &meta.database_oid_string())?),
-        Recipe::Indexes => PageRow::CatalogCounters(
-            "pg_index",
-            Box::new(native::indexes::decode(row.clone(), Some(&meta.database_oid_string()), grammar)?.native),
-        ),
-        Recipe::Sequences => {
-            PageRow::CatalogCounters(crate::catalog_scan::SEQUENCES_SOURCE, Box::new(native::sequences::decode(row)?))
-        }
+        Recipe::Indexes => PageRow::Index(Box::new(
+            native::indexes::decode(row.clone(), Some(&meta.database_oid_string()), grammar)?.native,
+        )),
+        Recipe::Sequences => PageRow::Sequence(Box::new(native::sequences::decode(row)?)),
         Recipe::Cleanup => {
             if native::text(row, "native_source")? == RetentionCoverage::SOURCE {
                 PageRow::RetentionCoverage(retention::read::decode_coverage(row, meta.standby)?)

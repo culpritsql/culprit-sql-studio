@@ -21,6 +21,14 @@ pub struct SnapshotRecord<R> {
     pub record: R,
     pub complete_scope: bool,
 }
+impl<R> SnapshotRecord<R> {
+    /// Bind one observed row without changing its native source or scope.
+    pub fn bind<T>(self, bind_row: impl FnOnce(&str, R) -> Result<T>) -> Result<SnapshotRecord<T>> {
+        let record = bind_row(&self.source, self.record)?;
+        Ok(SnapshotRecord { source: self.source, record, complete_scope: self.complete_scope })
+    }
+}
+
 /// The source owner qualifies coverage after observing the native rows.
 pub enum SnapshotScope {
     Available { source: String, complete: bool, error_code: Option<ErrorCode> },

@@ -279,6 +279,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DerivedCaller DerivedQueryIdentity DerivedIncidentQuery
     DerivedIncident
     SourceReadExecutionScope
+    DerivedFinding
     HeadKind
 """.split())
 

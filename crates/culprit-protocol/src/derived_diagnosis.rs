@@ -13,6 +13,8 @@ mod changes;
 mod description;
 mod evaluation;
 pub mod explanation;
+mod findings;
+pub use findings::{DerivedFinding, RecordedFinding};
 mod incidents;
 pub use incidents::DerivedIncident;
 pub mod messages;

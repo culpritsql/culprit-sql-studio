@@ -46,12 +46,20 @@ const OWNER_BRACKETED_SNAPSHOT_QUERIES: u32 = 6;
 
 impl PageRequest {
     pub async fn metadata(&self, io: &mut impl QueryRead) -> Result<Metadata> {
+        self.require_owner()?;
         match self.recipe {
             Recipe::Replication => metadata::activity(io, &self.host, self.port).await,
             Recipe::Operational => metadata::operational(io, &self.host, self.port).await,
             _ => metadata::read(io, &self.host, self.port).await,
         }
     }
+    fn require_owner(&self) -> Result<()> {
+        if self.owner.id() != crate::ID {
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
+        }
+        Ok(())
+    }
+
     fn settings(&self, version: u32) -> Option<PostgresSettingsContext> {
         matches!(self.recipe, Recipe::Settings).then(|| PostgresSettingsContext::new(version.to_string()))
     }
@@ -130,6 +138,7 @@ impl PageRequest {
         meta: Metadata,
         profile: Option<&dyn ReadBinding>,
     ) -> Result<(PageHeader, PageStatement, PageObservation)> {
+        self.require_owner()?;
         let acquisition = self.acquire(io, &meta, profile).await?;
         let instance = if matches!(self.recipe, Recipe::InstanceOperational) {
             Some(native::instance::read(io, meta.version).await?.identity)
@@ -165,7 +174,6 @@ impl PageRequest {
             },
             target,
             read: self.recipe,
-            database_oid: meta.database_oid_string(),
             settings: self.settings(meta.version),
             standby: meta.standby,
             sources: rows::sources(self.recipe, &meta),

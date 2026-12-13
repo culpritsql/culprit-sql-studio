@@ -1,10 +1,6 @@
 //! Source-selected PostgreSQL page declarations and their original observations.
 use crate::{
-    family::{
-        catalog::{CatalogRow, DefinitionIdentity},
-        settings::SettingRow,
-        statements::StatementDefinition,
-    },
+    family::{catalog::DefinitionIdentity, statements::StatementDefinition},
     replication::ReplicationPoint,
     retention::{RetentionCoverage, RetentionObservation},
 };
@@ -12,7 +8,8 @@ use culprit_model::{
     NativeQueryIdentity, ResolvedEngine, catalog::NativeCatalogCounters, native_counters::NativeCounterSet,
 };
 use culprit_protocol::{
-    CatalogDefinitionKind, CollectionTarget, NativeReadContext, SourcePartition, StatementCounterSample,
+    CatalogDefinitionKind, CollectionStop, CollectionTarget, NativeReadContext, SnapshotRecord, SourcePartition,
+    StatementCounterSample, settings::SettingObservation,
 };
 pub const POSTGRES_CLEANUP_SOURCE: &str = "postgres-cleanup";
 pub const POSTGRES_SEQUENCES_SOURCE: &str = "postgres-sequences";
@@ -24,7 +21,11 @@ pub const POSTGRES_STATEMENT_DEFINITIONS_SOURCE: &str = "postgres-statement-defi
 pub const POSTGRES_SETTINGS_SOURCE: &str = "postgres-settings";
 pub const POSTGRES_TABLES_SOURCE: &str = "postgres-tables";
 pub const POSTGRES_INDEXES_SOURCE: &str = "postgres-indexes";
-#[derive(Clone, Copy)]
+pub(crate) const STATEMENTS: &str = "pg_stat_statements";
+pub(crate) const TABLES: &str = "pg_stat_user_tables";
+pub(crate) const INDEXES: &str = "pg_index";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PageRead {
     Statements,
     Definitions,
@@ -39,6 +40,23 @@ pub enum PageRead {
     Catalog(CatalogDefinitionKind),
 }
 impl PageRead {
+    fn source_for(self, row: &PageRow) -> culprit_model::Result<&str> {
+        Ok(match (self, row) {
+            (Self::Statements, PageRow::StatementCounters(_))
+            | (Self::Definitions, PageRow::StatementDefinition(..)) => STATEMENTS,
+            (Self::Catalog(kind), PageRow::Catalog(actual, _)) if kind == *actual => kind.source(),
+            (Self::Settings, PageRow::Setting(_)) => crate::family::settings::SOURCE,
+            (Self::Tables, PageRow::Table(_)) => TABLES,
+            (Self::Indexes, PageRow::Index(_)) => INDEXES,
+            (Self::Sequences, PageRow::Sequence(_)) => crate::catalog_scan::SEQUENCES_SOURCE,
+            (Self::Operational | Self::InstanceOperational, PageRow::Counters(source, _)) => source,
+            (Self::Replication, PageRow::Replication(point)) => &point.source,
+            (Self::Cleanup, PageRow::Retention(holder)) => &holder.source,
+            (Self::Cleanup, PageRow::RetentionCoverage(_)) => RetentionCoverage::SOURCE,
+            _ => return Err(CollectionStop::InvalidPage.error()),
+        })
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Statements => POSTGRES_STATEMENT_COUNTERS_SOURCE,
@@ -61,42 +79,69 @@ pub struct PageHeader {
     pub target: CollectionTarget,
     pub partition: SourcePartition,
     pub execution: Option<NativeReadContext>,
-    pub database_oid: String,
     pub settings: Option<crate::settings::cohort::PostgresSettingsContext>,
-    pub standby: bool,
+    pub(crate) standby: bool,
     pub observed_from: String,
     pub sources: Vec<String>,
-    pub owner: ResolvedEngine,
-    pub max_sql_bytes: usize,
+    pub(crate) owner: ResolvedEngine,
+    pub(crate) max_sql_bytes: usize,
 }
 
 impl PageHeader {
-    pub fn catalog(
+    /// Several catalog reads share a view, so a source name alone does not establish a row's dataset.
+    pub fn qualify(&self, row: PageRow) -> culprit_model::Result<SnapshotRecord<PageRow>> {
+        let source = self.read.source_for(&row)?.to_owned();
+        let complete_scope =
+            self.read != PageRead::Cleanup || crate::retention::read::scope_complete(&source, self.standby);
+        Ok(SnapshotRecord { source, record: row, complete_scope })
+    }
+
+    pub fn statement(
         &self,
-        observed: CatalogDefinitionKind,
-        row: CatalogRow,
-    ) -> culprit_model::Result<culprit_model::catalog::CatalogEvidence> {
-        if !matches!(self.read, PageRead::Catalog(selected) if observed == selected) {
-            return Err(culprit_protocol::CollectionStop::InvalidPage.error());
-        }
-        let catalog = row.bind(observed, &self.database_oid)?;
-        Ok(if observed == CatalogDefinitionKind::Statistics {
-            catalog.measured(culprit_model::MeasurementScope::Database, vec![])
-        } else {
-            culprit_model::catalog::CatalogEvidence::Definition(Box::new(catalog))
-        })
+        identity: NativeQueryIdentity,
+        original: StatementDefinition,
+        source: &impl culprit_protocol::query_definitions::DefinitionSource,
+    ) -> culprit_model::Result<culprit_protocol::query_definitions::QueryDefinition> {
+        original.bind(identity, source, self.max_sql_bytes, self.owner.grammar())
     }
 }
 
 pub enum PageRow {
     StatementCounters(Box<StatementCounterSample>),
     StatementDefinition(NativeQueryIdentity, StatementDefinition),
-    Catalog(CatalogDefinitionKind, CatalogRow),
+    Catalog(CatalogDefinitionKind, culprit_model::catalog::CatalogEvidence),
     Retention(Box<RetentionObservation>),
     RetentionCoverage(RetentionCoverage),
-    CatalogCounters(&'static str, Box<NativeCatalogCounters>),
+    Index(Box<NativeCatalogCounters>),
+    Sequence(Box<NativeCatalogCounters>),
     Replication(Box<ReplicationPoint>),
     Table(NativeCounterSet),
     Counters(String, NativeCounterSet),
-    Setting(SettingRow),
+    Setting(SettingObservation),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::family::catalog::CatalogRow;
+
+    #[test]
+    fn catalog_rows_from_the_same_native_view_are_not_interchangeable() {
+        let kind = CatalogDefinitionKind::ForeignKeys;
+        let row = CatalogRow {
+            native_id: "17233".into(),
+            properties: Default::default(),
+            definition: None,
+            has_definition: false,
+        }
+        .bind(kind, "443")
+        .unwrap();
+        let value = PageRow::Catalog(kind, culprit_model::catalog::CatalogEvidence::Definition(Box::new(row)));
+        let selected = PageRead::Catalog(kind);
+        assert_eq!(selected.source_for(&value).unwrap(), kind.source());
+        for other in [CatalogDefinitionKind::Checks, CatalogDefinitionKind::UnvalidatedConstraints] {
+            assert_eq!(other.source(), kind.source());
+            assert!(PageRead::Catalog(other).source_for(&value).is_err());
+        }
+    }
 }

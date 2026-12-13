@@ -46,7 +46,7 @@ pub(super) fn bound_source<R: SnapshotIo>(
     reader: PostgresSnapshotReader<R>,
     request: &CollectionRequest,
 ) -> Result<PostgresPageSource<R>> {
-    SnapshotSource::new(reader, PostgresPageBinding::new(request), request)
+    SnapshotSource::new(reader, PostgresPageBinding, request)
 }
 pub(crate) fn safety_source(
     driver: &PostgresProvider,
