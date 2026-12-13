@@ -131,9 +131,16 @@ fn assert_no_literals(response: &Value) {
     }
 }
 
-struct UnboundFix;
+#[derive(Default)]
+struct UnboundFix {
+    runs: std::sync::atomic::AtomicUsize,
+}
 
 impl UnboundFix {
+    fn runs(&self) -> usize {
+        self.runs.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn check_id() -> culprit_model::CheckId {
         culprit_model::CheckId::parse("test.unbound-fix").unwrap()
     }
@@ -157,6 +164,7 @@ impl culprit_core::Check for UnboundFix {
         _: culprit_model::engine_access::EngineAccess,
         _: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
+        self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let check = Self::check_id();
         let finding = culprit_model::finding::Finding {
             id: culprit_model::FindingId::new(&check, "orders").unwrap(),
@@ -203,8 +211,9 @@ fn expected_plugin_finding_id(
     format!("finding:{token}")
 }
 
-fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding) {
-    let f = fixture_configured(tag, None, |ws| ws.with_check(Arc::new(UnboundFix)));
+fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding, Arc<UnboundFix>) {
+    let check = Arc::new(UnboundFix::default());
+    let f = fixture_configured(tag, None, |ws| ws.with_check(check.clone()));
     f.ws.connections()
         .add(NewConnection {
             name: FIX_CONNECTION.into(),
@@ -219,12 +228,12 @@ fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding) {
     reports::save_for_connection(&f.ws, FIX_CONNECTION, &report).unwrap();
     let finding = report.findings.into_iter().find(|f| f.check == "test.unbound-fix").unwrap();
     assert_eq!(finding.fix.as_ref().unwrap().sql, Some(culprit_model::SuggestedSql::user_statement(UNBOUND_FIX_SQL)));
-    (f, finding)
+    (f, finding, check)
 }
 
 #[tokio::test]
 async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
-    let (f, finding) = unbound_fix_fixture("unbound-fix");
+    let (f, finding, _) = unbound_fix_fixture("unbound-fix");
     let server = server(&f, Options::default());
     let id = finding.id.as_str();
     let list_args = json!({"connection": FIX_CONNECTION, "limit": 100});
@@ -300,14 +309,18 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
 
 #[tokio::test]
 async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
-    let (f, finding) = unbound_fix_fixture("unbound-dashboard-fix");
+    let (f, finding, check) = unbound_fix_fixture("unbound-dashboard-fix");
     let server = server(&f, Options::default());
     let args = json!({"connection": FIX_CONNECTION, "live": false});
 
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Query).unwrap();
+    let runs = check.runs();
     let full = success(&server, "dashboard", args.clone()).await;
+    assert_eq!(check.runs(), runs + 1, "one replay selects the full dashboard");
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
+    let runs = check.runs();
     let stats = success(&server, "dashboard", args).await;
+    assert_eq!(check.runs(), runs + 1, "redaction must use the same selected findings");
     let findings = |reply: &Value| {
         reply["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == "findings").unwrap().clone()
     };

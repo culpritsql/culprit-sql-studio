@@ -837,26 +837,10 @@ impl CulpritMcp {
                 let (a, window) = input.checked(with_window!(DashboardArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let result = source.dashboard(window, a.live.unwrap_or(true)).await;
-                let mut dashboard = self.authorized_result(&source, &a.connection, result)?;
-                let engine = self.roster().require(&dashboard.engine)?;
+                let selected = self.authorized_result(&source, &a.connection, result)?;
+                let engine = selected.engine();
                 let policy = self.publication_sql(&source, &a.connection)?.for_owner(engine);
-                let masker = source.identity_masker()?;
-                let findings = if policy.allows_original() {
-                    None
-                } else {
-                    let report = self
-                        .authorized_result(&source, &a.connection, source.report(window, None))
-                        .map_err(|error| saved_report_error(&a.connection, error))?;
-                    report.map(|report| report.findings)
-                };
-                let masker = masker.with_findings(findings.as_deref().unwrap_or_default());
-                culprit_workspace::presentation::dashboard::project(
-                    &mut dashboard,
-                    engine,
-                    policy,
-                    &masker,
-                    findings.as_deref(),
-                )?;
+                let mut dashboard = selected.present(policy, &source.identity_masker()?)?;
                 for tile in &mut dashboard.tiles {
                     tile.next = next_tool(tile, engine.spec()).map(|tool| tool.name().to_owned());
                 }
