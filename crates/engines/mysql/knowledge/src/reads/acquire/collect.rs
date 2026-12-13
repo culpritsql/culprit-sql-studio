@@ -4,15 +4,12 @@ use super::{
     probe::probe,
     workload::collect_workload,
 };
+use crate::probe::{GrantSource, Probe};
 use crate::reads::{
     session::{QueryRead, Scope, SessionHost},
     sources,
 };
-use crate::scan::{
-    MysqlAcquisition,
-    signals::{PS_GRANT, statement_permission_hint},
-    statement_outcomes::StatementOutcomeRead,
-};
+use crate::scan::{MysqlAcquisition, statement_outcomes::StatementOutcomeRead};
 use culprit_model::{
     Capability, Coverage, DatabaseIdentity, Error, ErrorCode, ErrorDetail, MissingCapability, Result, SourceState,
     UtcInstant,
@@ -130,7 +127,7 @@ async fn acquire_with_event_validation(
             Some(collected.workload)
         }
         Ok(None) => {
-            coverage.recorded_message(
+            coverage.recorded(
                 &sources::STATEMENTS,
                 SourceState::Unavailable,
                 culprit_model::message!("provider.mysql.statements.unavailable"),
@@ -138,13 +135,7 @@ async fn acquire_with_event_validation(
             None
         }
         Err(e) => {
-            record_statement_failure(
-                &mut coverage,
-                &mut statement_work,
-                e,
-                probe.performance_schema,
-                probe.grant_target().ok().as_deref(),
-            );
+            record_statement_failure(&mut coverage, &mut statement_work, &e, &probe);
             None
         }
     };
@@ -152,15 +143,11 @@ async fn acquire_with_event_validation(
     // Each source through `Coverage::read`: one that fails is a note and its capabilities locked (`sources`).
     let indexes_out = coverage
         .read(&sources::INDEXES, indexes_result)
-        .map(|(indexes, usage_note)| {
+        .map(|(indexes, missing_usage)| {
             coverage.completed(&sources::INDEXES, indexes.len());
-            if let Some(message) = usage_note {
-                coverage.note("index_usage", message.clone());
-                coverage.lost(
-                    Capability::IndexUsage,
-                    message,
-                    probe.grant_target().ok().map(|target| format!("{PS_GRANT} {target};")),
-                );
+            if let Some(missing) = missing_usage {
+                coverage.note("index_usage", missing.reason.message());
+                coverage.lost_capability(missing);
             }
             indexes
         })
@@ -303,29 +290,20 @@ pub fn record_coverage(base: &mut SnapshotBaseFields, coverage: Coverage) {
 fn record_statement_failure(
     coverage: &mut Coverage,
     counters: &mut StatementOutcomeRead,
-    error: Error,
-    performance_schema: bool,
-    grant_target: Option<&str>,
+    error: &Error,
+    probe: &Probe,
 ) {
-    if performance_schema {
+    let source = if probe.performance_schema {
         let stopped = match &error.detail {
             Some(ErrorDetail::CollectionStopped(stop)) => Some(*stop),
             _ => None,
         };
         *counters = StatementOutcomeRead::unavailable(error.code, stopped);
-    }
-    let error = statement_error(error, performance_schema, grant_target);
-    coverage.source_failed(&sources::STATEMENTS, &error);
-}
-
-fn statement_error(error: Error, performance_schema: bool, grant_target: Option<&str>) -> Error {
-    if error.code != ErrorCode::PermissionDenied || matches!(error.detail, Some(ErrorDetail::CollectionStopped(_))) {
-        return error;
-    }
-    match grant_target {
-        Some(target) => error.with_hint(statement_permission_hint(performance_schema, target)),
-        None => error,
-    }
+        GrantSource::PerformanceSchema
+    } else {
+        GrantSource::SlowLog
+    };
+    coverage.source_failed_with_action(&sources::STATEMENTS, error, probe.read_grant(source, error));
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -336,6 +314,9 @@ mod tests {
     use super::*;
 
     use super::scan_fixture::{ScanReader, fixture_route};
+    use crate::reads::{Flavor, acquire::probe::fixture};
+    use culprit_model::AdviceDisclosure;
+    use culprit_mysql_portable::PROFILE;
 
     #[test]
     fn an_unconfirmed_optional_session_fences_all_later_sources() {
@@ -464,13 +445,10 @@ mod tests {
         for (instrumented, privilege) in [(true, "performance_schema.*"), (false, "mysql.slow_log")] {
             let mut coverage = Coverage::with(vec![Capability::PerformanceSchema], vec![]);
             let mut counters = StatementOutcomeRead::default();
-            record_statement_failure(
-                &mut coverage,
-                &mut counters,
-                Error::new(ErrorCode::PermissionDenied, "native permission denied"),
-                instrumented,
-                Some("'monitor'@'%'"),
-            );
+            let mut probe = fixture(Flavor::Mysql, instrumented);
+            probe.user = "monitor@%".into();
+            let error = Error::new(ErrorCode::PermissionDenied, "native permission denied");
+            record_statement_failure(&mut coverage, &mut counters, &error, &probe);
             let outcome =
                 coverage.outcomes().into_iter().find(|outcome| outcome.source == sources::STATEMENTS.name).unwrap();
             assert_eq!(outcome.state, SourceState::Unavailable);
@@ -483,9 +461,15 @@ mod tests {
             );
             assert!(source.is_valid() && context.is_none() && points.is_empty());
             let (_, missing, _) = coverage.finish();
+            assert!(missing[0].fix.is_none());
+            let sql = &missing[0].action.as_ref().unwrap().sql;
             assert_eq!(
-                missing[0].fix.as_ref().map(culprit_model::LocalizedText::text),
-                Some(format!("GRANT SELECT ON {privilege} TO 'monitor'@'%';").as_str())
+                sql.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
+                format!("GRANT SELECT ON {privilege} TO 'monitor'@'%';")
+            );
+            assert_eq!(
+                sql.render(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
+                format!("GRANT SELECT ON {privilege} TO [login-name]@[server];")
             );
         }
     }
@@ -514,23 +498,14 @@ mod tests {
         for original in errors {
             let original = original.with_hint("native recovery guidance");
             for instrumented in [false, true] {
-                let error = statement_error(original.clone(), instrumented, Some("'monitor'@'%'"));
-                assert_eq!(
-                    (error.code, error.detail, &error.message, &error.hint),
-                    (original.code, original.detail, &original.message, &original.hint)
-                );
+                let probe = fixture(Flavor::Mysql, instrumented);
                 let mut coverage = Coverage::with(vec![Capability::PerformanceSchema], vec![]);
                 let mut counters = StatementOutcomeRead::default();
-                record_statement_failure(
-                    &mut coverage,
-                    &mut counters,
-                    original.clone(),
-                    instrumented,
-                    Some("'monitor'@'%'"),
-                );
+                record_statement_failure(&mut coverage, &mut counters, &original, &probe);
                 let outcome =
                     coverage.outcomes().into_iter().find(|outcome| outcome.source == sources::STATEMENTS.name).unwrap();
                 assert_eq!(outcome.state, SourceState::Unavailable);
+                assert_eq!(outcome.reason_text(), Some(original.message.as_str()));
                 let (context, source, points) = counters.into_parts();
                 assert_eq!(source.error_code, Some(if instrumented { original.code } else { ErrorCode::Unsupported }));
                 let stopped = match &original.detail {
@@ -540,6 +515,7 @@ mod tests {
                 assert_eq!(source.stopped, stopped);
                 assert!(source.is_valid() && context.is_none() && points.is_empty());
                 let (_, missing, _) = coverage.finish();
+                assert!(missing[0].action.is_none());
                 assert_eq!(
                     missing[0].fix.as_ref().map(culprit_model::LocalizedText::text),
                     Some("native recovery guidance")

@@ -1,4 +1,5 @@
 //! One held native Activity reader. A selected census population shares enrichment and presentation facts.
+pub mod live;
 pub use crate::activity::profile::ActivityBinding as ActivityApproval;
 
 pub mod blocking;

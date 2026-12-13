@@ -368,7 +368,11 @@ class RustSources:
 def import_paths(tree, prefix=""):
     """Expand use trees into (path, local binding), including grouped self and globs."""
     for _, branch in comma_separated(tree):
-        group, brace, nested = branch.strip().partition("{")
+        branch = branch.strip()
+        if not branch:
+            # Only an explicit self imports the prefix of a group.
+            continue
+        group, brace, nested = branch.partition("{")
         if brace:
             yield from import_paths(nested.rsplit("}", 1)[0], prefix + group)
         else:

@@ -62,6 +62,8 @@ pub(crate) fn response_completed<T>(result: &mysql_async::Result<T>) -> bool {
     )
 }
 
+const OWNED_STATEMENT: &str = "SELECT LEFT(INFO, ?) FROM information_schema.PROCESSLIST WHERE ID = ?";
+
 /// The marker identifies our exact in-flight request, including behind a server-local connection ID. Keep the
 /// original connection owned until this control operation settles; never reconnect/reuse it during cancellation.
 /// https://dev.mysql.com/doc/refman/8.4/en/kill.html documents that a successful KILL does not await its target.
@@ -71,15 +73,11 @@ pub(crate) async fn request(
     marker: &str,
     accounting: &crate::read::accounting::Accounting,
 ) -> ControlCompletion {
-    let measurement = accounting.control_query("SELECT LEFT(INFO, ?) FROM information_schema.PROCESSLIST WHERE ID = ?");
+    let measurement = accounting.control_query(OWNED_STATEMENT);
     // IDs come from the owned native client, not SQL text. Fetch only our bounded marker prefix, never the full
     // running statement, with both length and connection ID bound as parameters.
-    let current: mysql_async::Result<Option<(Option<String>,)>> = control
-        .exec_first(
-            tagged("SELECT LEFT(INFO, ?) FROM information_schema.PROCESSLIST WHERE ID = ?"),
-            (marker.len() as u64, u64::from(id)),
-        )
-        .await;
+    let current: mysql_async::Result<Option<(Option<String>,)>> =
+        control.exec_first(tagged(OWNED_STATEMENT), (marker.len() as u64, u64::from(id))).await;
     let rows = u64::from(current.as_ref().is_ok_and(Option::is_some));
     let bytes = current
         .as_ref()

@@ -339,6 +339,67 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "default")]
+    #[test]
+    fn shared_snapshot_datasets_have_two_installed_provider_owners() {
+        use culprit_core::telemetry::{FocusedRecipeKind, RecipeSelector, SnapshotDataset, TelemetryCollection};
+
+        fn snapshot(selector: &RecipeSelector) -> Option<SnapshotDataset> {
+            match selector {
+                RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset))
+                | RecipeSelector::Source { collection: TelemetryCollection::Snapshot(dataset), .. } => Some(*dataset),
+                RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress) => {
+                    Some(SnapshotDataset::MaintenanceProgress)
+                }
+                RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
+                    Some(SnapshotDataset::CurrentRequestWork)
+                }
+                _ => None,
+            }
+        }
+
+        // Source checks keep this list exhaustive. Count an installed engine once,
+        // even when several subjects or recipes expose the same dataset.
+        let shared = [
+            SnapshotDataset::StatementCounters,
+            SnapshotDataset::StatementDefinitions,
+            SnapshotDataset::Sequences,
+            SnapshotDataset::Cleanup,
+            SnapshotDataset::Operational,
+            SnapshotDataset::Replication,
+            SnapshotDataset::Settings,
+            SnapshotDataset::CurrentRequestWork,
+            SnapshotDataset::ReadableSecondaryRecovery,
+            SnapshotDataset::NativeFailures,
+            SnapshotDataset::Jobs,
+            SnapshotDataset::Tables,
+            SnapshotDataset::ForeignKeys,
+            SnapshotDataset::Columns,
+            SnapshotDataset::Statistics,
+            SnapshotDataset::Indexes,
+            SnapshotDataset::CheckConstraints,
+            SnapshotDataset::MaintenanceProgress,
+            SnapshotDataset::Objects,
+            SnapshotDataset::Triggers,
+            SnapshotDataset::Partitions,
+            SnapshotDataset::RetainedPlans,
+        ];
+        let registrations: Vec<_> = culprit_portable_roster::builtin_roster()
+            .engines()
+            .map(|owner| (owner.id(), registration(owner.id()).unwrap()))
+            .collect();
+        for dataset in shared {
+            let owners: Vec<_> = registrations
+                .iter()
+                .filter(|(_, registered)| {
+                    registered.telemetry_recipes().iter().any(|recipe| snapshot(&recipe.selector) == Some(dataset))
+                })
+                .map(|(engine, _)| engine)
+                .collect();
+            assert!(owners.len() >= 2, "{dataset:?} registered only by {owners:?}");
+        }
+    }
+
     #[test]
     fn every_builtin_registration_uses_its_own_native_dispatch_catalog() {
         type Catalog = fn() -> Vec<culprit_core::telemetry::RecipeDescriptor>;

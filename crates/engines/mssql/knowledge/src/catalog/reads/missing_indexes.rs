@@ -1,4 +1,5 @@
 //! Database-scoped recommendations and optional query associations share strict native decoding.
+pub mod capture;
 use crate::catalog::missing_indexes::MssqlMissingIndexSnapshot;
 use crate::row::{integer, invalid_data, optional_text, required_nonnegative_number, text};
 use culprit_model::catalog::MissingIndex;

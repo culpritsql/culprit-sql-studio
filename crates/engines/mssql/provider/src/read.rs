@@ -734,12 +734,11 @@ async fn read(
     Ok(output.finish().await)
 }
 
-pub(crate) use culprit_mssql_knowledge::row::{
-    boolean, integer, invalid_data, optional_integer, optional_text, require_primary, text,
-};
+pub(crate) use culprit_mssql_knowledge::row::invalid_data;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_mssql_knowledge::row::{
-    optional_boolean, optional_counter, optional_signed_integer, signed_integer,
+    boolean, integer, optional_boolean, optional_counter, optional_integer, optional_signed_integer, optional_text,
+    signed_integer, text,
 };
 
 #[cfg(test)]

@@ -9,10 +9,8 @@ use crate::database_identity::GovernanceProjection;
 use crate::operations::current::{OperationalBatch, OperationalFrame, OperationalPopulation};
 use crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;
 use crate::row::invalid_data;
-use crate::session::{
-    FrozenDeclaration, MAX_BUFFERED_FAMILY_ROWS, SqlServerSession, clock as native_clock, source_failure,
-};
-use crate::subject;
+use crate::session::{FrozenDeclaration, MAX_BUFFERED_FAMILY_ROWS, SqlServerSession, source_failure};
+use crate::subject::{self, observation::HeldSubject};
 use culprit_model::time::canonical_time;
 use culprit_model::{ErrorCode, Result, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, NativeReadContext};
@@ -51,13 +49,6 @@ impl Capture {
         let coverage = self.family(io, owner, family, visible, &mut rows).await?;
         Ok((coverage, rows.batches))
     }
-    fn check_transport(&self, io: &impl SqlServerSession, owner: &subject::Identity) -> Result<()> {
-        self.check_lifetime(io)?;
-        if let subject::Identity::LocalDatabase(owner) = owner {
-            owner.check_transport(io.connection_generation())?;
-        }
-        Ok(())
-    }
     fn admit_profile(&self, owner: &subject::Identity) -> Result<()> {
         if !matches!(self.profile, Some(ActivityBinding::Builtin(_))) {
             return Ok(());
@@ -84,14 +75,6 @@ impl Capture {
         profile.guard().bind_native(&context, io.connection_generation())?;
         Ok(Some(context.observed_from))
     }
-    async fn clock(&self, io: &mut impl SqlServerSession, owner: &subject::Identity) -> Result<(String, bool)> {
-        self.check_transport(io, owner)?;
-        let result = native_clock(io).await;
-        if let Err(changed) = self.check_transport(io, owner) {
-            return Err(result.err().unwrap_or(changed));
-        }
-        result
-    }
     async fn family(
         &self,
         io: &mut impl SqlServerSession,
@@ -113,13 +96,10 @@ impl Capture {
             point::Availability::Available => {}
         }
         let remaining = rows.remaining()?;
-        self.check_transport(io, owner)?;
-        owner.admit(io).await?;
-        self.check_transport(io, owner)?;
+        let held = HeldSubject::new(owner, self.profile.as_ref());
+        held.admit(io).await?;
         let result = family.read(io, remaining.min(MAX_BUFFERED_FAMILY_ROWS), Some(owner)).await;
-        if let Err(changed) = self.check_transport(io, owner) {
-            return Err(result.err().unwrap_or(changed));
-        }
+        held.confirm_after(io, &result)?;
         if local {
             local::validate(owner, family, &result)?;
         }
@@ -150,7 +130,7 @@ impl Capture {
             };
             return Ok((canonical_time(&read.observed_at)?, read.metadata_visible, Some(coverage)));
         }
-        let (at, visible) = self.clock(io, owner).await?;
+        let (at, visible) = HeldSubject::new(owner, self.profile.as_ref()).clock(io).await?;
         let missing = matches!(owner, subject::Identity::LocalDatabase(_))
             .then(|| StateSourceCoverage::unavailable(DATABASE_PROPERTIES_SOURCE.into(), ErrorCode::Unsupported, None));
         Ok((at, visible, missing))
@@ -213,11 +193,8 @@ impl Populations {
 #[async_trait::async_trait]
 impl FrozenDeclaration for Capture {
     type Frame = OperationalFrame;
-    fn check_lifetime<S: SqlServerSession>(&self, io: &S) -> Result<()> {
-        if let Some(profile) = &self.profile {
-            profile.guard().check_connection(io.connection_generation())?;
-        }
-        Ok(())
+    fn binding(&self) -> Option<&dyn culprit_protocol::text_query::ReadBinding> {
+        self.profile.as_ref().map(|approval| approval.guard().as_ref())
     }
     async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<OperationalFrame> {
         self.observed = None;
@@ -269,7 +246,7 @@ impl FrozenDeclaration for Capture {
                 Err(error) => source_failure(CONFIGURED_LOG_RATES_SOURCE.into(), error)?,
             });
         }
-        let (until, final_visible) = self.clock(io, &owner).await?;
+        let (until, final_visible) = HeldSubject::new(&owner, self.profile.as_ref()).clock(io).await?;
         if !final_visible {
             for (outcome, family) in sources.iter_mut().zip(families) {
                 if family.requires_metadata()
@@ -307,7 +284,7 @@ impl FrozenDeclaration for Capture {
             profile.guard().ensure_active()?;
         }
         let original = self.observed.as_ref().ok_or_else(invalid_data)?;
-        self.check_transport(io, &original.owner)?;
+        HeldSubject::new(&original.owner, self.profile.as_ref()).check(io)?;
         let after = original.owner.recheck(io, &self.host, self.port).await?;
         if !original.owner.confirmed_by(&after, &original.until) {
             return Ok(false);

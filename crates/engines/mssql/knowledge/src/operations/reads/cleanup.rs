@@ -63,11 +63,8 @@ impl Capture {
 #[async_trait::async_trait]
 impl FrozenDeclaration for Capture {
     type Frame = CleanupRead;
-    fn check_lifetime<S: SqlServerSession>(&self, io: &S) -> Result<()> {
-        if let Some(approval) = &self.profile {
-            approval.guard().check_connection(io.connection_generation())?;
-        }
-        Ok(())
+    fn binding(&self) -> Option<&dyn culprit_protocol::text_query::ReadBinding> {
+        self.profile.as_ref().map(|approval| approval.guard().as_ref())
     }
     async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<CleanupRead> {
         self.observed = None;

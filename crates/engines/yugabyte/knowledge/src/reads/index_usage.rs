@@ -38,7 +38,7 @@ pub async fn read(
 ) -> (IndexPopulation, Option<f64>) {
     // A previous successful global read cannot authorize absence after a later incomplete observation.
     if !probe.global {
-        coverage.recorded_message(
+        coverage.recorded(
             &DocdbRead::IndexUsage.source(),
             SourceState::Unavailable,
             culprit_model::message!("provider.yugabyte.coverage.index_usage_local"),
