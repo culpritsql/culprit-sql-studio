@@ -4,29 +4,21 @@ import { renderToStaticMarkup } from "react-dom/server";
 import demo from "../../../fixtures/demo/pg-demo.report.json";
 import type { Engine } from "../gen/Engine";
 import type { Report } from "../gen/Report";
-import type { Finding } from "../gen/Finding";
-import { QueryCostsPanel } from "../components/BeyondTime";
+import { assessFirstQuery } from "../test/statement-assessment";
+import { QueryCostsPanel } from "../components/QueryCostsPanel";
 import { TableSignalFacts } from "../views/report-evidence";
 import { PlanCatalog } from "../components/PlanCatalog";
 import { WaitsVital } from "../components/Waits";
 import { RuntimeSpread } from "../components/RuntimeSpread";
 import { engineLimitations, refusal } from "./engines";
-import { fromRust, partial } from "../test/fixtures";
+import { fromRust } from "../test/fixtures";
 
 function check(ok: boolean, message: string) {
   if (!ok) throw new Error(message);
 }
 
-function costFinding(id: "planning-time" | "log-volume", queryId: string): Finding {
-  return partial<Finding>({
-    check: id, severity: "high", actionability: "needs-attention",
-    facts: id === "log-volume" ? { refine_role: "log-volume" } : { cause: "planning-overhead" },
-    queries: [{ id: queryId }],
-  });
-}
-
-/** The query costs panel for `engine`, with a finding of `check` on the query so its row leads with its takeaway. */
-function costs(engine: Engine, product: string, finding: "planning-time" | "log-volume" | null): string {
+/** The panel uses the engine's terminology for the assessment's chosen lead. */
+function costs(engine: Engine, product: string, lead: "planning" | "log" | null): string {
   const report = fromRust<Report>(demo);
   report.snapshot.server.engine = engine;
   report.snapshot.server.product = product;
@@ -38,21 +30,24 @@ function costs(engine: Engine, product: string, finding: "planning-time" | "log-
     top_error: null, jit_ms: null, jit_functions: null, log_bytes: 2_000_000_000, log_share: 0.4,
     log_full_pages: null, row_bytes: null, compile_history: null,
   };
-  report.findings = finding ? [costFinding(finding, query.id)] : [];
+  assessFirstQuery(report, [
+    { kind: "planning", share: 0.09, average_ms: 32.7, runs_per_plan: 1.0, each: true },
+    { kind: "log", bytes_per_run: 240_000, bytes_per_row: 2_000_000, row_takeaway: true },
+  ], lead === "planning" ? 0 : lead === "log" ? 1 : null);
   return renderToStaticMarkup(createElement(QueryCostsPanel, { report, query }));
 }
 
 // What the app says from each engine's facts, word for word in English.
 test("Query costs say each engine's planning step, log and notes in English", () => {
-  const pg = costs("postgres", "PostgreSQL 18.6", "planning-time");
+  const pg = costs("postgres", "PostgreSQL 18.6", "planning");
   check(pg.includes('<span class="beyond-label">Planning</span>'), pg);
   check(pg.includes('<p class="beyond-lead bad">Planning takes 9% of its time.</p>'), pg);
   check(pg.includes('<span class="beyond-label">WAL written</span>'), pg);
   check(pg.includes('<span class="beyond-note">40% of all WAL · 1.9 MB per row</span>'), pg);
   check(pg.includes('<p class="beyond-foot">PostgreSQL keeps no error count or lock time per statement; Live shows blocking as it happens.</p>'), pg);
-  const pgLog = costs("postgres", "PostgreSQL 18.6", "log-volume");
+  const pgLog = costs("postgres", "PostgreSQL 18.6", "log");
   check(pgLog.includes('<p class="beyond-lead bad">It writes 1.9 MB of WAL per row it changes.</p>'), pgLog);
-  const ms = costs("mssql", "SQL Server 2025", "planning-time");
+  const ms = costs("mssql", "SQL Server 2025", "planning");
   check(ms.includes('<span class="beyond-label">Compiling</span>'), ms);
   check(ms.includes('<p class="beyond-lead bad">Compiling takes 9% of its time.</p>'), ms);
   check(ms.includes('<span class="beyond-label">Log written</span>'), ms);
@@ -78,7 +73,7 @@ test("A small log share reads as the log's share in each engine's words", () => 
       top_error: null, jit_ms: null, jit_functions: null, log_bytes: 2_000_000, log_share: 0.4,
       log_full_pages: null, row_bytes: null, compile_history: null,
     };
-    report.findings = [costFinding("log-volume", query.id)];
+    assessFirstQuery(report, [{ kind: "log", bytes_per_run: 20_000, bytes_per_row: null, row_takeaway: false }], 0);
     const html = renderToStaticMarkup(createElement(QueryCostsPanel, { report, query }));
     check(html.includes(`<p class="beyond-lead bad">${lead}</p>`), html);
   }

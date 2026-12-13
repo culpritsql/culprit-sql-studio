@@ -8,7 +8,7 @@ import { evidencePresentation, measuresRuns, statementMetrics } from "../lib/eng
 import { QueryTrend, Sparkline } from "../components/Trends";
 import { RuntimeSpread } from "../components/RuntimeSpread";
 import { PlanForcingStatus } from "../components/PlanForcingStatus";
-import { QueryCostsPanel } from "../components/BeyondTime";
+import { QueryCostsPanel } from "../components/QueryCostsPanel";
 import { NativeQueryWork } from "./engine-registry";
 import { RESOURCE_MEASURES, formatResource, hasExecutionWindow, hasStorageEntries, isResourceMeasure, readsPerRun, resourceLabel, resourceValue, type ResourceMeasure } from "./query-measurements";
 import { Sql } from "../components/Sql";
@@ -158,7 +158,7 @@ export function Queries({ report }: { report: Report }) {
 
   // Per-day only over windows long enough to mean it; measured totals otherwise. A burst, or fewer runs than days, is
   // its count, with when it ran (`figures`).
-  const rates = honest(workload);
+  const rates = honest(report);
   const resourceSort = isResourceMeasure(sort) ? sort : null;
 
   return (
@@ -212,7 +212,7 @@ export function Queries({ report }: { report: Report }) {
                     <td>
                       <span className="sharecell" title={f.over ? t("ui.common.over", { over: f.over }) : undefined}>
                         <span className="bar">
-                          <span style={{ width: `${Math.max(2, Math.sqrt(share) * 100)}%`, background: share >= 0.15 ? "var(--high)" : share >= 0.03 ? "var(--medium)" : "var(--low)" }} />
+                          <span style={{ width: `${Math.max(2, Math.sqrt(share) * 100)}%`, background: f.shareBand ? `var(--${f.shareBand})` : undefined }} />
                         </span>
                         <span className="num">{percent(share)}</span>
                       </span>
@@ -280,7 +280,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
   // since the source began counting beside them where those differ twofold.
   const stated = figures(report, query);
   const share = stated.share;
-  const rates = honest(w);
+  const rates = honest(report);
   // A burst, or fewer runs than days: its count and when it ran ("runs on Oct 11, 15:51–15:55 UTC").
   const ran = stated.said;
   const related = report.findings.filter((f) => f.queries.some((r) => r.id === query.id));
@@ -351,7 +351,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
                 ) : stated.over ? (
                   <Metric value={count(stated.runs)} label={stated.perDay ? t("ui.queries.metric.runs_per_day") : t("ui.queries.metric.runs_count", { n: stated.runs })} />
                 ) : (
-                  <Metric value={count(rates.value(query.executions))} label={t("ui.queries.metric.runs_over", { suffix: rates.suffix })} />
+                  <Metric value={count(stated.runs)} label={t("ui.queries.metric.runs_over", { suffix: rates.suffix })} />
                 )}
                 <Metric value={duration(stated.mean)} label={t("ui.queries.metric.average")} />
                 <Metric value={duration(query.max_time_ms)} label={t("ui.queries.metric.slowest")} />

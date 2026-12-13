@@ -1,5 +1,5 @@
-import { test } from "bun:test";
-import { figures } from "./rates";
+import { expect, test } from "bun:test";
+import { figures, honest } from "./rates";
 import type { Report } from "../gen/Report";
 import type { QueryStat } from "../gen/QueryStat";
 import { partial } from "../test/fixtures";
@@ -37,4 +37,34 @@ test("rates: repeated list lookups stay linear and replaced summaries invalidate
   large.summary.over_scans = [];
   large.summary.runs_said = [];
   if (figures(large, queries[0]!).share === 0.25 || figures(large, queries[0]!).said != null) throw new Error("Replaced summary arrays kept stale figures");
+});
+
+test("statement positions survive display sorting and replaced assessments invalidate the figures", () => {
+  const other = { ...q, id: "another" };
+  const sample = partial<Report>({
+    snapshot: { workload: { queries: [q, other], window_hours: 6, total_time_ms: 10000 } },
+    summary: { runs_said: [], over_scans: [], workload_assessment: {
+      per_day: { time_ms: 800, runs: 300 },
+      statements: [
+        { share: 0.02, share_band: "medium", runs_per_day: 28 },
+        { share: 0.56, share_band: "high", runs_per_day: 37 },
+      ],
+    } },
+  });
+  expect(honest(sample).perDay).toBe(true);
+  expect([other, q].map(query => figures(sample, query).runs)).toEqual([37, 28]);
+  expect(figures(sample, q)).toMatchObject({ share: 0.02, shareBand: "medium", perDay: true });
+  sample.summary.runs_said = [{ query: q.id, runs: "Counted as observed" }];
+  expect(figures(sample, q)).toMatchObject({ runs: q.executions, said: "Counted as observed", perDay: false });
+  sample.summary.workload_assessment = { per_day: null, statements: [] };
+  expect(figures(sample, other)).toMatchObject({ runs: other.executions, perDay: false, shareBand: null });
+});
+
+test("older reports show measured totals without extrapolating from a long window", () => {
+  const legacy = partial<Report>({
+    snapshot: { workload: { queries: [q], window_hours: 240, total_time_ms: 8000 } },
+    summary: { runs_said: [], over_scans: [] },
+  });
+  expect(honest(legacy).perDay).toBe(false);
+  expect(figures(legacy, q)).toMatchObject({ runs: q.executions, perDay: false, shareBand: null });
 });
