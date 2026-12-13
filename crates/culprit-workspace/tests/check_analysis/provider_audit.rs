@@ -1,5 +1,5 @@
 use culprit_core::SnapshotDraft as Snapshot;
-use culprit_core::operations::SpaceUsage;
+use culprit_core::operations::{SpaceUsage, compare};
 use culprit_model::reports::dashboard::{TileKey, TileStatus};
 use culprit_model::workload::LoggedFailure;
 use culprit_model::{
