@@ -73,6 +73,33 @@ fn database(name: &str) -> CollectionTarget {
     DatabaseIdentity::server(EngineId::from_static("fixture-first"), name, "db.example.test", 1000, None).into()
 }
 
+#[test]
+fn shared_incidents_keep_the_exact_owner_and_its_native_epoch() {
+    use DiagnosticInputIneligibility as Issue;
+    use culprit_model::NativeIdentity;
+
+    let owner = |id| SharedResourceIdentity {
+        engine: database("orders").engine(),
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("deployment"),
+        native: NativeIdentity::new(id),
+    };
+    let member = owner("first");
+    let target = CollectionTarget::Shared(member.clone());
+    let partition = |id, epoch| SourcePartition::InstanceLocal { member: Some(owner(id)), epoch };
+    let accepts = |kind| kind == SharedResourceKind::Instance;
+    let qualified = partition("first", Some("start".into()));
+    assert_eq!(qualified.diagnostic_member(&target, accepts), Ok(&member));
+    assert_eq!(qualified.diagnostic_member(&database("orders"), accepts), Ok(&member));
+    assert_eq!(partition("second", None).diagnostic_member(&target, accepts), Err(Issue::SharedOwnerMismatch));
+    assert_eq!(partition("first", None).diagnostic_member(&target, accepts), Err(Issue::NativeEpochUnavailable));
+    assert_eq!(SourcePartition::Target.diagnostic_member(&target, accepts), Err(Issue::SharedOwnershipUnavailable));
+    assert_eq!(
+        SourcePartition::Target.diagnostic_member(&database("orders"), accepts),
+        Err(Issue::DatabaseReadOwnerUnavailable)
+    );
+}
+
 fn part(index: u32) -> DiagnosticCheckpointPart<Episode> {
     let target = database("orders");
     let mut part = DiagnosticCheckpointPart {

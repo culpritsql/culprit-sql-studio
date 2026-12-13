@@ -317,7 +317,9 @@ async fn unconfigured_database_session_records_unavailable_coverage_under_standa
     assert_eq!(description.observation.native_coverage_state().unwrap(), Some(SourceState::Unavailable));
     assert_eq!(
         diagnostic_original_input_qualification(Some(&description)),
-        DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::OriginalSourceUnavailable }
+        DiagnosticInputQualification::Ineligible {
+            reason: culprit_protocol::DiagnosticInputIneligibility::OriginalSourceUnavailable
+        }
     );
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()

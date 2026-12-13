@@ -25,7 +25,7 @@ pub struct PageTaskHolderFocus {
 }
 
 impl PageTaskHolderFocus {
-    fn selection(&self) -> Option<TaskSelection<'_>> {
+    fn native_selection(&self) -> Option<TaskSelection<'_>> {
         if !self.participant.is_valid()
             || !TaskSelection::accepts_participant(&self.participant.source, self.participant.original.scope)
         {
@@ -42,11 +42,11 @@ impl PageTaskHolderFocus {
     }
 
     pub fn is_valid(&self) -> bool {
-        self.selection().is_some()
+        self.native_selection().is_some()
     }
 
     pub fn key(&self) -> Result<String> {
-        self.selection().ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
+        self.native_selection().ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
         self.encoded_key()
     }
 
@@ -84,7 +84,7 @@ impl PageTaskHolderFocus {
                 .snapshot_read_context()
                 .is_ok_and(|context| context.database_writable == self.participant.database_writable)
             && source.captured_range().is_ok_and(|range| range.scope_id == reference.source_scope_id)
-            && self.selection().is_some_and(|selected| selected.matches_page(row))
+            && self.native_selection().is_some_and(|selected| selected.matches_page(row))
     }
 
     pub fn matches_activity_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
@@ -92,7 +92,7 @@ impl PageTaskHolderFocus {
     }
 
     pub fn accepts_observation(&self, context: &NativeReadContext, row: &PageTaskHolderObservation) -> bool {
-        self.selection().is_some_and(|selected| {
+        self.native_selection().is_some_and(|selected| {
             self.encoded_key().is_ok_and(|key| key == row.focus_key) && selected.accepts_observation(context, row)
         })
     }
