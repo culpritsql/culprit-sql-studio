@@ -77,6 +77,22 @@ impl MemoryFailureJsonDocument {
     pub fn is_valid(&self) -> bool {
         bounded_utf16(&self.raw, MAX_MEMORY_FAILURE_JSON_UTF16) && self.qualification == json_qualification(&self.raw)
     }
+
+    /// Keep a parsed null distinct from an absent document. The other markers
+    /// retain the original parse qualification without carrying native names.
+    fn withhold_contents(&mut self) {
+        use culprit_model::REDACTED_PLACEHOLDER;
+        self.raw = match self.qualification {
+            MemoryFailureJsonQualification::Parsed if serde_json::from_str::<()>(&self.raw).is_ok() => {
+                serde_json::Value::Null.to_string()
+            }
+            MemoryFailureJsonQualification::Parsed => {
+                serde_json::Value::String(REDACTED_PLACEHOLDER.into()).to_string()
+            }
+            // The prefix cannot start a JSON value, independent of the marker's spelling.
+            MemoryFailureJsonQualification::Unparsed => format!("!{REDACTED_PLACEHOLDER}"),
+        };
+    }
 }
 
 fn bounded_utf16(value: &str, limit: usize) -> bool {
@@ -126,6 +142,22 @@ pub struct MssqlOutOfMemoryObservation {
 }
 
 impl MssqlOutOfMemoryObservation {
+    pub(crate) fn redact_for_sharing(&mut self) {
+        self.oom_cause_desc = culprit_model::REDACTED_PLACEHOLDER.into();
+        self.oom_factor_desc = culprit_model::REDACTED_PLACEHOLDER.into();
+        for document in [
+            &mut self.oom_resource_pools,
+            &mut self.top_memory_clerks,
+            &mut self.top_resource_pools,
+            &mut self.possible_leaked_memory_clerks,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            document.withhold_contents();
+        }
+    }
+
     fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
         visitor.check_integrity(self.is_valid())
     }

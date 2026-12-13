@@ -675,10 +675,20 @@ impl<
         }
     }
 
-    pub fn redact_native_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
+    pub fn redact_native_for_sharing(
+        &mut self,
+        lookup: &culprit_model::StampLookup<'_>,
+        source_label: impl FnOnce(&str) -> String,
+    ) {
         match self {
-            Self::MemoryFailures(evidence) => crate::redact::redact_memory_failures(evidence, lookup),
-            Self::ExtendedEvents(evidence) => crate::redact::redact_extended_events(evidence, lookup),
+            Self::MemoryFailures(evidence) => {
+                evidence.source = source_label(&evidence.source);
+                crate::redact::redact_memory_failures(evidence, lookup);
+            }
+            Self::ExtendedEvents(evidence) => {
+                evidence.source = source_label(&evidence.source);
+                crate::redact::redact_extended_events(evidence, lookup);
+            }
             _ => {}
         }
     }
