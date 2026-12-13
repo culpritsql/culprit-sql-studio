@@ -1,8 +1,8 @@
 use super::{
     ActivityRequestFocus, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef, ExportedRecord,
-    MssqlPrerequisite, NativeReadContext, SnapshotCaptureHeader, SourceObservation, SourcePartition,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
-    SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
+    MssqlPrerequisite, NativeReadContext, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages,
+    TelemetryRecord, digest,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::NativeDataset;
@@ -12,8 +12,8 @@ use crate::telemetry::{
     DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticRecoveryProof,
     DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, FocusSourceState, FocusedRecipeKind,
     PagedSnapshotDescription, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
-    RecipeSelector, SnapshotDataset, SourceCompletion, SourceProfileAdmission, StateSnapshotDescription,
-    TelemetryCollection,
+    RecipeSelector, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion, SourceObservation,
+    SourceProfileAdmission, StateSnapshotDescription, TelemetryCollection,
 };
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
