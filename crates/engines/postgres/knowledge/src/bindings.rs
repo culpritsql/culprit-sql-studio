@@ -60,6 +60,7 @@ fn export_engine_declarations() {
     crate::maintenance_progress::PostgresVacuumProgress::export(&config).unwrap();
     crate::secondary_recovery::RecoveryConflictChange::export(&config).unwrap();
     crate::secondary_recovery::RecoveryConflictDeltaGap::export(&config).unwrap();
+    crate::retention::cleanup::PostgresCleanupPin::export(&config).unwrap();
     crate::retention::RetentionCoverage::export(&config).unwrap();
     crate::retention::RetentionHorizon::export(&config).unwrap();
     crate::retention::RetentionObservation::export(&config).unwrap();
