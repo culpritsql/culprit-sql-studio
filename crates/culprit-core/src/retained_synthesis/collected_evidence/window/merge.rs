@@ -1,6 +1,6 @@
 //! Bind the selected original rows and parse only the plan chosen by the window policy.
 use super::{Part, PreparedPopulation, PublishedResourceWindow, Result, RetainedAccess, invalid};
-use crate::retained_synthesis::collected_evidence::groups;
+use crate::retained_synthesis::collected_evidence::history;
 use crate::telemetry::{PlanDefinition, TelemetryRecord};
 use culprit_evidence::original_projection::window::merge::WindowRuntime;
 use culprit_model::locate_error;
@@ -15,8 +15,7 @@ pub(super) struct NativeInputs<'a> {
 impl<'a> NativeInputs<'a> {
     pub(super) fn from_parts(parts: &[Part<'a>]) -> Result<Self> {
         let first = parts.first().ok_or_else(|| locate_error!(invalid()))?;
-        let scope = groups::source(first.original.source());
-        let mut runtime = WindowRuntime::new(scope, first.prepared.population.clone());
+        let mut runtime = WindowRuntime::new(first.source, first.prepared.population.clone());
         let mut plans = BTreeMap::<&str, &PlanDefinition>::new();
         for part in parts {
             let rows = part.original.records().iter().filter_map(|row| match &row.row().record {
@@ -47,7 +46,7 @@ impl<'a> NativeInputs<'a> {
     ) -> Result<PreparedPopulation> {
         self.runtime.merge(populations, observed, |id, limitations| {
             let Some(plan) = self.plans.get(id) else { return Ok(None) };
-            groups::plan(plan).parse(|text| engine.parse(text), limitations)
+            history::plan(plan).parse(|text| engine.parse(text), limitations)
         })
     }
 }

@@ -1,6 +1,6 @@
 //! One window is a series of admitted populations. Retain the full measured denominator
 //! even when the query projection could not disclose every contributing statement.
-use super::{Population, PreparedPopulation, Query, hours, invalid};
+use super::{Population, PreparedPopulation, Query, hours, invalid, scope::QuerySource};
 use crate::original_projection::waits::merge_disjoint_waits;
 use culprit_model::{
     Result,
@@ -13,55 +13,12 @@ use culprit_model::{
         },
     },
     locate_error,
-    runtime_measurement::{NativeMeasurementKey, RuntimeMeasurement, RuntimePageStatistics, StatementReferences},
+    runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics},
     waits::{RecordedWait, WaitStat},
     workload::Spread,
 };
-use culprit_protocol::{CollectedWindowInput, CollectionTarget, PublishedResourceWindow, SourcePartition};
+use culprit_protocol::{CollectedWindowInput, PublishedResourceWindow};
 use std::collections::{BTreeMap, HashMap};
-
-/// The captured namespace of a native history interval. No connection alias or
-/// observation clock can establish membership in a query group.
-#[derive(Clone, Copy)]
-pub struct QuerySource<'a> {
-    pub target: &'a CollectionTarget,
-    pub partition: &'a SourcePartition,
-    pub name: &'a str,
-}
-
-impl QuerySource<'_> {
-    pub(super) fn scoped_id(&self, domain: &str, identity: &impl serde::Serialize) -> Result<String> {
-        if !self.partition.is_valid_for(self.target) {
-            return Err(locate_error!(invalid()));
-        }
-        self.partition.scoped_id(domain, self.target, self.name, identity)
-    }
-
-    fn window_key(
-        &self,
-        population: &CollectedQueryPopulation,
-        references: &StatementReferences,
-        key: &NativeMeasurementKey,
-    ) -> Result<String> {
-        match &key.cohort {
-            Some(cohort) => self.scoped_id("collected-window-cohort-v1", &(population, &references.query, cohort)),
-            None => self.scoped_id("collected-window-query-v1", &(population, references, &key.native.qualifiers)),
-        }
-    }
-
-    fn query_key(&self, population: &CollectedQueryPopulation, input: &CollectedQueryInput) -> Result<String> {
-        let first = input.measurements.first().ok_or_else(|| locate_error!(invalid()))?;
-        if input.measurements.iter().any(|key| {
-            key.cohort != first.cohort
-                || key.references.query != input.references.query
-                || (first.cohort.is_none()
-                    && (key.native.qualifiers != first.native.qualifiers || key.references != input.references))
-        }) {
-            return Err(locate_error!(invalid()));
-        }
-        self.window_key(population, &input.references, first)
-    }
-}
 
 struct QueryParts<Q> {
     input: CollectedQueryInput,

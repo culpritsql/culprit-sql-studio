@@ -3,7 +3,7 @@
 
 use super::{
     AnalysisPolicy, EvidenceCapture, PreparedPopulation, Result, RetainedAccess, Roster, catalogs, finish_population,
-    groups, invalid, output_size_error, populations, validation,
+    history, invalid, output_size_error, validation,
 };
 use crate::evidence::NativeProjection;
 use crate::{CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection};
@@ -96,7 +96,6 @@ fn analyze_admitted(
         check()?;
         let original = originals[index];
         let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
-        let history = original.source().query_history().ok_or_else(|| locate_error!(invalid()))?;
         let catalog = Arc::new(catalogs::CatalogContext::from_originals_with(original, originals, engine)?);
         let catalog_inputs = catalog
             .inputs()
@@ -104,19 +103,16 @@ fn analyze_admitted(
             .map(|index| catalog_input(originals[usize::from(*index)]))
             .collect::<Result<Vec<_>>>()?;
         let definitions = validation::Definitions::new(original)?;
-        let native = populations::index(original, None)?;
+        let native = history::index(original, None)?;
         for rows in native.populations() {
-            if rows.population == CollectedQueryPopulation::Unknown {
-                output.gaps.push(CollectedWindowGap::UnknownPopulation { original: original.original().clone() });
-            }
-            let prepared = groups::prepare(original, &definitions, rows, engine)?;
+            let prepared = history::prepare(original, &definitions, rows, engine)?;
             populations.include(
                 original,
-                history,
-                selection::qualified(original),
+                native.source(),
                 prepared,
                 &catalog_inputs,
                 catalog.clone(),
+                &mut output.gaps,
             )?;
         }
     }
@@ -149,6 +145,7 @@ fn section(
     let original = first.original;
     let scope_id = original.source().captured_range()?.scope_id;
     let population = first.prepared.population.clone();
+    let native_scope_qualified = first.source.qualified() && population != CollectedQueryPopulation::Unknown;
     let observed = PublishedResourceWindow {
         from: canonical_time(&first.input.interval.from)?,
         until: canonical_time(&last.input.interval.until)?,
@@ -192,7 +189,7 @@ fn section(
     Ok(CollectedWindowSection {
         analysis_id,
         scope_id,
-        native_scope_qualified: selection::qualified(original) && population != CollectedQueryPopulation::Unknown,
+        native_scope_qualified,
         population,
         observed,
         inputs,

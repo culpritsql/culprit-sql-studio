@@ -1,12 +1,12 @@
 //! A section may join only adjoining intervals of one qualified population and catalog.
 //! Native definitions stay borrowed. An available body can contradict a prior body with
 //! the same key, but a missing body cannot establish a conflict or repair a missing ID.
+use super::scope::QuerySource;
 use super::{OriginalProjection, OriginalProjectionTypes, PreparedPopulation, invalid, time};
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{Result, derived_diagnosis::CollectedQueryPopulation, locate_error};
 use culprit_protocol::{
-    CollectedWindowGap, CollectedWindowInput, QueryHistoryDescription, TelemetryStream,
-    derived_diagnosis::DerivedInputReference,
+    CollectedWindowGap, CollectedWindowInput, TelemetryStream, derived_diagnosis::DerivedInputReference,
 };
 use std::collections::BTreeMap;
 
@@ -19,6 +19,7 @@ pub enum DefinitionKey<'a> {
 
 pub struct WindowPart<'a, D: OriginalProjectionTypes, W, C> {
     pub original: &'a dyn OriginalProjection<D>,
+    pub source: QuerySource<'a>,
     pub prepared: PreparedPopulation<W>,
     pub input: CollectedWindowInput,
     pub catalog_inputs: Vec<DerivedInputReference>,
@@ -41,15 +42,19 @@ impl<'a, D: OriginalProjectionTypes, W, C> PopulationWindows<'a, D, W, C> {
     pub fn include(
         &mut self,
         original: &'a dyn OriginalProjection<D>,
-        history: &QueryHistoryDescription,
-        qualified: bool,
+        source: QuerySource<'a>,
         prepared: PreparedPopulation<W>,
         catalog_inputs: &[DerivedInputReference],
         catalog: C,
+        gaps: &mut Vec<CollectedWindowGap>,
     ) -> Result<()> {
+        let history = source.history;
         let receipt = original.original();
+        if prepared.population == CollectedQueryPopulation::Unknown {
+            gaps.push(CollectedWindowGap::UnknownPopulation { original: receipt.clone() });
+        }
         // Preserve the published ordering and keep unqualified or unknown populations isolated.
-        let qualified = qualified && prepared.population != CollectedQueryPopulation::Unknown;
+        let qualified = source.qualified() && prepared.population != CollectedQueryPopulation::Unknown;
         let key = serde_json::to_vec(&(
             &receipt.source_scope_id,
             &prepared.population,
@@ -75,6 +80,7 @@ impl<'a, D: OriginalProjectionTypes, W, C> PopulationWindows<'a, D, W, C> {
         }
         self.groups.entry(key).or_default().push(WindowPart {
             original,
+            source,
             prepared,
             input,
             catalog_inputs: catalog_inputs.to_vec(),

@@ -19,6 +19,7 @@ pub mod history;
 pub mod merge;
 pub mod populations;
 mod revisions;
+pub mod scope;
 pub mod sections;
 pub use revisions::WindowSelection;
 

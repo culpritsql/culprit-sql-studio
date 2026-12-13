@@ -1,0 +1,87 @@
+use super::invalid;
+use culprit_model::{
+    Result,
+    derived_diagnosis::{CollectedQueryInput, CollectedQueryPopulation},
+    locate_error,
+    runtime_measurement::{NativeMeasurementKey, StatementReferences},
+};
+use culprit_protocol::{CollectionTarget, QueryHistoryDescription, SourcePartition};
+
+/// The captured namespace of a native history interval. No connection alias or
+/// observation clock can establish membership in a query group.
+#[derive(Clone, Copy)]
+pub struct QuerySource<'a> {
+    pub target: &'a CollectionTarget,
+    pub partition: &'a SourcePartition,
+    pub name: &'a str,
+    pub history: &'a QueryHistoryDescription,
+}
+
+impl QuerySource<'_> {
+    /// Only a stable database incarnation or a fully qualified local epoch can
+    /// authorize merging observations under the same captured name.
+    pub fn qualified(self) -> bool {
+        self.target.database().is_some_and(|database| {
+            self.partition.qualifies_database(database)
+                && (database.incarnation.is_some()
+                    || matches!(self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }))
+        })
+    }
+
+    pub(super) fn scoped_id(&self, domain: &str, identity: &impl serde::Serialize) -> Result<String> {
+        if !self.partition.is_valid_for(self.target) {
+            return Err(locate_error!(invalid()));
+        }
+        self.partition.scoped_id(domain, self.target, self.name, identity)
+    }
+
+    pub(super) fn window_key(
+        &self,
+        population: &CollectedQueryPopulation,
+        references: &StatementReferences,
+        key: &NativeMeasurementKey,
+    ) -> Result<String> {
+        match &key.cohort {
+            Some(cohort) => self.scoped_id("collected-window-cohort-v1", &(population, &references.query, cohort)),
+            None => self.scoped_id("collected-window-query-v1", &(population, references, &key.native.qualifiers)),
+        }
+    }
+
+    pub(super) fn query_key(
+        &self,
+        population: &CollectedQueryPopulation,
+        input: &CollectedQueryInput,
+    ) -> Result<String> {
+        let first = input.measurements.first().ok_or_else(|| locate_error!(invalid()))?;
+        if input.measurements.iter().any(|key| {
+            key.cohort != first.cohort
+                || key.references.query != input.references.query
+                || (first.cohort.is_none()
+                    && (key.native.qualifiers != first.native.qualifiers || key.references != input.references))
+        }) {
+            return Err(locate_error!(invalid()));
+        }
+        self.window_key(population, &input.references, first)
+    }
+
+    pub(super) fn group_key(
+        &self,
+        key: &NativeMeasurementKey,
+        population: &CollectedQueryPopulation,
+    ) -> Result<String> {
+        let interval = &self.history.interval;
+        match &key.cohort {
+            Some(cohort) => {
+                self.scoped_id("collected-query-cohort-v2", &(interval, population, &key.references.query, cohort))
+            }
+            None => self.scoped_id(
+                "collected-query-group-v3",
+                &(interval, population, &key.references, &key.native.qualifiers),
+            ),
+        }
+    }
+
+    pub(super) fn plan_key(&self, references: &StatementReferences) -> Result<String> {
+        self.scoped_id("collected-runtime-plan-v1", references)
+    }
+}

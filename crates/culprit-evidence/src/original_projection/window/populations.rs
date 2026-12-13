@@ -1,6 +1,6 @@
 //! Select execution populations from the authenticated native declaration. A wait or
 //! runtime row belongs to its source-bound population independent of the query cohort.
-use super::invalid;
+use super::{invalid, scope::QuerySource};
 use culprit_model::{
     Result,
     derived_diagnosis::CollectedQueryPopulation,
@@ -8,24 +8,24 @@ use culprit_model::{
     locate_error,
     runtime_measurement::{NativeMeasurementKey, RuntimeMeasurement, WaitMeasurement},
 };
-use culprit_protocol::{
-    ExportedRecord, QueryExecutionPopulation, QueryHistoryDescription, QueryHistoryPopulationBinding,
-};
+use culprit_protocol::{ExportedRecord, QueryExecutionPopulation, QueryHistoryPopulationBinding};
 use std::collections::BTreeMap;
 
 pub struct NativeRows<'a, Row, Pages> {
-    pub population: CollectedQueryPopulation,
-    pub runtime: Vec<(&'a ExportedRecord<Row>, &'a RuntimeMeasurement<Pages>)>,
-    pub waits: Vec<(&'a ExportedRecord<Row>, &'a WaitMeasurement)>,
+    pub(super) source: QuerySource<'a>,
+    pub(super) population: CollectedQueryPopulation,
+    pub(super) runtime: Vec<(&'a ExportedRecord<Row>, &'a RuntimeMeasurement<Pages>)>,
+    pub(super) waits: Vec<(&'a ExportedRecord<Row>, &'a WaitMeasurement)>,
 }
 
 pub struct PopulationIndex<'a, Row, Pages> {
-    binding: &'a QueryHistoryPopulationBinding,
+    source: QuerySource<'a>,
     populations: BTreeMap<Option<&'a NativeIdentity>, NativeRows<'a, Row, Pages>>,
 }
 
 impl<'a, Row, Pages> PopulationIndex<'a, Row, Pages> {
-    pub fn new(history: &'a QueryHistoryDescription, requested: Option<&NativeIdentity>) -> Result<Self> {
+    pub fn new(source: QuerySource<'a>, requested: Option<&NativeIdentity>) -> Result<Self> {
+        let history = source.history;
         if !history.is_valid() {
             return Err(locate_error!(invalid()));
         }
@@ -36,7 +36,7 @@ impl<'a, Row, Pages> PopulationIndex<'a, Row, Pages> {
         }
         let mut populations = BTreeMap::new();
         let mut include = |key: Option<&'a NativeIdentity>, population| {
-            populations.insert(key, NativeRows { population, runtime: Vec::new(), waits: Vec::new() });
+            populations.insert(key, NativeRows { source, population, runtime: Vec::new(), waits: Vec::new() });
         };
         match &history.population_binding {
             QueryHistoryPopulationBinding::Unknown if requested.is_none() => {
@@ -64,25 +64,21 @@ impl<'a, Row, Pages> PopulationIndex<'a, Row, Pages> {
         if populations.is_empty() {
             return Err(unavailable());
         }
-        Ok(Self { binding: &history.population_binding, populations })
+        Ok(Self { source, populations })
     }
 
     pub fn populations(&self) -> impl Iterator<Item = &NativeRows<'a, Row, Pages>> {
         self.populations.values()
     }
 
-    pub fn rows(&self, population: &CollectedQueryPopulation) -> Result<&NativeRows<'a, Row, Pages>> {
-        let key = match population {
-            CollectedQueryPopulation::Unknown | CollectedQueryPopulation::Unpartitioned => None,
-            CollectedQueryPopulation::Population { identity } => Some(identity),
-        };
-        self.populations.get(&key).filter(|rows| &rows.population == population).ok_or_else(|| locate_error!(invalid()))
+    pub fn source(&self) -> QuerySource<'a> {
+        self.source
     }
 
     fn destination(&mut self, key: &NativeMeasurementKey) -> Result<Option<&mut NativeRows<'a, Row, Pages>>> {
         // Only declared dimensions select execution membership. Unbound qualifiers stay
         // intact for the subsequent cohort and plan joins.
-        let selected = match self.binding.resolve(&key.native.qualifiers)? {
+        let selected = match self.source.history.population_binding.resolve(&key.native.qualifiers)? {
             QueryExecutionPopulation::Unknown => return Ok(None),
             QueryExecutionPopulation::Unpartitioned => None,
             QueryExecutionPopulation::Population(identity) => Some(identity),

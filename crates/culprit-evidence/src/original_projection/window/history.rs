@@ -1,7 +1,7 @@
 //! A measured history keeps its full denominator even when some application statements
 //! cannot be shown. Only an authenticated native binding may identify a statement or plan.
 use super::{
-    OriginalProjection, OriginalProjectionTypes, Population, PreparedPopulation, hours, invalid, merge::QuerySource,
+    OriginalProjection, OriginalProjectionTypes, Population, PreparedPopulation, hours, invalid,
     populations::NativeRows,
 };
 use crate::original_projection::waits::WaitProjection;
@@ -15,11 +15,11 @@ use culprit_model::{
     locate_error,
     native_counters::exact_count,
     plan::{DefinitionPayload, NativePlanFacts, PlanWire},
-    runtime_measurement::{NativeMeasurementKey, RuntimeMeasurement, RuntimePageStatistics, StatementReferences},
+    runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences},
     waits::WaitStat,
     workload::{PlanVariant, QueryStat, QueryVariantFamily, StatementOrigin, Workload},
 };
-use culprit_protocol::{ExportedRecord, QueryHistoryDescription, TelemetryStream};
+use culprit_protocol::{ExportedRecord, TelemetryStream};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod query;
@@ -61,8 +61,6 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
     pub fn prepare<D, F, C, R, W>(
         &self,
         capture: &dyn OriginalProjection<D>,
-        source: QuerySource<'_>,
-        history: &QueryHistoryDescription,
         resolve: impl Fn(&StatementReferences) -> Result<BoundDefinitions<'a>>,
         parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
         remote: RemoteSummary<Row, Pages, R>,
@@ -72,6 +70,8 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
         F: NativePlanFacts,
         W: From<WaitStat>,
     {
+        let source = self.source;
+        let history = source.history;
         let mut prepared = PreparedPopulation {
             population: self.population.clone(),
             totals: None,
@@ -104,7 +104,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
                 |references| Ok(resolve(references)?.query.map(|query| query.origin)),
             )?;
         }
-        let groups = self.group(source, &history.interval, &resolve, limitations, &mut prepared.partial)?;
+        let groups = self.group(&resolve, limitations, &mut prepared.partial)?;
         let mut queries = BTreeMap::new();
         let inputs = &mut prepared.query_inputs;
         let mut runtime_plans = BTreeSet::new();
@@ -138,7 +138,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             if resolve(&wait.key.references)?.query.is_some_and(|query| query.origin.excludes_application_work()) {
                 continue;
             }
-            let key = source.group_key(&history.interval, &wait.key, &self.population)?;
+            let key = source.group_key(&wait.key, &self.population)?;
             if !runtime_plans.contains(&(key.clone(), source.plan_key(&wait.key.references)?)) {
                 limitations.push(Limitation::new(record.record_id.clone(), Limit::WaitWithoutRuntime));
                 wait_joins_complete = false;
@@ -165,8 +165,6 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
 
     fn group(
         &self,
-        source: QuerySource<'_>,
-        interval: &TelemetryInterval,
         resolve: impl Fn(&StatementReferences) -> Result<BoundDefinitions<'a>>,
         limitations: &mut Vec<Limitation>,
         partial: &mut bool,
@@ -197,11 +195,11 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             if runtime.key.references.plan.is_some() && joined.plan.is_none() {
                 limitations.push(Limitation::new(record.record_id.clone(), Limit::MissingPlanDefinition));
             }
-            let key = source.group_key(interval, &runtime.key, &self.population)?;
+            let key = self.source.group_key(&runtime.key, &self.population)?;
             groups
                 .entry(key)
                 .or_default()
-                .entry(source.plan_key(&runtime.key.references)?)
+                .entry(self.source.plan_key(&runtime.key.references)?)
                 .or_insert_with(|| NativeGroup {
                     rows: vec![],
                     query,
@@ -212,29 +210,6 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
                 .push((record, runtime));
         }
         Ok(groups)
-    }
-}
-
-impl QuerySource<'_> {
-    fn group_key(
-        &self,
-        interval: &TelemetryInterval,
-        key: &NativeMeasurementKey,
-        population: &CollectedQueryPopulation,
-    ) -> Result<String> {
-        match &key.cohort {
-            Some(cohort) => {
-                self.scoped_id("collected-query-cohort-v2", &(interval, population, &key.references.query, cohort))
-            }
-            None => self.scoped_id(
-                "collected-query-group-v3",
-                &(interval, population, &key.references, &key.native.qualifiers),
-            ),
-        }
-    }
-
-    fn plan_key(&self, references: &StatementReferences) -> Result<String> {
-        self.scoped_id("collected-runtime-plan-v1", references)
     }
 }
 

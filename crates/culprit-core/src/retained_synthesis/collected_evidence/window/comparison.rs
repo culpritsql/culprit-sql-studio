@@ -1,7 +1,7 @@
 //! The native merge owner composes the periods and the full retained workload exactly once.
 use super::{
     CollectedWindowComparison, Part, PreparedPopulation, PublishedResourceWindow, Result, RetainedAccess, invalid,
-    merge, selection,
+    merge,
 };
 use culprit_evidence::original_projection::window::comparison::{PeriodSelection, RULES_VERSION};
 use culprit_model::{changes::CompareOptions, locate_error};
@@ -25,7 +25,7 @@ pub(super) fn prepare(
     let Some(periods) = PeriodSelection::select(
         parts.iter().map(|part| &part.input),
         observed,
-        selection::qualified(first.original),
+        first.source.qualified(),
         &first.prepared.population,
         &mut comparison.gaps,
     )?

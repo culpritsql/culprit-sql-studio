@@ -19,10 +19,9 @@ use culprit_model::{
 
 pub mod catalog_findings;
 pub mod catalogs;
-mod groups;
+mod history;
 pub mod native_operations;
 mod operational;
-mod populations;
 pub mod settings;
 pub mod statement_counters;
 mod validation;
@@ -154,14 +153,14 @@ fn analyze_original_with_limit(
     inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
     let database = validation::capture(capture)?;
-    let selected = populations::index(capture, population)?;
+    let selected = history::index(capture, population)?;
     let definitions = validation::Definitions::new(capture)?;
     policy.catalogs.require_primary(capture)?;
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let mut results = Vec::new();
     let mut retained = 0usize;
     for rows in selected.populations() {
-        let prepared = groups::prepare(capture, &definitions, rows, engine)?;
+        let prepared = history::prepare(capture, &definitions, rows, engine)?;
         let result = finish_population(capture, &database, prepared, policy, engine, inspect)?;
         let comma = usize::from(!results.is_empty());
         let remaining = limit
