@@ -1,7 +1,7 @@
 import { nativeTextPreview } from "../../components/NativeObservationFields";
 import type { WarehouseWindowReport } from "../../gen/WarehouseWindowReport";
 import { compareArchivedWindows } from "../../lib/archive-window-compare";
-import { duration } from "../../lib/format";
+import { decimal, duration } from "../../lib/format";
 import { t } from "../../lib/i18n";
 
 const text = (value: string) => nativeTextPreview(value, 2000);
@@ -67,7 +67,7 @@ export function ArchiveWindowCompare({
           <ul>
             {diff.slowerQueries.map((query) => (
               <li key={query.queryId}>
-                <strong>{`${query.ratio.toFixed(1)}×`}</strong> ({duration(query.baselineMeanMs)} → {duration(query.currentMeanMs)})
+                <strong>{`${decimal(query.ratio, 1)}×`}</strong> ({duration(query.baselineMeanMs)} → {duration(query.currentMeanMs)})
                 <pre>{text(query.text)}</pre>
               </li>
             ))}

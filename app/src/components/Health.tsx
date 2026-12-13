@@ -9,6 +9,7 @@ import type { Signal } from "../gen/Signal";
 import type { SignalStatus } from "../gen/SignalStatus";
 import { evidencePresentation } from "../lib/engines";
 import { dateFormat, duration, percent, percentValue } from "../lib/format";
+import { svgPoint } from "../lib/svg";
 import { findingStatus, transactionState, worstFinding } from "../lib/health";
 import { SOURCE_IDS } from "../lib/health-sources";
 import { t } from "../lib/i18n";
@@ -307,7 +308,7 @@ function ResourceChart({ label, qualification, status, times, values }: { label:
   const x = (time: number) => ((time - from) / Math.max(1, to - from)) * VW;
   const y = (v: number) => VH - (Math.min(100, Math.max(0, v)) / 100) * VH;
   const points = values.map((v, i) => (v == null ? null : [x(times[i]!), y(v)] as const)).filter((p): p is readonly [number, number] => p != null);
-  const line = points.map(([px, py], i) => `${i ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`).join("");
+  const line = points.map(([px, py], i) => `${i ? "L" : "M"}${svgPoint(px, py)}`).join("");
   const area = `${line}L${points[points.length - 1]![0]},${VH}L${points[0]![0]},${VH}Z`;
   const atLimit = known.filter((v) => v >= LIMIT).length / known.length;
   const peakIndex = values.reduce<number>((best, v, i) => (v != null && v > (values[best] ?? -1) ? i : best), 0);

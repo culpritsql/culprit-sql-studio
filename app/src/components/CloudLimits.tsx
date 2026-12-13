@@ -3,7 +3,8 @@ import { useMemo, useState } from "react";
 import type { CloudSeries } from "../gen/CloudSeries";
 import type { CloudSignals } from "../gen/CloudSignals";
 import type { ThrottleEpisode } from "../gen/ThrottleEpisode";
-import { bytes, count, dateFormat, duration, percentValue } from "../lib/format";
+import { bytes, count, dateFormat, decimal, duration, percentValue } from "../lib/format";
+import { svgPoint } from "../lib/svg";
 import { stamp, useCloud } from "../lib/events";
 import { t } from "../lib/i18n";
 import { TimeChart, VH, type Bucket, type ChartEvent } from "./TimeChart";
@@ -18,9 +19,9 @@ export function cloudValue(series: Pick<CloudSeries, "unit">, v: number): string
     case "bytes":
       return bytes(v);
     case "credits":
-      return v < 10 ? v.toFixed(1) : String(Math.round(v));
+      return decimal(v, v < 10 ? 1 : 0);
     default:
-      return v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(1) : count(v);
+      return v < 10 ? decimal(v, v < 1 ? 2 : 1) : count(v);
   }
 }
 
@@ -153,7 +154,7 @@ function CloudChart({ series, signals }: { series: CloudSeries; signals: CloudSi
           let line = "";
           series.points.forEach((p, i) => {
             const b = buckets[i]!;
-            line += `${i === 0 ? "M" : "L"}${x((b.start + b.end) / 2).toFixed(1)},${y(p.value).toFixed(1)}`;
+            line += `${i === 0 ? "M" : "L"}${svgPoint(x((b.start + b.end) / 2), y(p.value))}`;
           });
           const first = buckets[0]!;
           const last = buckets[buckets.length - 1]!;

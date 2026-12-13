@@ -5,6 +5,7 @@ import type { LiveState } from "../../gen/LiveState";
 import type { Tile } from "../../gen/Tile";
 import { api, type ApiError } from "../../lib/api";
 import { dateLocale } from "../../lib/format";
+import { svgPoint } from "../../lib/svg";
 import { t } from "../../lib/i18n";
 import { observeResource } from "../../lib/use-resource";
 import { openLive } from "../Live";
@@ -190,11 +191,11 @@ function Activity({ samples }: { samples: Sample[] }) {
         }
         const command = connected ? "L" : "M";
         connected = true;
-        return `${command}${x(i + offset).toFixed(1)},${y(value).toFixed(1)}`;
+        return `${command}${svgPoint(x(i + offset), y(value))}`;
       })
       .join("");
   };
-  const area = `${line("active")}L${x(HISTORY - 1)},${h}L${x(offset).toFixed(1)},${h}Z`;
+  const area = `${line("active")}L${svgPoint(x(HISTORY - 1), h)}L${svgPoint(x(offset), h)}Z`;
   const blocked = samples.some((s) => s.blocked != null && s.blocked > 0);
   const minutes = Math.max(1, Math.round((samples.length * REFRESH_MS) / 60000));
   const filling = offset > 0;

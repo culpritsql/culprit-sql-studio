@@ -4,7 +4,7 @@ import type { NodeProgress } from "../gen/NodeProgress";
 import type { PlanNode } from "../gen/PlanNode";
 import type { QueryProgress } from "../gen/QueryProgress";
 import { api, errorMessage, type ApiError } from "../lib/api";
-import { count, duration, percent, rowCount } from "../lib/format";
+import { count, decimal, duration, percent, rowCount } from "../lib/format";
 import { engineFacts } from "../lib/engines";
 import { EngineBoundary } from "./EngineBoundary";
 import { t } from "../lib/i18n";
@@ -188,7 +188,7 @@ function SessionProgress({ connection, session, onClose }: { connection: string;
         <span className="spacer" />
         <span className={`freshness ${live ? "live" : ""}`} title={t("ui.query_progress.refresh_title")}>
           <span className="dot" />
-          {paused ? t("ui.query_progress.paused") : !visible ? t("ui.common.paused_while_hidden") : load.status === "error" ? t("ui.query_progress.cant_refresh") : progress?.running === false ? t("ui.query_progress.stopped") : age != null ? age < 1 ? t("ui.query_progress.live_now") : t("ui.query_progress.live_ago", { seconds: age.toFixed(0) }) : t("ui.query_progress.connecting")}
+          {paused ? t("ui.query_progress.paused") : !visible ? t("ui.common.paused_while_hidden") : load.status === "error" ? t("ui.query_progress.cant_refresh") : progress?.running === false ? t("ui.query_progress.stopped") : age != null ? age < 1 ? t("ui.query_progress.live_now") : t("ui.query_progress.live_ago", { seconds: decimal(age, 0) }) : t("ui.query_progress.connecting")}
         </span>
         <button type="button" className="btn ghost small" onClick={() => setPaused((p) => !p)} title={paused ? t("ui.query_progress.resume") : t("ui.query_progress.pause")}>
           {paused ? <Play size={12} /> : <Pause size={12} />}

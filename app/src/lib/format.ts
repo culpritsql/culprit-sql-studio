@@ -31,6 +31,12 @@ export function digits(text: string): string {
   return text.replace(/[.,]/g, (c) => (c === "." ? decimal : group));
 }
 
+/** Fixed precision with the app's separators and the same rounding as the report. */
+export function decimal(value: number, places: number, { omitZeroFraction = false } = {}): string {
+  const text = fixed(value, places);
+  return digits(omitZeroFraction && places > 0 ? text.replace(/\.0+$/, "") : text);
+}
+
 /** The locale dates and times are written in: the system's own where it speaks the app's language (so en-GB keeps
  * "7 Oct"), else the app's language. */
 export function dateLocale(): string {
@@ -73,10 +79,7 @@ export function duration(ms: number | null | undefined): string {
   if (v < 0.01) return t("ui.format.duration.us", { value: digits(fixed(Math.max(1, v * 1000), 0)) });
   if (v < 1) return t("ui.format.duration.ms", { value: digits(fixed(v, 2)) });
   // A tenth under 10 ms: rounding 2.59 ms to "3 ms" is off by 16%. A whole number reads without its ".0".
-  if (v < 9.95) {
-    const tenths = fixed(v, 1);
-    return t("ui.format.duration.ms", { value: digits(tenths.endsWith(".0") ? tenths.slice(0, -2) : tenths) });
-  }
+  if (v < 9.95) return t("ui.format.duration.ms", { value: decimal(v, 1, { omitZeroFraction: true }) });
   if (v < 1000) return t("ui.format.duration.ms", { value: digits(fixed(v, 0)) });
   const s = v / 1000;
   if (s < 60) return t("ui.format.duration.s", { value: digits(fixed(s, 1)) });

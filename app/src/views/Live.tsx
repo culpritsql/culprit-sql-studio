@@ -17,6 +17,7 @@ import { SessionActionControls } from "../components/SessionActionControls";
 import { api, operationError, type ApiError } from "../lib/api";
 import { can, engineFacts, serverName } from "../lib/engines";
 import { bytes, count, dateLocale, duration, oneLine } from "../lib/format";
+import { svgPoint } from "../lib/svg";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
 import { waitResourceLabel } from "../lib/wait-resources";
@@ -337,9 +338,9 @@ function Sparkline({ samples }: { samples: Sample[] }) {
   // Spread what has been seen so far across the full width; the label says how long that is.
   const x = (i: number) => (i / (samples.length - 1)) * w;
   const y = (v: number) => h - 2 - (v / top) * (h - 4);
-  const line = (key: "active" | "blocked") => samples.map((s, i) => `${i ? "L" : "M"} ${x(i).toFixed(1)} ${y(s[key]).toFixed(1)}`).join(" ");
+  const line = (key: "active" | "blocked") => samples.map((s, i) => `${i ? "L" : "M"} ${svgPoint(x(i), y(s[key]))}`).join(" ");
   const anyBlocked = samples.some((s) => s.blocked > 0);
-  const area = `${line("active")} L ${x(samples.length - 1).toFixed(1)} ${h} L ${x(0).toFixed(1)} ${h} Z`;
+  const area = `${line("active")} L ${svgPoint(x(samples.length - 1), h)} L ${svgPoint(x(0), h)} Z`;
   const blockedPeak = Math.max(...samples.map((s) => s.blocked));
   const sparkMinutes = Math.round((samples.length * REFRESH_MS) / 60000) || 1;
   return (
