@@ -387,6 +387,38 @@ async fn two_configuration_reads_in_one_millisecond_keep_the_change_and_both_exa
 }
 
 #[tokio::test]
+async fn archived_configuration_comparisons_obey_the_installed_measurement_policy() {
+    use culprit_check_kit::engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, EngineAnalysisPolicyProvider};
+
+    static OWNER: culprit_model::EngineId = engine_ids::MSSQL;
+    static EXCLUDING: EngineAnalysisPolicy =
+        EngineAnalysisPolicy { non_config_settings: &["maxdop"], ..EngineAnalysisPolicy::default_for(&OWNER) };
+    let policies = AnalysisPolicies::new([&EXCLUDING as &'static dyn EngineAnalysisPolicyProvider]).unwrap();
+    let pipeline = culprit_core::analysis::Pipeline::builtin().with_policies(Arc::new(policies));
+    let configured = ChecksSynthesizer::new_in(
+        Arc::new(pipeline),
+        "controlled-measurement-policy-1",
+        Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let first = settings(&primary, "2020-01-01T10:00:00Z", 7050, Some("0"), false).await;
+    let next = settings(&primary, "2020-01-01T11:00:00Z", 7051, Some("8"), false).await;
+    let compare = |synthesis: &ChecksSynthesizer| {
+        synthesis.synthesize_captures(&next, &[&first], "2020-01-01T12:02:00Z", &display()).unwrap()
+    };
+    let baseline = compare(&policy());
+    assert_eq!(baseline.changes.len(), 1);
+    assert_eq!(baseline.changes[0].change.object.as_deref(), Some("MAXDOP"));
+    let excluded = compare(&configured);
+    excluded.validate().unwrap();
+    assert_eq!(baseline.description.change_evaluations, excluded.description.change_evaluations);
+    assert_eq!(excluded.description.output_coverage.changes, DerivedOutputCoverage::Evaluated);
+    assert!(excluded.changes.is_empty());
+}
+
+#[tokio::test]
 async fn actual_settings_comparison_uses_existing_events_and_keeps_zero_rows_scoped_to_the_same_known_roster() {
     let query = query().await;
     let primary = query.verified_original().unwrap();
