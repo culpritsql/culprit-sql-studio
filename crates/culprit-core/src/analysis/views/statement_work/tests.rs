@@ -206,6 +206,24 @@ fn node_row(user: &str, top: &str) -> crate::Observation {
 }
 
 #[test]
+fn statement_points_cannot_cross_their_recorded_population_scope() {
+    let first = node_row("10", "true");
+    let mut other = node_row("11", "true");
+    other.scope = MeasurementScope::Database;
+    for rows in [[&first, &other], [&other, &first]] {
+        assert!(report_for(&node_context(), &rows, None).is_err());
+    }
+    assert_eq!(first.scope, MeasurementScope::Node);
+    assert!(!other.is_valid());
+
+    let mut database = row(RuntimeMetricKey::Errors, "1");
+    assert_eq!(database.scope, MeasurementScope::Database);
+    database.scope = MeasurementScope::Node;
+    assert!(!database.is_valid());
+    assert!(report_for(&context(), &[&database], None).is_err());
+}
+
+#[test]
 fn qualified_node_points_keep_each_native_context_and_reset_without_combining_or_timing_them() {
     let rows = [node_row("10", "true"), node_row("11", "true"), node_row("10", "false")];
     let report = report_for(&node_context(), &rows.iter().collect::<Vec<_>>(), None).unwrap();

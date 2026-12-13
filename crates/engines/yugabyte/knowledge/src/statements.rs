@@ -317,7 +317,7 @@ fn point_metrics(layout: &StatementLayout, instruments: Instruments) -> Vec<Poin
             let column = metric.column;
             metrics.push(PointMetric {
                 column,
-                key: RuntimeMetricKey::Native(format!("ysql.{column}")),
+                key: metric.point_key(),
                 unit: if metric.milliseconds { RuntimeMetricUnit::Milliseconds } else { RuntimeMetricUnit::Count },
                 integer: !metric.milliseconds,
             });
