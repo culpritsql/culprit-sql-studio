@@ -6,7 +6,7 @@ use super::{
     watched_days,
 };
 use culprit_check_kit::settings::days_between;
-use culprit_check_kit::workload_finding::query_cost_context;
+use culprit_check_kit::workload_finding::query_cost;
 use culprit_check_kit::{
     settings::parse_epoch_seconds,
     statement_handle::{Handle, mentions_word},
@@ -659,7 +659,7 @@ fn support_phrases_read_as_english_writes_them() {
     pin("statement_runs", format!("{:?}", statement_runs(&s, q)));
     pin("runs_of", runs_of(&s, q));
     pin("runs_of_all", runs_of_all(&s, &[q, &s.queries()[1]]));
-    pin("cost", query_cost_context(s.workload.as_ref(), &[q]).unwrap_or_default());
+    pin("cost", query_cost(w, &[q]).unwrap().amount.unwrap().render());
     pin("share", culprit_model::format::database_time_share(0.31));
     let mut short = s.clone();
     short.workload.as_mut().unwrap().window_hours = Some(5.0);
@@ -675,7 +675,7 @@ fn support_phrases_read_as_english_writes_them() {
     let (s, q) = over_scans();
     pin("scans_sentence", scans_sentence(&s, &q, "of all database time").unwrap_or_default());
     pin("runs_of scans", runs_of(&s, &q));
-    pin("cost scans", query_cost_context(s.workload.as_ref(), &[&q]).unwrap_or_default());
+    pin("cost scans", query_cost(s.workload.as_ref().unwrap(), &[&q]).unwrap().amount.unwrap().render());
     // Finding who holds a lock, on each engine.
     for engine in [
         culprit_portable_roster::engine_ids::MSSQL,

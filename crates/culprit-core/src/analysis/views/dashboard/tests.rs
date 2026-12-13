@@ -154,6 +154,79 @@ fn a_bucket_holding_a_lower_bound_is_left_out_of_the_comparison() {
 }
 
 #[test]
+fn the_summary_and_dashboard_count_each_statement_once_in_the_first_three_actions() {
+    use crate::analysis::support::{finding, subject};
+    use culprit_model::finding::{Category, QueryRef, SubjectKind};
+
+    let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let engine = culprit_model::engine_access::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    let workload = snapshot.workload.as_ref().unwrap();
+    let on = |name: &str, position: usize| {
+        let mut item = finding("heavy-query", name, Category::Queries, subject(SubjectKind::Query, name));
+        item.queries.push(QueryRef { id: workload.queries[position].id.clone(), plan_node: None, note: None });
+        item
+    };
+    let mut context = on("context", 2);
+    context.informational();
+    let mut inactive = on("inactive", 2);
+    inactive.inactive = true;
+    let findings = [context, on("first", 0), inactive, on("same", 0), on("second", 1), on("outside", 2)];
+    let summary = crate::analysis::summarize_in(&snapshot, &findings, engine);
+    let expected = workload.statement_share(&workload.queries[0]) + workload.statement_share(&workload.queries[1]);
+    assert!(expected > 0.05 && expected < 1.0);
+    assert_eq!(summary.opportunities, 4);
+    assert_eq!(summary.top_share, Some(expected));
+
+    let tile = super::portable_findings::findings(Some(workload), findings.iter().map(|finding| &finding.base));
+    assert!(tile.takeaway.contains(&culprit_model::format::percent(expected)));
+    assert_eq!(tile.metric("context").unwrap().value, Some(1.0));
+    assert_eq!(tile.metric("stopped").unwrap().value, Some(1.0));
+    assert_eq!(
+        tile.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+        [findings[1].id.as_str(), findings[3].id.as_str(), findings[4].id.as_str()]
+    );
+}
+
+#[test]
+fn summary_and_dashboard_limit_old_cached_entries_to_their_share_per_hour() {
+    use crate::analysis::support::{finding, subject};
+    use culprit_model::finding::{Category, QueryRef, SubjectKind};
+
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let engine = culprit_model::engine_access::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    let workload = snapshot.workload.as_mut().unwrap();
+    workload.kind = Some(culprit_model::WorkloadKind::PlanCache);
+    workload.windowed = false;
+    workload.window_start = Some("2026-10-10T00:00:00Z".into());
+    workload.window_end = Some("2026-10-13T08:00:00Z".into());
+    workload.window_hours = Some(80.0);
+    workload.timeline = None;
+    workload.queries.truncate(2);
+    workload.query_count = 2.0;
+    workload.queries[0].first_seen = workload.window_start.clone();
+    workload.queries[1].first_seen = Some("2026-10-12T22:00:00Z".into());
+    // Equal totals from an 80-hour entry and a 10-hour entry, yielding 250 and 2,000 ms an hour.
+    for query in &mut workload.queries {
+        query.total_time_ms = 20_000.0;
+    }
+    workload.total_time_ms = 40_000.0;
+    workload.hourly_time_ms = Some(2_250.0);
+
+    let mut action = finding("heavy-query", "old", Category::Queries, subject(SubjectKind::Query, "old"));
+    action.queries.push(QueryRef { id: workload.queries[0].id.clone(), plan_node: None, note: None });
+    let expected = 250.0 / 2_250.0;
+    assert_eq!(workload.statement_share(&workload.queries[0]), expected);
+    let tile = super::portable_findings::findings(Some(workload), [&action.base]);
+    let summary = crate::analysis::summarize_in(&snapshot, &[action], engine);
+    assert_eq!(summary.top_share, Some(expected));
+    let share = culprit_model::format::percent(expected);
+    assert!(tile.takeaway.contains(&share));
+    assert!(summary.headline.contains(&share));
+}
+
+#[test]
 fn the_first_of_equally_severe_findings_leads() {
     use culprit_model::finding::{Category, SubjectKind};
     let mut report = {
