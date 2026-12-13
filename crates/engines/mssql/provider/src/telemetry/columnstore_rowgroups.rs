@@ -102,7 +102,7 @@ impl<R: NativeRead> NativeFrozenCapture for RowgroupReader<R> {
         let before = Context::read(&mut self.io, &self.host, self.port).await?;
         require_owner(&before, &self.target)?;
         let selected = native::target(&mut self.io, &self.target).await?;
-        let selected_target = self.target.with_schema(selected.target.schema.clone())?;
+        let selected_target = columnstore_rowgroups::with_schema(&self.target, selected.target.schema.clone())?;
         let initial_context = acquire_context(&before, selected.observed_at.to_string())?;
         ColumnstoreWitness::bind(
             version(&before),
