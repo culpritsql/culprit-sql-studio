@@ -3,10 +3,10 @@
 //! last-page contention on indexes, constraints the optimizer can't trust, missing histograms, non-HOT updates and
 //! table bloat. Pure functions of the snapshot; each says plainly what its engine measures.
 
+pub(crate) use crate::Finding;
 #[cfg(test)]
 pub(crate) use crate::SnapshotDraft as Snapshot;
 pub(crate) use crate::analysis::support::{log_lock_waits, query_handle_of};
-pub(crate) use crate::{Finding, QueryStat};
 #[cfg(test)]
 pub(crate) use culprit_model::Severity;
 #[cfg(test)]
@@ -81,10 +81,6 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
 #[cfg(test)]
 pub(crate) fn test_access(snapshot: &Snapshot) -> EngineAccess {
     EngineAccess::admitted(culprit_portable_roster::builtin_roster().require(&snapshot.server.engine).unwrap())
-}
-
-pub(crate) fn lock_ms(q: &QueryStat) -> f64 {
-    q.observed_wait_ms(culprit_model::waits::WaitClass::Lock).unwrap_or(0.0)
 }
 
 /// The metric `lock-escalations` (and `hot-rows`) report escalations under; the digest reads it back.

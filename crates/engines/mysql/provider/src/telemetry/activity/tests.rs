@@ -316,3 +316,39 @@ async fn builtin_baseline_refuses_missing_member_unsupported_version_or_unvalida
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+
+#[test]
+fn native_capture_binds_database_routes_before_opening_a_session_and_keeps_instances_independent() {
+    use culprit_mysql_knowledge::{
+        instance, paged_capture::MysqlSnapshotKind, read_request::CaptureSelection, reads::Flavor,
+        resource_discovery::InstanceRead,
+    };
+    let no_database = ConnectionSpec { database: None, ..specification() };
+    let instance_only = crate::MysqlProvider::new(&no_database).unwrap();
+    let database = crate::MysqlProvider::new(&specification()).unwrap();
+    let budget = culprit_protocol::CollectionBudget::default();
+    let database_reads = || {
+        [
+            CaptureSelection::Activity,
+            CaptureSelection::DeadlockHistory {
+                from: "2020-01-01T00:00:00Z".into(),
+                until: "2020-01-01T00:00:01Z".into(),
+            },
+            CaptureSelection::RuntimeDistributions,
+            CaptureSelection::Jobs,
+            CaptureSelection::Paged(MysqlSnapshotKind::Settings),
+        ]
+    };
+    let expected = culprit_mysql_knowledge::probe::needs_database_error();
+    for read in database_reads() {
+        let error = instance_only.open_capture(read, &budget).err().expect("a database read requires a target");
+        assert_eq!(error.code, expected.code);
+        assert_eq!(error.to_string(), expected.to_string());
+    }
+    for read in database_reads() {
+        assert!(database.open_capture(read, &budget).is_ok());
+    }
+    let identity = instance::resource(Flavor::Mysql, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+    let shared = CaptureSelection::Instance { identity, read: InstanceRead::NativeFailures };
+    assert!(instance_only.open_capture(shared, &budget).is_ok());
+}

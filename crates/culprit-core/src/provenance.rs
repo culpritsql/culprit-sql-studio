@@ -25,10 +25,10 @@ impl Snapshot {
 
     pub fn baseline_references_for(&self, engine: culprit_model::EngineId) -> Vec<BaselineReference> {
         let mut references = self.workload.as_ref().map(|w| w.history_inputs.clone()).unwrap_or_default();
-        let mut record = |purpose, at: &str, reference: &Option<ScanReference>, measurement| {
+        let mut record = |purpose, at: &str, reference: Option<&ScanReference>, measurement| {
             let reference = BaselineReference {
                 purpose,
-                scan: reference.clone().unwrap_or_else(|| ScanReference::dated(at)),
+                scan: reference.cloned().unwrap_or_else(|| ScanReference::dated(at)),
                 measurement,
                 redaction_stamps: None,
             };
@@ -37,32 +37,27 @@ impl Snapshot {
             }
         };
         if let Some(b) = &self.escalations_before {
-            record(BaselinePurpose::Escalations, &b.taken_at, &b.reference, None);
+            record(BaselinePurpose::Escalations, &b.taken_at, b.reference.as_ref(), None);
         }
         if let Some(baseline) = &self.compilations_before
             && let Some(reference) = &baseline.reference
         {
-            record(BaselinePurpose::Compilation, &reference.taken_at, &baseline.reference, None);
+            record(BaselinePurpose::Compilation, &reference.taken_at, Some(reference), None);
         }
         if let Some(b) = &self.contention_before {
-            record(BaselinePurpose::Contention, &b.taken_at, &b.reference, None);
+            record(BaselinePurpose::Contention, &b.taken_at, b.reference.as_ref(), None);
         }
         if let Some(b) = &self.evictions_before {
-            record(
-                BaselinePurpose::Evictions,
-                &b.reference.taken_at,
-                &Some(b.reference.clone()),
-                Some(b.measurement.clone()),
-            );
+            record(BaselinePurpose::Evictions, &b.reference.taken_at, Some(&b.reference), Some(b.measurement.clone()));
         }
         if let Some(b) = &self.sizes_before {
-            record(BaselinePurpose::TableGrowth, &b.taken_at, &b.reference, None);
+            record(BaselinePurpose::TableGrowth, &b.taken_at, b.reference.as_ref(), None);
         }
         for before in self.counters().filter_map(|c| c.before.as_ref()) {
-            record(BaselinePurpose::Operations, &before.at, &before.reference, None);
+            record(BaselinePurpose::Operations, &before.at, before.reference.as_ref(), None);
         }
         if let Some(before) = crate::engines::native_spec_for_id(&engine).snapshot_baseline_reference(self) {
-            record(BaselinePurpose::Operations, &before.at, &before.reference, None);
+            record(BaselinePurpose::Operations, &before.at, before.reference.as_ref(), None);
         }
         references
     }

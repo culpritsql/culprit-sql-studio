@@ -129,10 +129,10 @@ impl NativeEngineSpec for Yugabyte {
     fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,
-        catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
+        scan: &culprit_check_kit::Scan<'a>,
+        _catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
     ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
-        let base = catalog.base();
-        Ok(vec![Box::new(retry_diagnosis(source, base))])
+        Ok(vec![Box::new(retry_diagnosis(source, scan))])
     }
 
     fn table_ddl_source(
@@ -166,20 +166,20 @@ fn qualified_query_retries(
 
 pub(crate) fn retry_diagnosis(
     source: crate::ResolvedSnapshot<'_>,
-    base: &culprit_model::SnapshotBase,
+    scan: &culprit_check_kit::Scan<'_>,
 ) -> culprit_yugabyte_knowledge::retry_check::InternalRetriesDiagnosis {
     use culprit_check_kit::Contributed;
     use culprit_yugabyte_knowledge::retry_check::{InternalRetriesDiagnosis, RetryReading};
 
-    let rows = crate::analysis::application_query_positions(source)
-        .into_iter()
-        .filter_map(|query_position| {
+    let rows = scan
+        .application_queries()
+        .filter_map(|(query_position, _)| {
             let (identity, member, counts) = qualified_query_retries(&source.wire().queries()[query_position])?;
             Some(RetryReading { query_position, identity: identity.clone(), member, counts })
         })
         .collect();
     InternalRetriesDiagnosis::bind(
-        Contributed::new(crate::analysis::scan_origin(source, base), rows),
+        Contributed::new(crate::analysis::scan_origin(source, scan.base()), rows),
         crate::analysis::support::query_handle_of,
     )
 }

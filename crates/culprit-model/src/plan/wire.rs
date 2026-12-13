@@ -179,6 +179,18 @@ impl<F: NativePlanFacts> PlanWire<F> {
 
     /// Edit nonstructural portable data without separating existing native evidence from its nodes.
     pub fn edit_portable(&mut self, edit: impl FnOnce(&mut PortablePlan) -> Result<()>) -> Result<()> {
+        self.portable = self.checked_edit(edit)?;
+        Ok(())
+    }
+
+    /// Enrich a borrowed plan in one pass. Copy the native companion only after the edited tree
+    /// preserves its identity and every owner has accepted the resulting portable facts.
+    pub fn project_portable(&self, edit: impl FnOnce(&mut PortablePlan) -> Result<()>) -> Result<Self> {
+        let portable = self.checked_edit(edit)?;
+        Ok(Self { plan_version: self.plan_version, portable, native: self.native.clone() })
+    }
+
+    fn checked_edit(&self, edit: impl FnOnce(&mut PortablePlan) -> Result<()>) -> Result<PortablePlan> {
         let mut changed = self.portable.clone();
         edit(&mut changed)?;
         if changed.engine != self.portable.engine || tree_identity(&changed.root) != tree_identity(&self.root) {
@@ -188,8 +200,7 @@ impl<F: NativePlanFacts> PlanWire<F> {
         if let Some(native) = &self.native {
             native.validate(&changed)?;
         }
-        self.portable = changed;
-        Ok(())
+        Ok(changed)
     }
 
     /// Replace or renumber the tree. The replacement carries its new IDs and the map names surviving old IDs.

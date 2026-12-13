@@ -34,14 +34,12 @@ use culprit_read::NativePagedCapture;
 pub fn prepare_mysql_capture(
     request: &CollectionRequest,
     declarations: &[ReadDeclaration],
-    database: impl FnOnce() -> Result<()>,
 ) -> Result<(CaptureSelection, CollectionRequest)> {
     request.validate()?;
     let declaration = declarations
         .iter()
         .find(|declaration| {
-            mysql_read_selector(declaration.kind).matches(request)
-                && declaration.kind.subject().accepts(&request.subject)
+            mysql_read_selector(declaration.kind).matches(request) && declaration.kind.accepts_subject(&request.subject)
         })
         .ok_or_else(|| {
             culprit_model::error::Error::new(
@@ -51,33 +49,24 @@ pub fn prepare_mysql_capture(
         })?;
     let mut request = request.clone();
     request.budget = declaration.capture_budget(&request.budget)?;
-    let selection = mysql_capture_selection(&request, declaration.kind, database)?;
+    let selection = mysql_capture_selection(&request, declaration.kind)?;
     Ok((selection, request))
 }
 
-fn mysql_capture_selection(
-    request: &CollectionRequest,
-    kind: ReadKind,
-    database: impl FnOnce() -> Result<()>,
-) -> Result<CaptureSelection> {
-    use culprit_model::identity::SharedResourceKind;
+fn mysql_capture_selection(request: &CollectionRequest, kind: ReadKind) -> Result<CaptureSelection> {
     use culprit_protocol::CollectionSubject;
     let invalid = || CollectionStop::InvalidPage.error();
     Ok(match kind {
         ReadKind::Activity => {
-            request.subject.require_database()?;
             if request.selection != CollectionSelection::plain_activity() {
                 return Err(invalid());
             }
-            database()?;
             CaptureSelection::Activity
         }
         ReadKind::DeadlockHistory => {
-            request.subject.require_database()?;
             let CollectionSelection::DeadlockHistory { from, until } = &request.selection else {
                 return Err(invalid());
             };
-            database()?;
             CaptureSelection::DeadlockHistory { from: from.clone(), until: until.clone() }
         }
         ReadKind::Blocking | ReadKind::MetadataLocks => {
@@ -86,41 +75,26 @@ fn mysql_capture_selection(
                 _ => BlockingDetail::Blocking,
             };
             let focus = mysql_blocking_request(request, detail)?;
-            database()?;
             CaptureSelection::Blocking(Box::new(focus))
         }
         ReadKind::CurrentRequestWork => CaptureSelection::CurrentRequestWork(Box::new(mysql_work_request(request)?)),
-        ReadKind::RuntimeDistributions | ReadKind::Jobs => {
-            request.subject.require_database()?;
-            if !mysql_read_selector(kind).matches(request) {
-                return Err(invalid());
-            }
-            if matches!(kind, ReadKind::Jobs) { CaptureSelection::Jobs } else { CaptureSelection::RuntimeDistributions }
-        }
+        ReadKind::RuntimeDistributions => CaptureSelection::RuntimeDistributions,
+        ReadKind::Jobs => CaptureSelection::Jobs,
         ReadKind::Snapshot(kind) => {
-            request.subject.require_database()?;
             if request.selection != CollectionSelection::plain_snapshot(kind.dataset()) {
                 return Err(culprit_read::invalid_source());
             }
-            database()?;
             CaptureSelection::Paged(kind)
         }
         ReadKind::Instance(read) => {
             let dataset = read.dataset();
             let resource = match &request.subject {
                 CollectionSubject::Shared { resource }
-                    if request.selection == CollectionSelection::plain_snapshot(dataset)
-                        && resource.engine == culprit_mysql_knowledge::ID
-                        && resource.kind == SharedResourceKind::Instance =>
+                    if request.selection == CollectionSelection::plain_snapshot(dataset) =>
                 {
                     resource.clone()
                 }
-                _ => {
-                    return Err(culprit_model::error::Error::new(
-                        culprit_model::error::ErrorCode::Unsupported,
-                        culprit_model::t!("collection.unsupported"),
-                    ));
-                }
+                _ => return Err(invalid()),
             };
             CaptureSelection::Instance { identity: resource, read }
         }
@@ -131,7 +105,6 @@ fn mysql_blocking_request(request: &CollectionRequest, detail: BlockingDetail) -
     use crate::telemetry::{SourceReadExecutionScope, SourceReadQuestion};
     use culprit_mysql_knowledge::read_request::accepts_blocking_origin;
     use culprit_mysql_knowledge::source_question::MysqlQuestion;
-    request.subject.require_database()?;
     let invalid = || CollectionStop::InvalidPage.error();
     let (focus, execution) = match (&request.selection, detail) {
         (CollectionSelection::Activity { focus: Some(focus) }, BlockingDetail::Blocking) => (focus.as_ref(), None),
@@ -159,7 +132,6 @@ fn mysql_blocking_request(request: &CollectionRequest, detail: BlockingDetail) -
 
 fn mysql_work_request(request: &CollectionRequest) -> Result<culprit_protocol::request_work::NativeRequestOrigin> {
     use crate::telemetry::{CurrentRequestWorkProfile, SnapshotSelectionFocus};
-    request.subject.require_database()?;
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::CurrentRequestWork,
         input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
@@ -211,7 +183,6 @@ pub fn prepare_mysql_profile(
     admission: &crate::telemetry::SourceProfileAdmission,
     declarations: &[ReadDeclaration],
     verify: impl FnOnce(&crate::telemetry::BuiltinRecipeSafety) -> Result<bool>,
-    database: impl FnOnce() -> Result<()>,
 ) -> Result<(CaptureSelection, culprit_read::NativeProfileGuard, crate::telemetry::BuiltinRecipeSafety)> {
     let policy = admission.builtin_policy().ok_or_else(|| CollectionStop::SourceChanged.error())?;
     if !verify(policy)? {
@@ -230,7 +201,10 @@ pub fn prepare_mysql_profile(
     }
     // The guard checks the complete request, including the registered selector, before native work.
     let guard = super::SourceProfileGuard::new(request, admission)?;
-    let selection = mysql_capture_selection(request, declaration.kind, database)?;
+    if !declaration.kind.accepts_subject(&request.subject) {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    let selection = mysql_capture_selection(request, declaration.kind)?;
     Ok((selection, guard.native_guard(), policy.clone()))
 }
 

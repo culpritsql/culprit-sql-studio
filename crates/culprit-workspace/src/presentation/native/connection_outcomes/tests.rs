@@ -6,13 +6,10 @@ use culprit_protocol::reports::connection_outcome_report::ConnectionOutcomeRepor
 
 fn report(case: usize) -> ConnectionOutcomeReport {
     let (source, records) = connection_outcome_evidence_cases().remove(case);
-    let rows = records
-        .into_iter()
-        .map(|record| {
-            let TelemetryRecord::Operational(row) = record else { panic!("native counter set") };
-            row
-        })
-        .collect();
+    let rows = records.iter().map(|record| {
+        let TelemetryRecord::Operational(row) = record else { panic!("native counter set") };
+        row
+    });
     let read = ConnectionOutcomeSnapshot::from_source(&source, rows).unwrap();
     let mut snapshot: Box<Snapshot> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))

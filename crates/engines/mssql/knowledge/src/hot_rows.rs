@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, sync::LazyLock};
 
 use super::pressure_checks as kit;
+use crate::catalog::index_operations::contention::history::{ContentionBaseline, IndexPopulation};
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement,
     query_health::per_execution, workload_finding::total_wait,
@@ -27,33 +28,81 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(declaration);
 #[derive(Clone, EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct ContentionRead {
-    pub taken_at: String,
-    pub earlier: Option<String>,
-    pub minutes: Option<u32>,
-    pub indexes: Vec<IndexWaits>,
+    taken_at: String,
+    earlier: Option<String>,
+    minutes: Option<u32>,
+    indexes: Vec<IndexWaits>,
     pub statements: Vec<LockedStatement>,
+}
+
+impl ContentionRead {
+    pub fn observe<'a, I: Iterator<Item = (&'a str, Option<f64>)>>(
+        current: &IndexPopulation<'_>,
+        earlier: Option<&ContentionBaseline>,
+        minutes: Option<u32>,
+        statements: impl Fn(&str, &str) -> I,
+    ) -> Self {
+        let mut tables = std::collections::BTreeSet::new();
+        let indexes = current
+            .observed()
+            .map(|(index, counters)| {
+                tables.insert((index.schema.as_str(), index.table.as_str()));
+                IndexWaits {
+                    schema: index.schema.clone(),
+                    table: index.table.clone(),
+                    name: index.name.clone(),
+                    waits: counters.lock_waits(),
+                    wait_ms: counters.lock_wait_ms(),
+                    escalations: counters.lock_escalations,
+                    delta: earlier.and_then(|before| before.since(current, index)).map(|d| (d.waits, d.wait_ms)),
+                }
+            })
+            .collect();
+
+        let statements = tables
+            .into_iter()
+            .flat_map(|(schema, table)| {
+                statements(schema, table).filter_map(move |(id, wait_ms)| {
+                    Some(LockedStatement {
+                        schema: schema.to_owned(),
+                        table: table.to_owned(),
+                        id: id.to_owned(),
+                        wait_ms: wait_ms.filter(|ms| *ms > 0.0)?,
+                    })
+                })
+            })
+            .collect();
+
+        Self {
+            taken_at: current.taken_at().to_owned(),
+            earlier: earlier.map(|before| before.taken_at.clone()),
+            minutes,
+            indexes,
+            statements,
+        }
+    }
 }
 
 #[derive(Clone, EngineOwners)]
 #[engine_owners(api = culprit_model)]
-pub struct IndexWaits {
-    pub schema: String,
-    pub table: String,
-    pub name: String,
-    pub waits: f64,
-    pub wait_ms: f64,
-    pub escalations: f64,
+struct IndexWaits {
+    schema: String,
+    table: String,
+    name: String,
+    waits: f64,
+    wait_ms: f64,
+    escalations: f64,
     /// Separate admission establishes the same member, reset and monotonic counts for this index.
-    pub delta: Option<(f64, f64)>,
+    delta: Option<(f64, f64)>,
 }
 
 #[derive(Clone, EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct LockedStatement {
-    pub schema: String,
-    pub table: String,
+    schema: String,
+    table: String,
     pub id: String,
-    pub wait_ms: f64,
+    wait_ms: f64,
 }
 
 pub struct HotRowsDiagnosis(Contributed<ContentionRead>);
@@ -142,9 +191,7 @@ fn contended_tables(reading: &ContentionRead, rcsi_off: bool) -> Vec<ContendedTa
                 let delta = reading
                     .indexes
                     .iter()
-                    .filter(|index| {
-                        index.schema.eq_ignore_ascii_case(schema) && index.table.eq_ignore_ascii_case(table)
-                    })
+                    .filter(|index| index.schema == schema && index.table == table)
                     .try_fold((0.0, 0.0), |(waits, milliseconds), index| {
                         index.delta.map(|(count, time)| (waits + count, milliseconds + time))
                     })?;
@@ -183,7 +230,7 @@ fn contended_tables(reading: &ContentionRead, rcsi_off: bool) -> Vec<ContendedTa
             let mut locked = reading
                 .statements
                 .iter()
-                .filter(|row| row.schema == schema && row.table == table && row.wait_ms > 0.0)
+                .filter(|row| row.schema == schema && row.table == table)
                 .cloned()
                 .collect::<Vec<_>>();
             locked.sort_by(|a, b| b.wait_ms.total_cmp(&a.wait_ms));

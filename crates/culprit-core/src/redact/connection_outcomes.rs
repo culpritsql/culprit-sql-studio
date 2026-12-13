@@ -15,7 +15,7 @@ pub(super) fn redact(
         &mut read.context,
         &mut read.sources,
         &mut read.observations,
-        |row| crate::engines::native_spec_for_id(&engine).connection_outcome_profile(&row.source, &row.counters),
+        crate::connection_outcomes::profiles(engine),
         lookup,
     )?;
     Ok(read)

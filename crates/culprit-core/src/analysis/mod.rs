@@ -70,8 +70,8 @@ pub use plan_advice::{
     annotate_admitted_plans_with_policies, present_retained_plan_in, query_plan_insights_in,
     query_plan_insights_with_policies,
 };
+pub(crate) use portable::scan_origin;
 pub use portable::{analyze_portable_snapshot, grade_portable_dashboard};
-pub(crate) use portable::{application_query_positions, scan_origin};
 pub(crate) use refine::{all_stopped, query_is_history, query_stopped};
 pub use registry::RegisteredCheck;
 pub use summary::summarize_in;

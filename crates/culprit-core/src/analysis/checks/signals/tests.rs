@@ -1,10 +1,11 @@
 use super::{
     BigResultCheck, ConnectionChurnCheck, ESCALATIONS_METRIC, FailingQueryCheck, FileIo, FileKind, Finding,
     HotRowsCheck, HotUpdatesCheck, JitOverheadCheck, LargeRowsCheck, LastPageInsertCheck, LockEscalationsCheck,
-    LockTimeCheck, LogVolumeCheck, MissingHistogramCheck, PlanningTimeCheck, QueryStat, ReplicaLagCheck, Severity,
+    LockTimeCheck, LogVolumeCheck, MissingHistogramCheck, PlanningTimeCheck, ReplicaLagCheck, Severity,
     SlowStorageCheck, TableBloatCheck, UntrustedConstraintCheck, operational_errors, restate_large_rows,
     sequence_capacity,
 };
+use crate::QueryStat;
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::waits::snapshot_with;
 use crate::{Pressure, QueryCosts, TableStorage, WaitStat};

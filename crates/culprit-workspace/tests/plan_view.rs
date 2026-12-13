@@ -12,13 +12,10 @@ pub(super) mod inputs;
 #[path = "plan_view/owner_admission.rs"]
 mod owner_admission;
 
-fn mark_fixture_plans(
-    snapshot: &mut culprit_core::SnapshotDraft,
-    mark: impl FnOnce(
-        culprit_core::ResolvedSnapshot<'_>,
-    ) -> culprit_model::ResolveResult<Vec<Option<culprit_portable_roster::BuiltinPlan>>>,
-) {
-    let projected = mark(crate::fixture_admission::admit_snapshot(snapshot)).unwrap();
+fn mark_fixture_plans(snapshot: &mut culprit_core::SnapshotDraft) {
+    let projected =
+        culprit_core::analysis::plan_catalog::mark_snapshot_in(crate::fixture_admission::admit_snapshot(snapshot))
+            .unwrap();
     let workload = snapshot.workload.as_mut().unwrap();
     assert_eq!(workload.queries.len(), projected.len());
     for (row, plan) in workload.queries.iter_mut().zip(projected) {
@@ -80,7 +77,7 @@ fn landing_two_pin_stopped_catalog_requires_known_and_unambiguous_names() {
         })
         .unwrap();
         snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
-        mark_fixture_plans(snapshot, culprit_core::analysis::plan_catalog::mark_snapshot_in);
+        mark_fixture_plans(snapshot);
         let facts = snapshot.queries()[0].plan.as_ref().unwrap().root.facts();
         (facts.table_indexes.clone(), facts.table_missing.clone())
     };

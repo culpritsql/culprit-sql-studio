@@ -1,7 +1,5 @@
 //! Validate and rate an original source population with the caller's admitted connection-counter profile.
-use crate::{
-    CollectionBudget, CollectionTarget, ObservationReadContext, captured_snapshot::population::SourcePopulation,
-};
+use crate::{CollectionBudget, CollectionTarget, ObservationReadContext, captured_snapshot::population};
 use culprit_model::{
     MeasurementScope, ObservationBounds, StateSourceCoverage,
     measurement::CounterUnit,
@@ -11,7 +9,7 @@ use culprit_model::{
     },
     time::canonical_time,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 pub const MAX_CONNECTION_OUTCOME_ROWS: usize = CollectionBudget::upper_limits().max_snapshot_rows as usize;
 const MAX_PROFILE_METRICS: usize = 32;
 const MAX_NATIVE_TIME_BYTES: usize = 64;
@@ -53,21 +51,23 @@ impl<'a> ConnectionOutcomeRead<'a> {
         {
             return false;
         }
-        let Ok(mut population) = SourcePopulation::new(self.sources) else { return false };
+        // A later duplicate, missing or foreign observation invalidates the
+        // entire population before the first engine-specific interpretation.
+        let keys = self.observations.iter().map(|row| {
+            if !row.counters.is_valid() {
+                return Err(crate::CollectionStop::InvalidPage.error());
+            }
+            Ok((row.source.as_str(), row.key()?))
+        });
+        if population::validate(self.sources, read_complete, keys, None).is_err() {
+            return false;
+        }
         if self.context.native().is_some_and(|context| !context.partition.is_qualified())
             && self.sources.iter().any(|source| source.complete_scope)
         {
             return false;
         }
-        let mut keys = BTreeSet::new();
         for row in self.observations {
-            if !row.counters.is_valid() || population.claim(&row.source).is_err() {
-                return false;
-            }
-            let Ok(key) = row.key() else { return false };
-            if !keys.insert((&row.source, key)) {
-                return false;
-            }
             if let Some(profile) = profile_for(row) {
                 if !self.accepts_profile(row, &profile) {
                     return false;
@@ -75,7 +75,7 @@ impl<'a> ConnectionOutcomeRead<'a> {
                 observe(row, profile);
             }
         }
-        !read_complete || population.accounts_for_all_rows()
+        true
     }
 
     fn accepts_profile(&self, row: &ConnectionOutcomeObservation, profile: &ConnectionOutcomeProfile) -> bool {

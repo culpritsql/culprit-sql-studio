@@ -48,16 +48,12 @@ pub async fn missing_mapped_or_unrelated_rows_preserve_original_counts_as_archiv
         assert_eq!(capture.source(), &source);
         assert_eq!(capture.records().len(), records.len() - 1);
         assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
-        let points = capture
-            .records()
-            .iter()
-            .map(|record| {
-                let TelemetryRecord::Operational(row) = &record.row().record else {
-                    panic!("original operational counter")
-                };
-                row.clone()
-            })
-            .collect();
+        let points = capture.records().iter().map(|record| {
+            let TelemetryRecord::Operational(row) = &record.row().record else {
+                panic!("original operational counter")
+            };
+            row
+        });
         let snapshot = culprit_core::ConnectionOutcomeSnapshot::from_source(capture.source(), points).unwrap();
         assert!(snapshot.is_valid_read(false));
         assert!(!snapshot.is_valid());

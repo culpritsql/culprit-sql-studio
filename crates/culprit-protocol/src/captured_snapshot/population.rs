@@ -69,10 +69,10 @@ impl<'a> SourcePopulation<'a> {
 }
 
 /// Check the native (source, key) population, then reconcile any published coverage against it.
-pub fn validate<'a>(
+pub fn validate<'a, Key: Ord>(
     sources: &[StateSourceCoverage],
     complete: bool,
-    rows: impl IntoIterator<Item = Result<(&'a str, &'a str)>>,
+    rows: impl IntoIterator<Item = Result<(&'a str, Key)>>,
     claims: Option<&[SourceOutcome]>,
 ) -> Result<()> {
     let mut population = SourcePopulation::new(sources)?;
@@ -107,7 +107,7 @@ mod tests {
         let sources = (0..=crate::capture::MAX_SNAPSHOT_SOURCES)
             .map(|index| StateSourceCoverage::collected(format!("read-{index}"), 0))
             .collect::<Vec<_>>();
-        let accepted = |inventory: &[StateSourceCoverage]| validate(inventory, true, [], None).is_ok();
+        let accepted = |inventory: &[StateSourceCoverage]| validate::<&str>(inventory, true, [], None).is_ok();
         assert!(accepted(&sources[..crate::capture::MAX_SNAPSHOT_SOURCES]));
         assert!(!accepted(&sources));
         assert!(!accepted(&[]));

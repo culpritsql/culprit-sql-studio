@@ -585,6 +585,57 @@ mod tests {
         with_escalations(report, count)
     }
 
+    #[test]
+    fn escalation_deltas_use_exact_index_members_across_dotted_and_repeated_table_names() {
+        use culprit_model::finding::CatalogObjectRef;
+        let observed = |count, other| {
+            let mut observed = with_native_escalations(report(), count);
+            let mut second = observed.snapshot.indexes[0].clone();
+            second.schema = "shop".into();
+            second.table = "sales.orders".into();
+            second.contention.as_mut().unwrap().lock_escalations = other;
+            let first = &mut observed.snapshot.indexes[0];
+            first.schema = "shop.sales".into();
+            first.table = "orders".into();
+            let finding = observed.findings.last_mut().unwrap();
+            finding.subject.name = "shop.sales.orders".into();
+            finding.facts.catalog_refs = vec![CatalogObjectRef::from(&first.base)];
+            observed.snapshot.indexes.push(second);
+            observed
+        };
+        let mut previous = observed(4.0, 2.0);
+        previous.snapshot.taken_at = "2026-10-10T06:00:00Z".into();
+        let mut current = observed(7.0, 6.0);
+        current.snapshot.indexes.reverse();
+        current.snapshot.escalations_before = current.snapshot.index_baselines_from(&previous.snapshot).escalations;
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let growth = |before: &Report, after: &Report| {
+            let current = crate::ResolvedReport::resolve(after, &roster).unwrap();
+            let prior = crate::ResolvedReport::resolve(before, &roster).unwrap();
+            let digest = crate::analysis::digest_in(&current, Some(&prior), 10, 5).unwrap();
+            digest.since.unwrap().again.into_iter().map(|finding| finding.count_since).collect::<Vec<_>>()
+        };
+        assert_eq!(growth(&previous, &current), [Some(3.0)]);
+
+        let mut crossed = previous.clone();
+        let finding = crossed.findings.last_mut().unwrap();
+        finding.facts.catalog_refs = vec![CatalogObjectRef::from(&crossed.snapshot.indexes[1].base)];
+        finding.metrics[0].value = 2.0;
+        assert!(growth(&crossed, &current).is_empty(), "a different table had the same display label");
+
+        let first = CatalogObjectRef::from(&current.snapshot.indexes[1].base);
+        let other = CatalogObjectRef::from(&current.snapshot.indexes[0].base);
+        for references in [vec![], vec![first.clone(), other], vec![first.clone(), first]] {
+            let mut altered = current.clone();
+            altered.findings.last_mut().unwrap().facts.catalog_refs = references;
+            assert!(growth(&previous, &altered).is_empty());
+        }
+        let mut unbound = current.clone();
+        unbound.findings.last_mut().unwrap().metrics[0].value = 8.0;
+        assert!(growth(&previous, &unbound).is_empty(), "the measured total and metric must agree");
+    }
+
     // Native identities and metrics establish the comparison independently of localized wording.
     #[test]
     fn native_event_deltas_require_the_exact_selected_parent_and_survive_localized_metrics() {
@@ -895,7 +946,10 @@ mod tests {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let source = crate::ResolvedReport::resolve(&report, &roster).unwrap();
-        assert_eq!(crate::analysis::portable::application_query_positions(*source.snapshot()), [1, 3]);
+        let inputs = crate::analysis::portable::ScanInputs::new(*source.snapshot()).unwrap();
+        let contributions = culprit_check_kit::Contributions::default();
+        let scan = inputs.scan(&contributions).unwrap();
+        assert_eq!(scan.application_queries().map(|(position, _)| position).collect::<Vec<_>>(), [1, 3]);
         let view = super::DigestView::for_publication(&source, |_| {}).unwrap();
         let top = super::heaviest_queries(&view, &[], 4, source.snapshot().engine().spec()).unwrap();
         assert_eq!(top.len(), 2);

@@ -27,8 +27,8 @@ pub struct Target<'a> {
 }
 
 impl Target<'_> {
-    pub fn requested_database(&self) -> Result<String> {
-        self.database.map(str::to_owned).ok_or_else(crate::probe::needs_database_error)
+    pub fn requested_database(&self) -> Result<&str> {
+        self.database.ok_or_else(crate::probe::needs_database_error)
     }
 }
 

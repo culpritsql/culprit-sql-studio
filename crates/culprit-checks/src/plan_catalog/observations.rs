@@ -1,7 +1,7 @@
 //! Catalog observations for one admitted database. Only a typed plan relation can select its facts.
 use super::{
-    CatalogColumn, CatalogTable, TABLE_GONE, TABLE_INDEXES, apply_changed_columns, catalog_columns,
-    mark_parallel_settings, parallel_settings,
+    CatalogColumn, CatalogIndex, CatalogIndexes, CatalogTable, TABLE_GONE, TABLE_INDEXES, apply_changed_columns,
+    catalog_columns, mark_parallel_settings, parallel_settings,
 };
 use crate::indexes::catalog::{KeyLayout, SearchIndex};
 use crate::table_catalog::{TableCatalogIndex, TableMatch, folded_key};
@@ -31,6 +31,7 @@ pub struct CatalogContext<'a> {
     relations: Relations<'a>,
     tables: Vec<CatalogTable>,
     index_lookup: TableCatalogIndex,
+    indexes: CatalogIndexes<'a>,
     logical_rows: bool,
     parallel: Option<Vec<(&'static str, String)>>,
     policies: &'a AnalysisPolicies,
@@ -80,15 +81,22 @@ impl<'a> CatalogContext<'a> {
             }
         }
         let index_lookup = TableCatalogIndex::new(catalog.iter().map(|table| folded_key(&table.schema, &table.name)));
-        for index in indexes.filter(|entry| !entry.index.is_disabled) {
-            attach_index(&mut catalog, &index_lookup, index);
-        }
+        let indexes = CatalogIndexes::new(
+            database,
+            indexes.map(|index| {
+                if !index.index.is_disabled {
+                    attach_index(&mut catalog, &index_lookup, index);
+                }
+                CatalogIndex::from(index.index)
+            }),
+        );
         Self {
             owner: owner.id(),
             database,
             columns: catalog_columns(columns),
             tables: catalog,
             index_lookup,
+            indexes,
             relations,
             logical_rows: numbers.logical_table_row_estimates,
             parallel: numbers.parallel_settings.map(|names| parallel_settings(settings, names)),
@@ -99,22 +107,31 @@ impl<'a> CatalogContext<'a> {
 
     /// The caller has authorized the exact plan against the acquisition. An
     /// attached plan from a different owner may use only portable index columns.
-    pub fn apply_attached<F: NativePlanFacts>(&self, plan: &mut PlanWire<F>, stopped: bool, policy: PlanPolicy) {
-        if &plan.engine != policy.id {
-            return;
-        }
-        let local = &self.owner == policy.id;
-        if local {
-            apply_changed_columns(plan, &self.columns, self.database, policy, self.policies);
-        }
-        plan.edit_portable(|plan| {
+    pub fn project_attached<F: NativePlanFacts>(
+        &self,
+        view: culprit_model::engine_access::PlanView<'_, F>,
+        statement: Option<&str>,
+        stopped: bool,
+    ) -> culprit_model::Result<PlanWire<F>> {
+        let policy = view.policy();
+        view.wire().project_portable(|plan| {
+            if let Some(statement) = statement {
+                super::mark_statistics_maintenance(plan, statement, policy, self.policies);
+            }
+            let local = &self.owner == policy.id;
+            if local {
+                apply_changed_columns(plan, &self.columns, self.database, policy, self.policies);
+            }
             self.mark_node(&mut plan.root, stopped && local, policy);
+            if local {
+                if let Some(settings) = &self.parallel {
+                    mark_parallel_settings(plan, &self.owner, settings);
+                }
+                self.indexes.apply_possible_keys(plan, policy, self.policies);
+                self.indexes.apply_index_methods(&mut plan.root);
+            }
             Ok(())
         })
-        .expect("catalog enrichment preserves the paired plan");
-        if local && let Some(settings) = &self.parallel {
-            mark_parallel_settings(plan, &self.owner, settings);
-        }
     }
 
     fn mark_node(&self, node: &mut PlanNode, stopped: bool, policy: PlanPolicy) {

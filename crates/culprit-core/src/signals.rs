@@ -12,7 +12,7 @@ use culprit_mssql::catalog::index_operations::contention::history::{IndexBaselin
 
 impl Snapshot {
     /// Only bind a native counter population to the database the provider read.
-    pub fn index_counters(&self) -> IndexPopulation {
+    pub fn index_counters(&self) -> IndexPopulation<'_> {
         let reference = if self.identity_names_this_database() {
             self.into()
         } else {

@@ -155,10 +155,7 @@ impl MysqlBinding {
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        let (selection, request) =
-            culprit_core::read_adapter::prepare_mysql_capture(request, &declared_reads(), || {
-                self.0.check_capture_database()
-            })?;
+        let (selection, request) = culprit_core::read_adapter::prepare_mysql_capture(request, &declared_reads())?;
         bind_native_source(self.0.open_capture(selection, &request.budget)?, &request)
     }
     fn builtin_source(
@@ -171,7 +168,6 @@ impl MysqlBinding {
             profile,
             &declared_reads(),
             verify_builtin_safety,
-            || self.0.check_capture_database(),
         )?;
         let native = culprit_mysql_provider::MysqlNativeProfile::builtin(guard, move || verify_builtin_safety(&policy));
         bind_native_source(self.0.open_profiled_capture(selection, &request.budget, native)?, request)
