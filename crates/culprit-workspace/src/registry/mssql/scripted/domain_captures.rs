@@ -3,6 +3,7 @@ use super::{
     query_store::{azure_pressure_row, clock_row, database_properties_row, drain_stream},
     *,
 };
+use culprit_core::telemetry::WaitCounterBinding;
 use culprit_core::{
     MeasurementScope, ObservationBody, ResetMarker, SourceState, engine_ids,
     facts::{EngineFact, MssqlFact},

@@ -27,7 +27,7 @@ pub use crate::derived_diagnosis::{
 };
 // Concrete legacy read types remain below their existing names in this module.
 pub use crate::observation::{Observation, ObservationBody, ObservationWindow, SourceId};
-use crate::{Error, ErrorCode, Result, t};
+use crate::{Error, Result, t};
 pub use culprit_model::time::{SourceContinuity, TelemetryInterval};
 pub use culprit_protocol as protocol;
 pub use culprit_protocol::{
@@ -46,7 +46,7 @@ pub use primitives::{
     MAX_NATIVE_FAILURE_OBSERVATIONS, MssqlCatalogIndexColumn, MssqlObjectIdentity, ObservationBounds, OutboxProblem,
     TIMESCALE_FRESHNESS_OPTION, canonical_time, digest, parse_utc_instant, valid_digest,
 };
-pub(crate) use primitives::{exact_counter, valid_counter, valid_key, valid_reset, valid_utc_instant};
+pub(crate) use primitives::{exact_counter, valid_key, valid_utc_instant};
 
 mod activity;
 mod activity_census;
@@ -591,7 +591,7 @@ pub use task_space::{
 pub use temporary_work::{runtime_temporary_space, statement_temporary_work};
 pub use transactions::CLEANUP_ATTENTION_AGE_SECONDS;
 pub use tuning::{TuningFact, TuningObservation};
-pub(crate) use wait_semantics::WaitCounterBinding;
+pub use wait_semantics::WaitCounterBinding;
 pub use wait_semantics::{
     LogRateGovernanceReason, MAX_NATIVE_WAIT_CATEGORIES, MAX_NATIVE_WAIT_CATEGORY_BYTES, MAX_NATIVE_WAIT_NAME_BYTES,
     NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitClass, WaitDisposition,

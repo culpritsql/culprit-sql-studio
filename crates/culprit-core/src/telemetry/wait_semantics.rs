@@ -5,7 +5,7 @@ pub use culprit_protocol::wait_semantics::{
 };
 
 /// Bind portable counter evidence to the native mechanism and admitted collection.
-pub(crate) trait WaitCounterBinding {
+pub trait WaitCounterBinding {
     fn is_valid_for(&self, engine: crate::EngineId) -> bool;
     fn fits_source(&self, source: &super::CollectionDescription) -> bool;
 }
