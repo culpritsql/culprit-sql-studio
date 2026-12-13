@@ -3,6 +3,7 @@ use culprit_core::analysis::plan_presentation::PlanInput;
 use culprit_model::disclosure::{SqlDisclosure, project_insights, publish_plan};
 use culprit_model::{Severity, format, interactive::ResultSet, plan::PlanNode, t};
 use culprit_plans::view::{StepShare, hottest_step_in};
+use culprit_workspace::presentation::mask::IdentityMasker;
 use serde_json::{Value, json};
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
@@ -25,8 +26,9 @@ fn plan_json(
 pub(super) fn query_progress_json(
     progress: &culprit_core::QueryProgress,
     again: bool,
+    masker: &IdentityMasker<'_>,
 ) -> culprit_model::error::Result<Value> {
-    let projected = super::disclosure::query_progress(progress)?;
+    let projected = super::disclosure::query_progress(progress, masker)?;
     let mut value = json!(projected);
     if again {
         value["plan"] = Value::Null;
@@ -290,14 +292,21 @@ impl Out {
     }
 
     /// A running statement. With `again`, a refresh under `--watch` (text mode reprints compactly).
-    pub fn query_progress(&self, progress: &culprit_core::QueryProgress, again: bool) {
+    pub fn query_progress(
+        &self,
+        progress: &culprit_core::QueryProgress,
+        again: bool,
+        masker: &IdentityMasker<'_>,
+    ) -> culprit_model::Result<()> {
         if self.format == Format::Json {
-            let value = match query_progress_json(progress, again) {
-                Ok(value) => value,
-                Err(error) => return self.error(&error),
-            };
-            return self.json(&value);
+            self.json(&query_progress_json(progress, again, masker)?);
+        } else {
+            self.progress_text(progress);
         }
+        Ok(())
+    }
+
+    fn progress_text(&self, progress: &culprit_core::QueryProgress) {
         if progress.running != Some(true) {
             let message = if progress.running == Some(false) {
                 t!("cli.progress.idle", session = &progress.session)

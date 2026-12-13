@@ -5,6 +5,7 @@ use culprit_model::{
     error::{Error, FailureClass, HttpFailure, StorageCode},
     t,
 };
+use culprit_workspace::presentation::mask::IdentityMasker;
 use culprit_workspace::reports::fixtures::ReportFixture;
 
 #[path = "../../../../tests/support/disclosure.rs"]
@@ -1990,7 +1991,7 @@ fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds
         ],
     };
 
-    let projected = disclosure::drift(&drift).unwrap();
+    let projected = disclosure::drift(&drift, &IdentityMasker::unstamped(), &IdentityMasker::unstamped()).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     for canary in [
         "canary_secret_db_a",
@@ -2062,7 +2063,7 @@ fn cli_drift_disclosure_covers_column_and_setting_items() {
         ],
     };
 
-    let projected = disclosure::drift(&drift).unwrap();
+    let projected = disclosure::drift(&drift, &IdentityMasker::unstamped(), &IdentityMasker::unstamped()).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     for canary in [
         "canary_col_db_a",
@@ -2148,7 +2149,7 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
         events: vec![event],
     };
 
-    let projected = diff::changes_json(&changes).unwrap();
+    let projected = diff::changes_json(&changes, &IdentityMasker::unstamped()).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     for canary in [
         "canary-pop-id",
@@ -2179,7 +2180,7 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
 
     let mut foreign = changes;
     foreign.engine = culprit_model::EngineId::from_static("unknown-engine");
-    assert!(diff::changes_json(&foreign).is_err(), "unadmitted engine must fail closed");
+    assert!(diff::changes_json(&foreign, &IdentityMasker::unstamped()).is_err(), "unadmitted engine must fail closed");
 }
 
 #[test]
@@ -2248,7 +2249,7 @@ fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context(
     portable.root.predicate = Some("secret_col = N'CANARY_PLAN_PRED_SECRET'".into());
     progress.plan = Some(culprit_portable_roster::BuiltinPlan::from_parts(portable, None).unwrap());
 
-    let projected = views::query_progress_json(&progress, false).unwrap();
+    let projected = views::query_progress_json(&progress, false, &IdentityMasker::unstamped()).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     for canary in [
         "canary-sess-99",
@@ -2280,7 +2281,10 @@ fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context(
 
     let mut foreign = progress;
     foreign.engine = culprit_model::EngineId::from_static("unknown-engine");
-    assert!(views::query_progress_json(&foreign, false).is_err(), "unadmitted engine must fail closed");
+    assert!(
+        views::query_progress_json(&foreign, false, &IdentityMasker::unstamped()).is_err(),
+        "unadmitted engine must fail closed"
+    );
 }
 
 #[test]
