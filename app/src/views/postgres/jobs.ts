@@ -1,9 +1,7 @@
-import type { JobsViewEvidence } from "../../components/Jobs";
+import { type JobsViewEvidence, schedulerEvidence } from "../../lib/scheduler";
 import type { EngineFact } from "../../gen/EngineFact";
 import type { JobEntry } from "../../gen/JobEntry";
-import type { Observation } from "../../gen/Observation";
 import type { ObservationBody } from "../../gen/ObservationBody";
-import type { TimescaleJobsSnapshot } from "../../gen/TimescaleJobsSnapshot";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
 import type { JobsReader } from "../job-evidence";
@@ -14,19 +12,9 @@ const TIMESCALE_JOB_SOURCES = [
   SOURCE_IDS.TIMESCALE_CONTINUOUS_AGGREGATES,
 ] as const;
 
-function timescaleJobsView(data: { snapshot: TimescaleJobsSnapshot<Observation>; read_complete: boolean }): JobsViewEvidence {
-  return {
-    context: data.snapshot.context,
-    read_complete: data.read_complete,
-    sources: data.snapshot.sources,
-    observations: data.snapshot.observations,
-    fact: { engine: "postgres", fact: { kind: "timescale-jobs", data } },
-  };
-}
-
 export const jobs = Object.freeze<JobsReader>({
   fromFact: (fact: EngineFact) =>
-    fact.engine === "postgres" && fact.fact.kind === "timescale-jobs" ? timescaleJobsView(fact.fact.data) : null,
+    fact.engine === "postgres" && fact.fact.kind === "timescale-jobs" ? schedulerEvidence(fact, fact.fact.data) : null,
   header: (evidence: JobsViewEvidence) => {
     if (evidence.fact.engine === "postgres" && evidence.fact.fact.kind === "timescale-jobs") {
       const window = evidence.fact.fact.data.snapshot.metadata.run_window;

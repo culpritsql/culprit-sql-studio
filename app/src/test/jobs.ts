@@ -1,12 +1,13 @@
 import type { JobEntry } from "../gen/JobEntry";
 import type { JobExecutionProjection } from "../lib/report-events";
 import type { JobsReport } from "../gen/JobsReport";
-import type { MssqlAgentJobsSnapshot } from "../gen/MssqlAgentJobsSnapshot";
+import type { MssqlAgentJobsMetadata } from "../gen/MssqlAgentJobsMetadata";
 import type { Observation } from "../gen/Observation";
-import type { TimescaleJobsSnapshot } from "../gen/TimescaleJobsSnapshot";
-import type { JobsViewEvidence } from "../components/Jobs";
+import type { TimescaleJobsMetadata } from "../gen/TimescaleJobsMetadata";
+import type { JobsViewEvidence } from "../lib/scheduler";
+import type { SchedulerSnapshot } from "../gen/SchedulerSnapshot";
 import { fromNativeJobsFact } from "../views/job-evidence";
-import type { MysqlEvents } from "../views/mysql/jobs";
+import type { MysqlEventsMetadata } from "../gen/MysqlEventsMetadata";
 import { partial } from "./fixtures";
 
 export const JOBS_SOURCE = "timescale-jobs";
@@ -33,8 +34,8 @@ export function jobPoint(index = 0): Observation {
   });
 }
 
-function timescaleEvidence(rows: Observation[]): TimescaleJobsSnapshot<Observation> {
-  return partial<TimescaleJobsSnapshot<Observation>>({
+function timescaleEvidence(rows: Observation[]): SchedulerSnapshot<TimescaleJobsMetadata, Observation> {
+  return partial<SchedulerSnapshot<TimescaleJobsMetadata, Observation>>({
     context: {
       observed_from: "2026-11-15T12:00:00.123456Z", observed_until: "2026-11-15T12:00:01.123456Z",
       target: { scope: "database", identity: { engine: "postgres", database: "private-read-database-canary", location: { kind: "server", host: "private-read-host-canary", port: 5432, instance: null }, incarnation: null } },
@@ -85,7 +86,7 @@ export function jobsReport(rows = [jobPoint()]): JobsReport {
 
 export function agentJobEvidence(): JobsViewEvidence {
   const member = { engine: "mssql" as const, kind: "instance" as const, namespace: { id: "private-agent-machine", qualifiers: {} }, native: { id: "private-agent-instance", qualifiers: {} } };
-  const snapshot = partial<MssqlAgentJobsSnapshot>({
+  const snapshot = partial<SchedulerSnapshot<MssqlAgentJobsMetadata, Observation>>({
     context: { ...timescaleEvidence([]).context, target: { scope: "shared", identity: member }, partition: { kind: "instance-local", member, epoch: "original-agent-process" }, database_writable: null },
     observations: [{
       source: "mssql-agent-job-history",
@@ -158,7 +159,7 @@ export function mysqlEventEvidence(): JobsViewEvidence {
       },
     },
   });
-  const snapshot: MysqlEvents["snapshot"] = {
+  const snapshot: SchedulerSnapshot<MysqlEventsMetadata, Observation> = {
     context,
     metadata: { scheduler_setting: "off", scheduler_observed_at: context.observed_from, database_event_visibility: true, layout: "available", session_time_zone: "+00:00", database_writable: true },
     sources: [{ source: "mysql-scheduled-events", records: 1, state: "collected", complete_scope: true, error_code: null, stopped: null }],

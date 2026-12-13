@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import type { JobsHeaderPresentation, JobsViewEvidence } from "../components/Jobs";
+import type { JobsHeaderPresentation } from "../components/Jobs";
+import type { JobsViewEvidence } from "../lib/scheduler";
 import type { EngineFact } from "../gen/EngineFact";
 import type { JobEntry } from "../gen/JobEntry";
 import type { JobExecutionTime } from "../gen/JobExecutionTime";

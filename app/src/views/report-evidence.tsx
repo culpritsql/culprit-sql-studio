@@ -1,7 +1,8 @@
 import { TableSignalFacts as TableFrame, SignalEvidence as SignalFrame, type FindingEvidenceProps, type TableSignalProps } from "../components/BeyondTime";
 import type { ComponentProps } from "react";
 import { CleanupEvidence as CleanupFrame } from "../components/CleanupEvidence";
-import { JobComparisonContext as JobComparisonFrame, Jobs as JobsFrame, type JobsViewEvidence } from "../components/Jobs";
+import { JobComparisonContext as JobComparisonFrame, Jobs as JobsFrame } from "../components/Jobs";
+import type { JobsViewEvidence } from "../lib/scheduler";
 import {
   OperationalHealth as OperationalHealthFrame,
   type OperationalHealthPanels,
