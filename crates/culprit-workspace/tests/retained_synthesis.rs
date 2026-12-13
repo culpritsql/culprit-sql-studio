@@ -22,7 +22,7 @@ use culprit_model::{
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
     plan::{DefinitionPayload, PayloadUnavailable},
-    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+    runtime_measurement::{MeasurementValue, NativeMeasurementKey, RuntimeMetricKey, RuntimeMetricUnit},
     time::canonical_time,
     waits::WaitClass,
 };
@@ -222,8 +222,7 @@ async fn retained_plan_provenance_follows_measured_variants_in_either_interval_o
         let (source, mut rows) = case(without_plans, Some("controlled-native-database-epoch"));
         rows.retain(|row| !matches!(row, TelemetryRecord::PlanDefinition(_)));
         for key in rows.iter_mut().filter_map(measurement_key) {
-            key.native.qualifiers.remove("plan_id");
-            key.references.plan = None;
+            remove_measured_plan(key);
         }
         let query_only = capture(source, rows, u64::from(without_plans)).await;
         let result = analyze_window(&[&query_only, &measured], &window(6, 8)).unwrap();
@@ -369,6 +368,11 @@ enum PlanEvidence {
     IndependentCache,
 }
 
+fn remove_measured_plan(key: &mut NativeMeasurementKey) {
+    key.native.qualifiers.remove("plan_id");
+    key.references.plan = None;
+}
+
 async fn plan_interval(hour: u32, evidence: PlanEvidence) -> EvidenceCapture {
     let (source, mut rows) = context_pair(hour, matches!(evidence, PlanEvidence::PlanOnly));
     let roster = culprit_portable_roster::builtin_roster();
@@ -387,15 +391,13 @@ async fn plan_interval(hour: u32, evidence: PlanEvidence) -> EvidenceCapture {
         _ => culprit_core::telemetry::plan_in(include_str!("insights/pg-heap-fetches.json"), owner.plan_policy()),
     };
     if matches!(evidence, PlanEvidence::IndependentCache) {
-        // Keep the native plan identity, but neither side can claim a link to the independent cache body.
+        // The cache keeps its own identity. An unresolved reference would instead claim a measured plan.
         plan.query_definition_id = None;
         let id = plan.id.clone();
         let mut detached = 0;
         for key in rows.iter_mut().filter_map(measurement_key) {
-            if let Some(reference) = &mut key.references.plan
-                && reference.definition_id.as_ref() == Some(&id)
-            {
-                reference.definition_id = None;
+            if key.references.plan.as_ref().and_then(|reference| reference.definition_id.as_ref()) == Some(&id) {
+                remove_measured_plan(key);
                 detached += 1;
             }
         }
