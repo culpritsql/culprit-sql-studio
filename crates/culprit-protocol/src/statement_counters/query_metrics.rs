@@ -30,6 +30,32 @@ pub struct StatementQueryMetrics {
 }
 
 impl StatementQueryMetrics {
+    /// A counter point alone never supplies a query definition, its origin or an execution denominator.
+    /// Keep distinct measurement limitations in first-observed order, including for partial reads.
+    pub fn counter_only_limits<'a>(
+        samples: impl IntoIterator<Item = &'a StatementCounterSample>,
+        complete: bool,
+    ) -> Result<Vec<CollectedAnalysisLimit>> {
+        let mut limitations = vec![
+            CollectedAnalysisLimit::MissingQueryDefinition,
+            CollectedAnalysisLimit::UnknownStatementOrigin,
+            CollectedAnalysisLimit::RuntimeDenominatorUnavailable,
+            CollectedAnalysisLimit::ExecutionPopulationUnknown,
+        ];
+        if !complete {
+            limitations.push(CollectedAnalysisLimit::RuntimeBounds);
+        }
+        for sample in samples {
+            if Self::from_sample(sample)?.is_none() {
+                let reason = Self::unavailable_reason(sample);
+                if !limitations.contains(&reason) {
+                    limitations.push(reason);
+                }
+            }
+        }
+        Ok(limitations)
+    }
+
     /// Explain why a validated sample could not be represented in the query projection.
     pub fn unavailable_reason(sample: &StatementCounterSample) -> CollectedAnalysisLimit {
         if sample.totals.iter().any(|counter| {
