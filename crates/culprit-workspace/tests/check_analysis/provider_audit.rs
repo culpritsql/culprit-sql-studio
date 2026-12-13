@@ -842,8 +842,9 @@ fn logged_errors_say_what_each_code_means_in_english() {
 #[test]
 fn catalog_only_holds_do_not_explain_application_dead_rows() {
     let mut s = snapshot(culprit_core::engine_ids::POSTGRES);
-    crate::check_analysis::retention_fixture::install(
+    super::native_inputs::replication_slot(
         &mut s,
+        include_str!("inputs/catalog-retainer.json"),
         culprit_core::OpenTransaction {
             session: "decoder".into(),
             holder: culprit_core::CleanupHolder::ReplicationSlot,

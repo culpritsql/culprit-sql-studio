@@ -1509,7 +1509,7 @@ fn zero_waits_verify_only_the_category_actually_measured() {
 #[test]
 fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-    crate::check_analysis::statement_grant_fixture::install(&mut snapshot);
+    super::native_inputs::cached_grant(&mut snapshot);
     let before = {
         let snapshot = snapshot.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

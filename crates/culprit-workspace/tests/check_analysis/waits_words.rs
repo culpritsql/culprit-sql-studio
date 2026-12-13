@@ -56,7 +56,7 @@ fn sql_server_categories_say_what_their_queries_did() {
         .enumerate()
         .map(|(i, c)| wait(c, 1000.0 - i as f64 * 100.0))
         .collect();
-    crate::check_analysis::statement_grant_fixture::install(&mut s);
+    super::native_inputs::cached_grant(&mut s);
     let hash = s.pressure.as_ref().unwrap().native.grants[0].observations[0].context.query_hash.clone();
     s.workload.as_mut().unwrap().queries[2].query_hash = hash;
     let w = s.workload.as_mut().unwrap();

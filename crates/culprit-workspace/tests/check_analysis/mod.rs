@@ -20,6 +20,7 @@ mod index_words;
 mod localization;
 mod mariadb;
 mod multi_tenant;
+mod native_inputs;
 mod old_versions;
 mod one_off;
 mod partitions;
@@ -30,20 +31,14 @@ mod plan_insights;
 mod plan_warnings;
 mod plugin;
 mod portable_scan;
-#[path = "../../../culprit-core/src/analysis/test_fixtures/postgres_settings_fixture.rs"]
-mod postgres_settings_fixture;
 mod pressure_config_maintenance;
 mod provider_audit;
 mod query_checks;
 mod registry;
-#[path = "../../../culprit-core/src/analysis/test_fixtures/retention_fixture.rs"]
-mod retention_fixture;
 mod signal_false_flags;
 mod signal_words;
 mod sql_lint_words;
 mod sqlite;
-#[path = "../../../culprit-core/src/analysis/test_fixtures/statement_grant_fixture.rs"]
-mod statement_grant_fixture;
 mod tuning_words;
 mod view_words;
 mod waits_words;

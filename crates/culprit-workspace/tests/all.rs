@@ -4,11 +4,6 @@
 
 use culprit_model::plan::fixture as plan_fixture;
 
-use culprit_core::{
-    CleanupHolder, OpenTransaction, ResetMarker, SnapshotDraft, SourceOutcome, SourceState, coverage, engine_ids,
-    facts, source_id, telemetry,
-};
-use culprit_model::LocalizedText;
 use culprit_workspace::{fixture_admission, plan_io};
 
 mod advice_sql;
