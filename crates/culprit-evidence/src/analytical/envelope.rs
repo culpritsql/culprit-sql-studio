@@ -65,10 +65,7 @@ impl<'a, D: EvidenceDomain> Envelope<'a, D> {
     ) -> Result<ProjectedRow> {
         let receipt = self.batch.validate_row(&self.manifest.source, &self.manifest.capture, ordinal, row)?;
         let context = self.context.clone();
-        let revision =
-            row.capture.revision.as_ref().ok_or_else(|| {
-                locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.capture_revision")
-            })?;
+        let revision = super::publication::capture_revision(&row.capture)?;
         let mut output = ProjectedRow::default();
         BatchRow {
             contract_id: context.contract_id,
