@@ -1,6 +1,7 @@
 //! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, Cleanup, and enriched FocusedBlocking causes.
 
 use culprit_mssql::{
+    activity::locks::{MssqlObjectLockAvailability, MssqlObjectLockMode},
     backup_history::{MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE},
     catalog::database_properties::{
         DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertyCode, MssqlDatabaseReplicaRole,
@@ -300,6 +301,7 @@ async fn object_lock_explanation(
     holder: MssqlMetadataQueueCase,
     wait_type: Option<&str>,
     mode: Option<&str>,
+    native: Option<MssqlObjectLockAvailability>,
 ) -> explanations::Explanation {
     let (mut mssql_source, mut mssql_records) =
         crate::capture_fixtures::mssql_metadata_queue::mssql_metadata_queue_evidence(holder);
@@ -312,6 +314,16 @@ async fn object_lock_explanation(
             id: holder_obs.key.session.id.clone(),
             generation: Some(holder_obs.key.session.generation.clone()),
         };
+        let native = native.map(|availability| {
+            let mut point = crate::capture_fixtures::mssql_metadata_queue::point(
+                victim,
+                holder_obs,
+                MssqlObjectLockMode::from_native(mode.unwrap()),
+                None,
+            );
+            point.availability = availability;
+            Box::new(culprit_core::blocking::NativeLockEvidence::MssqlObject(Box::new(point)))
+        });
         let wait = victim.wait.as_mut().unwrap();
         wait.native_type = wait_type.map(str::to_owned);
         wait.owners = vec![holder_owner];
@@ -321,7 +333,7 @@ async fn object_lock_explanation(
             resource: Some("OBJECT".into()),
             object: Some("dbo.Orders".into()),
             index: None,
-            native: None,
+            native,
         }]);
     }
     mssql_records.push(holder);
@@ -372,7 +384,7 @@ async fn object_lock_explanation(
 #[tokio::test]
 async fn retained_idle_transaction_keeps_sql_server_prevention_when_only_an_open_count_is_known() {
     let explanation =
-        object_lock_explanation(MssqlMetadataQueueCase::Observed, Some("LCK_M_SCH_M"), Some("Sch-M")).await;
+        object_lock_explanation(MssqlMetadataQueueCase::Observed, Some("LCK_M_SCH_M"), Some("Sch-M"), None).await;
     let action = explanation.action.unwrap().render();
     assert!(action.contains("XACT_ABORT"), "{action}");
     assert!(!action.contains("TOP (1000)"), "{action}");
@@ -389,7 +401,7 @@ async fn retained_object_lock_requires_a_data_lock_before_suggesting_escalation(
         (Some("LCK_M_X"), Some("S")),
         (Some("LCK_M_OTHER"), Some("OTHER")),
     ] {
-        let explanation = object_lock_explanation(MssqlMetadataQueueCase::RunningHolder, wait, mode).await;
+        let explanation = object_lock_explanation(MssqlMetadataQueueCase::RunningHolder, wait, mode, None).await;
         let action = explanation.action.unwrap().render();
         let mechanism = explanation.mechanism.unwrap().render();
         assert!(
@@ -397,7 +409,8 @@ async fn retained_object_lock_requires_a_data_lock_before_suggesting_escalation(
             "{wait:?} {mode:?} {action} {mechanism}"
         );
     }
-    let mssql_exp = object_lock_explanation(MssqlMetadataQueueCase::RunningHolder, Some("LCK_M_X"), Some("X")).await;
+    let mssql_exp =
+        object_lock_explanation(MssqlMetadataQueueCase::RunningHolder, Some("LCK_M_X"), Some("X"), None).await;
     assert!(
         mssql_exp.mechanism.as_ref().map(|message| message.render()).as_deref().is_some_and(|text| text
             .contains("dbo.Orders")
@@ -415,6 +428,24 @@ async fn retained_object_lock_requires_a_data_lock_before_suggesting_escalation(
             .as_deref()
             .is_some_and(|text| text.contains("TOP (1000)"))
     );
+}
+
+#[tokio::test]
+async fn retained_object_lock_respects_incomplete_native_settlement_despite_matching_mode_and_wait() {
+    use MssqlObjectLockAvailability::{Limited, Observed, PermissionDenied};
+    for availability in [Limited, PermissionDenied, Observed] {
+        let explanation = object_lock_explanation(
+            MssqlMetadataQueueCase::RunningHolder,
+            Some("LCK_M_X"),
+            Some("X"),
+            Some(availability),
+        )
+        .await;
+        let action = explanation.action.unwrap().render();
+        let mechanism = explanation.mechanism.unwrap().render();
+        assert_eq!(action.contains("TOP (1000)"), availability == Observed, "{availability:?} {action}");
+        assert_eq!(mechanism.contains("5,000"), availability == Observed, "{availability:?} {mechanism}");
+    }
 }
 
 struct DeadlockCaptureBuffer {
