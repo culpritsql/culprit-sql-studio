@@ -5,6 +5,7 @@ use culprit_model::{GenericSection, JobEntryRow, JobsSection};
 
 // An absent optional section must also clear any copy from the loaded demo.
 // Use one variant for both operations so a fixture cannot remove a different section.
+#[cfg(test)]
 macro_rules! set_section {
     ($report:ident, Native::$kind:ident, $value:expr $(,)?) => {
         set_section!($report, Native, NativeDetail, put_native_fixture, $kind, $value)
@@ -21,6 +22,7 @@ macro_rules! set_section {
         }
     }};
 }
+#[cfg(test)]
 pub(crate) use set_section;
 
 pub trait ReportFixture {
