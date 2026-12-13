@@ -1,10 +1,9 @@
 //! A finite source answer carries exact receipts and the observed cache-overflow candidates.
 use std::collections::BTreeSet;
 
-use culprit_model::{NativeActivityIdentity, ObservationBounds, SourceState, identity::BlockingRequestState};
+use culprit_model::{NativeActivityIdentity, SourceState, identity::BlockingRequestState};
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext, NativeRecordIdentity,
-    TelemetryStream,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -32,20 +31,13 @@ pub struct TransactionMetadataAnswer {
 }
 impl TransactionMetadataAnswer {
     pub fn is_valid(&self) -> bool {
-        let Ok(execution) = LocalResourceReadScope::from_context(&self.result_context) else { return false };
         let mut sessions = BTreeSet::new();
-        self.basis.is_valid()
+        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
-            && self.result.source_scope_id != self.basis.source_scope_id
-            && execution.matches_original_context(&self.basis_context)
-            && self.result_context.target.engine() == crate::ID
-            && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && self
                 .observation
                 .as_ref()
-                .is_none_or(|reference| metadata_observation(reference) && reference.capture_ref() == self.result)
+                .is_none_or(|reference| metadata_observation(reference) && reference.belongs_to(&self.result))
             && self.observation.is_some() == self.request_end.is_some()
             && self.request_end.is_none_or(|end| {
                 matches!(

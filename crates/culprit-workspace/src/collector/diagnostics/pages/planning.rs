@@ -20,7 +20,7 @@ pub(in crate::collector::diagnostics) fn qualify(
         RetainedRoute::AttachContext(_) => {
             Some(qualify_writer_question(input, assignment, assignment.recipes.as_deref()?, update))
         }
-        RetainedRoute::AnalyzeTasks(_) => {
+        RetainedRoute::PairedActivity(_) => {
             Some(qualify_task_questions(input, assignment, assignment.recipes.as_deref()?, update))
         }
         RetainedRoute::VerifyParents => None,

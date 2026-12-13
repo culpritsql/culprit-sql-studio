@@ -6,6 +6,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     locate_error,
 };
+use culprit_protocol::collector_diagnostics::RetainedRoute;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_digest, collector_fleet::ActivityPolicy};
 use std::collections::BTreeMap;
 
@@ -28,57 +29,34 @@ pub struct DiagnosticAnalysisInput<'a> {
 }
 
 impl DiagnosticAnalysisInput<'_> {
-    fn analyze_tasks(&self, activity: &DiagnosticCaptureRef, analyzed_at: &str) -> Result<DiagnosticUpdate> {
-        let original = self.original_activity.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        if self.rows.len() > MAX_DIAGNOSTIC_INPUTS {
-            return Err(locate_error!(DeliveryProblem::Capacity.error()));
+    fn step_id(&self, policy: &ActivityPolicy, retained: Option<RetainedRoute<'_>>) -> Result<String> {
+        if let Some(RetainedRoute::PairedActivity(activity)) = retained {
+            return capture_digest(&(
+                "paired-page-task-intake-v1",
+                self.controller_version,
+                self.parent,
+                activity,
+                self.checkpoint,
+            ));
         }
-        let rows = self
-            .rows
-            .iter()
-            .map(|row| {
-                let observation = row
-                    .record
-                    .operational()
-                    .and_then(|row| row.body.page_wait())
-                    .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-                Ok(DiagnosticFocusRow { reference: row.reference, observation })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let update = observe_diagnostic_page_tasks(
-            self.source,
-            self.parent,
-            &rows,
-            original,
-            self.checkpoint,
-            analyzed_at,
-            self.investigation,
-        )?;
-        let step_id = capture_digest(&(
-            "paired-page-task-intake-v1",
+        capture_digest(&(
+            "diagnostic-analysis-v1",
             self.controller_version,
             self.parent,
-            activity,
             self.checkpoint,
-        ))?;
-        Ok(DiagnosticUpdate {
-            historical_episodes: vec![],
-            step_id,
-            analyzed_at: analyzed_at.into(),
-            revisions: update.revisions,
-            checkpoint: update.checkpoint,
-        })
+            self.original_history,
+            self.historical_episodes,
+            matches!(self.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
+                .then_some(policy),
+        ))
     }
 
     pub fn analyze(self, policy: &ActivityPolicy, analyzed_at: &str) -> Result<DiagnosticUpdate> {
         if self.controller_version != DIAGNOSTIC_CONTROLLER_VERSION {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        if let Some(culprit_protocol::collector_diagnostics::RetainedRoute::AnalyzeTasks(activity)) =
-            self.source.retained_diagnostic_route()
-        {
-            return self.analyze_tasks(activity, analyzed_at);
-        }
+        let focused = self.source.focused_analysis();
+        let retained = focused.as_ref().and_then(FocusedAnalysis::retained_route);
         let intent = self.investigation;
         let (revisions, checkpoint) = match &self.source.observation {
             SourceObservation::Activity { header: None, scope: None, .. } => {
@@ -96,7 +74,7 @@ impl DiagnosticAnalysisInput<'_> {
                     observe_diagnostic_activity(self.source, self.parent, &rows, self.checkpoint, policy, analyzed_at)?;
                 (update.revisions, update.checkpoint)
             }
-            _ if let Some(analysis) = self.source.focused_analysis() => {
+            _ if let Some(analysis) = focused => {
                 let update = analysis.interpret(
                     &FocusedAnalysisInput {
                         original_activity: self.original_activity,
@@ -130,16 +108,7 @@ impl DiagnosticAnalysisInput<'_> {
             }
             _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
         };
-        let step_id = capture_digest(&(
-            "diagnostic-analysis-v1",
-            self.controller_version,
-            self.parent,
-            self.checkpoint,
-            self.original_history,
-            self.historical_episodes,
-            matches!(self.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
-                .then_some(policy),
-        ))?;
+        let step_id = self.step_id(policy, retained)?;
         Ok(DiagnosticUpdate {
             step_id,
             analyzed_at: analyzed_at.into(),

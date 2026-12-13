@@ -296,6 +296,11 @@ async fn shared_worker_scope_and_actual_point_are_required_and_a_tampered_answer
         .unwrap();
     let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!() };
     let SourceReadAnswer::Mssql(MssqlAnswer::WorkerStarvation(answer)) = answer.as_mut() else { panic!() };
+    let mut rebound = answer.clone();
+    rebound.result.source_scope_id = rebound.basis.source_scope_id.clone();
+    rebound.point.source_scope_id = rebound.result.source_scope_id.clone();
+    assert!(rebound.point.is_valid() && rebound.point.belongs_to(&rebound.result));
+    assert!(!rebound.is_valid(), "the worker follow-up owns a distinct focused scope");
     answer.evidence.assigned_workers += 1;
     let projections = [
         history.verified_original().unwrap(),

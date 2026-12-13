@@ -209,6 +209,19 @@ fn adverse_serial_or_unknown_exchange_context_uses_same_profile_without_needing_
     assert!(fixture.answer.is_valid());
 }
 #[test]
+fn a_saved_profile_needs_its_own_scope_even_when_the_operator_receipt_agrees() {
+    let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
+    for scope in [&fixture.answer.basis.source_scope_id, &fixture.answer.current_work.source_scope_id] {
+        let mut answer = fixture.answer.clone();
+        assert!(answer.is_valid());
+        answer.result.source_scope_id = scope.clone();
+        answer.observation.source_scope_id = scope.clone();
+        assert!(answer.observation.is_valid() && answer.observation.belongs_to(&answer.result));
+        assert!(!answer.is_valid());
+    }
+}
+
+#[test]
 fn execution_profile_explanation_and_reuse_require_the_original_native_point_key() {
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
     let TelemetryRecord::Operational(culprit_core::Observation {

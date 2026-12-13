@@ -8,6 +8,7 @@ use ts_rs::TS;
 mod progress;
 pub use progress::{EpisodeQuestion, ReadProgress, StoredReport};
 mod policy;
+mod receipt;
 pub use policy::{QuestionDefinition, ReadPolicy, SnapshotQuestion, SnapshotRows};
 mod scope;
 pub use scope::{ReadAuthority, SharedReadAuthority, SourceReadExecutionScope};

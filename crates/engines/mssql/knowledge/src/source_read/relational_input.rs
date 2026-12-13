@@ -9,8 +9,7 @@ use crate::{
 };
 use culprit_model::{ObservationBounds, Result, error_detail::CollectionStop, locate_error};
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext, NativeRecordIdentity,
-    TelemetryStream,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -109,17 +108,12 @@ pub struct RelationalInputAnswer {
 }
 impl RelationalInputAnswer {
     pub fn is_valid(&self) -> bool {
-        self.basis.is_valid()
+        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
             && valid_work_receipt(&self.work)
             && self.work.capture != self.basis.capture
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
-            && self.result.capture != self.work.capture
+            && self.result.is_source_result_for(&self.work)
             && admits_relational_input(&self.current_cache, &self.cache_observed_from, &self.cache_observed_until)
-            && LocalResourceReadScope::from_context(&self.result_context)
-                .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
-            && self.result_context.target.engine() == crate::ID
             && ObservationBounds::new(&self.basis_context.observed_until, &self.cache_observed_from).is_some()
             && ObservationBounds::new(&self.cache_observed_until, &self.result_context.observed_from).is_some()
             && self.unresolved == RelationalInputGap::ALL
@@ -127,7 +121,7 @@ impl RelationalInputAnswer {
                 RelationalInputSelection::Observed { observation, input_proof, retained_plan_available } => {
                     retained_plan_key(observation)
                         .is_some_and(|key| self.current_cache.identity.key().is_ok_and(|expected| key == expected))
-                        && observation.capture_ref() == self.result
+                        && observation.belongs_to(&self.result)
                         && input_proof.as_ref().is_none_or(|proof| proof.is_valid() && *retained_plan_available)
                         && matches!(
                             self.source_state,

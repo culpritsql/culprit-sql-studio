@@ -399,9 +399,13 @@ pub struct DiagnosticCaptureRef {
     pub manifest_sha256: String,
     pub source_scope_id: String,
 }
+fn valid_capture_receipt(capture: &CaptureIdentity, manifest_sha256: &str, source_scope_id: &str) -> bool {
+    capture.is_valid() && valid_digest(manifest_sha256) && valid_digest(source_scope_id)
+}
+
 impl DiagnosticCaptureRef {
     pub fn is_valid(&self) -> bool {
-        self.capture.is_valid() && valid_digest(&self.manifest_sha256) && valid_digest(&self.source_scope_id)
+        valid_capture_receipt(&self.capture, &self.manifest_sha256, &self.source_scope_id)
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
@@ -448,7 +452,7 @@ impl DiagnosticEvidenceRef {
         }
     }
     pub fn is_valid(&self) -> bool {
-        self.capture_ref().is_valid()
+        valid_capture_receipt(&self.capture, &self.manifest_sha256, &self.source_scope_id)
             && valid_digest(&self.batch_id)
             && batch_id(&self.capture.observation_id, self.stream).is_ok_and(|expected| expected == self.batch_id)
             && valid_digest(&self.record_id)

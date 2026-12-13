@@ -33,14 +33,11 @@ pub struct WorkerStarvationAnswer {
 }
 impl WorkerStarvationAnswer {
     pub fn is_valid(&self) -> bool {
-        self.basis.is_valid()
-            && self.result.is_valid()
+        self.result.follows_native_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.point.is_valid()
-            && self.result.capture != self.basis.capture
-            && self.point.capture_ref() == self.result
+            && self.point.belongs_to(&self.result)
             && self.point.row_ordinal == 0
             && self.matches_worker_scope()
-            && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && self.worker_scope.is_valid()
             && self.worker_scope.engine == crate::ID
             && matches!(&self.result_context.partition,SourcePartition::InstanceLocal{member:Some(member),epoch:Some(_)} if member==&self.worker_scope)
