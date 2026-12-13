@@ -24,16 +24,19 @@ pub(in crate::retained_synthesis::checks_synthesis) fn bind_request(
     position: usize,
     participant: RequestParticipant<'_, ActivityObservation>,
 ) -> Result<DerivedIncidentQuery> {
+    let reference = culprit_evidence::original_projection::references::reference_at(original, position)?;
     match participant {
         RequestParticipant::Statement { request, sql } => {
-            Ok(queries::from_qualified_statement(request, sql, original.reference(position)?))
+            Ok(queries::from_qualified_statement(request, sql, reference))
         }
-        RequestParticipant::Actor { request, role } => actor(
-            original,
-            position,
-            DerivedQueryIdentity::Activity { actor: request.key.clone(), statement: None },
-            role,
-            queries::qualified_caller(request, &original.reference(position)?),
-        ),
+        RequestParticipant::Actor { request, role } => {
+            let caller = queries::qualified_caller(request, &reference);
+            actor(
+                reference,
+                DerivedQueryIdentity::Activity { actor: request.key.clone(), statement: None },
+                role,
+                caller,
+            )
+        }
     }
 }

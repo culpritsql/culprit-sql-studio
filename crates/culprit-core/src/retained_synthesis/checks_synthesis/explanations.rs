@@ -218,12 +218,19 @@ fn blocking_impl(
     original: &dyn OriginalProjection<NativeProjection>,
     engine: RetainedAccess<'_>,
 ) -> Result<Explanation> {
-    let rows = super::queries::activity_rows(original)?;
     let source = original.source();
     let complete = original.is_read_complete();
-    let report = culprit_core::analysis::focused_blocking::explain_in_roster(source, &rows, complete, engine.roster())?;
+    let mut rows = super::queries::activity_rows(original)?;
+    let receipts = (0..rows.len())
+        .map(|position| culprit_evidence::original_projection::references::reference_at(original, position))
+        .collect::<Result<Vec<_>>>()?;
+    for (row, receipt) in rows.iter_mut().zip(&receipts) {
+        row.reference = Some(receipt);
+    }
+    let (report, frame) =
+        culprit_core::analysis::focused_blocking::report_and_frame(source, &rows, complete, engine.roster())?;
     let (snapshot, result) = source.observation.focused_blocking_result().ok_or_else(|| locate_error!(invalid()))?;
-    let actors = super::causal_actors::blocking(original, &report, result)?;
+    let actors = super::causal_actors::blocking(&frame, &report, result)?;
     let mut explanation = specialized_blocking(&report, &result.focus.original.key).unwrap_or_else(|| {
         let mut explanation = Explanation::words(&report.summary, &report.investigation, &report.verify);
         if let Some(root) =
