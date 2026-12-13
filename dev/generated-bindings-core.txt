@@ -63,7 +63,6 @@ MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
 NativeRecordIdentity.ts NativeResourceReplicaRole.ts
-NativeRetainedPlan.ts
 NativeSessionReadWork.ts NativeSettingsContext.ts
 NativeSettingsFormat.ts
 NothingToCheck.ts

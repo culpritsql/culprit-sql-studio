@@ -444,6 +444,7 @@ fn export_protocol_declarations() {
     TelemetryCollection::<()>::export(&config).unwrap();
     query_definitions::QueryDefinition::export(&config).unwrap();
     query_definitions::PlanDefinition::export(&config).unwrap();
+    query_definitions::NativeRetainedPlan::export(&config).unwrap();
     QueryHistoryDescription::export(&config).unwrap();
     QueryHistoryPopulationBinding::export(&config).unwrap();
     QueryHistoryPopulationBindingEntry::export(&config).unwrap();
