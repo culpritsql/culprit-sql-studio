@@ -2,7 +2,7 @@
 from pathlib import Path
 import re
 
-from boundary_rust import PARENTHESES, RUST_TOKENS, after_balanced, mask_tokens, without_doc_attributes
+from boundary_rust import mask_tokens, rust_string_literals, without_doc_attributes
 
 
 WIRE = (Path("crates/culprit-pgwire"), Path("crates/culprit-pgwire-host"))
@@ -19,7 +19,6 @@ NATIVE_SQL = re.compile(
     re.I,
 )
 EXTERNAL_BODY = re.compile(r"\binclude(?:_str|_bytes)?\s*!")
-CONCAT = re.compile(r"\bconcat\s*!\s*\(")
 WIRE_IDENTITY = re.compile(
     r"\b(?:culprit_(?:postgres|yugabyte)\w*|engine_ids|postgres(?:ql)?|yugabyte(?:db)?|ysql|"
     r"hypopg\w*|yb_\w*)\b|\bEngineId\s*::\s*(?:from_static|parse|new)\b", re.I
@@ -39,20 +38,6 @@ NATIVE_DECODER = re.compile(
 DIRECT_READ = re.compile(
     r"(?:\.\s*|\bQueryRead\s*::\s*)(?:query(?:_one|_opt|_bounded|_raw|_array(?:_rows)?)?|simple_query)\s*\("
 )
-
-
-def literals(code):
-    for token in RUST_TOKENS.finditer(code):
-        value = token[0]
-        if '"' in value and not value.startswith(("'", "b'")):
-            yield token.start(), value.partition('"')[2].rpartition('"')[0]
-
-
-def statement_literals(code, syntax):
-    yield from literals(code)
-    for match in CONCAT.finditer(syntax):
-        end = after_balanced(syntax, match.end(), PARENTHESES, "(")
-        yield match.start(), "".join(text for _, text in literals(code[match.end():end]))
 
 
 def verify_source(path, code, shared):
@@ -80,7 +65,7 @@ def verify_source(path, code, shared):
             continue
         reject(match.start(), "native result column selection belongs to Knowledge")
 
-    for offset, text in statement_literals(code, syntax):
+    for offset, text in rust_string_literals(code):
         if shared and WIRE_LABEL.search(text):
             reject(offset, "engine-specific labels, extensions and hints belong to the selected owner")
         if shared and path.name == "trust.rs" and text == CLEANUP:
