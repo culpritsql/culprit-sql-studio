@@ -89,7 +89,7 @@ impl DiagnosticEpisode {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(self.source_reads.needs_admission(focus, self.lifecycle)
-            && focus.qualifies_for_enrollment(self)
+            && focus.qualifies_for_enrollment(&self.source_reads, self)
             && self.source_read_context_reuse(focus).is_none())
     }
 
@@ -140,7 +140,7 @@ impl DiagnosticEpisode {
         Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::SourceRead { focus: Box::new(focus.clone()) })))
     }
     pub fn enroll_source_read(&self, focus: SourceReadFocus) -> Result<Self> {
-        if !self.is_valid() || !focus.is_valid() || !focus.qualifies_for_enrollment(self) {
+        if !self.is_valid() || !focus.is_valid() || !focus.qualifies_for_enrollment(&self.source_reads, self) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let stage = SourceReadStage { focus, state: SourceReadStageState::Pending };
@@ -224,7 +224,10 @@ impl DiagnosticEpisode {
     }
     pub fn accepts_source_read_transition(&self, next: &Self) -> bool {
         if !self.source_reads.accepts_transition(&next.source_reads, next.lifecycle)
-            || next.source_reads.iter().any(|stage| !self.permits_source_read_state(&stage.focus, &stage.state))
+            || next.source_reads.iter().any(|stage| {
+                !stage.focus.qualifies_for_enrollment(&self.source_reads, next)
+                    || !self.permits_source_read_state(&stage.focus, &stage.state)
+            })
         {
             return false;
         }

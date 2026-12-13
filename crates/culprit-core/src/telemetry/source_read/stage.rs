@@ -99,8 +99,8 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
 }
 
 impl SourceReadFocus {
-    pub(super) fn qualifies_for_enrollment(&self, episode: &DiagnosticEpisode) -> bool {
-        if episode.source_reads.get_focus(self).is_some() {
+    pub(super) fn qualifies_for_enrollment(&self, existing: &SourceReadStages, episode: &DiagnosticEpisode) -> bool {
+        if existing.get_focus(self).is_some() {
             // The episode has already verified this immutable receipt. A newer observation cannot replace it.
             return true;
         }
