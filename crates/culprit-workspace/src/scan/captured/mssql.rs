@@ -70,13 +70,13 @@ pub(in crate::scan) const INDEX_CONFIGURATION: Operational = Operational {
 
 pub(super) const CDC: Operational = Operational {
     engine: engine_ids::MSSQL,
-    validate: |read, _| telemetry::cdc_from_capture(read).map(drop),
+    validate: |read, _| telemetry::validate_change_capture(read, MssqlChangeCaptureFamily::Cdc),
     append: |snapshot, read| facts::append_change_capture(snapshot, MssqlChangeCaptureFamily::Cdc, read),
 };
 
 pub(super) const CHANGE_FEED: Operational = Operational {
     engine: engine_ids::MSSQL,
-    validate: |read, _| telemetry::change_feed_from_capture(read).map(drop),
+    validate: |read, _| telemetry::validate_change_capture(read, MssqlChangeCaptureFamily::ChangeFeed),
     append: |snapshot, read| facts::append_change_capture(snapshot, MssqlChangeCaptureFamily::ChangeFeed, read),
 };
 

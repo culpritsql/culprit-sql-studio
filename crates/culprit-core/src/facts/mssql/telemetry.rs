@@ -272,6 +272,8 @@ impl MssqlCaptureFact for MssqlFact {
             | Self::PageWaitWriters(_)
             | Self::CompilerWaiter(_)
             | Self::MssqlCacheEntryMemory(_)
+            | Self::MssqlCdc(_)
+            | Self::MssqlChangeFeed(_)
             | Self::CurrentRequestWork(_) => false,
             Self::ReadableSecondaryRecovery(point) => {
                 point.verified_window().is_some_and(|window| source.matches_recovery(&window))
@@ -281,8 +283,6 @@ impl MssqlCaptureFact for MssqlFact {
             Self::MssqlTableMemory(point) => table_memory_point_fits_source(point, source),
             Self::MssqlColumnstoreRowgroup(point) => columnstore_point_fits_source(point, source),
             Self::MssqlFullTextPopulation(point) => full_text_point_fits_source(point, source),
-            Self::MssqlCdc(point) => cdc_point_fits_source(point, source),
-            Self::MssqlChangeFeed(point) => change_feed_point_fits_source(point, source),
             Self::MssqlBackupHistory(point) => backup_history_point_fits_source(point, source),
             Self::ConfiguredLogRateLimits(point) => {
                 source.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational)

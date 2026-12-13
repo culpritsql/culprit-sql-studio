@@ -1,8 +1,6 @@
 //! Pure original change-feed context. Errors are retained cache rows, never unique events or exclusive causes.
 use super::{MssqlChangeFeedData, MssqlChangeFeedObservation};
-use crate::operations::change_capture::{
-    ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, MssqlChangeCaptureFamily,
-};
+use crate::operations::change_capture::{ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, ChangeCaptureSample};
 use culprit_model::{
     ErrorCode, Result, SourceState, format,
     i18n::Message,
@@ -13,11 +11,14 @@ use std::collections::BTreeSet;
 pub type ChangeFeedReport =
     culprit_mssql_portable::reports::change_capture::ChangeFeedReport<culprit_protocol::NativeReadContext>;
 
-pub fn explain(
+pub fn explain<'a, Row: ChangeCaptureSample + 'a>(
     read: ChangeCaptureRead<'_>,
-    rows: &[ChangeCaptureRow<'_, MssqlChangeFeedObservation>],
+    rows: impl IntoIterator<Item = &'a Row>,
 ) -> Result<ChangeFeedReport> {
-    let context = read.qualify(MssqlChangeCaptureFamily::ChangeFeed, rows, ChangeCapturePoint::ChangeFeed)?;
+    let (context, rows) = read.qualify(rows, |point| match point {
+        ChangeCapturePoint::ChangeFeed(sample) => Some(sample),
+        _ => None,
+    })?;
     let sources = read.sources;
     let complete = sources.iter().all(|source| matches!(source.state, SourceState::Collected | SourceState::Empty));
     let source_state = if !read.read_complete || !complete {
@@ -72,7 +73,7 @@ pub fn explain(
         entries,
     })
 }
-fn entry(row: &ChangeCaptureRow<'_, MssqlChangeFeedObservation>) -> ChangeCaptureEntry {
+fn entry(row: &ChangeCaptureRow<'_, &MssqlChangeFeedObservation>) -> ChangeCaptureEntry {
     let point = row.point;
     let (kind, title, explanation, fields, investigation, verify) = match &point.data {
         MssqlChangeFeedData::Error(error) => (

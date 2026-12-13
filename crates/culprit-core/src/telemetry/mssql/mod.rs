@@ -7,9 +7,7 @@ mod azure_replica_state;
 mod backup_history;
 mod cached_definitions;
 mod cached_runtime_read;
-mod cdc;
 mod change_capture;
-mod change_feed;
 mod cleanup;
 mod columnstore_rowgroups;
 mod compilation;
@@ -36,13 +34,10 @@ pub(in crate::telemetry) mod worker_starvation;
 pub use backup_history::backup_history_context;
 pub(crate) use backup_history::{backup_history_point_fits_source, qualified_backup_original};
 pub use cached_runtime_read::CachedRuntimeRead;
-pub use cdc::cdc_header_is_valid;
-pub use cdc::cdc_point_fits_source;
 pub use change_capture::{
     RecordedChangeCaptureHistories, cdc_from_capture, cdc_from_original, change_feed_from_capture,
-    change_feed_from_original,
+    change_feed_from_original, validate_change_capture,
 };
-pub use change_feed::change_feed_point_fits_source;
 pub use cleanup::CleanupSnapshot;
 pub(crate) use columnstore_rowgroups::qualified_columnstore_original;
 pub use columnstore_rowgroups::{columnstore_point_fits_source, columnstore_rowgroup_context};

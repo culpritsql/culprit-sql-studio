@@ -57,19 +57,16 @@ fn explain(
     family: MssqlChangeCaptureFamily,
     (source, rows): (CollectionDescription, Vec<TelemetryRecord>),
 ) -> Result<serde_json::Value> {
-    let rows = rows
-        .iter()
-        .map(|row| match row {
-            TelemetryRecord::Operational(row) => row,
-            _ => unreachable!(),
-        })
-        .collect::<Vec<_>>();
+    let rows = rows.iter().map(|row| match row {
+        TelemetryRecord::Operational(row) => row,
+        _ => unreachable!(),
+    });
     let report = match family {
         MssqlChangeCaptureFamily::Cdc => {
-            serde_json::to_value(culprit_core::telemetry::cdc_from_original(&source, &rows, true)?)
+            serde_json::to_value(culprit_core::telemetry::cdc_from_original(&source, rows, true)?)
         }
         MssqlChangeCaptureFamily::ChangeFeed => {
-            serde_json::to_value(culprit_core::telemetry::change_feed_from_original(&source, &rows, true)?)
+            serde_json::to_value(culprit_core::telemetry::change_feed_from_original(&source, rows, true)?)
         }
     }
     .map_err(|_| DeliveryProblem::Integrity.error())?;

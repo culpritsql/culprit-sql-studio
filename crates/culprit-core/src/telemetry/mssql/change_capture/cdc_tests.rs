@@ -100,7 +100,7 @@ pub(super) fn original() -> (CollectionDescription, Vec<crate::Observation>) {
     (source, rows)
 }
 fn report(source: &CollectionDescription, rows: &[crate::Observation], read_complete: bool) -> Result<CdcReport> {
-    cdc_from_original(source, &rows.iter().collect::<Vec<_>>(), read_complete)
+    cdc_from_original(source, rows, read_complete)
 }
 #[test]
 fn genuine_native_error_and_scan_points_keep_independent_roles_units_and_clocks() {

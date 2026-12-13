@@ -1,8 +1,6 @@
 //! One pure interpretation of original CDC snapshots. No event deduplication, cross-capture delta or health zero.
 use super::{MssqlCdcData, MssqlCdcObservation};
-use crate::operations::change_capture::{
-    ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, MssqlChangeCaptureFamily,
-};
+use crate::operations::change_capture::{ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, ChangeCaptureSample};
 use culprit_model::{
     ErrorCode, Result, SourceState, format,
     i18n::Message,
@@ -13,8 +11,14 @@ use std::collections::BTreeSet;
 
 pub type CdcReport = culprit_mssql_portable::reports::change_capture::CdcReport<culprit_protocol::NativeReadContext>;
 
-pub fn explain(read: ChangeCaptureRead<'_>, rows: &[ChangeCaptureRow<'_, MssqlCdcObservation>]) -> Result<CdcReport> {
-    let context = read.qualify(MssqlChangeCaptureFamily::Cdc, rows, ChangeCapturePoint::Cdc)?;
+pub fn explain<'a, Row: ChangeCaptureSample + 'a>(
+    read: ChangeCaptureRead<'_>,
+    rows: impl IntoIterator<Item = &'a Row>,
+) -> Result<CdcReport> {
+    let (context, rows) = read.qualify(rows, |point| match point {
+        ChangeCapturePoint::Cdc(sample) => Some(sample),
+        _ => None,
+    })?;
     let sources = read.sources;
     let status = rows.iter().find_map(|row| match &row.point.data {
         MssqlCdcData::Status(status) => Some(status),
@@ -80,7 +84,7 @@ pub fn explain(read: ChangeCaptureRead<'_>, rows: &[ChangeCaptureRow<'_, MssqlCd
         entries,
     })
 }
-fn entry(row: &ChangeCaptureRow<'_, MssqlCdcObservation>) -> ChangeCaptureEntry {
+fn entry(row: &ChangeCaptureRow<'_, &MssqlCdcObservation>) -> ChangeCaptureEntry {
     let point = row.point;
     let (kind, title, explanation, fields, investigation, verify) = match &point.data {
         MssqlCdcData::Error(error) => (

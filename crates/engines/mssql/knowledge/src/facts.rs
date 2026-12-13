@@ -1050,11 +1050,11 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
         }))
     }
 
-    pub fn change_capture_family(&self) -> Option<culprit_mssql_portable::capture::MssqlChangeCaptureFamily> {
-        use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+    pub fn change_capture_point(&self) -> Option<crate::operations::change_capture::ChangeCapturePoint<'_>> {
+        use crate::operations::change_capture::ChangeCapturePoint;
         match self {
-            Self::MssqlCdc(_) => Some(MssqlChangeCaptureFamily::Cdc),
-            Self::MssqlChangeFeed(_) => Some(MssqlChangeCaptureFamily::ChangeFeed),
+            Self::MssqlCdc(point) => Some(ChangeCapturePoint::Cdc(point)),
+            Self::MssqlChangeFeed(point) => Some(ChangeCapturePoint::ChangeFeed(point)),
             _ => None,
         }
     }

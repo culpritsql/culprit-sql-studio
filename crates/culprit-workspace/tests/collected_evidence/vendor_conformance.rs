@@ -293,14 +293,11 @@ fn inputs() -> Vec<(&'static str, String, CollectionDescription, Vec<TelemetryRe
 fn field_context(family: &str, source: &CollectionDescription, records: &[TelemetryRecord]) -> Option<Value> {
     match family {
         "change-feed" => {
-            let rows = records
-                .iter()
-                .map(|record| {
-                    let TelemetryRecord::Operational(row) = record else { panic!("original change-feed rows") };
-                    row
-                })
-                .collect::<Vec<_>>();
-            let report = culprit_core::telemetry::change_feed_from_original(source, &rows, true).unwrap();
+            let rows = records.iter().map(|record| {
+                let TelemetryRecord::Operational(row) = record else { panic!("original change-feed rows") };
+                row
+            });
+            let report = culprit_core::telemetry::change_feed_from_original(source, rows, true).unwrap();
             Some(json!({"change_feed":report}))
         }
 
