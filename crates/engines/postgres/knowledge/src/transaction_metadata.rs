@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod answer;
+pub mod continuation;
 pub use answer::TransactionMetadataAnswer;
 pub mod report;
 mod slru_comparison;
