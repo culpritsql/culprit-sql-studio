@@ -30,6 +30,7 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::diagnostic_incident::MssqlDiagnosticIncident::export(&config).unwrap();
     crate::activity::locks::MssqlBlockingSessionPoint::export(&config).unwrap();
     crate::activity::locks::MssqlLockTransaction::export(&config).unwrap();
     crate::activity::locks::MssqlObjectLockAvailability::export(&config).unwrap();

@@ -22,6 +22,7 @@ pub mod database_identity;
 pub mod dataset;
 pub mod deadlock_history;
 pub mod declared_read;
+pub mod diagnostic_incident;
 pub mod diagnostic_report;
 pub mod diagnostic_signal;
 pub mod focused_recipe;
