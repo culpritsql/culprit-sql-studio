@@ -1,7 +1,15 @@
 //! Select blocking contexts from a qualified original Activity frame.
-use culprit_model::{MeasurementScope, NativeActivityIdentity};
-use culprit_protocol::{CollectionTarget, SourcePartition};
-use std::collections::BTreeSet;
+use crate::request_work::page_waits::report::{
+    PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingContext, PageWaitBlockingParticipation,
+};
+use culprit_model::{ActivityKey, MeasurementScope, Result, error_detail::CollectionStop};
+use culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue as Issue;
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivitySnapshotDescription, ActivityWaitOwner, CollectionTarget, DiagnosticEvidenceRef,
+    NativeReadContext, SourcePartition,
+    activity::{ActivityIndex, ActivityLock, NativeSessionDetails, RequestPoint},
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Leave space for the original, peak, latest, result, admission and owner receipts in one revision.
 pub const MAX_PAGE_WAIT_BLOCKING_CONTEXTS: usize = 64;
@@ -25,77 +33,129 @@ pub fn agrees_with_originals<'a, Receipt: Eq + 'a>(
     page == original_page && participants.iter().eq(original_participants)
 }
 
-pub enum ReportedOwner {
-    Session(NativeActivityIdentity),
-    MissingGeneration,
-    Unavailable,
+/// The original, authenticated activity read. Its positive owner context survives a partial
+/// population, while request SQL requires a complete read and an established session generation.
+pub struct OriginalFrame<'a, Row> {
+    pub source: &'a str,
+    pub native: &'a ActivitySnapshotDescription,
+    pub context: NativeReadContext,
+    pub index: &'a ActivityIndex<'a, Row>,
+    pub references: &'a BTreeMap<ActivityKey, &'a DiagnosticEvidenceRef>,
+    pub read_complete: bool,
 }
 
-#[derive(PartialEq, Eq)]
-pub enum ContextIssue {
-    WaitOwnerUnavailable,
-    OwnerGenerationUnavailable,
-    OwnerContextUnavailable,
-    SelfReference,
-    MultipleOwnerContexts,
-    ContextsLimited,
-}
-
-pub struct BlockingContexts<Row> {
-    pub rows: Vec<Row>,
-    pub count: u32,
-    pub issues: Vec<ContextIssue>,
-}
-
-pub fn select_contexts<Row>(
-    waiter: &NativeActivityIdentity,
-    owners: impl Iterator<Item = ReportedOwner>,
-    mut session_rows: impl FnMut(&NativeActivityIdentity) -> Vec<Row>,
-    is_request: impl Fn(&Row) -> bool,
-) -> BlockingContexts<Row> {
-    let mut contexts = BlockingContexts { rows: Vec::new(), count: 0, issues: Vec::new() };
-    let mut sessions = BTreeSet::new();
-    let mut owners = owners.peekable();
-    if owners.peek().is_none() {
-        contexts.issue(ContextIssue::WaitOwnerUnavailable);
+impl<'a, N: NativeSessionDetails, L: ActivityLock> OriginalFrame<'a, RequestPoint<N, L>> {
+    pub fn established_request(
+        &self,
+        key: &ActivityKey,
+    ) -> Option<(&'a RequestPoint<N, L>, &'a DiagnosticEvidenceRef)> {
+        if !self.read_complete
+            || !self.context.has_qualified_local_owner()
+            || !self.index.has_session_generation_authority(&key.session)
+        {
+            return None;
+        }
+        Some((*self.index.by_key().get(key)?, *self.references.get(key)?))
     }
-    for owner in owners {
-        match owner {
-            ReportedOwner::Session(session) => {
-                sessions.insert(session);
+
+    pub fn participation(&self, waiter: &ActivityKey, parallel_task: bool) -> Result<PageWaitBlockingParticipation> {
+        let Some(parent) = self.index.by_key().get(waiter) else {
+            if self.read_complete {
+                return Err(CollectionStop::InvalidPage.error());
             }
-            ReportedOwner::MissingGeneration => contexts.issue(ContextIssue::OwnerGenerationUnavailable),
-            ReportedOwner::Unavailable => contexts.issue(ContextIssue::WaitOwnerUnavailable),
+            let mut unavailable = PageWaitBlockingParticipation::unavailable();
+            unavailable.issues.push(Issue::ReadIncomplete);
+            return Ok(unavailable);
+        };
+        let mut participation = PageWaitBlockingParticipation {
+            basis: Some(PageWaitBlockingBasis {
+                source: self.source.to_owned(),
+                context: self.context.clone(),
+                native_epoch: self.native.epoch.clone(),
+                observed_at: self.native.at.clone(),
+                source_state: self.native.coverage.state,
+                read_complete: self.read_complete,
+                waiter: self.reference(parent),
+            }),
+            reported_owners: vec![],
+            contexts: vec![],
+            context_count: 0,
+            issues: vec![],
+        };
+        if !self.read_complete {
+            participation.issues.push(Issue::ReadIncomplete);
         }
+        if !self.native.coverage.complete_scope {
+            participation.issues.push(Issue::NativePopulationPartial);
+        }
+        if parallel_task {
+            participation.issues.push(Issue::ParallelTaskUnresolved);
+            return Ok(participation);
+        }
+        participation.reported_owners = parent.wait.as_ref().map(|wait| wait.owners.clone()).unwrap_or_default();
+        if !self.context.has_qualified_local_owner() || self.native.epoch.is_none() {
+            participation.issues.push(Issue::NativeScopeUnqualified);
+        } else if parent.blocking_status != ActivityBlockingStatus::Known || participation.reported_owners.is_empty() {
+            participation.issues.push(Issue::WaitOwnerUnavailable);
+        } else {
+            self.add_contexts(&mut participation, waiter);
+        }
+        Ok(participation)
     }
-    for session in sessions {
-        if &session == waiter {
-            contexts.issue(ContextIssue::SelfReference);
-            continue;
-        }
-        let rows = session_rows(&session);
-        if rows.is_empty() {
-            contexts.issue(ContextIssue::OwnerContextUnavailable);
-        }
-        if rows.iter().filter(|row| is_request(row)).count() > 1 {
-            contexts.issue(ContextIssue::MultipleOwnerContexts);
-        }
-        contexts.count += rows.len() as u32;
-        if contexts.count as usize <= MAX_PAGE_WAIT_BLOCKING_CONTEXTS {
-            contexts.rows.extend(rows);
-        }
-    }
-    if contexts.count as usize > MAX_PAGE_WAIT_BLOCKING_CONTEXTS {
-        contexts.rows.clear();
-        contexts.issue(ContextIssue::ContextsLimited);
-    }
-    contexts
-}
 
-impl<Row> BlockingContexts<Row> {
-    fn issue(&mut self, issue: ContextIssue) {
-        if !self.issues.contains(&issue) {
-            self.issues.push(issue);
+    fn reference(&self, row: &RequestPoint<N, L>) -> PageWaitActivityReference {
+        PageWaitActivityReference {
+            activity: row.key.clone(),
+            statement: row.statement_identity.clone(),
+            evidence: self.references.get(&row.key).copied().cloned(),
+        }
+    }
+
+    fn add_contexts(&self, participation: &mut PageWaitBlockingParticipation, waiter: &ActivityKey) {
+        let mut sessions = BTreeSet::new();
+        let mut issue = |reason| {
+            if !participation.issues.contains(&reason) {
+                participation.issues.push(reason);
+            }
+        };
+        for owner in &participation.reported_owners {
+            if let Some(session) = owner.session() {
+                sessions.insert(session);
+            } else if matches!(owner, ActivityWaitOwner::Session { generation: None, .. }) {
+                issue(Issue::OwnerGenerationUnavailable);
+            } else {
+                issue(Issue::WaitOwnerUnavailable);
+            }
+        }
+        for session in sessions {
+            if session == waiter.session {
+                issue(Issue::SelfReference);
+                continue;
+            }
+            if self.index.session_generation_is_disqualified(&session) {
+                issue(Issue::OwnerGenerationUnavailable);
+                continue;
+            }
+            let Some(rows) = self.index.by_session().get(&session) else {
+                issue(Issue::OwnerContextUnavailable);
+                continue;
+            };
+            if rows.iter().filter(|row| row.key.request.is_some()).count() > 1 {
+                issue(Issue::MultipleOwnerContexts);
+            }
+            participation.context_count += rows.len() as u32;
+            if participation.context_count as usize <= MAX_PAGE_WAIT_BLOCKING_CONTEXTS {
+                participation.contexts.extend(rows.iter().map(|row| PageWaitBlockingContext {
+                    reference: self.reference(row),
+                    scope: row.scope,
+                    state: row.state.clone(),
+                    command: row.command.clone(),
+                }));
+            }
+        }
+        if participation.context_count as usize > MAX_PAGE_WAIT_BLOCKING_CONTEXTS {
+            participation.contexts.clear();
+            issue(Issue::ContextsLimited);
         }
     }
 }
