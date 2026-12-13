@@ -1,24 +1,25 @@
 //! Metadata-only, selected native database backup history. No media access, restore, backup or application work.
-use crate::{
-    read::{NativeRead, Parameter, ReadError, boolean, database_writable, integer, invalid_data, text},
-    value::Rec,
-};
-use culprit_model::{Result, UtcInstant, time::canonical_time};
-use culprit_mssql_knowledge::backup_history::{MAX_ROWS, MssqlBackupHistoryProfile, MssqlBackupHistoryScope};
-use culprit_mssql_knowledge::platform::NativeDeployment;
-use culprit_mssql_knowledge::{AzureDatabaseAuthority, SqlServerVersion, backup_history as contract};
+use crate::backup_history::{MAX_ROWS, MssqlBackupHistoryProfile, MssqlBackupHistoryScope};
+use crate::platform::NativeDeployment;
+use crate::row::{NativeRow, boolean, database_writable, integer, invalid_data, text};
+use crate::session::{ReadError, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
+use crate::{AzureDatabaseAuthority, SqlServerVersion, backup_history as contract};
+use culprit_model::time::canonical_time;
+use culprit_model::{Result, UtcInstant};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 mod authority;
-pub(crate) mod capture;
-pub(crate) use authority::Authority;
+mod capture;
+pub use authority::Authority;
+pub use capture::{Capture, bounded_budget};
 
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct Metadata {
+pub struct Metadata {
     pub scope: MssqlBackupHistoryScope,
     pub observed_at: String,
     pub layout_available: bool,
 }
-pub(crate) async fn metadata(reader: &mut impl NativeRead, authority: &Authority) -> Result<Metadata> {
+pub async fn metadata(reader: &mut impl SqlServerSession, authority: &Authority) -> Result<Metadata> {
     let rows =
         reader.query(&contract::metadata_sql(authority.profile()), vec![], 2).await.map_err(ReadError::into_error)?;
     let [row] = rows.as_slice() else {
@@ -71,7 +72,7 @@ impl Metadata {
                 hyperscale: self.scope.hyperscale,
             },
             _ => contract::BackupAuthority::Msdb {
-                database: culprit_mssql_knowledge::LocalDatabaseAuthority::from_identity(&self.scope.native_database)?,
+                database: crate::LocalDatabaseAuthority::from_identity(&self.scope.native_database)?,
             },
         };
         contract::BackupWitness::bind(
@@ -92,8 +93,8 @@ impl Metadata {
     }
 }
 
-pub(crate) async fn read(
-    reader: &mut impl NativeRead,
+pub async fn read(
+    reader: &mut impl SqlServerSession,
     authority: &Authority,
     metadata: &Metadata,
     limit: u32,
@@ -103,9 +104,9 @@ pub(crate) async fn read(
     }
     metadata.witness(authority, authority.at(), &metadata.observed_at)?.require_layout()?;
     let mut parameters =
-        vec![Parameter::Integer(i64::from(limit) + 1), Parameter::Text(uuid_value(authority.database_guid()?)?)];
+        vec![SqlParameter::Integer(i64::from(limit) + 1), SqlParameter::Text(uuid_value(authority.database_guid()?)?)];
     if authority.profile() != MssqlBackupHistoryProfile::AzureSqlDatabase {
-        parameters.push(Parameter::Text(authority.database().database));
+        parameters.push(SqlParameter::Text(authority.database().database));
     }
     let rows = reader
         .query(&contract::history_sql(authority.profile()), parameters, limit as usize + 1)
@@ -117,11 +118,11 @@ pub(crate) async fn read(
     }
     Ok(points)
 }
-fn decode(row: &Rec, authority: &Authority, metadata: &Metadata) -> Result<contract::BackupRow> {
+fn decode(row: &NativeRow, authority: &Authority, metadata: &Metadata) -> Result<contract::BackupRow> {
     let database = authority.database();
     let writable = authority.writable()?;
     let azure_identity = if metadata.scope.profile == MssqlBackupHistoryProfile::AzureSqlDatabase {
-        let frame = culprit_mssql_knowledge::database_identity::DatabaseAuthority::from_window(row)?;
+        let frame = crate::database_identity::DatabaseAuthority::from_window(row)?;
         if frame.database != database.database || frame.writable != Some(writable) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -133,11 +134,9 @@ fn decode(row: &Rec, authority: &Authority, metadata: &Metadata) -> Result<contr
     contract::BackupRow::decode(row, &metadata.scope, &database, writable, azure_identity)
 }
 fn uuid_value(value: &str) -> Result<String> {
-    let id = tiberius::Uuid::parse_str(value).map_err(|_| invalid_data())?;
+    let id = uuid::Uuid::parse_str(value).map_err(|_| invalid_data())?;
     if id.is_nil() {
         return Err(invalid_data());
     }
     Ok(id.to_string())
 }
-#[cfg(test)]
-pub(crate) mod tests;

@@ -11,7 +11,10 @@ mod activity;
 mod actual;
 #[cfg(test)]
 mod advice;
-mod backup_history;
+#[cfg(test)]
+mod backup_history {
+    pub(crate) mod tests;
+}
 mod cache_entry_memory;
 mod cache_summary;
 mod cached_definitions;

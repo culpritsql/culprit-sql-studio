@@ -1,29 +1,23 @@
-//! Open the bounded SQL Server backup-history reader. The Workspace registration binds its frozen frame.
-use crate::{SourceReadMetrics, backup_history::capture::BackupHistoryReader, conn::Pool, read::ReadSession};
+//! Open and settle the bounded SQL Server backup-history read on its held native session.
+use crate::{
+    SourceReadMetrics,
+    conn::Pool,
+    read::{NativeRead, ReadSession},
+};
 use culprit_model::Result;
-use culprit_mssql_knowledge::backup_history::{BackupHistoryFrame, MAX_ROWS};
-use culprit_protocol::CollectionBudget;
+#[cfg(test)]
+use culprit_mssql_knowledge::backup_history::MAX_ROWS;
+use culprit_mssql_knowledge::backup_history::{
+    BackupHistoryFrame,
+    reads::{self, Capture},
+};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
-// Boxed/MI: first observed-platform1 +shared authority3, metadata before/after/final3,
-// admission1 +history1 +final shared authority3. Azure uses its existing logical/physical owner instead.
-const MAX_READER_QUERIES: u32 = 12;
-const MAX_QUERIES: u32 = MAX_READER_QUERIES + crate::read::ReadSession::SESSION_SETUP_QUERIES;
-const MAX_PAGE_BYTES: u32 = 256 * 1024;
-const MAX_FRAME_BYTES: u32 = 512 * 1024;
-pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    CollectionBudget {
-        max_snapshot_rows: requested.max_snapshot_rows.min(MAX_ROWS),
-        page_rows: requested.page_rows.min(16),
-        page_bytes: requested.page_bytes.min(MAX_PAGE_BYTES),
-        total_bytes: requested.total_bytes.min(MAX_FRAME_BYTES),
-        max_pages: requested.max_pages.min(MAX_ROWS),
-        max_queries: requested.max_queries.min(MAX_QUERIES),
-        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
-        total_timeout_ms: requested.total_timeout_ms.min(5_000),
-        ..requested.clone()
-    }
-}
 
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    ReadSession::budget_including_setup(requested, reads::bounded_budget(requested))
+}
 pub type BackupHistoryCapture =
     Box<dyn culprit_read::NativeFrozenCapture<Frame = BackupHistoryFrame, Work = SourceReadMetrics>>;
 
@@ -37,6 +31,38 @@ pub(crate) fn open(
     budget.validate()?;
     let io = ReadSession::collection(pool, budget.clone())?;
     Ok(Box::new(BackupHistoryReader::new(io, host, port, budget.max_snapshot_rows)))
+}
+
+struct BackupHistoryReader<R> {
+    io: R,
+    capture: Capture,
+}
+impl<R: NativeRead> BackupHistoryReader<R> {
+    fn new(io: R, host: String, port: u16, limit: u32) -> Self {
+        Self { io, capture: Capture::new(host, port, limit) }
+    }
+}
+
+#[async_trait::async_trait]
+impl<R: NativeRead> NativeFrozenCapture for BackupHistoryReader<R> {
+    type Frame = BackupHistoryFrame;
+    type Work = SourceReadMetrics;
+
+    async fn observe(&mut self) -> Result<BackupHistoryFrame> {
+        self.capture.observe(&mut self.io).await
+    }
+    async fn verify(&mut self) -> Result<bool> {
+        self.capture.verify(&mut self.io).await
+    }
+    fn query_count(&self) -> u32 {
+        self.io.queries()
+    }
+    fn read_metrics(&self) -> Option<SourceReadMetrics> {
+        self.io.source_metrics()
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        self.io.close().await
+    }
 }
 
 #[cfg(test)]
