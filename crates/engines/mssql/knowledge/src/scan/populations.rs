@@ -47,6 +47,11 @@ impl Workloads {
         self.configured_log_rates.take()
     }
 
+    #[cfg(feature = "native-test-support")]
+    pub fn has_pending_compilation(&self) -> bool {
+        self.pending_compilation.is_some()
+    }
+
     pub fn take_compilation(&mut self) -> signals::CompilationRead {
         std::mem::take(&mut self.compilation)
     }
@@ -63,7 +68,7 @@ impl Workloads {
         }
     }
 
-    pub(super) fn participants(&mut self) -> Vec<signals::QueryParticipant<'_>> {
+    pub fn participants(&mut self) -> Vec<signals::QueryParticipant<'_>> {
         std::iter::once(&mut self.requested)
             .chain(self.populations.iter_mut().map(|(_, part)| part))
             .flat_map(WorkloadPart::participants)
@@ -296,7 +301,7 @@ pub async fn acquire<R: SqlServerSession>(reader: &mut Reader<R>, options: &Snap
     workloads
 }
 
-fn failed_part(error: &culprit_model::Error, catalog: Option<RuntimePopulationCatalog>) -> WorkloadPart {
+pub fn failed_part(error: &culprit_model::Error, catalog: Option<RuntimePopulationCatalog>) -> WorkloadPart {
     let mut part = WorkloadPart { catalog, ..Default::default() };
     part.outcome.source_failed(&sources::QUERY_STORE, error);
     part

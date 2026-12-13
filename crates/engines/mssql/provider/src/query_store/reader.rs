@@ -4,6 +4,8 @@ use crate::{
     read::{NativeRead, ReadSession},
 };
 pub(crate) use culprit_mssql_knowledge::query_store::reads::reader::Reader;
+#[cfg(test)]
+use culprit_protocol::CollectionBudget;
 use std::sync::Arc;
 
 pub(crate) fn open(pool: Arc<Pool>) -> Reader<ReadSession> {

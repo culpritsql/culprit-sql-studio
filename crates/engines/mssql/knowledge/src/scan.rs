@@ -15,7 +15,7 @@ pub mod signals;
 
 #[cfg(all(feature = "plan-codecs", feature = "native-test-support"))]
 pub mod fixtures {
-    pub use super::populations::{WorkloadPart, acquire, collect_workload};
+    pub use super::populations::{WorkloadPart, acquire, collect_workload, failed_part};
 }
 #[cfg(feature = "plan-codecs")]
 fn target(sessions: &impl ScanSessions, probe: &crate::probe::Probe) -> culprit_protocol::CollectionTarget {
