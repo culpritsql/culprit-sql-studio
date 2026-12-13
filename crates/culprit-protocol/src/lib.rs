@@ -48,6 +48,7 @@ pub use diagnostic_capture::{
     DiagnosticCheckpointPart, DiagnosticInputIneligibility, DiagnosticLifecycle, DiagnosticScopeKey,
 };
 mod diagnostic_restore;
+pub mod diagnostic_revision;
 mod file_feed;
 mod fleet_lifecycle;
 mod incident_read;

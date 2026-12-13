@@ -1,13 +1,6 @@
 //! Durable diagnostic state references immutable native evidence. Lifecycle and analysis are independent facts.
 #[cfg(test)]
-export_bindings!(
-    DiagnosticScope,
-    DiagnosticRecoveryProof,
-    DiagnosticSignal,
-    DiagnosticEpisode,
-    DiagnosticReport,
-    DiagnosticRevision,
-);
+export_bindings!(DiagnosticScope, DiagnosticRecoveryProof, DiagnosticSignal, DiagnosticEpisode, DiagnosticReport,);
 
 use super::captured_snapshot::exported_bytes_end_with_record;
 use super::{
@@ -15,7 +8,7 @@ use super::{
     DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, Error,
     ExecutionGrantObservation, ExportedRecord, FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus,
     ReplicationPressurePoint, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS,
-    TelemetryRecord, exact_counter, replication_scope_complete, valid_utc_instant,
+    TelemetryRecord, exact_counter, replication_scope_complete,
 };
 use crate::telemetry::valid_key;
 use culprit_model::coverage::SourceState;
@@ -51,7 +44,6 @@ pub use originals::{
     diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
     mysql_purged_gtids_from_observation, original_revision,
 };
-mod transition;
 
 pub const MAX_DIAGNOSTIC_INPUTS: usize = 256;
 pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 21;
@@ -973,56 +965,8 @@ impl DiagnosticReport {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub struct DiagnosticRevision {
-    pub id: String,
-    pub controller_version: u32,
-    pub episode: DiagnosticEpisode,
-    pub previous_revision: Option<String>,
-    pub inputs: Vec<DiagnosticEvidenceRef>,
-    pub analyzed_at: String,
-    /// Present only when this transition installs a new immutable investigation event.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub investigation: Option<Box<DiagnosticInvestigationEvent>>,
-}
-impl DiagnosticRevision {
-    pub fn is_valid(&self) -> bool {
-        let revision = positive(&self.episode.revision);
-        let previous = self.previous_revision.as_deref().and_then(positive);
-        let ordered = match (revision, previous, &self.previous_revision) {
-            (Some(1), None, None) => true,
-            (Some(now), Some(before), Some(_)) => before.checked_add(1) == Some(now),
-            _ => false,
-        };
-        self.controller_version > 0
-            && self.episode.is_valid()
-            && ordered
-            && valid_utc_instant(&self.analyzed_at)
-            && self.investigation.as_ref().is_none_or(|event| {
-                event.matches_episode(&self.episode)
-                    && event.key().ok().as_deref() == self.episode.investigation_event.as_deref()
-            })
-            && (self.previous_revision.is_some()
-                || self.investigation.is_some()
-                || self.episode.investigation_event.is_none())
-            && self.inputs_are_valid()
-            && self.expected_id().is_ok_and(|expected| expected == self.id)
-    }
-    pub fn expected_id(&self) -> Result<String> {
-        digest_value(&(
-            "diagnostic-revision-v1",
-            self.controller_version,
-            &self.episode,
-            &self.previous_revision,
-            &self.inputs,
-            &self.investigation,
-        ))
-    }
-}
-
+pub type DiagnosticRevision =
+    culprit_protocol::diagnostic_revision::DiagnosticRevision<DiagnosticEpisode, DiagnosticInvestigationEvent>;
 pub type DiagnosticCheckpoint = culprit_protocol::DiagnosticCheckpoint<DiagnosticEpisode>;
 pub type DiagnosticCheckpointPart = culprit_protocol::DiagnosticCheckpointPart<DiagnosticEpisode>;
 

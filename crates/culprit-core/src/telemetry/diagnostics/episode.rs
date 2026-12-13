@@ -2,7 +2,7 @@
 use super::{
     ActivityCondition, ActivityRequestFocus, ActivityWaitFocus, CollectionTarget, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ObservationBounds,
-    PageWaitWriterFocus, Result, SourceReadStages, SourceState, digest_value, invalid, positive, valid_digest,
+    PageWaitWriterFocus, Result, SourceReadStages, SourceState, digest_value, invalid, valid_digest,
 };
 use crate::telemetry::{identity::activity_receipt_scope_id, source_read::MAX_SOURCE_READ_STAGES};
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle};
@@ -26,7 +26,7 @@ impl DiagnosticEpisode {
             && self.client_output_source_matches()
             && self.task_point_is_consistent()
             && self.original_point_is_consistent()
-            && positive(&self.revision).is_some()
+            && culprit_protocol::diagnostic_revision::revision_number(&self.revision).is_some()
             && ObservationBounds::new(&self.first_seen_at, &self.last_seen_at).is_some()
             && self.references_match_signal()
             && self.expected_id().is_ok_and(|expected| expected == self.id)
