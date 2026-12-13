@@ -10,7 +10,7 @@ import { ago } from "../lib/format";
 import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
 import { useStore } from "../lib/store";
-import { Sql } from "./Sql";
+import { Sql } from "@culpritsql/plan-viewer";
 import { serverName } from "../lib/engines";
 import { copyAndTell } from "../lib/clipboard";
 import { OpenFixInEditor } from "./OpenFixInEditor";

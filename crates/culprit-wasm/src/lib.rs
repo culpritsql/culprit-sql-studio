@@ -6,6 +6,9 @@ use culprit_portable_roster::{AnyNativePlan, BuiltinPlan, ExtendedEventsBatch, P
 use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
 
+mod editor;
+pub use editor::{editor_preview, prepare_captured_query, prepare_editor_sql};
+
 type Registrations = [PlanRegistration<AnyNativePlan, ExtendedEventsBatch>];
 
 fn plan_scope(registrations: &Registrations) -> PlanScope<'_, AnyNativePlan, ExtendedEventsBatch> {

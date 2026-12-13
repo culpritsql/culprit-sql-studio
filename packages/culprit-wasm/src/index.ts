@@ -21,8 +21,16 @@ import type { PayloadUnavailable } from "./models/PayloadUnavailable.js";
 import type { Plan } from "./models/Plan.js";
 import type { PlanDiff } from "./models/PlanDiff.js";
 
+import type { CapturedEditorQuery } from "./models/CapturedEditorQuery.js";
+import type { EditorPreview } from "./models/EditorPreview.js";
+import type { PreparedEditorSql } from "./models/PreparedEditorSql.js";
+import type { TablePreviewOptions } from "./models/TablePreviewOptions.js";
 export type {
   ActivityClient,
+  TablePreviewOptions,
+  PreparedEditorSql,
+  EditorPreview,
+  CapturedEditorQuery,
   CompareContext,
   CoreError,
   Deadlock,
@@ -79,6 +87,28 @@ function result<T>(encoded: string): T {
   const decoded = JSON.parse(encoded) as JsonResult<T>;
   if ("Err" in decoded) throw new ParserError(decoded.Err);
   return decoded.Ok;
+}
+
+/** Split using this engine's native defaults. The open hint never authorizes execution. */
+export function prepareEditorSql(engine: Engine, text: string, showWrites = false): PreparedEditorSql {
+  return result<PreparedEditorSql>(native.prepareEditorSqlJson(engine, text, showWrites));
+}
+
+/** Prepare workload text for editing without opening a connection or executing SQL. */
+export function prepareCapturedQuery(
+  engine: Engine,
+  text: string,
+  parameters?: string | null,
+  compiled?: string | null,
+): CapturedEditorQuery {
+  return result<CapturedEditorQuery>(
+    native.prepareCapturedQueryJson(engine, text, parameters ?? undefined, compiled ?? undefined),
+  );
+}
+
+/** Render a bounded preview and its effective row limit. Filters require a native workspace. */
+export function editorPreview(engine: Engine, options: TablePreviewOptions): EditorPreview | null {
+  return result<EditorPreview | null>(native.editorPreviewJson(engine, JSON.stringify(options)));
 }
 
 /** Parse only supplied text. An engine hint is checked by the existing strict native-format owner. */

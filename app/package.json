@@ -1,6 +1,7 @@
 {
   "name": "culprit-app",
   "private": true,
+  "workspaces": ["../packages/culprit-plan-viewer"],
   "version": "0.6.5",
   "type": "module",
   "scripts": {
@@ -19,6 +20,7 @@
     "@codemirror/language": "6.13.1",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.2",
+    "@culpritsql/plan-viewer": "workspace:*",
     "@tauri-apps/api": "2.13.0",
     "codemirror": "6.0.2",
     "@lezer/highlight": "1.2.5",

@@ -7,7 +7,7 @@ import type { Snapshot } from "../../gen/Snapshot";
 import type { TerminationHistory } from "../../gen/TerminationHistory";
 import { t } from "../../lib/i18n";
 import type { NativeEngineViews } from "../engine-registry";
-import { DocdbWork } from "./DocdbWork";
+import { DocdbWork } from "@culpritsql/plan-viewer";
 import { NodeResourcesView } from "./NodeResources";
 import { IndexKeyDetail, TableSignalFacts } from "./Placement";
 import { measuredStorageEntries } from "./query-measurements";

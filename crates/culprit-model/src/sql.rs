@@ -4,6 +4,9 @@ use crate::{dialect::lexical::skip_quoted_bytes, error_detail::LexError};
 
 pub use crate::dialect::lexical::{clean_identifier, identifier_parts};
 
+mod editor;
+pub use editor::{CapturedEditorQuery, PreparedEditorSql, prepare_captured_query, prepare_editor_sql};
+
 mod statement;
 pub use statement::{main_statement, statement_body, without_parameter_list};
 
@@ -166,8 +169,8 @@ mod inspect_ext;
 mod maintenance;
 #[cfg(not(culprit_browser_catalog))]
 mod predicate;
-#[cfg(not(culprit_browser_catalog))]
 mod preview;
+pub use preview::{ColumnSort, EditorPreview, SortDirection, TablePreviewOptions, unfiltered_editor_preview};
 #[cfg(not(culprit_browser_catalog))]
 mod session;
 
@@ -181,6 +184,6 @@ pub use maintenance::maintenance_statement_for_grammar;
 #[cfg(not(culprit_browser_catalog))]
 pub use predicate::same_predicate;
 #[cfg(not(culprit_browser_catalog))]
-pub use preview::{ColumnSort, SortDirection, TablePreview, TablePreviewOptions, table_preview_sql_for_grammar};
+pub use preview::{TablePreview, table_preview_sql_for_grammar};
 #[cfg(not(culprit_browser_catalog))]
 pub use session::is_session_statement;

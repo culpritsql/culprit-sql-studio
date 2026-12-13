@@ -1,6 +1,7 @@
 import { Bookmark } from "lucide-react";
 import type { ReactNode } from "react";
-import { LookToggle, PlanSurface, type PlanLook } from "../../components/PlanSurface";
+import { LookToggle, type PlanLook } from "@culpritsql/plan-viewer";
+import { PlanSurface } from "../../components/PlanSurface";
 import { NativeErrorDetail } from "../../components/NativeErrorDetail";
 import { ResultGrid } from "../../components/ResultGrid";
 import type { ResultSet } from "../../gen/ResultSet";

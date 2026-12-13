@@ -6,7 +6,7 @@ import { SOURCE_IDS } from "../lib/health-sources";
 import { t } from "../lib/i18n";
 import type { ReactNode } from "react";
 import type { SharedResourceIdentity } from "../gen/SharedResourceIdentity";
-import { DeadlockGraph } from "./DeadlockGraph";
+import { DeadlockGraph } from "@culpritsql/plan-viewer";
 import { ObservationList, ObservationSourceIssue, observationReadIssue } from "./ObservationList";
 
 export type NativeFailureViewEvidence = {

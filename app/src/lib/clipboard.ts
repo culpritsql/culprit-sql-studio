@@ -1,4 +1,4 @@
-import { bindPlanViewerClipboard } from "../../../packages/culprit-plan-viewer/src/host";
+import { bindPlanViewerClipboard } from "@culpritsql/plan-viewer";
 import { copyText } from "./api";
 import { t } from "./i18n";
 import { toast } from "./store";
