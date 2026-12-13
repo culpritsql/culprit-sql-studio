@@ -43,6 +43,29 @@ fn the_revision_requires_the_exact_latest_row_and_native_scope() {
 }
 
 #[test]
+fn revision_roles_can_repeat_an_original_but_cannot_disagree_on_its_payload_or_manifest() {
+    let mut revision = revision_with_distinct_observations();
+    revision.episode.peak = Some(revision.episode.first.clone());
+    revision.inputs.push(revision.episode.first.clone());
+    let saved = replay(revision);
+    assert!(saved.is_valid());
+    assert!(saved.referenced_evidence().is_ok());
+
+    let mut replaced = saved.clone();
+    replaced.episode.peak.as_mut().unwrap().payload_sha256 = digest(b"a different row at the same position");
+    let restored = replay(replaced);
+    assert!(!restored.is_valid());
+    assert!(restored.referenced_evidence().is_err());
+
+    let mut supplemental = saved;
+    supplemental.inputs[1].manifest_sha256 = digest(b"a conflicting capture manifest");
+    assert!(supplemental.inputs[1].is_valid());
+    let restored = replay(supplemental);
+    assert!(!restored.is_valid());
+    assert!(restored.referenced_evidence().is_err());
+}
+
+#[test]
 fn supplemental_receipts_preserve_recorded_order_but_must_be_unique_and_canonical() {
     let mut revision = revision_with_distinct_observations();
     assert_eq!(revision.inputs, std::slice::from_ref(&revision.episode.latest));
