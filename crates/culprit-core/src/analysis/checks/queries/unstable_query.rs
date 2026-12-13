@@ -362,6 +362,18 @@ mod tests {
         assert!(!f.summary.contains("inserted nothing"), "two rows a run: {}", f.summary);
     }
 
+    #[test]
+    fn insert_values_and_comments_cannot_supply_a_conflict_clause() {
+        for text in [
+            "INSERT INTO order_items (order_id, product_id, quantity) VALUES ($1, $2, 'x ON CONFLICT DO NOTHING')",
+            "INSERT INTO order_items (order_id, product_id, quantity) VALUES ($1, $2, $3) /* ON CONFLICT DO NOTHING */",
+            "INSERT INTO order_items (order_id, product_id, quantity) VALUES ($1, $2, $3), ($4, $5, $6) ON CONFLICT DO NOTHING",
+        ] {
+            let finding = unstable(unstable_insert(text));
+            assert!(!finding.summary.contains("inserted nothing"), "{}", finding.summary);
+        }
+    }
+
     // The aptabase reading: "Find what the slow runs wait for while they happen (Live…)" for slow runs that may number
     // 16 in 3.5 years. Too rare to catch live, the next ones are logged, the way settings are set on the server.
     #[test]

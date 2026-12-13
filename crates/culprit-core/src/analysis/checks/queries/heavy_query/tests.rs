@@ -1528,6 +1528,28 @@ fn with_triggers(mut s: Snapshot, triggers: &[&str]) -> Snapshot {
     s
 }
 
+#[test]
+fn a_write_never_inherits_a_trigger_from_a_same_named_table_in_another_schema() {
+    let mut snapshot =
+        with_triggers(pg_update_with("UPDATE public.products SET price = $1", |q| q.plan = None), &["live_audit:U"]);
+    let mut archive = snapshot.tables.iter().find(|table| table.name == "products").unwrap().clone();
+    archive.schema = "archive".into();
+    archive.storage.as_mut().unwrap().options = vec!["trigger=archive_audit:U".into()];
+    snapshot.tables.push(archive);
+    for (target, live, archived) in
+        [("archive.products", false, true), ("public.products", true, false), ("products", false, false)]
+    {
+        query_mut(&mut snapshot, UPDATE_ID).text = format!("UPDATE {target} SET price = $1");
+        for _ in 0..2 {
+            let query = snapshot.workload.as_ref().unwrap().query(UPDATE_ID).unwrap();
+            let finding = worded_query(&snapshot, query);
+            assert_eq!(finding.summary.contains("live_audit"), live, "{target}: {}", finding.summary);
+            assert_eq!(finding.summary.contains("archive_audit"), archived, "{target}: {}", finding.summary);
+            snapshot.tables.reverse();
+        }
+    }
+}
+
 fn slow_log(mut s: Snapshot) -> Snapshot {
     let w = s.workload.as_mut().unwrap();
     w.source = "slow query log".into();
