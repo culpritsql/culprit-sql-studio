@@ -53,9 +53,9 @@ pub use portable::*;
 pub use redact::{
     find_subplan_sentinel_with_stats, format_plan_ident_for_grammar, format_plan_relation_for_grammar, is_hex_hash,
     is_iso_timestamp, is_measurement, is_scanner_identifier, is_server_version, is_signed_int, is_unicode_format_char,
-    is_valid_decoded_plan_ident, is_valid_subplan_name, matches_plan_metric, plan_redaction_codes, redact_json_plan,
+    is_valid_decoded_plan_ident, is_valid_subplan_name, matches_plan_metric, plan_redaction_codes,
     redact_json_plan_for_policy, redact_json_plan_for_profile, redact_json_prop_for_profile,
-    redact_operator_description, redact_plan_expression_for_grammar, redact_text_plan, redact_text_plan_for_policy,
+    redact_operator_description, redact_plan_expression_for_grammar, redact_text_plan_for_policy,
     redact_text_plan_for_profile, sanitize_plan_index_hint, sanitize_plan_relation_name, sanitize_scanner_identifier,
     sanitize_scanner_identifier_keep, sanitize_sql_type_name, strip_expression_db_qualifiers,
 };

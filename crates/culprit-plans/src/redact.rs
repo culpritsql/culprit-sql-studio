@@ -480,23 +480,6 @@ fn redact_native_for_profile(raw: &str, plan: &PlanProfile, grammar: &GrammarPro
     culprit_model::plan::redact_text_plan_for_profile(raw, plan, grammar)
 }
 
-/// Redact a raw native plan document: XML plans delegate to the owner's XML handler, JSON and text plans use Model's
-/// portable redactors under the owner's grammar.
-pub fn redact_native(
-    raw: &str,
-    grammar: &GrammarProfile,
-    redact_xml: impl FnOnce(&str, &GrammarProfile) -> String,
-) -> String {
-    let trimmed = start_of_plan(raw);
-    if trimmed.starts_with('<') {
-        return redact_xml(raw, grammar);
-    }
-    if trimmed.starts_with(['{', '[']) {
-        return culprit_model::plan::redact_json_plan(raw, grammar).unwrap_or_else(|| "…".into());
-    }
-    culprit_model::plan::redact_text_plan(raw, grammar)
-}
-
 #[cfg(test)]
 pub(crate) fn test_double_quote_grammar() -> &'static culprit_model::GrammarProfile {
     &tests::TEST_GRAMMAR
@@ -609,7 +592,7 @@ mod tests {
         compilation_recheck_directive: None,
     };
 
-    static TEST_PLAN_PROFILE: PlanProfile = PlanProfile {
+    const TEST_PLAN_PROFILE: PlanProfile = PlanProfile {
         system_relation: |_, _, _| false,
         catalog_numbers: PlanCatalogNumbers { logical_table_row_estimates: false, parallel_settings: None },
         plan_work_threshold: |_| None,
@@ -775,23 +758,33 @@ mod tests {
     }
 
     #[test]
-    fn redact_native_routes_xml_to_callback_and_redacts_json_and_text_with_grammar() {
-        let xml = redact_native("<Plan><Stmt val='secret'/></Plan>", &TEST_GRAMMAR, |raw, _| {
-            assert!(raw.starts_with("<Plan>"));
-            "<Plan redacted='true'/>".into()
-        });
-        assert_eq!(xml, "<Plan redacted='true'/>");
+    fn native_plans_use_only_the_selected_owners_xml_handler_and_plan_vocabulary() {
+        static XML_PROFILE: PlanProfile = PlanProfile {
+            xml_plan_redaction: Some(&culprit_model::XmlPlanRedaction {
+                contains_markup: |raw| raw.contains("<Plan>"),
+                redact: |raw, grammar| {
+                    assert!(raw.contains("<Plan>"), "unexpected XML dispatch for {raw:?}");
+                    assert!(std::ptr::eq(grammar, &TEST_GRAMMAR));
+                    "<Plan redacted='true'/>".into()
+                },
+                is_document: |raw| raw == "<Plan redacted='true'/>",
+            }),
+            plan_json_keys: &[("Filter", codes::JSON_EXPR), ("Rows", codes::METRIC_UINT)],
+            ..TEST_PLAN_PROFILE
+        };
+        let policy = PlanPolicy { plan: &XML_PROFILE, ..test_policy() };
+        let raw = "<Plan><Stmt val='secret'/></Plan>";
+        assert_eq!(redact_native_in(raw, policy), "<Plan redacted='true'/>");
+        assert_eq!(redact_native_in(&format!("prefix {raw}"), policy), "<Plan redacted='true'/>");
+        assert_eq!(redact_native_in(raw, test_policy()), culprit_model::XmlPlanRedaction::WITHHELD);
 
-        let json = redact_native(r#"{"Filter":"code = 'SECRET-JSON'","Rows":10}"#, &TEST_GRAMMAR, |_, _| {
-            panic!("JSON must not invoke XML callback")
-        });
+        let json = redact_native_in(r#"{"Filter":"code = 'SECRET-JSON'","Rows":10}"#, policy);
         assert!(!json.contains("SECRET-JSON"));
-        assert!(json.contains("10"));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&json).unwrap()["Rows"], 10);
 
-        let text = redact_native("Seq Scan on orders (filter: email = 'SECRET-TEXT')", &TEST_GRAMMAR, |_, _| {
-            panic!("text must not invoke XML callback")
-        });
+        let text = redact_native_in("Seq Scan on orders (filter: email = 'SECRET-TEXT')", policy);
         assert!(!text.contains("SECRET-TEXT"));
+        assert_eq!(redact_native_in("Filter: (email = 'SECRET-TEXT')", policy), "Filter: (email = '?')");
     }
 
     #[test]
@@ -851,11 +844,11 @@ mod tests {
             "{\"Rows\": 3}\nFilter: (sensitive = 42)",
             &over_depth,
         ] {
-            assert_eq!(redact_native(raw, &TEST_GRAMMAR, |_, _| unreachable!()), "…");
+            assert_eq!(redact_native_in(raw, test_policy()), "…");
             assert_eq!(redact_native_for_profile(raw, &TEST_PLAN_PROFILE, &TEST_GRAMMAR), "…");
         }
         let admitted = format!("{}{}", "[".repeat(127), "]".repeat(127));
-        assert!(culprit_model::plan::redact_json_plan(&admitted, &TEST_GRAMMAR).is_some());
+        assert!(culprit_model::plan::redact_json_plan_for_policy(&admitted, &test_policy()).is_some());
     }
 
     fn bare_plan() -> PortablePlan {
