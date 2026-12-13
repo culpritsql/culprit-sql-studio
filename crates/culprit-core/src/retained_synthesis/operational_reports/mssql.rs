@@ -42,7 +42,7 @@ pub(super) fn task_space(read: &CapturedOperationalRead, access: EngineAccess) -
     let observations = task_allocations(rows, &database.database, &bounds)?;
     let source = culprit_model::coverage::read_outcome(coverage, observations.len(), read.read_complete)?;
     Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TaskSpace(Box::new(
-        culprit_core::analysis::task_space::explain(&observations, Some(&source), access)?,
+        culprit_mssql::request_work::task_space::report::explain(&observations, Some(&source), access.grammar())?,
     ))))
 }
 

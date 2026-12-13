@@ -73,7 +73,7 @@ async fn ordinary_user_allocation_without_current_context_cannot_borrow_a_peer_s
 async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_original_rows_once() {
     for (source, rows) in task_space_evidence_cases() {
         let coverage = &source.observation.snapshot().unwrap().sources[0];
-        let expected = culprit_core::analysis::task_space::explain(
+        let expected = culprit_mssql::request_work::task_space::report::explain(
             &observations(&rows),
             Some(&SourceOutcome {
                 source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
@@ -82,7 +82,8 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
             }),
             culprit_model::engine_access::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-            ),
+            )
+            .grammar(),
         )
         .unwrap();
         let mut scan: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();

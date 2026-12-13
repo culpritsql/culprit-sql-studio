@@ -36,7 +36,10 @@ pub mod request_memory;
 pub mod storage;
 pub mod suspect_pages;
 pub mod table_catalog;
-pub mod task_space;
+#[cfg(test)]
+mod task_space {
+    mod tests;
+}
 pub mod tempdb_metadata_memory;
 pub mod tuning;
 

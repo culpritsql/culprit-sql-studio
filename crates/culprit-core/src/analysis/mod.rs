@@ -48,7 +48,7 @@ pub use views::{
     memory_clerks, memory_failures, native_failures, page_server_reads, page_waits, performance_counters,
     query_runtime_fragments, query_store_definitions, query_wait_fragments, replication, request_memory,
     runtime_distributions, session_census, source_overhead, statement_grants, statement_work, storage, suspect_pages,
-    table_catalog, task_space, tempdb_metadata_memory, temporary_work, wait_counters, waits,
+    table_catalog, tempdb_metadata_memory, temporary_work, wait_counters, waits,
 };
 
 use std::sync::Arc;
