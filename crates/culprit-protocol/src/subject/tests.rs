@@ -28,6 +28,26 @@ fn native_resource_identity_keeps_namespace_kind_engine_and_generation() {
 }
 
 #[test]
+fn target_matching_requires_qualified_resource_identity_and_preserves_a_native_rename() {
+    let database = DatabaseIdentity::server(ENGINE, "app", "first.invalid", 1000, None);
+    let renamed = DatabaseIdentity::server(ENGINE, "renamed", "other.invalid", 1000, None);
+    assert!(!CollectionTarget::Database(database.clone()).same_resource(&renamed.clone().into()));
+
+    let mut original = database;
+    let mut alias = renamed;
+    original.incarnation = Some("native-42".into());
+    alias.incarnation = original.incarnation.clone();
+    let target = CollectionTarget::Database(original);
+    assert!(target.same_resource(&alias.clone().into()));
+    alias.engine = OTHER_ENGINE;
+    assert!(!target.same_resource(&alias.into()));
+
+    let unknown = CollectionTarget::Shared(resource(SharedResourceKind::Pool, ""));
+    assert!(unknown.telemetry_id().is_err());
+    assert!(!unknown.same_resource(&unknown));
+}
+
+#[test]
 fn shared_resources_never_provide_an_invented_database_context() {
     let target = CollectionTarget::Shared(resource(SharedResourceKind::Pool, "instance"));
     assert!(target.is_valid());

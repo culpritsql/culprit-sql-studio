@@ -44,9 +44,11 @@ macro_rules! native_answers {
                     $( Self::$variant(_) => $question::$identity, )+
                 }
             }
-            pub(in crate::telemetry::source_read) fn basis(&self) -> &culprit_protocol::DiagnosticEvidenceRef {
+            pub(in crate::telemetry::source_read) fn original(
+                &self,
+            ) -> (&culprit_protocol::DiagnosticEvidenceRef, &culprit_protocol::CollectionTarget) {
                 match self {
-                    $( Self::$variant(value) => &value.basis, )+
+                    $( Self::$variant(value) => (&value.basis, &value.basis_context.target), )+
                 }
             }
             pub(in crate::telemetry::source_read) fn result(&self) -> &culprit_protocol::DiagnosticCaptureRef {
@@ -74,12 +76,7 @@ pub enum SourceReadAnswer {
 }
 impl SourceReadAnswer {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        match self {
-            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
-            Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
-            Self::Postgres(_) => Some(crate::engines::admission_ids::POSTGRES),
-            Self::ReadableSecondaryRecovery(_) => None,
-        }
+        self.question().admission_owner()
     }
 
     pub fn is_valid(&self) -> bool {
@@ -98,14 +95,22 @@ impl SourceReadAnswer {
             Self::Mysql(answer) => SourceReadQuestion::Mysql(answer.question()),
         }
     }
-    pub fn basis(&self) -> &DiagnosticEvidenceRef {
+    fn original(&self) -> (&DiagnosticEvidenceRef, &culprit_protocol::CollectionTarget) {
         match self {
-            Self::ReadableSecondaryRecovery(value) => &value.basis,
-            Self::Mssql(answer) => answer.basis(),
-            Self::Postgres(answer) => answer.basis(),
-            Self::Mysql(answer) => &answer.metadata_lock().basis,
+            Self::ReadableSecondaryRecovery(value) => (&value.basis, &value.basis_context.target),
+            Self::Mssql(answer) => answer.original(),
+            Self::Postgres(answer) => answer.original(),
+            Self::Mysql(answer) => {
+                let value = answer.metadata_lock();
+                (&value.basis, &value.basis_context.target)
+            }
         }
     }
+
+    pub fn basis(&self) -> &DiagnosticEvidenceRef {
+        self.original().0
+    }
+
     pub fn result(&self) -> &DiagnosticCaptureRef {
         match self {
             Self::ReadableSecondaryRecovery(value) => &value.result,
@@ -123,9 +128,12 @@ impl SourceReadAnswer {
         }
     }
     pub fn matches_focus(&self, focus: &SourceReadFocus) -> bool {
-        self.is_valid()
-            && self.question() == focus.question
-            && self.basis() == focus.basis.as_ref()
+        let (basis, target) = self.original();
+        self.question() == focus.question
+            && basis == focus.basis.as_ref()
+            && focus.is_valid()
+            && self.is_valid()
+            && target.same_resource(&focus.target)
             && match self {
                 Self::ReadableSecondaryRecovery(_) => true,
                 Self::Mssql(answer) => answer.matches_participant(focus),

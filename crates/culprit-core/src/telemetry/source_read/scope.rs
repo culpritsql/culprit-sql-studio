@@ -130,6 +130,6 @@ impl SourceReadExecutionScope {
         }
     }
     pub fn matches_target(&self, target: &CollectionTarget) -> bool {
-        self.is_valid() && target.telemetry_id().ok() == self.target().telemetry_id().ok()
+        self.is_valid() && self.target().same_resource(target)
     }
 }
