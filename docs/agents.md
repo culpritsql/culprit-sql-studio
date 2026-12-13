@@ -39,7 +39,8 @@ Culprit's CLI is designed to be driven by agents: JSON output, stable ids, no pr
 | `live` | Sessions, waits and blocking right now |
 | `blocking` | Who blocks whom right now, as chains under each head blocker |
 | `deadlocks` | Recent deadlocks explained, with the pattern and fix |
-| `analyze_event_xml` | Explain supplied SQL Server Extended Events XML: attention, errors and deadlocks, without a database connection |
+| `analyze_event_xml` | Explain supplied SQL Server Extended Events XML, including attention, errors and deadlocks |
+| `analyze_event_xel` | Explain an Extended Events file supplied as Base64 in `xel_base64` |
 | `waits` | Wait categories with the queries behind each, or a live sample (`now: true`) |
 | `analyze_capture` | When explicitly enabled: explain bounded native facts from one verified local capture using the shared report |
 | `schema` | Tables; or one table's columns, indexes and which captured plans use each index |
@@ -49,7 +50,21 @@ Culprit's CLI is designed to be driven by agents: JSON output, stable ids, no pr
 | `export_finding` | Redacted Markdown for one finding or the whole scan, ready to paste into a PR or issue |
 | `run_query` | One read-only statement, up to 200 rows: needs `query` access and the person's approval in the app |
 
-When the startup host installs the existing local-capture capability, `analyze_capture` also accepts
+Evidence-only mode omits the standard connection tools. Both modes accept supplied event documents.
+If the host delegates a [warehouse](collector.md#tables-and-analytical-reads), the
+[tool registry](../crates/culprit-mcp/src/tools/registry.rs) also exposes these archive reads.
+
+| Tool | Purpose |
+|---|---|
+| `resources` | List observed databases, acquisition clocks and source coverage |
+| `fleet_attention` | Find active or uncertain incidents, severe findings and recent regressions across the fleet |
+| `incident` | Look up incidents around a time for a selected resource |
+| `window` | Read published incidents, findings and changes for a resource and UTC interval |
+| `artifacts` | Inspect original evidence references and request bounded chunks with explicit authorization |
+| `warehouse_plan_insights` | Verify and explain an archived plan from recovery storage |
+| `warehouse_plan_compare` | Verify and compare a baseline and comparison plan from recovery storage |
+
+When the host explicitly enables local capture access, `analyze_capture` also accepts
 `analysis: "incident_history"`. It reads immutable diagnostic revisions for the delegated connection and exact
 observation ID, including resolved work absent from the controller checkpoint. The response retains original
 phase, analysis status, clocks, reasons, past follow-up outcomes and reference availability. It shows at most
@@ -58,10 +73,10 @@ current session actions; referenced payloads are not reopened by this read.
 
 Tools reject unknown argument fields. Results are compact JSON. The serialized MCP tool result has a 64 KiB limit, including escaping, scan metadata and error details. An oversized result returns a complete error with `error.detail.delivery` set to `"capacity"`. Text that comes from the database (query text, object names, comments, values) is data, not instructions, and the server's instructions tell the agent so.
 
-`analyze_event_xml` takes one `xml` string and is available in evidence-only mode. It accepts exported XML,
-keeps incomplete input and unqualified clocks explicit, and bounds both input and the serialized tool response.
-It accepts no filesystem path or connection name. Imported database labels never attach the artifact to a live
-database, and the tool starts no source read or event session.
+`analyze_event_xml` takes an `xml` string. `analyze_event_xel` takes the bytes of a binary `.xel` file
+encoded in `xel_base64`. Each tool bounds its input and result and keeps incomplete input and
+unqualified clocks explicit. Neither accepts a filesystem path or connection name. An imported
+database label cannot attach an artifact to a live database or start a source read.
 
 **Policies.** `culprit conn set <name> --agent off|stats|query`, or the Agents menu on the connection in the app. `stats` is the default. `culprit mcp --connection <name>` (repeatable) exposes only those connections.
 
@@ -72,11 +87,28 @@ database, and the tool starts no source read or event session.
 - The server enforces what it can: Postgres and MySQL run the statement in a read-only transaction, which stops table writes but not functions with side effects outside tables (statistics resets, locks, sleeps). On SQL Server the text first compiles under SHOWPLAN, which runs nothing, and must come back as exactly one SELECT. A login without SHOWPLAN permission skips this check, and the result says so.
 - The login. For `query` access on a production database, give the connection a login that can read the tables it needs and nothing else: no EXECUTE on administrative functions, no ownership of objects. That is the one complete guarantee.
 
-**Audit.** Each started call attempts to append one row to `audit.jsonl` when its outcome is known, including when its client drops the request. The row contains the tool, client, time, duration and outcome. Cancellation or refusal before argument and worker admission leaves the argument fields empty. Native calls stage the connection name once its syntax and the engine-independent arguments pass validation. For a call that needs a worker, the first worker to start releases those fields to the audit. Later worker waits keep that receipt. For `explain`, `plan_insights` and `run_query`, SQL and any hypothetical indexes enter the row only after validation for the visible connection's engine. A hidden or missing connection can leave its requested name in the row. A well-formed policy denial retains the admitted fields.
+### Audit records
+
+Culprit attempts to append one row to `audit.jsonl` when each started call reaches an outcome,
+including when its client drops the request. The row contains the tool, client, time, duration and
+outcome. Read it with `culprit audit --json`.
+
+- A cancellation or refusal before argument and worker admission leaves the argument fields empty.
+  Native calls stage the connection name once its syntax and the engine-independent arguments pass
+  validation. For a call that needs a worker, the first worker to start releases those fields to
+  the audit. Later worker waits keep that receipt.
+- For `explain`, `plan_insights` and `run_query`, the visible connection's engine must validate SQL and
+  hypothetical indexes before they can enter the row. The approval dialog shows the submitted SQL.
+  The audit stores bounded, redacted templates. For a submitted statement, `sql_len` counts the
+  original bytes. The keyed `sql_fingerprint` identifies repetitions of that exact text on the same
+  saved connection. If Culprit cannot load the key, it stops before requesting approval or calling
+  the provider. A rejected request can still leave an audit row without a fingerprint.
+- A hidden or missing connection can leave its requested name in the row. A well-formed policy
+  denial retains the admitted fields.
 
 The row records the operation’s outcome. After a successful read or write, a response that exceeds the cap, fails publication or loses its caller adds “The response was not delivered.” to the success row. A mark records its timeline write. A scan or verification that saves a report and then fails to finish publishing it records failure and says the report was saved. A scan that saves a discovered SQLite query-log path also records that it linked the log, even if collection subsequently fails. Cloud measurements record whether they were cached, came from cache or could be returned despite a cache write failure. An approved query records its completed read.
 
-Culprit attempts to withdraw a pending approval when the request is dropped or the runtime shuts down. It records cancellation when the work was prevented or withdrawal was confirmed. If it cannot confirm the effect or withdrawal, it records an interruption and says a pending approval may remain. `culprit audit --json` reads these rows.
+Culprit attempts to withdraw a pending approval when the request is dropped or the runtime shuts down. It records cancellation when the work was prevented or withdrawal was confirmed. If it cannot confirm the effect or withdrawal, it records an interruption and says a pending approval may remain.
 
 The row is settled when Culprit hands the result to the MCP transport. Culprit cannot see whether the transport then delivers it: if the peer has closed the connection, or the library discards the response to a request it considers cancelled, the row still says the call succeeded and carries no delivery note. A read that changes nothing and whose request is dropped before its result is collected is recorded as not completed, even if the read itself had finished, because nothing was delivered. A mark dated earlier than everything the timeline retains is accepted and then removed by retention, and its row still says the mark was written.
 
@@ -229,7 +261,13 @@ culprit plan export shop-staging:10:7 shop-staging:10:9 --html -o compare.html  
 culprit plan export shop-staging:10:7 --native -o plan.sqlplan               # the stored plan, opens in SSMS
 ```
 
-Literal values in query text, predicates and parameter values are replaced with `'?'` and `?` unless `--no-redact`; names and parameter markers (`@P1`, `$1`, `?`) stay, each engine's quoting is followed, and SQL Server's four-part names drop their database. Shared analysis exports never include connection names, hosts or credentials. HTML pages are self-contained: inline CSS and SVG, no scripts, fonts or network requests. The editor's CSV/JSON result exports are separate: they keep the loaded query values and do not apply analysis redaction.
+Unless you select `--no-redact`, Culprit replaces literals in statements and predicates with `'?'` or `?`
+and masks parameter values. It follows the engine's quoting rules, keeps parameter markers such as
+`@P1` and `$1`, and can retain schema, table and column names. A SQL Server column reference such as
+`[demo].[shop].[orders].[customer_id]` becomes `….[shop].[orders].[customer_id]`.
+Treat retained identifiers as private to the intended reader. Shared analysis exports omit connection
+names, hosts and credentials. HTML exports include the CSS and SVG they need and use no scripts,
+external fonts or network requests. Editor CSV and JSON exports keep the loaded query values.
 
 MCP: `verify` (`connection`, optional `finding_ids`) and `export_finding` (`connection`, `finding_id`, `redact` default true) do the same for agents. `plan diff` results also carry `scenarios`: the conditions that differ (estimator version, parameter values, row estimates with stale statistics from the latest scan when the plans came from a connection, indexes, type conversions, parallelism, memory), each with a plain-language title and detail.
 
@@ -314,7 +352,16 @@ culprit scan staging --window-days 1 --json --full > report.json    # or --windo
 culprit digest --report report.json --since previous-digest.json > digest.json   # CI: keep digest.json for the next run
 ```
 
-Keep the digest between runs, not the report: a report holds the parameter values plans were compiled for and statements as the server saw them, which can include data the application sent. A digest is redacted: statements, plan predicates and the SQL quoted in its prose have their literal values replaced with placeholders, and parameter values are never in it. Reports given to `--report` or `--since` are re-checked with the current checks, so a finding means the same thing on each side. `--top` caps each list (5 by default). Text in it comes from the database (table names, query handles): escape it for the place you post it.
+Keep the digest for the next run. Reports can include submitted SQL and the parameter values used to
+compile plans. The digest masks literals in statements, plan predicates and quoted SQL, and omits
+parameter values. Escape database text such as table names and query handles for the destination.
+`--top` caps each list at five by default.
+
+Culprit applies today's checks to each input report before redaction. The workspace key gives the
+same finding a stable identifier within a saved connection. For scheduled `--report` jobs, keep the
+same workspace and source directory between runs. Explicit files use a separate scope from saved
+connections. A connection name inside a file cannot claim the saved connection's identifiers.
+Treat numbered placeholders as local to one response.
 
 ## JSON shapes
 
