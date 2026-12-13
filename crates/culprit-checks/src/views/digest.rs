@@ -376,6 +376,18 @@ pub fn deadlocks(
     top: usize,
     preview: impl Fn(&str) -> String,
 ) -> DigestDeadlocksOutput {
+    projected_deadlocks(report, report, missing_note, previous_at, top, preview)
+}
+
+/// Group by the original evidence. Distinct tables can share a display placeholder.
+pub fn projected_deadlocks(
+    report: Option<&DeadlockReport>,
+    original: Option<&DeadlockReport>,
+    missing_note: Option<String>,
+    previous_at: Option<&str>,
+    top: usize,
+    preview: impl Fn(&str) -> String,
+) -> DigestDeadlocksOutput {
     let Some(d) = report else {
         return DigestDeadlocksOutput {
             note: Some(missing_note.unwrap_or_else(|| t!("view.digest.deadlocks.none_exposed"))),
@@ -401,11 +413,14 @@ pub fn deadlocks(
     // Database membership belongs to the original source scope, never to participant labels.
     let ours: Vec<&Deadlock> = d.deadlocks.iter().collect();
     // Most recent first, so each group's first deadlock is its latest.
-    for dl in &ours {
-        let mut tables = dl.objects.clone();
-        tables.sort();
+    let mut group_index = std::collections::BTreeMap::new();
+    for (index, dl) in ours.iter().enumerate() {
+        let source = original.and_then(|source| source.deadlocks.get(index)).unwrap_or(dl);
+        let mut identities: Vec<_> = source.objects.iter().collect();
+        identities.sort();
         let name = pattern_name(dl.pattern);
-        if let Some(g) = groups.iter_mut().find(|g| g.pattern == name && g.tables == tables) {
+        let position = *group_index.entry((name, identities)).or_insert(groups.len());
+        if let Some(g) = groups.get_mut(position) {
             g.count += 1;
             if at(&dl.at) > at(&g.latest_at) {
                 g.latest_at = dl.at.clone();
@@ -427,6 +442,8 @@ pub fn deadlocks(
                 lock_modes.push(mode);
             }
         }
+        let mut tables = dl.objects.clone();
+        tables.sort();
         groups.push(DigestDeadlockPatternOutput {
             pattern: name.into(),
             label: dl.pattern.label(),

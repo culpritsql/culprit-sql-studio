@@ -330,54 +330,32 @@ pub(crate) fn admitted_selection<T>(
     )
 }
 
-pub(crate) fn shared_in(
-    input: Input,
+/// Admission of retained input is independent of the decision already made on that input.
+pub(crate) fn validate_export_input(report: &Report, roster: &culprit_model::Roster) -> culprit_model::Result<()> {
+    let source = report.analysis_input();
+    let owner = roster.require(&source.server.engine)?;
+    culprit_core::ResolvedSnapshot::open_prioritizing_plan_owners(source, roster, owner)?;
+    if let Some(provenance) = &report.provenance {
+        RetainedReplay { baselines: provenance.baselines.clone(), ..Default::default() }.validate_baselines(source)?;
+    }
+    Ok(())
+}
+
+/// A digest is decided exactly once, on the admitted original observations.
+/// Private replay attachments do not participate in the decision or leave this boundary.
+pub(crate) fn digest_source(
+    mut input: Input,
     extra: &[Arc<dyn Check>],
     roster: &culprit_model::Roster,
     engine: culprit_model::ResolvedEngine,
 ) -> culprit_model::error::Result<Report> {
     input.validate_retained_baselines()?;
-    let snapshot = culprit_core::ResolvedSnapshot::open_prioritizing_plan_owners(&input.snapshot, roster, engine)?;
-    let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
-    admitted_shared(input, redacted, extra, roster, engine)
-}
-
-pub(crate) fn admitted_shared(
-    input: Input,
-    redacted: Snapshot,
-    extra: &[Arc<dyn Check>],
-    roster: &culprit_model::Roster,
-    engine: culprit_model::ResolvedEngine,
-) -> culprit_model::error::Result<Report> {
-    admitted(share_input(input, redacted), extra, roster, engine)
-}
-
-fn share_input(mut input: Input, redacted: Snapshot) -> Input {
-    input.finding_ingress = None;
-    let snapshot_stamps = input.snapshot.redaction_stamps.take();
-    let fallback = snapshot_stamps.as_ref().map(culprit_model::RedactionStamps::lookup).unwrap_or_default();
-    // Retaining the unredacted collection would bypass the redaction boundary.
-    *input.snapshot = redacted;
+    culprit_core::ResolvedSnapshot::open_prioritizing_plan_owners(&input.snapshot, roster, engine)?;
     input.retained.collected = None;
     input.retained.recorded_changes.clear();
-    let database = input.snapshot.database_identity();
-    for reference in &mut input.retained.baselines {
-        culprit_model::redact::redact_baseline_with(reference, &fallback);
-    }
-    // Unstamped detached inputs cannot prove baseline identity after redaction; drop uncomparable entries
-    // rather than failing after the unredacted baselines already passed validation.
-    input.retained.baselines.retain(|reference| {
-        if reference.purpose != BaselinePurpose::IndexAge {
-            return true;
-        }
-        reference
-            .scan
-            .database
-            .iter()
-            .chain(reference.measurement.iter().map(|m| &m.database))
-            .all(|basis| basis.comparison(&database).allows_comparison())
-    });
-    input
+    let mut report = admitted(input, extra, roster, engine)?;
+    report.evidence = None;
+    Ok(report)
 }
 
 impl Input {

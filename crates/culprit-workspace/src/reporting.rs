@@ -2,6 +2,7 @@
 //! and optional redaction keys. It never opens a provider.
 
 use crate::{ReportSummary, analysis, export, redaction_ingress::RedactionIngress, reports, store::Paths};
+use culprit_core::analysis::DigestView;
 use culprit_core::{Check, CheckEngines, Drift, Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
 use culprit_model::{
     EngineRefusal, Roster,
@@ -503,9 +504,7 @@ impl Reports<'_> {
         options: DigestOptions<'_>,
     ) -> Result<(culprit_core::Digest, culprit_model::ResolvedEngine)> {
         let DigestOptions { name, report, since, top, top_queries } = options;
-        // A digest is posted where the database's data must not go: every report it reads is checked again from its
-        // redacted snapshot, so titles, headlines and details can only quote SQL the lexer has already redacted.
-        let recheck = |(input, engine)| analysis::shared_in(input, self.checks, self.roster, engine);
+        let analyze = |(input, engine)| analysis::digest_source(input, self.checks, self.roster, engine);
         // Offline replay is limited to explicit files. It detaches all incoming
         // tokens and never acquires the identity of a saved connection.
         if self.secrets.is_none() && report.is_none() && name.is_some() {
@@ -606,46 +605,42 @@ impl Reports<'_> {
             input.bind_redaction_tokens(ingress.as_ref());
         }
         let masker = ingress.map(IdentityMasker::keyed);
-        let finish = |report: &Report, digest, previous: Option<&Report>| {
-            with_details_in(report, digest, self.roster, current_engine, masker.as_ref(), previous)
-                .map(|digest| (digest, current_engine))
-        };
-        if let Some(mut previous) = previous_digest {
-            // A digest has no per-index native owner/reset proof and must not borrow a saved scan's baseline.
+        let previous = previous_rebased.map(analyze).transpose()?;
+        if previous_digest.is_some() {
+            // An imported digest has no native proof for a per-index baseline.
             current.snapshot.escalations_before = None;
-            let current = recheck((current, current_engine))?;
-            digest_publication::resolve_prior_ids(&mut previous, &current, masker.as_ref())?;
-            let mut digest =
-                culprit_core::analysis::digest_since_in(&current, &previous, top, top_queries, engine, plans)?;
-            digest_baseline::publish_fixed(&mut digest, self.roster);
-            return finish(&current, digest, None);
-        }
-        let previous = previous_rebased.map(recheck).transpose()?;
-        if let Some(previous) = &previous {
-            // `previous` has been through the redaction: its location only equals this scan's redacted one.
-            current.validate_retained_baselines()?;
-            let snapshot =
-                ResolvedSnapshot::open_prioritizing_plan_owners(&current.snapshot, self.roster, current_engine)?;
-            let mut redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
+        } else if let Some(previous) = &previous {
             if unbased || since.is_some() {
-                redacted.escalations_before = previous
+                current.snapshot.escalations_before = previous
                     .snapshot
-                    .report_comparison(&redacted)
+                    .report_comparison(&current.snapshot)
                     .allows_comparison()
-                    .then(|| culprit_core::EscalationBaseline::from_scan(&previous.snapshot, &redacted))
+                    .then(|| culprit_core::EscalationBaseline::from_scan(&previous.snapshot, &current.snapshot))
                     .flatten();
             }
-            if redacted.evictions_before.is_none() {
-                redacted.evictions_before =
-                    culprit_core::analysis::history::eviction_comparison(&previous.snapshot, &redacted);
+            if current.snapshot.evictions_before.is_none() {
+                current.snapshot.evictions_before =
+                    culprit_core::analysis::history::eviction_comparison(&previous.snapshot, &current.snapshot);
             }
-            let current = analysis::admitted_shared(current, redacted, self.checks, self.roster, current_engine)?;
-            let digest = culprit_core::analysis::digest_in(&current, Some(previous), top, top_queries, engine, plans)?;
-            return finish(&current, digest, Some(previous));
         }
-        let current = recheck((current, current_engine))?;
-        let digest = culprit_core::analysis::digest_in(&current, None, top, top_queries, engine, plans)?;
-        finish(&current, digest, None)
+        let current = analyze((current, current_engine))?;
+        let source = resolve_report(&current, self.roster)?;
+        let view = DigestView::redacted(&source)?;
+        let advice = digest_advice(&source, engine, plans)?;
+        let digest = if let Some(mut baseline) = previous_digest {
+            digest_publication::resolve_prior_ids(&mut baseline, &current, view.snapshot(), masker.as_ref())?;
+            let mut digest = view.since(&baseline, top, top_queries, engine, advice)?;
+            digest_baseline::publish_fixed(&mut digest, self.roster);
+            digest
+        } else {
+            let previous = previous
+                .as_ref()
+                .map(|report| DigestView::redacted(&resolve_report(report, self.roster)?))
+                .transpose()?;
+            view.digest(previous.as_ref(), top, top_queries, engine, advice)?
+        };
+        let digest = with_details_in(&source, &view, digest, masker.as_ref(), previous.as_ref())?;
+        Ok((digest, current_engine))
     }
 
     /// Run the advisor against the selected saved scan. Exact display selections include query previews.
@@ -818,26 +813,30 @@ pub(crate) fn no_saved_report(name: &str) -> Error {
     Error::not_found(t!("engine.no_saved_report", name = name)).with_hint(t!("engine.scan_first", name = name))
 }
 
-/// Each top finding in full, for a consumer that posts the details (a thread per finding). `report` is checked from a
-/// redacted snapshot (see [`Reports::digest`]).
+/// The advisor selects candidates on the original evidence. Its private finding links
+/// survive this projection until each row receives its final scoped selector.
+fn digest_advice(
+    report: &ResolvedReport<'_>,
+    engine: EngineAccess,
+    plans: CheckPlans<'_>,
+) -> Result<culprit_core::IndexAdvice> {
+    let mut advice = culprit_core::analysis::index_advice_in(report.wire(), engine, plans)?;
+    crate::presentation::disclosure::digest_advice(&mut advice, report.snapshot())?;
+    Ok(advice)
+}
+
+/// Render the selected original findings with the same disclosure policy as an export.
 fn with_details_in(
-    report: &Report,
+    source: &ResolvedReport<'_>,
+    view: &DigestView<'_>,
     mut digest: culprit_core::Digest,
-    roster: &Roster,
-    engine: culprit_model::ResolvedEngine,
     masker: Option<&IdentityMasker<'_>>,
     previous: Option<&Report>,
 ) -> Result<culprit_core::Digest> {
-    let snapshot = ResolvedSnapshot::open(&report.snapshot, roster, engine)?;
     for item in &mut digest.top {
-        item.detail = report
-            .findings
-            .iter()
-            .find(|f| f.id == item.id.as_str())
-            .map(|finding| export::finding_detail_shared_in(report, finding, &snapshot))
-            .transpose()?;
+        item.detail = Some(export::finding_detail_shared_in(view, &item.id, source.snapshot())?);
     }
-    digest_publication::project(&mut digest, report, engine, masker, previous)?;
+    digest_publication::project(&mut digest, source.wire(), source.snapshot().engine(), masker, previous)?;
     Ok(digest)
 }
 

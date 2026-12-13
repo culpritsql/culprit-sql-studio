@@ -20,7 +20,6 @@ fn severity(f: &Finding) -> &'static str {
     }
 }
 
-/// `shared` is the report checked from its redacted snapshot when the export redacts (see `shared_report`).
 fn finding_body(
     out: &mut String,
     export: &ReportExport<'_>,
@@ -32,6 +31,7 @@ fn finding_body(
     let s = &report.snapshot;
     let options = export.options;
     let public_id = export.finding_id(finding);
+    let verify_after_rescan = culprit_core::analysis::gone_after_rescan(report, finding);
     let finding = &*export.finding(finding)?;
     let _ = write!(out, r#"<section class="finding"><{level}>{}</{level}>"#, escape(&finding.title));
     let _ = write!(
@@ -150,7 +150,7 @@ fn finding_body(
             let _ = write!(out, "<li>{}</li>", escape(step));
         }
         // Only where a re-scan can show it gone: not for statements that stopped, nor on running totals.
-        if culprit_core::analysis::gone_after_rescan(export.published_report(), finding) {
+        if verify_after_rescan {
             let command = format!("<code>culprit verify &lt;connection&gt; {}</code>", escape(&public_id));
             let _ = write!(out, "<li>{}</li>", t!("engine.export.page.verify_after", command = command));
         }

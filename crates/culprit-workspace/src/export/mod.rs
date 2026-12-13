@@ -13,21 +13,8 @@ pub(crate) use markdown::finding_detail_shared_in;
 pub use markdown::{finding_detail_in, finding_markdown_in, report_markdown_in, verification_markdown};
 use std::borrow::Cow;
 
-fn keep_rechecked_fix(mut redacted: Finding, rechecked: Option<&Finding>) -> Finding {
-    // Rechecked fixes were generated from already redacted evidence. Keep their safe SQL constants and syntax;
-    // masking them again would turn executable settings and diagnostic scripts into placeholder SQL.
-    // A plugin finding the recheck cannot reproduce retains the full fallback redaction, including its fix SQL.
-    if let Some(source) = rechecked
-        && let (Some(fix), Some(original)) = (&mut redacted.fix, &source.fix)
-    {
-        fix.sql = original.sql.clone();
-    }
-    redacted
-}
-
 struct ReportExport<'a> {
     report: &'a Report,
-    shared: Option<Report>,
     identities: Option<IdentityMasker<'a>>,
     snapshot: ResolvedSnapshot<'a>,
     options: &'a ExportOptions,
@@ -35,22 +22,11 @@ struct ReportExport<'a> {
 
 impl<'a> ReportExport<'a> {
     fn new(report: &'a Report, snapshot: ResolvedSnapshot<'a>, options: &'a ExportOptions) -> Result<Self> {
-        let shared = if options.redact {
-            Some(crate::analysis::shared_in(
-                report.clone().into(),
-                &[],
-                snapshot.roster(),
-                snapshot.roster().require(&report.analysis_input().server.engine)?,
-            )?)
-        } else {
-            None
-        };
+        if options.redact {
+            crate::analysis::validate_export_input(report, snapshot.roster())?;
+        }
         let identities = options.redact.then(|| IdentityMasker::for_report(report));
-        Ok(Self { report, shared, identities, snapshot, options })
-    }
-
-    fn published_report(&self) -> &Report {
-        self.shared.as_ref().unwrap_or(self.report)
+        Ok(Self { report, identities, snapshot, options })
     }
 
     fn finding_id(&self, finding: &Finding) -> String {
@@ -61,10 +37,11 @@ impl<'a> ReportExport<'a> {
     }
 
     fn finding<'f>(&self, finding: &'f Finding) -> Result<Cow<'f, Finding>> {
-        let Some(shared) = &self.shared else { return Ok(Cow::Borrowed(finding)) };
-        let rechecked = shared.findings.iter().find(|f| f.id == finding.id);
-        let redacted = culprit_core::redact::redact_finding_in(rechecked.unwrap_or(finding), &self.snapshot)?;
-        Ok(Cow::Owned(keep_rechecked_fix(redacted, rechecked)))
+        if self.options.redact {
+            culprit_core::redact::redact_finding_in(finding, &self.snapshot).map(Cow::Owned)
+        } else {
+            Ok(Cow::Borrowed(finding))
+        }
     }
 
     fn plan_view<'p>(&self, plan: &'p Plan) -> Result<PlanView<'p>> {
@@ -107,12 +84,14 @@ pub(crate) fn finding_file_in(
 ) -> Result<ExportFile> {
     let export = ReportExport::new(report.wire(), *report.snapshot(), options)?;
     let stem = if options.redact {
-        // The built-in recheck establishes the producer independently of the saved check field.
-        export
-            .shared
-            .as_ref()
-            .and_then(|report| report.findings.iter().find(|f| f.id == finding.id && f.check == finding.check))
-            .map_or_else(|| "finding".into(), |finding| file_stem(&finding.check))
+        // A filename may use a registered check identifier, never an arbitrary saved label.
+        if culprit_core::analysis::is_builtin_check_id(&finding.check)
+            && report.wire().findings.iter().any(|member| member.id == finding.id && member.check == finding.check)
+        {
+            file_stem(&finding.check)
+        } else {
+            "finding".into()
+        }
     } else {
         file_stem(&finding.title)
     };
@@ -203,8 +182,13 @@ pub(crate) fn exported_at() -> String {
 }
 
 fn server_line(export: &ReportExport<'_>) -> String {
-    let s = &export.published_report().snapshot;
-    t!("engine.export.server_line", product = &s.server.product, environment = s.environment.as_str())
+    let snapshot = &export.report.snapshot;
+    let product = if export.options.redact {
+        crate::presentation::disclosure::sanitize_product_label(&snapshot.server.product, export.snapshot.engine())
+    } else {
+        snapshot.server.product.clone()
+    };
+    t!("engine.export.server_line", product = &product, environment = snapshot.environment.as_str())
 }
 
 #[cfg(test)]

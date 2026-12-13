@@ -893,6 +893,7 @@ pub(crate) fn project_advice_relation(schema: &mut String, table: &mut String, p
 }
 
 mod advisor;
+pub(crate) use advisor::digest_advice;
 pub use advisor::index_advice;
 
 /// One shared disclosure projection for [`culprit_core::Verification`] across MCP, CLI, and Markdown export.

@@ -430,20 +430,17 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
         ("pg-demo.report.json", engine_ids::POSTGRES),
         ("mysql-demo.report.json", engine_ids::MYSQL),
     ] {
-        // Read the way a saved report is opened now: with today's checks, which the export runs too.
+        // A saved scan is analysed once. An export must preserve those exact decisions.
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
         let report = culprit_core::analysis::analyze_admitted(report(file).snapshot, &[], &roster, owner).unwrap();
         let admitted = crate::fixture_admission::admit_report(&report);
-        let shared_input = culprit_core::redact::redact_snapshot_in(admitted.snapshot()).unwrap();
-        let shared = crate::fixture_admission::analyze_fixture(shared_input);
         let masker = culprit_workspace::presentation::mask::IdentityMasker::for_report(&report);
         for finding in &report.findings {
             use culprit_plans::export::{markdown::text, svg::escape};
             use culprit_workspace::presentation::mask::mask_finding_id_for_redaction;
 
-            let checked = shared.findings.iter().find(|f| f.id == finding.id).unwrap_or(finding);
-            let public = culprit_core::redact::redact_finding_in(checked, admitted.snapshot()).unwrap();
+            let public = culprit_core::redact::redact_finding_in(finding, admitted.snapshot()).unwrap();
             let public_id = mask_finding_id_for_redaction(finding, &masker);
             let options = ExportOptions::default();
             let markdown = export::finding_markdown_in(&admitted, finding, &options).unwrap();
@@ -463,7 +460,7 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
             }
 
             // Only a subsequent scan that can establish resolution gets a verification command.
-            let expected = !public.verify.is_empty() && culprit_core::analysis::gone_after_rescan(&shared, &public);
+            let expected = !public.verify.is_empty() && culprit_core::analysis::gone_after_rescan(&report, finding);
             assert_eq!(
                 markdown.contains(&format!("`culprit verify <connection> {public_id}`")),
                 expected,
