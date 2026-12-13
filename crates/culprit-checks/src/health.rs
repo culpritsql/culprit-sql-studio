@@ -101,6 +101,7 @@ pub fn normalize_pressure_signals(
     }
     let counted = uptime_hours.is_some_and(|h| h >= RATE_MIN_HOURS);
     for s in signals {
+        s.render_messages();
         let rule = find_rule(&s.key);
         if let Some(label_key) = rule.and_then(|rule| rule.label) {
             let label = Message::catalog(label_key, &[]);

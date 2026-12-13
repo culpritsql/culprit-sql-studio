@@ -206,6 +206,48 @@ mod tests {
     }
 
     #[test]
+    fn signal_context_uses_the_reader_language_and_preserves_legacy_captures() {
+        let minimum = 1_200.0;
+        let signal = Signal::new(
+            culprit_model::resources::signal_id::COMPILATION_WAITING,
+            culprit_model::message!(
+                "provider.mssql.signal.compilation_waiting",
+                minimum = culprit_model::i18n::MessageValue::Duration(minimum)
+            ),
+            1.0,
+            SignalUnit::Count,
+            SignalScope::Now,
+        )
+        .with_context(culprit_model::message!(
+            "provider.mssql.signal.compilation_waiting.context",
+            minimum = culprit_model::i18n::MessageValue::Duration(minimum)
+        ));
+        assert!(signal.healthy.is_none());
+        let mut stored = serde_json::to_value(&signal).unwrap();
+        let recovered = serde_json::from_value::<Signal>(stored.clone()).unwrap();
+        stored.as_object_mut().unwrap().remove("healthy_message");
+        stored["healthy"] = "legacy explanation".into();
+        let old = serde_json::from_value::<Signal>(stored.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&old).unwrap(), stored);
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
+        snapshot.pressure = Some(Pressure {
+            base: culprit_model::resources::Pressure { signals: vec![recovered, old], ..Default::default() },
+            ..Default::default()
+        });
+        for language in ["fr", "en", "de", "en"] {
+            culprit_model::i18n::scope(language, || {
+                grade_on_evidence(&mut snapshot);
+                let signals = &snapshot.pressure.as_ref().unwrap().signals;
+                let minimum = format::duration(minimum);
+                let expected = t!("provider.mssql.signal.compilation_waiting.context", minimum = &minimum);
+                assert_eq!(signals[0].healthy.as_deref(), Some(expected.as_str()));
+                assert_eq!(signals[0].label, t!("provider.mssql.signal.compilation_waiting", minimum = minimum));
+                assert_eq!(signals[1].healthy.as_deref(), Some("legacy explanation"));
+            });
+        }
+    }
+
+    #[test]
     fn shared_scope_and_label_survive_language_changes_without_reading_prose() {
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();

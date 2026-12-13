@@ -2083,6 +2083,9 @@ impl Provider for CanarySweepProvider {
                 healthy: Some("CANARY_ENGINE_ERR_HEALTHY_canary_secret_database_8471".into()),
                 status: culprit_model::resources::SignalStatus::Good,
                 measurement_scope: None,
+                healthy_message: Some(culprit_model::i18n::Message::from(
+                    "CANARY_ENGINE_ERR_CONTEXT_canary_secret_app_8334",
+                )),
                 label_message: culprit_model::i18n::Message::from("CANARY_ENGINE_ERR_SIGNAL_canary_secret_app_5109"),
             }],
             active_sessions: Some(1.0),
