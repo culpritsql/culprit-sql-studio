@@ -7,8 +7,8 @@ use culprit_checks::views::dashboard::signal_tiles::{
     StatisticsTileInput, StorageTileInput, TileFindingRef,
 };
 use culprit_model::finding::DashboardSignalSlot;
-use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
-use culprit_model::{Capability, Profile, t};
+use culprit_model::reports::dashboard::{Tile, TileStatus};
+use culprit_model::{Capability, Profile};
 
 use super::{Report, Snapshot, app_queries_with_profile, check_query_plan};
 use crate::Finding;
@@ -19,6 +19,7 @@ use culprit_checks::views::dashboard::severity_status;
 use culprit_model::{
     FileKind, Severity,
     resources::{FileIo, IoAccounting},
+    t,
 };
 
 #[cfg(test)]
@@ -133,38 +134,7 @@ pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_messa
 
 pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
-    if let Some(history) = s.termination_history() {
-        use culprit_yugabyte_knowledge::dashboard::{RETAINED_RECORDS, Terminations, visible_terminations};
-        let count = history.events.len();
-        let view = Terminations {
-            source: &history.source,
-            start: &history.requested_start,
-            end: &history.requested_end,
-            visibility: &history.visibility,
-            partial: history.partial,
-        }
-        .summary(count);
-        let mut tile = Tile::new(TileKey::Failures, TileStatus::Info, view.headline);
-        tile.title = view.title;
-        tile.detail = Some(view.detail);
-        tile.metrics.push(TileMetric::measured("records", RETAINED_RECORDS, Some(count as f64), MetricFormat::Integer));
-        tile.items = visible_terminations(&history.events)
-            .enumerate()
-            .map(|(i, event)| {
-                let mut item = TileItem::new(ItemKind::Signal, i.to_string(), event.reason.label());
-                item.value = Some(event.ended_at.clone());
-                item
-            })
-            .collect();
-        return tile;
-    }
-    if let Some(reason) = s.source_problem(&[crate::source_id::DOCDB_TERMINATIONS]) {
-        let mut tile = Tile::new(
-            TileKey::Failures,
-            TileStatus::Unavailable,
-            t!("view.dashboard.failures.terminations_unavailable"),
-        );
-        tile.detail = Some(reason);
+    if let Some(tile) = culprit_yugabyte_knowledge::dashboard::terminations(s.termination_history(), &s.sources) {
         return tile;
     }
     if s.log_failures().next().is_some() {

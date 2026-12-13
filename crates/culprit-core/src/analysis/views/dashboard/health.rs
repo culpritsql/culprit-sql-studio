@@ -6,8 +6,7 @@ use culprit_checks::views::dashboard::health::{
 };
 use culprit_model::Profile;
 use culprit_model::finding::DashboardSignalSlot;
-use culprit_model::reports::dashboard::{MetricFormat, Tile, TileKey, TileMetric, TileStatus};
-use culprit_model::t;
+use culprit_model::reports::dashboard::Tile;
 
 use super::{Report, signal_tiles::collector_note};
 
@@ -24,39 +23,10 @@ pub(super) fn health(report: &Report, profile: &Profile) -> Tile {
             actionable: f.is_actionable(),
         })
         .collect();
-    if s.pressure.as_ref().is_none_or(|p| p.signals.is_empty()) {
-        if let Some(resources) = s.node_resources() {
-            let view = culprit_yugabyte_knowledge::dashboard::nodes(
-                resources.nodes.iter().map(|node| node.available),
-                resources.nodes_expected,
-                &resources.source,
-                &resources.observed_from,
-                &resources.observed_until,
-                resources.partial,
-            );
-            let status = if view.available > 0 { TileStatus::Info } else { TileStatus::Unavailable };
-            let mut tile = Tile::new(TileKey::Health, status, view.headline);
-            tile.detail = Some(view.detail);
-            tile.metrics.push(TileMetric::measured(
-                "available-nodes",
-                culprit_yugabyte_knowledge::dashboard::AVAILABLE_NODES,
-                Some(view.available as f64),
-                MetricFormat::Integer,
-            ));
-            tile.metrics.push(TileMetric::measured(
-                "expected-nodes",
-                culprit_yugabyte_knowledge::dashboard::EXPECTED_NODES,
-                resources.nodes_expected.map(|n| n as f64),
-                MetricFormat::IntegerOr(culprit_yugabyte_knowledge::dashboard::UNKNOWN_COUNT),
-            ));
-            return attach_operational(&operational_findings, tile);
-        }
-        if let Some(reason) = s.source_problem(&[crate::source_id::DOCDB_NODE_RESOURCES]) {
-            let mut tile =
-                Tile::new(TileKey::Health, TileStatus::Unavailable, t!("view.dashboard.health.nodes_unavailable"));
-            tile.detail = Some(reason);
-            return attach_operational(&operational_findings, tile);
-        }
+    if s.pressure.as_ref().is_none_or(|p| p.signals.is_empty())
+        && let Some(tile) = culprit_yugabyte_knowledge::dashboard::nodes(s.node_resources(), &s.sources)
+    {
+        return attach_operational(&operational_findings, tile);
     }
     let missing_note = s.pressure.is_none().then(|| {
         collector_note(
