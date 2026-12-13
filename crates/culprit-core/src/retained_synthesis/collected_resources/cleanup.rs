@@ -1,19 +1,18 @@
 //! Cleanup explanations use one authenticated capture and the same pure view as native scans.
-use crate::evidence::NativeProjection;
 mod mssql;
-mod postgres;
+
 use super::{
-    DeliveryProblem, EvidenceCapture, EvidenceFamily, Result, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, TelemetryRecord, invalid,
+    CapturedState, DeliveryProblem, EvidenceCapture, EvidenceFamily, Result, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, invalid,
 };
+use crate::collected_resource_analysis::CollectedCleanupAnalysis;
+use crate::evidence::NativeProjection;
+use crate::facts::CleanupObservation;
 use crate::retained_synthesis::remap_integrity;
-use crate::{collected_resource_analysis::CollectedCleanupAnalysis, source_id};
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{cleanup_report::CleanupReport, locate_error};
-use culprit_model::{coverage::read_outcome, identity::SharedResourceKind, time::ObservationBounds};
-use culprit_protocol::{SourcePartition, TelemetryStream};
-use mssql::RetainedCleanupCoverage;
-use postgres::RetainedHolderBounds;
+use culprit_mssql::operations::reads::cleanup::{CleanupFamily, RetainedCleanup, has_local_cleanup_owner};
+use culprit_protocol::SourcePartition;
 
 pub fn cleanup(capture: &EvidenceCapture) -> Result<CollectedCleanupAnalysis> {
     if !matches!(
@@ -39,84 +38,37 @@ pub fn from_original(original: &dyn OriginalProjection<NativeProjection>) -> Res
     let source = original.source();
     let native = source.observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     if !matches!(native.dataset, SnapshotDataset::Cleanup | SnapshotDataset::Operational)
-        || native.dataset.stream() != TelemetryStream::OperationalSamples
-        || !original.selected_streams().any(|stream| stream == TelemetryStream::OperationalSamples)
+        || source.target.database().is_none()
     {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
-    if !source.target.is_valid() || !native.is_valid() {
+    let local =
+        native.dataset == SnapshotDataset::Cleanup && matches!(source.partition, SourcePartition::InstanceLocal { .. });
+    if local && !has_local_cleanup_owner(&source.snapshot_read_context()?) {
         return Err(locate_error!(invalid()));
     }
-    for record in original.records() {
-        let TelemetryRecord::Operational(observation) = &record.row().record else {
-            return Err(locate_error!(invalid()));
-        };
-        if !observation.is_valid() || !native.sources.iter().any(|coverage| coverage.source == observation.source) {
-            return Err(locate_error!(invalid()));
-        }
-    }
-    let local_cleanup =
-        native.dataset == SnapshotDataset::Cleanup && matches!(source.partition, SourcePartition::InstanceLocal { .. });
-    if local_cleanup {
-        let context = source.snapshot_read_context()?;
-        if context.target.engine() != culprit_portable_roster::engine_ids::MSSQL
-            || !context.has_qualified_local_owner()
-            || !matches!(context.partition, SourcePartition::InstanceLocal { member: Some(ref member), .. }
-                if member.kind == SharedResourceKind::Instance)
-        {
-            return Err(locate_error!(invalid()));
-        }
-    }
-    let database = source.target.database().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    let bounds = ObservationBounds::new(&native.observed_from, &native.observed_until)
-        .ok_or_else(|| locate_error!(invalid()))?;
+
+    let mut cleanup = RetainedCleanup::default();
     let mut observations = Vec::new();
     let mut sources = Vec::new();
-    for coverage in &native.sources {
-        let rows = original
-            .records()
-            .iter()
-            .filter_map(|record| match &record.row().record {
-                TelemetryRecord::Operational(observation) if observation.source == coverage.source => Some(observation),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let outcome = read_outcome(coverage, rows.len(), original.is_read_complete())?;
-        match native.dataset {
-            SnapshotDataset::Cleanup if local_cleanup => {
-                if rows.len() > 1 {
-                    return Err(locate_error!(invalid()));
-                }
-                let expected = coverage.accepts_retained_cleanup(&rows);
-                if !expected {
-                    return Err(locate_error!(invalid()));
-                }
-                if coverage.source != source_id::VERSION_STORE {
-                    sources.push(outcome);
-                    observations.extend(rows);
-                }
+    for group in CapturedState::from_original(original)? {
+        let outcome = group.outcome()?;
+        if native.dataset == SnapshotDataset::Cleanup && !local {
+            verify_retained_holders(&group)?;
+        } else {
+            for row in group.rows() {
+                row.record_cleanup(&mut cleanup)?;
             }
-            SnapshotDataset::Cleanup => {
-                bounds.verify_retained_holders(&rows, &database.database)?;
-                sources.push(outcome);
-                observations.extend(rows);
+            let family = CleanupFamily::declared(&group.coverage.source);
+            if local && family.is_none() {
+                return Err(locate_error!(invalid()));
             }
-            SnapshotDataset::Operational => {
-                let selected = rows.iter().copied().filter(|row| row.body.is_retained_cleanup()).collect::<Vec<_>>();
-                let declared_cleanup = matches!(
-                    coverage.source.as_str(),
-                    source_id::PERSISTENT_VERSION_STORE | source_id::OPEN_TRANSACTIONS
-                );
-                if declared_cleanup || !selected.is_empty() {
-                    if declared_cleanup && selected.len() != rows.len() {
-                        return Err(locate_error!(invalid()));
-                    }
-                    sources.push(outcome);
-                    observations.extend(selected);
-                }
+            if !family.is_some_and(CleanupFamily::explains_cleanup) {
+                continue;
             }
-            _ => unreachable!("dataset admitted before reading rows"),
         }
+        sources.push(outcome);
+        observations.extend(group.into_rows());
     }
     if sources.is_empty() {
         return Err(DeliveryProblem::UnsupportedSchema.error());
@@ -126,4 +78,21 @@ pub fn from_original(original: &dyn OriginalProjection<NativeProjection>) -> Res
         &sources,
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
+}
+
+fn verify_retained_holders(group: &CapturedState<'_>) -> Result<()> {
+    let bounds = group.bounds()?;
+    let database = &group.database()?.database;
+    for row in group.rows() {
+        match row.body.cleanup_observation() {
+            Some(CleanupObservation::Holder(holder)) => {
+                culprit_postgres_knowledge::synthesis::cleanup::verify_retained_holder_bounds(
+                    &bounds, holder, database,
+                )?
+            }
+            Some(CleanupObservation::Coverage(_)) => (),
+            _ => return Err(locate_error!(invalid())),
+        }
+    }
+    Ok(())
 }
