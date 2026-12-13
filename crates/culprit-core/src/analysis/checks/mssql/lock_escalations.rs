@@ -214,3 +214,46 @@ mod unindexed_fk_escalation_tests {
         assert!(!finding.queries.is_empty());
     }
 }
+
+#[cfg(test)]
+mod read_lock_tests {
+    use super::{EngineAccess, owner::KeepsLocks, read_candidates};
+    use crate::SnapshotDraft as Snapshot;
+
+    #[test]
+    fn only_a_locking_hint_on_the_escalating_table_can_explain_held_read_locks() {
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+                .unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+        let mut query = queries[0].clone();
+        query.plan = None;
+        query.plans.clear();
+        query.plan_history = None;
+        queries.clear();
+        let statements = [
+            ("SELECT id FROM shop.customers WITH (HOLDLOCK)", false),
+            ("SELECT id FROM shop.orders WITH (ROWLOCK, UPDLOCK)", true),
+            ("SELECT TOP (1) [XLOCK] FROM shop.orders", false),
+            ("SELECT 'HOLDLOCK' FROM shop.orders", false),
+            ("SELECT id FROM shop.orders -- SERIALIZABLE", false),
+            ("SELECT id FROM shop.orders /* UPDLOCK */", false),
+            ("SELECT o.id FROM shop.orders o JOIN shop.customers c WITH (HOLDLOCK) ON o.customer_id=c.id", false),
+            ("SELECT id FROM [shop].[orders] AS o WITH (HOLDLOCK)", true),
+        ];
+        for (text, _) in statements {
+            query.text = text.to_owned();
+            queries.push(query.clone());
+        }
+        let candidates = read_candidates(&snapshot, EngineAccess::admitted(owner), plans, "shop", "orders", true);
+        let positions = candidates.iter().map(|(position, _)| *position).collect::<Vec<_>>();
+        assert_eq!(positions, (1..statements.len()).collect::<Vec<_>>());
+        for (position, proof) in candidates {
+            let (statement, expected) = statements[position];
+            assert_eq!(proof == Some(KeepsLocks::Hint), expected, "{statement}");
+        }
+    }
+}
