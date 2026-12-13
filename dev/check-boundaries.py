@@ -3360,9 +3360,15 @@ TS_DYNAMIC_IMPORT = re.compile(r"""\b(?:import|require)\s*\(\s*(["'])([^"'\n]+)\
 TS_VIEWS_ALIAS = re.compile(r"^(?:@/|~/|src/|app/src/)?views(?:/|$)")
 
 FRONT_DOOR_WINDOW_CRATES = ("crates/culprit-cli", "crates/culprit-mcp", "app/src-tauri")
-FORBIDDEN_FRONT_DOOR_WINDOW = re.compile(r"\b(?:MINUTES_PER_DAY|MAX_WINDOW_MINUTES|parse_window)\b")
+FORBIDDEN_FRONT_DOOR_WINDOW = re.compile(
+    r"\b(?:MINUTES_PER_DAY|MIN_WINDOW_MINUTES|MAX_WINDOW_MINUTES|MAX_WINDOW_DAYS|parse_window(?:_redacted)?|"
+    r"MIN_SINCE_HOURS|MAX_SINCE_HOURS|MAX_(?:AGENT_)?WAIT_SAMPLE_SECONDS)\b"
+)
 RAW_WINDOW_ARITHMETIC = re.compile(
     r"\b(?:window_days|window_minutes|since_hours|seconds)\s*\.\s*(?:max|min|clamp|saturating_mul)\s*\("
+    r"|\b(?:window_days|window_minutes|since_hours)\s*\.\s*(?:checked|wrapping)_mul\s*\("
+    r"|\b(?:window_days|window_minutes|since_hours)\s*[*/]"
+    r"|\b[\d_]+\s*\*\s*(?:window_days|window_minutes|since_hours)\b"
 )
 FRONT_DOOR_WINDOW_USAGE = re.compile(r"\b(?:window_days|window_minutes|parse_since|since_hours)\b")
 WORKSPACE_WINDOW_REF = re.compile(r"\bculprit_workspace\s*::\s*window\b")
@@ -3786,22 +3792,65 @@ def verify_ui_component_layer(root):
                     )
 
 
-def verify_front_door_window_boundary(root, rust):
-    window_mod = root / "crates/culprit-workspace/src/window.rs"
-    if window_mod.is_file():
-        window_syntax = mask_tokens(rust.read(window_mod).code, literals=True)
-        for required in (
-            r"\bpub\s+struct\s+WindowMinutes\b",
-            r"\bpub\s+fn\s+resolve_window\b",
-            r"\bpub\s+fn\s+parse_since_hours\b",
-            r"\bpub\s+fn\s+validate_since_hours\b",
-            r"\bpub\s+fn\s+validate_wait_sample_seconds\b",
-        ):
-            if not re.search(required, window_syntax):
-                raise RuntimeError(f"crates/culprit-workspace/src/window.rs: missing bounded window entry matching {required}")
-    elif rust.strict:
-        raise RuntimeError("missing crates/culprit-workspace/src/window.rs")
+def verify_bounded_window_owners(root, rust):
+    def source(relative):
+        path = root / relative
+        if not path.is_file():
+            if rust.strict:
+                raise RuntimeError(f"missing {relative}")
+            return None
+        return mask_tokens(rust.read(path).code, literals=True)
 
+    def require(relative, syntax, pattern, reason):
+        if not re.search(pattern, syntax):
+            raise RuntimeError(f"{relative}: {reason}")
+
+    model = "crates/culprit-model/src/window.rs"
+    if (syntax := source(model)) is not None:
+        require(model, syntax, r"\bpub\s+struct\s+WindowMinutes\s*\(\s*u32\s*\)\s*;",
+                "WindowMinutes must have a private numeric field")
+        require(model, syntax, r"\bDeserialize\b[^;{}]*\bfor\s+WindowMinutes\b",
+                "WindowMinutes needs checked decoding")
+        require(model, rust_function_body(syntax, "deserialize"), r"\bSelf\s*::\s*from_minutes\s*\(",
+                "wire minutes must enter the bounded constructor")
+        for constructor in ("from_minutes", "from_days", "checked"):
+            require(model, rust_function_body(syntax, constructor), r"\bSelf\s*::\s*bounded\s*\(",
+                    f"WindowMinutes::{constructor} must share the numeric bounds")
+        bounds = rust_function_body(syntax, "bounded")
+        for limit in ("MIN_WINDOW_MINUTES", "MAX_WINDOW_MINUTES"):
+            require(model, bounds, rf"\b{limit}\b", f"window bounds must check {limit}")
+
+    options = "crates/culprit-model/src/snapshot_options.rs"
+    if (syntax := source(options)) is not None:
+        require(options, syntax, r"\bstruct\s+SnapshotOptions\s*\{[^{}]*\bwindow_minutes\s*:\s*WindowMinutes\b",
+                "SnapshotOptions must store bounded WindowMinutes")
+        require(options, rust_function_body(syntax, "with_window_minutes"), r"\bWindowMinutes\s*::\s*checked\s*\(",
+                "the snapshot builder must reject out-of-range minutes")
+
+    workspace = "crates/culprit-workspace/src/window.rs"
+    if (syntax := source(workspace)) is not None:
+        if re.search(r"\b(?:struct|enum|type)\s+WindowMinutes\b", syntax):
+            raise RuntimeError(f"{workspace}: WindowMinutes belongs to culprit-model")
+        require(workspace, syntax, r"\bculprit_model\s*::\s*window\s*::\s*(?:\{[^}]*\b)?WindowMinutes\b",
+                "reuse the model's WindowMinutes")
+        for name in ("resolve_window", "resolve_parsed", "parse_since_hours", "validate_since_hours"):
+            require(workspace, syntax, rf"\bpub\s+fn\s+{name}\b", f"missing bounded window entry {name}")
+        require(workspace, syntax, r"\bpub\s+struct\s+WaitSampleDuration\s*\(\s*u32\s*\)\s*;",
+                "wait samples must have a private duration")
+        for method, limit in (("local", "MAX_WAIT_SAMPLE_SECONDS"), ("agent", "MAX_AGENT_WAIT_SAMPLE_SECONDS")):
+            require(workspace, rust_function_body(syntax, method), rf"\bSelf\s*::\s*bounded\s*\([^)]*\b{limit}\b",
+                    f"WaitSampleDuration::{method} must enforce {limit}")
+
+    for module, method in (("execution", "local"), ("agent", "agent")):
+        relative = f"crates/culprit-workspace/src/{module}.rs"
+        if (syntax := source(relative)) is not None:
+            body = rust_function_body(syntax, "wait_sample").partition("wait_sample_on")[0]
+            require(relative, body, rf"\bWaitSampleDuration\s*::\s*{method}\s*\(",
+                    f"wait samples must use the {method} limit before provider acquisition")
+
+
+def verify_front_door_window_boundary(root, rust):
+    verify_bounded_window_owners(root, rust)
     for crate_rel in FRONT_DOOR_WINDOW_CRATES:
         crate = root / crate_rel
         src = crate / "src"

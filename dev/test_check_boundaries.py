@@ -2113,15 +2113,55 @@ class ArchitectureCeilingTests(unittest.TestCase):
             BOUNDARIES.verify_ceilings(self.root)
         bridge_file.unlink()
 
-    def test_front_door_window_boundary_requires_workspace_window_module(self):
-        self.write(
+    def write_window_owners(self):
+        for relative in (
+            "crates/culprit-model/src/window.rs",
+            "crates/culprit-model/src/snapshot_options.rs",
             "crates/culprit-workspace/src/window.rs",
-            "pub struct WindowMinutes(u32);\n"
-            "pub fn resolve_window() {}\n"
-            "pub fn parse_since_hours() {}\n"
-            "pub fn validate_since_hours() {}\n"
-            "pub fn validate_wait_sample_seconds() {}\n",
-        )
+            "crates/culprit-workspace/src/execution.rs",
+            "crates/culprit-workspace/src/agent.rs",
+        ):
+            self.write(relative, (BOUNDARIES.ROOT / relative).read_text())
+
+    def test_window_ingress_checks_constructor_decode_and_agent_limits(self):
+        self.write_window_owners()
+        model = "crates/culprit-model/src/window.rs"
+        options = "crates/culprit-model/src/snapshot_options.rs"
+        workspace = "crates/culprit-workspace/src/window.rs"
+        agent = "crates/culprit-workspace/src/agent.rs"
+        execution = "crates/culprit-workspace/src/execution.rs"
+        BOUNDARIES.verify_bounded_window_owners(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+        for path, before, after, reason in (
+            (model, "struct WindowMinutes(u32)", "struct WindowMinutes(pub u32)", "private numeric field"),
+            (model, "Self::from_minutes(raw)", "Ok(Self(raw))", "wire minutes"),
+            (model, "i128::from(MAX_WINDOW_MINUTES)", "i128::MAX", "window bounds must check MAX_WINDOW_MINUTES"),
+            (model, "Self::bounded(value, &label)", "Ok(Self(value as u32))", "checked must share"),
+            (options, "pub window_minutes: WindowMinutes", "pub window_minutes: u32", "must store bounded"),
+            (options, "WindowMinutes::checked(minutes)?", "WindowMinutes::WEEK", "snapshot builder"),
+            (workspace, "use culprit_model::window::WindowMinutes;", "pub struct WindowMinutes(u32);",
+             "WindowMinutes belongs to culprit-model"),
+            (workspace, "pub fn parse_since_hours", "fn local_since_hours", "missing bounded window entry"),
+            (workspace, "Self::bounded(seconds, MAX_AGENT_WAIT_SAMPLE_SECONDS)",
+             "Self::bounded(seconds, MAX_WAIT_SAMPLE_SECONDS)", "must enforce MAX_AGENT_WAIT_SAMPLE_SECONDS"),
+            (agent, "WaitSampleDuration::agent(seconds)", "WaitSampleDuration::local(seconds)", "use the agent limit"),
+            (execution, "WaitSampleDuration::local(seconds)", "WaitSampleDuration::agent(seconds)", "use the local limit"),
+        ):
+            with self.subTest(path=path, mutation=before):
+                file = self.root / path
+                original = file.read_text()
+                self.assertIn(before, original)
+                try:
+                    file.write_text(original.replace(before, after, 1))
+                    with self.assertRaisesRegex(RuntimeError, reason):
+                        BOUNDARIES.verify_bounded_window_owners(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+                finally:
+                    file.write_text(original)
+        (self.root / model).unlink()
+        with self.assertRaisesRegex(RuntimeError, "missing crates/culprit-model/src/window.rs"):
+            BOUNDARIES.verify_bounded_window_owners(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+
+    def test_front_door_window_boundary_requires_workspace_window_module(self):
+        self.write_window_owners()
         self.write("crates/culprit-cli/Cargo.toml", '[package]\nname = "culprit-cli"\n')
         cli = self.write(
             "crates/culprit-cli/src/main.rs",
@@ -2145,12 +2185,27 @@ class ArchitectureCeilingTests(unittest.TestCase):
             ),
             (
                 "raw window arithmetic",
-                "pub fn f(window_days: u32) -> u32 { let _ = culprit_workspace::window::WindowMinutes::clamped_days(window_days.max(1)); 1 }\n",
+                "pub fn f(window_days: u32) -> u32 { let _ = culprit_model::window::WindowMinutes::from_days(window_days.max(1)); 1 }\n",
+                r"front door performs raw window arithmetic",
+            ),
+            (
+                "direct redacted parser",
+                "pub fn f(s: &str) { let _ = culprit_model::window::parse_window_redacted(s); }\n",
+                r"front door bypasses culprit_workspace::window via parse_window_redacted",
+            ),
+            (
+                "checked conversion still bypasses the common range",
+                "pub fn f(window_days: u32) -> Option<u32> { window_days.checked_mul(1440) }\n",
+                r"front door performs raw window arithmetic",
+            ),
+            (
+                "raw day conversion",
+                "pub fn f(window_days: u32) -> u32 { 1440 * window_days }\n",
                 r"front door performs raw window arithmetic",
             ),
             (
                 "raw seconds clamp",
-                "pub fn f(seconds: u32) -> u32 { let _ = culprit_workspace::window::validate_wait_sample_seconds; seconds.clamp(1, 60) }\n",
+                "pub fn f(seconds: u32) -> u32 { let _ = culprit_workspace::window::WaitSampleDuration::local; seconds.clamp(1, 60) }\n",
                 r"front door performs raw window arithmetic",
             ),
             (
