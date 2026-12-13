@@ -71,34 +71,17 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
 }
 
 /// A checked coordinator wait and its original writer candidates.
-pub struct WriterSelection<'a> {
+struct WriterSelection<'a> {
     wait: MappedWait<'a>,
     candidates: &'a [PageWaitWriterRequest],
 }
 
-impl<'a> WriterSelection<'a> {
-    pub fn accepts_waiter(origin: RequestOrigin<'_>, resource: &ObservedWaitResource) -> bool {
-        MappedWait::accepts_waiter(origin, resource)
-    }
-
-    pub fn new(
-        origin: RequestOrigin<'a>,
-        waiter: &DiagnosticEvidenceRef,
-        reference: &'a DiagnosticEvidenceRef,
-        resource: &'a ObservedWaitResource,
-        address: PageWaitAddress,
-        target: &'a MappedPageTarget,
-        candidates: &'a [PageWaitWriterRequest],
-    ) -> Option<Self> {
-        let wait = MappedWait::new(origin, reference, resource, address, target, None)?;
-        PageWaitWriterRequest::valid_roster(waiter, origin, candidates).then_some(Self { wait, candidates })
-    }
-
-    pub fn matches_page<Request: PageWaitRequest>(&self, page: &PageWaitObservation<Request>) -> bool {
+impl WriterSelection<'_> {
+    fn matches_page<Request: PageWaitRequest>(&self, page: &PageWaitObservation<Request>) -> bool {
         page.task_wait.is_none() && self.wait.matches_original(page)
     }
 
-    pub fn accepts_observation<Request: PageWaitRequest>(
+    fn accepts_observation<Request: PageWaitRequest>(
         &self,
         context: &NativeReadContext,
         row: &PageWaitWriterObservation<Request>,
@@ -133,5 +116,103 @@ impl<'a> WriterSelection<'a> {
                     .is_none_or(|request| original.matches_request(self.wait.origin.target, request))
                 && current.binding.as_ref().is_none_or(|proof| proof.matches(self.wait.target, current))
         })
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct PageWaitWriterFocus<Row> {
+    pub waiter: ActivityWaitFocus<Row>,
+    pub page: DiagnosticEvidenceRef,
+    pub address: PageWaitAddress,
+    pub target: Box<MappedPageTarget>,
+    pub candidates: Vec<PageWaitWriterRequest>,
+}
+
+impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>> {
+    /// This SQL Server question needs a known original database role and one qualified native local owner.
+    /// Read-only is a known role; neither role permits mutation or establishes that a plan executed a write.
+    pub fn accepts_waiter(waiter: &ActivityWaitFocus<RequestPoint<N, L>>) -> bool {
+        waiter.is_valid() && MappedWait::accepts_waiter(waiter.participant().request_origin(), &waiter.resource)
+    }
+
+    fn native_selection(&self) -> Option<WriterSelection<'_>> {
+        if !self.waiter.is_valid() {
+            return None;
+        }
+        let waiter = self.waiter.participant();
+        let origin = waiter.request_origin();
+        let wait = MappedWait::new(origin, &self.page, &self.waiter.resource, self.address, &self.target, None)?;
+        PageWaitWriterRequest::valid_roster(&waiter.parent, origin, &self.candidates)
+            .then_some(WriterSelection { wait, candidates: &self.candidates })
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.native_selection().is_some()
+    }
+
+    pub fn key(&self) -> Result<String>
+    where
+        Self: Serialize,
+    {
+        self.native_selection().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        self.encoded_key()
+    }
+
+    fn encoded_key(&self) -> Result<String>
+    where
+        Self: Serialize,
+    {
+        hash(&("page-wait-writer-focus-v1", self))
+    }
+
+    /// The frame authenticates request generations and statements for the entire candidate roster.
+    pub fn matches_activity_frame(&self, frame: &impl PageActivityFrame<RequestPoint<N, L>>) -> bool {
+        let original = self.waiter.participant();
+        self.is_valid()
+            && frame.matches_page_activity(original)
+            && self.candidates.iter().all(|candidate| {
+                frame.established_request(&candidate.key).is_some_and(|(request, reference)| {
+                    reference == &candidate.parent && candidate.matches_request(&original.target, request)
+                })
+            })
+    }
+
+    pub fn matches_page(
+        &self,
+        source: &impl PageCapture<RequestPoint<N, L>>,
+        row: &PageWaitObservation<RequestPoint<N, L>>,
+        reference: &DiagnosticEvidenceRef,
+    ) -> bool {
+        self.native_selection()
+            .is_some_and(|selected| selected.wait.belongs_to(source, row, reference) && selected.matches_page(row))
+    }
+
+    pub fn accepts_observation(
+        &self,
+        context: &NativeReadContext,
+        row: &PageWaitWriterObservation<RequestPoint<N, L>>,
+    ) -> bool
+    where
+        Self: Serialize,
+    {
+        self.native_selection().is_some_and(|selected| {
+            self.encoded_key().is_ok_and(|key| key == row.focus_key) && selected.accepts_observation(context, row)
+        })
+    }
+
+    pub(crate) fn matches_snapshot<D>(
+        &self,
+        snapshot: &StateSnapshotDescription<D>,
+        database_writable: Option<bool>,
+    ) -> bool {
+        self.is_valid()
+            && crate::request_work::page_waits::writers::validates_scope_header(
+                snapshot.records,
+                database_writable,
+                self.waiter.participant.database_writable,
+            )
     }
 }
