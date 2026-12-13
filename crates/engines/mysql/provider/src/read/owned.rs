@@ -9,6 +9,8 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
+pub(crate) const VERSION: &str = "SELECT VERSION() AS version";
+pub(crate) const AUTOCOMMIT: &str = "SET SESSION autocommit = 1";
 pub(super) const ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const PREVIEW_EXECUTION_GRACE: Duration = Duration::from_millis(250);
 
@@ -377,13 +379,7 @@ async fn initialize(
     let rows = phase
         .rows(
             client,
-            &Request {
-                sql: "SELECT VERSION() AS version".into(),
-                parameters: vec![],
-                row_limit: 1,
-                byte_limit: 1024,
-                prepared: false,
-            },
+            &Request { sql: VERSION.into(), parameters: vec![], row_limit: 1, byte_limit: 1024, prepared: false },
             RowOutput::buffered(),
         )
         .await?;
@@ -398,7 +394,7 @@ async fn initialize(
     }
     connector.record_version(version);
     // Do not inherit a server/application default that could retain metadata locks across polls.
-    phase.setup(client, "SET SESSION autocommit = 1".into()).await?;
+    phase.setup(client, AUTOCOMMIT.into()).await?;
     for (statement, _) in SESSION_SETUP {
         phase.setup(client, statement.into()).await?;
     }

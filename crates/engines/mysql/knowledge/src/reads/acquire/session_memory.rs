@@ -67,7 +67,7 @@ impl Capture {
     }
 }
 
-pub async fn capture<R: QueryRead + SettledSession>(
+pub async fn capture<R: QueryRead>(
     reader: &mut R,
     limit: usize,
     expected: Option<&SharedResourceIdentity>,

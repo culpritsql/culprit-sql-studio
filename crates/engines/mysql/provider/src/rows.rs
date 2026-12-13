@@ -1,7 +1,7 @@
 //! Translate wire values at the driver boundary. The session owns native row validation.
 use culprit_model::Result;
 pub(crate) use culprit_mysql_knowledge::reads::session::{
-    Rec, Value, decoded_value_bytes, explain_one, query, query_one, query_with, value_text,
+    Rec, Value, decoded_value_bytes, explain_one, query_one, value_text,
 };
 use mysql_async::{Row, Value as WireValue};
 

@@ -1,11 +1,11 @@
 use super::*;
 use crate::reads::session::Value;
-use crate::{
-    reads::native::{error_log::context::tests as instance_rows, session_memory::tests as native_rows},
-    reads::session::Rec,
-    reads::testing::Read,
-};
+#[cfg(test)]
+use crate::reads::{native::error_log::context::tests as instance_rows, testing::Read};
+use crate::reads::{native::session_memory::tests as native_rows, session::Rec};
+#[cfg(test)]
 use culprit_model::SourceState;
+#[cfg(test)]
 use culprit_protocol::SourceShutdown;
 
 #[test]

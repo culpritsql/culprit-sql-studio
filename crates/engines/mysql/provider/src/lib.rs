@@ -1,11 +1,10 @@
 //! MySQL and MariaDB provider for Culprit: read-only snapshots from performance_schema, information_schema and the
 //! slow query log table, plans via EXPLAIN (and MariaDB's ANALYZE), live sessions with lock waits.
 
-mod builtin_safety;
 mod cancellation;
-pub use builtin_safety::compiled_read_signature;
-use culprit_mysql_knowledge::reads::acquire::catalog;
+mod safety;
 use culprit_mysql_knowledge::reads::acquire::collect;
+pub use safety::compiled_read_signature;
 mod connect;
 use culprit_mysql_knowledge::reads::acquire::deadlocks;
 pub use culprit_mysql_knowledge::reads::acquire::fingerprint;
