@@ -6,7 +6,7 @@ impl culprit_mssql::operations::transactions::CleanupSample for crate::Observati
     fn is_cleanup_sample(&self) -> bool {
         matches!(
             self.body.cleanup_observation(),
-            Some(CleanupObservation::Horizon(_) | CleanupObservation::VersionStore)
+            Some(CleanupObservation::Horizon(_) | CleanupObservation::VersionStore(_))
         )
     }
 }
