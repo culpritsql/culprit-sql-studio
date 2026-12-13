@@ -1,10 +1,9 @@
 use super::{
-    CollectionDescription, CompletedSpillDefinitionRow, CompletedSpillReference, CompletedSpillRuntimeRow,
-    NativeDataset, ObjectDefinitionFact, Result, SnapshotDataset, TelemetryRecord, invalid,
+    CollectionDescription, CompletedSpillDefinitionRow, CompletedSpillReference, CompletedSpillRuntimeRow, Result,
+    TelemetryRecord, invalid,
 };
 use culprit_model::{locate_error, plan::digest};
 use culprit_mssql::plan_cache::runtime::read::RuntimeSample;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
 
 /// The storage owner authenticates the original. Keep its exact row for canonical receipt checks.
@@ -68,32 +67,16 @@ impl<'a> CompletedSpillRecord<'a> {
         Ok(CompletedSpillRuntimeRow { reference: &self.reference, sample })
     }
 
-    pub(super) fn definition(
-        &self,
-        source: &CollectionDescription,
-        dataset: SnapshotDataset,
-    ) -> Result<CompletedSpillDefinitionRow<'_>> {
+    pub(super) fn definition(&self, source: &CollectionDescription) -> Result<CompletedSpillDefinitionRow<'_>> {
         let Original::Captured(TelemetryRecord::ObjectDefinition(record)) = self.original else {
             return Err(locate_error!(invalid()));
         };
-        if !record.fact.native_plan_proofs_match(source) {
-            return Err(locate_error!(invalid()));
-        }
-        let (context, statement) = match (&record.fact, dataset) {
-            (
-                ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlCachedDefinition(definition),
-                )),
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
-            ) => (&definition.context, &definition.statement),
-            (
-                ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlRetainedPlan(definition),
-                )),
-                SnapshotDataset::RetainedPlans,
-            ) => (&definition.context, &definition.statement),
-            _ => return Err(locate_error!(invalid())),
-        };
+        let native = record
+            .fact
+            .stored_mssql_statement(source)
+            .map_err(|_| locate_error!(invalid()))?
+            .ok_or_else(|| locate_error!(invalid()))?;
+        let (context, statement) = native.statement();
         Ok(CompletedSpillDefinitionRow { context, statement, reference: &self.reference })
     }
 }

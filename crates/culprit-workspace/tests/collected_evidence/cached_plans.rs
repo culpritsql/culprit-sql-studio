@@ -805,18 +805,13 @@ async fn missing_rows_and_publication_are_read_gaps_without_a_healthy_plan_verdi
     }
 }
 
-#[test]
-fn missing_payloads_do_not_let_cached_and_retained_statements_exchange_sources() {
+#[tokio::test]
+async fn missing_payloads_do_not_let_cached_and_retained_statements_exchange_sources() {
     let (cache, cached) = case(0);
     let (retention, retained) = case(1);
     let roster = crate::fixture_admission::fixture_roster();
     let replay = |source: &CollectionDescription, row: &TelemetryRecord| {
-        collected_resources::explain_cached_plan_original_in(
-            source,
-            source.observation.snapshot().unwrap().dataset,
-            definition(row),
-            roster,
-        )
+        collected_resources::explain_cached_plan_original_in(source, definition(row), roster)
     };
     let restricted = replay(&cache, &cached[1]).unwrap();
     assert!(matches!(restricted.identity, Some(CachedPlanIdentity::Mssql(_))));
@@ -829,8 +824,14 @@ fn missing_payloads_do_not_let_cached_and_retained_statements_exchange_sources()
         }
     )));
     assert!(replay(&retention, &retained[0]).unwrap().plan.is_some());
-    assert!(replay(&retention, &cached[1]).is_err());
-    assert!(replay(&cache, &retained[0]).is_err());
+    for (source, rows, foreign) in [(&cache, &cached, &retained[0]), (&retention, &retained, &cached[1])] {
+        let fixture = Fixture::new(source.clone(), rows.clone()).await;
+        let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
+        rows[0].validate_retained_native_row(source).unwrap();
+        assert!(ExportedRecord::new(source, capture.capture(), foreign.clone()).is_err());
+        assert!(foreign.validate_retained_native_row(source).is_err());
+        assert!(replay(source, foreign).is_err());
+    }
 }
 
 #[tokio::test]
@@ -839,14 +840,8 @@ async fn a_retained_plan_cannot_claim_another_querys_definition_at_export_or_rep
     let roster = crate::fixture_admission::fixture_roster();
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
-    let replay = |row: &TelemetryRecord| {
-        collected_resources::explain_cached_plan_original_in(
-            &source,
-            SnapshotDataset::RetainedPlans,
-            definition(row),
-            roster,
-        )
-    };
+    let replay =
+        |row: &TelemetryRecord| collected_resources::explain_cached_plan_original_in(&source, definition(row), roster);
     let export = |row: &TelemetryRecord| ExportedRecord::new(&source, capture.capture(), row.clone());
     let original = &rows[1];
     let ObjectDefinitionFact::RetainedPlan(plan) = &definition(original).fact else { panic!() };
@@ -893,9 +888,19 @@ async fn wrong_dataset_subject_and_foreign_generic_definition_scope_are_rejected
         panic!()
     };
     state.dataset = SnapshotDataset::Objects;
-    let fixture = Fixture::new(source, rows).await;
+    let roster = crate::fixture_admission::fixture_roster();
+    for row in &rows {
+        assert!(ExportedRecord::new(&source, capture.capture(), row.clone()).is_err());
+        assert!(row.validate_retained_native_row(&source).is_err());
+        assert!(collected_resources::explain_cached_plan_original_in(&source, definition(row), roster).is_err());
+    }
+
+    let (mut empty, rows) = case(6);
+    let SourceObservation::Snapshot { snapshot, .. } = &mut empty.observation else { panic!() };
+    snapshot.dataset = SnapshotDataset::Objects;
+    let fixture = Fixture::new(empty, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
-    assert!(collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).is_err());
+    assert!(collected_resources::cached_plans_in(&capture, roster).is_err());
 
     let (mut source, rows) = case(6);
     source.target = memory_failure_evidence().0.target;
@@ -917,7 +922,6 @@ async fn wrong_dataset_subject_and_foreign_generic_definition_scope_are_rejected
     assert!(
         collected_resources::explain_cached_plan_original_in(
             &source,
-            SnapshotDataset::RetainedPlans,
             definition(&rows[1]),
             crate::fixture_admission::fixture_roster()
         )
