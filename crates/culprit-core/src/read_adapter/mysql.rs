@@ -779,3 +779,6 @@ fn mysql_request_description(snapshot: &crate::telemetry::CurrentRequestWorkSnap
         ),
     }
 }
+
+#[cfg(test)]
+mod tests;
