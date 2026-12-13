@@ -85,13 +85,6 @@ pub(super) trait PostgresRecords {
         snapshot: &ActivitySnapshotDescription,
         result: &ActivityBlockingFocusResult,
     ) -> bool;
-    fn jobs_context(&self) -> Option<&NativeReadContext>;
-    fn jobs_from_source(
-        &self,
-        source: &CollectionDescription,
-        observations: Vec<Observation>,
-        read_complete: bool,
-    ) -> culprit_model::error::Result<PostgresFact>;
     fn maintenance_point(&self) -> Option<&PostgresMaintenanceProgressObservation>;
     fn maintenance_progress_entry(&self) -> culprit_model::Result<crate::MaintenanceProgressEntry>;
     fn matches_current_request_work_snapshot(
@@ -247,31 +240,6 @@ impl PostgresRecords for PostgresFact {
                         .is_some_and(|bounds| bounds.contains(&point.observed_at))
             }
             _ => false,
-        }
-    }
-
-    fn jobs_context(&self) -> Option<&NativeReadContext> {
-        match self {
-            PostgresFact::TimescaleJobs { snapshot, .. } => Some(&snapshot.context),
-            _ => None,
-        }
-    }
-
-    fn jobs_from_source(
-        &self,
-        source: &CollectionDescription,
-        observations: Vec<Observation>,
-        read_complete: bool,
-    ) -> culprit_model::error::Result<PostgresFact> {
-        match self {
-            PostgresFact::TimescaleJobsScope { .. } => {
-                let snapshot = timescale_jobs_from_source(source, observations)?;
-                if !snapshot.is_valid_read(read_complete) {
-                    return Err(CollectionStop::InvalidPage.error());
-                }
-                Ok(PostgresFact::TimescaleJobs { snapshot: Box::new(snapshot), read_complete })
-            }
-            _ => Err(CollectionStop::InvalidPage.error()),
         }
     }
 

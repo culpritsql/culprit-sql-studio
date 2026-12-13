@@ -8,10 +8,7 @@ use culprit_mysql_knowledge::{
     source_question::MysqlQuestion,
 };
 
-use culprit_model::{
-    error_detail::CollectionStop,
-    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
-};
+use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext, SourceReadHeader};
 
 use crate::facts::{
@@ -36,12 +33,6 @@ impl From<culprit_mysql_knowledge::catalog::CatalogChange> for crate::ChangeEven
 /// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.
 pub(super) trait MysqlRecords: Sized {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
-    fn jobs_from_source(
-        &self,
-        source: &CollectionDescription,
-        observations: Vec<Observation>,
-        read_complete: bool,
-    ) -> Result<Self>;
     fn is_valid_activity_source_read_header(
         &self,
         snapshot: &ActivitySnapshotDescription,
@@ -99,24 +90,6 @@ impl MysqlRecords for MysqlFact {
         match self {
             Self::MetadataLockContextScope(_) => Some(SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext)),
             _ => None,
-        }
-    }
-
-    fn jobs_from_source(
-        &self,
-        source: &CollectionDescription,
-        observations: Vec<Observation>,
-        read_complete: bool,
-    ) -> Result<Self> {
-        match self {
-            Self::MysqlEventsScope { .. } => {
-                let snapshot = reopen_mysql_events(source, observations)?;
-                if !snapshot.is_valid_read(read_complete) {
-                    return Err(CollectionStop::InvalidPage.error());
-                }
-                Ok(Self::ScheduledEvents { snapshot: Box::new(snapshot), read_complete })
-            }
-            _ => Err(CollectionStop::InvalidPage.error()),
         }
     }
 

@@ -272,7 +272,7 @@ pub use investigations::{
 pub use jobs::{
     MAX_MSSQL_AGENT_JOB_OBSERVATIONS, MAX_MYSQL_SCHEDULED_EVENTS, MssqlAgentJobsSnapshot, MysqlEventsSnapshot,
     TimescaleJobsSnapshot, bind_event_acquisition, check_mysql_event_wire_size, event_fits_source,
-    event_metadata_matches_source, reopen_mysql_events, timescale_jobs_from_source,
+    event_metadata_matches_source,
 };
 pub(crate) use jobs::{
     agent_accepts_row, agent_metadata_matches_snapshot, agent_metadata_matches_source, event_metadata_matches_snapshot,

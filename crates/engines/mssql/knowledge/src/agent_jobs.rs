@@ -19,7 +19,7 @@ use crate::{
 };
 
 mod admission;
-pub use admission::{AgentRowRef, AgentSampleRef};
+pub use admission::{AgentObservation, AgentRowRef, AgentSampleRef, MssqlAgentJobsSnapshot};
 pub mod capture;
 mod execution;
 pub mod incidents;

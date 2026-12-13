@@ -285,26 +285,6 @@ impl EngineFact {
         }
     }
 
-    pub fn jobs_from_source(
-        source: &crate::telemetry::CollectionDescription,
-        observations: Vec<crate::Observation>,
-        read_complete: bool,
-    ) -> culprit_model::error::Result<Self> {
-        use crate::telemetry::SourceObservation;
-        use culprit_model::error_detail::CollectionStop;
-        let SourceObservation::Snapshot { header: None, scope: Some(scope), .. } = &source.observation else {
-            return Err(CollectionStop::InvalidPage.error());
-        };
-        match scope {
-            Self::Mssql(fact) => fact.jobs_from_source(source, observations, read_complete).map(Self::Mssql),
-            Self::Postgres(fact) => fact.jobs_from_source(source, observations, read_complete).map(Self::Postgres),
-            Self::Mysql(fact) => fact.jobs_from_source(source, observations, read_complete).map(Self::Mysql),
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
-                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
-            }
-        }
-    }
-
     pub fn is_valid_jobs_read(&self) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_valid_jobs_read(),

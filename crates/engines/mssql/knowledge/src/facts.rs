@@ -3,7 +3,10 @@
 //! Type parameters are supplied by the host for envelope types that refer back to its
 //! cross-engine capture, observation or prepared-report graph.
 
-use crate::agent_jobs::{MssqlAgentContext, MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobsMetadata, MssqlAgentStep};
+use crate::agent_jobs::{
+    AgentObservation, AgentRowRef, MssqlAgentContext, MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobsMetadata,
+    MssqlAgentJobsSnapshot, MssqlAgentStep,
+};
 use crate::catalog::database_properties::{DatabasePropertiesObservation, DatabasePropertiesRead};
 use crate::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
 use crate::plan_cache::grants::StatementGrantStatistics;
@@ -90,7 +93,7 @@ pub enum MssqlFact<
     CapturedOperationalRead,
     RecordedChangeCaptureHistories,
     CompilationSnapshot,
-    MssqlAgentJobsSnapshot,
+    Row,
     CleanupSnapshot,
     StorageRead,
     CompilerAdmissionSnapshot,
@@ -125,7 +128,7 @@ pub enum MssqlFact<
     HyperscaleLogComponents(Box<CapturedOperationalRead>),
     QueryCompilation(Box<CompilationSnapshot>),
     AgentJobs {
-        snapshot: Box<MssqlAgentJobsSnapshot>,
+        snapshot: Box<MssqlAgentJobsSnapshot<Row>>,
         read_complete: bool,
     },
     ExtendedEvents(Box<MssqlExtendedEventsSnapshot>),
@@ -292,7 +295,7 @@ impl<
     CapturedOperationalRead,
     RecordedChangeCaptureHistories,
     CompilationSnapshot,
-    MssqlAgentJobsSnapshot,
+    Row,
     CleanupSnapshot,
     StorageRead,
     CompilerAdmissionSnapshot,
@@ -316,7 +319,7 @@ impl<
         CapturedOperationalRead,
         RecordedChangeCaptureHistories,
         CompilationSnapshot,
-        MssqlAgentJobsSnapshot,
+        Row,
         CleanupSnapshot,
         StorageRead,
         CompilerAdmissionSnapshot,
@@ -1006,6 +1009,33 @@ impl<
 
     pub fn is_operational_health(&self) -> bool {
         false
+    }
+
+    pub fn agent_row(&self) -> Option<AgentRowRef<'_>> {
+        match self {
+            Self::MssqlAgentJob(point) => Some(AgentRowRef::Job(point)),
+            Self::MssqlAgentStep(point) => Some(AgentRowRef::Step(point)),
+            Self::MssqlAgentHistory(point) => Some(AgentRowRef::History(point)),
+            Self::MssqlAgentContext(point) => Some(AgentRowRef::Context(point)),
+            _ => None,
+        }
+    }
+
+    pub fn jobs_context(&self) -> Option<&NativeReadContext> {
+        match self {
+            Self::AgentJobs { snapshot, .. } => Some(&snapshot.context),
+            _ => None,
+        }
+    }
+
+    pub fn is_valid_jobs_read(&self) -> bool
+    where
+        Row: AgentObservation,
+    {
+        match self {
+            Self::AgentJobs { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),
+            _ => false,
+        }
     }
 
     pub fn is_jobs_fact(&self) -> bool {

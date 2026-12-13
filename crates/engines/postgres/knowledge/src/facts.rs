@@ -101,6 +101,13 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
         }
     }
 
+    pub fn jobs_context(&self) -> Option<&culprit_protocol::NativeReadContext> {
+        match self {
+            Self::TimescaleJobs { snapshot, .. } => Some(&snapshot.context),
+            _ => None,
+        }
+    }
+
     pub fn is_jobs_fact(&self) -> bool {
         matches!(self, Self::TimescaleJobs { .. })
     }

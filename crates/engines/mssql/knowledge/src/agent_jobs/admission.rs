@@ -52,6 +52,30 @@ pub struct AgentSampleRef<'a> {
     pub row: AgentRowRef<'a>,
 }
 
+/// Project an authenticated host row without copying the underlying job or history.
+pub trait AgentObservation {
+    fn agent_sample(&self) -> Option<AgentSampleRef<'_>>;
+}
+
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct MssqlAgentJobsSnapshot<Row> {
+    pub context: NativeReadContext,
+    pub metadata: MssqlAgentJobsMetadata,
+    pub sources: Vec<StateSourceCoverage>,
+    pub observations: Vec<Row>,
+}
+
+impl<Row: AgentObservation> MssqlAgentJobsSnapshot<Row> {
+    pub fn is_valid_read(&self, read_complete: bool) -> bool {
+        let Some(records) = self.sources.iter().try_fold(0u32, |sum, source| sum.checked_add(source.records)) else {
+            return false;
+        };
+        let samples = self.observations.iter().map(AgentObservation::agent_sample);
+        AgentRows::from_original(&self.context, &self.metadata, records, &self.sources, read_complete, samples).is_ok()
+    }
+}
+
 impl<'a> AgentRows<'a> {
     /// A partial read may retain fewer rows than the original. It cannot change which sources
     /// were available, introduce a second native identity, or borrow another Agent session.
