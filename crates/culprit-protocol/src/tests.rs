@@ -339,6 +339,13 @@ fn export_protocol_declarations() {
     ActivityDetailStatus::export(&config).unwrap();
     ActivityPopulation::export(&config).unwrap();
     ActivityProgress::export(&config).unwrap();
+    crate::maintenance::MaintenanceClassification::export(&config).unwrap();
+    crate::maintenance::MaintenanceClassificationIssue::export(&config).unwrap();
+    crate::maintenance::MaintenanceDirection::export(&config).unwrap();
+    crate::maintenance::MaintenanceParticipation::export(&config).unwrap();
+    crate::maintenance::MaintenanceReference::export(&config).unwrap();
+    crate::maintenance::MaintenanceRelationIssue::export(&config).unwrap();
+    crate::maintenance::MaintenanceReport::export(&config).unwrap();
     ActivitySnapshotDescription::export(&config).unwrap();
     ActivityWaitClass::export(&config).unwrap();
     ActivityWaitOwner::export(&config).unwrap();

@@ -144,7 +144,7 @@ async fn canonical_output_wait_plus_same_request_positive_reservation_reuses_the
         .unwrap();
         assert_eq!(report.status, OutputGrantRetentionStatus::Observed);
         assert!(report.memory.entries.iter().any(|entry| entry.mechanism
-            == Some(culprit_core::MemoryParticipantMechanism::ReservationDuringClientOutputWait)));
+            == Some(culprit_model::reports::memory_participants::MemoryParticipantMechanism::ReservationDuringClientOutputWait)));
         assert_eq!(incident.affected_queries.len(), 1);
         assert!(incident.caller.is_some());
         assert!(incident.culprit_queries.is_empty());

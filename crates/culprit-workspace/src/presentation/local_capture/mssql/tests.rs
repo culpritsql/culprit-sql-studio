@@ -1,6 +1,7 @@
 use super::*;
-use culprit_core::{MemoryParticipantExplanation, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::i18n::ReportText;
+use culprit_model::reports::memory_participants::MemoryParticipantExplanation;
 use culprit_model::{
     coverage::StateSourceCoverage,
     error_detail::DeliveryProblem,

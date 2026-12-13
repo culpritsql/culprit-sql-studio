@@ -3,12 +3,13 @@ use crate::capture_fixtures::blocking::BlockingCase;
 use crate::capture_fixtures::blocking::assert_blocking_capture;
 use crate::capture_fixtures::blocking::blocking_evidence;
 use crate::capture_fixtures::blocking::blocking_evidence_cases;
-use culprit_core::{MaintenanceDirection, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::coverage::SourceState;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding};
 use culprit_protocol::blocking::HeadKind;
+use culprit_protocol::maintenance::MaintenanceDirection;
 use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, TelemetryStream, TransactionWaitOwner};
 use culprit_workspace::collected_resources;
 

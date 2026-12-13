@@ -1,14 +1,13 @@
 //! One native Activity frame establishes participation and session blocking direction, not lock acquisition by SQL.
 
-use crate::{
-    MaintenanceClassification, MaintenanceDirection, MaintenanceParticipation, MaintenanceReference,
-    MaintenanceRelationIssue, MaintenanceReport,
-    maintenance::{MAX_MAINTENANCE_ENTRIES, MAX_MAINTENANCE_REFERENCES_PER_ENTRY, classify_maintenance_for_grammar},
-    telemetry::*,
-};
+use crate::{maintenance::classify_maintenance_for_grammar, telemetry::*};
 use culprit_model::NativeActivityIdentity;
 use culprit_model::{MaintenanceKind, coverage::SourceState, engine_access::EngineAccess};
 use culprit_model::{Metric, ResolvedEngine, Result, format, key, t};
+use culprit_protocol::maintenance::{
+    MAX_MAINTENANCE_ENTRIES, MAX_MAINTENANCE_REFERENCES_PER_ENTRY, MaintenanceClassification, MaintenanceDirection,
+    MaintenanceParticipation, MaintenanceReference, MaintenanceRelationIssue, MaintenanceReport,
+};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner};
 use std::collections::{BTreeMap, BTreeSet};
 

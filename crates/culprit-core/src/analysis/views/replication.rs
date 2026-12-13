@@ -11,6 +11,9 @@ use culprit_model::{
 use culprit_mysql_knowledge::replica_view as channel;
 use culprit_postgres_knowledge::family::replica_view as streaming;
 
+pub(crate) const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.replication.title");
+
 pub(crate) mod support;
 
 pub const MAX_REPLICATION_REPORT_ENTRIES: usize = 256;
@@ -85,7 +88,7 @@ pub fn explain_bounded(
         state_rows: state_rows as u32,
         presented_rows: entries.len() as u32,
         entries_limited,
-        title: culprit_model::message!("view.replication.title").into(),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: t!(
             "view.replication.summary",
             n = snapshot.observations.len(),

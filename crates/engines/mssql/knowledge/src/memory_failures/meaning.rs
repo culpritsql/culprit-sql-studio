@@ -37,7 +37,7 @@ pub fn explain(evidence: &MemoryFailureSnapshot, source: Option<&SourceOutcome>)
         Some(SourceState::Collected | SourceState::Empty) => {}
     }
     Ok(MemoryFailureMeaning {
-        title: culprit_model::message!("view.memory_failures.title").into(),
+        title: ReportText::title(super::REPORT_TITLE),
         summary: if evidence.observations.is_empty() {
             t!("view.memory_failures.summary.empty")
         } else {

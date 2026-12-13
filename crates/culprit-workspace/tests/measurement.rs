@@ -2,7 +2,8 @@
 use crate::common::assert_recorded_workload_note;
 use culprit_checks::history::trends::{self, Counters};
 use culprit_core::analysis::history::{self, Preparation, counters as snapshot_counters};
-use culprit_core::{CountBaseline, EscalationBaseline, SnapshotDraft as Snapshot, VerifyStatus};
+use culprit_core::{CountBaseline, EscalationBaseline, SnapshotDraft as Snapshot};
+use culprit_model::reports::verification::VerifyStatus;
 use culprit_model::{MeasurementScope, changes::Period, identity::DatabaseIdentity, time::MeasurementPeriod};
 use culprit_mssql::catalog::index_operations::contention::IndexContention;
 use culprit_portable_roster::engine_ids;

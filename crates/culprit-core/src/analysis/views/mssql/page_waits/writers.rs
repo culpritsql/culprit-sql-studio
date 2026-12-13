@@ -7,8 +7,7 @@ use culprit_protocol::{NativeReadContext, NativeRecordIdentity};
 use std::collections::BTreeSet;
 
 use crate::{
-    MaintenanceClassification, MaintenanceClassificationIssue, PageWaitWriterExplanation, PageWaitWriterReport,
-    maintenance::classify_maintenance_for_grammar, telemetry::*,
+    PageWaitWriterExplanation, PageWaitWriterReport, maintenance::classify_maintenance_for_grammar, telemetry::*,
 };
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{Result, locate_error};
@@ -16,6 +15,7 @@ use culprit_mssql::request_work::page_waits::report::{
     insert_hotspot::EndOfLeafInsert,
     writers::{self as owner_words, WriterWords},
 };
+use culprit_protocol::maintenance::{MaintenanceClassification, MaintenanceClassificationIssue};
 
 struct ObservedWriter<'a> {
     original: &'a PageWaitWriterRequest,

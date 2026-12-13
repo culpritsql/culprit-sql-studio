@@ -1,10 +1,11 @@
 //! A focused native closure explains its own current frame separately from its original incident binding.
 
-use crate::{Blocking, MaintenanceReport};
+use crate::Blocking;
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::reports::blocking_explanations::{MetadataQueueExplanation, OutputBlockingExplanation};
+use culprit_protocol::maintenance::MaintenanceReport;
 use culprit_protocol::{
     BlockingObservation, DiagnosticEvidenceRef, NativeReadContext, activity::BlockingClosureDescription,
 };

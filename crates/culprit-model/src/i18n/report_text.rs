@@ -1,6 +1,6 @@
 //! An immediate report shows a string, while a downstream diagnosis needs the original arguments.
 //! The wire string is display-only. Reading it cannot confer catalog authority on arbitrary text.
-use super::{LocalizedText, Message};
+use super::{CatalogKey, LocalizedText, Message};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Borrow;
 use std::ops::Deref;
@@ -12,6 +12,27 @@ use ts_rs::TS;
 pub struct ReportText(LocalizedText);
 
 impl ReportText {
+    /// Fixed section titles have a declared key and never take user arguments.
+    pub fn title(key: CatalogKey<'static>) -> Self {
+        Message::catalog(key, &[]).into()
+    }
+
+    /// The declaration owns the title. Even matching body and header text cannot name
+    /// another subject. An old display-only header stays raw after its wording checks out.
+    pub fn checked_title<'a>(
+        &'a self,
+        key: CatalogKey<'static>,
+        saved: Option<&'a LocalizedText>,
+    ) -> Option<&'a LocalizedText> {
+        let header = saved.unwrap_or(self.localized());
+        let declared = Message::catalog(key, &[]);
+        (header.text() == self.as_str()
+            && self.source().is_none_or(|source| Some(source) == header.source())
+            && header.source().is_none_or(|source| *source == declared)
+            && declared.matches_rendering(header.text()))
+        .then_some(header)
+    }
+
     /// A wire value or an opaque placeholder has no replayable recipe.
     pub fn display_only(text: impl Into<String>) -> Self {
         Self(LocalizedText::raw(text))

@@ -180,7 +180,7 @@ fn reservation_and_session_memory_reports_keep_each_original_source_qualificatio
             })
             .collect::<Vec<_>>();
         let report =
-            culprit_core::analysis::session_memory::explain(&observations, Some(&source_outcome(&source))).unwrap();
+            culprit_mysql_knowledge::session_memory::explain(&observations, Some(&source_outcome(&source))).unwrap();
         assert_canonical_fields(&report);
         assert_source_state(&report);
         let text = participants(&report);

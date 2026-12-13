@@ -1,7 +1,7 @@
 use super::fixture::Fixture;
 use crate::capture_fixtures::activity::activity_evidence_cases;
 use crate::capture_fixtures::maintenance_blocking::maintenance_activity_evidence;
-use culprit_core::{MaintenanceDirection, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
@@ -12,6 +12,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::maintenance::MaintenanceDirection;
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, TelemetryStream};
 use culprit_workspace::collected_resources;
 
