@@ -208,7 +208,7 @@ pub use counter_history::{
     counter_history_depth, counter_history_namespace, counter_history_predecessor, counter_history_predecessors,
     counter_history_series_key, counter_history_source,
 };
-pub use counters::{cpu_profile_header_is_valid, cpu_profile_observation_fits, numa_node_header_is_valid};
+pub use counters::{cpu_profile_header_is_valid, numa_node_header_is_valid};
 use culprit_model::identity::SharedResourceKind;
 use culprit_model::runtime_measurement::{NativeMeasurementKey, WaitMeasurement};
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;

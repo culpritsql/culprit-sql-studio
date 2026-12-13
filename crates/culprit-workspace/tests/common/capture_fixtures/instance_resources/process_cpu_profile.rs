@@ -4,9 +4,7 @@ use super::{
 };
 pub use crate::fixture_admission::cases::ProcessCpuIntervalCase;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::{
-    CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, SnapshotDataset, cpu_profile_observation_fits,
-};
+use culprit_core::telemetry::{CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, SnapshotDataset};
 use culprit_model::native_counters::CounterNature;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity};
 use culprit_model::{
@@ -158,7 +156,9 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
     assert!(source.partition_is_consistent());
     for row in &rows {
         let TelemetryRecord::Operational(row) = row else { panic!() };
-        assert!(cpu_profile_observation_fits(row, &source));
+        assert!(
+            source.accepts_processor_row(culprit_mssql::resources::processor_capture::ProcessorRead::ProcessCpu, row)
+        );
     }
     (source, rows)
 }

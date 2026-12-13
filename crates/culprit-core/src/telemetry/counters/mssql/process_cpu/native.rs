@@ -24,10 +24,5 @@ impl crate::Observation {
     }
 }
 
-pub fn cpu_profile_observation_fits(row: &crate::Observation, source: &CollectionDescription) -> bool {
-    cpu_profile_header_is_valid(source)
-        && source.snapshot_read_context().is_ok_and(|context| row.cpu_profile_row().is_ok_and(|row| row.fits(&context)))
-}
-
 #[cfg(test)]
 mod tests;

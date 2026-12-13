@@ -6,10 +6,7 @@ use super::{CollectionDescription, Deserialize, Result, Serialize, SourceObserva
 #[cfg(test)]
 use culprit_model::{coverage::SourceState, error::ErrorCode};
 pub(super) use culprit_mssql::dataset::LocalResourceRead;
-use culprit_mssql::{
-    dataset::{DatasetRules, UnscopedRead},
-    resources::processor_capture::ProcessorRead,
-};
+use culprit_mssql::dataset::{DatasetRules, UnscopedRead};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_postgres_portable::capture::PostgresDataset;
@@ -87,16 +84,11 @@ impl NativeDataset {
         source: &CollectionDescription,
     ) -> Result<Option<bool>> {
         use crate::ObservationBody;
-        use culprit_mssql::resources::numa_nodes::numa_node_candidate;
 
         let Self::Mssql(dataset) = self else { return Ok(None) };
         let accepted = match dataset.unscoped_read(&source.target, true) {
             UnscopedRead::Refused => false,
-            UnscopedRead::Processor(ProcessorRead::ProcessCpu) => super::cpu_profile_observation_fits(row, source),
-            UnscopedRead::Processor(ProcessorRead::NumaNodes) => {
-                matches!(&row.body, ObservationBody::CounterSet(sample) if numa_node_candidate(sample))
-                    && super::unscoped_operational_row_fits(row, source)?
-            }
+            UnscopedRead::Processor(read) => source.accepts_processor_row(read, row),
             UnscopedRead::ChangeCapture(family) => {
                 matches!(&row.body, ObservationBody::Engine(crate::facts::EngineFact::Mssql(fact))
                     if fact.change_capture_family() == Some(family))
