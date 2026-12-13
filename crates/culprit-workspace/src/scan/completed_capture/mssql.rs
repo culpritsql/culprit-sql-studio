@@ -1,7 +1,9 @@
 use super::*;
+use crate::scan::captured::mssql as reads;
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
 use culprit_model::error::Result;
 use culprit_mssql_portable::capture::MssqlDataset;
+
 pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Result<Attachment> {
     if kind == Analysis::ManagedInstanceResources {
         return Ok(Attachment::ResourceSamples(|capture, owner| {
@@ -12,49 +14,35 @@ pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Re
             Ok(CompletedOriginal {
                 rows: read.observations.len(),
                 bytes,
-                evidence: CapturedScanEvidence::managed_instance_resources(Box::new(read))?,
+                evidence: reads::MANAGED_INSTANCE_RESOURCES.admit(owner, Box::new(read))?,
             })
         }));
     }
     let dataset = dataset.ok_or_else(unsupported)?;
     let decode: fn(CompletedSnapshot, culprit_model::ResolvedEngine) -> Result<CapturedScanEvidence> = match kind {
         Analysis::InstanceResources if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu) => {
-            |captured, _| CapturedScanEvidence::process_cpu(Box::new(captured.into_operational_read()?))
+            |capture, owner| reads::PROCESS_CPU.completed(capture, owner)
         }
         Analysis::PerformanceCounters
             if dataset == SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) =>
         {
-            |captured, owner| {
-                CapturedScanEvidence::database_performance_counters(Box::new(captured.into_operational_read()?), owner)
-            }
+            |capture, owner| reads::DATABASE_PERFORMANCE_COUNTERS.completed(capture, owner)
         }
         Analysis::CompletedSpills => {
-            |captured, _| Ok(CapturedScanEvidence::CachedRuntime(Box::new(captured.into_cached_runtime_read()?)))
-        }
-        Analysis::MemoryClerks => {
-            |captured, _| CapturedScanEvidence::memory_clerks(Box::new(captured.into_operational_read()?))
-        }
-        Analysis::TableMemory => {
-            |captured, _| CapturedScanEvidence::table_memory(Box::new(captured.into_operational_read()?))
-        }
-        Analysis::IndexConfiguration => {
-            |captured, _| CapturedScanEvidence::index_configuration(Box::new(captured.into_operational_read()?))
-        }
-        Analysis::IndexedViews => {
-            |captured, _| CapturedScanEvidence::indexed_views(Box::new(captured.into_operational_read()?))
+            |capture, owner| reads::CACHED_RUNTIME.admit(owner, Box::new(capture.into_cached_runtime_read()?))
         }
         Analysis::PoolSettings => {
-            |captured, _| CapturedScanEvidence::pool_settings(Box::new(captured.into_pool_settings_read()?))
+            |capture, owner| reads::POOL_SETTINGS.admit(owner, Box::new(capture.into_pool_settings_read()?))
         }
-        Analysis::FullTextPopulations => {
-            |captured, _| CapturedScanEvidence::full_text_populations(Box::new(captured.into_operational_read()?))
-        }
+        Analysis::MemoryClerks => |capture, owner| reads::MEMORY_CLERKS.completed(capture, owner),
+        Analysis::TableMemory => |capture, owner| reads::TABLE_MEMORY.completed(capture, owner),
+        Analysis::IndexConfiguration => |capture, owner| reads::INDEX_CONFIGURATION.completed(capture, owner),
+        Analysis::IndexedViews => |capture, owner| reads::INDEXED_VIEWS.completed(capture, owner),
+        Analysis::FullTextPopulations => |capture, owner| reads::FULL_TEXT_POPULATIONS.completed(capture, owner),
         Analysis::HyperscaleLogComponents => {
-            |captured, _| CapturedScanEvidence::hyperscale_log_components(Box::new(captured.into_operational_read()?))
+            |capture, owner| reads::HYPERSCALE_LOG_COMPONENTS.completed(capture, owner)
         }
-        Analysis::TempdbMetadataMemory => {
-            |captured, _| CapturedScanEvidence::tempdb_metadata_memory(Box::new(captured.into_operational_read()?))
-        }
+        Analysis::TempdbMetadataMemory => |capture, owner| reads::TEMPDB_METADATA_MEMORY.completed(capture, owner),
         _ => return Err(unsupported()),
     };
     Ok(Attachment::Snapshot { dataset, decode })

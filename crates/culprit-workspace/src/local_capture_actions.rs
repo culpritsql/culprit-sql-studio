@@ -58,13 +58,6 @@ impl ScanAttachment {
     pub fn analysis(self) -> crate::LocalCaptureAnalysisKind {
         self.analysis
     }
-
-    pub const SOURCE_OVERHEAD: Self = Self::new(crate::LocalCaptureAnalysisKind::SourceOverhead, |captured, _| {
-        let LocalCapturedAnalysis::SourceOverhead(source) = captured else {
-            return Err(DeliveryProblem::InvalidContract.error());
-        };
-        Ok(crate::scan::CapturedScanEvidence::SourceAcquisition(source.into_original()?))
-    });
 }
 
 /// The selected saved row owns both the trusted local lookup key and the later native scan.

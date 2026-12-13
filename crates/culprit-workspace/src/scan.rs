@@ -29,7 +29,7 @@ mod completed_capture;
 pub use completed_capture::{CompletedCaptureAnalysis, CompletedCaptureScanInput};
 
 #[cfg(feature = "collector")]
-mod captured;
+pub(crate) mod captured;
 #[cfg(feature = "collector")]
 pub(crate) use captured::CapturedScanEvidence;
 #[cfg(not(feature = "collector"))]

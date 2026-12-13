@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
 use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
+use crate::scan::captured::mssql::MANAGED_INSTANCE_RESOURCES;
 use culprit_model::{error::Result, limits::OperationGuard};
 use culprit_protocol::SourceShutdown;
 async fn analyze(
@@ -96,8 +97,8 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_wit
         Some(culprit_model::EngineRefusal::InvalidSource),
     );
     snapshot.identity.as_mut().unwrap().database = "unrelated-current-db".into();
-    crate::scan::CapturedScanEvidence::managed_instance_resources(read.clone()).unwrap().attach(&mut snapshot).unwrap();
-    crate::scan::CapturedScanEvidence::managed_instance_resources(read.clone()).unwrap().attach(&mut snapshot).unwrap();
+    MANAGED_INSTANCE_RESOURCES.admit(owner, read.clone()).unwrap().attach(&mut snapshot).unwrap();
+    MANAGED_INSTANCE_RESOURCES.admit(owner, read.clone()).unwrap().attach(&mut snapshot).unwrap();
     let analyzed = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
     assert_eq!(analyzed.sections.managed_instance_resources().unwrap().observed_rows, 1);
     assert_eq!(
@@ -106,7 +107,7 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_wit
     );
     let mut conflict = read;
     conflict.origin.capture.capture.observation_id = "other-original".into();
-    assert!(crate::scan::CapturedScanEvidence::managed_instance_resources(conflict).is_err());
+    assert!(MANAGED_INSTANCE_RESOURCES.admit(owner, conflict).is_err());
     let checked = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
     assert!(matches!(

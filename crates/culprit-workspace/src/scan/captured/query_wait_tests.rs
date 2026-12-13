@@ -11,6 +11,39 @@ use crate::{
 use culprit_core::{ResolvedSnapshot, telemetry::*};
 use culprit_model::{Roster, coverage::SourceState, limits::OperationGuard};
 use culprit_portable_roster::engine_ids;
+// These independently scoped replay fixtures have no public scan selection. Keep the synthetic
+// history registrations here so production cannot use them to bypass journal authentication.
+const WAIT_HISTORY: RegisteredRead<CapturedQueryHistoryRead> = RegisteredRead {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| {
+        culprit_core::analysis::query_wait_fragments::explain(read)?;
+        read.is_valid().then_some(()).ok_or_else(|| DeliveryProblem::InvalidContract.error())
+    },
+    append: |snapshot, read| {
+        mssql::retain_unchanged(
+            snapshot,
+            RecordedQueryHistoryRead::Captured { read },
+            culprit_core::facts::mssql::query_wait_fragments,
+            culprit_core::facts::mssql::set_query_wait_fragments,
+        )
+    },
+};
+const RUNTIME_HISTORY: RegisteredRead<CapturedQueryHistoryRead> = RegisteredRead {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| {
+        culprit_core::analysis::query_runtime_fragments::explain(read)?;
+        read.is_valid().then_some(()).ok_or_else(|| DeliveryProblem::InvalidContract.error())
+    },
+    append: |snapshot, read| {
+        mssql::retain_unchanged(
+            snapshot,
+            RecordedQueryHistoryRead::Captured { read },
+            culprit_core::facts::mssql::runtime_fragments,
+            culprit_core::facts::mssql::set_runtime_fragments,
+        )
+    },
+};
+
 async fn original() -> Box<CapturedQueryHistoryRead> {
     let (source, rows) = query_wait_fragment_evidence();
     let fixture = LocalCaptureFixture::query_history(source, rows).await;
@@ -51,8 +84,8 @@ async fn saved_wait_original_replays_with_original_database_interval_and_fragmen
     let expected = read.description.clone();
     let mut snapshot = snapshot();
     snapshot.identity = None;
-    CapturedScanEvidence::query_wait_fragments(read.clone()).unwrap().attach(&mut snapshot).unwrap();
-    CapturedScanEvidence::query_wait_fragments(read).unwrap().attach(&mut snapshot).unwrap();
+    WAIT_HISTORY.admit(owner, read.clone()).unwrap().attach(&mut snapshot).unwrap();
+    WAIT_HISTORY.admit(owner, read).unwrap().attach(&mut snapshot).unwrap();
     let saved: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let report = culprit_core::analysis::analyze_admitted(saved, &[], &roster, owner).unwrap();
     let waits = report.sections.query_wait_fragments().unwrap();
@@ -79,10 +112,10 @@ async fn conflicting_selected_originals_refuse_and_sharing_withdraws_native_hist
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let read = original().await;
     let mut snapshot = snapshot();
-    CapturedScanEvidence::query_wait_fragments(read.clone()).unwrap().attach(&mut snapshot).unwrap();
+    WAIT_HISTORY.admit(owner, read.clone()).unwrap().attach(&mut snapshot).unwrap();
     let second = original().await;
     assert_ne!(read.read.capture, second.read.capture);
-    assert!(CapturedScanEvidence::query_wait_fragments(second).unwrap().attach(&mut snapshot).is_err());
+    assert!(WAIT_HISTORY.admit(owner, second).unwrap().attach(&mut snapshot).is_err());
     let shared =
         culprit_core::redact::redact_snapshot_in(&ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap()).unwrap();
     assert!(matches!(
@@ -143,10 +176,10 @@ async fn saved_runtime_and_wait_originals_coexist_with_independent_capture_clock
     let wait_bounds = (waits.collected_from.clone(), waits.collected_until.clone());
     let mut snapshot = snapshot();
     snapshot.identity = None;
-    CapturedScanEvidence::runtime_fragments(runtime.clone()).unwrap().attach(&mut snapshot).unwrap();
-    CapturedScanEvidence::query_wait_fragments(waits.clone()).unwrap().attach(&mut snapshot).unwrap();
-    assert!(CapturedScanEvidence::runtime_fragments(waits).is_err());
-    assert!(CapturedScanEvidence::query_wait_fragments(runtime.clone()).is_err());
+    RUNTIME_HISTORY.admit(owner, runtime.clone()).unwrap().attach(&mut snapshot).unwrap();
+    WAIT_HISTORY.admit(owner, waits.clone()).unwrap().attach(&mut snapshot).unwrap();
+    assert!(RUNTIME_HISTORY.admit(owner, waits).is_err());
+    assert!(WAIT_HISTORY.admit(owner, runtime.clone()).is_err());
     let replay = culprit_core::analysis::analyze_admitted(
         serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap(),
         &[],
