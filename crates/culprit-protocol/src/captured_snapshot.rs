@@ -16,7 +16,7 @@ pub use references::{CapturedPosition, CapturedReadBinding, CapturedReadRef, Cap
 
 /// The host interprets the source's native collection and the admitted capture envelope.
 /// Single-stream snapshots and multi-stream reads use the same canonical record contract.
-pub trait CapturedSource: Serialize {
+pub trait CapturedSource: Serialize + culprit_model::EngineOwners<culprit_model::EngineId> {
     type Record: RetainedRecord<Source = Self>;
     fn selected_streams(&self) -> Result<&[TelemetryStream]>;
     fn snapshot_population(&self) -> Result<CapturedStreamRows>;
