@@ -305,7 +305,7 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
         Some(Box::new(culprit_core::analysis::current_request_work::explain(&work, true).unwrap()));
     assert_ne!(progress.current_work_report.as_ref().unwrap().context.target.engine(), progress.engine);
     *state.progress.lock().unwrap() = Some(progress.clone());
-    let direct = ws.query_progress("pilot", "42", true).await.unwrap();
+    let direct = ws.execution().query_progress("pilot", "42", true).await.unwrap();
     let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap();
     assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
     assert!(agent.current_work_report.is_none());
@@ -323,7 +323,7 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
         .unwrap();
     progress.plan = Some(excluded);
     *state.progress.lock().unwrap() = Some(progress.clone());
-    let direct = ws.query_progress("pilot", "42", true).await.unwrap();
+    let direct = ws.execution().query_progress("pilot", "42", true).await.unwrap();
     let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap();
     assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
     assert!(agent.plan.is_none());
@@ -348,7 +348,7 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
         culprit_portable_roster::builtin_roster(),
     ] {
         ws.roster = Arc::new(roster);
-        let direct = ws.query_progress("pilot", "42", true).await.unwrap_err();
+        let direct = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
         let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap_err();
         assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
         assert_eq!(agent.message, culprit_core::t!("collection.invalid_source"));
@@ -359,7 +359,7 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
     progress.plan = None;
     progress.session = "43".into();
     *state.progress.lock().unwrap() = Some(progress);
-    let error = ws.query_progress("pilot", "42", true).await.unwrap_err();
+    let error = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
     assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
 }
 
@@ -400,14 +400,14 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
         progress.plan = Some(simple.clone());
         *state.progress.lock().unwrap() = Some(progress.clone());
         PLAN_PRESENTATIONS.with(|count| count.set(0));
-        let reply = ws.query_progress("pilot", "42", true).await.unwrap();
+        let reply = ws.execution().query_progress("pilot", "42", true).await.unwrap();
         assert!(reply.plan.unwrap().view.is_some());
         assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 1);
 
         progress.plan = Some(shallow_foreign.clone());
         *state.progress.lock().unwrap() = Some(progress.clone());
         PLAN_PRESENTATIONS.with(|count| count.set(0));
-        let reply = ws.query_progress("pilot", "42", true).await.unwrap();
+        let reply = ws.execution().query_progress("pilot", "42", true).await.unwrap();
         assert_eq!(reply.plan.is_some(), admits_optional);
         assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), usize::from(admits_optional));
 
@@ -417,7 +417,7 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
             progress.plan = Some(invalid.clone());
             *state.progress.lock().unwrap() = Some(progress.clone());
             PLAN_PRESENTATIONS.with(|count| count.set(0));
-            let reply = ws.query_progress("pilot", "42", true).await.unwrap_err();
+            let reply = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
             assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 0);
             assert_eq!(serde_json::to_value(reply).unwrap(), serde_json::to_value(expected).unwrap());
         }
@@ -447,7 +447,7 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
         assert!(progress.session_context.as_ref().unwrap().is_valid());
         *state.progress.lock().unwrap() = Some(progress.clone());
         PLAN_PRESENTATIONS.with(|count| count.set(0));
-        let reply = ws.query_progress("pilot", "42", true).await.unwrap_err();
+        let reply = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
         assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 0);
         assert_eq!(serde_json::to_value(reply).unwrap(), serde_json::to_value(culprit_core::plan::too_deep()).unwrap());
         progress.session_context = None;
@@ -486,7 +486,7 @@ async fn live_provider_checks_the_census_row_cap_before_admitting_its_owner() {
     ] {
         ws.roster = Arc::new(roster);
         CENSUS_PRESENTATIONS.with(|count| count.set(0));
-        let error = ws.live("pilot").await.unwrap_err();
+        let error = ws.execution().live("pilot").await.unwrap_err();
         assert_eq!(serde_json::to_value(error).unwrap(), structural);
         assert_eq!(CENSUS_PRESENTATIONS.with(std::cell::Cell::get), 0);
     }
@@ -560,7 +560,8 @@ async fn progress_rechecks_the_frozen_route_after_the_provider_finishes() {
         state.release_progress.notify_one();
         result.unwrap();
     };
-    let (result, ()) = tokio::join!(ws.query_progress("pilot", "42", false), replace);
+    let execution = ws.execution();
+    let (result, ()) = tokio::join!(execution.query_progress("pilot", "42", false), replace);
     let expected = culprit_core::SessionActionTarget::changed();
     assert_eq!(serde_json::to_vec(&result.unwrap_err()).unwrap(), serde_json::to_vec(&expected).unwrap());
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
@@ -594,7 +595,8 @@ fn saved_dashboard_fixture(
     report: &culprit_core::Report,
 ) -> (culprit_core::Dashboard, String) {
     crate::reports::save(&ws.reports().directory(connection).unwrap(), report).unwrap();
-    let (board, binding) = ws.select_dashboard(connection, None, Some(&report.snapshot.id)).unwrap();
+    let (board, binding) =
+        ws.execution().select_dashboard(connection, crate::ReportTarget::Exact(&report.snapshot.id)).unwrap();
     (board, binding.unwrap())
 }
 
@@ -627,7 +629,7 @@ async fn dashboard_checks_frame_structure_then_census_ownership() {
     ws.connections().replace(input).unwrap();
     let (dashboard, binding) = saved_dashboard_fixture(&ws, "pilot", &report);
     *state.live.lock().unwrap() = Some(live.clone());
-    let control = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
+    let control = ws.execution().dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
     assert!(control.error.is_none());
     assert!(control.live.unwrap().session_census.is_some());
 
@@ -672,7 +674,7 @@ async fn dashboard_checks_frame_structure_then_census_ownership() {
                 census.observations.pop();
             }
             *state.live.lock().unwrap() = Some(LiveState { activity_census: Some(Box::new(census)), ..live.clone() });
-            let reply = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
+            let reply = ws.execution().dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
             assert!(reply.live.is_none());
             assert_eq!(serde_json::to_value(reply.error.unwrap()).unwrap(), serde_json::to_value(expected).unwrap());
         }
@@ -692,10 +694,11 @@ async fn dashboard_refuses_an_unsaved_report_before_opening_a_provider() {
         culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
     ] {
         ws.roster = Arc::new(roster);
-        let Err(error) = ws.select_dashboard("pilot", None, Some(&report.snapshot.id)) else {
+        let Err(error) = ws.execution().select_dashboard("pilot", crate::ReportTarget::Exact(&report.snapshot.id))
+        else {
             panic!("a dashboard without a saved report got a live binding");
         };
-        assert!(ws.dashboard_live("pilot", &report.snapshot.id, "unissued").await.is_err());
+        assert!(ws.execution().dashboard_live("pilot", &report.snapshot.id, "unissued").await.is_err());
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
         assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     }
@@ -741,7 +744,7 @@ async fn dashboard_presents_yugabyte_census_with_its_postgres_format() {
         session_action_route: None,
         blocking: None,
     });
-    let reply = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
+    let reply = ws.execution().dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
     assert!(reply.error.is_none(), "{:?}", reply.error);
     let census = reply.live.unwrap().session_census.unwrap();
     assert_eq!(census.context.target.database().unwrap().database, "db");
@@ -792,7 +795,7 @@ async fn dashboard_census_can_qualify_a_session_only_from_the_saved_database_end
             blocking: None,
         });
         let (dashboard, binding) = saved_dashboard_fixture(&ws, "pilot", &report);
-        let result = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
+        let result = ws.execution().dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
         if matches_route {
             assert_eq!(result.live.unwrap().sessions[0].progress_eligible, Some(true));
         } else {
@@ -852,7 +855,7 @@ async fn live_census_uses_the_native_database_identity_for_sql_server() {
             culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap(),
         ] {
             ws.roster = Arc::new(roster);
-            let reply = ws.live("pilot").await;
+            let reply = ws.execution().live("pilot").await;
             if admitted {
                 let context = reply.unwrap().session_census.unwrap().context;
                 assert_eq!(context.target.database().unwrap().database, "Orders");
@@ -883,7 +886,7 @@ async fn dashboard_rechecks_the_route_after_live_provider_finalization() {
         session_action_route: None,
         blocking: None,
     });
-    let control = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
+    let control = ws.execution().dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
     assert_eq!(control.live.unwrap().notes, ["original live receipt"]);
     let writer = ws.clone();
     *state.after_live.lock().unwrap() = Some(Box::new(move || {
@@ -892,7 +895,7 @@ async fn dashboard_rechecks_the_route_after_live_provider_finalization() {
         replacement.input = "postgres://reader@replacement.invalid/demo".into();
         writer.connections().replace(replacement).unwrap();
     }));
-    let error = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap_err();
+    let error = ws.execution().dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap_err();
     assert_eq!(
         serde_json::to_value(error).unwrap(),
         serde_json::to_value(culprit_core::SessionActionTarget::changed()).unwrap(),

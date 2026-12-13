@@ -508,7 +508,15 @@ async fn a_selected_or_automatic_group_cannot_borrow_another_connections_last_ac
         assert_eq!(state.factories.load(Ordering::SeqCst), 1, "one scan provider");
         let query = &report.snapshot.workload.as_ref().unwrap().queries[0];
         let error = workspace
-            .last_actual_plan_at("shop", &query.id, query.plan_id.as_deref(), Some(&report.snapshot.id))
+            .execution()
+            .last_actual_plan(
+                "shop",
+                culprit_workspace::QueryPlanRequest {
+                    query_id: &query.id,
+                    plan_id: query.plan_id.as_deref(),
+                    report_id: Some(&report.snapshot.id),
+                },
+            )
             .await
             .unwrap_err();
         assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);

@@ -1,9 +1,9 @@
 use super::*;
-use culprit_core::Environment;
 use culprit_core::Secret;
 #[cfg(test)]
 use culprit_core::engine_ids;
 use culprit_core::{AuthKind, ErrorCode, SessionAction};
+use culprit_core::{Environment, ExplainMode, LiveState, Plan, ResultSet};
 
 #[path = "../tests/session_actions/support.rs"]
 mod session_action_support;
@@ -300,25 +300,29 @@ async fn sessions_are_never_interrupted_on_production() {
             .unwrap();
     }
 
-    let prod = ws.live("shop-prod").await.unwrap();
+    let prod = ws.execution().live("shop-prod").await.unwrap();
     assert!(prod.session_actions.is_empty() && prod.session_actions_note.is_some());
     let e = ws
+        .execution()
         .interrupt_session(&session_action_support::unbound_request("shop-prod", SessionAction::Cancel))
         .await
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::PermissionDenied);
 
-    let dev = ws.live("shop-dev").await.unwrap();
+    let dev = ws.execution().live("shop-dev").await.unwrap();
     assert_eq!(dev.session_actions, vec![SessionAction::Cancel]);
     let request =
         dev.action_request_in("42", SessionAction::Cancel, crate::fixture_admission::fixture_roster()).unwrap();
     let mut unsupported = request.clone();
     unsupported.action = SessionAction::Terminate;
-    assert_eq!(ws.interrupt_session(&unsupported).await.unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(ws.execution().interrupt_session(&unsupported).await.unwrap_err().code, ErrorCode::Unsupported);
     let mut unknown = request.clone();
     unknown.target.activity.session.generation.clear();
-    assert_eq!(ws.interrupt_session(&unknown).await.unwrap_err().code, ErrorCode::Unsupported);
-    assert_eq!(ws.interrupt_session(&request).await.unwrap(), culprit_core::SessionActionOutcome::SignalSent);
+    assert_eq!(ws.execution().interrupt_session(&unknown).await.unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(
+        ws.execution().interrupt_session(&request).await.unwrap(),
+        culprit_core::SessionActionOutcome::SignalSent
+    );
     assert_eq!(*calls.lock().unwrap(), vec![(request.target, SessionAction::Cancel)]);
     let _ = std::fs::remove_dir_all(home);
 }
@@ -354,19 +358,25 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
             .unwrap();
     }
     let id = "3d2d9e10-555b-4ae2-a683-a8402505e416/42/2026-10-23T21:00:00.123456Z";
-    let progress = ws.query_progress("yb-dev", id, false).await.unwrap();
+    let progress = ws.execution().query_progress("yb-dev", id, false).await.unwrap();
     assert_eq!(progress.session, id);
     assert_eq!(progress.engine, engine_ids::YUGABYTE);
     for malformed in ["42", "node/42/2026-10-23T21:00:00Z"] {
-        assert_eq!(ws.query_progress("yb-dev", malformed, false).await.unwrap_err().code, ErrorCode::InvalidInput);
+        assert_eq!(
+            ws.execution().query_progress("yb-dev", malformed, false).await.unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
     }
-    let live = ws.live("yb-dev").await.unwrap();
+    let live = ws.execution().live("yb-dev").await.unwrap();
     let request =
         live.action_request_in(id, SessionAction::Cancel, crate::fixture_admission::fixture_roster()).unwrap();
     let mut production = request.clone();
     production.route.connection = "yb-prod".into();
-    assert_eq!(ws.interrupt_session(&production).await.unwrap_err().code, ErrorCode::PermissionDenied);
-    assert_eq!(ws.interrupt_session(&request).await.unwrap(), culprit_core::SessionActionOutcome::SignalSent);
+    assert_eq!(ws.execution().interrupt_session(&production).await.unwrap_err().code, ErrorCode::PermissionDenied);
+    assert_eq!(
+        ws.execution().interrupt_session(&request).await.unwrap(),
+        culprit_core::SessionActionOutcome::SignalSent
+    );
     assert_eq!(request.target.activity.session.id, "3d2d9e10-555b-4ae2-a683-a8402505e416/42");
     assert_eq!(request.target.activity.session.generation, "2026-10-23T21:00:00.123456Z");
     assert_eq!(*calls.lock().unwrap(), vec![(request.target, SessionAction::Cancel)]);
@@ -523,15 +533,16 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
     assert_eq!(e.message, format!("Environment variable {variable} is not set"));
     assert_eq!(e.hint, Some(format!("Connection 'from-env' reads its password from {variable}")));
 
-    ws.save_query(saved::SaveQuery {
-        name: "q".into(),
-        sql: "SELECT 1".into(),
-        connection: None,
-        description: None,
-        previous_name: None,
-    })
-    .unwrap();
-    let e = ws.run_saved("q", None, 10, false).await.unwrap_err();
+    ws.queries()
+        .put(saved::SaveQuery {
+            name: "q".into(),
+            sql: "SELECT 1".into(),
+            connection: None,
+            description: None,
+            previous_name: None,
+        })
+        .unwrap();
+    let e = ws.execution().run_saved("q", None, 10, false).await.unwrap_err();
     assert_eq!(
         (e.message.as_str(), e.hint.as_deref()),
         ("'q' isn't tied to a connection", Some("Pass the connection to run it on."))

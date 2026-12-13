@@ -50,7 +50,7 @@ impl LocalSavedReport<'_> {
     }
 
     pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<culprit_core::Dashboard> {
-        self.workspace.execution_service().dashboard_on(&self.route, window_minutes, live).await
+        self.workspace.execution().dashboard_on(&self.route, window_minutes, live).await
     }
 
     pub fn index_advice(&self) -> Result<culprit_core::IndexAdvice> {

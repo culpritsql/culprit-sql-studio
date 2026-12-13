@@ -100,15 +100,15 @@ pub(super) fn top(ws: &Workspace, args: TopArgs, out: &Out) -> Result<u8> {
 }
 
 pub(super) async fn run_query(ws: &Workspace, args: RunArgs, out: &Out) -> Result<u8> {
-    let rs = ws.run(&args.connection, &args.sql, args.limit, args.yes_execute_on_production).await?;
+    let rs = ws.execution().run(&args.connection, &args.sql, args.limit, args.yes_execute_on_production).await?;
     out.result_set(&rs);
     Ok(0)
 }
 
 pub(super) async fn saved(ws: &Workspace, command: SavedCommand, out: &Out) -> Result<u8> {
     match command {
-        SavedCommand::List => out.saved_queries(&ws.saved_queries()?),
-        SavedCommand::Show { name } => out.saved_query(&ws.saved_query(&name)?),
+        SavedCommand::List => out.saved_queries(&ws.queries().list()?),
+        SavedCommand::Show { name } => out.saved_query(&ws.queries().get(&name)?),
         SavedCommand::Add { name, sql, file, connection, description } => {
             let sql = match (sql, file) {
                 (Some(sql), _) => sql,
@@ -116,14 +116,14 @@ pub(super) async fn saved(ws: &Workspace, command: SavedCommand, out: &Out) -> R
                 (None, None) => return Err(culprit_core::Error::invalid(t!("cli.saved.pass_sql"))),
             };
             let query = culprit_workspace::saved::SaveQuery { name, sql, connection, description, previous_name: None };
-            out.saved_query(&ws.save_query(query)?);
+            out.saved_query(&ws.queries().put(query)?);
         }
         SavedCommand::Rm { name } => {
-            ws.delete_saved_query(&name)?;
+            ws.queries().delete(&name)?;
             out.done(&t!("cli.saved.forgot", name = &name));
         }
         SavedCommand::Run { name, connection, limit, yes_execute_on_production } => {
-            let rs = ws.run_saved(&name, connection.as_deref(), limit, yes_execute_on_production).await?;
+            let rs = ws.execution().run_saved(&name, connection.as_deref(), limit, yes_execute_on_production).await?;
             out.result_set(&rs);
         }
     }
@@ -131,7 +131,7 @@ pub(super) async fn saved(ws: &Workspace, command: SavedCommand, out: &Out) -> R
 }
 
 pub(super) async fn catalog(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
-    out.catalog(&ws.catalog(connection).await?);
+    out.catalog(&ws.execution().catalog(connection).await?);
     Ok(0)
 }
 
@@ -151,7 +151,7 @@ pub(super) fn drift(ws: &Workspace, a: String, b: String, out: &Out) -> Result<u
 }
 
 pub(super) async fn changes(ws: &Workspace, args: ChangesArgs, out: &Out) -> Result<u8> {
-    out.changes(&ws.changes(&args.connection, &args.request()).await?)?;
+    out.changes(&ws.timeline().changes(&args.connection, &args.request()).await?)?;
     Ok(0)
 }
 
@@ -181,20 +181,23 @@ pub(super) fn analyze(ws: &Workspace, file: PathBuf, connection: Option<String>,
 pub(super) async fn explain(ws: &Workspace, args: ExplainArgs, out: &Out) -> Result<u8> {
     if args.last_actual || args.query_id.is_some() && !args.analyze && args.with_index.is_empty() {
         let query_id = args.query_id.as_deref().unwrap_or_default();
+        let request =
+            culprit_workspace::QueryPlanRequest { query_id, plan_id: args.plan_id.as_deref(), report_id: None };
+        let execution = ws.execution();
         let plan = if args.last_actual {
-            ws.last_actual_plan_for_display(&args.connection, query_id, args.plan_id.as_deref()).await?
+            execution.last_actual_plan(&args.connection, request).await?
         } else {
-            ws.query_plan_for_display(&args.connection, query_id, args.plan_id.as_deref()).await?
+            execution.query_plan(&args.connection, request).await?
         };
         out.prepared_plan(&plan)?;
         return Ok(0);
     }
     let sql = explain_sql(ws, &args)?;
     let plan = if !args.with_index.is_empty() {
-        ws.explain_hypothetical(&args.connection, &sql, &args.with_index).await?
+        ws.execution().explain_hypothetical(&args.connection, &sql, &args.with_index).await?
     } else {
         let mode = if args.analyze { ExplainMode::Analyze } else { ExplainMode::Estimated };
-        ws.explain(&args.connection, &sql, mode, args.yes_execute_on_production).await?
+        ws.execution().explain(&args.connection, &sql, mode, args.yes_execute_on_production).await?
     };
     out.plan_in(ws.plan_view(&plan)?)?;
     Ok(0)

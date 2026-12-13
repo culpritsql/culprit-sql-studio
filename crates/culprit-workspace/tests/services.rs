@@ -86,18 +86,18 @@ async fn live_native_workspace_session_progress_and_cancel() {
     let observed = async {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
         let progress = loop {
-            let progress = ws.query_progress("native-session-test", &id, false).await?;
+            let progress = ws.execution().query_progress("native-session-test", &id, false).await?;
             if progress.running == Some(true) || tokio::time::Instant::now() >= deadline {
                 break progress;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         };
-        let original = ws.live("native-session-test").await?.action_request_in(
+        let original = ws.execution().live("native-session-test").await?.action_request_in(
             &id,
             SessionAction::Cancel,
             crate::fixture_admission::fixture_roster(),
         )?;
-        assert_eq!(ws.interrupt_session(&original).await?, culprit_core::SessionActionOutcome::SignalSent);
+        assert_eq!(ws.execution().interrupt_session(&original).await?, culprit_core::SessionActionOutcome::SignalSent);
         Ok::<_, Error>(progress)
     }
     .await;
@@ -243,12 +243,12 @@ async fn period_comparisons_preserve_exact_source_population_and_reject_substitu
     add(&ws, "shop", None);
     let request =
         ChangeRequest { workload_population: Some(NativeIdentity::new("7")), cloud: Some(false), ..Default::default() };
-    let result = ws.changes("shop", &request).await.unwrap();
+    let result = ws.timeline().changes("shop", &request).await.unwrap();
     assert_eq!(result.population, request.workload_population);
     assert_eq!(provider.calls.lock().unwrap().len(), 1);
     for actual in [None, Some(NativeIdentity::new("1")), Some(NativeIdentity::new(""))] {
         *provider.period_population.lock().unwrap() = Some(actual);
-        let error = ws.changes("shop", &request).await.unwrap_err();
+        let error = ws.timeline().changes("shop", &request).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     }
     std::fs::remove_dir_all(dir).unwrap();
@@ -261,7 +261,7 @@ async fn invalid_period_population_is_rejected_before_connection_or_provider_wor
     let (ws, provider, dir) = workspace("invalid-period-population", &["SELECT"], false);
     let request =
         ChangeRequest { workload_population: Some(NativeIdentity::new("bad\nidentity")), ..Default::default() };
-    assert_eq!(ws.changes("not-configured", &request).await.unwrap_err().code, ErrorCode::InvalidInput);
+    assert_eq!(ws.timeline().changes("not-configured", &request).await.unwrap_err().code, ErrorCode::InvalidInput);
     assert!(provider.calls.lock().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -288,11 +288,11 @@ async fn server_parser_refusal_never_reaches_a_read_or_measured_execution() {
         let (ws, provider, dir) = workspace(tag, &types, false);
         add(&ws, "shop", None);
         assert_eq!(
-            ws.run_read("shop", "SELECT id FROM orders", 10).await.unwrap_err().code,
+            ws.execution().run_read("shop", "SELECT id FROM orders", 10).await.unwrap_err().code,
             ErrorCode::PermissionDenied
         );
         assert_eq!(
-            ws.explain("shop", "SELECT id FROM orders", ExplainMode::Analyze, true).await.unwrap_err().code,
+            ws.execution().explain("shop", "SELECT id FROM orders", ExplainMode::Analyze, true).await.unwrap_err().code,
             explain_error
         );
         assert!(provider.calls.lock().unwrap().is_empty());
@@ -304,7 +304,7 @@ async fn server_parser_refusal_never_reaches_a_read_or_measured_execution() {
 async fn a_confirmed_server_read_on_production_passes_single_statement_and_limit_to_provider() {
     let (ws, provider, dir) = workspace("read-transaction", &["SELECT"], false);
     add(&ws, "shop", None);
-    ws.run("shop", "SELECT id FROM orders", 17, false).await.unwrap();
+    ws.execution().run("shop", "SELECT id FROM orders", 17, false).await.unwrap();
     let calls = provider.calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].1, 17);
@@ -343,7 +343,7 @@ async fn an_execution_authentication_failure_forgets_only_that_connections_cache
     let store = Store::new(ws.paths());
     let first_account = store.get("first").unwrap().password_account.unwrap();
     let second_account = store.get("second").unwrap().password_account.unwrap();
-    assert_eq!(ws.run_read("first", "SELECT 1", 1).await.unwrap_err().code, ErrorCode::AuthFailed);
+    assert_eq!(ws.execution().run_read("first", "SELECT 1", 1).await.unwrap_err().code, ErrorCode::AuthFailed);
     assert_eq!(*secrets.forgotten.lock().unwrap(), vec![first_account.clone()]);
     // Invalidating an in-process cache must not delete either backing credential.
     assert!(secrets.get(&first_account).unwrap().is_some());
@@ -373,6 +373,7 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
         let second_account = store.get("second").unwrap().password_account.unwrap();
         if events {
             let out = ws
+                .timeline()
                 .changes(
                     "first",
                     &culprit_workspace::changes::ChangeRequest { cloud: Some(false), ..Default::default() },
@@ -382,6 +383,7 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
             assert!(out.notes.iter().any(|n| n.contains("Database change events were unavailable")));
         } else {
             let request = ws
+                .execution()
                 .live("first")
                 .await
                 .unwrap()
@@ -391,7 +393,7 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
                     crate::fixture_admission::fixture_roster(),
                 )
                 .unwrap();
-            assert_eq!(ws.interrupt_session(&request).await.unwrap_err().code, ErrorCode::AuthFailed);
+            assert_eq!(ws.execution().interrupt_session(&request).await.unwrap_err().code, ErrorCode::AuthFailed);
         }
         assert_eq!(*secrets.forgotten.lock().unwrap(), vec![first_account.clone()]);
         assert!(secrets.get(&first_account).unwrap().is_some());
@@ -445,11 +447,11 @@ async fn event_services_keep_identical_aliases_in_separate_workspace_stores() {
     add(&b, "shop", None);
     let at_a = (chrono::Utc::now() - chrono::Duration::minutes(2)).to_rfc3339();
     let at_b = (chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339();
-    let mark_a = a.mark("shop", "Deployment A", Some(&at_a), "test").unwrap();
-    let mark_b = b.mark("shop", "Deployment B", Some(&at_b), "test").unwrap();
+    let mark_a = a.timeline().mark("shop", "Deployment A", Some(&at_a), "test").unwrap();
+    let mark_b = b.timeline().mark("shop", "Deployment B", Some(&at_b), "test").unwrap();
     let request = EventsRequest { cloud: Some(false), ..Default::default() };
-    let events_a = a.events("shop", &request).await.unwrap().events;
-    let events_b = b.events("shop", &request).await.unwrap().events;
+    let events_a = a.timeline().events("shop", &request).await.unwrap().events;
+    let events_b = b.timeline().events("shop", &request).await.unwrap().events;
     assert!(events_a.iter().any(|e| e.id == mark_a.event().id));
     assert!(!events_a.iter().any(|e| e.id == mark_b.event().id));
     assert!(events_b.iter().any(|e| e.id == mark_b.event().id));

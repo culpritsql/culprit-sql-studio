@@ -13,7 +13,7 @@ pub(crate) async fn changes(
 ) -> Result<culprit_core::Changes> {
     lang.current()
         .run_async(async {
-            let changes = ws.changes(&name, &request).await?;
+            let changes = ws.timeline().changes(&name, &request).await?;
             ws.roster().require(&changes.engine)?;
             Ok(changes)
         })
@@ -27,7 +27,7 @@ pub(crate) async fn events(
     name: String,
     request: culprit_workspace::EventsRequest,
 ) -> Result<culprit_workspace::EventLog> {
-    lang.current().run_async(ws.events(&name, &request)).await
+    lang.current().run_async(ws.timeline().events(&name, &request)).await
 }
 /// What the cloud measured for a connection's server and when it held the server back (through `aws` / `az`).
 #[tauri::command]
@@ -37,7 +37,7 @@ pub(crate) async fn cloud(
     name: String,
     request: culprit_workspace::EventsRequest,
 ) -> Result<culprit_core::CloudSignals> {
-    lang.current().run_async(ws.cloud(&name, &request)).await
+    lang.current().run_async(ws.timeline().cloud(&name, &request)).await
 }
 /// Put a moment (a deploy, a migration) on a connection's timeline.
 #[tauri::command]
@@ -48,9 +48,12 @@ pub(crate) async fn mark(
     text: String,
     at: Option<String>,
 ) -> Result<culprit_workspace::Mark> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.mark(&name, &text, at.as_deref(), "app")).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        ws.timeline().mark(&name, &text, at.as_deref(), "app")
+    })
+    .await
 }
 #[tauri::command]
 pub(crate) async fn unmark(ws: Ws<'_>, lang: AppLang<'_>, name: String, id: String) -> Result<culprit_workspace::Mark> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.unmark(&name, &id)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.timeline().unmark(&name, &id)).await
 }

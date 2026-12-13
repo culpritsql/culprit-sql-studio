@@ -12,9 +12,9 @@ use culprit_checks::history::{periods, trends::Counters};
 use culprit_core::analysis::history::counters;
 use culprit_core::{EngineAccess, Error, ErrorCode, OwnerVisitor, ResolvedEngine, Result, t};
 
-pub(crate) struct Events<'a> {
-    pub connections: Connections<'a>,
-    pub reports: Reports<'a>,
+pub struct Timeline<'a> {
+    pub(crate) connections: Connections<'a>,
+    pub(crate) reports: Reports<'a>,
 }
 
 #[derive(Default)]
@@ -26,11 +26,11 @@ struct ComparisonContext {
     taken_at: Option<String>,
 }
 
-impl Events<'_> {
+impl Timeline<'_> {
     /// What changed between two periods: each query's runs and time per run before and after, judged with the same
     /// rules everywhere. Query Store answers from its own intervals (any period it still keeps); sources that only keep
     /// running totals answer from Culprit's saved scans, so periods snap to the scans nearest to what was asked.
-    pub(crate) async fn changes(&self, name: &str, request: &changes::ChangeRequest) -> Result<culprit_core::Changes> {
+    pub async fn changes(&self, name: &str, request: &changes::ChangeRequest) -> Result<culprit_core::Changes> {
         request.validate()?;
         let route = self.connections.saved_route(name)?;
         self.changes_on(&route, request).await
@@ -228,7 +228,7 @@ impl Events<'_> {
 
     /// What changed around a connection over a period, oldest first: marks, schema, index and settings changes,
     /// restarts, upgrades and, for cloud databases, throttling. Reads saved scans and the cloud CLI; never the database.
-    pub(crate) async fn events(&self, name: &str, request: &EventsRequest) -> Result<EventLog> {
+    pub async fn events(&self, name: &str, request: &EventsRequest) -> Result<EventLog> {
         let range = request.range()?;
         let route = self.connections.saved_route(name)?;
         self.events_in_range(&route, request, range).await
@@ -259,17 +259,17 @@ impl Events<'_> {
     }
 
     /// Put a moment on a connection's timeline so charts and What changed line queries up with it.
-    pub(crate) fn mark(&self, name: &str, text: &str, at: Option<&str>, by: &str) -> Result<marks::Mark> {
+    pub fn mark(&self, name: &str, text: &str, at: Option<&str>, by: &str) -> Result<marks::Mark> {
         let route = self.connections.saved_route(name)?;
         self.edit_marks(&route, |directory| marks::add(directory, text, at, by))
     }
 
-    pub(crate) fn marks(&self, name: &str) -> Result<Vec<marks::Mark>> {
+    pub fn marks(&self, name: &str) -> Result<Vec<marks::Mark>> {
         let route = self.connections.saved_route(name)?;
         self.edit_marks(&route, |directory| Ok(marks::list(directory)))
     }
 
-    pub(crate) fn unmark(&self, name: &str, id: &str) -> Result<marks::Mark> {
+    pub fn unmark(&self, name: &str, id: &str) -> Result<marks::Mark> {
         let route = self.connections.saved_route(name)?;
         self.edit_marks(&route, |directory| marks::remove(directory, id))
     }
@@ -282,7 +282,7 @@ impl Events<'_> {
     }
 
     /// What the cloud measured for a connection's server through the person's own cloud sign-in.
-    pub(crate) async fn cloud(&self, name: &str, request: &EventsRequest) -> Result<culprit_core::CloudSignals> {
+    pub async fn cloud(&self, name: &str, request: &EventsRequest) -> Result<culprit_core::CloudSignals> {
         let range = request.range()?;
         let route = self.connections.saved_route(name)?;
         self.cloud_in_range(&route, request, range).await
@@ -349,7 +349,7 @@ mod tests {
         let request = EventsRequest { start: Some("not a time".into()), ..Default::default() };
         let expected = request.range().unwrap_err();
         for workspace in [narrow, full] {
-            let error = workspace.events("orders", &request).await.unwrap_err();
+            let error = workspace.timeline().events("orders", &request).await.unwrap_err();
             assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
         }
     }
@@ -362,8 +362,8 @@ mod tests {
         let request = EventsRequest { start: Some("not a time".into()), ..Default::default() };
         let expected = serde_json::to_value(request.range().unwrap_err()).unwrap();
         let assert_structure = |result| assert_eq!(serde_json::to_value(result).unwrap(), expected);
-        assert_structure(workspace.events("absent", &request).await.unwrap_err());
-        assert_structure(workspace.cloud("absent", &request).await.unwrap_err());
+        assert_structure(workspace.timeline().events("absent", &request).await.unwrap_err());
+        assert_structure(workspace.timeline().cloud("absent", &request).await.unwrap_err());
 
         workspace
             .connections()
@@ -376,7 +376,7 @@ mod tests {
         let route = workspace.connections().saved_route("orders").unwrap();
         let granted = workspace.agent_read("orders").unwrap();
         workspace.set_agent_access("orders", crate::AgentAccess::Off).unwrap();
-        assert_structure(workspace.event_service().cloud_on(&route, &request).await.unwrap_err());
+        assert_structure(workspace.timeline().cloud_on(&route, &request).await.unwrap_err());
         assert_eq!(granted.events(&request).await.unwrap_err().code, ErrorCode::NotFound);
         assert_eq!(granted.cloud_metrics(&request).await.unwrap_err().code, ErrorCode::NotFound);
     }
@@ -392,7 +392,7 @@ mod tests {
         let read = workspace.agent_read("orders").unwrap();
         workspace.connections().replace(new("postgres://reader@replacement.example.test/orders")).unwrap();
         let request = EventsRequest { cloud: Some(false), ..Default::default() };
-        workspace.mark("orders", "replacement", None, "test").unwrap();
+        workspace.timeline().mark("orders", "replacement", None, "test").unwrap();
         assert_ne!(workspace.connections().id("orders").unwrap(), read.local_capture_route().id);
         let result = read.events(&request).await;
         assert_eq!(result.unwrap_err().code, ErrorCode::NotFound);
@@ -419,6 +419,7 @@ mod tests {
             store.insert_or_replace("orders", replacement, true).unwrap();
         });
         let error = workspace
+            .timeline()
             .changes("orders", &changes::ChangeRequest { cloud: Some(false), ..Default::default() })
             .await
             .unwrap_err();
@@ -477,7 +478,7 @@ mod tests {
             agent_session_id: "1".into(),
             started_without_offset: "2026-01-01T10:01:00".into(),
         });
-        let events = workspace.event_service();
+        let events = workspace.timeline();
         let route = workspace.connections().saved_route(&info.name).unwrap();
         let error = events.add_context(&route, &mut output, Some(false), vec![foreign], engine).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput);

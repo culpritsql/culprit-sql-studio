@@ -42,7 +42,7 @@ pub fn parse_since(text: &str) -> Result<f64> {
 }
 
 pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
-    let live = ws.live(connection).await?;
+    let live = ws.execution().live(connection).await?;
     if out.format() == Format::Json {
         out.value(&blocking_json(&live));
         return Ok(0);
@@ -132,7 +132,7 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
             )
         }
         (None, Some(connection)) => {
-            let report = ws.deadlocks(connection, parse_since(&args.since)?).await?;
+            let report = ws.execution().deadlocks(connection, parse_since(&args.since)?).await?;
             let engine = ws.roster().require(&ws.connections().get(connection)?.engine)?;
             (report, SqlDisclosure::redacted(engine))
         }

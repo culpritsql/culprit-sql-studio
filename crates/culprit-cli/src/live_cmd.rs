@@ -17,14 +17,14 @@ pub(super) async fn run(ws: &Workspace, args: LiveArgs, out: &Out) -> Result<u8>
         let path = args.observation.as_deref().ok_or_else(SessionActionTarget::unavailable)?;
         let observed = read_observation(path)?;
         let request = action_request(&args.connection, &observed, &id, action, ws.roster())?;
-        let outcome = ws.interrupt_session(&request).await?;
+        let outcome = ws.execution().interrupt_session(&request).await?;
         out.session_signal(&id, outcome);
         return Ok(0);
     }
     if let Some(session) = args.progress.as_deref() {
         let mut first = true;
         loop {
-            let progress = ws.query_progress(&args.connection, session, first || !args.watch).await?;
+            let progress = ws.execution().query_progress(&args.connection, session, first || !args.watch).await?;
             out.query_progress(&progress, !first);
             if !args.watch || progress.running == Some(false) {
                 return Ok(0);
@@ -33,7 +33,7 @@ pub(super) async fn run(ws: &Workspace, args: LiveArgs, out: &Out) -> Result<u8>
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
     }
-    out.live(&ws.live(&args.connection).await?);
+    out.live(&ws.execution().live(&args.connection).await?);
     Ok(0)
 }
 

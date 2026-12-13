@@ -52,7 +52,7 @@ async fn sample_now(ws: &Workspace, args: WaitsArgs, out: &Out) -> Result<u8> {
     if out.format() == Format::Text {
         eprintln!("{}", t!("cli.waits.sampling", connection = &connection, seconds = seconds.to_string()));
     }
-    let sample = ws.wait_sample(&connection, seconds).await?;
+    let sample = ws.execution().wait_sample(&connection, seconds).await?;
     let engine = ws.roster().require(&sample.engine)?;
     let publication = wire::LiveSample::new(&sample, engine)?;
     match out.format() {

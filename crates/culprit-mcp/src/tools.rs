@@ -858,7 +858,7 @@ impl CulpritMcp {
             Some(ToolId::QueryPlan) => tool_task(move || async move {
                 let a: QueryPlanArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                let result = source.query_plan_for_display(&a.query_id, a.plan_id.as_deref()).await;
+                let result = source.query_plan(&a.query_id, a.plan_id.as_deref()).await;
                 let plan = self.authorized_result(&source, &a.connection, result)?;
                 Ok(view::prepared_plan(&plan, self.publication_sql(&source, &a.connection)?))
             }),
@@ -880,7 +880,7 @@ impl CulpritMcp {
                 let (plan, policy) = match selector {
                     PlanSelector::Saved { id, plan } => {
                         let source = self.start_agent_read(&connections, &connection)?;
-                        let plan = source.query_plan_for_display(&id, plan.as_deref()).await;
+                        let plan = source.query_plan(&id, plan.as_deref()).await;
                         let plan = self.authorized_result(&source, &connection, plan)?;
                         return view::prepared_plan_insights(&plan, self.publication_sql(&source, &connection)?)
                             .map_err(ToolFailure::from);
@@ -904,7 +904,7 @@ impl CulpritMcp {
             Some(ToolId::LastActualPlan) => tool_task(move || async move {
                 let a: QueryPlanArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                let result = source.last_actual_plan_for_display(&a.query_id, a.plan_id.as_deref()).await;
+                let result = source.last_actual_plan(&a.query_id, a.plan_id.as_deref()).await;
                 let plan = self.authorized_result(&source, &a.connection, result)?;
                 Ok(view::prepared_plan(&plan, self.publication_sql(&source, &a.connection)?))
             }),

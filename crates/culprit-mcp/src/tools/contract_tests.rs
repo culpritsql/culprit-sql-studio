@@ -784,7 +784,7 @@ async fn dashboard_does_not_open_the_replacement_with_a_saved_report() {
     .await;
     let workspace = &host.server.ws;
     assert_eq!(workspace.agent_access("shop").unwrap(), AgentAccess::Off);
-    workspace.dashboard("shop", None, true).await.unwrap();
+    workspace.execution().dashboard("shop", None, true).await.unwrap();
     assert_eq!(host.factory_calls(), 1);
 }
 
@@ -925,7 +925,7 @@ async fn ready_cancellation_precedes_mark_and_capture_work_and_receipt() {
         ),
     ] {
         let reply = server.handle_cancellable("contract", name, input.as_object().unwrap().clone(), async {}).await;
-        assert!(server.ws.marks("shop").unwrap().is_empty());
+        assert!(server.ws.timeline().marks("shop").unwrap().is_empty());
         assert_eq!(body(&reply)["error"]["detail"]["collection-stopped"], "cancelled", "{name}");
         assert!(server.ws.audit_log(1).unwrap()[0].connection.is_none(), "{name}");
     }
@@ -1903,7 +1903,7 @@ async fn round_three_mark_owner_settles_after_cancel_or_drop() {
             let rows = server.ws.audit_log(2).unwrap();
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].outcome, if committed { AuditOutcome::Ok } else { AuditOutcome::Error });
-            assert_eq!(server.ws.marks("shop").unwrap().len(), usize::from(committed));
+            assert_eq!(server.ws.timeline().marks("shop").unwrap().len(), usize::from(committed));
         }
     }
 }
@@ -2057,7 +2057,7 @@ async fn round_four_publication_panic_preserves_the_written_mark() {
     let args = json!({"connection":"shop","text":"deploy"});
     let reply = server.handle("contract", "mark", args.as_object().unwrap().clone()).await;
     assert_eq!(body(&reply)["error"], json!(DeliveryProblem::Integrity.error()));
-    assert_eq!(server.ws.marks("shop").unwrap().len(), 1);
+    assert_eq!(server.ws.timeline().marks("shop").unwrap().len(), 1);
     let rows = server.ws.audit_log(2).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].outcome, AuditOutcome::Ok);

@@ -39,7 +39,7 @@ pub(super) fn ask_about_run(
     name: &str,
     statements: &[String],
 ) -> Result<Option<String>> {
-    ws.prepare_run_approval(name, statements)
+    ws.execution().prepare_run_approval(name, statements)
 }
 
 #[tauri::command]
@@ -68,7 +68,10 @@ pub(super) async fn run_read_or_statement(
     approval: Option<&str>,
     asked_for: Option<bool>,
 ) -> DesktopResult<(ResultSet, Option<String>)> {
-    ws.run_editor_statement(name, sql, limit.min(10_000), approval).await.map_err(DesktopError::for_call(asked_for))
+    ws.execution()
+        .run_editor_statement(name, sql, limit.min(10_000), approval)
+        .await
+        .map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
 pub(crate) fn begin_preview(
@@ -94,7 +97,7 @@ pub(crate) async fn preview_table(
 ) -> DesktopResult<culprit_core::TablePreview> {
     let LocalizedWorkspace { ws, language } = context;
     language
-        .run_async(requests.0.run(window.label(), &request_id, ws.preview_table(&name, &options)))
+        .run_async(requests.0.run(window.label(), &request_id, ws.execution().preview_table(&name, &options)))
         .await
         .map_err(DesktopError::for_call(asked_for))
 }
@@ -170,11 +173,11 @@ pub(crate) async fn catalog(
     lang: AppLang<'_>,
     name: String,
 ) -> Result<culprit_workspace::catalog::Catalog> {
-    lang.current().run_async(ws.catalog(&name)).await
+    lang.current().run_async(ws.execution().catalog(&name)).await
 }
 #[tauri::command]
 pub(crate) async fn saved_queries(ws: Ws<'_>, lang: AppLang<'_>) -> Result<Vec<culprit_workspace::saved::SavedQuery>> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.saved_queries()).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.queries().list()).await
 }
 #[tauri::command]
 pub(crate) async fn save_query(
@@ -182,15 +185,15 @@ pub(crate) async fn save_query(
     lang: AppLang<'_>,
     query: culprit_workspace::saved::SaveQuery,
 ) -> Result<culprit_workspace::saved::SavedQuery> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.save_query(query)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.queries().put(query)).await
 }
 #[tauri::command]
 pub(crate) async fn delete_saved_query(ws: Ws<'_>, lang: AppLang<'_>, name: String) -> Result<()> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.delete_saved_query(&name)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.queries().delete(&name)).await
 }
 #[tauri::command]
 pub(crate) async fn saved_query_ran(ws: Ws<'_>, lang: AppLang<'_>, name: String) -> Result<()> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.saved_query_ran(&name)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.queries().touch(&name)).await
 }
 impl PreviewRequests {
     pub(crate) fn close(&self, window: &str) {

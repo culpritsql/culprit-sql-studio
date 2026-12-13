@@ -266,7 +266,19 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     culprit_workspace::reports::save(&ws.reports().directory("replayed").unwrap(), &report).unwrap();
     for id in ["slow", "fast", "unmeasured"] {
         {
-            let plan = ws.query_plan_at("replayed", &query_id, Some(id), Some(&report.snapshot.id)).await.unwrap();
+            let plan = ws
+                .execution()
+                .query_plan(
+                    "replayed",
+                    culprit_workspace::QueryPlanRequest {
+                        query_id: &query_id,
+                        plan_id: Some(id),
+                        report_id: Some(&report.snapshot.id),
+                    },
+                )
+                .await
+                .unwrap()
+                .into_plan();
             let view = plan.view.as_ref().unwrap();
             if id == "unmeasured" {
                 assert!(view.query.is_none());
@@ -279,23 +291,44 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
             }
         }
         if id == "unmeasured" {
-            let error =
-                ws.last_actual_plan_at("replayed", &query_id, Some(id), Some(&report.snapshot.id)).await.unwrap_err();
+            let error = ws
+                .execution()
+                .last_actual_plan(
+                    "replayed",
+                    culprit_workspace::QueryPlanRequest {
+                        query_id: &query_id,
+                        plan_id: Some(id),
+                        report_id: Some(&report.snapshot.id),
+                    },
+                )
+                .await
+                .unwrap_err();
             assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::ActualPlanIdentityUnverified)));
             continue;
         }
-        let retained =
-            ws.last_actual_plan_at("replayed", &query_id, Some(id), Some(&report.snapshot.id)).await.unwrap();
+        let retained = ws
+            .execution()
+            .last_actual_plan(
+                "replayed",
+                culprit_workspace::QueryPlanRequest {
+                    query_id: &query_id,
+                    plan_id: Some(id),
+                    report_id: Some(&report.snapshot.id),
+                },
+            )
+            .await
+            .unwrap()
+            .into_plan();
         assert!(retained.view.as_ref().unwrap().query.is_none());
         assert!(serde_json::to_value(retained.facts()).unwrap().get("retained").is_none());
         assert!(retained.insights.as_ref().unwrap().items.iter().all(|item| item.fix_sql.is_none()));
         let note = retained.view.as_ref().unwrap().cost_note.as_deref().unwrap_or_default();
         assert!(!note.contains("322 pages a run") && !note.contains("20 ms"));
     }
-    let explained = ws.explain("replayed", "SELECT 1", ExplainMode::Estimated, false).await.unwrap();
+    let explained = ws.execution().explain("replayed", "SELECT 1", ExplainMode::Estimated, false).await.unwrap();
     assert!(explained.view.is_some());
     assert!(explained.view.as_ref().unwrap().query.is_none());
-    let progress = ws.query_progress("replayed", "52", true).await.unwrap().plan.unwrap();
+    let progress = ws.execution().query_progress("replayed", "52", true).await.unwrap().plan.unwrap();
     let view = progress.view.as_ref().unwrap();
     assert_eq!(view.kind, culprit_core::PlanKind::Estimated);
     assert!(view.actual.is_none());
@@ -361,8 +394,19 @@ async fn landing_three_pin_retained_envelope_controls_the_workspace_view() {
         })
         .unwrap();
     let (_directory, workspace, report) = retained_workspace(query.clone(), Some(target.clone()), Some(reader.clone()));
-    let plan =
-        workspace.last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id)).await.unwrap();
+    let plan = workspace
+        .execution()
+        .last_actual_plan(
+            "replayed",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: Some("slow"),
+                report_id: Some(&report.snapshot.id),
+            },
+        )
+        .await
+        .unwrap()
+        .into_plan();
     let view = plan.view.as_ref().unwrap();
     assert_eq!(view.nodes[0].rows_out, Some(7.0));
     assert!(view.query.is_none());
@@ -379,7 +423,15 @@ async fn landing_three_pin_retained_envelope_controls_the_workspace_view() {
     reader.provenance.read.target = different.into();
     let (_directory, workspace, report) = retained_workspace(query, Some(target), Some(reader));
     let error = workspace
-        .last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id))
+        .execution()
+        .last_actual_plan(
+            "replayed",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: Some("slow"),
+                report_id: Some(&report.snapshot.id),
+            },
+        )
         .await
         .unwrap_err();
     assert_eq!(
@@ -403,8 +455,19 @@ async fn landing_three_pin_redacted_retained_plan_bytes() {
         })
         .unwrap();
     let (_directory, workspace, report) = retained_workspace(query, Some(target), Some(reader));
-    let plan =
-        workspace.last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id)).await.unwrap();
+    let plan = workspace
+        .execution()
+        .last_actual_plan(
+            "replayed",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: Some("slow"),
+                report_id: Some(&report.snapshot.id),
+            },
+        )
+        .await
+        .unwrap()
+        .into_plan();
     let shared =
         culprit_core::analysis::plan_presentation::redact_plan_in(crate::fixture_admission::admit_plan(&plan)).unwrap();
     let bytes = serde_json::to_vec(&shared).unwrap();
@@ -456,7 +519,15 @@ async fn missing_report_query_plan_or_target_identity_refuses_retained_reads_bef
         let query_id = query.id.clone();
         let (_directory, workspace, report) = retained_workspace(query, target, None);
         let error = workspace
-            .last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id))
+            .execution()
+            .last_actual_plan(
+                "replayed",
+                culprit_workspace::QueryPlanRequest {
+                    query_id: &query_id,
+                    plan_id: Some("slow"),
+                    report_id: Some(&report.snapshot.id),
+                },
+            )
             .await
             .unwrap_err();
         assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::ActualPlanIdentityUnverified)));
@@ -498,8 +569,18 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
     let owner = roster.require(&engine_ids::POSTGRES).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     culprit_workspace::reports::save(&workspace.reports().directory("replayed").unwrap(), &report).unwrap();
-    let error =
-        workspace.last_actual_plan_at("replayed", &query_id, None, Some(&report.snapshot.id)).await.unwrap_err();
+    let error = workspace
+        .execution()
+        .last_actual_plan(
+            "replayed",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: None,
+                report_id: Some(&report.snapshot.id),
+            },
+        )
+        .await
+        .unwrap_err();
     assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
     assert!(error.detail.is_none(), "the normal unsupported capability still permits the UI's measured-run path");
     assert_eq!(
@@ -540,7 +621,15 @@ async fn reused_native_query_plan_ids_or_a_different_current_database_do_not_aut
         let query_id = query.id.clone();
         let (_directory, workspace, report) = retained_workspace(query, Some(target), Some(reader));
         let error = workspace
-            .last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id))
+            .execution()
+            .last_actual_plan(
+                "replayed",
+                culprit_workspace::QueryPlanRequest {
+                    query_id: &query_id,
+                    plan_id: Some("slow"),
+                    report_id: Some(&report.snapshot.id),
+                },
+            )
             .await
             .unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
