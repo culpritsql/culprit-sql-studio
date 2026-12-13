@@ -153,7 +153,7 @@ fn heavy_reads(
 
 #[cfg(test)]
 mod tests {
-    use super::{Finding, stale_stats};
+    use super::{Finding, Snapshot, stale_stats};
     use culprit_model::catalog::{Setting, StatisticsInfo};
 
     fn stale_products(settings: &[(&str, &str)]) -> Finding {
@@ -247,6 +247,30 @@ mod tests {
         let f = stale_stats(&s).into_iter().find(|f| f.id == "stale-stats:shop.products").unwrap();
         assert!(f.queries.is_empty());
         assert!(f.fix.as_ref().unwrap().sql.is_none());
+
+        // Losing the typed identity or the catalog proof removes the unique-key exemption.
+        let references = |s: &Snapshot| {
+            stale_stats(s)
+                .into_iter()
+                .find(|f| f.id == "stale-stats:shop.products")
+                .unwrap()
+                .queries
+                .iter()
+                .any(|r| r.id == "6")
+        };
+        let mut stale_label = s.clone();
+        let q = stale_label.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "6").unwrap();
+        crate::analysis::plan_fixture::edit(q.plan.as_mut().unwrap(), |plan| {
+            plan.root.names.index = Some(culprit_model::SqlIdent::new("different_index").unwrap());
+        });
+        assert!(references(&stale_label), "the display label cannot establish a unique access path");
+
+        let mut duplicate = s.indexes.iter().find(|index| index.name == "pk_products").unwrap().clone();
+        duplicate.is_unique = false;
+        s.indexes.push(duplicate);
+        assert!(references(&s), "competing definitions cannot prove uniqueness");
+        s.indexes.reverse();
+        assert!(references(&s));
     }
 
     // A staging SQL Server reading: "26K rows changed (2026-09-08)" for two statistics, the count and the date of one of
