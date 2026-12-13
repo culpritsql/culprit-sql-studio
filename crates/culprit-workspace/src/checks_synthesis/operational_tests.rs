@@ -1004,6 +1004,7 @@ async fn database_wait_counters_capture_synthesizes_sync_stats_refresh_in_gold()
         .iter()
         .find(|row| row.finding.check == "sync-stats-refresh")
         .expect("sync-stats-refresh synthesized from database WaitCounters capture");
+    assert_eq!(finding.finding.facts.cause, Some(culprit_model::finding::FindingCause::SynchronousStatisticsRefresh));
     assert_eq!(finding.inputs, vec![capture.verified_original().unwrap().reference(0).unwrap()]);
     assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
 }

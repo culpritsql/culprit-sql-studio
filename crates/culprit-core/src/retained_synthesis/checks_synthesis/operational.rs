@@ -1,6 +1,7 @@
 //! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, and Cleanup captures.
 use crate::evidence::NativeProjection;
 use crate::source_id;
+use culprit_model::finding::FindingCause;
 mod mssql;
 use super::{DerivedFinding, Finding, FindingContext, Result, TelemetryRecord, finding_rows};
 use crate::retained_synthesis::collected_evidence::catalogs::CatalogContext;
@@ -56,9 +57,7 @@ fn references(
             (TelemetryRecord::Operational(obs), "storage-capacity" | "log-reuse-blocked") => {
                 matches!(obs.body, crate::ObservationBody::OperationalSpace(_))
             }
-            (TelemetryRecord::Operational(obs), _)
-                if finding.facts.cause == Some(culprit_model::finding::FindingCause::PlanCache) =>
-            {
+            (TelemetryRecord::Operational(obs), _) if finding.facts.cause == Some(FindingCause::PlanCache) => {
                 obs.source == source_id::PLAN_CACHE_USE
                     && matches!(&obs.body, crate::ObservationBody::CounterSample(sample) if culprit_mssql::plan_cache::summary::supports_advice(sample))
             }
@@ -71,8 +70,10 @@ fn references(
             (TelemetryRecord::Operational(obs), "operational-errors") => {
                 matches!(obs.body, crate::ObservationBody::CounterSample(_))
             }
-            (TelemetryRecord::WaitCounter(obs), "sync-stats-refresh") => {
-                obs.wait_type == "WAIT_ON_SYNC_STATISTICS_REFRESH"
+            (TelemetryRecord::WaitCounter(obs), _)
+                if finding.facts.cause == Some(FindingCause::SynchronousStatisticsRefresh) =>
+            {
+                culprit_mssql::activity::waits::supports_synchronous_refresh(obs)
             }
             (TelemetryRecord::Deadlock(_), "deadlocks") => true,
             _ => native.is_some_and(|projection| projection.includes(&row.row().record, finding)),
