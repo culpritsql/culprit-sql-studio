@@ -248,6 +248,10 @@ impl<Row> MssqlPrerequisite<Row> {
         }
     }
 
+    pub fn output_wait_request(&self) -> Option<&ActivityRequestFocus<Row>> {
+        if let Self::ObservedClientOutputWait { request } = self { Some(request) } else { None }
+    }
+
     pub fn result_query(&self) -> Option<&NativeQueryIdentity> {
         if let Self::ObservedQueryHistoryFailure { query } = self { Some(query) } else { None }
     }
