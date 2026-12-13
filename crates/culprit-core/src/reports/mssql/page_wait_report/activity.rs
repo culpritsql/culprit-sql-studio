@@ -1,6 +1,5 @@
 //! Original Activity bodies qualify recorded request context independently from later task rechecks.
 
-use crate::telemetry::CapturedActivity;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::*;
 use culprit_model::error::Result;
