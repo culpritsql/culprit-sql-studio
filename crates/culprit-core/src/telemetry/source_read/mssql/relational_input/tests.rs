@@ -456,6 +456,23 @@ fn type_or_cached_plan_without_adverse_original_and_complete_current_binding_can
     );
 }
 #[test]
+fn retained_plan_answer_checks_the_supplied_export_envelope() {
+    let f = fixture();
+    let (source, capture, rows) = result(&f, Some("9007199254740993"));
+    let (reference, row) = &rows[0];
+    let admit = |candidate: &ExportedRecord| {
+        f.focus.relational_input_answer(&f.basis_source, &f.basis, &source, &capture, &[(reference, candidate)])
+    };
+    assert!(admit(row).is_ok());
+    let mut foreign = row.clone();
+    foreign.batch_id = culprit_model::plan::digest(b"foreign-plan-batch");
+    assert!(admit(&foreign).is_err());
+    let mut missing = row.clone();
+    missing.record_id = None;
+    assert!(admit(&missing).is_err());
+}
+
+#[test]
 fn selected_unavailable_body_remains_answered_context_without_runtime_or_harm_claims() {
     let f = fixture();
     let answer = answer(&f, Some("9007199254740993"));
