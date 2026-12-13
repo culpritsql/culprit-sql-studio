@@ -13,20 +13,15 @@ pub(crate) mod catalog;
 pub(crate) mod diagnosis;
 mod duplicate_index;
 mod filtered_scan;
-#[cfg(test)]
-pub(crate) mod wording;
-#[cfg(test)]
-pub(crate) use crate::analysis::checks::mssql::parent::permits_table_index_advice;
-pub(crate) use crate::analysis::checks::mssql::parent::permits_table_index_advice_in;
 pub(crate) mod notes;
 #[cfg(test)]
 mod tests;
 mod unindexed_fk;
 mod unused_index;
-
 #[cfg(test)]
-pub(crate) use crate::analysis::checks::mssql::missing_index::merge_candidates;
-pub(crate) use crate::analysis::checks::mssql::missing_index::{MissingIndexCheck, merge_candidates_in};
+pub(crate) mod wording;
+
+pub(crate) use crate::analysis::checks::mssql::missing_index::MissingIndexCheck;
 #[cfg(test)]
 pub(crate) use duplicate_index::duplicate_index;
 pub(crate) use duplicate_index::{DuplicateIndexCheck, duplicate_index_declaration, duplicate_index_finding_id};

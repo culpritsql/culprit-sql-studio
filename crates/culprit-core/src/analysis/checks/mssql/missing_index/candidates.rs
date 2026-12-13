@@ -1,26 +1,28 @@
-//! Missing-index candidate merging, existing index overlap/widening analysis, table size/history checks, and INCLUDE
-//! trimming shared by the `missing-index` check and the index advisor.
-
-use super::{QueryStat, check_query_plan, permits_table_index_advice_in};
+//! Project current SQL Server catalog parents and admitted statement plans into the optimizer's checks.
+use super::{QueryStat, check_query_plan};
 use crate::SnapshotDraft as Snapshot;
-use culprit_model::{EngineId, catalog::MissingIndex};
-
+use culprit_model::catalog::MissingIndex;
 use culprit_mssql::optimizer_requests::Candidate;
 
-#[cfg(test)]
-pub(crate) fn merge_candidates(snapshot: &Snapshot) -> Vec<Candidate> {
-    merge_candidates_in(snapshot, snapshot.server.engine.clone())
+pub(crate) fn permits_table_advice(snapshot: &Snapshot, schema: &str, name: &str) -> bool {
+    culprit_mssql::optimizer_requests::permits_table_advice(
+        &snapshot.sources,
+        crate::facts::mssql::indexed_views(snapshot),
+        snapshot.tables.iter().map(|table| (table.schema.as_str(), table.name.as_str())),
+        schema,
+        name,
+    )
 }
 
-pub(crate) fn admitted_requests(snapshot: &Snapshot, engine: EngineId) -> impl Iterator<Item = &MissingIndex> {
+pub(super) fn admitted_requests(snapshot: &Snapshot) -> impl Iterator<Item = &MissingIndex> {
     snapshot
         .missing_indexes
         .iter()
-        .filter(move |request| permits_table_index_advice_in(snapshot, engine.clone(), &request.schema, &request.table))
+        .filter(move |request| permits_table_advice(snapshot, &request.schema, &request.table))
 }
 
-pub(crate) fn merge_candidates_in(snapshot: &Snapshot, engine: EngineId) -> Vec<Candidate> {
-    culprit_mssql::optimizer_requests::merge_candidates(admitted_requests(snapshot, engine))
+pub(crate) fn merge_candidates(snapshot: &Snapshot) -> Vec<Candidate> {
+    culprit_mssql::optimizer_requests::merge_candidates(admitted_requests(snapshot))
 }
 
 /// Link only plans admitted at the same boundary as the rest of the check.

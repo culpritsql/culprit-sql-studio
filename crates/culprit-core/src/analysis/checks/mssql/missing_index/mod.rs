@@ -14,6 +14,7 @@ use culprit_model::engine_access::EngineAccess;
 use culprit_model::t;
 use culprit_model::workload::QueryStat as PortableQuery;
 use culprit_mssql::optimizer_index_check as optimizer;
+use culprit_mssql::optimizer_requests::Candidate;
 use std::sync::LazyLock;
 
 const ID: &str = "missing-index";
@@ -25,13 +26,8 @@ fn declared_id() -> culprit_model::CheckId {
 static MISSING_INDEX_DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| optimizer::declaration(declared_id()));
 
 pub(crate) mod advisor;
-mod candidates;
+pub(crate) mod candidates;
 mod parameterized;
-
-#[cfg(test)]
-pub(crate) use candidates::merge_candidates;
-pub(crate) use candidates::{asking_queries, merge_candidates_in};
-pub(crate) use culprit_mssql::optimizer_requests::Candidate;
 
 pub fn missing_index_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     let crate::CheckEngines::Admitted(roster) = engines;
@@ -73,7 +69,7 @@ pub(crate) fn bind<'a>(
             access,
             plans: crate::CheckEngines::Admitted(source.roster()).plans(),
             base,
-            requests: candidates::admitted_requests(snapshot, access.id()).collect(),
+            requests: candidates::admitted_requests(snapshot).collect(),
         },
         declared_id(),
     )
@@ -110,7 +106,7 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     }
 
     fn linked(&self, candidate: &Candidate) -> Vec<&'a PortableQuery> {
-        asking_queries(self.snapshot.queries(), candidate, Some(self.plans))
+        candidates::asking_queries(self.snapshot.queries(), candidate, Some(self.plans))
             .into_iter()
             .filter_map(|query| {
                 let n = self.snapshot.queries().iter().position(|row| std::ptr::eq(row, query))?;
