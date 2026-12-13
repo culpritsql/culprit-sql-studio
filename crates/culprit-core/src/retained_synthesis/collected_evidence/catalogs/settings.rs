@@ -2,7 +2,7 @@
 use super::{CollectionDescription, NativeSettingsFormat, Setting};
 use culprit_evidence::original_projection::settings::projection::{SettingSource, SettingUse};
 use culprit_model::derived_diagnosis::DerivedContextIssue as Issue;
-use culprit_postgres_knowledge::settings::cohort::{PostgresSettingRow, PostgresSettingsAdviceLimit};
+use culprit_postgres_knowledge::settings::cohort::{PostgresSettingsAdviceLimit, configuration_for_role};
 use culprit_protocol::settings::SettingObservation;
 
 impl SettingSource for CollectionDescription {
@@ -22,7 +22,7 @@ impl SettingSource for CollectionDescription {
             }
             if purpose == SettingUse::Advice && context.format == NativeSettingsFormat::PostgresSettings {
                 let role = self.observation.snapshot_acquisition_context().and_then(|ctx| ctx.database_writable);
-                return match value.configuration_for_role(role) {
+                return match configuration_for_role(value, role) {
                     Ok(setting) => Ok(Some(setting)),
                     Err(
                         PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive

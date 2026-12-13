@@ -9,4 +9,3 @@ pub use mssql::{
     CapturedPoolSettingsRead, RecordedPoolSettingsRead, mssql_pool_settings_membership,
     validate_mssql_pool_settings_read,
 };
-pub use postgres::PostgresSettingsRead;

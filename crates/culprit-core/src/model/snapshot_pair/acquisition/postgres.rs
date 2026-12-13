@@ -52,7 +52,7 @@ impl SnapshotAcquisition {
 }
 
 pub(super) struct PostgresPending {
-    input: PostgresAcquisition<culprit_postgres_knowledge::family::settings::SettingRow>,
+    input: PostgresAcquisition,
     bindings: PostgresScanBindings,
     scan_request: Option<culprit_model::resources::ScanRequestSummary>,
 }
@@ -128,10 +128,9 @@ impl PostgresPending {
             }
         }
         if let Some(settings) = settings {
-            native.observations.push(scan_fact(
-                culprit_model::coverage::sources::SETTINGS,
-                PostgresFact::SettingsRead(Box::new(crate::facts::postgres::bind_settings_read(*settings)?)),
-            ));
+            native
+                .observations
+                .push(scan_fact(culprit_model::coverage::sources::SETTINGS, PostgresFact::SettingsRead(settings)));
         }
         if let Some(count) = unencrypted_sessions {
             let posture = Box::new(PostureSnapshot { unencrypted_sessions: Some(count), ..Default::default() });

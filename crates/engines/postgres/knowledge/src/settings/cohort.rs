@@ -34,112 +34,50 @@ impl PostgresSettingsContext {
         super::normalize_version(&self.version).is_some()
     }
 
-    pub fn project(&self, observation: &impl PostgresSettingRow) -> Option<Setting> {
-        self.is_valid().then(|| observation.to_postgres_setting()).flatten()
+    pub fn project(&self, observation: &SettingObservation) -> Option<Setting> {
+        self.is_valid().then(|| project(observation)).flatten()
     }
 }
 
-/// A host settings record supplies only its intrinsic validity and observed native fields.
-pub trait PostgresSettingRow {
-    fn postgres_setting_fields(&self) -> SettingsFields<'_>;
-
-    /// Project the observed native value independently of catalog completeness and action authority.
-    fn to_postgres_setting(&self) -> Option<Setting> {
-        project(self.postgres_setting_fields())
+/// The observed recovery role is independent of session write permission.
+/// Keep a standby's raw facts without diagnosing primary-only maintenance there.
+pub fn configuration_for_role(
+    row: &SettingObservation,
+    database_writable: Option<bool>,
+) -> Result<Setting, PostgresSettingsAdviceLimit> {
+    if row.scope != MeasurementScope::Server {
+        return Err(PostgresSettingsAdviceLimit::SessionValue);
     }
-
-    /// The observed recovery role is independent of session write permission.
-    /// Keep a standby's raw facts without diagnosing primary-only maintenance there.
-    fn configuration_for_role(&self, database_writable: Option<bool>) -> Result<Setting, PostgresSettingsAdviceLimit> {
-        let fields = self.postgres_setting_fields();
-        if fields.scope != MeasurementScope::Server {
-            return Err(PostgresSettingsAdviceLimit::SessionValue);
-        }
-        let name = fields.name;
-        // An unavailable value is still a gap on a standby. Validate it before the role filter.
-        let setting = project(fields).ok_or(PostgresSettingsAdviceLimit::UnavailableValue)?;
-        if applies_to_role(name, database_writable) {
-            Ok(setting)
-        } else if database_writable == Some(false) {
-            Err(PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive)
-        } else {
-            Err(PostgresSettingsAdviceLimit::UnqualifiedAcquisition)
-        }
+    // An unavailable value is still a gap on a standby. Validate it before the role filter.
+    let setting = project(row).ok_or(PostgresSettingsAdviceLimit::UnavailableValue)?;
+    if applies_to_role(&row.name, database_writable) {
+        Ok(setting)
+    } else if database_writable == Some(false) {
+        Err(PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive)
+    } else {
+        Err(PostgresSettingsAdviceLimit::UnqualifiedAcquisition)
     }
 }
 
-impl PostgresSettingRow for SettingObservation {
-    fn postgres_setting_fields(&self) -> SettingsFields<'_> {
-        SettingsFields {
-            valid: self.is_valid(),
-            configuration: self.nature == SettingNature::Configuration,
-            source: &self.source,
-            namespace: &self.namespace,
-            name: &self.name,
-            scope: self.scope,
-            current: self.value_in_use.as_deref().or(self.value.as_deref()),
-            unit: self.unit.as_deref(),
-            default: self.default_value.as_deref(),
-        }
-    }
-}
-
-impl PostgresSettingRow for crate::family::settings::SettingRow {
-    fn postgres_setting_fields(&self) -> SettingsFields<'_> {
-        use crate::family::settings::{NAMESPACE, SOURCE};
-        use culprit_model::{catalog::MAX_NATIVE_SETTING_VALUE_BYTES, ids::valid_evidence_key};
-        let values = [
-            self.setting.as_deref(),
-            self.unit.as_deref(),
-            self.boot_value.as_deref(),
-            Some(self.context.as_str()),
-            Some(self.source.as_str()),
-        ];
-        SettingsFields {
-            valid: valid_evidence_key(&self.name)
-                && values.into_iter().flatten().all(|value| value.len() <= MAX_NATIVE_SETTING_VALUE_BYTES),
-            configuration: true,
-            source: SOURCE,
-            namespace: NAMESPACE,
-            name: &self.name,
-            scope: self.scope(MeasurementScope::Server),
-            current: self.setting.as_deref(),
-            unit: self.unit.as_deref(),
-            default: self.boot_value.as_deref(),
-        }
-    }
-}
-
-pub struct SettingsFields<'a> {
-    pub valid: bool,
-    pub configuration: bool,
-    pub source: &'a str,
-    pub namespace: &'a str,
-    pub name: &'a str,
-    pub scope: MeasurementScope,
-    pub current: Option<&'a str>,
-    pub unit: Option<&'a str>,
-    pub default: Option<&'a str>,
-}
-
-pub fn project(fields: SettingsFields<'_>) -> Option<Setting> {
-    if !fields.valid
-        || !fields.configuration
-        || !matches!(fields.scope, MeasurementScope::Server | MeasurementScope::Session)
+/// Project the observed native value independently of catalog completeness and action authority.
+pub fn project(row: &SettingObservation) -> Option<Setting> {
+    if !row.is_valid()
+        || row.nature != SettingNature::Configuration
+        || !matches!(row.scope, MeasurementScope::Server | MeasurementScope::Session)
     {
         return None;
     }
     crate::family::settings::project(
-        fields.namespace,
-        fields.scope,
-        fields.name,
-        fields.current,
-        fields.unit,
-        fields.default,
+        &row.namespace,
+        row.scope,
+        &row.name,
+        row.value_in_use.as_deref().or(row.value.as_deref()),
+        row.unit.as_deref(),
+        row.default_value.as_deref(),
     )
 }
 
-const MAX_POSTGRES_SETTINGS_READ: usize = 1_000;
+pub(crate) const MAX_POSTGRES_SETTINGS_READ: usize = 1_000;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
@@ -172,9 +110,9 @@ pub enum PostgresSettingsAcquisitionGap {
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 #[engine_owners(fixed = ID)]
-pub struct PostgresSettingsRead<Row> {
+pub struct PostgresSettingsRead {
     pub settings_context: PostgresSettingsContext,
-    pub observations: Vec<Row>,
+    pub observations: Vec<SettingObservation>,
     /// EOF of this source's selected settings roster, not a census of every PostgreSQL setting.
     pub population_complete: bool,
     pub acquisition: PostgresSettingsAcquisition,
@@ -221,17 +159,16 @@ impl PostgresConfigurationAdvice {
         self.limitations.is_empty()
     }
 }
-impl<Row: PostgresSettingRow> PostgresSettingsRead<Row> {
+impl PostgresSettingsRead {
     pub fn is_valid(&self) -> bool {
         let mut names = BTreeSet::new();
         self.settings_context.is_valid()
             && self.observations.len() <= MAX_POSTGRES_SETTINGS_READ
             && self.observations.iter().all(|observation| {
-                let observation = observation.postgres_setting_fields();
-                observation.valid
-                    && observation.source == "pg_settings"
-                    && observation.namespace == "pg_catalog.pg_settings"
-                    && names.insert(observation.name)
+                observation.is_valid()
+                    && observation.source == crate::family::settings::SOURCE
+                    && observation.namespace == crate::family::settings::NAMESPACE
+                    && names.insert(&observation.name)
             })
             && match &self.acquisition {
                 PostgresSettingsAcquisition::Completed { context } => {
@@ -269,7 +206,7 @@ impl<Row: PostgresSettingRow> PostgresSettingsRead<Row> {
             advice.limitations.push(PostgresSettingsAdviceLimit::PartialPopulation);
         }
         for observation in &self.observations {
-            match observation.configuration_for_role(role) {
+            match configuration_for_role(observation, role) {
                 Ok(setting) => advice.settings.push(setting),
                 Err(issue) if !advice.limitations.contains(&issue) => advice.limitations.push(issue),
                 Err(_) => {}
@@ -291,7 +228,7 @@ impl<Row: PostgresSettingRow> PostgresSettingsRead<Row> {
         let settings = self
             .observations
             .iter()
-            .filter(|row| row.postgres_setting_fields().scope == MeasurementScope::Server)
+            .filter(|row| row.scope == MeasurementScope::Server)
             .filter_map(|row| self.settings_context.project(row))
             .collect();
         RecordedConfiguration { settings, coverage }

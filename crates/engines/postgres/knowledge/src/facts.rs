@@ -32,10 +32,10 @@ use crate::{
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum PostgresFact<Setting, Row, Focus, Actor, Original, Conflicts, Replay> {
+pub enum PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
     SourceQuestion(PostgresQuestion),
     ReadableSecondaryRecoveryScope,
-    SettingsRead(Box<PostgresSettingsRead<Setting>>),
+    SettingsRead(Box<PostgresSettingsRead>),
     MultixactFreezeAge(FreezeAge),
     TimescaleJobs { snapshot: Box<TimescaleJobsSnapshot<Row>>, read_complete: bool },
     LogFailures(Box<PostgresLogFailuresSnapshot>),
@@ -60,9 +60,7 @@ enum PublishedSnapshot<'a, D> {
     Jobs { snapshot: &'a StateSnapshotDescription<D>, metadata: &'a TimescaleJobsMetadata },
 }
 
-impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
-    PostgresFact<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
-{
+impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
     pub fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
         match self {
             Self::SettingsRead(_) => Some((culprit_model::coverage::sources::SETTINGS, MeasurementScope::Database)),
@@ -196,8 +194,7 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
     }
 }
 
-impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
-    PostgresFact<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
+impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
 where
     Row: SchedulerRow,
     Actor: transaction_metadata::TransactionActor,
@@ -278,7 +275,7 @@ mod tests {
     use culprit_model::{ActivityKey, NativeActivityIdentity};
     use family_knowledge::maintenance_command::MaintenanceCommand;
 
-    type TestFact = PostgresFact<(), (), (), (), (), (), ()>;
+    type TestFact = PostgresFact<(), (), (), (), (), ()>;
 
     fn maintenance_observation(
         command: MaintenanceCommand,
@@ -359,7 +356,7 @@ mod tests {
 
     #[test]
     fn commit_context_summary_is_present_only_for_maintenance_progress_samples() {
-        let maintenance: PostgresFact<(), (), (), (), (), (), ()> =
+        let maintenance: PostgresFact<(), (), (), (), (), ()> =
             PostgresFact::MaintenanceProgress(Box::new(PostgresMaintenanceProgressObservation {
                 observed_at: "2026-01-01T00:00:00Z".into(),
                 actor: ActivityKey {
@@ -377,7 +374,7 @@ mod tests {
             }));
         assert_eq!(maintenance.commit_context_summary(), Some(crate::family::maintenance_commit_context()));
 
-        let non_maintenance: PostgresFact<(), (), (), (), (), (), ()> = PostgresFact::MultixactFreezeAge(FreezeAge {
+        let non_maintenance: PostgresFact<(), (), (), (), (), ()> = PostgresFact::MultixactFreezeAge(FreezeAge {
             subject: "shop".into(),
             age: 100.0,
             freeze_max_age: Some(1_000.0),
