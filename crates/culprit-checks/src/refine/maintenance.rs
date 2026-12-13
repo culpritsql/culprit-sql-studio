@@ -10,11 +10,10 @@ use culprit_model::resources::CleanupHorizon;
 use culprit_model::sql::maintenance_statement_for_grammar;
 
 use crate::stale_statistics::CHANGES_SINCE_UPDATE;
+use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_check_kit::sql_lint::split_statements;
 
-use super::{
-    MAX_REFINE_SQL_BYTES, PortableFacts, RefinableFinding, RefineContext, RefinePlan, RefineTable, RetentionSlotProof,
-};
+use super::{MAX_REFINE_SQL_BYTES, PortableFacts, RefinableFinding, RefineContext, RefinePlan, RefineTable};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
@@ -84,8 +83,8 @@ pub fn slot_holds<F: RefinableFinding>(proofs: &[RetentionSlotProof], findings: 
             Some(SlotHold {
                 from,
                 name: holder.name.clone(),
-                transactions: holder.transactions,
-                catalog_only: horizon == CleanupHorizon::Catalog,
+                transactions: holder.transactions as f64,
+                catalog_only: horizon != CleanupHorizon::Data,
             })
         })
         .collect()

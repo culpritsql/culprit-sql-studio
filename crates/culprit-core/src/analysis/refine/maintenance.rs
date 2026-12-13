@@ -135,6 +135,27 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_competing_distance_cannot_establish_a_unique_oldest_slot() {
+        let (mut snapshot, findings) = slot();
+        let other = crate::analysis::retention_fixture::observation(
+            &snapshot,
+            &culprit_model::resources::OpenTransaction {
+                holder: CleanupHolder::ReplicationSlot,
+                session: "unmeasured".into(),
+                ..Default::default()
+            },
+        );
+        let retention = snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap();
+        retention.holders.push(other);
+        retention.holders[1].horizons[0].transactions_behind = None;
+        assert!(retention.is_valid());
+        assert!(retention_proofs(&snapshot, &findings).is_empty());
+        snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().holders[1].horizons[0].protects =
+            vec![culprit_model::resources::CleanupHorizon::Catalog];
+        assert_eq!(retention_proofs(&snapshot, &findings).len(), 1);
+    }
+
+    #[test]
     fn partial_retention_or_tied_observations_cannot_be_folded_into_an_exclusive_cause() {
         let (mut snapshot, findings) = slot();
         snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().sources[0].state =

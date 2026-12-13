@@ -34,24 +34,11 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
     &crate::analysis::checks::postgres::multixact_age::MultixactAgeCheck,
 ];
 
-/// Native data horizons only. A larger catalog horizon cannot hide a smaller application-data hold.
 pub(crate) fn data_cleanup_holders(snapshot: &Snapshot) -> Vec<culprit_model::resources::OpenTransaction> {
     snapshot
         .pressure
         .as_ref()
         .and_then(|pressure| pressure.native.retention.as_ref())
-        .filter(|retention| retention.is_valid())
-        .map(|retention| {
-            retention
-                .oldest_observed(culprit_postgres_knowledge::retention::CleanupHorizon::Data)
-                .into_iter()
-                .filter(|holder| {
-                    holder
-                        .transactions_behind(culprit_postgres_knowledge::retention::CleanupHorizon::Data)
-                        .is_some_and(|age| age > 0)
-                })
-                .map(|holder| holder.display(culprit_postgres_knowledge::retention::CleanupHorizon::Data))
-                .collect()
-        })
+        .map(culprit_postgres_knowledge::retention::RetentionSnapshot::data_cleanup_holders)
         .unwrap_or_default()
 }

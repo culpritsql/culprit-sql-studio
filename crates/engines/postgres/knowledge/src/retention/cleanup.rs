@@ -1,7 +1,8 @@
 //! Decide which native cleanup horizons a complete capture can attribute.
 //! A replayed row can confirm an existing pin. Only a complete roster can nominate it.
 use super::{
-    CleanupHorizon, MAX_RETENTION_HOLDERS, RetentionCoverage, RetentionObservation, oldest_retention_holders, read,
+    CleanupHorizon, MAX_RETENTION_HOLDERS, RetentionCoverage, RetentionObservation, every_distance_known,
+    oldest_retention_holders, read,
 };
 use culprit_model::{
     ObservationBounds, StateSourceCoverage,
@@ -89,15 +90,6 @@ fn eligible_holder(holder: &RetentionObservation) -> bool {
     };
     start.is_some_and(|at| ObservationBounds::new(at, &holder.observed_at).is_some())
         && holder.age_seconds.is_some_and(|age| age >= CLEANUP_ATTENTION_AGE_SECONDS as f64)
-}
-
-/// A native horizon with an unknown distance can precede any measured holder of that horizon.
-fn every_distance_known(holders: &[&RetentionObservation], horizon: CleanupHorizon) -> bool {
-    holders
-        .iter()
-        .flat_map(|holder| &holder.horizons)
-        .filter(|h| h.protects.contains(&horizon))
-        .all(|h| h.transactions_behind.as_deref().and_then(|age| age.parse::<i32>().ok()).is_some_and(|age| age >= 0))
 }
 
 /// The host binds the native body to the captured source and row key.
@@ -213,7 +205,8 @@ impl<'a> CleanupCapture<'a> {
         }
         let mut selected = CleanupRoster { capture: self, horizons: BTreeMap::new() };
         for horizon in [CleanupHorizon::Data, CleanupHorizon::Catalog] {
-            if coverage.qualified_horizons.contains(&horizon) && every_distance_known(&holders, horizon) {
+            if coverage.qualified_horizons.contains(&horizon) && every_distance_known(holders.iter().copied(), horizon)
+            {
                 for holder in oldest_retention_holders(holders.iter().copied(), horizon) {
                     selected.horizons.entry(holder.key().ok()?).or_default().insert(horizon);
                 }

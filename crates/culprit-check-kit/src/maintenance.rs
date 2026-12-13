@@ -23,6 +23,15 @@ pub fn cleanup_holders_phrase(holders: &[OpenTransaction]) -> String {
     format::list(&holders.iter().map(cleanup_holder_phrase).collect::<Vec<_>>())
 }
 
+/// Positive native retention proof for a replication slot uniquely holding back a complete cleanup horizon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetentionSlotProof {
+    pub key: String,
+    pub horizon: culprit_model::resources::CleanupHorizon,
+    pub name: String,
+    pub transactions: u64,
+}
+
 /// Evidence of a selected holder and its independently measured cleanup horizon.
 #[derive(Clone, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
