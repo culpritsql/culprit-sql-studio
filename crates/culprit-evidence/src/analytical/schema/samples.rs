@@ -1,44 +1,57 @@
 use super::*;
-use ScalarType::*;
 
-const RESOURCE_FIELDS: &str = include_str!("resource-fields.json");
-const WAITS: &[Field] = &[
-    Field::required("NativeSource", "/record/data/source", String),
-    Field::required("WaitType", "/record/data/wait_type", String),
-    Field::optional("WaitMechanism", "/record/data/mechanism", JsonContainer),
-    Field::required("MeasurementScope", "/record/data/scope", String),
-    Field::required("ResetKind", "/record/data/reset/kind", String),
-    Field::optional("ResetValue", "/record/data/reset/value", String),
-    Field::required("WaitingTasks", "/record/data/waiting_tasks_count", ExactCounter),
-    Field::required("WaitTimeMs", "/record/data/wait_time_ms", ExactCounter),
-    Field::required("SignalWaitTimeMs", "/record/data/signal_wait_time_ms", ExactCounter),
-    Field::required("MaxWaitTimeMs", "/record/data/max_wait_time_ms", ExactCounter),
-];
-const SETTINGS: &[Field] = &[
-    Field::required("NativeSource", "/record/data/source", String),
-    Field::required("SettingNamespace", "/record/data/namespace", String),
-    Field::required("SettingName", "/record/data/name", String),
-    Field::required("MeasurementScope", "/record/data/scope", String),
-    Field::required("SettingNature", "/record/data/nature", String),
-    Field::optional("ConfiguredValue", "/record/data/value", String),
-    Field::optional("ActiveValue", "/record/data/value_in_use", String),
-    Field::optional("SecondaryValue", "/record/data/value_for_secondary", String),
-    Field::optional("NativeUnit", "/record/data/unit", String),
-    Field::optional("NativeContext", "/record/data/native_context", String),
-    Field::optional("NativeValueSource", "/record/data/native_source", String),
-    Field::optional("PendingRestart", "/record/data/pending_restart", Bool),
-    Field::optional("NativeIsDefault", "/record/data/native_is_default", Bool),
-    Field::optional("DefaultValue", "/record/data/default_value", String),
-    Field::required("DefaultSource", "/record/data/default_source", String),
-];
+columns! {
+    Resource {
+        sample_at => "SampleAt": required Timestamp,
+        data_io_accounting => "DataIoAccounting": required String,
+        replica_id => "ReplicaId": optional String,
+        replica_role => "ReplicaRole": optional JsonContainer,
+        native_sample => "NativeSample": optional JsonContainer,
+        metrics => "Metrics": required JsonContainer,
+    }
+}
+
+columns! {
+    WaitCounter {
+        native_source => "NativeSource": required String,
+        wait_type => "WaitType": required String,
+        wait_mechanism => "WaitMechanism": optional JsonContainer,
+        measurement_scope => "MeasurementScope": required String,
+        reset_kind => "ResetKind": required String,
+        reset_value => "ResetValue": optional String,
+        waiting_tasks => "WaitingTasks": required ExactCounter,
+        wait_time_ms => "WaitTimeMs": required ExactCounter,
+        signal_wait_time_ms => "SignalWaitTimeMs": required ExactCounter,
+        max_wait_time_ms => "MaxWaitTimeMs": required ExactCounter,
+    }
+}
+
+columns! {
+    Setting {
+        native_source => "NativeSource": required String,
+        setting_namespace => "SettingNamespace": required String,
+        setting_name => "SettingName": required String,
+        measurement_scope => "MeasurementScope": required String,
+        setting_nature => "SettingNature": required String,
+        configured_value => "ConfiguredValue": optional String,
+        active_value => "ActiveValue": optional String,
+        secondary_value => "SecondaryValue": optional String,
+        native_unit => "NativeUnit": optional String,
+        native_context => "NativeContext": optional String,
+        native_value_source => "NativeValueSource": optional String,
+        pending_restart => "PendingRestart": optional Bool,
+        native_is_default => "NativeIsDefault": optional Bool,
+        default_value => "DefaultValue": optional String,
+        default_source => "DefaultSource": required String,
+    }
+}
+
 pub fn resources(common: &[Field]) -> Result<LogicalSchema> {
-    let fields = serde_json::from_str::<Vec<Field>>(RESOURCE_FIELDS)
-        .map_err(|_| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;
-    LogicalSchema::new("CulpritResourceSamplesV2", common.iter().copied().chain(fields))
+    LogicalSchema::new("CulpritResourceSamplesV2", common.iter().chain(Resource::FIELDS).copied())
 }
 pub fn wait_counters(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritWaitCountersV1", common.iter().chain(WAITS).copied())
+    LogicalSchema::new("CulpritWaitCountersV1", common.iter().chain(WaitCounter::FIELDS).copied())
 }
 pub fn settings(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritSettingsV1", common.iter().chain(SETTINGS).copied())
+    LogicalSchema::new("CulpritSettingsV1", common.iter().chain(Setting::FIELDS).copied())
 }

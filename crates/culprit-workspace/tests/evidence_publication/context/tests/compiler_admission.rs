@@ -22,7 +22,7 @@ async fn compiler_publication_preserves_coverage_and_safe_approval_without_origi
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
-    let public = &published["source"]["observation"];
+    let public = published_observation(&published);
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
@@ -43,10 +43,9 @@ async fn compiler_publication_preserves_coverage_and_safe_approval_without_origi
     for private in ["focus", "original", "target", "partition", "gateways"] {
         assert!(public["data"].get(private).is_none(), "{private}");
     }
-    let control = &published["_culprit"];
-    assert_eq!(control["focus_key"], result.focus.key().unwrap());
-    assert_eq!(control["range_kind"], "focused");
-    let owner = &control["investigation"];
+    assert_eq!(authenticated_focus_key(&range), result.focus.key().unwrap());
+    assert_eq!(published.get("RangeKind").unwrap(), "focused");
+    let owner = published.get("InvestigationContext").unwrap();
     assert_eq!(owner["intent_key"], fixture.intent.key().unwrap());
     assert_eq!(owner["admission"]["qualification_key"], fixture.intent.qualification.key().unwrap());
     assert_eq!(

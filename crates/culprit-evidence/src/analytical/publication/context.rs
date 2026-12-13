@@ -10,11 +10,58 @@ pub trait PublishedSource {
     fn continuity(&self) -> &SourceContinuity;
 }
 
+/// Only admitted dimensions needed by both the publication receipt and individual rows.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct CaptureContext {
+    pub contract_id: Value,
+    pub manifest_sha256: Value,
+    pub schema_digest: Value,
+    pub resource_id: Value,
+    pub source_id: Value,
+    pub database_selector: Value,
+    pub logical_source_id: Value,
+    pub source_name: Value,
+    pub engine: Value,
+    pub range_id: Value,
+    pub continuity: Value,
+    pub references_complete: Value,
+    pub collected_from: Value,
+    pub collected_until: Value,
+    pub resource_kind: Value,
+    pub range_kind: Value,
+    #[serde(flatten)]
+    pub optional: OptionalDimensions,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct OptionalDimensions {
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub interval_id: Value,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub interval_from: Value,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub interval_until: Value,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub focus_key: Value,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub observed_at: Value,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub observed_from: Value,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub observed_until: Value,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub diagnostic: Value,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub dataset: Value,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub investigation: Value,
+}
+
 pub fn capture_context<D: RangeDomain<Source: PublishedSource>>(
     manifest: &RangeManifest<D>,
     manifest_digest: &str,
     lineage: impl FnOnce(&D::Investigation) -> Result<Value>,
-) -> Result<Value> {
+) -> Result<CaptureContext> {
     let source = &manifest.source;
     let captured = D::captured_range(source)?;
     let target = D::target(source).ok_or_else(|| {
@@ -25,37 +72,47 @@ pub fn capture_context<D: RangeDomain<Source: PublishedSource>>(
         CollectionTarget::ConfiguredConnection(_) => json!("configured-connection"),
         CollectionTarget::Shared(resource) => json!(resource.kind),
     };
-    let mut context = json!({
-        "contract_id": manifest.contract.id()?, "manifest_sha256": manifest_digest,
-        "schema_digest": manifest.contract.schema_digest(),
-        "resource_id": target.telemetry_id()?, "resource_kind": resource_kind, "source_id": captured.scope_id,
-        "database_selector": target.database().map(culprit_protocol::IncidentDatabaseSelector::from_route).transpose()?,
-        "logical_source_id": D::logical_source_id(source)?,
-        "source_name": source.source_name(), "engine": target.engine(), "range_id": manifest.range_id,
-        "continuity": source.continuity(),
-        "references_complete": manifest.reference_coverage.complete,
-        "collected_from": manifest.collected_from, "collected_until": manifest.collected_until
-    });
+    let mut optional = OptionalDimensions::default();
     if let Some(investigation) = &manifest.investigation {
-        context["investigation"] = lineage(investigation)?;
+        optional.investigation = lineage(investigation)?;
     }
-    match captured.range {
+    let range_kind = match captured.range {
         TelemetryRange::NativeInterval { interval } => {
-            context["range_kind"] = json!("native-interval");
-            context["interval_id"] = json!(interval.native_id);
-            context["interval_from"] = json!(interval.from);
-            context["interval_until"] = json!(interval.until);
+            optional.interval_id = json!(interval.native_id);
+            optional.interval_from = json!(interval.from);
+            optional.interval_until = json!(interval.until);
+            "native-interval"
         }
         TelemetryRange::TimeWindow { from, until } => {
-            context["range_kind"] = json!("time-window");
-            context["interval_from"] = json!(from);
-            context["interval_until"] = json!(until);
+            optional.interval_from = json!(from);
+            optional.interval_until = json!(until);
+            "time-window"
         }
-        TelemetryRange::Current => context["range_kind"] = json!("current"),
+        TelemetryRange::Current => "current",
         TelemetryRange::Focused { key } => {
-            context["range_kind"] = json!("focused");
-            context["focus_key"] = json!(key);
+            optional.focus_key = json!(key);
+            "focused"
         }
-    }
-    Ok(context)
+    };
+    Ok(CaptureContext {
+        contract_id: json!(manifest.contract.id()?),
+        manifest_sha256: json!(manifest_digest),
+        schema_digest: json!(manifest.contract.schema_digest()),
+        resource_id: json!(target.telemetry_id()?),
+        source_id: json!(captured.scope_id),
+        database_selector: json!(
+            target.database().map(culprit_protocol::IncidentDatabaseSelector::from_route).transpose()?
+        ),
+        logical_source_id: json!(D::logical_source_id(source)?),
+        source_name: json!(source.source_name()),
+        engine: json!(target.engine()),
+        range_id: json!(manifest.range_id),
+        continuity: json!(source.continuity()),
+        references_complete: json!(manifest.reference_coverage.complete),
+        collected_from: json!(manifest.collected_from),
+        collected_until: json!(manifest.collected_until),
+        resource_kind,
+        range_kind: json!(range_kind),
+        optional,
+    })
 }

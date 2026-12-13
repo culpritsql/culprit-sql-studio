@@ -140,7 +140,7 @@ fn expected_lineage(intent: &DiagnosticInvestigationIntent) -> Value {
     })
 }
 
-fn assert_private_values_absent(value: &Value) {
+fn assert_private_values_absent(value: &impl serde::Serialize) {
     let encoded = serde_json::to_string(value).unwrap();
     for canary in PRIVATE_VALUES {
         assert!(!encoded.contains(canary), "private value leaked into public projection: {canary}");
@@ -153,7 +153,7 @@ fn shared_execution_publishes_exact_owner_receipt_without_native_resource_or_que
     let intent = fixture.investigation.intent;
     let recovery = focused_capture(&intent);
     let public = capture_context(&recovery.manifest, &digest(b"shared-recovery-manifest")).unwrap();
-    let lineage = &public["investigation"];
+    let lineage = &public.optional.investigation;
     let DiagnosticExecutionBinding::Shared { owner } = &intent.execution else { panic!() };
     assert_eq!(lineage["execution"]["kind"], "shared");
     assert_eq!(lineage["execution"]["owner"], serde_json::to_value(owner).unwrap());
@@ -208,7 +208,7 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
             assert!(private_json.contains(canary), "the recovery fixture must contain {canary}");
         }
 
-        let prepared = input(&record);
+        let prepared = project_record(&record, &recovery.manifest.source).unwrap();
         let public_event = json!({
             "key": event.key().unwrap(),
             "lineage": expected_lineage(&intent),
@@ -216,17 +216,18 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
             "source_work": event.source_work,
             "outcome": event.outcome,
         });
-        let mut expected = original.clone();
-        expected["data"]["body"]["data"]["episode"]["scope"] = json!({"key": episode.scope.key().unwrap()});
-        expected["data"]["body"]["data"]["investigation"] = public_event.clone();
-        assert_eq!(prepared["record"], expected);
-        assert_eq!(prepared["record"]["data"]["body"]["data"]["investigation"], public_event);
-        assert_eq!(prepared["record"]["data"]["body"]["data"]["episode"]["investigation_event"], event.key().unwrap());
+        let mut expected = original["data"]["body"]["data"].clone();
+        expected["episode"]["scope"] = json!({"key": episode.scope.key().unwrap()});
+        expected["investigation"] = public_event.clone();
+        assert_diagnostic_projection(&prepared, &record, &expected);
+        let facts = prepared.get("Details").unwrap();
+        assert_eq!(facts["investigation"], public_event);
+        assert_eq!(facts["episode"]["investigation_event"], event.key().unwrap());
         assert_private_values_absent(&prepared);
 
         let projected = wire(schema::facts::operational(&[]).unwrap(), &prepared);
         let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
-        assert_eq!(details, expected["data"]["body"]["data"]);
+        assert_eq!(details, expected);
         assert_eq!(projected["DetailState"], "inline");
         assert_private_values_absent(&projected);
         assert_eq!(
@@ -247,12 +248,12 @@ async fn capture_envelope_keeps_admitted_lineage_without_private_scope_original_
     assert!(batch.rows.is_empty(), "a missing requester must not gain a fabricated page row");
     Envelope::new(manifest, &batch.batch_id).unwrap();
     let context = capture_context(manifest, &manifest.digest().unwrap()).unwrap();
-    assert_eq!(context["investigation"], expected_lineage(&intent));
-    assert_eq!(context["focus_key"], intent.focus.page_wait().unwrap().key().unwrap());
-    assert_eq!(context["range_kind"], "focused");
-    assert_eq!(context["observed_from"], "2020-01-01T12:00:01Z");
-    assert_eq!(context["observed_until"], "2020-01-01T12:00:02Z");
-    assert_eq!(context["resource_id"], intent.focus.target().telemetry_id().unwrap());
+    assert_eq!(context.optional.investigation, expected_lineage(&intent));
+    assert_eq!(context.optional.focus_key, intent.focus.page_wait().unwrap().key().unwrap());
+    assert_eq!(context.range_kind, "focused");
+    assert_eq!(context.optional.observed_from, "2020-01-01T12:00:01Z");
+    assert_eq!(context.optional.observed_until, "2020-01-01T12:00:02Z");
+    assert_eq!(context.resource_id, intent.focus.target().telemetry_id().unwrap());
     assert_private_values_absent(&context);
     assert_eq!(serde_json::to_vec(manifest).unwrap(), original, "public projection cannot change the native manifest");
     let restored = manifest.investigation.as_ref().unwrap().reconstruct(&intent.focus).unwrap();

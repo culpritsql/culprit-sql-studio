@@ -1,4 +1,4 @@
-use culprit_core::telemetry::{publication::prepare, *};
+use culprit_core::telemetry::{publication::project_record, *};
 use culprit_evidence::analytical::{catalog::LogicalCatalog, schema};
 use culprit_model::plan::digest;
 use culprit_model::{
@@ -16,16 +16,14 @@ use serde_json::{Value, json};
 
 mod investigations;
 
-fn input(record: &TelemetryRecord) -> Value {
-    let mut input = json!({"record":record});
-    let target = crate::capture_fixtures::fixture().0.source.target;
-    prepare(&mut input, record, &target).unwrap();
-    input
+fn fixture_projection(record: &TelemetryRecord) -> schema::ProjectedRow {
+    let (manifest, _) = crate::capture_fixtures::fixture();
+    project_record(record, &manifest.source).unwrap()
 }
 
 #[test]
 fn resource_projection_distinguishes_subject_usage_from_shared_context_without_changing_native_evidence() {
-    let (_, row) = crate::capture_fixtures::fixture();
+    let (manifest, row) = crate::capture_fixtures::fixture();
     let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(mut sample)) =
         row.record
     else {
@@ -38,11 +36,13 @@ fn resource_projection_distinguishes_subject_usage_from_shared_context_without_c
     shared.value = Some(80.0);
     sample.metrics.push(shared);
     let record = TelemetryRecord::from(sample);
-    let prepared = input(&record);
-    assert_eq!(prepared["_projection"]["resource_sample"]["metrics"][0]["describes_subject"], true);
-    assert_eq!(prepared["_projection"]["resource_sample"]["metrics"][1]["describes_subject"], false);
-    assert_eq!(prepared["record"], serde_json::to_value(&record).unwrap());
-    assert!(prepared["record"]["data"]["sample"]["metrics"][0].get("describes_subject").is_none());
+    let original = serde_json::to_value(&record).unwrap();
+    let prepared = project_record(&record, &manifest.source).unwrap();
+    let metrics = prepared.get("Metrics").unwrap();
+    assert_eq!(metrics[0]["describes_subject"], true);
+    assert_eq!(metrics[1]["describes_subject"], false);
+    assert_eq!(serde_json::to_value(&record).unwrap(), original);
+    assert!(original["data"]["sample"]["metrics"][0].get("describes_subject").is_none());
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
     batch.rows = vec![receipt.clone()];
     assert!(batch.validate_row(&source, &manifest.capture, 1, &exported).is_ok());
 
-    let prepared = input(&record);
+    let prepared = project_record(&record, &source).unwrap();
     let projected = wire(schema::facts::operational(&[]).unwrap(), &prepared);
     let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
     assert_eq!(
@@ -126,26 +126,51 @@ fn diagnostic_details_reference_private_scopes_while_native_recovery_evidence_st
         let record = &records[0];
         let original = serde_json::to_value(record).unwrap();
         let original_bytes = serde_json::to_vec(record).unwrap();
-        let prepared = input(record);
-        let mut public_record = original.clone();
+        let prepared = project_record(record, &source).unwrap();
         let scope: DiagnosticScope =
             serde_json::from_value(original["data"]["body"]["data"]["episode"]["scope"].clone()).unwrap();
         let reference = json!({"key": scope.key().unwrap()});
-        public_record["data"]["body"]["data"]["episode"]["scope"] = reference.clone();
-        assert_eq!(prepared["record"], public_record);
         assert_eq!(serde_json::to_vec(record).unwrap(), original_bytes);
         let projected = wire(schema::facts::operational(&[]).unwrap(), &prepared);
         let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
         let mut expected = original["data"]["body"]["data"].clone();
         assert_eq!(expected["episode"]["scope"]["target"], serde_json::to_value(&source.target).unwrap());
         expected["episode"]["scope"] = reference;
+        assert_diagnostic_projection(&prepared, record, &expected);
         assert_eq!(details, expected, "warehouse Details retain only the exact private scope reference");
         let encoded = serde_json::to_string(&prepared).unwrap();
         assert!(!encoded.contains("private-diagnostic"));
         assert!(!encoded.contains("/private/diagnostics"));
     }
 }
-fn wire(schema: schema::LogicalSchema, input: &Value) -> Value {
+
+fn assert_diagnostic_projection(prepared: &schema::ProjectedRow, record: &TelemetryRecord, expected_details: &Value) {
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        source,
+        key,
+        scope,
+        identity,
+        window,
+        coverage,
+        body,
+    }) = record
+    else {
+        panic!("diagnostic observation")
+    };
+    let envelope = if identity.is_none() && window.is_none() && coverage.is_none() {
+        Value::Null
+    } else {
+        json!({"identity":identity, "window":window, "coverage":coverage})
+    };
+    assert_eq!(prepared.get("NativeSource").unwrap(), &json!(source));
+    assert_eq!(prepared.get("FactKey").unwrap(), &json!(key));
+    assert_eq!(prepared.get("MeasurementScope").unwrap(), &json!(scope));
+    assert_eq!(prepared.get("FactKind").unwrap(), &json!(body)["kind"]);
+    assert_eq!(prepared.get("ObservationEnvelope").unwrap(), &envelope);
+    assert_eq!(prepared.get("Details").unwrap(), expected_details);
+}
+
+fn wire(schema: schema::LogicalSchema, input: &schema::ProjectedRow) -> Value {
     let values = schema.project(input).unwrap();
     serde_json::from_slice(&schema.encode(&values).unwrap()).unwrap()
 }
@@ -191,12 +216,14 @@ fn native_activity_keeps_owner_generations_separate_counters_and_bounded_utf8_sq
         .push(ActivityWaitOwner::Session { id: "63".into(), generation: Some("observed-owner-generation".into()) });
     assert!(activity.is_valid());
     let original = serde_json::to_vec(&activity).unwrap();
-    let projected = input(&TelemetryRecord::from(activity.clone()));
-    let payload = &projected["_projection"]["payloads"][0];
+    let projected = fixture_projection(&TelemetryRecord::from(activity.clone()));
+    let payload = &projected.get("DefinitionPayloads").unwrap()[0];
     assert_eq!(payload["pointer"], "/record/data/statement");
     assert_eq!(payload["preview_truncated"], true);
     assert!(payload["preview"].as_str().unwrap().len() <= 1024);
-    assert!(projected["record"]["data"]["statement"]["text"].is_null());
+    let statement = &projected.get("ActivityFacts").unwrap()["statement"];
+    assert_eq!(statement, payload);
+    assert!(statement.get("text").is_none());
     assert_eq!(serde_json::to_vec(&activity).unwrap(), original);
     let projected = wire(schema::activity::observations(&[]).unwrap(), &projected);
     assert_eq!(projected["ElapsedMs"], "9007199254740993");
@@ -217,7 +244,7 @@ fn native_activity_keeps_owner_generations_separate_counters_and_bounded_utf8_sq
 fn activity_facts_keep_unknowns_and_native_statement_identity_without_copying_full_sql_into_projection() {
     let (source, records) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let TelemetryRecord::Activity(native) = &records[0] else { panic!() };
-    let prepared = input(&records[0]);
+    let prepared = project_record(&records[0], &source).unwrap();
     let projection = wire(schema::activity::observations(&[]).unwrap(), &prepared);
     let facts: Value = serde_json::from_str(projection["ActivityFacts"].as_str().unwrap()).unwrap();
     let token: Value = serde_json::from_str(projection["StatementIdentity"].as_str().unwrap()).unwrap();
@@ -240,7 +267,7 @@ fn activity_lock_wait_verdict_projects_unknown_and_native_negative_separately() 
     });
     for verdict in [None, Some(false), Some(true)] {
         activity.waiting_on_lock = verdict;
-        let projected = input(&TelemetryRecord::from(activity.clone()));
+        let projected = fixture_projection(&TelemetryRecord::from(activity.clone()));
         let projection = wire(schema::activity::observations(&[]).unwrap(), &projected);
         let expected = serde_json::to_value(verdict).unwrap();
         assert_eq!(projection["WaitingOnLock"], expected);
@@ -259,7 +286,10 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
         culprit_core::facts::MssqlFact::MssqlColumn(Box::new(column)),
     ));
     let row = ObjectDefinitionRecord::new("columns".into(), fact).unwrap();
-    let projected = wire(schema::facts::objects(&[]).unwrap(), &input(&TelemetryRecord::ObjectDefinition(row.clone())));
+    let projected = wire(
+        schema::facts::objects(&[]).unwrap(),
+        &fixture_projection(&TelemetryRecord::ObjectDefinition(row.clone())),
+    );
     assert_eq!(projected["DefinitionVersion"], row.version);
     let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
     assert_eq!(details["default"]["payload"]["reason"], "oversized");
@@ -289,7 +319,7 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
         )),
     });
     assert!(row.is_valid());
-    let projected = wire(schema::facts::tuning(&[]).unwrap(), &input(&row));
+    let projected = wire(schema::facts::tuning(&[]).unwrap(), &fixture_projection(&row));
     assert_eq!(projected["DetailState"], "inline");
     let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
     assert_eq!(details["failures"], "9007199254740993");
@@ -313,7 +343,8 @@ fn large_deadlock_graphs_keep_signal_fields_and_explicit_full_evidence_reference
         }],
         resources: vec![],
     };
-    let projected = wire(schema::facts::deadlocks(&[]).unwrap(), &input(&TelemetryRecord::Deadlock(row.clone())));
+    let projected =
+        wire(schema::facts::deadlocks(&[]).unwrap(), &fixture_projection(&TelemetryRecord::Deadlock(row.clone())));
     assert_eq!(projected["DetailState"], "inline");
     let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
     assert_eq!(details["processes"][0]["statement"]["bytes"], 200_000);
@@ -327,7 +358,7 @@ fn large_deadlock_graphs_keep_signal_fields_and_explicit_full_evidence_reference
         256
     ];
     assert!(row.is_valid());
-    let projected = wire(schema::facts::deadlocks(&[]).unwrap(), &input(&TelemetryRecord::Deadlock(row)));
+    let projected = wire(schema::facts::deadlocks(&[]).unwrap(), &fixture_projection(&TelemetryRecord::Deadlock(row)));
     assert_eq!(projected["DetailState"], "recovery-object");
     assert!(projected["Details"].is_null());
     assert_eq!(projected["ProcessCount"], 1);
@@ -366,23 +397,30 @@ fn cumulative_query_facts_keep_exact_totals_units_and_resets_in_the_analytical_c
             },
         ],
     };
-    let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
-        "native-statement-counters",
-        sample.key().unwrap(),
-        culprit_core::ObservationBody::StatementCounters(Box::new(sample.clone())),
-    ));
-    assert!(record.is_valid());
+    let project = |sample: StatementCounterSample| {
+        let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "native-statement-counters",
+            sample.key().unwrap(),
+            culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+        ));
+        assert!(record.is_valid());
+        fixture_projection(&record)
+    };
     let schema = schema::facts::operational(&[]).unwrap();
-    let prepared = input(&record);
+    let prepared = project(sample.clone());
     let projected = wire(schema::facts::operational(&[]).unwrap(), &prepared);
     let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
     assert_eq!(projected["FactKind"], "statement-counters");
-    assert_eq!(serde_json::from_value::<StatementCounterSample>(details.clone()).unwrap(), sample);
+    assert_eq!(serde_json::from_value::<StatementCounterSample>(details).unwrap(), sample);
     let before = schema.project(&prepared).unwrap();
-    let mut changed = prepared;
-    changed["_projection"]["details"]["totals"][2]["unit"]["bytes_per_page"] = json!(8192);
+    let mut changed_unit = sample.clone();
+    changed_unit.totals[2].unit = RuntimeMetricUnit::Pages { bytes_per_page: 8192 };
+    let changed = project(changed_unit);
+    assert_eq!(changed.get("Details").unwrap()["totals"][2]["unit"]["bytes_per_page"], 8192);
     assert_ne!(schema.project(&changed).unwrap(), before, "readback must prove native units as well as totals");
-    changed["_projection"]["details"] = details;
-    changed["_projection"]["details"]["reset"] = json!({"kind":"generation","value":"new-epoch"});
+    let mut changed_reset = sample;
+    changed_reset.reset = culprit_model::ResetMarker::Generation("new-epoch".into());
+    let changed = project(changed_reset);
+    assert_eq!(changed.get("Details").unwrap()["reset"], json!({"kind":"generation","value":"new-epoch"}));
     assert_ne!(schema.project(&changed).unwrap(), before, "reset evidence is part of the exact publication proof");
 }

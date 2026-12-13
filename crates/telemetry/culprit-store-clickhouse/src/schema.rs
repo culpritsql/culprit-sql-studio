@@ -3,9 +3,9 @@ use crate::response::Column;
 use culprit_evidence::analytical::RowProjection;
 use culprit_evidence::analytical::projection;
 use culprit_evidence::analytical::projection::ScalarType;
-use culprit_evidence::analytical::schema::LogicalSchema;
 use culprit_evidence::analytical::schema::OutputColumn;
 use culprit_evidence::analytical::schema::encode_row;
+use culprit_evidence::analytical::schema::{LogicalSchema, ProjectedRow};
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::Value;
 
@@ -122,7 +122,7 @@ impl RowProjection for Schema {
     fn columns(&self) -> &[OutputColumn] {
         self.columns()
     }
-    fn project(&self, source: &Value) -> Result<Vec<Value>> {
+    fn project(&self, source: &ProjectedRow) -> Result<Vec<Value>> {
         let values = self.logical.project(source)?;
         for (column, value) in self.columns.iter().zip(&values) {
             if column.kind == ScalarType::Timestamp && !value.is_null() {

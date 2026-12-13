@@ -178,9 +178,8 @@ fn adverse_serial_or_unknown_exchange_context_uses_same_profile_without_needing_
 #[test]
 fn curated_profile_keeps_exact_counters_and_payload_locations_without_exposing_native_focus_authority() {
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
-    let mut public = serde_json::json!({"record":fixture.row.record});
-    culprit_core::telemetry::publication::prepare(&mut public, &fixture.row.record, &fixture.source.target).unwrap();
-    let details = &public["_projection"]["details"];
+    let public = culprit_core::telemetry::publication::project_record(&fixture.row.record, &fixture.source).unwrap();
+    let details = public.get("Details").unwrap();
     assert!(details["context"].get("target").is_none() && details["context"].get("partition").is_none());
     assert!(details["focus"].get("original").is_none() && details["focus"].get("epoch").is_none());
     assert_eq!(details["profiles"]["rows"][1]["counters"]["rows_returned"], "9007199254740993");

@@ -2,8 +2,9 @@
 
 use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
 
-use culprit_model::{plan::REDACTION_VERSION, resources::ResourceMetricSample};
-use culprit_protocol::{CollectionStatus, CollectionTarget, DeadlockEvent};
+use culprit_evidence::analytical::schema::{ProjectedRow, capture::DefinitionInventory, facts};
+use culprit_model::plan::REDACTION_VERSION;
+use culprit_protocol::DeadlockEvent;
 mod mssql;
 pub(crate) use mssql::MssqlPreparedFact;
 mod postgres;
@@ -18,91 +19,31 @@ use serde_json::{Value, json};
 const MAX_PREVIEW_BYTES: usize = 1024;
 const MAX_INLINE_DETAIL_BYTES: usize = 128 * 1024;
 
-pub fn prepare(input: &mut Value, record: &TelemetryRecord, target: &CollectionTarget) -> Result<()> {
-    input["_projection"] = json!({"payloads":[]});
+/// Recovery locators are needed inside opaque native details. Scalar columns come
+/// directly from the typed row and never depend on the serialized path.
+pub(super) fn project_references(record: &TelemetryRecord, output: &mut ProjectedRow) -> Result<Value> {
+    let mut native = match record {
+        TelemetryRecord::Activity(_)
+        | TelemetryRecord::Operational(_)
+        | TelemetryRecord::Replication(_)
+        | TelemetryRecord::Tuning(_)
+        | TelemetryRecord::ObjectDefinition(_) => json!({"record": super::columns::cell(record)?}),
+        _ => Value::Null,
+    };
+    let mut references = Vec::new();
     for field in record.definition_payloads() {
-        let pointer = field.pointer;
-        let payload = input
-            .pointer_mut(pointer.as_ref())
-            .ok_or_else(|| locate_error!(invalid(), "evidence.row_preparation.payload_pointer"))?;
-        let mut reference = payload_reference(payload)?;
-        reference["pointer"] = json!(pointer);
-        *payload = reference.clone();
-        input["_projection"]["payloads"]
-            .as_array_mut()
-            .ok_or_else(|| locate_error!(invalid(), "evidence.row_preparation.payload_inventory"))?
-            .push(reference);
+        let mut reference = payload_reference(&mut super::columns::cell(field.payload)?)?;
+        reference["pointer"] = json!(field.pointer);
+        if !native.is_null() {
+            let payload = native
+                .pointer_mut(field.pointer.as_ref())
+                .ok_or_else(|| locate_error!(invalid(), "evidence.row_preparation.payload_pointer"))?;
+            *payload = reference.clone();
+        }
+        references.push(reference);
     }
-    match record {
-        TelemetryRecord::CollectorConnection(row) => {
-            let (status, stop) = match &row.original_status {
-                Some(CollectionStatus::Complete) => (json!("complete"), Value::Null),
-                Some(CollectionStatus::Incomplete(stop)) => (json!("incomplete"), json!(stop)),
-                None => (Value::Null, Value::Null),
-            };
-            input["_projection"]["original_status"] = status;
-            input["_projection"]["original_stop"] = stop;
-            input["_projection"]["connection_outcome"] = json!(row.connection_outcome());
-            input["_projection"]["ordered_collector_clocks"] = json!(row.ordered_collector_clocks());
-        }
-        TelemetryRecord::DerivedIncident(_)
-        | TelemetryRecord::DerivedFinding(_)
-        | TelemetryRecord::DerivedChange(_) => {
-            let details = input["record"]["data"].clone();
-            let bytes = serde_json::to_vec(&details)
-                .map_err(|_| locate_error!(invalid(), "evidence.row_preparation.derived_detail_serialize"))?;
-            if bytes.len() > culprit_protocol::derived_diagnosis::MAX_DERIVED_RECORD_BYTES {
-                return Err(locate_error!(DeliveryProblem::Capacity.error()));
-            }
-            let description: culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription = serde_json::from_value(
-                input
-                    .pointer("/_culprit/derived")
-                    .ok_or_else(|| locate_error!(invalid(), "evidence.row_preparation.derived_context"))?
-                    .clone(),
-            )
-            .map_err(|_| locate_error!(invalid(), "evidence.row_preparation.derived_context_decode"))?;
-            input["_projection"]["output_limitations"] =
-                json!(culprit_model::i18n::scope("en", || description.limitations()));
-            input["_projection"]["detail_state"] = json!("retained");
-            input["_projection"]["detail_sha256"] = json!(digest(&bytes));
-            input["_projection"]["details"] = details;
-        }
-        TelemetryRecord::ResourceSample(row) => {
-            let measurement = row.analytical_measurement();
-            input["_projection"]["resource_sample"] = json!({
-                "at": measurement.at,
-                "data_io_accounting": measurement.data_io_accounting,
-                "replica_id": measurement.replica_id,
-                "replica_role": measurement.replica_role,
-                "metrics": resource_metrics(&measurement.metrics, target)?,
-                "native_sample": match row {
-                    ResourceSampleRecord::ManagedInstance(_) => json!(row),
-                    ResourceSampleRecord::Portable(_) => Value::Null,
-                },
-            });
-        }
-        TelemetryRecord::Activity(_) => input["_projection"]["activity"] = input["record"]["data"].clone(),
-        TelemetryRecord::Operational(row) => operational(input, row)?,
-        TelemetryRecord::Replication(row) => fact(input, &row.fact.key())?,
-        TelemetryRecord::Tuning(row) => fact(input, &row.fact.key())?,
-        TelemetryRecord::ObjectDefinition(row) => fact(input, &row.key)?,
-        TelemetryRecord::Deadlock(row) => deadlock(input, row)?,
-        _ => (),
-    }
-    Ok(())
-}
-
-fn resource_metrics(metrics: &[ResourceMetricSample], target: &CollectionTarget) -> Result<Value> {
-    let values = metrics
-        .iter()
-        .map(|metric| {
-            let mut value = serde_json::to_value(metric)
-                .map_err(|_| locate_error!(invalid(), "evidence.row_preparation.resource_metric_serialize"))?;
-            value["describes_subject"] = json!(metric.describes_subject(target.measurement_scope()));
-            Ok(value)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Value::Array(values))
+    DefinitionInventory { definition_payloads: Value::Array(references) }.append_to(output)?;
+    Ok(native)
 }
 
 fn payload_reference(payload: &mut Value) -> Result<Value> {
@@ -123,12 +64,21 @@ fn preview(text: &str) -> &str {
     }
     &text[..end]
 }
-fn fact(input: &mut Value, key: &str) -> Result<()> {
-    input["_projection"]["fact_key"] = json!(key);
-    let (fact_kind, details) = tagged_payload(&input["record"]["data"]["fact"])?;
-    input["_projection"]["fact_kind"] = json!(fact_kind);
-    detail(input, details)
+
+pub(super) fn fact(input: &Value, source: &str, key: &str, output: &mut ProjectedRow) -> Result<()> {
+    let (kind, details) = tagged_payload(&input["record"]["data"]["fact"])?;
+    let detail = detail(details)?;
+    facts::NativeFact {
+        native_source: json!(source),
+        fact_kind: json!(kind),
+        fact_key: json!(key),
+        detail_state: detail.state,
+        detail_sha256: detail.sha256,
+        details: detail.value,
+    }
+    .append_to(output)
 }
+
 fn tagged_payload(tagged: &Value) -> Result<(String, Value)> {
     let kind = tagged
         .get("kind")
@@ -154,7 +104,7 @@ fn tagged_payload(tagged: &Value) -> Result<(String, Value)> {
         Ok((kind.to_owned(), details))
     }
 }
-fn operational(input: &mut Value, row: &crate::Observation) -> Result<()> {
+pub(super) fn operational(input: &mut Value, row: &crate::Observation, output: &mut ProjectedRow) -> Result<()> {
     use crate::ObservationBody;
     if let Some(fact) = row.body.engine_fact() {
         fact.prepare_publication(input)?;
@@ -196,20 +146,27 @@ fn operational(input: &mut Value, row: &crate::Observation) -> Result<()> {
                 super::investigations::event(investigation)?;
         }
     }
-    input["_projection"]["fact_key"] = json!(&row.key);
-    input["_projection"]["envelope"] = if row.identity.is_none() && row.window.is_none() && row.coverage.is_none() {
+    let envelope = if row.identity.is_none() && row.window.is_none() && row.coverage.is_none() {
         Value::Null
     } else {
         json!({"identity": &row.identity, "window": &row.window, "coverage": &row.coverage})
     };
-    let (fact_kind, details) = tagged_payload(&input["record"]["data"]["body"])?;
-    input["_projection"]["fact_kind"] = json!(fact_kind);
-    detail(input, details)
+
+    let (kind, details) = tagged_payload(&input["record"]["data"]["body"])?;
+    let detail = detail(details)?;
+    facts::Operational {
+        native_source: super::columns::cell(&row.source)?,
+        measurement_scope: super::columns::cell(&row.scope)?,
+        fact_kind: json!(kind),
+        fact_key: json!(row.key),
+        observation_envelope: envelope,
+        detail_state: detail.state,
+        detail_sha256: detail.sha256,
+        details: detail.value,
+    }
+    .append_to(output)
 }
-fn deadlock(input: &mut Value, row: &DeadlockEvent) -> Result<()> {
-    input["_projection"]["process_count"] = json!(row.processes.len());
-    input["_projection"]["resource_count"] = json!(row.resources.len());
-    input["_projection"]["victim_count"] = json!(row.processes.iter().filter(|process| process.victim).count());
+pub(super) fn deadlock(row: &DeadlockEvent, output: &mut ProjectedRow) -> Result<()> {
     let mut processes = serde_json::to_value(&row.processes)
         .map_err(|_| locate_error!(invalid(), "evidence.deadlock_projection.processes_serialize"))?;
     for (process, native) in processes
@@ -224,19 +181,41 @@ fn deadlock(input: &mut Value, row: &DeadlockEvent) -> Result<()> {
             None => Value::Null,
         };
     }
-    detail(input, json!({"processes":processes,"resources":row.resources}))
+    let detail = detail(json!({"processes":processes,"resources":row.resources}))?;
+    facts::Deadlock {
+        event_position: json!(row.position),
+        file_id: json!(row.file_id),
+        file_offset: json!(row.file_offset),
+        graph_ordinal: json!(row.graph_ordinal),
+        event_at: json!(row.at),
+        pattern: super::columns::cell(&row.pattern)?,
+        process_count: json!(row.processes.len()),
+        resource_count: json!(row.resources.len()),
+        victim_count: json!(row.processes.iter().filter(|process| process.victim).count()),
+        detail_state: detail.state,
+        detail_sha256: detail.sha256,
+        details: detail.value,
+    }
+    .append_to(output)
 }
-fn detail(input: &mut Value, details: Value) -> Result<()> {
+
+struct Detail {
+    state: Value,
+    sha256: Value,
+    value: Value,
+}
+fn detail(details: Value) -> Result<Detail> {
     if !(details.is_object() || details.is_array()) {
         return Err(locate_error!(invalid(), "evidence.row_preparation.detail_shape"));
     }
     let bytes = serde_json::to_vec(&details)
         .map_err(|_| locate_error!(invalid(), "evidence.row_preparation.detail_serialize"))?;
     let inline = bytes.len() <= MAX_INLINE_DETAIL_BYTES;
-    input["_projection"]["detail_state"] = json!(if inline { "inline" } else { "recovery-object" });
-    input["_projection"]["detail_sha256"] = json!(digest(&bytes));
-    input["_projection"]["details"] = if inline { details } else { Value::Null };
-    Ok(())
+    Ok(Detail {
+        state: json!(if inline { "inline" } else { "recovery-object" }),
+        sha256: json!(digest(&bytes)),
+        value: if inline { details } else { Value::Null },
+    })
 }
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()

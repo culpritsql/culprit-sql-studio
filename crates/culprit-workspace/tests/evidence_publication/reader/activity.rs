@@ -29,7 +29,9 @@ async fn original_activity_metadata_reconstructs_exactly_with_independent_covera
             )
             .unwrap();
             let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(index + 1, &exported).unwrap();
-            assert!(input["_projection"]["activity"]["statement"].get("text").is_none());
+            let statement = &input.get("ActivityFacts").unwrap()["statement"];
+            assert_eq!(statement["pointer"], "/record/data/statement");
+            assert!(statement.get("text").is_none());
             let values = schema
                 .fields()
                 .iter()
