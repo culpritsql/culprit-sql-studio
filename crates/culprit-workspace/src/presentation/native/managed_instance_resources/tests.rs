@@ -4,6 +4,7 @@ use crate::capture_fixtures::managed_instance_resources::managed_instance_resour
 use crate::presentation::waits::wire::managed_instance_resources::value as public_json;
 use crate::reports::fixtures::ReportFixture;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport;
 
 fn granted_policy() -> SqlDisclosure {
     let engine =
@@ -85,8 +86,9 @@ fn terminal_native_labels_and_compact_intervals_are_bounded_escaped_and_leave_or
     assert!(output.contains("\\n"));
     assert!(!output.contains('�'));
     assert_eq!(serde_json::to_value(&report).unwrap(), original);
-    let unavailable =
-        ManagedInstanceResourceReport::unavailable(&culprit_model::message!("view.mi_resources.sharing_withheld"));
+    let unavailable = culprit_mssql::resources::managed_instance::report::unavailable(&culprit_model::message!(
+        "view.mi_resources.sharing_withheld"
+    ));
     let value = public_json(&unavailable, granted_policy());
     assert!(value["native_rows"].is_null());
     assert!(value["recorded_rows"].is_null());

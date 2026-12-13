@@ -1,7 +1,7 @@
 //! The canonical interpreter owns native meanings; the terminal only bounds and escapes derived fields.
 use super::{SourceQualification, Summary, append_remaining_limitations, render_summary};
-use culprit_core::ManagedInstanceResourceReport;
 use culprit_model::{coverage::SourceState, t};
+use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport;
 const INTERVAL_LIMIT: usize = 3;
 const FIELD_LIMIT: usize = 11;
 const TEXT_LIMIT: usize = 1024;

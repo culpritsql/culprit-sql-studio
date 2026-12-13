@@ -1,5 +1,6 @@
 //! One original native history remains independent of acquisition clocks and the later scan.
-use culprit_core::{ManagedInstanceResourceReport, telemetry::CapturedManagedInstanceResourceRead};
+use culprit_core::telemetry::CapturedManagedInstanceResourceRead;
+use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport;
 #[derive(Debug)]
 pub struct LocalManagedInstanceResources {
     pub(super) connection: String,

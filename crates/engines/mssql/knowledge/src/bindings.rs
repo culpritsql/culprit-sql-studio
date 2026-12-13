@@ -342,9 +342,6 @@ fn export_engine_declarations() {
     TemporaryResourceMechanism::export(&config).unwrap();
     SharedResourceReadScope::export(&config).unwrap();
     MssqlExtendedEventsSnapshot::export(&config).unwrap();
-    ManagedInstanceResourceField::export(&config).unwrap();
-    ManagedInstanceResourceInterval::export(&config).unwrap();
-    ManagedInstanceResourceReport::export(&config).unwrap();
     MssqlHyperscaleReplica::export(&config).unwrap();
     AvailabilityGroupContext::export(&config).unwrap();
     AvailabilityReplicaContext::export(&config).unwrap();
@@ -355,7 +352,6 @@ fn export_engine_declarations() {
     MssqlAzureReplicaState::export(&config).unwrap();
     MssqlReplicaDatabaseProgress::export(&config).unwrap();
     MssqlManagedInstanceResourceHistory::export(&config).unwrap();
-    MssqlManagedInstanceResourceLayout::export(&config).unwrap();
     MssqlManagedInstanceResourceSample::export(&config).unwrap();
     MssqlReplicationScope::export(&config).unwrap();
 }

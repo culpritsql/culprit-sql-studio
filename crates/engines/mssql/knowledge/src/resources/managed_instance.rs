@@ -19,23 +19,7 @@ pub const MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS: u32 = 512;
 pub const MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS: u32 = 15_000;
 pub const MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS: i64 = 2 * 60 * 60;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = culprit_mssql_portable::ID)]
-#[serde(deny_unknown_fields)]
-pub struct MssqlManagedInstanceResourceLayout {
-    pub interval: MssqlCatalogAvailability,
-    pub cpu: MssqlCatalogAvailability,
-    pub virtual_core_count: MssqlCatalogAvailability,
-    pub reserved_storage_mb: MssqlCatalogAvailability,
-    pub storage_space_used_mb: MssqlCatalogAvailability,
-    pub io_request: MssqlCatalogAvailability,
-    pub io_bytes_read: MssqlCatalogAvailability,
-    pub io_bytes_written: MssqlCatalogAvailability,
-    pub resource_type: MssqlCatalogAvailability,
-    pub resource_name: MssqlCatalogAvailability,
-    pub sku: MssqlCatalogAvailability,
-    pub hardware_generation: MssqlCatalogAvailability,
-}
+pub use culprit_mssql_portable::reports::managed_instance::MssqlManagedInstanceResourceLayout;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = culprit_mssql_portable::ID)]

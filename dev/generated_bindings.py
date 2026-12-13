@@ -34,6 +34,8 @@ PLANS = frozenset(name + ".ts" for name in """
 """.split())
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
+        ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
+        MssqlManagedInstanceResourceLayout
         MssqlDataset MssqlFocusedRecipeKind MssqlQuestion
         StorageEntry StorageReport
         CounterRatioEntry CounterRatioReport MssqlResourceGovernorCounterKind PerformanceCounterPopulation
@@ -354,9 +356,9 @@ def binding_owners():
             TemporaryResourceAnswer TemporaryResourceContribution TemporaryResourceMechanism
             ConfiguredLogRateLimits ConfiguredLogRateRead
             HyperscaleLogComponent
-            ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
+
             MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
-            MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope
+            MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceSample MssqlReplicationScope
             AvailabilityGroupContext AvailabilityReplicaContext AvailabilityReplicaSample GeoReplicationSample
             MssqlAzureReplicaState MssqlReplicaDatabaseProgress
         """.split()),

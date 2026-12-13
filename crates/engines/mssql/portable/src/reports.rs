@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod change_capture;
 pub mod compilation;
 pub mod instance;
+pub mod managed_instance;
 pub mod memory;
 pub mod performance;
 pub mod storage;

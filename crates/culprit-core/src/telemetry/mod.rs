@@ -344,6 +344,7 @@ pub use counters::{
 use culprit_model::identity::SharedResourceKind;
 use culprit_model::runtime_measurement::{NativeMeasurementKey, WaitMeasurement};
 pub use culprit_mssql::request_work::execution_profile::execution_relational_inputs_match;
+use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
 pub use culprit_mysql_knowledge::digest_history::MYSQL_DIGEST_SOURCE;
 pub use culprit_postgres_knowledge::parallel_workers::{PG_WORKERS_LAUNCHED, PG_WORKERS_REQUESTED};
 pub use culprit_postgres_knowledge::request_work::{
@@ -478,10 +479,9 @@ pub use resources::{
     CapturedManagedInstanceResourceRead, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS,
     MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS, MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS,
     MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
-    MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
-    MssqlReadableResourceHistory, MssqlReadableResourceLimitation, MssqlResourceReplicaRole, NativeResourceReplicaRole,
-    RecordedManagedInstanceResourceRead, ResourceMeasurement, ResourceSampleRecord, managed_instance_observation,
-    readable_resource_observation,
+    MssqlManagedInstanceResourceHistory, MssqlReadableResourceHistory, MssqlReadableResourceLimitation,
+    MssqlResourceReplicaRole, NativeResourceReplicaRole, RecordedManagedInstanceResourceRead, ResourceMeasurement,
+    ResourceSampleRecord, managed_instance_observation, readable_resource_observation,
 };
 pub(crate) use resources::{managed_instance_history_matches, readable_resource_accepts};
 pub use retained_actual::{RetainedActualPlan, RetainedPlanProvenance};

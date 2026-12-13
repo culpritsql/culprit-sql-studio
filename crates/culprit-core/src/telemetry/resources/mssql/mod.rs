@@ -5,8 +5,8 @@ pub(crate) use managed_instance::managed_instance_history_matches;
 pub use managed_instance::{
     CapturedManagedInstanceResourceRead, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS,
     MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS, MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS,
-    MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout,
-    MssqlManagedInstanceResourceSample, RecordedManagedInstanceResourceRead, managed_instance_observation,
+    MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MssqlManagedInstanceResourceHistory, RecordedManagedInstanceResourceRead,
+    managed_instance_observation,
 };
 mod readable_member;
 pub(crate) use readable_member::readable_resource_accepts;

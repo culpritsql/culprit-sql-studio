@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
 use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
 use culprit_model::coverage::SourceState;
+use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport;
 fn report(case: ManagedInstanceResourceCase) -> ManagedInstanceResourceReport {
     let (source, rows) = managed_instance_resource_case(case);
     let rows = rows
@@ -72,8 +73,9 @@ fn compact_history_bounds_unicode_and_whole_withdrawal_without_known_zero_or_a_s
     assert!(!value.to_string().contains('�'));
     report.source_state = SourceState::Unavailable;
     assert!(super::value(&report, granted_policy())["intervals"].as_array().unwrap().is_empty());
-    let report =
-        ManagedInstanceResourceReport::unavailable(&culprit_model::message!("view.mi_resources.sharing_withheld"));
+    let report = culprit_mssql::resources::managed_instance::report::unavailable(&culprit_model::message!(
+        "view.mi_resources.sharing_withheld"
+    ));
     let value = super::value(&report, granted_policy());
     assert!(value["native_rows"].is_null());
     assert!(value["recorded_rows"].is_null());

@@ -233,13 +233,8 @@ pub use crate::warehouse_window::{
 };
 pub use culprit_mssql::backup_history::{BackupHistoryEntry, BackupHistoryReport};
 pub use culprit_mssql::columnstore_rowgroups::{ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport};
-pub use culprit_mssql::resources::managed_instance::report::{
-    ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
-};
-pub use culprit_mysql_knowledge::replication_reports::galera::{GaleraOrigin, GaleraReport};
-pub use culprit_mysql_knowledge::replication_reports::group_replication::{
-    GroupReplicationOrigin, GroupReplicationReport,
-};
+pub use culprit_mysql_knowledge::replication_reports::galera::GaleraOrigin;
+pub use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationOrigin;
 
 #[cfg(test)]
 mod test_support;

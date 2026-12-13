@@ -19,13 +19,13 @@ use {
 };
 
 pub(in crate::telemetry) mod mssql;
+use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
 pub use mssql::{
     CapturedManagedInstanceResourceRead, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS,
     MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS, MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS,
     MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
-    MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
-    MssqlReadableResourceHistory, MssqlReadableResourceLimitation, RecordedManagedInstanceResourceRead,
-    managed_instance_observation, readable_resource_observation,
+    MssqlManagedInstanceResourceHistory, MssqlReadableResourceHistory, MssqlReadableResourceLimitation,
+    RecordedManagedInstanceResourceRead, managed_instance_observation, readable_resource_observation,
 };
 pub(crate) use mssql::{managed_instance_history_matches, readable_resource_accepts};
 

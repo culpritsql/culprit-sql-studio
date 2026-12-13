@@ -1,5 +1,4 @@
 use super::{GaleraEvidence, explain};
-use crate::GaleraReport;
 use crate::telemetry::{
     CollectionDescription, MARIADB_GALERA_FIELDS, MARIADB_GALERA_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint,
     MysqlDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
@@ -10,6 +9,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
 };
+use culprit_mysql_knowledge::replication_reports::galera::GaleraReport;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MariadbGaleraPoint {
     MariadbGaleraPoint {
