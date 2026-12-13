@@ -115,20 +115,17 @@ pub(super) struct CheckedPopulation<'a> {
     pub limitations: &'a [CollectedAnalysisLimitation],
 }
 
-pub(super) fn analyze_history(
+pub(super) fn analyze_history<'policy>(
     history: &QueryHistory<'_, NativeRange>,
-    analysis_key: &str,
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    catalogs: &catalogs::CatalogContext,
+    analysis_key: &'policy str,
+    pipeline: &'policy dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
+    catalogs: &'policy catalogs::CatalogContext,
     roster: &Roster,
     inspect: impl FnMut(CheckedPopulation<'_>) -> Result<()>,
 ) -> Result<impl Iterator<Item = Result<CollectedQueryAnalysisResult>>> {
-    analyze_populations(
-        history,
-        AnalysisPolicy { analysis_key, pipeline, origin: AnalysisOrigin::RetainedInput, catalogs },
-        roster,
-        inspect,
-    )
+    let policy: AnalysisPolicy<'policy> =
+        AnalysisPolicy { analysis_key, pipeline, origin: AnalysisOrigin::RetainedInput, catalogs };
+    analyze_populations(history, policy, roster, inspect)
 }
 /// Comparison uses the same empty historical Snapshot owner, with only the admitted settings populated.
 pub fn settings_snapshot_in(
