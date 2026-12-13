@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { nativeTextPreview } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
 import { PlanView } from "../../components/PlanView";
-import type { PlanDiff } from "../../gen/PlanDiff";
+import { useResource } from "../../lib/use-resource";
 import type { WarehouseArtifactReport } from "../../gen/WarehouseArtifactReport";
-import { api, errorMessage } from "../../lib/api";
+import { api } from "../../lib/api";
 import { type ArchivedComparablePlan, extractComparablePlans } from "../../lib/archive-plan-compare";
 import { t, useLanguage } from "../../lib/i18n";
 import { compare as openInPlanCompare } from "../../lib/plans";
@@ -17,29 +17,9 @@ export function ArchiveArtifacts({ value }: { value: WarehouseArtifactReport }) 
   const extracted = useMemo(() => extractComparablePlans(value), [value]);
   const [pinA, setPinA] = useState<ArchivedComparablePlan | null>(null);
   const [pinB, setPinB] = useState<ArchivedComparablePlan | null>(null);
-  const [diffState, setDiffState] = useState<
-    { status: "idle" | "loading" } | { status: "ready"; diff: PlanDiff } | { status: "error"; message: string }
-  >({ status: "idle" });
-
-  useEffect(() => {
-    if (!pinA || !pinB) {
-      setDiffState({ status: "idle" });
-      return;
-    }
-    let cancelled = false;
-    setDiffState({ status: "loading" });
-    api()
-      .then((client) => client.diffPlans(pinA.plan, pinB.plan, pinA.label, pinB.label, null))
-      .then((diff) => {
-        if (!cancelled) setDiffState({ status: "ready", diff });
-      })
-      .catch((failure) => {
-        if (!cancelled) setDiffState({ status: "error", message: errorMessage(failure).message });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [pinA, pinB, language]);
+  const comparison = useMemo(() => pinA && pinB ? { pinA, pinB, language } : null, [pinA, pinB, language]);
+  const diffState = useResource(comparison, async ({ pinA, pinB }, signal) =>
+    (await api(signal)).diffPlans(pinA.plan, pinB.plan, pinA.label, pinB.label, null));
 
   const byKey = useMemo(() => new Map(extracted.complete.map((item) => [item.key, item])), [extracted.complete]);
 
@@ -146,17 +126,17 @@ export function ArchiveArtifacts({ value }: { value: WarehouseArtifactReport }) 
           </div>
           {(!pinA || !pinB) && <p className="muted">{t("ui.archives.plan_compare.pick_second")}</p>}
           {diffState.status === "loading" && <p role="status">{t("ui.archives.reading")}</p>}
-          {diffState.status === "error" && <p role="alert">{label(diffState.message)}</p>}
+          {diffState.status === "error" && <p role="alert">{label(diffState.error.message)}</p>}
           {diffState.status === "ready" && (
             <div>
-              {diffState.diff.headlines.map((headline, idx) => (
+              {diffState.value.headlines.map((headline, idx) => (
                 <p key={idx}>
                   <strong>{label(headline)}</strong>
                 </p>
               ))}
-              {diffState.diff.changes.length > 0 && (
+              {diffState.value.changes.length > 0 && (
                 <ul>
-                  {diffState.diff.changes.map((change, idx) => (
+                  {diffState.value.changes.map((change, idx) => (
                     <li key={idx}>
                       {label(change.title)}
                       {change.detail ? ` — ${label(change.detail)}` : ""}
