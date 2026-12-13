@@ -1,13 +1,13 @@
 //! Explicit scan and collector acquisition share one source-owned session allocation recipe.
+use crate::session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
 use crate::{
-    connect::{Connector, Scope},
-    native::{self, session_memory as native_memory},
     probe::Probe,
-    read::{OwnedRead, ReadSession, confirmed_result},
-    sources,
+    reads::native::{self, session_memory as native_memory},
+    reads::session::{QueryRead, SessionHost, confirmed_result},
+    reads::sources,
 };
 use culprit_model::{Coverage, Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, StateSourceCoverage};
-use culprit_mysql_knowledge::session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
+use culprit_protocol::SettledSession;
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -15,7 +15,7 @@ use std::{collections::BTreeMap, sync::Arc};
 // verification fit within this allowance. Native cancellation retains its separate cleanup admission.
 const MAX_QUERIES: u32 = 24;
 
-pub(crate) fn budget() -> CollectionBudget {
+pub fn budget() -> CollectionBudget {
     CollectionBudget {
         max_queries: MAX_QUERIES,
         max_snapshot_rows: native_memory::MAX_ROWS as u32,
@@ -28,7 +28,7 @@ pub(crate) fn budget() -> CollectionBudget {
     }
 }
 
-pub(crate) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let native = budget();
     CollectionBudget {
         max_queries: requested.max_queries.min(native.max_queries),
@@ -42,7 +42,7 @@ pub(crate) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-pub(crate) struct Capture {
+pub struct Capture {
     pub context: native_memory::Context,
     pub snapshot: SessionMemorySnapshot,
     pub truncated: bool,
@@ -55,7 +55,7 @@ impl Capture {
         !self.context.consumers.memory_enabled() || self.snapshot.observations.iter().any(|row| !row.tracking_enabled)
     }
 
-    pub(crate) fn source_coverage(&self) -> StateSourceCoverage {
+    pub fn source_coverage(&self) -> StateSourceCoverage {
         let complete = !self.truncated && self.contexts_available && !self.tracking_disabled();
         let mut coverage = StateSourceCoverage::observed(
             sources::SESSION_MEMORY.name.into(),
@@ -67,7 +67,7 @@ impl Capture {
     }
 }
 
-pub(crate) async fn capture<R: OwnedRead>(
+pub async fn capture<R: QueryRead + SettledSession>(
     reader: &mut R,
     limit: usize,
     expected: Option<&SharedResourceIdentity>,
@@ -155,12 +155,12 @@ fn source_error(error: Error) -> Error {
     }
 }
 
-pub(crate) async fn collect(
-    connector: Arc<Connector>,
+pub async fn collect(
+    host: Arc<impl SessionHost>,
     requested: bool,
     probe: &Probe,
 ) -> (Option<SessionMemorySnapshot>, Coverage) {
-    let mut reader = ReadSession::new(connector, bounded_budget(&CollectionBudget::default()), Scope::Server);
+    let mut reader = host.bounded(bounded_budget(&CollectionBudget::default()));
     collect_from(
         &mut reader,
         requested,
@@ -169,7 +169,7 @@ pub(crate) async fn collect(
     .await
 }
 
-async fn collect_from<R: OwnedRead>(
+async fn collect_from<R: QueryRead + SettledSession>(
     reader: &mut R,
     requested: bool,
     availability: native_memory::Availability,
@@ -227,5 +227,5 @@ async fn collect_from<R: OwnedRead>(
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod tests;

@@ -1,13 +1,13 @@
 //! Explicit scan acquisition over the same native diagnostic reader used by background collection.
+use crate::native_failures::error_log::MysqlErrorLogSnapshot;
 use crate::{
-    connect::{Connector, Scope},
-    native::{self, error_log, error_log::context},
     probe::Probe,
-    read::{OwnedRead, QueryRead, ReadSession, confirmed_result},
-    sources,
+    reads::native::{self, error_log, error_log::context},
+    reads::session::{QueryRead, SessionHost, confirmed_result},
+    reads::sources,
 };
 use culprit_model::{Coverage, Error, ErrorCode, Result, SharedResourceIdentity};
-use culprit_mysql_knowledge::native_failures::error_log::MysqlErrorLogSnapshot;
+use culprit_protocol::SettledSession;
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::sync::Arc;
 
@@ -15,7 +15,7 @@ use std::sync::Arc;
 // takes three more. Cancellation control retains its own cleanup admission after this ordinary-query budget.
 const MAX_QUERIES: u32 = 24;
 
-pub(crate) fn budget() -> CollectionBudget {
+pub fn budget() -> CollectionBudget {
     CollectionBudget {
         max_queries: MAX_QUERIES,
         max_snapshot_rows: error_log::MAX_ROWS as u32,
@@ -28,7 +28,7 @@ pub(crate) fn budget() -> CollectionBudget {
     }
 }
 
-pub(crate) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let native = budget();
     CollectionBudget {
         max_queries: requested.max_queries.min(native.max_queries),
@@ -42,7 +42,7 @@ pub(crate) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-pub(crate) struct Capture {
+pub struct Capture {
     pub context: context::Context,
     pub observed_from: String,
     pub observed_until: String,
@@ -50,7 +50,7 @@ pub(crate) struct Capture {
 }
 
 impl Capture {
-    pub(crate) fn into_parts(self) -> (MysqlErrorLogSnapshot, context::Context) {
+    pub fn into_parts(self) -> (MysqlErrorLogSnapshot, context::Context) {
         let snapshot = MysqlErrorLogSnapshot {
             source: sources::NATIVE_FAILURES.name.into(),
             observed_from: self.observed_from,
@@ -62,7 +62,7 @@ impl Capture {
     }
 }
 
-pub(crate) async fn capture<R: QueryRead>(
+pub async fn capture<R: QueryRead>(
     reader: &mut R,
     limit: usize,
     expected: Option<&SharedResourceIdentity>,
@@ -87,12 +87,12 @@ fn source_error(error: Error) -> Error {
     }
 }
 
-pub(crate) async fn collect(
-    connector: Arc<Connector>,
+pub async fn collect(
+    host: Arc<impl SessionHost>,
     requested: bool,
     probe: &Probe,
 ) -> (Option<MysqlErrorLogSnapshot>, Coverage) {
-    let mut reader = ReadSession::new(connector, bounded_budget(&CollectionBudget::default()), Scope::Server);
+    let mut reader = host.bounded(bounded_budget(&CollectionBudget::default()));
     collect_from(
         &mut reader,
         requested,
@@ -101,7 +101,7 @@ pub(crate) async fn collect(
     .await
 }
 
-async fn collect_from<R: OwnedRead>(
+async fn collect_from<R: QueryRead + SettledSession>(
     reader: &mut R,
     requested: bool,
     availability: error_log::Availability,
@@ -157,5 +157,5 @@ async fn collect_from<R: OwnedRead>(
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod tests;

@@ -5,13 +5,13 @@ mod builtin_safety;
 mod cancellation;
 pub use builtin_safety::compiled_read_signature;
 use culprit_mysql_knowledge::reads::acquire::catalog;
-mod collect;
+use culprit_mysql_knowledge::reads::acquire::collect;
 mod connect;
 use culprit_mysql_knowledge::reads::acquire::deadlocks;
 pub use culprit_mysql_knowledge::reads::acquire::fingerprint;
 mod jobs;
+use culprit_mysql_knowledge::reads::acquire::native_failures;
 use culprit_mysql_knowledge::reads::native;
-mod native_failures;
 #[cfg(feature = "native-test-support")]
 pub mod native_test_support;
 #[cfg(all(test, not(feature = "native-test-support")))]
@@ -22,7 +22,6 @@ fn fixture_owner_nonce(owner: &str) -> bool {
     owner.len() == 24 && owner.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-use culprit_mysql_knowledge::reads::acquire::operations;
 use culprit_mysql_knowledge::reads::acquire::pressure;
 mod preview;
 use culprit_mysql_knowledge::reads::acquire::probe;
@@ -30,14 +29,12 @@ mod progress;
 mod read;
 use culprit_mysql_knowledge::reads::acquire::recorded;
 mod rows;
-mod session_memory;
+use culprit_mysql_knowledge::reads::acquire::session_memory;
 mod sessions;
-mod signals;
 use culprit_mysql_knowledge::reads::acquire::slowlog;
 pub mod sources;
 mod telemetry;
 use culprit_mysql_knowledge::reads::variables as vars;
-mod workload;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -64,8 +61,7 @@ pub use native_plan::MysqlPlan;
 use rows::{explain_one, query_one, tagged, value_text};
 
 /// The host measures the published scan envelope while the native read still owns settlement.
-pub type ScanEventWireValidation =
-    fn(&culprit_mysql_knowledge::jobs::EventAcquisition, &culprit_protocol::CollectionBudget) -> Result<()>;
+pub use collect::ScanEventWireValidation;
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
 pub fn component_version() -> ComponentVersion {

@@ -1,12 +1,15 @@
 //! Statement digests, slow-log fallback, samples and safe estimated plan capture.
-use crate::MysqlPlan;
-use crate::rows::Value;
+use super::native_plan::MysqlPlan;
+use crate::reads::session::Value;
 use crate::{
-    connect::{Connector, Flavor, Scope, TAG},
-    fingerprint::{fingerprint, matches_digest},
     probe::Probe,
-    rows::{Rec, explain_one, query, query_one, query_with},
-    slowlog,
+    reads::acquire::fingerprint::{fingerprint, matches_digest},
+    reads::acquire::slowlog,
+    reads::session::{Rec, explain_one, query, query_one, query_with},
+    reads::{
+        Flavor,
+        session::{Scope, SessionHost, TAG},
+    },
 };
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::key;
@@ -17,16 +20,17 @@ use culprit_model::{
     waits::WaitStat,
     workload::{QueryStat, Spread, Workload},
 };
+use culprit_protocol::SettledSession;
 use std::collections::{BTreeSet, HashMap};
 
-pub(crate) struct CollectedWorkload {
-    pub(crate) statement_work: Option<culprit_mysql_knowledge::scan::statement_outcomes::StatementOutcomeRead>,
-    pub(crate) workload: Workload,
+pub struct CollectedWorkload {
+    pub statement_work: Option<crate::scan::statement_outcomes::StatementOutcomeRead>,
+    pub workload: Workload,
     /// Waits the workload source measured itself (the slow query log's lock time), for servers without wait totals.
-    pub(crate) waits: Vec<WaitStat>,
-    pub(crate) notes: Vec<(&'static str, Message)>,
+    pub waits: Vec<WaitStat>,
+    pub notes: Vec<(&'static str, Message)>,
     /// Why no statement could be planned and what would change that, when none was.
-    pub(crate) no_plans: Option<(Message, Option<Message>)>,
+    pub no_plans: Option<(Message, Option<Message>)>,
 }
 
 struct Digest {
@@ -41,42 +45,42 @@ use culprit_model::plan_facts::PlanSampleSource as SampleFrom;
 
 const PICOS_PER_MS: f64 = 1e9;
 
-use crate::native::runtime_distributions as distributions;
+use crate::reads::native::runtime_distributions as distributions;
 
-pub(crate) async fn collect_workload(
-    conn: &mut impl crate::read::QueryRead,
-    connector: &std::sync::Arc<Connector>,
+pub async fn collect_workload(
+    conn: &mut impl crate::reads::session::QueryRead,
+    host: &std::sync::Arc<impl SessionHost>,
     probe: &Probe,
     options: &SnapshotOptions,
 ) -> Result<Option<CollectedWorkload>> {
     if !probe.performance_schema {
         return match probe.slow_log_table() {
-            true => slow_log_workload(conn, connector, probe, options).await,
+            true => slow_log_workload(conn, host, probe, options).await,
             false => Ok(None),
         };
     }
-    let available = crate::native::statements::columns(conn).await?;
+    let available = crate::reads::native::statements::columns(conn).await?;
     let has = |column: &str| available.contains(column);
-    let sql = culprit_mysql_knowledge::workload::digest_query(&available);
+    let sql = crate::workload::digest_query(&available);
     let native_rows = query_with(conn, &sql, vec![Value::from(probe.database.clone())]).await?;
     let rows = native_rows
         .iter()
         .filter(|r| {
             !r.text("query_sample_text").is_some_and(|s| {
-                culprit_model::workload::StatementOrigin::from_sql_for_grammar(&s, connector.owner.grammar())
+                culprit_model::workload::StatementOrigin::from_sql_for_grammar(&s, host.owner().grammar())
                     .0
                     .is_culprit()
             })
         })
         .collect::<Vec<_>>();
-    let statement_work = crate::native::statements::read_outcomes(
+    let statement_work = crate::reads::native::statements::read_outcomes(
         &rows,
         &available,
         culprit_model::DatabaseIdentity::server(
-            culprit_mysql_knowledge::ID,
+            crate::ID,
             &probe.database,
-            &connector.host,
-            connector.port,
+            host.target().host,
+            host.target().port,
             None,
         ),
     )?;
@@ -113,8 +117,8 @@ pub(crate) async fn collect_workload(
     if !kept.is_empty() && options.plans > 0 {
         let limit = options.plans as usize;
         let planned_part = limit.min(kept.len());
-        attach_samples(conn, probe, options, &mut kept[..planned_part], connector.owner.grammar()).await;
-        let outcome = attach_plans(connector, &probe.database, &mut kept, limit).await;
+        attach_samples(conn, probe, options, &mut kept[..planned_part], host.owner().grammar()).await;
+        let outcome = attach_plans(host, &probe.database, &mut kept, limit).await;
         if let Some(message) = outcome.note() {
             notes.push(("plans", message));
         }
@@ -165,8 +169,8 @@ fn digests_full(ms: f64) -> Message {
 
 /// Statement time performance_schema couldn't keep per digest once its table was full: the row with no digest. It is
 /// the whole server's (it has no schema). `None` when there is none, or it can't be read.
-async fn untracked_ms(conn: &mut impl crate::read::QueryRead) -> Option<f64> {
-    query_one(conn, culprit_mysql_knowledge::workload::UNTRACKED_TIME_SQL)
+async fn untracked_ms(conn: &mut impl crate::reads::session::QueryRead) -> Option<f64> {
+    query_one(conn, crate::workload::UNTRACKED_TIME_SQL)
         .await
         .ok()
         .flatten()
@@ -177,12 +181,12 @@ async fn untracked_ms(conn: &mut impl crate::read::QueryRead) -> Option<f64> {
 
 /// Statements recorded in the slow query log table over the scan window, grouped by shape.
 async fn slow_log_workload(
-    conn: &mut impl crate::read::QueryRead,
-    connector: &std::sync::Arc<Connector>,
+    conn: &mut impl crate::reads::session::QueryRead,
+    host: &std::sync::Arc<impl SessionHost>,
     probe: &Probe,
     options: &SnapshotOptions,
 ) -> Result<Option<CollectedWorkload>> {
-    let now = culprit_model::period::epoch(&probe.now).ok_or_else(crate::native::invalid)?;
+    let now = culprit_model::period::epoch(&probe.now).ok_or_else(crate::reads::native::invalid)?;
     let since = slowlog::iso(now - f64::from(options.window_in_minutes()) * 60.0);
     let (runs, truncated) =
         slowlog::read_runs(conn, &probe.database, &slowlog::sql_time(&since), Some(&slowlog::sql_time(&probe.now)))
@@ -197,7 +201,7 @@ async fn slow_log_workload(
         probe.long_query_time,
         options.top_queries as usize,
         truncated,
-        connector.owner.grammar(),
+        host.owner().grammar(),
     );
     let samples: HashMap<String, String> = collected.samples.into_iter().collect();
     let mut kept: Vec<Digest> = collected
@@ -214,7 +218,7 @@ async fn slow_log_workload(
     let mut notes = vec![("workload", collected.threshold_note)];
     let mut no_plans = None;
     if options.plans > 0 {
-        let outcome = attach_plans(connector, &probe.database, &mut kept, options.plans as usize).await;
+        let outcome = attach_plans(host, &probe.database, &mut kept, options.plans as usize).await;
         if let Some(message) = outcome.note() {
             notes.push(("plans", message));
         }
@@ -233,7 +237,7 @@ fn digest(r: &Rec, has_cpu: bool, columns: &BTreeSet<String>) -> Result<Digest> 
     let executions = r.number("calls").unwrap_or(0.0);
     let total = r.number("total_ps").unwrap_or(0.0) / PICOS_PER_MS;
     let digest = r.string("digest");
-    let lock_ms = crate::native::statements::lock_time_ms(r)?;
+    let lock_ms = crate::reads::native::statements::lock_time_ms(r)?;
     Ok(Digest {
         stat: QueryStat {
             recompile_on_execution: None,
@@ -257,12 +261,12 @@ fn digest(r: &Rec, has_cpu: bool, columns: &BTreeSet<String>) -> Result<Digest> 
             rows: r.number("rows_sent"),
             logical_reads: r.number("rows_examined"),
             physical_reads: None,
-            temporary_work: crate::native::statements::temporary_work(r, columns)?,
+            temporary_work: crate::reads::native::statements::temporary_work(r, columns)?,
             first_seen: r.text("first_seen"),
             last_seen: r.text("last_seen"),
             plans: Vec::new(),
             plan: None,
-            waits: crate::native::statements::lock_waits(lock_ms),
+            waits: crate::reads::native::statements::lock_waits(lock_ms),
             waits_coverage: None,
             trend: None,
             // Percentiles exist from 8.0.31; the histogram, attached later, from 8.0.19.
@@ -284,7 +288,7 @@ fn digest(r: &Rec, has_cpu: bool, columns: &BTreeSet<String>) -> Result<Digest> 
 
 /// MySQL 8.0.19+ keeps a run-time histogram per digest: enough to tell a long tail from a uniformly slow statement.
 /// Older servers have no histogram table; the spread then shows fastest, average and slowest only.
-async fn attach_histograms(conn: &mut impl crate::read::QueryRead, database: &str, kept: &mut [Digest]) {
+async fn attach_histograms(conn: &mut impl crate::reads::session::QueryRead, database: &str, kept: &mut [Digest]) {
     let digests: Vec<String> = kept.iter().filter_map(|d| d.stat.query_hash.clone()).collect();
     if digests.is_empty() {
         return;
@@ -399,16 +403,16 @@ fn reads_shape(text: &str) -> bool {
 }
 
 async fn attach_plans(
-    connector: &std::sync::Arc<Connector>,
+    host: &std::sync::Arc<impl SessionHost>,
     database: &str,
     queries: &mut [Digest],
     limit: usize,
 ) -> PlanOutcome {
     let mut outcome = PlanOutcome::default();
-    let mut conn = crate::read::ReadSession::application(connector.clone(), Scope::Database);
+    let mut conn = host.application(Scope::Database);
     // Initializes/version-checks inside the native owner before selecting flavor-specific setup.
-    if let Err(error) = query_one(&mut conn, culprit_mysql_knowledge::lock_capture::VERSION_SQL).await {
-        let shutdown = conn.close().await;
+    if let Err(error) = query_one(&mut conn, crate::lock_capture::VERSION_SQL).await {
+        let shutdown = conn.settle_session().await;
         outcome.error = Some(if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
             culprit_protocol::CollectionStop::CancellationUnconfirmed.error().message
         } else {
@@ -416,7 +420,7 @@ async fn attach_plans(
         });
         return outcome;
     }
-    if connector.flavor() == Flavor::Mysql {
+    if host.flavor() == Flavor::Mysql {
         let _ = query(&mut conn, "SET SESSION explain_json_format_version = 1").await;
     }
     for digest in queries.iter_mut().take(limit) {
@@ -424,7 +428,7 @@ async fn attach_plans(
         // through a prepared statement, which can't hold a second one.
         let sample = digest.sample.as_deref().filter(|s| plannable(s));
         let Some(sample) =
-            sample.and_then(|s| culprit_model::sql::single_statement_for_grammar(s, connector.owner.grammar()).ok())
+            sample.and_then(|s| culprit_model::sql::single_statement_for_grammar(s, host.owner().grammar()).ok())
         else {
             match (&digest.sample, reads_shape(&digest.stat.text)) {
                 (_, false) => outcome.not_reads += 1,
@@ -433,22 +437,22 @@ async fn attach_plans(
             }
             continue;
         };
-        let sql = culprit_mysql_knowledge::workload::explain_estimated_sql(sample);
+        let sql = crate::workload::explain_estimated_sql(sample);
         match explain_one(&mut conn, &sql).await {
             Ok(Some(row)) => {
                 let json = row.text("explain").or_else(|| row.first_text()).unwrap_or_default();
-                match sample_plan(&json, sample, database, &digest.stat.text, connector.owner.plan_policy()) {
+                match sample_plan(&json, sample, database, &digest.stat.text, host.owner().plan_policy()) {
                     // Nothing under the query block: the sample's values matched no row and MySQL stopped there. An
                     // empty diagram would read as "this query does nothing"; say why instead.
                     Ok(plan) if plan.root.children.is_empty() => outcome.empty += 1,
                     Ok(mut plan) => {
                         let annotated = plan.edit_portable(|plan| {
-                            if let Some(version) = connector.version() {
+                            if let Some(version) = host.version() {
                                 plan.facts.server_version = Some(version.to_string());
                                 plan.props.insert("server_version".into(), version.to_string());
                             }
                             // The same JSON can come from either flavor. Keep its source on the plan.
-                            if connector.flavor() == Flavor::Mariadb {
+                            if host.flavor() == Flavor::Mariadb {
                                 plan.facts.flavor = Some("MariaDB".into());
                                 plan.props.insert("flavor".into(), "MariaDB".into());
                             }
@@ -469,7 +473,7 @@ async fn attach_plans(
             _ => outcome.failed += 1,
         }
     }
-    if conn.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
+    if conn.settle_session().await == culprit_protocol::SourceShutdown::Unconfirmed {
         for digest in queries.iter_mut().take(limit) {
             digest.stat.plan = None;
         }
@@ -492,8 +496,9 @@ fn sample_plan(
     digest_text: &str,
     policy: culprit_model::PlanPolicy,
 ) -> Result<MysqlPlan> {
-    let plan = crate::native_plan::parse_in(json, PlanKind::Estimated, Some(sample), Some(database), policy)?;
-    let mut clean = crate::native_plan::redact(&plan)?;
+    let plan =
+        crate::reads::acquire::native_plan::parse_in(json, PlanKind::Estimated, Some(sample), Some(database), policy)?;
+    let mut clean = crate::reads::acquire::native_plan::redact(&plan)?;
     clean.edit_portable(|clean| {
         clean.raw = plan.raw.as_deref().map(|raw| {
             culprit_model::plan::redact_json_plan_for_policy(raw, &policy)
@@ -516,7 +521,7 @@ fn sample_plan(
 /// Statement text to plan each digest by. MySQL 8 keeps a sample per digest; MariaDB (and older MySQL) only keep the
 /// statements in the history tables, and the slow query log table has real statements of the same shape.
 async fn attach_samples(
-    conn: &mut impl crate::read::QueryRead,
+    conn: &mut impl crate::reads::session::QueryRead,
     probe: &Probe,
     options: &SnapshotOptions,
     kept: &mut [Digest],
@@ -526,8 +531,8 @@ async fn attach_samples(
     let digests: Vec<String> = kept.iter().filter(|d| wanted(d)).filter_map(|d| d.stat.query_hash.clone()).collect();
     if !digests.is_empty() {
         let mut found: HashMap<String, String> = HashMap::new();
-        for table in culprit_mysql_knowledge::workload::SAMPLE_HISTORY_TABLES {
-            let sql = culprit_mysql_knowledge::workload::sample_history_sql(table, digests.len());
+        for table in crate::workload::SAMPLE_HISTORY_TABLES {
+            let sql = crate::workload::sample_history_sql(table, digests.len());
             let mut params = vec![Value::from(probe.database.clone())];
             params.extend(digests.iter().cloned().map(Value::from));
             for r in query_with(conn, &sql, params).await.unwrap_or_default() {
@@ -567,18 +572,18 @@ async fn attach_samples(
 /// Why nothing could be planned, and the change that would let Culprit plan statements. `sample_text`: the digest
 /// table keeps a sample statement per digest (MySQL 8.0.3+); without it the statement history is the only text.
 async fn no_plans_reason(
-    conn: &mut impl crate::read::QueryRead,
+    conn: &mut impl crate::reads::session::QueryRead,
     probe: &Probe,
     sample_text: bool,
 ) -> (Message, Option<Message>) {
     // The history tables fill only under the current-statement consumer.
-    let off: Vec<String> = query(conn, culprit_mysql_knowledge::workload::DISABLED_STATEMENT_CONSUMERS_SQL)
+    let off: Vec<String> = query(conn, crate::workload::DISABLED_STATEMENT_CONSUMERS_SQL)
         .await
         .unwrap_or_default()
         .into_iter()
         .map(|r| r.string("name"))
         .collect();
-    culprit_mysql_knowledge::workload::no_plans_words(probe.flavor, sample_text, !off.is_empty())
+    crate::workload::no_plans_words(probe.flavor, sample_text, !off.is_empty())
 }
 
 /// Why no logged statement could be planned.
@@ -587,7 +592,7 @@ fn no_logged_plans() -> Message {
 }
 
 #[cfg(test)]
-use culprit_mysql_knowledge::workload::no_plans_words;
+use crate::workload::no_plans_words;
 
 /// Hours between two RFC 3339 UTC timestamps.
 fn hours_between(start: &str, end: &str) -> Option<f64> {
@@ -625,7 +630,7 @@ mod tests {
             ("COUNT_STAR", Value::UInt(2)),
             ("total_ps", Value::UInt(1_000_000_000)),
             ("SUM_TIMER_WAIT", Value::UInt(1_000_000_000)),
-            (crate::native::statements::LOCK_TIME_COLUMN, lock_time),
+            (crate::reads::native::statements::LOCK_TIME_COLUMN, lock_time),
         ];
         if let Some([created, disk, passes]) = temporary {
             values.extend([
@@ -637,8 +642,8 @@ mod tests {
         Rec::from_values(values)
     }
 
-    fn temporary_layout() -> crate::native::statements::Layout {
-        crate::native::statements::Layout {
+    fn temporary_layout() -> crate::reads::native::statements::Layout {
+        crate::reads::native::statements::Layout {
             columns: [
                 "SCHEMA_NAME",
                 "DIGEST",
@@ -674,13 +679,13 @@ mod tests {
         assert_eq!(
             q.temporary_work,
             Some(StatementTemporaryWork::TableCreation {
-                source: crate::native::statements::SOURCE.into(),
+                source: crate::reads::native::statements::SOURCE.into(),
                 created_tables: Some(Counter::new(u64::MAX)),
                 disk_tables: Some(Counter::new(0)),
                 sort_merge_passes: Some(Counter::new(9_007_199_254_740_993)),
             })
         );
-        let exported = crate::native::statements::counters(&row, &layout, "shop").unwrap();
+        let exported = crate::reads::native::statements::counters(&row, &layout, "shop").unwrap();
         for (key, expected) in [
             (RuntimeMetricKey::TemporaryTables, u64::MAX.to_string()),
             (RuntimeMetricKey::TemporaryDiskTables, "0".into()),
@@ -706,13 +711,13 @@ mod tests {
         assert_eq!(
             q.temporary_work,
             Some(StatementTemporaryWork::TableCreation {
-                source: crate::native::statements::SOURCE.into(),
+                source: crate::reads::native::statements::SOURCE.into(),
                 created_tables: Some(Counter::new(0)),
                 disk_tables: None,
                 sort_merge_passes: None,
             })
         );
-        let exported = crate::native::statements::counters(&row, &layout, "shop").unwrap();
+        let exported = crate::reads::native::statements::counters(&row, &layout, "shop").unwrap();
         assert!(exported.totals.iter().any(|counter| counter.key == RuntimeMetricKey::TemporaryTables
             && counter.total == MeasurementValue::Integer("0".into())));
         assert!(!exported.totals.iter().any(|counter| matches!(
@@ -728,14 +733,16 @@ mod tests {
             .retain(|column| !column.starts_with("SUM_CREATED_TMP_") && column != "SUM_SORT_MERGE_PASSES");
         let no_fields = native_digest(Value::Null);
         assert!(super::digest(&no_fields, false, &unsupported.columns).unwrap().stat.temporary_work.is_none());
-        assert!(crate::native::statements::counters(&no_fields, &unsupported, "shop").unwrap().totals.iter().all(
-            |counter| !matches!(
-                counter.key,
-                RuntimeMetricKey::TemporaryTables
-                    | RuntimeMetricKey::TemporaryDiskTables
-                    | RuntimeMetricKey::SortMergePasses
+        assert!(
+            crate::reads::native::statements::counters(&no_fields, &unsupported, "shop").unwrap().totals.iter().all(
+                |counter| !matches!(
+                    counter.key,
+                    RuntimeMetricKey::TemporaryTables
+                        | RuntimeMetricKey::TemporaryDiskTables
+                        | RuntimeMetricKey::SortMergePasses
+                )
             )
-        ));
+        );
     }
 
     #[test]
@@ -746,20 +753,20 @@ mod tests {
         {
             let row = native_digest_with_temporary(Value::Null, Some([Value::UInt(1), value, Value::UInt(0)]));
             assert!(super::digest(&row, false, &layout.columns).is_err());
-            assert!(crate::native::statements::counters(&row, &layout, "shop").is_err());
+            assert!(crate::reads::native::statements::counters(&row, &layout, "shop").is_err());
         }
         let missing = native_digest(Value::Null);
         assert!(super::digest(&missing, false, &layout.columns).is_err());
-        assert!(crate::native::statements::counters(&missing, &layout, "shop").is_err());
+        assert!(crate::reads::native::statements::counters(&missing, &layout, "shop").is_err());
     }
 
     #[test]
     fn scan_and_counter_projections_share_native_temp_columns_and_unsupported_columns_are_explicitly_null() {
-        use crate::native::statements;
+        use crate::reads::native::statements;
         let mut layout = temporary_layout();
         let columns = statements::temporary_projection(&layout.columns);
         assert_eq!(columns, "SUM_CREATED_TMP_TABLES,SUM_CREATED_TMP_DISK_TABLES,SUM_SORT_MERGE_PASSES");
-        let scan = culprit_mysql_knowledge::workload::digest_query(&layout.columns);
+        let scan = crate::workload::digest_query(&layout.columns);
         assert!(scan.contains(&columns));
         let counters = layout.query(false, 129, 4096).unwrap();
         for column in columns.split(',') {
@@ -771,14 +778,14 @@ mod tests {
             statements::temporary_projection(&layout.columns),
             "SUM_CREATED_TMP_TABLES,NULL AS SUM_CREATED_TMP_DISK_TABLES,SUM_SORT_MERGE_PASSES"
         );
-        let scan = culprit_mysql_knowledge::workload::digest_query(&layout.columns);
+        let scan = crate::workload::digest_query(&layout.columns);
         assert!(scan.contains("NULL AS SUM_CREATED_TMP_DISK_TABLES"));
         assert!(!layout.query(false, 129, 4096).unwrap().contains("SUM_CREATED_TMP_DISK_TABLES"));
     }
 
     #[test]
     fn scan_and_export_preserve_the_same_native_lock_counter_without_complete_lock_coverage() {
-        use crate::native::statements::{self, LOCK_TIME_COLUMN, LOCK_TIME_METRIC};
+        use crate::reads::native::statements::{self, LOCK_TIME_COLUMN, LOCK_TIME_METRIC};
         use culprit_model::{
             runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
             waits::WaitClass,
@@ -1018,7 +1025,7 @@ mod tests {
             sample,
             "shop",
             "SELECT `id` FROM `customers` WHERE `email` = ? AND `note` LIKE ?",
-            crate::fixture_owner().plan_policy(),
+            culprit_mysql_portable::PLAN_POLICY,
         )
         .unwrap();
         let text = serde_json::to_string(&plan).unwrap();
@@ -1034,16 +1041,16 @@ mod tests {
         let json = r#"{"query_block":{"select_id":1,"cost_info":{"query_cost":"50000.20"},"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":500000,"rows_produced_per_join":50000,"filtered":"10.00","cost_info":{"read_cost":"45000.00","eval_cost":"5000.20","prefix_cost":"50000.20","data_read_per_join":"106M"},"used_columns":["id","promo_code"],"attached_condition":"(`shop`.`orders`.`promo_code` = 'SPRING-7')"}}}"#;
         let sample = "SELECT id FROM orders WHERE promo_code = 'SPRING-7' LIMIT 50";
         let digest = "SELECT `id` FROM `orders` WHERE `promo_code` = ? LIMIT ?";
-        let plan = sample_plan(json, sample, "shop", digest, crate::fixture_owner().plan_policy()).unwrap();
+        let plan = sample_plan(json, sample, "shop", digest, culprit_mysql_portable::PLAN_POLICY).unwrap();
         assert_eq!(plan.props.get(culprit_plans::insights::LIMIT_ROWS).map(String::as_str), Some("50"));
         // Redacting the plan again (an export, a share) keeps it: it is a number, not a value from the data.
-        let again = crate::native_plan::redact(&plan).unwrap();
+        let again = crate::reads::acquire::native_plan::redact(&plan).unwrap();
         assert_eq!(again.props.get(culprit_plans::insights::LIMIT_ROWS).map(String::as_str), Some("50"));
         assert!(!serde_json::to_string(&again).unwrap().contains("SPRING"));
         // A LIMIT written inside the sample's literal is the application's data, not the statement's shape: it never
         // reaches the plan, which redaction would otherwise leave alone.
         let note = "SELECT id FROM orders WHERE promo_code = 'LIMIT 4242' LIMIT ?";
-        let plan = sample_plan(json, note, "shop", digest, crate::fixture_owner().plan_policy()).unwrap();
+        let plan = sample_plan(json, note, "shop", digest, culprit_mysql_portable::PLAN_POLICY).unwrap();
         assert!(!plan.props.contains_key(culprit_plans::insights::LIMIT_ROWS), "{:?}", plan.props);
         assert!(!serde_json::to_string(&plan).unwrap().contains("4242"));
     }
@@ -1056,7 +1063,7 @@ mod tests {
             "SELECT * FROM orders WHERE id = 0",
             "shop",
             "SELECT * FROM `orders` WHERE `id` = ?",
-            crate::fixture_owner().plan_policy(),
+            culprit_mysql_portable::PLAN_POLICY,
         )
         .unwrap();
         assert!(plan.root.children.is_empty(), "the parser keeps the empty block; attach_plans skips it");
@@ -1077,7 +1084,7 @@ mod tests {
     #[test]
     fn windows_are_measured_in_hours() {
         assert_eq!(hours_between("2026-10-11T06:00:00Z", "2026-10-11T07:30:00Z"), Some(1.5));
-        assert_eq!(culprit_mysql_knowledge::activity::wait_category("wait/io/file/innodb/innodb_data_file"), "IO");
-        assert_eq!(culprit_mysql_knowledge::activity::wait_category("wait/lock/metadata/sql/mdl"), "Lock");
+        assert_eq!(crate::activity::wait_category("wait/io/file/innodb/innodb_data_file"), "IO");
+        assert_eq!(crate::activity::wait_category("wait/lock/metadata/sql/mdl"), "Lock");
     }
 }

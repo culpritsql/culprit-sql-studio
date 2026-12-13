@@ -81,6 +81,16 @@ impl QueryRead for Read {
     }
 }
 
+#[async_trait::async_trait]
+impl culprit_protocol::SettledSession for Read {
+    fn generation(&self) -> Option<u64> {
+        self.connection_generation()
+    }
+    async fn settle_session(&mut self) -> SourceShutdown {
+        self.finish()
+    }
+}
+
 /// The scripted session never yields to a transport. An unexpected pending operation is a test failure.
 #[cfg(test)]
 pub fn complete<T>(future: impl std::future::Future<Output = T>) -> T {

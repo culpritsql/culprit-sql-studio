@@ -1,6 +1,6 @@
 //! Script the native scan for provider and host tests without a live endpoint.
-use super::{Connector, Error, ErrorCode, OwnedRead, Result, SourceShutdown};
 use super::{Environment, MysqlAcquisition, SnapshotOptions};
+use super::{Error, ErrorCode, Result, SessionHost, SourceShutdown};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -12,10 +12,15 @@ pub(super) struct ScanReader {
     pub(super) closes: Arc<AtomicUsize>,
 }
 
-impl crate::read::QueryRead for ScanReader {
-    async fn read(&mut self, sql: &str, _: Vec<crate::rows::Value>, _: usize) -> Result<Vec<crate::rows::Rec>> {
-        use crate::rows::Rec;
-        use crate::rows::Value;
+impl crate::reads::session::QueryRead for ScanReader {
+    async fn read(
+        &mut self,
+        sql: &str,
+        _: Vec<crate::reads::session::Value>,
+        _: usize,
+    ) -> Result<Vec<crate::reads::session::Rec>> {
+        use crate::reads::session::Rec;
+        use crate::reads::session::Value;
         if sql.contains("@@version_comment AS comment") {
             return Ok(vec![Rec::from_values(vec![
                 ("database_name", Value::from("shop")),
@@ -55,40 +60,48 @@ impl crate::read::QueryRead for ScanReader {
         Ok(Vec::new())
     }
 
-    async fn explain(&mut self, _: &str) -> Result<Option<crate::rows::Rec>> {
+    async fn explain(&mut self, _: &str) -> Result<Option<crate::reads::session::Rec>> {
         panic!("the fixture has no recorded statements")
     }
 }
 
 #[async_trait::async_trait]
-impl OwnedRead for ScanReader {
-    fn query_count(&self) -> u32 {
-        0
-    }
-
-    fn read_metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
-        None
-    }
-
-    async fn close(&mut self) -> SourceShutdown {
+impl culprit_protocol::SettledSession for ScanReader {
+    async fn settle_session(&mut self) -> SourceShutdown {
         self.closes.fetch_add(1, Ordering::SeqCst);
         self.shutdown
     }
 }
 
-pub(super) fn fixture_route() -> Arc<Connector> {
-    Arc::new(
-        Connector::new(&culprit_protocol::connection::ConnectionSpec {
-            engine: Some(culprit_mysql_knowledge::ID),
-            host: "db.example.invalid".into(),
-            port: Some(1),
-            database: Some("shop".into()),
-            user: Some("observer".into()),
-            password: Some("unused".into()),
-            ..Default::default()
-        })
-        .unwrap(),
-    )
+pub(super) struct Fixture;
+impl SessionHost for Fixture {
+    type Reader = ScanReader;
+
+    fn target(&self) -> crate::reads::session::Target<'_> {
+        crate::reads::session::Target { host: "db.example.invalid", port: 1, database: Some("shop") }
+    }
+    fn owner(&self) -> culprit_model::ResolvedEngine {
+        culprit_model::Roster::new([&culprit_mysql_portable::PROFILE], &[&crate::ID])
+            .unwrap()
+            .require(&crate::ID)
+            .unwrap()
+    }
+    fn flavor(&self) -> crate::reads::Flavor {
+        crate::reads::Flavor::Mysql
+    }
+    fn version(&self) -> Option<&str> {
+        None
+    }
+    fn application(self: &Arc<Self>, _: crate::reads::session::Scope) -> Self::Reader {
+        panic!("the scripted scan owns its original connection")
+    }
+    fn bounded(self: &Arc<Self>, _: culprit_protocol::CollectionBudget) -> Self::Reader {
+        panic!("an unconfirmed scripted scan cannot start follow-up work")
+    }
+}
+
+pub(super) fn fixture_route() -> Arc<Fixture> {
+    Arc::new(Fixture)
 }
 
 pub async fn acquire_scan_fixture(

@@ -1,11 +1,11 @@
 //! Connection outcomes reuse one native status read and remain provisional until the shared reader settles.
-use crate::{native, read::QueryRead, sources};
+use crate::scan::ConnectionStatusRead;
+use crate::{reads::native, reads::session::QueryRead, reads::sources};
 use culprit_model::{Coverage, Error, Result, SnapshotBaseFields, StateSourceCoverage, coverage::same_source};
-use culprit_mysql_knowledge::scan::ConnectionStatusRead;
 use culprit_protocol::{CollectionStop, CollectionTarget, ObservationReadContext, SourceShutdown};
 use std::time::SystemTime;
 
-pub(crate) struct Reading {
+pub struct Reading {
     point: ConnectionStatusRead,
     error: Option<Error>,
 }
@@ -41,7 +41,7 @@ pub(super) async fn read(reader: &mut impl QueryRead, target: CollectionTarget) 
     point.is_valid().then_some(Reading { point, error }).ok_or_else(native::invalid)
 }
 
-pub(crate) fn settle(reading: Result<Reading>, shutdown: SourceShutdown) -> (Option<ConnectionStatusRead>, Coverage) {
+pub fn settle(reading: Result<Reading>, shutdown: SourceShutdown) -> (Option<ConnectionStatusRead>, Coverage) {
     let mut coverage = Coverage::default();
     let point = match reading {
         Ok(mut reading) => {
@@ -77,7 +77,7 @@ pub(crate) fn settle(reading: Result<Reading>, shutdown: SourceShutdown) -> (Opt
 pub(super) fn replace_coverage(base: &mut SnapshotBaseFields, coverage: Coverage) {
     // Replace the source's outcome when taking a new reading. Previous notes remain history.
     base.sources.retain(|source| !same_source(&source.source, sources::CONNECTIONS.name));
-    crate::collect::record_coverage(base, coverage);
+    crate::reads::acquire::collect::record_coverage(base, coverage);
 }
 
 #[cfg(test)]
