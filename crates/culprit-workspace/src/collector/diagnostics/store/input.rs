@@ -376,8 +376,8 @@ impl CaptureStore {
             self.diagnostic_input(&focus.participant.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
         let frame = parent.activity_frame()?;
         let (source, row) = self.diagnostic_reference(&focus.page)?;
-        focus
-            .authenticates_originals(&source, &row.record, &frame)
+        source
+            .authenticates_task_holder(focus, &row.record, &frame)
             .then_some(())
             .ok_or_else(|| locate_error!(integrity()))
     }
@@ -390,7 +390,7 @@ impl CaptureStore {
         let parent = self.diagnostic_input(&original.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
         let frame = parent.activity_frame()?;
         let (source, row) = self.diagnostic_reference(&focus.page)?;
-        focus.blocking_contexts_from_originals(&source, &row.record, &frame)
+        source.writer_blocking_contexts(focus, &row.record, &frame)
     }
     pub(crate) fn verify_source_read_parent(
         &mut self,

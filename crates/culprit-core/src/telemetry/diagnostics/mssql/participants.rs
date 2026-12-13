@@ -81,9 +81,9 @@ impl ReportActivityEvidence<'_> {
                 contexts.iter().eq(participation.references())
             }
             (PageProof::Writers { focus, contexts }, Some((source, row))) => {
-                *contexts == focus.blocking_contexts_from_originals(source, row, frame)?
+                *contexts == source.writer_blocking_contexts(focus, row, frame)?
             }
-            (PageProof::Holders(focus), Some((source, row))) => focus.authenticates_originals(source, row, frame),
+            (PageProof::Holders(focus), Some((source, row))) => source.authenticates_task_holder(focus, row, frame),
             _ => false,
         };
         matches.then_some(()).ok_or_else(|| DeliveryProblem::Integrity.error())

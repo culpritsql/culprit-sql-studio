@@ -483,7 +483,7 @@ async fn authenticate_page_writer_focus(
     let activity = activity_rows(&rows)?;
     let frame = ActivityFrameEvidence::new(&parent.range().manifest().source, &activity, true)?;
     let page = load_diagnostic_evidence(store, &focus.page).await?;
-    focus.blocking_contexts_from_originals(page.source(), &page.record().record, &frame)
+    page.source().writer_blocking_contexts(focus, &page.record().record, &frame)
 }
 
 fn activity_rows<'a>(rows: &'a [(DiagnosticEvidenceRef, &'a ExportedRecord)]) -> Result<Vec<ActivityFrameRow<'a>>> {

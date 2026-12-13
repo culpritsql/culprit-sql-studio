@@ -8,10 +8,21 @@ use culprit_protocol::{
     activity::{ActivityLock, ActivityWaitFocus, RequestPoint, RequestSession},
 };
 
-mod holders;
-mod writers;
-pub use holders::TaskSelection;
-pub use writers::WriterSelection;
+pub mod holders;
+pub mod writers;
+
+/// The host binds the page row and original Activity receipt to its authenticated native capture.
+pub trait PageCapture<Row>: culprit_protocol::activity::ActivityFocusSource {
+    fn contains_page(&self, row: &PageWaitObservation<Row>, reference: &DiagnosticEvidenceRef) -> bool;
+    fn activity_receipt(&self) -> Option<&culprit_protocol::DiagnosticCaptureRef>;
+    fn observed_role(&self) -> Result<Option<bool>>;
+}
+
+/// A current request id is insufficient. Every actor needs an established generation and a retained receipt.
+pub trait PageActivityFrame<Row> {
+    fn matches_page_activity(&self, focus: &culprit_protocol::activity::ActivityRequestFocus<Row>) -> bool;
+    fn established_request(&self, key: &ActivityKey) -> Option<(&Row, &DiagnosticEvidenceRef)>;
+}
 
 struct MappedWait<'a> {
     origin: RequestOrigin<'a>,
@@ -44,6 +55,17 @@ impl<'a> MappedWait<'a> {
             && address.matches_focused_target(resource, target)
             && *key == page_key(origin.actor, resource, task).ok()?)
         .then_some(Self { origin, reference, resource, address, target })
+    }
+
+    fn belongs_to<Request>(
+        &self,
+        source: &impl PageCapture<Request>,
+        row: &PageWaitObservation<Request>,
+        reference: &DiagnosticEvidenceRef,
+    ) -> bool {
+        self.reference == reference
+            && source.target_partition() == (self.origin.target, self.origin.partition)
+            && source.contains_page(row, reference)
     }
 
     fn matches_original<Request: PageWaitRequest>(&self, row: &PageWaitObservation<Request>) -> bool {
