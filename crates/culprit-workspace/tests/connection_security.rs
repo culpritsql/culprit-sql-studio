@@ -1172,7 +1172,7 @@ async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or
                 .connections()
                 .probe(
                     culprit_workspace::ProbeRequest::Settings {
-                        name: name,
+                        name,
                         settings: &ConnectionSettings { environment: Environment::Production, security: None },
                     },
                     op,
@@ -1188,7 +1188,7 @@ async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or
                 .connections()
                 .probe(
                     culprit_workspace::ProbeRequest::Ssh {
-                        name: name,
+                        name,
                         ssh: Some(culprit_protocol::connection::SshConfig {
                             destination: "canary-bastion.invalid".into(),
                             port: None,
