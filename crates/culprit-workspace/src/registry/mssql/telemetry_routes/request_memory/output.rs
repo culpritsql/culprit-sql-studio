@@ -1,5 +1,7 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::{coverage::SourceState, error_detail::CollectionStop};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 fn output_row() -> NativeRow {
     replace(&grant_row(), &[("wait_type", Val::Text("ASYNC_NETWORK_IO".into())), ("blocking_session_id", Val::Int(0))])

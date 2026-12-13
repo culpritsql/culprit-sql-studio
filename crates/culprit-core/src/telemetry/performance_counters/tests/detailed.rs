@@ -1,9 +1,11 @@
 use crate::telemetry::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
 use crate::telemetry::{
-    CounterNature, CounterUnit, DATABASE_PERFORMANCE_COUNTER_PROFILE, MAX_NATIVE_COUNTERS,
-    MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, MeasurementValue, NativeCounterSample, NativeCounterSet,
-    PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterFamily,
-    PerformanceCounterInstances,
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterFamily, PerformanceCounterInstances,
+};
+use culprit_model::{
+    native_counters::{CounterNature, CounterUnit, MAX_NATIVE_COUNTERS, NativeCounterSample, NativeCounterSet},
+    runtime_measurement::MeasurementValue,
 };
 
 fn sample() -> NativeCounterSet {
@@ -19,8 +21,8 @@ fn sample() -> NativeCounterSet {
             value: MeasurementValue::Integer("9007199254740993".into()),
             unit: CounterUnit::Count,
             nature: CounterNature::Cumulative,
-            scope: crate::MeasurementScope::Server,
-            reset: crate::ResetMarker::Unknown,
+            scope: culprit_model::MeasurementScope::Server,
+            reset: culprit_model::time::ResetMarker::Unknown,
             native_object: "SQLServer:Access Methods".into(),
             native_name: field.native_name.into(),
             native_instance: None,
@@ -109,8 +111,8 @@ fn detailed_type_scope_reset_duplicate_and_missing_counter_population_remain_dis
                 row.nature = CounterNature::Unknown;
                 row.unit = CounterUnit::Unknown;
             }
-            "scope" => changed.counters[0].scope = crate::MeasurementScope::Database,
-            "reset" => changed.counters[0].reset = crate::ResetMarker::Generation("invented".into()),
+            "scope" => changed.counters[0].scope = culprit_model::MeasurementScope::Database,
+            "reset" => changed.counters[0].reset = culprit_model::time::ResetMarker::Generation("invented".into()),
             "duplicate" => changed.counters[1] = changed.counters[0].clone(),
             "missing" => {
                 changed.counters.pop();

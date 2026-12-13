@@ -13,7 +13,7 @@ fn main() {
     let mut actual: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     for queries in actual["last_actual"].as_object_mut().unwrap().values_mut() {
         for value in queries.as_object_mut().unwrap().values_mut() {
-            let plan: culprit_core::Plan = serde_json::from_value(value.clone()).unwrap();
+            let plan: culprit_portable_roster::BuiltinPlan = serde_json::from_value(value.clone()).unwrap();
             value["view"] = serde_json::to_value(
                 culprit_core::analysis::plan_presentation::plan_view_resolved(
                     culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
@@ -28,7 +28,7 @@ fn main() {
             if frame["plan"].is_null() {
                 continue;
             }
-            let plan: culprit_core::Plan = serde_json::from_value(frame["plan"].clone()).unwrap();
+            let plan: culprit_portable_roster::BuiltinPlan = serde_json::from_value(frame["plan"].clone()).unwrap();
             let view = culprit_plans::view::present_progress_plan_in(plans.open(&plan).unwrap());
             frame["plan"]["view"] = serde_json::to_value(view).unwrap();
         }

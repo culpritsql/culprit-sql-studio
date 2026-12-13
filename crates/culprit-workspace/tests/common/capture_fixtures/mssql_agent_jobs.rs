@@ -1,17 +1,22 @@
 //! Controlled native-shaped Agent facts exercise transport, not native cost or production availability.
 use super::{
-    CollectionDescription, CollectionTarget, MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability,
-    MssqlAgentContext, MssqlAgentContextBound, MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobActivity,
-    MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentService, MssqlAgentSession,
-    MssqlAgentStep, MssqlAgentVisibility, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord, digest,
+    CollectionDescription, MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability, MssqlAgentContext,
+    MssqlAgentContextBound, MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobActivity, MssqlAgentJobsMetadata,
+    MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentService, MssqlAgentSession, MssqlAgentStep,
+    MssqlAgentVisibility, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_core::telemetry::{
     MSSQL_AGENT_CONTEXT_SOURCE, MSSQL_AGENT_HISTORY_SOURCE, MSSQL_AGENT_JOBS_SOURCE, MSSQL_AGENT_SOURCES,
     MSSQL_AGENT_STEPS_SOURCE,
 };
 use culprit_model::{DatabaseIdentity, ErrorCode};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+    time::SourceContinuity,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 #[derive(Clone, Copy, Debug)]
 pub enum MssqlAgentJobsCase {
     Failed,
@@ -51,7 +56,7 @@ pub fn mssql_agent_jobs_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
 pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let mut metadata = metadata();
     let member = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-agent-machine").qualified("kind", "sql-server-network-machine"),
         native: NativeIdentity::new("private-agent-instance").qualified("kind", "sql-server-instance"),
@@ -71,7 +76,7 @@ pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescrip
         }
         MssqlAgentJobsCase::AzureNotApplicable => {
             target = DatabaseIdentity::server(
-                culprit_core::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 "azure-agent-unavailable",
                 "owned.invalid",
                 1433,

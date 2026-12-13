@@ -1,5 +1,12 @@
 //! Scope the original Query Store identities and their redacted definitions to the recorded source.
-use crate::{Result, telemetry::*};
+
+use crate::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::NativeIdentity,
+    runtime_measurement::{NativeDefinitionReference, StatementReferences},
+};
 use culprit_mssql::query_store::{
     definitions::{ReferencedPlan, StoredDefinition},
     history::{HistoryPage, HistoryRow},

@@ -2,10 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use culprit_core::{
-    Drift, EngineId, Finding, IndexAdvice, ResolvedEngine, ResolvedReport, Result, Roster, Verification, t,
-};
+use culprit_core::{Drift, Finding, IndexAdvice, ResolvedReport, Verification};
 use culprit_model::disclosure::{QueryAccess, SqlDisclosure};
+use culprit_model::{EngineId, ResolvedEngine, Roster, error::Result, t};
 use culprit_workspace::{
     AgentAccess,
     agent::AgentConnectionMetadata,
@@ -92,9 +91,9 @@ pub(super) fn finding_markdown(
     let mut out = String::new();
     let _ = writeln!(out, "## {}\n", text(&finding.title));
     let severity = match finding.severity {
-        culprit_core::Severity::Low => t!("cli.severity.low"),
-        culprit_core::Severity::Medium => t!("cli.severity.medium"),
-        culprit_core::Severity::High => t!("cli.severity.high"),
+        culprit_model::Severity::Low => t!("cli.severity.low"),
+        culprit_model::Severity::Medium => t!("cli.severity.medium"),
+        culprit_model::Severity::High => t!("cli.severity.high"),
     };
     let _ = writeln!(out, "{} · {}\n", severity, finding.actionability.label());
     let _ = writeln!(out, "{}\n", text(&finding.summary));

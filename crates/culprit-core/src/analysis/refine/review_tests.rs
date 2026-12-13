@@ -4,8 +4,9 @@ use super::RefineFixture;
 use super::{
     BTreeMap, Finding, FindingCause, Severity, Snapshot, SubjectKind, indexes, merge, queries, rules, support, writes,
 };
-use crate::{QueryCosts, RefinementOutcome};
+use crate::QueryCosts;
 use culprit_model::finding::{Category, FindingLargeRows, FindingLogWrite, FindingPlanChange, QueryRef};
+use culprit_model::refinement::RefinementOutcome;
 use culprit_model::{Fix, Metric};
 
 fn snapshot() -> Snapshot {
@@ -143,37 +144,39 @@ fn native_recommendations_remain_independent_from_observed_plan_population_diffe
     let s = snapshot();
     let (id, other) = (&s.queries()[0].id, &s.queries()[1].id);
     let mut recommendation = finding("tuning-advice", &format!("force:{id}"), &[id]);
-    recommendation.facts.refine_role = Some(crate::FindingRole::TuningAdvice);
-    recommendation.facts.explains_elapsed_time = Some(crate::ElapsedTimeExplanation::Direct);
+    recommendation.facts.refine_role = Some(culprit_model::finding::FindingRole::TuningAdvice);
+    recommendation.facts.explains_elapsed_time = Some(culprit_model::finding::ElapsedTimeExplanation::Direct);
     recommendation.facts.recommended_plan =
-        Some(crate::FindingPlanRecommendation { plan: "42".into(), cpu_saved_share: Some(0.5) });
+        Some(culprit_model::finding::FindingPlanRecommendation { plan: "42".into(), cpu_saved_share: Some(0.5) });
     recommendation.impact.db_time_share = Some(0.8);
     recommendation.severity = Severity::Medium;
-    recommendation.actionability = crate::Actionability::NeedsAttention;
-    recommendation.fix = Some(crate::Fix {
+    recommendation.actionability = culprit_model::finding::Actionability::NeedsAttention;
+    recommendation.fix = Some(culprit_model::Fix {
         summary: "native recommendation".into(),
         sql: Some(culprit_model::SuggestedSql::engine_statement("native authorized fix")),
         cost: None,
     });
     let mut observation = finding("parameter-sensitive", id, &[id]);
-    observation.actionability = crate::Actionability::Information;
+    observation.actionability = culprit_model::finding::Actionability::Information;
     observation.impact.db_time_share = Some(0.1);
-    observation.facts.runtime_variation =
-        Some(crate::FindingRuntimeVariation::PlanAverages { faster_plan: "43".into(), slower_plan: "44".into() });
+    observation.facts.runtime_variation = Some(culprit_model::finding::FindingRuntimeVariation::PlanAverages {
+        faster_plan: "43".into(),
+        slower_plan: "44".into(),
+    });
     let grouped = finding("regression", "grouped", &[id, other]);
     let mut findings = vec![recommendation, observation, grouped];
     let trace = queries::Rule(queries::Policy::PlanStory).refine_fixture_traced(&s, &mut findings);
     assert!(trace.is_empty(), "query identity alone does not establish a shared cause");
     assert_eq!(findings.len(), 3);
     assert_eq!(findings[0].severity, Severity::Medium);
-    assert_eq!(findings[0].actionability, crate::Actionability::NeedsAttention);
+    assert_eq!(findings[0].actionability, culprit_model::finding::Actionability::NeedsAttention);
     assert_eq!(
         crate::test_support::granted_fix(&s, findings[0].fix.as_ref().unwrap()).as_deref(),
         Some("native authorized fix")
     );
     assert_eq!(findings[0].impact.db_time_share, Some(0.8));
     assert_eq!(findings[1].impact.db_time_share, Some(0.1));
-    assert_eq!(findings[1].actionability, crate::Actionability::Information);
+    assert_eq!(findings[1].actionability, culprit_model::finding::Actionability::Information);
     assert_eq!(findings[2].queries.len(), 2);
 }
 
@@ -272,7 +275,7 @@ fn partial_automatic_index_transfer_remeasures_the_remaining_queries() {
     other.total_time_ms = 200_000.0;
     other.mean_time_ms = 2000.0;
     other.text = other.text.replace("customer_id", "region_id");
-    fn change_key(n: &mut crate::PlanNode) {
+    fn change_key(n: &mut culprit_model::plan::PlanNode) {
         if let Some(index) = &mut n.facts_mut().automatic_index {
             index.columns.iter_mut().filter(|c| *c == "customer_id").for_each(|c| *c = "region_id".into());
         }
@@ -348,7 +351,7 @@ fn built_in_refinement_treats_finding_ids_as_opaque() {
                 check
                     .run_in(
                         snapshot,
-                        crate::EngineAccess::admitted(owner),
+                        culprit_model::engine_access::EngineAccess::admitted(owner),
                         crate::CheckEngines::Admitted(&roster).plans(),
                     )
                     .unwrap()

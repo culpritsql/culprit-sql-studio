@@ -1,11 +1,14 @@
 //! Bind the settled SQL Server census at the native host.
+
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::activity::MssqlActivityPoint;
 use culprit_protocol::activity::ActivityFrame;
+use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext};
 
 pub fn bind_census_description(
     context: &NativeReadContext,

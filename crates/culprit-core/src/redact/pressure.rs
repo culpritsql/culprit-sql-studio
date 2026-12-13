@@ -78,7 +78,7 @@ fn replica_status(replica: &mut Replica, profile: &Profile) {
     if let Some(error) = &mut replica.error
         && !error.is_empty()
     {
-        *error = crate::t!("core.redact.replication_omitted");
+        *error = culprit_model::t!("core.redact.replication_omitted");
     }
 }
 
@@ -146,8 +146,12 @@ pub(super) fn redact<'a, 's>(
 #[cfg(test)]
 mod tests {
     use super::{redact, visit};
-    use crate::{FileIo, FileIoContext, FileKind, FileScope, OpenTransaction, SignalScope, SignalUnit};
     use culprit_model::resources::{Pressure, Replica, ReplicaRole, Signal, signal_id};
+    use culprit_model::{
+        FileKind,
+        resources::{FileIo, FileIoContext, FileScope, OpenTransaction, SignalUnit},
+        waits::SignalScope,
+    };
     use culprit_model::{REDACTED_PLACEHOLDER, SensitiveKind, StampLookup};
 
     #[test]
@@ -157,7 +161,7 @@ mod tests {
         for (scope, whole) in [(SignalScope::Sampled, "instance"), (SignalScope::SinceStartup, "server")] {
             let mut signal = Signal::new(
                 signal_id::COMPILES_PER_BATCH,
-                crate::message!("provider.mssql.signal.plans_compiled", whole = marker),
+                culprit_model::message!("provider.mssql.signal.plans_compiled", whole = marker),
                 4.0,
                 SignalUnit::Percent,
                 scope,
@@ -165,8 +169,8 @@ mod tests {
             signal.measurement_scope = Some(culprit_model::MeasurementScope::Server);
             signal.healthy = Some(marker.into());
             super::redact_pressure_signal(&mut signal, profile, &StampLookup::unstamped());
-            assert_eq!(signal.label, crate::t!("provider.mssql.signal.plans_compiled", whole = whole));
-            assert_eq!(signal.healthy, Some(crate::t!("health.explain.compiles_per_batch")));
+            assert_eq!(signal.label, culprit_model::t!("provider.mssql.signal.plans_compiled", whole = whole));
+            assert_eq!(signal.healthy, Some(culprit_model::t!("health.explain.compiles_per_batch")));
             assert!(!serde_json::to_string(&signal).unwrap().contains(marker));
             let once = signal.clone();
             super::redact_pressure_signal(&mut signal, profile, &StampLookup::shared());
@@ -184,12 +188,12 @@ mod tests {
                 replica.sync = Some("SYNCHRONOUS_COMMIT".into());
                 replica.wal_status = Some("reserved".into());
                 super::replica_status(&mut replica, owner.spec());
-                let expected = owner.id() == crate::engine_ids::MSSQL && role == ReplicaRole::Replica;
+                let expected = owner.id() == culprit_portable_roster::engine_ids::MSSQL && role == ReplicaRole::Replica;
                 assert_eq!(replica.state.is_some(), expected);
                 assert_eq!(replica.sync.is_some(), expected);
                 assert_eq!(
                     replica.wal_status.is_some(),
-                    owner.id() == crate::engine_ids::POSTGRES && role == ReplicaRole::Slot
+                    owner.id() == culprit_portable_roster::engine_ids::POSTGRES && role == ReplicaRole::Slot
                 );
             }
         }
@@ -216,7 +220,7 @@ mod tests {
             maximum_size: None,
             scope: Some(FileScope::Database),
             stats_reset: Some("2026-03-01T10:00:00Z".into()),
-            write_operation: Some(crate::FileWriteOperation::Write),
+            write_operation: Some(culprit_model::resources::FileWriteOperation::Write),
         };
         let mut other = file.clone();
         other.database = Some(format!("{marker}-other"));
@@ -225,7 +229,7 @@ mod tests {
         invalid.stats_reset = Some(marker.into());
         let mut signal = Signal::new(
             signal_id::CONNECTIONS,
-            crate::message!("provider.postgres.signal.connections"),
+            culprit_model::message!("provider.postgres.signal.connections"),
             79.0,
             SignalUnit::Count,
             SignalScope::Now,
@@ -292,7 +296,7 @@ mod tests {
         assert!(!p.files[2].context.is_valid());
         assert!(!p.files[0].same_log(&p.files[1]));
         assert_eq!(p.signals[0].key, signal_id::CONNECTIONS);
-        assert_eq!(p.signals[0].label, crate::t!("provider.postgres.signal.connections"));
+        assert_eq!(p.signals[0].label, culprit_model::t!("provider.postgres.signal.connections"));
         assert_eq!(p.signals[1].value, 23.0);
         let once = p.clone();
         redact(&mut p, REDACTED_PLACEHOLDER, profile, &StampLookup::shared());

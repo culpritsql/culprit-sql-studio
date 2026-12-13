@@ -4,11 +4,12 @@
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::plan_presentation::PlanInput;
 use crate::analysis::support::check_query_plan;
-use crate::{CheckEngines, Finding, PlanNode, QueryRef, QueryStat, Report, ResolvedReport, Workload};
+use crate::{CheckEngines, Finding, QueryStat, Report, ResolvedReport, Workload};
 use culprit_checks::views::brief::{self as portable, BriefInput};
 use culprit_model::Metric;
+use culprit_model::{finding::QueryRef, plan::PlanNode};
 
-pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> crate::Result<String> {
+pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> culprit_model::error::Result<String> {
     let snapshot = report.snapshot();
     let owner = snapshot.engine();
     let profile = owner.spec();
@@ -82,8 +83,8 @@ pub fn finding_step_share_in(view: crate::engines::PlanView<'_>, node: &PlanNode
 #[cfg(test)]
 mod tests {
     use super::{Metric, QueryRef, Report, ResolvedReport, Snapshot, agent_brief_in, metric_text};
-    use crate::{AdviceDisposition, ApplicationAdvice};
     use culprit_checks::views::brief::{FixSql, word_codebase_for_finding};
+    use culprit_model::finding::{AdviceDisposition, ApplicationAdvice};
     use culprit_model::finding::{Category, FindingRole, Subject, SubjectKind};
     use culprit_model::{Fix, Unit, format};
 
@@ -102,7 +103,7 @@ mod tests {
         let expected =
             brief.lines().map(|line| line.strip_prefix("    ").unwrap_or(line)).collect::<Vec<_>>().join("\n") + "\n";
         for roster in [
-            culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap(),
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
             culprit_portable_roster::builtin_roster(),
         ] {
             let report = ResolvedReport::resolve(&wire, &roster).unwrap();
@@ -124,18 +125,22 @@ mod tests {
         finding.queries = vec![QueryRef { id: query.id.clone(), plan_node: Some(plan.root.id), note: None }];
         query.plan = Some(plan);
 
-        let both =
-            culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL]).unwrap();
+        let both = culprit_portable_roster::builtin_subset(&[
+            culprit_portable_roster::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::MYSQL,
+        ])
+        .unwrap();
         let report = ResolvedReport::resolve(&wire, &both).unwrap();
         let brief = agent_brief_in(&report, &finding).unwrap();
         assert!(brief.contains("`Fixture foreign plan step`"));
 
-        let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let excluded =
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         assert_eq!(
             ResolvedReport::resolve(&wire, &excluded).err(),
             Some(EngineRefusal::UnknownEngine { tag: "mysql".into() })
         );
-        let wrong = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+        let wrong = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
         assert_eq!(
             ResolvedReport::resolve(&wire, &wrong).err(),
             Some(EngineRefusal::UnknownEngine { tag: "postgres".into() })
@@ -145,8 +150,8 @@ mod tests {
     // A metric that totals a wait is said to the second by what it is, whatever language its label is in.
     #[test]
     fn a_total_wait_is_said_to_the_second_in_another_language() {
-        crate::i18n::scope("fr", || {
-            let waited = Metric::said(crate::key!("check.row_lock_waits.metric.time"), 152_000.0, Unit::Ms);
+        culprit_model::i18n::scope("fr", || {
+            let waited = Metric::said(culprit_model::key!("check.row_lock_waits.metric.time"), 152_000.0, Unit::Ms);
             assert_ne!(waited.label, "Time waiting since start");
             assert_eq!(metric_text(&waited), culprit_check_kit::workload_finding::total_wait(152_000.0));
             assert_ne!(metric_text(&waited), format::duration(152_000.0));
@@ -157,7 +162,7 @@ mod tests {
     fn the_brief_only_mentions_a_fallback_when_the_advice_includes_sql() {
         let report: Report =
             serde_json::from_str(include_str!("../../../../../../fixtures/pg-demo.report.json")).unwrap();
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let admitted = ResolvedReport::resolve(&report, &roster).unwrap();
         let mut finding = report.findings[0].clone();
         finding.queries.clear();
@@ -189,7 +194,7 @@ mod tests {
     #[test]
     fn tier_limit_brief_uses_the_workload_advice_even_for_an_extension_id() {
         let roster = culprit_portable_roster::builtin_roster();
-        let owner = roster.require(&crate::engine_ids::SQLITE).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
         let profile = owner.spec();
         let rules = crate::engines::builtin_analysis_policies().brief_rules_for(owner);
         let guidance = |check: &str, batch_writes: bool| {
@@ -212,12 +217,13 @@ mod tests {
     fn brief_sql_classification_and_diagnostic_notice_ignore_comments_strings_and_over_bound_input() {
         let pg_report: Report =
             serde_json::from_str(include_str!("../../../../../../fixtures/pg-demo.report.json")).unwrap();
-        let pg_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let pg_roster =
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let pg_admitted = ResolvedReport::resolve(&pg_report, &pg_roster).unwrap();
         let mut pg_finding = pg_report.findings[0].clone();
         pg_finding.queries.clear();
         pg_finding.inactive = false;
-        pg_finding.actionability = crate::Actionability::NeedsAttention;
+        pg_finding.actionability = culprit_model::finding::Actionability::NeedsAttention;
         pg_finding.facts.fix_kind = None;
         for sql in [
             "/* ALTER DATABASE prod SET work_mem = '64MB'; */ SELECT 1;",
@@ -252,12 +258,13 @@ mod tests {
 
         let mssql_report: Report =
             serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.report.json")).unwrap();
-        let mssql_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let mssql_roster =
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let mssql_admitted = ResolvedReport::resolve(&mssql_report, &mssql_roster).unwrap();
         let mut obs = mssql_report.findings[0].clone();
         obs.queries.clear();
         obs.inactive = false;
-        obs.actionability = crate::Actionability::Information;
+        obs.actionability = culprit_model::finding::Actionability::Information;
         for sql in [
             "-- Optional note: CREATE EVENT SESSION trace_me ON SERVER;",
             "/* CREATE EVENT SESSION trace_me ON SERVER; */ SELECT 1;",
@@ -288,7 +295,7 @@ mod tests {
         let mut guarded = mssql_report.findings[0].clone();
         guarded.queries.clear();
         guarded.inactive = false;
-        guarded.actionability = crate::Actionability::NeedsAttention;
+        guarded.actionability = culprit_model::finding::Actionability::NeedsAttention;
         guarded.facts.fix_kind = None;
         guarded.fix = Some(Fix {
             summary: "Add index.".into(),
@@ -309,7 +316,7 @@ mod tests {
         use culprit_check_kit::engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy};
         use culprit_model::finding::BriefRules;
 
-        static PG_ID: crate::EngineId = crate::engine_ids::POSTGRES;
+        static PG_ID: culprit_model::EngineId = culprit_portable_roster::engine_ids::POSTGRES;
         static CUSTOM_BRIEF: BriefRules =
             BriefRules { total_wait_metrics: &["custom.total.wait.metric"], ..BriefRules::EMPTY };
         static CUSTOM_PG_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
@@ -335,7 +342,7 @@ mod tests {
         let mut report_a: Report =
             serde_json::from_str(include_str!("../../../../../../fixtures/pg-demo.report.json")).unwrap();
         report_a.snapshot.taken_at = "2026-04-01T10:00:00Z".into();
-        report_a.snapshot.settings.push(crate::Setting {
+        report_a.snapshot.settings.push(culprit_model::catalog::Setting {
             name: "custom_non_config_metric".into(),
             value: "10".into(),
             default_value: None,
@@ -344,9 +351,9 @@ mod tests {
         let mut report_b = report_a.clone();
         report_b.snapshot.taken_at = "2026-04-01T11:00:00Z".into();
         report_b.snapshot.settings.last_mut().unwrap().value = "20".into();
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-        let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
-        let access = crate::EngineAccess::admitted(owner);
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+        let access = culprit_model::engine_access::EngineAccess::admitted(owner);
         let default_drift = crate::analysis::drift_with_policies(
             &report_a,
             &report_b,
@@ -396,7 +403,7 @@ mod tests {
         let mut pg_finding = report.findings[0].clone();
         pg_finding.queries.clear();
         pg_finding.inactive = false;
-        pg_finding.actionability = crate::Actionability::NeedsAttention;
+        pg_finding.actionability = culprit_model::finding::Actionability::NeedsAttention;
         pg_finding.facts.fix_kind = None;
         pg_finding.fix = Some(Fix {
             summary: "Guarded non-owner DDL.".into(),
@@ -411,7 +418,7 @@ mod tests {
             "non-owner IF NOT EXISTS guard unwrapper must not unwrap SQL for PostgreSQL: {pg_brief}"
         );
 
-        let sqlite = all_roster.require(&crate::engine_ids::SQLITE).unwrap();
+        let sqlite = all_roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
         let sqlite_rules = crate::engines::builtin_analysis_policies().brief_rules_for(sqlite);
         assert!(
             (sqlite_rules.classify_fix_statement)(&["PRAGMA".into(), "OPTIMIZE".into()])
@@ -430,8 +437,9 @@ mod tests {
 
         let ch_snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../../fixtures/clickhouse-demo.json")).unwrap();
-        let ch_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::CLICKHOUSE]).unwrap();
-        let ch_owner = ch_roster.require(&crate::engine_ids::CLICKHOUSE).unwrap();
+        let ch_roster =
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
+        let ch_owner = ch_roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap();
         let ch_rules = crate::engines::builtin_analysis_policies().brief_rules_for(ch_owner);
         assert!(
             (ch_rules.classify_fix_statement)(&["ANALYZE".into(), "TABLE".into(), "DEFAULT.EVENTS".into()])
@@ -443,7 +451,7 @@ mod tests {
         let mut ch_finding = ch_report.findings[0].clone();
         ch_finding.queries.clear();
         ch_finding.inactive = false;
-        ch_finding.actionability = crate::Actionability::NeedsAttention;
+        ch_finding.actionability = culprit_model::finding::Actionability::NeedsAttention;
         ch_finding.facts.fix_kind = None;
         ch_finding.fix = Some(Fix {
             summary: "Refresh table statistics.".into(),

@@ -1,7 +1,7 @@
 //! Desktop timeline capability; native work remains with the existing Workspace owner.
 use super::localization::AppLang;
 use super::workspace::{Ws, blocking_workspace};
-use culprit_core::Result;
+use culprit_model::error::Result;
 
 /// What changed between two periods on a connection (Query Store intervals, or Culprit's own scans).
 #[tauri::command]
@@ -36,7 +36,7 @@ pub(crate) async fn cloud(
     lang: AppLang<'_>,
     name: String,
     request: culprit_workspace::EventsRequest,
-) -> Result<culprit_core::CloudSignals> {
+) -> Result<culprit_model::cloud::CloudSignals> {
     lang.current().run_async(ws.timeline().cloud(&name, &request)).await
 }
 /// Put a moment (a deploy, a migration) on a connection's timeline.

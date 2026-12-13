@@ -1,10 +1,14 @@
 use super::{
-    CounterUnit, NativeActivityIdentity, NativeCounterSample, NativeCounterSet, NativeIdentity,
-    NativeReplicationSample, ReplicationCondition, ReplicationEntry, ReplicationFact, ReplicationObservation,
-    native_entry, t, with_sample,
+    ReplicationCondition, ReplicationEntry, ReplicationFact, ReplicationObservation, native_entry, t, with_sample,
 };
-use crate::ReplicationField;
+use culprit_check_kit::replication::ReplicationField;
 use culprit_model::MeasurementScope;
+use culprit_model::{
+    NativeActivityIdentity,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    replication::NativeReplicationSample,
+};
 
 fn conditions(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Option<Vec<ReplicationCondition>> {
     with_sample(row, sample, culprit_postgres_knowledge::family::replica_view::conditions)
@@ -84,7 +88,10 @@ fn exact_slot_bytes_native_zero_and_missing_margin_do_not_infer_loss_or_healthy_
     );
     let result = report(&point);
     let values = fields(&result);
-    assert_eq!(values["kept"].value.as_deref(), Some(crate::format::digits("9007199254740993".into()).as_str()));
+    assert_eq!(
+        values["kept"].value.as_deref(),
+        Some(culprit_model::format::digits("9007199254740993".into()).as_str())
+    );
     assert_eq!(values["safe_wal_size"].value.as_deref(), Some("0"));
     assert_eq!(values["restart_lsn"].value.as_deref(), Some("FFFFFFFF/FFFFFFFE"));
     assert!(result.conditions.is_empty());

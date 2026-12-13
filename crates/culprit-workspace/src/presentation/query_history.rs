@@ -2,11 +2,10 @@
 
 use super::reference;
 use culprit_core::{
-    ResolvedReport, Result, SectionSet, message,
-    query_runtime_report::QueryRuntimeFragmentReport,
-    query_wait_report::QueryWaitFragmentReport,
-    telemetry::{CapturedReadRef, DeliveryProblem},
+    ResolvedReport, SectionSet, query_runtime_report::QueryRuntimeFragmentReport,
+    query_wait_report::QueryWaitFragmentReport, telemetry::CapturedReadRef,
 };
+use culprit_model::{error::Result, error_detail::DeliveryProblem, message};
 use serde_json::{Value, json};
 
 const DISPLAY_ROWS: usize = 5;
@@ -168,6 +167,8 @@ fn entries<T>(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::error_detail::DeliveryProblem;
+
     use super::*;
 
     #[test]

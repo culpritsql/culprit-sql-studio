@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::format;
 
 #[test]
 fn instance_resources_use_only_original_operational_bodies_and_the_existing_cumulative_read_budget() {

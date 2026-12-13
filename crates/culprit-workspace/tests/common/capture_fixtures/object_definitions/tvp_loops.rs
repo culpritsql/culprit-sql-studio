@@ -1,11 +1,11 @@
 //! Controlled native retained evidence. These fixtures declare original facts and implement no plan classifier.
 use super::{
-    CollectionDescription, DefinitionPayload, MssqlRetainedPlanDefinition, ObjectDefinitionFact,
-    ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord, cached_definition, cached_payload_plan,
-    cached_payload_sql, qualified_source,
+    CollectionDescription, MssqlRetainedPlanDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset,
+    SourceState, TelemetryRecord, cached_definition, cached_payload_plan, cached_payload_sql, qualified_source,
 };
-use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_core::telemetry::MssqlRelationalInputBinding;
+use culprit_model::plan::DefinitionPayload;
+use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 
 const QUERY_HASH: &str = "0x0123456789ABCDEF";
 const SELECT: &str = "SELECT r.value, i.id FROM @Rows AS r JOIN dbo.Items AS i ON r.value = i.id WHERE r.value > 9264 AND i.is_active = 1";

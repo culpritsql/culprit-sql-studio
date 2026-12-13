@@ -1,4 +1,5 @@
 //! Canonical manifest/publication/index/decoder/EOF controls; no Collector or native source dependency.
+
 use super::*;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::ObjectRecoveryReader;
@@ -12,6 +13,11 @@ use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::ErrorDetail;
 use culprit_model::Result;
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem},
+    plan::digest,
+};
+use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 use culprit_workspace::capture_fixtures::ReadOnlyFixture;
 use serde_json::{Map, Value};
 use std::sync::{

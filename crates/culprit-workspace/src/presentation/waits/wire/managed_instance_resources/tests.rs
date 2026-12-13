@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
 use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
+use culprit_model::coverage::SourceState;
 fn report(case: ManagedInstanceResourceCase) -> ManagedInstanceResourceReport {
     let (source, rows) = managed_instance_resource_case(case);
     let rows = rows
@@ -22,12 +23,14 @@ fn report(case: ManagedInstanceResourceCase) -> ManagedInstanceResourceReport {
     .unwrap()
 }
 fn granted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     super::super::granted_policy_for(engine)
 }
 
 fn redacted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
 
@@ -70,7 +73,7 @@ fn compact_history_bounds_unicode_and_whole_withdrawal_without_known_zero_or_a_s
     report.source_state = SourceState::Unavailable;
     assert!(super::value(&report, granted_policy())["intervals"].as_array().unwrap().is_empty());
     let report =
-        ManagedInstanceResourceReport::unavailable(&culprit_core::message!("view.mi_resources.sharing_withheld"));
+        ManagedInstanceResourceReport::unavailable(&culprit_model::message!("view.mi_resources.sharing_withheld"));
     let value = super::value(&report, granted_policy());
     assert!(value["native_rows"].is_null());
     assert!(value["recorded_rows"].is_null());

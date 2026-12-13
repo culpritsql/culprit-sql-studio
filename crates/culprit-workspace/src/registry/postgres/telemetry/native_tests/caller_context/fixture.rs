@@ -1,12 +1,17 @@
 //! A nonce-admitted catalog observer and two fixture backends; no business rows or persistent objects.
+
 use super::{
     super::owned_fixture,
     actors::{Actor, SHARED_APPLICATION},
 };
-use culprit_core::{ConnectionSpec, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{NativeActivityIdentity, error_detail::CollectionStop};
 use culprit_pgwire::rows::Row;
 use culprit_pgwire_host::{Connector, NativeRead, QueryRead, ReadSession};
 use culprit_postgres_provider::native_test_support::case;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
@@ -58,7 +63,7 @@ impl Fixture {
         .await
         .unwrap();
         let connector = {
-            let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+            let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
             culprit_postgres_provider::native_test_support::inspection::connector(&specification, owner)
         }
         .unwrap();

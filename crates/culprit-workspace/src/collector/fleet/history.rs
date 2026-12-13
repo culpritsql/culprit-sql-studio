@@ -1,4 +1,5 @@
 //! Closed intervals are discovered once per bounded scan; cursors and unconsumed intervals survive restarts.
+
 use super::admission::AdmittedBackend;
 use super::journal::FleetJournal;
 use super::scheduler::Job;
@@ -13,7 +14,12 @@ use chrono::{DateTime, TimeDelta, Utc};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{error_detail::CollectionStop, time::TelemetryInterval};
 use culprit_protocol::collector_fleet::IntervalDiscoveryRequest;
+use culprit_protocol::{
+    CollectionStatus, CollectionSubject, CollectionTarget, FleetCollectionEvent, FleetWork, SourcePartition,
+    collector_fleet::IntervalDiscoveryPage,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;

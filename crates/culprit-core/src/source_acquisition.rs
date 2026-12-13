@@ -1,5 +1,13 @@
 //! Sanitized historical acquisition metadata, never native scope, collection admission or cost authority.
-use crate::{Result, SourceOverheadCaptureSummary, SourceOverheadReport, i18n::Message, telemetry::*};
+
+use crate::{SourceOverheadCaptureSummary, SourceOverheadReport};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    error_detail::{CollectionStop, DeliveryProblem},
+    plan::digest,
+    valid_digest,
+};
+use culprit_model::{error::Result, i18n::Message};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -10,7 +18,7 @@ const FINGERPRINT_DOMAIN: &str = "culprit-sanitized-source-acquisition-v1";
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum SourceAcquisitionSeal {
     Sealed,
     Provisional,
@@ -18,7 +26,7 @@ pub enum SourceAcquisitionSeal {
 
 #[derive(Serialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CapturedSourceAcquisition {
     pub manifest_sha256: String,
     pub seal: SourceAcquisitionSeal,
@@ -50,7 +58,7 @@ impl CapturedSourceAcquisition {
             && self.summary.capture.is_valid()
             && self.summary.is_valid()
             && (self.seal != SourceAcquisitionSeal::Sealed || self.summary.finished_at.is_some())
-            && crate::serialization::json_size(self, MAX_SAVED_SUMMARY_BYTES).is_ok()
+            && culprit_model::plan::json_size(self, MAX_SAVED_SUMMARY_BYTES).is_ok()
     }
     pub fn is_saveable(&self) -> bool {
         self.seal == SourceAcquisitionSeal::Sealed && self.is_valid()
@@ -64,7 +72,7 @@ impl CapturedSourceAcquisition {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum RecordedSourceAcquisition {
     Captured { original: Box<CapturedSourceAcquisition> },
     Unavailable { reason: Message },
@@ -72,7 +80,7 @@ pub enum RecordedSourceAcquisition {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum HistoricalSourceOverhead {
     Available { manifest_sha256: String, report: Box<SourceOverheadReport> },
     Unavailable { reason: String },
@@ -144,7 +152,7 @@ fn original_key(original: &CapturedSourceAcquisition) -> OriginalKey<'_> {
     (observation_id.as_str(), revision)
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }
 

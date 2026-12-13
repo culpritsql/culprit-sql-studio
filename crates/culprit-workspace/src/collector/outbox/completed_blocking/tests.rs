@@ -4,7 +4,9 @@ use crate::capture_fixtures::blocking::BlockingCase;
 use crate::capture_fixtures::blocking::blocking_evidence;
 use crate::capture_fixtures::blocking::blocking_evidence_cases;
 use crate::collector::analytical::test_support::LocalCaptureFixture;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::{ErrorDetail, limits::OperationGuard};
+use culprit_protocol::{DiagnosticCaptureRef, NativeRecordIdentity, SourceShutdown};
 use std::path::PathBuf;
 
 async fn read(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) -> Result<CompletedBlocking> {

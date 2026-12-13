@@ -1,6 +1,19 @@
 //! One pure point interpretation over supplied originals. Source authentication and acquisition remain upstream.
+
 use crate::{telemetry::*, *};
 use culprit_model::locate_error;
+use culprit_model::{
+    ActivityScopeBasis,
+    coverage::SourceState,
+    engine_access::EngineAccess,
+    error::{Error, ErrorCode, Result},
+    error_detail::CollectionStop,
+    t,
+};
+use culprit_protocol::{
+    ActivityWaitClass, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, NativeReadContext, SourcePartition,
+};
 use std::collections::BTreeSet;
 mod facts;
 mod increases;

@@ -10,16 +10,20 @@ mod tests;
 
 use crate::{CloudConnection, MetricsCache, MetricsProvider};
 use azure::DatabaseKind;
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use serde_json::Value;
 use std::time::Duration;
 
-use culprit_core::changes::{epoch, short_time};
-use culprit_core::cloud::{CloudProvider, CloudSeries, CloudSignals, ThrottleEpisode, summarize};
-use culprit_core::{EngineId, Error, ErrorCode, Result, format, t};
+use culprit_model::changes::{epoch, short_time};
+use culprit_model::cloud::{CloudProvider, CloudSeries, CloudSignals, ThrottleEpisode, summarize};
+use culprit_model::{
+    EngineId,
+    error::{Error, ErrorCode, Result},
+    format, t,
+};
 use serde::{Deserialize, Serialize};
 
-use culprit_core::cloud::aws as aws_cli;
+use culprit_model::cloud::aws as aws_cli;
 
 /// Metrics fetched within this long are reused.
 const FRESH_SECONDS: f64 = 300.0;
@@ -55,7 +59,7 @@ pub fn target(info: &CloudConnection) -> Option<Target> {
     let host = info.host.trim().trim_end_matches('.').to_ascii_lowercase();
     let labels: Vec<&str> = host.split('.').collect();
     let first = labels.first().copied().unwrap_or_default();
-    if culprit_core::aws_iam_host_allowed(&host) {
+    if culprit_model::authentication_endpoint::aws_iam_host_allowed(&host) {
         let region = aws_cli::region_from_host(&host)?;
         let second = labels.get(1).copied().unwrap_or_default();
         if second.starts_with("proxy-") || !valid_rds_id(first) {
@@ -64,7 +68,7 @@ pub fn target(info: &CloudConnection) -> Option<Target> {
         let cluster = second.starts_with("cluster-");
         return Some(Target::Rds { region, id: first.to_string(), cluster, reader: second.starts_with("cluster-ro-") });
     }
-    if !culprit_core::connection::entra_host_allowed_for_suffixes(&host, info.host_policy.entra_suffixes)
+    if !culprit_model::authentication_endpoint::entra_host_allowed_for_suffixes(&host, info.host_policy.entra_suffixes)
         || !valid_azure_name(first)
     {
         return None;
@@ -181,7 +185,7 @@ pub(crate) fn reusable(fetch: &Fetch, start: f64, end: f64, now: f64) -> bool {
     let step = f64::from(fetch.signals.period_seconds);
     let (from, to) = (epoch(&fetch.signals.start).unwrap_or(f64::MAX), epoch(&fetch.signals.end).unwrap_or(0.0));
     let fresh = now - fetch.at < FRESH_SECONDS;
-    fetch.lang == culprit_core::i18n::current().code
+    fetch.lang == culprit_model::i18n::current().code
         && ((to - from) - (end - start)).abs() < 2.0
         && from <= start + step
         && (to >= end - step || fresh)
@@ -221,7 +225,7 @@ pub(crate) async fn signals(
     };
     let signals = timed(provider.read(&resource, start, end)).await?;
     cache.fetches.retain(|f| f.signals.period_seconds != signals.period_seconds);
-    cache.fetches.push(Fetch { signals: signals.clone(), at: now, lang: culprit_core::i18n::current().code.clone() });
+    cache.fetches.push(Fetch { signals: signals.clone(), at: now, lang: culprit_model::i18n::current().code.clone() });
     write_cache(store, &cache);
     Ok(signals)
 }

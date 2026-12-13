@@ -1,4 +1,5 @@
-use culprit_core::{RefinementOutcome, Report, SnapshotDraft as Snapshot, i18n};
+use culprit_core::{Report, SnapshotDraft as Snapshot};
+use culprit_model::{i18n, refinement::RefinementOutcome};
 use serde_json::{Value, json};
 
 /// Compare the decisions clients act on, retaining finding order (rank), evidence, measurements and executable SQL.
@@ -66,7 +67,7 @@ fn french_read_counts_only_say_once_for_exactly_one() {
         for (count, digits, words) in
             [(0.0, "0", "0 fois"), (0.5, "0,5", "0,5 fois"), (1.0, "1", "une fois"), (2.0, "2", "2 fois")]
         {
-            let said = culprit_core::t!(
+            let said = culprit_model::t!(
                 "check.overlapping_index.summary.reads",
                 index = "narrow",
                 n = count,

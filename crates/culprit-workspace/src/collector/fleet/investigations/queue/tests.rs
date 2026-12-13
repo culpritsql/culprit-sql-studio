@@ -15,6 +15,16 @@ use crate::collector::fleet::scheduler::Work;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::{DeliveryProblem, OutboxProblem},
+    plan::digest,
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, SourceWorkState,
+    collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 async fn scheduler(harness: &Harness) -> Scheduler {
@@ -379,7 +389,7 @@ fn numerically_equal_cost_accounting_cannot_replace_the_original_immutable_inten
         wait: PageWaitRelation::Unqualified,
     };
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: intent.focus.target().clone(),
         source: "focused-page-state".into(),
         continuity: SourceContinuity::Unverified,

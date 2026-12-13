@@ -1,7 +1,7 @@
 //! Keep recipes beside the durable incident. A projected history read alone carries display strings,
 //! so it cannot be used to mint a new incident or to recover a key by comparing translated prose.
 use super::{DerivedIncident, IncidentHistoryEntry, Result, invalid};
-use crate::dialect::GrammarProfile;
+use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::{
     i18n::{Message, ReportText},
     redact::redact_message_with,
@@ -10,7 +10,7 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct IncidentEvidenceMessages {
@@ -18,7 +18,7 @@ pub struct IncidentEvidenceMessages {
     pub availability: Message,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct DerivedIncidentMessages {

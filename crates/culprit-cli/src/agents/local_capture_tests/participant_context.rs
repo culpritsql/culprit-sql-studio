@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::{coverage::StateSourceCoverage, identity::FocusedRequestBinding, plan::DefinitionPayload};
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::capture_fixtures::current_request_work::current_request_work_evidence_cases;
 use culprit_workspace::capture_fixtures::investigations::memory::focused_request_memory_evidence;
@@ -45,7 +46,7 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
                 observations: &observations,
             },
             None,
-            culprit_core::EngineAccess::admitted(
+            culprit_model::engine_access::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
             ),
         )
@@ -138,7 +139,7 @@ async fn focused_memory_keeps_the_exact_original_and_later_participant_clocks_in
             snapshot.records = 0;
             snapshot.sources = vec![StateSourceCoverage::unavailable(
                 snapshot.sources[0].source.clone(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             )];
             rows.clear();
@@ -323,12 +324,12 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
                 context: &context,
                 observations: &observations,
             },
-            Some(&culprit_core::SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse(&native.source).expect("a valid source identifier"),
+            Some(&culprit_model::coverage::SourceOutcome {
+                source: culprit_model::SourceId::parse(&native.source).expect("a valid source identifier"),
                 state: native.state,
                 reason: None,
             }),
-            culprit_core::EngineAccess::admitted(
+            culprit_model::engine_access::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
             ),
         )
@@ -360,7 +361,7 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
             report["limitations"]
                 .as_array()
                 .unwrap()
-                .contains(&json!(culprit_core::t!("view.request_memory.demand.limit")))
+                .contains(&json!(culprit_model::t!("view.request_memory.demand.limit")))
         );
         assert!(!entry["explanation"].as_str().unwrap().contains("9007199254740993"));
         assert!(!entry["explanation"].as_str().unwrap().contains("9264"));
@@ -387,7 +388,7 @@ async fn mssql_current_request_work_mcp_uses_canonical_words_and_no_database_rea
             report["limitations"]
                 .as_array()
                 .unwrap()
-                .contains(&json!(culprit_core::t!("view.current_request_work.mssql.limit.plan")))
+                .contains(&json!(culprit_model::t!("view.current_request_work.mssql.limit.plan")))
         );
         for entry in report["entries"].as_array().unwrap() {
             let reads = entry["metrics"]
@@ -396,7 +397,7 @@ async fn mssql_current_request_work_mcp_uses_canonical_words_and_no_database_rea
                 .iter()
                 .find(|m| m["key"] == "view.current_request_work.mssql.metric.reads")
                 .unwrap();
-            assert_eq!(reads["text"], json!(culprit_core::format::digits("9007199254740993".into())));
+            assert_eq!(reads["text"], json!(culprit_model::format::digits("9007199254740993".into())));
         }
         for private in
             ["private-current-request-secret", "plan_handle", "sql_handle", "native_database_id", "statement_identity"]

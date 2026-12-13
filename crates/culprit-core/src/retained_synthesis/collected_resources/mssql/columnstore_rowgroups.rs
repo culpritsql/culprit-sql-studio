@@ -14,7 +14,7 @@ pub fn columnstore_rowgroups(capture: &EvidenceCapture) -> Result<CollectedColum
         },
     )?;
     Ok(CollectedColumnstoreRowgroupAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

@@ -1,8 +1,16 @@
 //! Real COPY is fixture-only work; collection uses the ordinary read-only focused source and native owner.
+
 use super::{Factory, owned_fixture, retained_activity};
 use crate::collector::capture::collect_once;
 use culprit_admission::SourceGate;
-use culprit_core::{ConnectionSpec, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{
+    ActivityScopeBasis,
+    error_detail::CollectionStop,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 
 mod fixture;

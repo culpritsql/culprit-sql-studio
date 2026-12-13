@@ -1,24 +1,34 @@
 //! Controlled derived outputs consume the existing original revision corpus, not invented native observations.
+use super::{CollectionDescription, DiagnosticRevision, ExportedRecord, SourceObservation, TelemetryRecord};
+use crate::capture_fixtures::{diagnostics::diagnostic_evidence_cases, fixture};
 use culprit_core::evidence::NativeCaptureRows;
 use culprit_core::{
-    AnalysisOrigin, DerivedAttributionStatus, DerivedCause, DerivedChange, DerivedDiagnosis, DerivedDiagnosisCounts,
-    DerivedDiagnosisDescription, DerivedDisplayContext, DerivedFinding, DerivedGuidance, DerivedIncident,
-    DerivedIncidentQuery, DerivedInputReference, DerivedInputRole, DerivedOutputCoverage, DerivedOutputGap,
-    IncidentDatabaseSelector,
-    events::{ChangeEvent, EventKind, EventSource},
-    finding::{
-        Actionability, Category, Confidence, Finding, Impact, Severity, Subject, SubjectKind, VerificationBasis,
-    },
+    DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery, events::ChangeEvent,
+    finding::Finding,
 };
 use culprit_model::ComponentVersion;
-use {
-    super::{
-        CollectionDescription, DERIVED_DIAGNOSIS_SOURCE, DefinitionPayload, DerivedOutputCoverageSet,
-        DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
-        DiagnosticRevision, ExportedRecord, SourceContinuity, SourceObservation, TelemetryRecord, TelemetryStream,
-        digest,
+use culprit_model::{
+    Severity,
+    analysis_provenance::AnalysisOrigin,
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedDiagnosisCounts, DerivedDisplayContext, DerivedGuidance, DerivedInputRole,
+        DerivedOutputCoverage, DerivedOutputGap,
     },
-    crate::capture_fixtures::{diagnostics::diagnostic_evidence_cases, fixture},
+    events::{EventKind, EventSource},
+    finding::{Actionability, Category, Confidence, Impact, Subject, SubjectKind, VerificationBasis},
+};
+use culprit_model::{
+    derived_diagnosis::DerivedOutputCoverageSet,
+    plan::{DefinitionPayload, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, TelemetryStream,
+    collector_fleet::DiagnosticAnalysisIssue, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE,
+};
+use culprit_protocol::{
+    IncidentDatabaseSelector,
+    derived_diagnosis::{DerivedCause, DerivedDiagnosisDescription, DerivedInputReference},
 };
 
 pub fn derived_diagnosis_output(shared: bool, partial: bool) -> (CollectionDescription, DerivedDiagnosis) {
@@ -167,7 +177,7 @@ fn from_history(
     let database = source.target.database().map(IncidentDatabaseSelector::from_route).transpose().unwrap();
     let entry = culprit_core::analysis::incident_history::explain(
         &[culprit_core::analysis::incident_history::HistoryRevision { revision, original: Some(&revision_reference) }],
-        culprit_core::IncidentHistoryProvenance::AuthenticatedCapture,
+        culprit_protocol::reports::incident_history_report::IncidentHistoryProvenance::AuthenticatedCapture,
         true,
     )
     .unwrap()
@@ -207,10 +217,10 @@ fn from_history(
         caller: None,
         messages,
     };
-    let check = culprit_core::CheckId::parse("controlled").unwrap();
+    let check = culprit_model::CheckId::parse("controlled").unwrap();
     let finding = Finding {
         base: culprit_model::finding::Finding {
-            id: culprit_core::FindingId::new(&check, "subject").unwrap(),
+            id: culprit_model::FindingId::new(&check, "subject").unwrap(),
             check,
             category: Category::Queries,
             severity: Severity::Low,
@@ -381,10 +391,8 @@ pub fn assert_derived_capture(
 
 #[cfg(test)]
 mod first_observation_tests {
-    use {
-        super::DiagnosticLifecycle,
-        crate::capture_fixtures::derived_diagnoses::{FirstObservationCase, first_observation_evidence},
-    };
+    use crate::capture_fixtures::derived_diagnoses::{FirstObservationCase, first_observation_evidence};
+    use culprit_protocol::DiagnosticLifecycle;
     #[test]
     fn later_active_head_uses_the_existing_original_episode_and_real_revision_transition() {
         for shared in [false, true] {

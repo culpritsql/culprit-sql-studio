@@ -1,5 +1,8 @@
 //! Reuse the stored native-shaped corpus and canonical capture owner; no native cache mutation is claimed.
+
 use super::*;
+use culprit_model::{error::ErrorDetail, error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::{SourcePartition, TelemetryStream};
 
 #[tokio::test]
 async fn original_selected_populations_explain_additional_set_context_without_creation_or_execution_claims() {

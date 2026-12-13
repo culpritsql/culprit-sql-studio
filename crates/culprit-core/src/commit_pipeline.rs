@@ -1,6 +1,14 @@
 //! Native commit-stage points and independent original context; none is a current cause or a workload rate.
-use crate::{ReplicationEntry, SourceState, telemetry::*};
+
+use crate::telemetry::*;
+use culprit_check_kit::replication::ReplicationEntry;
+use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
+use culprit_model::{
+    ActivityKey, NativeActivityIdentity, coverage::StateSourceCoverage, identity::NativeIdentity,
+    native_counters::NativeCounterSample, resources::FileIoCounters, waits::LogRateGovernanceReason,
+};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

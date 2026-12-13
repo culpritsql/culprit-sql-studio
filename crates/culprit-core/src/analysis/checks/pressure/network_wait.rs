@@ -1,8 +1,9 @@
 //! Register the portable network-wait diagnosis against admitted application statements.
 
 use crate::Finding;
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Scan;
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::network_wait::NetworkWaitDiagnosis;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::waits::WaitClass;

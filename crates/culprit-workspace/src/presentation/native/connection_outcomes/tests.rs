@@ -1,6 +1,8 @@
 use super::*;
 use crate::capture_fixtures::connection_outcomes::connection_outcome_evidence_cases;
 use culprit_core::{ConnectionOutcomeSnapshot, SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::t;
+use culprit_protocol::reports::connection_outcome_report::ConnectionOutcomeReport;
 
 fn report(case: usize) -> ConnectionOutcomeReport {
     let (source, records) = connection_outcome_evidence_cases().remove(case);

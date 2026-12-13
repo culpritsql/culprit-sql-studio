@@ -1,5 +1,15 @@
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::{
+    coverage::SourceState,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue, DerivedDisplayContext},
+    error::Result,
+    identity::{NativeIdentity, SessionLifecycle},
+    plan::ActivityClient,
+    t,
+    time::SourceContinuity,
+};
+use culprit_protocol::{DiagnosticAnalysisStatus, SourcePartition, TelemetryStream};
 mod cleanup;
 mod commit_log;
 mod readable_secondary_recovery;
@@ -375,9 +385,13 @@ async fn request_memory_candidates_preserve_native_session_context_without_bypas
         let position = original.records().iter().position(|row| matches!(&row.row().record,
             TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(grant))), .. }) if grant.state==ExecutionGrantState::Waiting)).unwrap();
         let roster = culprit_portable_roster::builtin_roster();
-        let explanation =
-            request_memory(&original, position, roster.require(&culprit_core::engine_ids::MSSQL).unwrap(), &roster)
-                .unwrap();
+        let explanation = request_memory(
+            &original,
+            position,
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
+            &roster,
+        )
+        .unwrap();
         assert_eq!(explanation.candidates.len(), expected, "{case:?}");
         for query in &explanation.candidates {
             assert_native_caller(query);
@@ -446,7 +460,7 @@ async fn selected_writers_keep_native_caller_context_as_candidates_even_when_tar
         let explanation = writers(
             &original,
             0,
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         )
         .unwrap();
         assert_eq!(explanation.candidates.len(), if case == PageWriterCase::TargetWriter { 2 } else { 0 });
@@ -523,7 +537,7 @@ async fn archived_long_request_uses_the_timer_of_its_own_disk_temporary_stage() 
     let owner = roster.require(&original.source().target.engine()).unwrap();
     let explanation = current_work(&original, 0, owner, &roster).unwrap();
     let measured =
-        t!("view.current_request_work.stage.disk_temp_timed", elapsed = culprit_core::format::duration(250.0));
+        t!("view.current_request_work.stage.disk_temp_timed", elapsed = culprit_model::format::duration(250.0));
     assert!(explanation.mechanism.unwrap().render().contains(&measured));
     assert!(explanation.culprits.is_empty());
 }

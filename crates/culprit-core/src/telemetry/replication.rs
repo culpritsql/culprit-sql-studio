@@ -1,18 +1,19 @@
 //! Native replication observations retain direction, identity and unknown values before any UI projection.
-use super::{CollectionDescription, Deserialize, NativeCounterSet, Result, Serialize, TS};
+use super::{CollectionDescription, Deserialize, Result, Serialize, TS};
 use crate::telemetry::valid_key;
+use culprit_model::native_counters::NativeCounterSet;
 
 pub use culprit_mssql::replication::samples::{
     AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
 };
 use culprit_mssql::replication::samples::{Sample, is_topology_source};
 
-pub use culprit_model::replication::NativeReplicationSample;
+use culprit_model::replication::NativeReplicationSample;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ReplicationFact {
     Native(Box<NativeReplicationSample>),
     Engine(crate::facts::EngineFact),
@@ -48,7 +49,7 @@ pub fn mysql_channel_observation(measurements: NativeCounterSet) -> Result<Repli
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ReplicationObservation {
     pub source: String,
     pub fact: ReplicationFact,

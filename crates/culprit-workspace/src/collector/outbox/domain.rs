@@ -1,10 +1,12 @@
 //! Only this adapter knows the concrete request, diagnostic and dataset unions.
+
 use super::{
     artifacts::ValidatedCapture,
     repository::{self, CaptureDomain, VerifiedArtifact},
 };
 use culprit_core::telemetry::*;
 use culprit_model::Result;
+use culprit_protocol::CapturedRange;
 
 #[derive(Clone, Copy)]
 pub(crate) struct NativeCaptures;

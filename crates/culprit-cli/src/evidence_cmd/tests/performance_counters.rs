@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::format;
 
 #[test]
 fn performance_analysis_uses_existing_operational_evidence_without_implicit_payload_or_companion_reads() {

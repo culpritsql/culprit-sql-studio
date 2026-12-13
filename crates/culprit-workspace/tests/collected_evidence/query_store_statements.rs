@@ -2,6 +2,11 @@ use super::fixture::Fixture;
 use culprit_core::{query_store_statement_report::QueryStoreStatementBinding, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::collected_resources;
 use {
     crate::common::page_server_definitions::query_store_statement_evidence_cases,
@@ -164,7 +169,7 @@ async fn a_short_unicode_preview_requires_explicit_bounded_hydration_before_sql_
         )
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert_eq!(fixture.recovery_object_reads(), opens, "the original object size is admitted before any body download");
     let hydrated = fixture
         .read_families_with_recovery(DEFINITIONS, RecoveryPayloadBudget { max_objects: 1, max_bytes: batch.bytes })
@@ -219,7 +224,7 @@ async fn same_capture_binding_does_not_turn_a_unicode_warehouse_prefix_into_a_co
         .try_read_families_with_recovery(DEFINITIONS, RecoveryPayloadBudget { max_objects: 1, max_bytes: bytes - 1 })
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert_eq!(fixture.recovery_object_reads(), opens, "full original bytes are admitted before opening the body");
     let definitions = fixture
         .read_families_with_recovery(DEFINITIONS, RecoveryPayloadBudget { max_objects: 1, max_bytes: bytes })
@@ -239,7 +244,7 @@ async fn same_capture_binding_does_not_turn_a_unicode_warehouse_prefix_into_a_co
 
     // Non-constant check: plain SQL yields Some(false), unavailable yields None.
     let roster = culprit_portable_roster::builtin_roster();
-    let mssql_grammar = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar();
+    let mssql_grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
     let plain = DefinitionPayload::sql_with_grammar("SELECT id FROM dbo.orders WHERE id = 42", mssql_grammar);
     assert_eq!(plain.recompile_on_execution(), Some(false));
     let unavailable = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };

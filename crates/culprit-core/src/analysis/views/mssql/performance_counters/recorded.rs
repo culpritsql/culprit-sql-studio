@@ -9,7 +9,7 @@ use culprit_mssql::resources::performance::report::{append_historical_limitation
 
 pub fn explain_database_captured(
     read: &CapturedOperationalRead,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<PerformanceCounterReport> {
     if !read.is_valid()
         || read
@@ -30,7 +30,7 @@ pub fn explain_database_captured(
 
 pub fn explain_recorded(
     recorded: &RecordedPerformanceCounters,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<PerformanceCounterReport> {
     match recorded {
         RecordedPerformanceCounters::Captured { read } => explain_database_captured(read, engine),
@@ -42,7 +42,7 @@ pub fn explain_recorded(
 
 pub fn unavailable(
     population: PerformanceCounterPopulation,
-    reason: &crate::i18n::Message,
+    reason: &culprit_model::i18n::Message,
 ) -> PerformanceCounterReport {
     into_report(unavailable_presentation(population, reason), None)
 }

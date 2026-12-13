@@ -13,9 +13,10 @@ use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, LocalSnapshotAnalysis,
     OutboxCaptureReader,
 };
+use culprit_core::{ResolvedSnapshot, telemetry::*};
+use culprit_model::{coverage::SourceState, limits::OperationGuard};
 #[cfg(test)]
-use culprit_core::engine_ids;
-use culprit_core::{ResolvedSnapshot, SourceState, limits::OperationGuard, telemetry::*};
+use culprit_portable_roster::engine_ids;
 async fn original(family: MssqlChangeCaptureFamily) -> LocalSnapshotAnalysis {
     let (source, rows) = match family {
         MssqlChangeCaptureFamily::Cdc => cdc_evidence(CdcCase::ErrorAndProgress),

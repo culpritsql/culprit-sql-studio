@@ -5,6 +5,8 @@ use crate::collector::delivery::recovery::stage_and_commit;
 use culprit_core::evidence::RangeManifest;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::BatchManifest;
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::SourceContinuity};
+use culprit_protocol::{CollectionStatus, FleetWork, QueryHistoryDescription, batch_id};
 use culprit_read::cancellation::CollectionCancellation;
 
 fn backfill_job(inventory: &FleetInventory) -> Job {
@@ -23,13 +25,13 @@ fn prepared_interval(root: &std::path::Path, backend: &Backend, contract: Contra
         }),
     };
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: backend.database.lock().unwrap().clone().into(),
         source: "query_store".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
             acquisition_owner: None,
-            population_binding: culprit_core::telemetry::QueryHistoryPopulationBinding::Unknown,
+            population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
             population_catalog: None,
             waits: None,
             interval: interval(10),

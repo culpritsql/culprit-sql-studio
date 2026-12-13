@@ -1,5 +1,8 @@
 //! Historical Activity inputs remain separate; a later closure never supplies missing original authority.
-use culprit_core::{BlockingReport, Result, telemetry::*};
+
+use culprit_core::{BlockingReport, telemetry::*};
+use culprit_model::error::Result;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 #[derive(Debug)]
 pub struct LocalActivityRead {

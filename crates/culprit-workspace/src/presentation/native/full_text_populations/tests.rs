@@ -45,7 +45,7 @@ fn unavailable_and_empty_outputs_remain_distinct_and_do_not_need_a_current_table
     let denied = full_text_populations(&report(FullTextPopulationCase::Denied));
     let empty = full_text_populations(&report(FullTextPopulationCase::Empty));
     assert_ne!(denied, empty);
-    assert!(empty.contains(&culprit_core::t!("view.full_text_populations.empty")));
+    assert!(empty.contains(&culprit_model::t!("view.full_text_populations.empty")));
     let native = full_text_populations(&report(FullTextPopulationCase::Processing));
     assert!(native.contains("2019-12-31T18:00:00.007"));
     assert!(!native.contains("2019-12-31T18:00:00.007Z"));

@@ -5,7 +5,7 @@
 //! - Every front door and every input form (`window`, `window_days`, `window_minutes`, `since`, Workspace reporting,
 //!   and provider reads) rejects out-of-range values with a typed error. Nothing is clamped silently.
 
-use culprit_core::Error;
+use culprit_model::error::Error;
 use culprit_model::window::WindowMinutes;
 pub use culprit_model::window::{MAX_WINDOW_DAYS, MAX_WINDOW_MINUTES, MIN_WINDOW_MINUTES, MINUTES_PER_DAY};
 
@@ -52,7 +52,7 @@ pub fn resolve_parsed(
 }
 
 /// Validate an optional raw minute window passed to Workspace reporting helpers or front doors.
-pub fn validate_optional_minutes(window_minutes: Option<u32>) -> culprit_core::Result<Option<u32>> {
+pub fn validate_optional_minutes(window_minutes: Option<u32>) -> culprit_model::error::Result<Option<u32>> {
     window_minutes
         .map(|minutes| WindowMinutes::from_minutes(minutes).map(WindowMinutes::minutes).map_err(Error::invalid))
         .transpose()
@@ -78,14 +78,14 @@ fn bounded_hours(hours: f64) -> Result<f64, SinceParseError> {
 }
 
 /// Apply the same range to numeric lookbacks from desktop, agent and embedded callers.
-pub fn validate_since_hours(hours: f64) -> culprit_core::Result<f64> {
+pub fn validate_since_hours(hours: f64) -> culprit_model::error::Result<f64> {
     let hidden = culprit_model::REDACTED_PLACEHOLDER;
     bounded_hours(hours).map_err(|error| {
         Error::invalid(match error {
-            SinceParseError::TooLong => culprit_core::t!("model.window_input.too_long", text = hidden),
-            SinceParseError::NotPositive => culprit_core::t!("model.window_input.empty", text = hidden),
+            SinceParseError::TooLong => culprit_model::t!("model.window_input.too_long", text = hidden),
+            SinceParseError::NotPositive => culprit_model::t!("model.window_input.empty", text = hidden),
             SinceParseError::Unreadable | SinceParseError::UnknownUnit => {
-                culprit_core::t!("model.window_input.invalid", text = hidden)
+                culprit_model::t!("model.window_input.invalid", text = hidden)
             }
         })
     })
@@ -96,19 +96,19 @@ pub fn validate_since_hours(hours: f64) -> culprit_core::Result<f64> {
 pub struct WaitSampleDuration(u32);
 
 impl WaitSampleDuration {
-    pub fn local(seconds: u32) -> culprit_core::Result<Self> {
+    pub fn local(seconds: u32) -> culprit_model::error::Result<Self> {
         Self::bounded(seconds, MAX_WAIT_SAMPLE_SECONDS)
     }
 
-    pub fn agent(seconds: u32) -> culprit_core::Result<Self> {
+    pub fn agent(seconds: u32) -> culprit_model::error::Result<Self> {
         Self::bounded(seconds, MAX_AGENT_WAIT_SAMPLE_SECONDS)
     }
 
-    fn bounded(seconds: u32, max: u32) -> culprit_core::Result<Self> {
+    fn bounded(seconds: u32, max: u32) -> culprit_model::error::Result<Self> {
         if (MIN_WAIT_SAMPLE_SECONDS..=max).contains(&seconds) {
             return Ok(Self(seconds));
         }
-        Err(Error::invalid(culprit_core::t!(
+        Err(Error::invalid(culprit_model::t!(
             "engine.workspace.wait_sample_duration",
             min = MIN_WAIT_SAMPLE_SECONDS.to_string(),
             max = max.to_string()
@@ -149,6 +149,8 @@ pub fn parse_since_hours(text: &str) -> Result<f64, SinceParseError> {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::window::{MAX_WINDOW_MINUTES, MINUTES_PER_DAY};
+
     use super::*;
 
     #[test]
@@ -183,14 +185,14 @@ mod tests {
             .add(crate::NewConnection {
                 name: "shop".into(),
                 input: "postgresql://localhost/shop".into(),
-                engine: Some(culprit_core::engine_ids::POSTGRES),
-                auth: Some(culprit_core::AuthKind::NONE),
+                engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
+                auth: Some(culprit_model::AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
         for bad in [0, MAX_WINDOW_MINUTES + 1, u32::MAX] {
             let err = ws.reports().latest("shop", crate::ReportOptions::window(Some(bad))).unwrap_err();
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "latest_report window={bad}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "latest_report window={bad}");
         }
     }
 
@@ -238,7 +240,7 @@ mod tests {
             .add(crate::NewConnection {
                 name: "shop".into(),
                 input: "postgres://reader@fixture.invalid/shop".into(),
-                auth: Some(culprit_core::AuthKind::NONE),
+                auth: Some(culprit_model::AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
@@ -249,12 +251,12 @@ mod tests {
             report.snapshot.id = id.into();
             report.snapshot.connection = "shop".into();
             report.snapshot.options =
-                Some(culprit_core::SnapshotOptions::default().with_window_minutes(minutes).unwrap());
+                Some(culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(minutes).unwrap());
             crate::reports::save_for_connection(&ws, "shop", &report).unwrap();
         }
         assert_eq!(
             ws.reports().latest("shop", crate::ReportOptions::window(Some(0))).unwrap_err().code,
-            culprit_core::ErrorCode::InvalidInput
+            culprit_model::error::ErrorCode::InvalidInput
         );
         assert_eq!(
             ws.reports().latest("shop", crate::ReportOptions::window(Some(1))).unwrap().unwrap().snapshot.id,
@@ -271,7 +273,7 @@ mod tests {
         );
         assert_eq!(
             ws.reports().latest("shop", crate::ReportOptions::window(Some(u32::MAX))).unwrap_err().code,
-            culprit_core::ErrorCode::InvalidInput
+            culprit_model::error::ErrorCode::InvalidInput
         );
     }
 
@@ -292,19 +294,22 @@ mod tests {
             .add(crate::NewConnection {
                 name: "shop".into(),
                 input: "postgres://reader@fixture.invalid/shop".into(),
-                auth: Some(culprit_core::AuthKind::NONE),
+                auth: Some(culprit_model::AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
         let source = ws.agent_read("shop").unwrap();
         for bad in [0, 31, 60, u32::MAX] {
             let error = source.wait_sample(bad).await.unwrap_err();
-            assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
-            assert_eq!(error.message, culprit_core::t!("engine.workspace.wait_sample_duration", min = "1", max = "30"));
+            assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
+            assert_eq!(
+                error.message,
+                culprit_model::t!("engine.workspace.wait_sample_duration", min = "1", max = "30")
+            );
         }
         for bad in [0, 61, u32::MAX] {
             let err = ws.execution().wait_sample("shop", bad).await.unwrap_err();
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "wait_sample seconds={bad}: {err:?}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "wait_sample seconds={bad}: {err:?}");
         }
     }
 
@@ -317,13 +322,13 @@ mod tests {
             .add(crate::NewConnection {
                 name: "shop".into(),
                 input: "postgres://reader@fixture.invalid/shop".into(),
-                auth: Some(culprit_core::AuthKind::NONE),
+                auth: Some(culprit_model::AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
         for bad in [0.0, 0.001, -1.0, f64::MIN_POSITIVE, 1e-320, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 2160.1] {
             let err = ws.execution().deadlocks("shop", bad).await.unwrap_err();
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "deadlocks since_hours={bad}: {err:?}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "deadlocks since_hours={bad}: {err:?}");
         }
     }
 }

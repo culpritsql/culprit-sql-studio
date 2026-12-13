@@ -1,7 +1,15 @@
 use super::fixture::Fixture;
-use culprit_core::{FileKind, FileScope, IoAccounting, ResetMarker, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::resources::{FileIoCounters, FileSize, FileSizeLimit};
+use culprit_model::{
+    FileKind,
+    coverage::SourceState,
+    resources::{FileScope, IoAccounting},
+    time::ResetMarker,
+};
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::capture_fixtures::assert_operational_capture;
 use culprit_workspace::capture_fixtures::file_io::file_io_evidence_cases;
 

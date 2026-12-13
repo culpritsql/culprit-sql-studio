@@ -1,7 +1,10 @@
 use super::*;
 use crate::capture_fixtures::incident_history::IncidentHistoryCase;
 use crate::capture_fixtures::incident_history::incident_history_evidence;
-use culprit_core::{limits::OperationGuard, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::limits::OperationGuard;
+use culprit_model::{CaptureIdentity, CaptureRevision, t};
+use culprit_protocol::{TelemetryStream, reports::incident_history_report::IncidentHistoryReport};
 fn report() -> IncidentHistoryReport {
     let (source, rows) = incident_history_evidence(IncidentHistoryCase::Many);
     let capture = CaptureIdentity {
@@ -53,7 +56,10 @@ fn canonical_tempdb_answer_text_keeps_observed_context_unresolved_causes_and_ind
     assert!(text.contains(&t!("view.tempdb_question.spill")));
     assert!(text.contains(&t!("view.tempdb_question.coverage", state = "partial")));
     assert!(text.contains("2020-01-01T12:00:10Z"));
-    assert_eq!(report.provenance, culprit_core::IncidentHistoryProvenance::ImportedArtifact);
+    assert_eq!(
+        report.provenance,
+        culprit_protocol::reports::incident_history_report::IncidentHistoryProvenance::ImportedArtifact
+    );
 }
 
 #[test]

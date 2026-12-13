@@ -1,19 +1,21 @@
 //! A controlled source/row contract for canonical publication tests; no native readiness/qualification is issued.
-use {
-    super::{
-        CollectionDescription, CollectionTarget, DataIoAccounting, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
-        MssqlReadableResourceHistory, MssqlResourceReplicaRole, NativeIdentity, NativeReadContext,
-        NativeResourceReplicaRole, SampleHistoryHeader, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
-        SourceObservation, SourcePartition, TelemetryRecord,
-    },
-    crate::capture_fixtures::resource_io::resource_io_evidence,
+use super::{
+    CollectionDescription, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, MssqlReadableResourceHistory,
+    MssqlResourceReplicaRole, NativeResourceReplicaRole, SourceObservation, TelemetryRecord,
 };
+use crate::capture_fixtures::resource_io::resource_io_evidence;
+use culprit_model::{
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    resources::DataIoAccounting,
+    time::SourceContinuity,
+};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SampleHistoryHeader, SourcePartition};
 pub fn readable_resource_history_case(member: Option<&str>) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut records) = resource_io_evidence(DataIoAccounting::ComputeLocalSsd);
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
     database.incarnation = Some("11111111-1111-1111-1111-111111111111".into());
     let member = member.map(|id| SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new(database.incarnation.as_ref().unwrap())
             .qualified("kind", "azure-sql-logical-database"),

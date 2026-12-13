@@ -1,15 +1,20 @@
 use super::{
-    ActivityKey, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MaintenanceCommand,
-    MaintenanceProgressSnapshot, NativeActivityIdentity, NativeIdentity, NativeReadContext, PostgresIndexBuildProgress,
-    PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, SharedResourceIdentity, SharedResourceKind,
-    SourcePartition, StateSourceCoverage, YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation, explain, t,
+    FocusedRequestResult, MaintenanceCommand, MaintenanceProgressSnapshot, PostgresIndexBuildProgress,
+    PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, YsqlIndexBuildProgress,
+    YsqlMaintenanceProgressObservation, explain, t,
 };
-use crate::format;
-use crate::{
-    SourceState,
-    facts::{EngineFact, PostgresFact},
-};
+use crate::facts::{EngineFact, PostgresFact};
 use culprit_model::DatabaseIdentity;
+use culprit_model::coverage::SourceState;
+use culprit_model::format;
+use culprit_model::{
+    ActivityKey, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::{
+        FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    },
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 mod waits;
 
@@ -55,10 +60,17 @@ fn snapshot() -> MaintenanceProgressSnapshot {
     MaintenanceProgressSnapshot {
         source: source.into(),
         context: NativeReadContext {
-            target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None).into(),
+            target: DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::POSTGRES,
+                "shop",
+                "fixture.invalid",
+                5432,
+                None,
+            )
+            .into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: crate::engine_ids::POSTGRES,
+                    engine: culprit_portable_roster::engine_ids::POSTGRES,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-cluster"),
                     native: NativeIdentity::new("native-member"),
@@ -98,9 +110,10 @@ fn exact_phase_counts_and_unqualified_locker_pid_do_not_become_resource_or_owner
 fn ysql_table_backfill_estimate_is_not_a_postgresql_heap_fraction() {
     let mut input = snapshot();
     input.context.target =
-        DatabaseIdentity::server(crate::engine_ids::YUGABYTE, "shop", "fixture.invalid", 5433, None).into();
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::YUGABYTE, "shop", "fixture.invalid", 5433, None)
+            .into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut input.context.partition else { panic!() };
-    member.engine = crate::engine_ids::YUGABYTE;
+    member.engine = culprit_portable_roster::engine_ids::YUGABYTE;
     member.kind = SharedResourceKind::Node;
     input.context.database_writable = None;
     input.result.database_writable = None;
@@ -124,7 +137,7 @@ fn ysql_table_backfill_estimate_is_not_a_postgresql_heap_fraction() {
     assert_eq!(report.entries[0].metrics.len(), 2);
     assert_eq!(report.entries[0].metrics[0].text.as_deref(), Some(format::digits("9007199254740993".into()).as_str()));
     assert!(report.limitations.contains(&t!("view.maintenance_progress.limit.ysql")));
-    assert!(report.entries[0].metrics.iter().all(|metric| matches!(metric.unit, crate::Unit::Text)));
+    assert!(report.entries[0].metrics.iter().all(|metric| matches!(metric.unit, culprit_model::Unit::Text)));
 }
 
 #[test]
@@ -148,7 +161,8 @@ fn missing_progress_and_unavailable_source_are_distinct_from_completion() {
     input.result.membership = FocusedRequestMembership::NotObserved;
     let absent = explain(&input, true).unwrap();
     assert!(absent.summary.contains("does not establish completion"));
-    input.coverage = StateSourceCoverage::unavailable(input.source.clone(), crate::ErrorCode::PermissionDenied, None);
+    input.coverage =
+        StateSourceCoverage::unavailable(input.source.clone(), culprit_model::error::ErrorCode::PermissionDenied, None);
     input.result.membership = FocusedRequestMembership::Unavailable;
     let unavailable = explain(&input, true).unwrap();
     assert_eq!(unavailable.source_state, SourceState::Unavailable);

@@ -1,7 +1,8 @@
 //! Open provider source labels are data. Only registered terminology is public.
 //! A single projection keeps each coverage outcome joined to its notes and retained rows.
 use super::labels::DetachedLabels;
-use crate::{CollectorNote, EngineId, Observation, SourceOutcome};
+use crate::Observation;
+use culprit_model::{CollectorNote, EngineId, coverage::SourceOutcome};
 use culprit_model::{SensitiveKind, SourceId, StampLookup};
 
 /// Shared by snapshot redaction and every display projection of a source reference.
@@ -12,7 +13,7 @@ pub fn public_source_name(owner: &EngineId, source: &str) -> bool {
 fn registered_source(owner: &EngineId, native: &dyn crate::engines::NativeEngineSpec, source: &str) -> bool {
     source == owner.as_str()
         || matches!(source, crate::observation::SOURCE_ACQUISITION | crate::observation::PROVIDER_ACQUISITION)
-        || crate::source_id::ALL.iter().any(|id| crate::same_source(id, source))
+        || crate::source_id::ALL.iter().any(|id| culprit_model::coverage::same_source(id, source))
         || native.declares_native_source(source)
         || !native.public_evidence_issues(source).is_empty()
 }
@@ -31,7 +32,10 @@ impl<'a, 's> SourceLabels<'a, 's> {
 
     /// Only published reads occupy local ordinals. If the post-projection check refuses a
     /// read, a second sharing pass will see only the gap and must assign the same labels.
-    pub(crate) fn try_read<T>(&mut self, project: impl FnOnce(&mut Self) -> crate::Result<T>) -> crate::Result<T> {
+    pub(crate) fn try_read<T>(
+        &mut self,
+        project: impl FnOnce(&mut Self) -> culprit_model::error::Result<T>,
+    ) -> culprit_model::error::Result<T> {
         let start = self.detached.len();
         let result = project(self);
         if result.is_err() {
@@ -48,7 +52,7 @@ impl<'a, 's> SourceLabels<'a, 's> {
         database: &str,
         valid: impl Fn(&T, &str) -> bool,
         project: impl FnOnce(&mut T, &mut Self),
-    ) -> crate::Result<()> {
+    ) -> culprit_model::error::Result<()> {
         self.try_read(|labels| {
             if !valid(read, database) {
                 return Err(culprit_protocol::CollectionStop::InvalidPage.error());
@@ -82,8 +86,8 @@ impl<'a, 's> SourceLabels<'a, 's> {
     }
 
     /// A registered key never authorizes retaining the caller's cached text or arguments.
-    fn public_evidence_issue(&self, source: &str, message: Option<&crate::i18n::Message>) -> bool {
-        let Some(crate::i18n::Message::Catalog { key, arguments }) = message else { return false };
+    fn public_evidence_issue(&self, source: &str, message: Option<&culprit_model::i18n::Message>) -> bool {
+        let Some(culprit_model::i18n::Message::Catalog { key, arguments }) = message else { return false };
         if !arguments.is_empty() {
             return false;
         }
@@ -101,11 +105,11 @@ impl<'a, 's> SourceLabels<'a, 's> {
             .any(|declared| culprit_model::i18n::catalog_key_text(*declared) == key)
     }
 
-    pub(super) fn note(&mut self, note: &mut CollectorNote, grammar: &crate::dialect::GrammarProfile) {
+    pub(super) fn note(&mut self, note: &mut CollectorNote, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
         if note.table.is_none() && self.public_evidence_issue(&note.collector, note.message.source()) {
             note.refresh_language();
         } else {
-            note.message.set(crate::message!("core.redact.collection_omitted"));
+            note.message.set(culprit_model::message!("core.redact.collection_omitted"));
         }
         note.collector = self.name(&note.collector);
         note.table = note
@@ -115,10 +119,13 @@ impl<'a, 's> SourceLabels<'a, 's> {
     }
 
     pub(super) fn outcome(&mut self, source: &mut SourceOutcome) {
-        if self.public_evidence_issue(&source.source, source.reason.as_ref().and_then(crate::LocalizedText::source)) {
+        if self.public_evidence_issue(
+            &source.source,
+            source.reason.as_ref().and_then(culprit_model::LocalizedText::source),
+        ) {
             source.refresh_language();
         } else if let Some(reason) = &mut source.reason {
-            reason.set(crate::message!("core.redact.collection_omitted"));
+            reason.set(culprit_model::message!("core.redact.collection_omitted"));
         }
         source.source =
             SourceId::try_from(self.name(&source.source)).expect("a valid source ID or a bounded public label");

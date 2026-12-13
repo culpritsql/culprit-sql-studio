@@ -1,4 +1,5 @@
 //! Real Outbox/Fleet/CAS ownership over controlled native facts; no fixture qualifies production cost.
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness},
@@ -10,6 +11,11 @@ use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::outbox::DiagnosticInputState;
 use culprit_core::telemetry::*;
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_protocol::{
+    CollectionStatus, CollectionTarget, DiagnosticAnalysisStatus, NativeReadContext, NativeSourceReadScope,
+    SourcePartition,
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 mod failures;

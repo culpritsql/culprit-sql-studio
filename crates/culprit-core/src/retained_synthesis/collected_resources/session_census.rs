@@ -6,7 +6,7 @@ pub fn session_census(capture: &EvidenceCapture) -> Result<CollectedSessionCensu
     let original = activity::CapturedActivity::new(capture)?;
     let frame = original.frame()?;
     Ok(CollectedSessionCensusAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(culprit_core::analysis::session_census::explain_frame(&frame)?),
     })
 }

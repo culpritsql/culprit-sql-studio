@@ -1,8 +1,9 @@
 use super::*;
 use culprit_core::evidence::Envelope;
 
-use culprit_core::telemetry::{ExportedRecord, TelemetryStream};
+use culprit_core::telemetry::ExportedRecord;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_protocol::TelemetryStream;
 
 #[tokio::test]
 async fn gold_typed_details_developer_columns_and_partial_shared_originals_use_the_existing_proof_projection() {

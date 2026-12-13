@@ -21,8 +21,3 @@ pub use mssql::{
     cpu_history_candidate, cpu_pool_candidate, cpu_profile_header_is_valid, cpu_profile_observation_fits,
     numa_node_candidate, numa_node_header_is_valid,
 };
-
-pub use culprit_model::native_counters::{
-    CounterNature, CounterRatioGap, CounterRatioIssue, CounterRatioKind, CounterRatioSupport, CounterUnit,
-    MAX_NATIVE_COUNTERS, NativeCounterRatio, NativeCounterSample, NativeCounterSet,
-};

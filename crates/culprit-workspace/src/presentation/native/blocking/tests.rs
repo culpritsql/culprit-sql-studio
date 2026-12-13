@@ -1,7 +1,10 @@
 use super::*;
 use crate::capture_fixtures::blocking::BlockingCase;
 use crate::capture_fixtures::blocking::blocking_evidence;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceState;
+use culprit_model::t;
+use culprit_protocol::ActivityWaitOwner;
 
 fn report(case: BlockingCase) -> BlockingReport {
     let (source, rows) = blocking_evidence(case);

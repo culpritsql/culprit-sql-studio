@@ -4,7 +4,9 @@ use super::operation_error::{DesktopError, DesktopResult};
 use super::presentation::granted;
 use super::reports::requested_window;
 use super::workspace::{Ws, blocking_workspace};
-use culprit_core::{LiveState, Result, SessionActionOutcome, SessionActionRequest};
+use culprit_core::{LiveState, SessionActionRequest};
+use culprit_model::error::Result;
+use culprit_protocol::SessionActionOutcome;
 
 #[tauri::command]
 pub(crate) async fn live(
@@ -44,7 +46,7 @@ pub(crate) async fn dashboard_live(
 }
 
 fn dashboard_live_reply(
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
     reply: culprit_core::DashboardLive,
 ) -> Result<culprit_model::PresentedJson> {
     roster.admit_value(&reply)?;
@@ -55,7 +57,7 @@ fn dashboard_live_reply(
             live.session_census.as_ref().map(|census| &census.context.target),
         ];
         if targets.into_iter().flatten().any(|target| &target.engine() != expected) {
-            return Err(culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source")));
+            return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
         }
     }
     granted(roster, &reply)
@@ -68,7 +70,7 @@ pub(crate) async fn waits(
     name: String,
     window_minutes: Option<u32>,
     report_id: Option<String>,
-) -> Result<Option<culprit_core::WaitsReport>> {
+) -> Result<Option<culprit_model::waits::WaitsReport>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
         ws.reports().waits(
             &name,
@@ -179,13 +181,14 @@ mod tests {
             blocking: None,
         };
         let reply = DashboardLive { dashboard, live: Some(live), error: None };
-        let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+        let excluded =
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let error = dashboard_live_reply(&excluded, reply.clone()).unwrap_err();
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("mssql"));
         let full = culprit_portable_roster::builtin_roster();
         let mismatched = dashboard_live_reply(&full, reply).unwrap_err();
-        assert_eq!(mismatched.message, culprit_core::t!("collection.invalid_source"));
+        assert_eq!(mismatched.message, culprit_model::t!("collection.invalid_source"));
         assert!(mismatched.hint.is_none());
     }
 
@@ -199,13 +202,17 @@ mod tests {
             .add(culprit_workspace::NewConnection {
                 name: "shop".into(),
                 input: "postgres://reader@fixture.invalid/shop".into(),
-                auth: Some(culprit_core::AuthKind::NONE),
+                auth: Some(culprit_model::AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
         for bad in [0.0, 0.001, -1.0, f64::NAN, f64::INFINITY, 2161.0] {
             let err = ws.execution().deadlocks("shop", bad).await.unwrap_err();
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "desktop deadlocks since_hours={bad}: {err:?}");
+            assert_eq!(
+                err.code,
+                culprit_model::error::ErrorCode::InvalidInput,
+                "desktop deadlocks since_hours={bad}: {err:?}"
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

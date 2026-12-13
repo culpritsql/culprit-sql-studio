@@ -1,4 +1,5 @@
 //! Selected trusted native execution, exact local issuance and per-connection restoration share existing owners.
+
 use super::*;
 use crate::collector::outbox::{
     CompletedCaptureBudget, NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationRequest,
@@ -6,6 +7,8 @@ use crate::collector::outbox::{
 };
 use crate::{ProviderRegistration, RecipeQualificationIssuer};
 use culprit_core::{RecipeQualificationSummary, telemetry::*};
+use culprit_model::{CaptureIdentity, error::Result, error_detail::CollectionStop};
+use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use std::time::Instant;
 
 impl Workspace {
@@ -167,7 +170,7 @@ impl Workspace {
                 let mut summary = binding.summary()?;
                 if binding.is_active() && Some(binding.route_revision()) != route.as_deref() {
                     summary.state = culprit_core::RecipeQualificationState::Refused;
-                    summary.gaps.push(culprit_core::RecipeQualificationGap::ConnectionChanged);
+                    summary.gaps.push(culprit_protocol::RecipeQualificationGap::ConnectionChanged);
                 }
                 Ok(summary)
             })
@@ -235,8 +238,8 @@ impl NativeQualificationSource for LiveIssuer<'_> {
         Ok(decision)
     }
 }
-fn invalid() -> culprit_core::Error {
-    culprit_core::Error::invalid(culprit_core::t!("engine.registry.invalid_qualification"))
+fn invalid() -> culprit_model::error::Error {
+    culprit_model::error::Error::invalid(culprit_model::t!("engine.registry.invalid_qualification"))
 }
 #[cfg(test)]
 mod tests;

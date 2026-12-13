@@ -5,18 +5,20 @@ use super::{
 };
 use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;
-use crate::key;
 use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
 use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    ActivityClient, CollectionDescription, CompilerAdmissionSnapshot, ExecutionGrantState, ExportedRecord,
-    MappedPageTarget, PageTaskHolderRelation, PageWaitObservation, PageWaitRelation, PageWaitRequestState,
-    PageWaitTargetKind, PageWriterRelation, SourceObservation,
+    CollectionDescription, CompilerAdmissionSnapshot, ExecutionGrantState, ExportedRecord, MappedPageTarget,
+    PageTaskHolderRelation, PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind,
+    PageWriterRelation, SourceObservation,
 };
-use crate::{EngineAccess, TaskSpaceExplanation, TaskSpaceReport};
+use crate::{TaskSpaceExplanation, TaskSpaceReport};
+use culprit_model::engine_access::EngineAccess;
+use culprit_model::key;
 use culprit_model::locate_error;
+use culprit_model::plan::ActivityClient;
 use culprit_model::{
     i18n::{Message, ReportText},
     message,

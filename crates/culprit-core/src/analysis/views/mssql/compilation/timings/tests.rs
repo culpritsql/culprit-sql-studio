@@ -1,8 +1,6 @@
 use super::super::tests::{explain_native as explain, native, observation};
-use crate::{
-    SourceOutcome, SourceState,
-    telemetry::{MssqlCompilationStage, MssqlCompilationTimings},
-};
+use crate::telemetry::{MssqlCompilationStage, MssqlCompilationTimings};
+use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::t;
 
 #[test]

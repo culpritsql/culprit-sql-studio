@@ -2,6 +2,8 @@ use super::super::{render_granted_fixture_report, render_redacted_fixture_report
 use super::HistoricalSourceOverhead;
 use crate::reports::fixtures::ReportFixture;
 use culprit_core::{RecordedSourceAcquisition, SourceOverheadEvidence, telemetry::*};
+use culprit_model::{CaptureIdentity, plan::digest};
+use culprit_protocol::CollectionStatus;
 fn report() -> culprit_core::Report {
     serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json")))
         .unwrap()
@@ -29,11 +31,11 @@ fn saved_metadata_projection_reinterprets_original_markers_without_trusting_cach
     let mut report = report();
     report.put_shared_fixture(culprit_core::SharedDetail::SourceAcquisitions(vec![cached()]));
     report.snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Unavailable {
-        reason: culprit_core::message!("view.source_overhead.initial_missing"),
+        reason: culprit_model::message!("view.source_overhead.initial_missing"),
     }]);
     let value = render_granted_fixture_report(&report).unwrap();
     assert_eq!(value["source_acquisitions"][0]["kind"], "unavailable");
-    assert_eq!(value["source_acquisitions"][0]["reason"], culprit_core::t!("view.source_overhead.initial_missing"));
+    assert_eq!(value["source_acquisitions"][0]["reason"], culprit_model::t!("view.source_overhead.initial_missing"));
     assert!(value["source_acquisitions"][0].get("report").is_none());
     assert!(!value.to_string().contains("2020-01-01"));
 }
@@ -44,7 +46,7 @@ fn cached_available_metadata_without_original_cannot_supply_measurements_and_unr
     report.put_shared_fixture(culprit_core::SharedDetail::SourceAcquisitions(vec![cached()]));
     let value = render_granted_fixture_report(&report).unwrap();
     assert_eq!(value["source_acquisitions"][0]["kind"], "unavailable");
-    assert_eq!(value["source_acquisitions"][0]["reason"], culprit_core::t!("view.source_overhead.invalid_saved"));
+    assert_eq!(value["source_acquisitions"][0]["reason"], culprit_model::t!("view.source_overhead.invalid_saved"));
     assert!(!value.to_string().contains("cached-opaque"));
     report.put_shared_fixture(culprit_core::SharedDetail::SourceAcquisitions(Vec::new()));
     let value = render_granted_fixture_report(&report).unwrap();

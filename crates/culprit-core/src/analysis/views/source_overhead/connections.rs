@@ -1,6 +1,8 @@
 //! Source acquisition observations describe this capture route, never application connectivity or native cause.
-use crate::{SourceConnectionExplanation, telemetry::*};
+
+use culprit_model::reports::source_overhead::SourceConnectionExplanation;
 use culprit_model::{format, t};
+use culprit_protocol::{ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork};
 pub(super) fn explain(work: &ReadConnectionWork, scope: super::WorkScope) -> SourceConnectionExplanation {
     let mut limitations = vec![
         match scope {
@@ -85,14 +87,14 @@ fn outcome(value: &ReadConnectionOutcome) -> String {
         ReadConnectionOutcome::Redirected => t!("view.source_overhead.connection.outcome.redirected"),
         ReadConnectionOutcome::Failed { code, native_code: Some(native) } => t!(
             "view.source_overhead.connection.outcome.native_error",
-            code = crate::wire_name(code),
+            code = culprit_model::wire_name(code),
             native = format::digits(native.to_string())
         ),
         ReadConnectionOutcome::Failed { code, native_code: None } => {
-            t!("view.source_overhead.connection.outcome.error", code = crate::wire_name(code))
+            t!("view.source_overhead.connection.outcome.error", code = culprit_model::wire_name(code))
         }
         ReadConnectionOutcome::Stopped { reason } => {
-            t!("view.source_overhead.connection.outcome.stopped", reason = crate::wire_name(reason))
+            t!("view.source_overhead.connection.outcome.stopped", reason = culprit_model::wire_name(reason))
         }
         ReadConnectionOutcome::Unconfirmed => t!("view.source_overhead.connection.outcome.unconfirmed"),
     }

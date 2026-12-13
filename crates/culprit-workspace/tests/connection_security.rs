@@ -1,10 +1,14 @@
 use async_trait::async_trait;
-use culprit_core::Secret;
-use culprit_core::engine_ids;
-use culprit_core::{
-    AuthKind, ConnectionSecurity, EngineId, Environment, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider,
-    Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions,
+use culprit_core::{ConnectionSecurity, LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_model::Secret;
+use culprit_model::{
+    AuthKind, EngineId, Environment, ServerInfo,
+    error::{Error, ErrorCode, Result},
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids;
 use culprit_workspace::{
     ConnectionSettings, NewConnection, Workspace,
     secrets::{Memory, SecretStore},
@@ -42,7 +46,7 @@ impl Drop for Probe {
 
 #[async_trait]
 impl Provider for Probe {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -148,7 +152,7 @@ async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_
     };
     let settings = ConnectionSettings { environment: Environment::Staging, security: Some(security) };
     let expected = serde_json::to_value(
-        Error::invalid(culprit_core::t!("core.connection_security.unsupported_certificate_options"))
+        Error::invalid(culprit_model::t!("core.connection_security.unsupported_certificate_options"))
             .with_hint("Remove ssl-ca, or choose a TLS mode that uses a CA certificate."),
     )
     .unwrap();
@@ -570,7 +574,7 @@ fn seed_legacy_tls(ws: &Workspace, valid_input: &str, legacy: &NewConnection) {
 
 fn assert_unsupported_certificates(error: Error) {
     assert_eq!(error.code, ErrorCode::InvalidInput);
-    assert_eq!(error.message, culprit_core::t!("core.connection_security.unsupported_certificate_options"));
+    assert_eq!(error.message, culprit_model::t!("core.connection_security.unsupported_certificate_options"));
 }
 
 #[tokio::test]
@@ -826,7 +830,7 @@ async fn legacy_sql_server_tls_spellings_parse_test_save_and_reopen_with_the_ove
 
 #[test]
 fn raw_and_structured_certificate_refusals_name_the_option_in_english() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let home = tempfile::tempdir().unwrap();
         let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
         let mut hints = Vec::new();
@@ -1185,7 +1189,7 @@ async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or
                 .probe(
                     culprit_workspace::ProbeRequest::Ssh {
                         name: name,
-                        ssh: Some(culprit_core::SshConfig {
+                        ssh: Some(culprit_protocol::connection::SshConfig {
                             destination: "canary-bastion.invalid".into(),
                             port: None,
                             identity_file: None,
@@ -1241,7 +1245,7 @@ fn with_provider_rejects_engine_mismatch_and_excluded_roster_engines() {
         .err()
         .expect("with_provider(POSTGRES, mssql_reg) must fail closed");
     assert_eq!(mismatch.code, ErrorCode::InvalidInput);
-    assert_eq!(mismatch.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(mismatch.message, culprit_model::t!("collection.invalid_source"));
 
     let subset_roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
     let pg_reg = culprit_workspace::ProviderRegistration::new(
@@ -1362,8 +1366,8 @@ fn duplicate_provider_registration_uses_dedicated_message_distinct_from_invalid_
         .unwrap()
     };
 
-    let duplicate_msg = culprit_core::t!("engine.registry.duplicate_provider");
-    let invalid_qual_msg = culprit_core::t!("engine.registry.invalid_qualification");
+    let duplicate_msg = culprit_model::t!("engine.registry.duplicate_provider");
+    let invalid_qual_msg = culprit_model::t!("engine.registry.invalid_qualification");
     assert_ne!(duplicate_msg, "engine.registry.duplicate_provider", "duplicate_provider catalog key must exist");
     assert_ne!(duplicate_msg, invalid_qual_msg);
 
@@ -1390,7 +1394,7 @@ fn duplicate_provider_registration_uses_dedicated_message_distinct_from_invalid_
 
     let invalid_qual = make_reg()
         .with_builtin_safety(
-            culprit_core::ComponentVersion { component: String::new(), version: None, revision: None },
+            culprit_model::ComponentVersion { component: String::new(), version: None, revision: None },
             Arc::new(|_| Ok(false)),
         )
         .err()

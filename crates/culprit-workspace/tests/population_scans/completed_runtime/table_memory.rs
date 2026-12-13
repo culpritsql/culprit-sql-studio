@@ -1,6 +1,8 @@
 use super::*;
 use culprit_core::Report;
 use culprit_core::reports::mssql::TableMemoryReport;
+use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
+use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalSnapshotAnalysis;
 use culprit_workspace::capture_fixtures::table_memory::TableMemoryCase;
 use culprit_workspace::capture_fixtures::table_memory::table_memory_evidence;
@@ -23,7 +25,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(&read.description, source);
     assert_eq!(reports(report)[0].original.as_ref().unwrap().context, read.context().unwrap());
     assert_eq!(reports(report)[0].source.state, source.observation.snapshot().unwrap().sources[0].state);
-    assert!(reports(report)[0].limitations.contains(&culprit_core::t!("view.table_memory.limit.historical")));
+    assert!(reports(report)[0].limitations.contains(&culprit_model::t!("view.table_memory.limit.historical")));
     assert_eq!(
         culprit_core::facts::mssql::table_memory(report.evidence.as_ref().unwrap().collected.as_ref().unwrap()),
         culprit_core::facts::mssql::table_memory(&report.snapshot)
@@ -198,7 +200,7 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
     let original = captured.read(ScanAttachment::TABLE_MEMORY).await;
     let report = attach(&workspace, "shop", ScanAttachment::TABLE_MEMORY, original).await.unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )

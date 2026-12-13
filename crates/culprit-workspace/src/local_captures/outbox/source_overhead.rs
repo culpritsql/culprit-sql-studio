@@ -1,10 +1,13 @@
 //! The metadata route neither requires complete native rows nor opens result streams.
+
 use super::*;
 use crate::collector::outbox::InspectedCaptureManifest;
 use culprit_core::{
     CapturedSourceAcquisition, HistoricalSourceOverhead, RecordedSourceAcquisition, SourceAcquisitionSeal,
-    SourceOverheadEvidence, message,
+    SourceOverheadEvidence,
 };
+use culprit_model::error::Result;
+use culprit_model::message;
 
 impl OutboxCaptureReader {
     pub(super) fn metadata_projection(

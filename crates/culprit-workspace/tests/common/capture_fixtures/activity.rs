@@ -1,14 +1,21 @@
-use culprit_core::{ObservedWaitResource, WaitResourceKind};
+use super::{
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityWait, CollectionDescription, ExportedRecord,
+    ObjectDefinitionFact, SourceObservation, TelemetryRecord,
+};
+use crate::capture_fixtures::object_definitions::parameters::{ParameterEvidenceCase, parameter_evidence};
 use culprit_model::MeasurementScope;
-use {
-    super::{
-        ActivityBlockingStatus, ActivityClient, ActivityCounters, ActivityFrameEvidence, ActivityFrameRow, ActivityKey,
-        ActivityObservation, ActivityPopulation, ActivityScopeBasis, ActivitySnapshotDescription, ActivityWait,
-        ActivityWaitOwner, CollectionDescription, CollectionStop, DefinitionPayload, ExportedRecord,
-        NativeActivityIdentity, NativeIdentity, ObjectDefinitionFact, PayloadUnavailable, SourceContinuity,
-        SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, UnknownWaitOwner,
-    },
-    crate::capture_fixtures::object_definitions::parameters::{ParameterEvidenceCase, parameter_evidence},
+use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::NativeIdentity,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, SourcePartition,
+    UnknownWaitOwner, activity::ActivityCounters,
 };
 
 pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation {
@@ -66,7 +73,10 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
     }
 }
 
-pub fn activity_observation_sql(sql: &str, grammar: &culprit_core::dialect::GrammarProfile) -> ActivityObservation {
+pub fn activity_observation_sql(
+    sql: &str,
+    grammar: &culprit_model::dialect::grammar::GrammarProfile,
+) -> ActivityObservation {
     let mut row = activity_observation(DefinitionPayload::sql_with_grammar(sql, grammar));
     row.statement_maintenance = Some(culprit_model::StatementMaintenance::classify_for_grammar(sql, grammar));
     row
@@ -74,10 +84,10 @@ pub fn activity_observation_sql(sql: &str, grammar: &culprit_core::dialect::Gram
 
 /// Complete metadata, incomplete native coverage and genuinely empty/unavailable sources stay distinct.
 pub fn activity_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut first = activity_observation_sql(
         "SELECT payload FROM dbo.orders WHERE tenant_id=9264 AND token='private-activity-canary'",
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
     first.request_counters.as_mut().unwrap().page_server_reads = Some("9007199254740993".into());
     first.waiting_on_lock = Some(true);
@@ -222,9 +232,9 @@ pub fn scalar_blocking_activity_evidence() -> (CollectionDescription, Vec<Teleme
 
 fn frame(native_rows: u32, epoch: Option<String>, coverage: StateSourceCoverage) -> CollectionDescription {
     let description = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "db",
             "fixture.invalid",
             1433,

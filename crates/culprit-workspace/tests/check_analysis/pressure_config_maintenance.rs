@@ -4,9 +4,15 @@
 use std::sync::Arc;
 
 use culprit_core::{
-    Actionability, CatalogObjectRef, Check, CheckInfo, CleanupHolder, Finding, OpenTransaction, PlanCacheUse, Pressure,
-    Report, Setting, Severity, Signal, SignalScope, SignalUnit, SnapshotDraft as Snapshot, StatementTemporaryWork,
-    StatisticsInfo, TableStorage, Unit, WaitStat,
+    Check, Finding, PlanCacheUse, Pressure, Report, SnapshotDraft as Snapshot, StatementTemporaryWork, TableStorage,
+    WaitStat,
+};
+use culprit_model::{
+    Severity, Unit,
+    catalog::{Setting, StatisticsInfo},
+    finding::{Actionability, CatalogObjectRef, CheckInfo},
+    resources::{CleanupHolder, OpenTransaction, Signal, SignalUnit},
+    waits::SignalScope,
 };
 
 fn snapshot(name: &str) -> Snapshot {
@@ -38,7 +44,7 @@ impl Check for MaintenanceExtension {
             id: self.0.check.clone(),
             title: self.0.title.clone(),
             category: self.0.category,
-            engines: vec![culprit_core::engine_ids::POSTGRES],
+            engines: vec![culprit_portable_roster::engine_ids::POSTGRES],
             requires: vec![],
             description: String::new(),
         }
@@ -47,8 +53,8 @@ impl Check for MaintenanceExtension {
     fn run_in(
         &self,
         _: &Snapshot,
-        _engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        _engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
         vec![self.0.clone()]
     }
@@ -63,7 +69,7 @@ fn extension(detector: &str, subject: &str, references: Vec<CatalogObjectRef>, s
         builtin
             .run_in(
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -525,7 +531,7 @@ fn planner_cost_constants_alone_never_request_a_database_wide_change() {
             let server = &mut s.server;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
             let owner = roster.require(&server.engine).unwrap();
-            server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
+            server.set_platform_in(Some(culprit_model::platform::Platform::AmazonRds), owner).unwrap()
         };
         set(&mut s, "random_page_cost", random);
         set(&mut s, "seq_page_cost", sequential);
@@ -758,7 +764,7 @@ fn every_config_finding_says_how_to_verify_it() {
         let server = &mut pg.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AmazonRds), owner).unwrap()
     };
     set(&mut pg, "random_page_cost", "4");
     set(&mut pg, "seq_page_cost", "1");
@@ -914,7 +920,7 @@ fn a_slot_holding_vacuum_back_joins_its_replica_finding() {
         include_str!("inputs/inactive-slot.json"),
         OpenTransaction {
             session: "analytics_slot".into(),
-            activity: culprit_core::TransactionActivity::SlotInactive,
+            activity: culprit_model::resources::TransactionActivity::SlotInactive,
             holder: CleanupHolder::ReplicationSlot,
             xid_age: Some(5_000_000.0),
             ..OpenTransaction::default()
@@ -971,7 +977,7 @@ fn network_waits_do_not_hide_a_heavy_query_without_an_exclusive_causal_measureme
         "accumulated network waits do not explain elapsed query time"
     );
     let net = find(&r.findings, &format!("network-wait:{id}")).expect("the network finding");
-    assert!(net.metrics.iter().any(|m| m.unit == culprit_core::Unit::Ms && m.value > 0.0));
+    assert!(net.metrics.iter().any(|m| m.unit == culprit_model::Unit::Ms && m.value > 0.0));
     assert!(net.impact.db_time_share.is_none(), "worker wait time is not a share of database elapsed time");
 }
 
@@ -1052,7 +1058,7 @@ fn pg_stat_statements_evictions_close_only_once_the_raised_room_has_had_time_to_
 
 /// `taken_at` moved by whole days, for a previous scan's timestamp (`2026-10-11T11:54:21Z` style).
 fn chrono_like(taken_at: &str, days: i64) -> String {
-    let epoch = culprit_core::format::epoch_seconds(taken_at).expect("a timestamp") as i64 + days * 86_400;
+    let epoch = culprit_model::format::epoch_seconds(taken_at).expect("a timestamp") as i64 + days * 86_400;
     let (day, secs) = (epoch.div_euclid(86_400), epoch.rem_euclid(86_400));
     // Civil date from days since 1970 (Howard Hinnant's algorithm).
     let z = day + 719_468;

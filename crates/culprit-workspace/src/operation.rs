@@ -1,8 +1,8 @@
 //! One cancellation boundary for interactive provider futures. Dropping the operation drops the driver/session;
 //! providers that launch native work keep an OperationGuard in their caller and pass its handle to that work.
 
-use culprit_core::{
-    Result,
+use culprit_model::{
+    error::Result,
     limits::{QUERY_TIMEOUT, timeout_error},
 };
 use std::{future::Future, sync::Arc, time::Duration};
@@ -41,15 +41,18 @@ async fn run_blocking<T: Send + 'static>(
     if let Some(request) = &request {
         request.require_worker();
     }
-    let guard = culprit_core::limits::OperationGuard::new(QUERY_TIMEOUT)?;
+    let guard = culprit_model::limits::OperationGuard::new(QUERY_TIMEOUT)?;
     let handle = guard.handle();
     let permit = tokio::time::timeout(handle.remaining(), permits.acquire_owned())
         .await
         .map_err(|_| {
-            culprit_core::Error::new(culprit_core::ErrorCode::Timeout, culprit_core::t!("engine.operation.busy"))
+            culprit_model::error::Error::new(
+                culprit_model::error::ErrorCode::Timeout,
+                culprit_model::t!("engine.operation.busy"),
+            )
         })?
-        .map_err(|_| culprit_core::Error::internal(culprit_core::t!("engine.operation.unavailable")))?;
-    let language = culprit_core::i18n::LanguageContext::current();
+        .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("engine.operation.unavailable")))?;
+    let language = culprit_model::i18n::LanguageContext::current();
     tokio::task::spawn_blocking(move || {
         language.run(move || {
             let _permit = permit;
@@ -62,7 +65,7 @@ async fn run_blocking<T: Send + 'static>(
         })
     })
     .await
-    .map_err(|_| culprit_core::Error::internal(culprit_core::t!("engine.operation.stopped")))?
+    .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("engine.operation.stopped")))?
 }
 
 pub(crate) async fn run<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
@@ -75,6 +78,8 @@ pub(crate) async fn within<T>(timeout: Duration, future: impl Future<Output = Re
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::error::Result;
+
     use super::*;
     use std::sync::{
         Arc,
@@ -97,10 +102,11 @@ mod tests {
         })
         .await
         .unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::Timeout);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::Timeout);
         assert!(dropped.load(Ordering::Acquire));
-        let error = run(async { Err::<(), _>(culprit_core::Error::invalid("bad statement")) }).await.unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        let error =
+            run(async { Err::<(), _>(culprit_model::error::Error::invalid("bad statement")) }).await.unwrap_err();
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     }
 
     #[tokio::test]
@@ -124,11 +130,11 @@ mod tests {
         let error = within(Duration::from_millis(20), async {
             tokio::time::sleep(Duration::from_millis(12)).await;
             tokio::time::sleep(Duration::from_millis(12)).await;
-            Ok::<_, culprit_core::Error>(())
+            Ok::<_, culprit_model::error::Error>(())
         })
         .await
         .unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::Timeout);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::Timeout);
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -140,7 +146,7 @@ mod tests {
             let _ = started.send(());
             waiting
                 .recv_timeout(Duration::from_secs(2))
-                .map_err(|_| culprit_core::Error::internal("worker release timed out"))?;
+                .map_err(|_| culprit_model::error::Error::internal("worker release timed out"))?;
             Ok(7)
         }));
         ready.await.unwrap();

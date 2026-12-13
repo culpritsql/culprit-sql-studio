@@ -1,4 +1,7 @@
 //! Existing fleet admission owns targeted work; offline evidence never grants native authority by itself.
+
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{CollectionStatus, CollectionSubject};
 mod evidence;
 mod execution;
 mod planning;

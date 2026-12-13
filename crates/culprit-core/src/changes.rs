@@ -7,29 +7,20 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::model::{EngineId, TimelineSource};
-
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::changes::{
-    ChangeRequest, ChangeStatus, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, PlanSwitch, QueryChange,
-    QueryPeriods, dated_time, epoch, headline_in, iso, range_times, resolve, run_time, short_time, sql_timestamp,
-    times,
-};
+use culprit_model::{EngineId, workload::TimelineSource};
 
 mod telemetry_changes {
-    use super::{
-        CompareOptions, Deserialize, EngineId, Period, PeriodData, PeriodStats, QueryChange, Serialize, TS,
-        TimelineSource,
-    };
+    use super::{Deserialize, EngineId, Serialize, TS, TimelineSource};
+    use culprit_model::changes::{CompareOptions, Period, PeriodData, PeriodStats, QueryChange};
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
+    #[derive(culprit_model::EngineOwners)]
     pub struct Changes {
         pub connection: String,
         pub engine: EngineId,
         pub source: TimelineSource,
-        pub population: Option<crate::telemetry::NativeIdentity>,
+        pub population: Option<culprit_model::identity::NativeIdentity>,
         pub baseline: Period,
         pub recent: Period,
         pub baseline_total: PeriodStats,
@@ -57,7 +48,7 @@ mod telemetry_changes {
 
     pub fn compare_in(
         connection: &str,
-        engine: crate::ResolvedEngine,
+        engine: culprit_model::ResolvedEngine,
         data: PeriodData,
         options: &CompareOptions,
     ) -> Changes {
@@ -91,16 +82,16 @@ mod telemetry_changes {
     #[cfg(test)]
     mod tests {
         use super::{TimelineSource, compare_in};
-        use crate::{format, t};
         use culprit_model::changes::{
             ChangeStatus, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, PlanSwitch, QueryChange,
             QueryPeriods, dated_time, headline_in, run_time, short_time, times,
         };
+        use culprit_model::{format, t};
 
         #[test]
         fn unknown_periods_are_not_read_as_no_executions() {
             let roster = culprit_portable_roster::builtin_roster();
-            let engine = roster.require(&crate::engines::ids::SQLITE).unwrap();
+            let engine = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
             let compare = |baseline| {
                 let query = QueryPeriods {
                     query_id: "one-query".into(),
@@ -155,8 +146,9 @@ mod telemetry_changes {
 
         #[test]
         fn terminal_history_uses_the_admitted_owners_coverage_and_gap_wording() {
-            let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::CLICKHOUSE]).unwrap();
-            let engine = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
+            let engine = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap();
             let mut input = data(vec![query("orders", None, Some(stats(100.0, 3.0)))], 0.4);
             input.source = TimelineSource::TerminalQueryLog;
             let comparison = compare_in("shop", engine, input, &CompareOptions::default());
@@ -196,10 +188,11 @@ mod telemetry_changes {
 
         #[test]
         fn statuses_follow_the_rules() {
-            let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
             let changes = crate::changes::compare_in(
                 "shop",
-                crate::test_support::engine(&roster, &crate::engine_ids::MSSQL),
+                crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL),
                 data(
                     vec![
                         query("slower", Some(stats(100.0, 2.0)), Some(stats(120.0, 8.2))),
@@ -232,11 +225,12 @@ mod telemetry_changes {
 
         #[test]
         fn a_missing_baseline_is_never_zero() {
-            let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
             let only_recent = vec![query("new", None, Some(stats(50.0, 3.0)))];
             let changes = crate::changes::compare_in(
                 "shop",
-                crate::test_support::engine(&roster, &crate::engine_ids::MSSQL),
+                crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL),
                 data(only_recent, 0.2),
                 &CompareOptions::default(),
             );
@@ -246,12 +240,13 @@ mod telemetry_changes {
 
         #[test]
         fn untracked_queries_are_not_comparable() {
-            let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
             let mut q = query("seen-late", None, Some(stats(80.0, 3.0)));
             q.untracked = Some("Culprit's earlier scans didn't track it".into());
             let changes = crate::changes::compare_in(
                 "shop",
-                crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES),
+                crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES),
                 data(vec![q], 1.0),
                 &CompareOptions::default(),
             );
@@ -261,13 +256,14 @@ mod telemetry_changes {
 
         #[test]
         fn short_periods_report_what_was_measured() {
-            let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
             let mut d = data(vec![query("q", Some(stats(100.0, 1.0)), Some(stats(100.0, 3.0)))], 1.0);
             d.baseline = Period { start: "2026-10-11T10:00:00Z".into(), end: "2026-10-11T10:00:02Z".into() };
             d.recent = Period { start: "2026-10-11T10:00:02Z".into(), end: "2026-10-11T10:00:05Z".into() };
             let changes = crate::changes::compare_in(
                 "shop",
-                crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES),
+                crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES),
                 d,
                 &CompareOptions::default(),
             );
@@ -279,7 +275,7 @@ mod telemetry_changes {
         #[test]
         fn changes_say_what_happened_in_english() {
             let roster = culprit_portable_roster::builtin_roster();
-            let postgres = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES);
+            let postgres = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES);
             let mut out = Vec::new();
             for status in [
                 ChangeStatus::Regressed,
@@ -349,15 +345,15 @@ mod telemetry_changes {
                 }
             }
             for (engine, source) in [
-                (crate::engine_ids::MSSQL, TimelineSource::IntervalHistory),
-                (crate::engine_ids::POSTGRES, TimelineSource::Scans),
-                (crate::engine_ids::MYSQL, TimelineSource::SlowLog),
+                (culprit_portable_roster::engine_ids::MSSQL, TimelineSource::IntervalHistory),
+                (culprit_portable_roster::engine_ids::POSTGRES, TimelineSource::Scans),
+                (culprit_portable_roster::engine_ids::MYSQL, TimelineSource::SlowLog),
             ] {
                 for c in &cases {
                     out.push(format!(
                         "{engine:?} {source:?} {:?}: {}",
                         c.status,
-                        crate::changes::headline_in(
+                        culprit_model::changes::headline_in(
                             c,
                             crate::test_support::engine(&roster, &engine).spec(),
                             source,
@@ -368,9 +364,9 @@ mod telemetry_changes {
             }
             // The whole workload, with each source's coverage and each trend.
             for (engine, source) in [
-                (crate::engine_ids::MSSQL, TimelineSource::IntervalHistory),
-                (crate::engine_ids::POSTGRES, TimelineSource::Scans),
-                (crate::engine_ids::MYSQL, TimelineSource::SlowLog),
+                (culprit_portable_roster::engine_ids::MSSQL, TimelineSource::IntervalHistory),
+                (culprit_portable_roster::engine_ids::POSTGRES, TimelineSource::Scans),
+                (culprit_portable_roster::engine_ids::MYSQL, TimelineSource::SlowLog),
             ] {
                 let mut d = data(vec![query("q", Some(stats(100.0, 1.0)), Some(stats(100.0, 3.0)))], 0.4);
                 d.source = source;
@@ -526,8 +522,9 @@ not a time: not a time | not a time
 
         #[test]
         fn plan_switches_are_named() {
-            let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-            let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
+            let roster =
+                culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+            let mssql = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
             let mut q = query("q", Some(stats(100.0, 2.0)), Some(stats(100.0, 8.6)));
             q.plans = vec![
                 PlanPeriods {
@@ -564,12 +561,13 @@ not a time: not a time | not a time
 
         #[test]
         fn native_intervals_keep_their_own_unobserved_query_and_coverage_meaning() {
-            let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
             let mut measured = data(vec![query("unobserved", None, Some(stats(100.0, 3.0)))], 0.4);
             measured.source = TimelineSource::NativeIntervals;
             let changes = crate::changes::compare_in(
                 "",
-                crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES),
+                crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES),
                 measured,
                 &CompareOptions::default(),
             );

@@ -33,7 +33,9 @@ impl<'a> SessionContext<'a> {
     }
 }
 
-pub(in super::super) fn fields(sessions: &[&ClientSession<'_>]) -> Vec<crate::SessionCensusField> {
+pub(in super::super) fn fields(
+    sessions: &[&ClientSession<'_>],
+) -> Vec<culprit_protocol::reports::session_census_report::SessionCensusField> {
     let physical_reads = sum(sessions, |session| session.recent.as_ref()?.physical_reads);
     let clients = sessions.iter().filter_map(|session| session.recent.as_ref()).collect::<Vec<_>>();
     let logins = clients.iter().filter_map(|context| context.login).collect::<BTreeSet<_>>();

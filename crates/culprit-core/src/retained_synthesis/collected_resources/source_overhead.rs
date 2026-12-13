@@ -1,6 +1,8 @@
 //! Source-read overhead is already in the authenticated capture manifest; native records need not be reread.
 use crate::evidence::EvidenceCaptureMetadata;
-use crate::{CollectedSourceOverheadAnalysis, Result, SourceOverheadEvidence, t, telemetry::CollectionStatus};
+use crate::{CollectedSourceOverheadAnalysis, SourceOverheadEvidence};
+use culprit_model::{error::Result, t};
+use culprit_protocol::CollectionStatus;
 
 pub fn source_overhead(metadata: &EvidenceCaptureMetadata) -> Result<CollectedSourceOverheadAnalysis> {
     source_overhead_impl(metadata, None)
@@ -8,14 +10,14 @@ pub fn source_overhead(metadata: &EvidenceCaptureMetadata) -> Result<CollectedSo
 
 pub fn source_overhead_in(
     metadata: &EvidenceCaptureMetadata,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<CollectedSourceOverheadAnalysis> {
     source_overhead_impl(metadata, Some(roster))
 }
 
 fn source_overhead_impl(
     metadata: &EvidenceCaptureMetadata,
-    roster: Option<&crate::Roster>,
+    roster: Option<&culprit_model::Roster>,
 ) -> Result<CollectedSourceOverheadAnalysis> {
     if let Some(roster) = roster {
         roster.admit_value(metadata.source())?;
@@ -37,7 +39,7 @@ fn source_overhead_impl(
         recovery_manifest_sha256: metadata.recovery_manifest_sha256().into(),
         capture_manifest_sha256: metadata.capture_manifest_sha256().into(),
         read_gaps: metadata.gaps().to_vec(),
-        metrics: crate::retained_synthesis::collected_context::read_metrics(metadata.metrics()),
+        metrics: culprit_evidence::original_projection::context::read_metrics(metadata.metrics()),
         report,
     })
 }

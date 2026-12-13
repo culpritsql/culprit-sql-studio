@@ -45,8 +45,12 @@ impl DetailCoverage {
 impl SharedDetail {
     pub(super) fn coverage(&self) -> Result<DetailCoverage> {
         match self {
-            Self::SourceAcquisitions(_) => Ok(DetailCoverage::new(crate::message!("view.source_overhead.title"))),
-            Self::ProviderAcquisition(_) => Ok(DetailCoverage::new(crate::message!("view.provider_acquisition.title"))),
+            Self::SourceAcquisitions(_) => {
+                Ok(DetailCoverage::new(culprit_model::message!("view.source_overhead.title")))
+            }
+            Self::ProviderAcquisition(_) => {
+                Ok(DetailCoverage::new(culprit_model::message!("view.provider_acquisition.title")))
+            }
             Self::WaitCounters(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
                 coverage.outcomes(&item.sources);
@@ -112,8 +116,8 @@ impl NativeDetail {
                 let mut coverage = DetailCoverage::from_reports(items, |item| &item.title);
                 for item in items {
                     let source = match item.dataset {
-                        Some(telemetry::SnapshotDataset::Tables) => source_id::TABLES,
-                        Some(telemetry::SnapshotDataset::Indexes) => source_id::INDEXES,
+                        Some(telemetry::SnapshotDataset::Tables) => culprit_model::coverage::sources::TABLES,
+                        Some(telemetry::SnapshotDataset::Indexes) => culprit_model::coverage::sources::INDEXES,
                         _ => continue,
                     };
                     coverage.record(source, item.source_state, item.source_reason.as_deref())?;
@@ -152,12 +156,20 @@ impl NativeDetail {
             }
             Self::TableFullText(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
-                coverage.record(source_id::TABLES, item.source_state, item.source_reason.as_deref())?;
+                coverage.record(
+                    culprit_model::coverage::sources::TABLES,
+                    item.source_state,
+                    item.source_reason.as_deref(),
+                )?;
                 Ok(coverage)
             }
             Self::TableTemporal(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
-                coverage.record(source_id::TABLES, item.source_state, item.source_reason.as_deref())?;
+                coverage.record(
+                    culprit_model::coverage::sources::TABLES,
+                    item.source_state,
+                    item.source_reason.as_deref(),
+                )?;
                 Ok(coverage)
             }
             Self::InstanceResources(item) => {

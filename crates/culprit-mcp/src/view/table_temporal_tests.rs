@@ -46,11 +46,11 @@ fn selected_table_exposes_only_its_canonical_configuration_and_keeps_native_null
             .snapshot
             .sources
             .iter_mut()
-            .find(|source| source.source == culprit_core::source_id::TABLES)
+            .find(|source| source.source == culprit_model::coverage::sources::TABLES)
             .unwrap()
-            .state = culprit_core::SourceState::Partial;
+            .state = culprit_model::coverage::SourceState::Partial;
         assert_eq!(super::table(&report, &name).unwrap()["temporal_configuration"]["source_state"], "partial");
-        report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
+        report.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
         assert!(super::table(&report, &name).is_err());
     }
 }
@@ -62,8 +62,13 @@ fn unavailable_source_and_invalid_retention_cannot_become_a_healthy_or_synthetic
         Some(7);
     assert!(super::table(&report, &name).is_err());
     report = scan(TableTemporalCase::SystemVersioned);
-    report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap().state =
-        culprit_core::SourceState::Unavailable;
+    report
+        .snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_model::coverage::sources::TABLES)
+        .unwrap()
+        .state = culprit_model::coverage::SourceState::Unavailable;
     assert!(super::table(&report, &name).is_err());
     report = scan(TableTemporalCase::SystemVersioned);
     let mut other = report.snapshot.tables[0].clone();
@@ -79,12 +84,16 @@ fn table_temporal_withholds_engine_source_reason_on_stats_and_keeps_it_on_query(
     const CANARY: &str = "CANARY_SQL_SERVER_TEMPORAL_REASON_7741";
     let mut report = scan(TableTemporalCase::SystemVersioned);
     let name = format!("{}.{}", report.snapshot.tables[0].schema, report.snapshot.tables[0].name);
-    let source =
-        report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap();
-    source.state = culprit_core::SourceState::Partial;
-    source.reason = Some(culprit_core::LocalizedText::raw(CANARY));
+    let source = report
+        .snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_model::coverage::sources::TABLES)
+        .unwrap();
+    source.state = culprit_model::coverage::SourceState::Partial;
+    source.reason = Some(culprit_model::LocalizedText::raw(CANARY));
 
-    let owner = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let masker = IdentityMasker::unstamped();
     let granted =
         super::table_at_publication(&report, &name, owner, super::test_policy(owner, AgentAccess::Query), &masker)

@@ -1,8 +1,20 @@
 //! Genuine canonical reopening exercises the existing common queue proof and Gold actor roles.
+
 use super::*;
 use crate::capture_fixtures::mssql_metadata_queue::MssqlMetadataQueueCase as Case;
 use crate::capture_fixtures::mssql_metadata_queue::mssql_metadata_queue_evidence;
 use culprit_core::blocking::{MetadataQueueResource, NativeLockEvidence};
+use culprit_model::{
+    CaptureIdentity,
+    blocking::{MetadataQueueIssue, MetadataQueueStatus},
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind},
+    identity::{DatabaseIdentity, SharedResourceKind},
+};
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, CollectionTarget, DiagnosticEvidenceRef,
+    SourcePartition, TelemetryStream,
+};
 #[tokio::test]
 async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_causes_separate_without_a_global_incarnation()
  {
@@ -108,9 +120,14 @@ fn actual_native_database_resource_namespace_and_both_endpoint_clocks_are_part_o
                 source.observation = SourceObservation::plain_activity(source.observation.activity().unwrap().clone())
             }
             "engine" => {
-                source.target =
-                    DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None)
-                        .into()
+                source.target = DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::POSTGRES,
+                    "db",
+                    "fixture.invalid",
+                    5432,
+                    None,
+                )
+                .into()
             }
             _ => {
                 let TelemetryRecord::Activity(actor) = &mut row else { panic!() };
@@ -244,7 +261,7 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
             observed_from: "2020-01-01T12:00:00Z".into(),
             at: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:00Z".into(),
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
             observations: 1,

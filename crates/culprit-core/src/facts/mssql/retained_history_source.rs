@@ -1,9 +1,13 @@
 //! Seal each retained SQL history page against its original request and held reader.
+
 use super::resource_history::{bind_resource_header, bind_resource_sample};
-use crate::{Result, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::time::SourceContinuity;
 use culprit_mssql::deadlock_history::DeadlockHistoryHeader;
 use culprit_mssql::resources::history::{ResourceHistoryHeader, ResourceHistorySample};
 use culprit_protocol::{CollectionReadFields, DeadlockEvent};
+use culprit_protocol::{SourceShutdown, TelemetryStream};
 use culprit_read::{NativeHistoryCapture, PagedProgress};
 
 pub struct RetainedHistorySource<R: NativeHistoryCapture + ?Sized> {
@@ -56,7 +60,7 @@ impl<R: NativeHistoryCapture<Header = DeadlockHistoryHeader, Row = DeadlockEvent
             |header| CollectionDescription {
                 target: header.target,
                 partition: header.partition,
-                source: crate::source_id::DEADLOCKS.into(),
+                source: culprit_model::coverage::sources::DEADLOCKS.into(),
                 continuity: SourceContinuity::Unverified,
                 observation: SourceObservation::event_history(header.history),
             },

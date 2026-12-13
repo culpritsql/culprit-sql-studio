@@ -1,5 +1,9 @@
 //! Validated built-in safety for existing native metadata readers, not measured CPU or cost receipts.
-use culprit_core::{Result, telemetry::*};
+
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_protocol::CollectionBudget;
 
 #[cfg(test)]
 pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &[

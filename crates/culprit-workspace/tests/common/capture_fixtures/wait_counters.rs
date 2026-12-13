@@ -1,15 +1,14 @@
 //! One controlled wait corpus exercises original capture/projection and the same scan/archive explanation.
-use {
-    super::{
-        CollectionDescription, CollectionTarget, MSSQL_POOL_CURRENT_SOURCE, MssqlPoolCurrentAuthority,
-        MssqlPoolCurrentPoint, MssqlPoolScopeQualification, SourceContinuity, SourceObservation, SourcePartition,
-        StateSourceCoverage, TelemetryRecord, WaitCounterObservation, mssql_pool_settings_membership,
-    },
-    crate::capture_fixtures::{
-        pool_settings::{PoolSettingsCase, pool_settings_evidence},
-        resource_io::rbio_wait_evidence,
-    },
+use super::{
+    CollectionDescription, MSSQL_POOL_CURRENT_SOURCE, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint,
+    MssqlPoolScopeQualification, SourceObservation, TelemetryRecord, mssql_pool_settings_membership,
 };
+use crate::capture_fixtures::{
+    pool_settings::{PoolSettingsCase, pool_settings_evidence},
+    resource_io::rbio_wait_evidence,
+};
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_protocol::{CollectionTarget, SourcePartition, wait_semantics::WaitCounterObservation};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WaitCounterCase {
@@ -98,7 +97,7 @@ pub fn pool_wait_counter_evidence(case: PoolWaitCounterCase) -> (CollectionDescr
         let TelemetryRecord::WaitCounter(row) = record else { unreachable!() };
         row.wait_type = name.into();
         row.mechanism = culprit_core::native_spec(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         )
         .native_wait_mechanism(name);
         row.scope = culprit_model::MeasurementScope::Pool;

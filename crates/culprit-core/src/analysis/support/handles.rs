@@ -1,12 +1,9 @@
 use crate::analysis::plan_presentation::PlanInput;
-use crate::dialect::GrammarProfile;
-use crate::{CheckPlans, QueryStat, SnapshotDraft as Snapshot};
-pub use culprit_model::sql::main_statement;
+use crate::{QueryStat, SnapshotDraft as Snapshot};
+use culprit_model::dialect::grammar::GrammarProfile;
+use culprit_model::engine_access::CheckPlans;
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_check_kit::statement_handle::{
-    Handle, first_verb, mentions_word, names_table, write_target_in, write_targets_with, writes_table_in,
-};
+use culprit_check_kit::statement_handle::Handle;
 
 /// Like the saved table relation lookup, with excluded plans following its text branch.
 pub(crate) fn check_queries_touching<'a, 'g, 'p>(
@@ -79,13 +76,16 @@ pub fn is_monitoring_text(text: &str) -> bool {
 }
 
 /// The application's queries in the snapshot, without monitoring and catalog statements.
-pub fn app_queries_in(snapshot: &Snapshot, engine: crate::EngineAccess) -> impl Iterator<Item = &QueryStat> {
+pub fn app_queries_in(
+    snapshot: &Snapshot,
+    engine: culprit_model::engine_access::EngineAccess,
+) -> impl Iterator<Item = &QueryStat> {
     app_queries_with_profile(snapshot, engine.profile())
 }
 
 pub(crate) fn app_queries_with_profile<'a>(
     snapshot: &'a Snapshot,
-    profile: &crate::Profile,
+    profile: &culprit_model::Profile,
 ) -> impl Iterator<Item = &'a QueryStat> {
     culprit_check_kit::statement_handle::app_queries_with_profile(snapshot.queries(), profile, is_monitoring_text)
 }

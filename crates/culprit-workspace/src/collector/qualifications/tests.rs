@@ -4,6 +4,11 @@ use crate::collector::analytical::test_support::QualificationFixtureCase;
 use crate::collector::outbox::storage;
 use culprit_core::RecipeQualificationState;
 use culprit_model::ErrorDetail;
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem},
+    plan::digest,
+};
+use culprit_protocol::{CollectionStatus, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt};
 use culprit_read::cancellation::CollectionCancellation;
 
 fn route() -> String {

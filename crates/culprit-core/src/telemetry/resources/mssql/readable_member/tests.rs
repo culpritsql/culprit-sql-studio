@@ -4,8 +4,10 @@ use super::{
 };
 use crate::telemetry::CollectionDescription;
 use crate::telemetry::{
-    DataIoAccounting, ExportedRecord, MssqlResourceReplicaRole, NativeResourceReplicaRole, ResourceLimitBasis,
-    ResourceMeasurement, ResourceMetricSample, ResourceStatistic, ResourceUnit, TelemetryRecord,
+    ExportedRecord, MssqlResourceReplicaRole, NativeResourceReplicaRole, ResourceMeasurement, TelemetryRecord,
+};
+use culprit_model::resources::{
+    DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit,
 };
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
 use culprit_protocol::TelemetryStream;
@@ -13,7 +15,13 @@ use culprit_protocol::{
     CollectionStop, CollectionTarget, NativeReadContext, SampleHistoryDescription, SourcePartition,
 };
 fn source() -> CollectionDescription {
-    let mut database = crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None);
+    let mut database = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "shop",
+        "fixture.invalid",
+        1433,
+        None,
+    );
     database.incarnation = Some("11111111-1111-1111-1111-111111111111".into());
     let target = CollectionTarget::Database(database);
     let history = MssqlReadableResourceHistory {
@@ -54,7 +62,7 @@ fn sample() -> ResourceMeasurement {
         metrics: vec![ResourceMetricSample {
             key: "cpu".into(),
             unit: ResourceUnit::Percent,
-            scope: crate::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             statistic: ResourceStatistic::Mean,
             period_ms: Some(15000),
             limit_basis: ResourceLimitBasis::DatabaseLimit,
@@ -89,7 +97,10 @@ fn readable_history_roundtrip_preserves_separate_current_reader_and_unknown_hist
         .unwrap()
         .record_id
     );
-    assert_eq!(source.observation.native_coverage_state().unwrap(), Some(crate::SourceState::Partial));
+    assert_eq!(
+        source.observation.native_coverage_state().unwrap(),
+        Some(culprit_model::coverage::SourceState::Partial)
+    );
     let SourceObservation::SampleHistory {
         scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlReadableResources(history))),
         ..
@@ -217,7 +228,7 @@ fn capture_observation_identity_never_aliases_same_clock_members_or_claims_disti
     };
     history.current_reader.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new("11111111-1111-1111-1111-111111111111")
                 .qualified("kind", "azure-sql-logical-database"),

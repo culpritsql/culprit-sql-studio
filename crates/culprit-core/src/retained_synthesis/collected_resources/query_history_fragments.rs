@@ -1,8 +1,9 @@
 //! One immutable QueryHistory family conversion; neither a source reader nor a native decoder.
-use super::{CapturedQueryHistoryRead, DeliveryProblem, EvidenceCapture, Result, TelemetryStream, invalid, references};
+use super::{CapturedQueryHistoryRead, DeliveryProblem, EvidenceCapture, Result, invalid, references};
 use culprit_model::locate_error;
+use culprit_protocol::TelemetryStream;
 pub(super) fn original(capture: &EvidenceCapture, stream: TelemetryStream) -> Result<CapturedQueryHistoryRead> {
-    references::validate_capture(capture)?;
+    culprit_evidence::original_projection::references::validate_capture(capture)?;
     if !matches!(stream, TelemetryStream::QueryRuntime | TelemetryStream::QueryWaits)
         || capture.families().len() != 1
         || capture.families()[0].stream() != stream

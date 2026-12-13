@@ -1,23 +1,34 @@
-use super::{
-    JobsReport, MAX_JOB_EXECUTION_ENTRIES, NativeIdentity, NativeReadContext, Result, SourcePartition, SourceState,
-    StateSourceCoverage, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
-    TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobRunVisibility,
-    TimescaleJobRunWindow, TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState,
-    TimescaleJobsMetadata, TimescaleJobsSnapshot, TimescaleReportedJobProcedure, digest, explain, t,
+use super::explain;
+use crate::JobsReport;
+use crate::telemetry::{
+    TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobProcedure,
+    TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobRunVisibility, TimescaleJobRunWindow,
+    TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata,
+    TimescaleJobsSnapshot, TimescaleReportedJobProcedure,
 };
+use culprit_model::{Result, SourceState, reports::jobs::MAX_JOB_EXECUTION_ENTRIES, t};
+use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, plan::digest};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 fn explain_native(snapshot: &TimescaleJobsSnapshot, read_complete: bool) -> Result<JobsReport> {
     explain(
         &crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobs {
             snapshot: Box::new(snapshot.clone()),
             read_complete,
         }),
-        crate::analysis::test_access(&crate::engine_ids::POSTGRES),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::POSTGRES),
         &culprit_portable_roster::builtin_roster(),
     )
 }
 fn input() -> TimescaleJobsSnapshot {
     let context = NativeReadContext {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "db", "private-host", 5432, None).into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "db",
+            "private-host",
+            5432,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         observed_from: "2020-01-02T12:00:00Z".into(),
         observed_until: "2020-01-02T12:00:01Z".into(),
@@ -143,8 +154,11 @@ fn missing_archive_rows_and_permission_outcomes_keep_original_counts_and_explici
     assert!(!report.read_complete);
     assert!(report.entries.is_empty());
     assert_eq!(report.sources[1].state, SourceState::Partial);
-    input.sources[1] =
-        StateSourceCoverage::unavailable(TIMESCALE_JOB_RUNS_SOURCE.into(), crate::ErrorCode::PermissionDenied, None);
+    input.sources[1] = StateSourceCoverage::unavailable(
+        TIMESCALE_JOB_RUNS_SOURCE.into(),
+        culprit_model::error::ErrorCode::PermissionDenied,
+        None,
+    );
     assert_eq!(explain_native(&input, true).unwrap().sources[1].state, SourceState::Unavailable);
 }
 #[test]

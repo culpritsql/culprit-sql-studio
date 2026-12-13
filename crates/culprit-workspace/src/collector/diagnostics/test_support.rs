@@ -1,5 +1,10 @@
 //! Test-only access to the production queue and its existing witnesses.
+
 use super::*;
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticEvidenceRef,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 use std::collections::BTreeMap;
 
 pub async fn set_analysis(

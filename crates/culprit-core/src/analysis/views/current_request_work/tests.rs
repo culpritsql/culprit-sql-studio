@@ -1,16 +1,21 @@
 use super::{
-    ActivityKey, ActivityScopeBasis, CurrentRequestWorkEntry, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot,
-    DefinitionPayload, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MysqlCurrentRequestWork,
-    MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation, MysqlStageUnavailable,
-    NativeActivityIdentity, NativeIdentity, NativeReadContext, PayloadUnavailable, SharedResourceIdentity,
-    SharedResourceKind, SourcePartition, StateSourceCoverage, bind_mysql_request_work, explain, t,
+    CurrentRequestWorkEntry, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult,
+    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
+    MysqlStageUnavailable, bind_mysql_request_work, explain, t,
 };
-use crate::format;
+use culprit_model::format;
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::{
+        FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    },
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 mod mssql;
-use crate::{
-    SourceState,
-    facts::{EngineFact, MysqlFact},
-};
+use crate::facts::{EngineFact, MysqlFact};
+use culprit_model::coverage::SourceState;
 use culprit_model::{DatabaseIdentity, ErrorCode, Metric, Unit};
 
 fn mysql_obs(row: &crate::Observation) -> &MysqlCurrentRequestWorkObservation {
@@ -48,10 +53,10 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
         scope: ActivityScopeBasis::RequestDatabase,
         statement_identity,
         statement: {
-            let engine_id = crate::engine_ids::MYSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MYSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
-            crate::telemetry::DefinitionPayload::sql_with_grammar(
+            culprit_model::plan::DefinitionPayload::sql_with_grammar(
                 "SELECT id FROM orders WHERE id=9264",
                 owner.grammar(),
             )
@@ -85,10 +90,17 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
         profile: CurrentRequestWorkProfile::MysqlStatementEvent,
         source: "mysql-current-request-work".into(),
         context: NativeReadContext {
-            target: DatabaseIdentity::server(crate::engine_ids::MYSQL, "shop", "fixture.invalid", 3306, None).into(),
+            target: DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MYSQL,
+                "shop",
+                "fixture.invalid",
+                3306,
+                None,
+            )
+            .into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: crate::engine_ids::MYSQL,
+                    engine: culprit_portable_roster::engine_ids::MYSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-instance-namespace"),
                     native: NativeIdentity::new("native-instance"),

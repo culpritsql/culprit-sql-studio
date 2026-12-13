@@ -1,22 +1,31 @@
 //! One canonical retained lock closure for warehouse, offline-consumer and privacy conformance.
+use super::{
+    ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus,
+    ActivitySessionContext, ActivityWait, CollectionDescription, ExportedRecord, PostgresSessionContext,
+    SessionNativeContext, SourceObservation, TelemetryRecord,
+};
+use crate::capture_fixtures::{
+    Recovery,
+    activity::{activity_observation, assert_activity_capture},
+    metadata_queue::metadata_queue_evidence_cases,
+    mssql_metadata_queue::mssql_metadata_queue_evidence_cases,
+};
 use culprit_model::MeasurementScope;
-use {
-    super::{
-        ActivityBlockingFocusResult, ActivityCounters, ActivityFrameEvidence, ActivityFrameRow, ActivityKey,
-        ActivityObservation, ActivityPopulation, ActivityRequestFocus, ActivityScopeBasis, ActivitySessionContext,
-        ActivitySnapshotDescription, ActivityWait, ActivityWaitOwner, BlockingClosureDescription,
-        BlockingClosureStatus, BlockingRequestState, CollectionDescription, CollectionStop, DefinitionPayload,
-        DiagnosticEvidenceRef, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_DEPTH,
-        MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, NativeActivityIdentity, NativeIdentity, PayloadUnavailable,
-        PostgresSessionContext, SessionNativeContext, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
-        SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, TransactionWaitOwner, digest,
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{
+        BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity,
+        SharedResourceKind,
     },
-    crate::capture_fixtures::{
-        Recovery,
-        activity::{activity_observation, assert_activity_capture},
-        metadata_queue::metadata_queue_evidence_cases,
-        mssql_metadata_queue::mssql_metadata_queue_evidence_cases,
-    },
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef, MAX_BLOCKING_LOOKUPS,
+    MAX_BLOCKING_PARTICIPANTS, SourcePartition, TransactionWaitOwner,
+    activity::{ActivityCounters, BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH},
 };
 
 const SOURCE: &str = "postgres-blocking";
@@ -229,7 +238,7 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
 fn original_source() -> CollectionDescription {
     CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             "db",
             "fixture.invalid",
             5432,
@@ -256,7 +265,7 @@ fn original_source() -> CollectionDescription {
 fn partition() -> SourcePartition {
     SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: culprit_core::engine_ids::POSTGRES,
+            engine: culprit_portable_roster::engine_ids::POSTGRES,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("private-blocking-native-lineage"),
             native: NativeIdentity::new("private-blocking-native-member"),
@@ -265,8 +274,8 @@ fn partition() -> SourcePartition {
     }
 }
 fn participant(id: &str, sql: &str) -> ActivityObservation {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
-    let grammar = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let grammar = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar();
     let mut row = activity_observation(DefinitionPayload::sql_with_grammar(sql, grammar));
     row.statement_maintenance = Some(culprit_model::StatementMaintenance::classify_for_grammar(sql, grammar));
     row.key = ActivityKey {

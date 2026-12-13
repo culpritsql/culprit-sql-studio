@@ -8,13 +8,11 @@ use crate::recovery_config::RecoveryConfig;
 use culprit_auth::CredentialResolver;
 use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::RangeManifest;
-use culprit_core::telemetry::{
-    BuiltinCaptureFiles,
-    protocol::{DiagnosticCapturePolicy, DiagnosticRestore},
-};
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_evidence::delivery::heads::DiagnosticHead;
 use culprit_evidence::delivery::object_store::provider::{RecoveryProvider, RecoveryTarget};
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_protocol::{DiagnosticCapturePolicy, DiagnosticRestore};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]

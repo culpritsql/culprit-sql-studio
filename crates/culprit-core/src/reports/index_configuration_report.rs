@@ -1,8 +1,7 @@
 //! Native persisted configuration is informational and keeps every partition as its own observed row.
-use crate::{
-    SourceState,
-    telemetry::{NativeReadContext, SnapshotDataset},
-};
+use crate::telemetry::SnapshotDataset;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::NativeReadContext;
 // bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_mssql::catalog::indexes::configuration_report::{
     IndexConfigurationEntry, IndexConfigurationField, PartitionConfigurationEntry,
@@ -12,7 +11,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct IndexConfigurationReport {
     /// Unknown for an explicit withdrawn original; a current scan never supplies its missing scope.
     pub dataset: Option<SnapshotDataset>,

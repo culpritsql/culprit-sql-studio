@@ -1,10 +1,10 @@
 //! Bind the event owner's native read to the host's authenticated observations.
 use super::invalid;
-use crate::Result;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::SourceContinuity;
 #[cfg(test)]
 use culprit_model::StateSourceCoverage;
+use culprit_model::error::Result;
 use culprit_mysql_knowledge::jobs::{self, EventAcquisition, ScheduledEventRecord};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
 
@@ -76,9 +76,9 @@ pub fn reopen_mysql_events(
     source: &CollectionDescription,
     observations: Vec<crate::Observation>,
 ) -> Result<MysqlEventsSnapshot> {
-    let (snapshot, metadata) = event_scope(source).ok_or_else(|| crate::locate_error!(invalid()))?;
+    let (snapshot, metadata) = event_scope(source).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     if !event_metadata_matches_source(metadata, source, snapshot) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let read = MysqlEventsSnapshot {
         context: source.snapshot_read_context()?,
@@ -86,7 +86,7 @@ pub fn reopen_mysql_events(
         sources: snapshot.sources.clone(),
         observations,
     };
-    read.is_valid_read(false).then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
+    read.is_valid_read(false).then_some(read).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }
 
 /// Attach the native event row to the host observation tag shared by collection and scan publication.

@@ -1,19 +1,18 @@
 //! Job records explain native scheduler state without assigning a worker, SQL execution or incident cause.
-use crate::{Metric, SourceOutcome, telemetry::NativeReadContext};
+use culprit_model::{Metric, coverage::SourceOutcome};
+use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 mod executions;
 pub use executions::{
-    JobAcquisitionReference, JobExecution, JobExecutionAssessment, JobExecutionDiagnostics, JobExecutionEvent,
-    JobExecutionIdentity, JobExecutionKind, JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement,
-    JobExecutionProjection, JobExecutionReference, JobExecutionSourceCoverage, JobExecutionStatus, JobExecutionTime,
-    MAX_JOB_EXECUTION_ENTRIES, MAX_JOB_EXECUTION_RECORDS, MAX_JOB_EXECUTION_SOURCES,
+    JobExecution, JobExecutionDiagnostics, JobExecutionEvent, JobExecutionIdentity, JobExecutionProjection,
+    JobExecutionReference, JobExecutionTime,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum JobEntryKind {
     State,
     RetainedRun,
@@ -24,7 +23,7 @@ pub enum JobEntryKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct JobEntry {
     pub kind: JobEntryKind,
     pub row: culprit_model::JobEntryRow,
@@ -53,7 +52,7 @@ impl JobEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct JobsReport {
     pub context: NativeReadContext,
     pub sources: Vec<SourceOutcome>,

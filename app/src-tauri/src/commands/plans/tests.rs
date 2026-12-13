@@ -1,6 +1,6 @@
 use super::*;
 use crate::commands::localization::{AppLanguage, set_language};
-use culprit_core::ErrorCode;
+use culprit_model::error::ErrorCode;
 use culprit_workspace::Workspace;
 use std::future::Future;
 use std::pin::pin;
@@ -14,10 +14,10 @@ mod progress_reply;
 
 #[tokio::test]
 async fn desktop_progress_checks_native_plan_ownership_before_publication() {
-    use culprit_core::{EngineRefusal, Error};
+    use culprit_model::{EngineRefusal, error::Error};
 
     for (narrow, roster) in [
-        (true, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap()),
+        (true, culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap()),
         (false, culprit_portable_roster::builtin_roster()),
     ] {
         let directory = std::env::temp_dir().join(format!("culprit-desktop-progress-{}-{narrow}", std::process::id()));

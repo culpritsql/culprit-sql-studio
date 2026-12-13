@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
-use super::{DatabaseProduct, HistogramStrategy, IndexVisibility, ProductDescriptor, ProductFacts};
-use crate::{EngineId, ServerInfo};
+use super::IndexVisibility;
 use culprit_model::TextSpec;
+use culprit_model::{DatabaseProduct, HistogramStrategy, ProductDescriptor, ProductFacts};
+use culprit_model::{EngineId, ServerInfo};
 
 #[test]
 fn every_provider_declares_one_default_and_distinct_products() {
@@ -26,20 +27,50 @@ fn every_provider_declares_one_default_and_distinct_products() {
 #[test]
 fn product_identity_does_not_change_execution_family() {
     for (engine, product, expected, label) in [
-        (crate::engine_ids::MSSQL, "SQL Server 2025", DatabaseProduct::from_static("mssql"), "SQL Server"),
-        (crate::engine_ids::POSTGRES, "PostgreSQL 18.6", DatabaseProduct::from_static("postgres"), "PostgreSQL"),
         (
-            crate::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::MSSQL,
+            "SQL Server 2025",
+            DatabaseProduct::from_static("mssql"),
+            "SQL Server",
+        ),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "PostgreSQL 18.6",
+            DatabaseProduct::from_static("postgres"),
+            "PostgreSQL",
+        ),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
             "TimescaleDB 2.31.0 (PostgreSQL 17.11)",
             DatabaseProduct::from_static("timescale"),
             "TimescaleDB",
         ),
-        (crate::engine_ids::YUGABYTE, "YugabyteDB 2026.1", DatabaseProduct::from_static("yugabyte"), "YugabyteDB"),
-        (crate::engine_ids::MYSQL, "MySQL 8.4", DatabaseProduct::from_static("mysql"), "MySQL"),
-        (crate::engine_ids::MYSQL, "MariaDB 11.8.9", DatabaseProduct::from_static("mariadb"), "MariaDB"),
-        (crate::engine_ids::SQLITE, "SQLite", DatabaseProduct::from_static("sqlite"), "SQLite"),
-        (crate::engine_ids::POSTGRES, "MariaDB 11.8.9", DatabaseProduct::from_static("postgres"), "PostgreSQL"),
-        (crate::engine_ids::MYSQL, "TimescaleDB 2.31", DatabaseProduct::from_static("mysql"), "MySQL"),
+        (
+            culprit_portable_roster::engine_ids::YUGABYTE,
+            "YugabyteDB 2026.1",
+            DatabaseProduct::from_static("yugabyte"),
+            "YugabyteDB",
+        ),
+        (culprit_portable_roster::engine_ids::MYSQL, "MySQL 8.4", DatabaseProduct::from_static("mysql"), "MySQL"),
+        (
+            culprit_portable_roster::engine_ids::MYSQL,
+            "MariaDB 11.8.9",
+            DatabaseProduct::from_static("mariadb"),
+            "MariaDB",
+        ),
+        (culprit_portable_roster::engine_ids::SQLITE, "SQLite", DatabaseProduct::from_static("sqlite"), "SQLite"),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "MariaDB 11.8.9",
+            DatabaseProduct::from_static("postgres"),
+            "PostgreSQL",
+        ),
+        (
+            culprit_portable_roster::engine_ids::MYSQL,
+            "TimescaleDB 2.31",
+            DatabaseProduct::from_static("mysql"),
+            "MySQL",
+        ),
     ] {
         let server = ServerInfo {
             engine: engine.clone(),
@@ -56,7 +87,7 @@ fn product_identity_does_not_change_execution_family() {
             missing: vec![],
         };
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
-        let server_view = crate::ResolvedServer::open(&server, roster.require(&engine).unwrap()).unwrap();
+        let server_view = culprit_model::ResolvedServer::open(&server, roster.require(&engine).unwrap()).unwrap();
         assert_eq!(
             server_view.product_descriptor().map(|product| ProductFacts::from(product).id),
             Some(expected.clone()),
@@ -75,18 +106,18 @@ fn product_identity_does_not_change_execution_family() {
 fn product_resolution_preserves_base_order_and_prefix() {
     let roster = culprit_portable_roster::builtin_roster();
     let cases = [
-        (crate::engine_ids::CLICKHOUSE, &[DatabaseProduct::from_static("clickhouse")][..]),
-        (crate::engine_ids::MSSQL, &[DatabaseProduct::from_static("mssql")][..]),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, &[DatabaseProduct::from_static("clickhouse")][..]),
+        (culprit_portable_roster::engine_ids::MSSQL, &[DatabaseProduct::from_static("mssql")][..]),
         (
-            crate::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             &[DatabaseProduct::from_static("mysql"), DatabaseProduct::from_static("mariadb")][..],
         ),
         (
-            crate::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             &[DatabaseProduct::from_static("postgres"), DatabaseProduct::from_static("timescale")][..],
         ),
-        (crate::engine_ids::SQLITE, &[DatabaseProduct::from_static("sqlite")][..]),
-        (crate::engine_ids::YUGABYTE, &[DatabaseProduct::from_static("yugabyte")][..]),
+        (culprit_portable_roster::engine_ids::SQLITE, &[DatabaseProduct::from_static("sqlite")][..]),
+        (culprit_portable_roster::engine_ids::YUGABYTE, &[DatabaseProduct::from_static("yugabyte")][..]),
     ];
     for (engine, products) in cases {
         let profile = crate::test_support::engine(&roster, &engine).spec();
@@ -102,7 +133,7 @@ fn product_resolution_preserves_base_order_and_prefix() {
         for recorded in ["MariaDB", "MariaDB-extra", "MariaDB 11.8.9"] {
             let product = profile.product(recorded).unwrap();
             let id = ProductFacts::from(product).id;
-            if engine == crate::engine_ids::MYSQL {
+            if engine == culprit_portable_roster::engine_ids::MYSQL {
                 assert_eq!(
                     (id, product.label, product.wait_history_override),
                     (DatabaseProduct::from_static("mariadb"), "MariaDB", Some("ui.waits_panel.no_history.mariadb"),)
@@ -114,7 +145,7 @@ fn product_resolution_preserves_base_order_and_prefix() {
         for recorded in ["TimescaleDB", "TimescaleDB-tail", "TimescaleDB 2.31"] {
             let product = profile.product(recorded).unwrap();
             let id = ProductFacts::from(product).id;
-            if engine == crate::engine_ids::POSTGRES {
+            if engine == culprit_portable_roster::engine_ids::POSTGRES {
                 assert_eq!(
                     (id, product.label, product.wait_history_override),
                     (DatabaseProduct::from_static("timescale"), "TimescaleDB", None,)
@@ -147,7 +178,7 @@ fn product_descriptors_pin_all_builtin_rows() {
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
         let expected: &[ProductDescriptor] = match engine {
-            ref owner if *owner == crate::engine_ids::CLICKHOUSE => &[ProductDescriptor {
+            ref owner if *owner == culprit_portable_roster::engine_ids::CLICKHOUSE => &[ProductDescriptor {
                 id: "clickhouse",
                 label: "ClickHouse",
                 plan_format: "core.engines.clickhouse.plan_format",
@@ -160,7 +191,7 @@ fn product_descriptors_pin_all_builtin_rows() {
                 slow_log_table_lock_time_counts_run: false,
                 has_userstat_index_counters: false,
             }],
-            ref owner if *owner == crate::engine_ids::MSSQL => &[ProductDescriptor {
+            ref owner if *owner == culprit_portable_roster::engine_ids::MSSQL => &[ProductDescriptor {
                 id: "mssql",
                 label: "SQL Server",
                 plan_format: "core.engines.mssql.plan_format",
@@ -173,7 +204,7 @@ fn product_descriptors_pin_all_builtin_rows() {
                 slow_log_table_lock_time_counts_run: false,
                 has_userstat_index_counters: false,
             }],
-            ref owner if *owner == crate::engine_ids::MYSQL => &[
+            ref owner if *owner == culprit_portable_roster::engine_ids::MYSQL => &[
                 ProductDescriptor {
                     id: "mysql",
                     label: "MySQL",
@@ -183,7 +214,7 @@ fn product_descriptors_pin_all_builtin_rows() {
                     index_visibility: Some(IndexVisibility::Invisible),
                     allows_set_persist: true,
                     sequence_advice: Some(TextSpec {
-                        key: crate::catalog_key!("check.chatty_query.sequence.mysql"),
+                        key: culprit_model::catalog_key!("check.chatty_query.sequence.mysql"),
                         args: &[],
                     }),
                     histogram: Some(HistogramStrategy::AnalyzeUpdateHistogram),
@@ -199,7 +230,7 @@ fn product_descriptors_pin_all_builtin_rows() {
                     index_visibility: Some(IndexVisibility::Ignored),
                     allows_set_persist: false,
                     sequence_advice: Some(TextSpec {
-                        key: crate::catalog_key!("check.chatty_query.sequence.mariadb"),
+                        key: culprit_model::catalog_key!("check.chatty_query.sequence.mariadb"),
                         args: &[],
                     }),
                     histogram: Some(HistogramStrategy::AnalyzePersistent),
@@ -207,7 +238,7 @@ fn product_descriptors_pin_all_builtin_rows() {
                     has_userstat_index_counters: true,
                 },
             ],
-            ref owner if *owner == crate::engine_ids::POSTGRES => &[
+            ref owner if *owner == culprit_portable_roster::engine_ids::POSTGRES => &[
                 ProductDescriptor {
                     id: "postgres",
                     label: "PostgreSQL",
@@ -235,7 +266,7 @@ fn product_descriptors_pin_all_builtin_rows() {
                     has_userstat_index_counters: false,
                 },
             ],
-            ref owner if *owner == crate::engine_ids::SQLITE => &[ProductDescriptor {
+            ref owner if *owner == culprit_portable_roster::engine_ids::SQLITE => &[ProductDescriptor {
                 id: "sqlite",
                 label: "SQLite",
                 plan_format: "core.engines.sqlite.plan_format",
@@ -248,7 +279,7 @@ fn product_descriptors_pin_all_builtin_rows() {
                 slow_log_table_lock_time_counts_run: false,
                 has_userstat_index_counters: false,
             }],
-            ref owner if *owner == crate::engine_ids::YUGABYTE => &[ProductDescriptor {
+            ref owner if *owner == culprit_portable_roster::engine_ids::YUGABYTE => &[ProductDescriptor {
                 id: "yugabyte",
                 label: "YugabyteDB",
                 plan_format: "core.engines.yugabyte.plan_format",
@@ -325,7 +356,7 @@ fn exported_facts_retain_the_core_product_rules() {
         for (spec, fact) in products.iter().zip(decoded.products) {
             let ProductFacts { id, label, plan_format, prefix, wait_history_override } = fact;
             let product = spec.id;
-            assert_eq!(crate::model::wire_name(&id), product, "{engine}: product order");
+            assert_eq!(culprit_model::wire_name(&id), product, "{engine}: product order");
             assert_eq!(label, spec.label, "{engine}/{product}: label");
             assert_eq!(plan_format, spec.plan_format, "{engine}/{product}: plan format");
             assert_eq!(prefix.as_deref(), spec.prefix, "{engine}/{product}: prefix");
@@ -377,7 +408,7 @@ fn postgres_decode_metadata_refuses_yugabyte_build_banner() {
         5432,
     )
     .unwrap_err();
-    assert_eq!(error.code, crate::ErrorCode::InvalidInput);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_model::t!("provider.postgres.error.yugabyte"));
     assert_eq!(error.hint.as_deref(), Some(culprit_model::t!("provider.postgres.error.yugabyte_hint").as_str()));
 

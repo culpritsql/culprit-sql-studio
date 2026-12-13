@@ -2,8 +2,10 @@ use culprit_core::{
     read_adapter::{bind_mysql_current_request, bind_mysql_frozen, bind_mysql_progress},
     telemetry::*,
 };
+use culprit_model::{CaptureIdentity, CaptureRevision, error_detail::CollectionStop, plan::digest};
 use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, request_work::MysqlProgress};
 use culprit_mysql_provider::native_test_support::acquire_current_request_fixture;
+use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};
 
 pub(super) fn focus_from_frame(
     original: Box<culprit_protocol::activity::ActivityFrame<culprit_mysql_knowledge::activity::MysqlActivityPoint>>,

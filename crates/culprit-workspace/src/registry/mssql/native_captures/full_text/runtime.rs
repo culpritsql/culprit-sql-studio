@@ -1,6 +1,8 @@
 //! One native runtime-positive original; no retry, synthetic status or inference from a control command.
+
 use super::*;
-use culprit_core::SourceState;
+use culprit_model::coverage::SourceState;
+use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_mssql::operations::full_text_populations::FullTextPopulationReport;
 use culprit_mssql_provider::native_test_support::{OwnedSourceFixture, receipt_directory, save_cost_receipt};
 
@@ -41,7 +43,7 @@ pub(super) async fn run() {
         fixture.stop_original_population().await;
         owner.verify_retained(&original).boxed_local().await?;
         assert_eq!(serde_json::to_value(report_from_capture(&original)?).unwrap(), report);
-        Ok::<_, culprit_core::Error>(Box::new(Original { owner, capture: original, report }))
+        Ok::<_, culprit_model::error::Error>(Box::new(Original { owner, capture: original, report }))
     })
     .catch_unwind()
     .await;

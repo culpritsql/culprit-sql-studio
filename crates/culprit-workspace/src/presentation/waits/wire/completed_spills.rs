@@ -1,8 +1,11 @@
 //! A compact projection of the canonical shared view, never a second cache reader or native-owner join.
+
 use crate::presentation::mask::IdentityMasker;
 use crate::presentation::waits::{self, CompletedSpillsUnavailable};
-use culprit_core::{CompletedSpillEntry, CompletedSpillReference, Report, Result, SourceOutcome, telemetry::*};
+use culprit_core::{CompletedSpillEntry, CompletedSpillReference, Report, telemetry::*};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::{coverage::SourceOutcome, error::Result};
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 5;

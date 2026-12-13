@@ -7,17 +7,14 @@ use culprit_workspace::collector::{analytical::test_support::LocalCaptureFixture
 async fn authenticated_ticket_context_uses_the_existing_local_tool_and_preserves_candidate_only_roles() {
     for case in [MetadataLockContextCase::Mysql, MetadataLockContextCase::Mariadb, MetadataLockContextCase::Prefix] {
         let (source, rows) = metadata_lock_context_evidence(case);
-        let mut host = Host::with_saved_connection(culprit_core::engine_ids::MYSQL, "mysql://reader@localhost/fixture");
+        let mut host =
+            Host::with_saved_connection(culprit_portable_roster::engine_ids::MYSQL, "mysql://reader@localhost/fixture");
         let admitted = host.server.ws.agent_read("local-evidence").unwrap();
         let saved = admitted.local_capture_route();
         let route = culprit_workspace::collector::outbox::CaptureRoute { id: saved.id, generation: saved.generation };
-        let fixture = LocalCaptureFixture::with_shutdown_on(
-            source,
-            rows,
-            culprit_core::telemetry::SourceShutdown::Quiescent,
-            route,
-        )
-        .await;
+        let fixture =
+            LocalCaptureFixture::with_shutdown_on(source, rows, culprit_protocol::SourceShutdown::Quiescent, route)
+                .await;
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),

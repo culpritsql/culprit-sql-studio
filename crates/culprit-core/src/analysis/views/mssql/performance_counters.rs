@@ -1,7 +1,10 @@
 //! Bind performance-counter observations to the owner's pure counter interpreter.
+
 use crate::telemetry::MssqlDataset;
-use crate::{PerformanceCounterReport, SnapshotDraft as Snapshot, SourceOutcome, telemetry::*};
+use crate::{PerformanceCounterReport, SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
+use culprit_model::{coverage::StateSourceCoverage, native_counters::NativeCounterSet, time::ObservationBounds};
 use culprit_mssql::resources::performance::{
     profile_for_owner,
     report::{
@@ -9,6 +12,7 @@ use culprit_mssql::resources::performance::{
         render_samples,
     },
 };
+use culprit_protocol::{NativeReadContext, ObservationReadContext};
 
 mod recorded;
 pub use recorded::{explain_database_captured, explain_recorded, unavailable};
@@ -33,7 +37,7 @@ pub enum PerformanceCounterEvidence<'a> {
         read_complete: bool,
     },
     Snapshot {
-        engine: crate::ResolvedEngine,
+        engine: culprit_model::ResolvedEngine,
         samples: &'a [&'a NativeCounterSet],
         source: Option<&'a SourceOutcome>,
     },
@@ -41,7 +45,7 @@ pub enum PerformanceCounterEvidence<'a> {
 
 pub fn explain_snapshot_in(
     snapshot: &Snapshot,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<Option<PerformanceCounterReport>> {
     engine.require_owner(snapshot.server.engine.clone())?;
     explain_snapshot_for(snapshot, engine.resolved())
@@ -49,7 +53,7 @@ pub fn explain_snapshot_in(
 
 pub(crate) fn explain_snapshot_for(
     snapshot: &Snapshot,
-    engine: crate::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
 ) -> Result<Option<PerformanceCounterReport>> {
     let profile = profile_for_owner(engine.spec());
     let samples = snapshot
@@ -72,7 +76,7 @@ pub fn explain_source_in(
     coverage: &StateSourceCoverage,
     observations: &[&crate::Observation],
     read_complete: bool,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<PerformanceCounterReport> {
     explain_source_with(source, coverage, observations, read_complete, engine)
 }
@@ -82,7 +86,7 @@ fn explain_source_with(
     coverage: &StateSourceCoverage,
     observations: &[&crate::Observation],
     read_complete: bool,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<PerformanceCounterReport> {
     let context = source.snapshot_read_context().map_err(|_| locate_error!(invalid()))?;
     let evidence = match source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset {
@@ -104,14 +108,14 @@ fn explain_source_with(
 
 pub fn explain_in(
     evidence: PerformanceCounterEvidence<'_>,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<PerformanceCounterReport> {
     explain_with(evidence, engine)
 }
 
 fn explain_with(
     evidence: PerformanceCounterEvidence<'_>,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<PerformanceCounterReport> {
     let owner = match &evidence {
         PerformanceCounterEvidence::Pool { source, .. } | PerformanceCounterEvidence::Database { source, .. } => {
@@ -186,7 +190,7 @@ fn explain_with(
 
 fn captured(
     context: &NativeReadContext,
-    id: crate::ResolvedEngine,
+    id: culprit_model::ResolvedEngine,
     coverage: &StateSourceCoverage,
     observations: &[&crate::Observation],
     read_complete: bool,
@@ -235,7 +239,7 @@ fn captured(
 }
 
 fn render(
-    engine: crate::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
     samples: &[&NativeCounterSet],
     source: Option<&SourceOutcome>,
     read_complete: Option<bool>,

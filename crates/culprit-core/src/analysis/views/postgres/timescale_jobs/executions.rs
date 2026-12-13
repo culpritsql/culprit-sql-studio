@@ -1,7 +1,8 @@
 use super::{
     JobAcquisitionReference, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionPlacement,
-    JobExecutionTime, Result, canonical_time, reference,
+    JobExecutionTime, Result, reference,
 };
+use culprit_model::time::canonical_time;
 pub(crate) fn entry(row: &crate::Observation, acquisition: &JobAcquisitionReference) -> Result<Option<JobExecution>> {
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleJobRun(point),

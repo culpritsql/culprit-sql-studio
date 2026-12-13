@@ -1,8 +1,9 @@
 //! Words render the one native dependency interpreter; no new detector or client/network diagnosis.
 use super::{ActivityFrameEvidence, Result, t};
-use crate::{
-    OutputBlockingExplanation, OutputBlockingReport,
-    blocking::{OutputBlockingDependency, OutputBlockingIssue, OutputBlockingStatus},
+use crate::{OutputBlockingReport, blocking::OutputBlockingDependency};
+use culprit_model::{
+    blocking::{OutputBlockingIssue, OutputBlockingStatus},
+    reports::blocking_explanations::OutputBlockingExplanation,
 };
 use culprit_model::{
     i18n::{Message, ReportText},
@@ -53,16 +54,16 @@ pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<OutputBlockin
     let mut seen_issue_keys = std::collections::BTreeSet::new();
     for issue in &evidence.issues {
         let key = match issue {
-            OutputBlockingIssue::UnknownRequestPopulation => crate::key!("view.output_blocking.limit.roster"),
-            OutputBlockingIssue::MultipleCurrentRequests => crate::key!("view.output_blocking.limit.mars"),
-            OutputBlockingIssue::UnqualifiedStatement => crate::key!("view.output_blocking.limit.statement"),
+            OutputBlockingIssue::UnknownRequestPopulation => culprit_model::key!("view.output_blocking.limit.roster"),
+            OutputBlockingIssue::MultipleCurrentRequests => culprit_model::key!("view.output_blocking.limit.mars"),
+            OutputBlockingIssue::UnqualifiedStatement => culprit_model::key!("view.output_blocking.limit.statement"),
             OutputBlockingIssue::UnqualifiedOriginal
             | OutputBlockingIssue::IncompleteRead
-            | OutputBlockingIssue::LockEvidenceLimited => crate::key!("view.output_blocking.limit.coverage"),
-            OutputBlockingIssue::PointChanged => crate::key!("view.output_blocking.limit.changed"),
+            | OutputBlockingIssue::LockEvidenceLimited => culprit_model::key!("view.output_blocking.limit.coverage"),
+            OutputBlockingIssue::PointChanged => culprit_model::key!("view.output_blocking.limit.changed"),
             OutputBlockingIssue::OwnerContextMissing
             | OutputBlockingIssue::NativeDetailsNotRecorded
-            | OutputBlockingIssue::UnknownNativeWait => crate::key!("view.output_blocking.limit.details"),
+            | OutputBlockingIssue::UnknownNativeWait => culprit_model::key!("view.output_blocking.limit.details"),
         };
         if seen_issue_keys.insert(key) {
             limitations.push(ReportText::from(Message::catalog(key, &[])));

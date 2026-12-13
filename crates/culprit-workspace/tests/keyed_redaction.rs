@@ -3,12 +3,16 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use culprit_core::{
-    AuthKind, DatabaseIdentity, DatabaseLocation, Error, ErrorCode, ExplainMode, FileIoContext, FileKind, FileScope,
-    LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions, engine_ids,
-    operations::SpaceUsage,
-    signals::{FileIo, Replica, ReplicaRole},
+use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot, operations::SpaceUsage};
+use culprit_model::{
+    AuthKind, FileKind, ServerInfo,
+    error::{Error, ErrorCode, Result},
+    identity::{DatabaseIdentity, DatabaseLocation},
+    interactive::{ExplainMode, ResultSet},
+    resources::{FileIo, FileIoContext, FileScope, Replica, ReplicaRole},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids};
 use culprit_workspace::{
     AgentAccess, NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace,
     secrets::{Memory, SecretStore},
@@ -18,7 +22,7 @@ struct ReplayProvider(Snapshot);
 
 #[async_trait]
 impl Provider for ReplayProvider {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&self.0.server.engine).unwrap()
     }
 
@@ -212,10 +216,10 @@ async fn workspace_key_is_stable_across_scans_and_reopen_distinct_across_workspa
         &scan_a1.snapshot.server.database,
         scan_a1.snapshot.redaction_stamps.as_ref(),
     );
-    assert!(culprit_core::signals::file_reference_key(&raw_file.reference()).is_err());
+    assert!(culprit_model::signals::file_reference_key(&raw_file.reference()).is_err());
     assert_eq!(
         identities.key(&raw_file.reference()).unwrap(),
-        culprit_core::signals::file_reference_key(&shared_file.reference()).unwrap()
+        culprit_model::signals::file_reference_key(&shared_file.reference()).unwrap()
     );
 
     // 5. Original and shared storage findings agree. A digest after reopen uses the same public selectors.
@@ -244,7 +248,7 @@ async fn workspace_key_is_stable_across_scans_and_reopen_distinct_across_workspa
     // 6. Public outputs contain neither cleartext labels nor independently guessable digests of them.
     let canonical_a = dir_a.canonicalize().unwrap();
     let account =
-        format!("workspace-redaction:{}", culprit_core::telemetry::digest(canonical_a.as_os_str().as_encoded_bytes()));
+        format!("workspace-redaction:{}", culprit_model::plan::digest(canonical_a.as_os_str().as_encoded_bytes()));
     let stored_secret = store_a.get(&account).unwrap().expect("workspace redaction secret exists");
     // Avoid calling expose_secret outside redaction_ingress; inspect the persisted key-id marker instead,
     // and ensure the raw secret cannot leak by also checking with a controlled key in unit tests.
@@ -260,7 +264,7 @@ async fn workspace_key_is_stable_across_scans_and_reopen_distinct_across_workspa
         for guess in
             ["private-db-host.canary.invalid", "private-db-host.canary.invalid:14333", shared_canary, &raw_file.name]
         {
-            let unkeyed = culprit_core::telemetry::digest(guess.as_bytes());
+            let unkeyed = culprit_model::plan::digest(guess.as_bytes());
             assert!(!blob.contains(&unkeyed[..32]), "shared data exposed an unkeyed label digest");
         }
     }
@@ -525,7 +529,7 @@ async fn missing_or_deleted_workspace_key_refuses_scan_and_digest_without_fallba
     let ws = provisioned_workspace(&provisioned_dir, store.clone(), base, false);
     let canonical = provisioned_dir.canonicalize().unwrap();
     let account =
-        format!("workspace-redaction:{}", culprit_core::telemetry::digest(canonical.as_os_str().as_encoded_bytes()));
+        format!("workspace-redaction:{}", culprit_model::plan::digest(canonical.as_os_str().as_encoded_bytes()));
     store.delete(&account).unwrap();
     let deleted_scan_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("shop", &SnapshotOptions::default(), operation).await
@@ -548,13 +552,22 @@ async fn missing_or_deleted_workspace_key_refuses_scan_and_digest_without_fallba
 
 #[test]
 fn sharing_an_admitted_label_preserves_original_capture_ids_keys_and_digest() {
-    use culprit_core::{MeasurementScope, Observation, ObservationBody, telemetry::*};
+    use culprit_core::{Observation, ObservationBody, telemetry::*};
+    use culprit_model::{
+        CaptureIdentity, CaptureRevision, MeasurementScope,
+        coverage::StateSourceCoverage,
+        identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+        native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+        plan::digest,
+        time::SourceContinuity,
+    };
     use culprit_model::{RedactionToken, SensitiveValue, shared_sensitive_label};
+    use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition};
 
     let native_id = "instance-41";
     let native = NativeIdentity::new(native_id);
     let target = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("namespace-7"),
         native: native.clone(),
@@ -636,7 +649,7 @@ fn sharing_an_admitted_label_preserves_original_capture_ids_keys_and_digest() {
 
 #[tokio::test]
 async fn finding_exports_reuse_the_published_route_token_and_require_a_current_query_grant_for_originals() {
-    use culprit_core::export::{ExportFormat, ExportOptions};
+    use culprit_model::plan::export::{ExportFormat, ExportOptions};
     use culprit_workspace::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction};
 
     let home = tempfile::tempdir().unwrap();
@@ -689,7 +702,7 @@ async fn finding_exports_reuse_the_published_route_token_and_require_a_current_q
 
 #[tokio::test]
 async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_and_workspace_key() {
-    use culprit_core::export::{ExportFormat, ExportOptions};
+    use culprit_model::plan::export::{ExportFormat, ExportOptions};
 
     let home = tempfile::tempdir().unwrap();
     let dir = home.path().join("workspace");
@@ -799,7 +812,7 @@ async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_a
     std::fs::write(&report_path, &original_bytes).unwrap();
     let canonical = dir.canonicalize().unwrap();
     let account =
-        format!("workspace-redaction:{}", culprit_core::telemetry::digest(canonical.as_os_str().as_encoded_bytes()));
+        format!("workspace-redaction:{}", culprit_model::plan::digest(canonical.as_os_str().as_encoded_bytes()));
     store.delete(&account).unwrap();
 
     for report in [

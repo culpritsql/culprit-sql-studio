@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use culprit_core::{AuthKind, Plan, PlanKind, SnapshotDraft as Snapshot};
+use culprit_core::SnapshotDraft as Snapshot;
+use culprit_model::{AuthKind, plan::PlanKind};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{NewConnection, Workspace, reports};
 use serde_json::{Value, json};
 
@@ -93,8 +95,8 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
     let h = home("plan-parity");
     let ws = Arc::new(Workspace::open_in(&h.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster())));
     for (name, input, engine) in [
-        ("mssql-demo", "Server=localhost,14333;Database=culprit_demo", culprit_core::engine_ids::MSSQL),
-        ("pg-demo", "postgres://localhost:55432/demo", culprit_core::engine_ids::POSTGRES),
+        ("mssql-demo", "Server=localhost,14333;Database=culprit_demo", culprit_portable_roster::engine_ids::MSSQL),
+        ("pg-demo", "postgres://localhost:55432/demo", culprit_portable_roster::engine_ids::POSTGRES),
     ] {
         ws.connections()
             .add(NewConnection {
@@ -126,7 +128,7 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
         if let Some(index) = &node.index {
             label.push_str(&format!(" ({index})"));
         }
-        let source = if plan.engine == culprit_core::engine_ids::MSSQL {
+        let source = if plan.engine == culprit_portable_roster::engine_ids::MSSQL {
             include_str!("../../../../fixtures/mssql-demo.json")
         } else {
             include_str!("../../../../fixtures/postgres-demo.json")

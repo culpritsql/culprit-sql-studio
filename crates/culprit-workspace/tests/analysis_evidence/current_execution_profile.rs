@@ -1,5 +1,6 @@
 use culprit_core::analysis::current_execution_profile::*;
-use culprit_core::{t, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::t;
 use culprit_workspace::capture_fixtures::current_execution_profile::ExecutionProfileCase;
 use culprit_workspace::capture_fixtures::current_execution_profile::current_execution_profile_fixture;
 fn point(

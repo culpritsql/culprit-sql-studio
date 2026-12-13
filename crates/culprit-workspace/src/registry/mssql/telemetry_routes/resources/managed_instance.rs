@@ -1,7 +1,10 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{coverage::SourceState, error::ErrorCode, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::resources::managed_instance::{MssqlManagedInstanceResourceHistory, layout};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 use culprit_read::ReadBatch;
 
 fn mi_metadata(at: &str) -> NativeRow {

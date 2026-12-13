@@ -1,9 +1,17 @@
 use super::*;
+use culprit_model::{
+    MeasurementScope,
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+};
 use culprit_mysql_knowledge::operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS, INNODB_PURGE_LIMIT};
+use culprit_protocol::SourcePartition;
 
 fn history_length(second: u32, length: u64, limit: Option<u64>, instance: &str, complete: bool) -> Frame {
     let source_name = INNODB_METRICS;
-    let mut header = source(culprit_core::engine_ids::MYSQL, "mysql-global-status", source_name, second, 1);
+    let mut header = source(culprit_portable_roster::engine_ids::MYSQL, "mysql-global-status", source_name, second, 1);
     let snapshot = header.observation.snapshot().unwrap().clone();
     let at = snapshot.observed_from.clone();
     header.partition = SourcePartition::Target;

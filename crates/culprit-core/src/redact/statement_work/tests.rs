@@ -1,11 +1,17 @@
-use super::{
-    CollectionStop, MeasurementValue, NativeQueryIdentity, NativeReadContext, RuntimeMetricKey, RuntimeMetricUnit,
-    SourcePartition, StateSourceCoverage, StatementCounter, StatementCounterSample, StatementCounterSnapshot, digest,
-    redact,
-};
+use super::{StatementCounterSnapshot, redact};
 use crate::redact::SourceLabels;
 use crate::telemetry::StatementCounterEvidence as _;
-use crate::{DatabaseIdentity, ErrorDetail, MeasurementScope, ResetMarker, SourceState};
+use culprit_model::{
+    MeasurementScope, coverage::SourceState, error::ErrorDetail, identity::DatabaseIdentity, time::ResetMarker,
+};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::NativeQueryIdentity,
+    plan::digest,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+};
+use culprit_protocol::{NativeReadContext, SourcePartition, StatementCounter, StatementCounterSample};
 
 fn read() -> Box<StatementCounterSnapshot> {
     let point = StatementCounterSample {
@@ -29,7 +35,7 @@ fn read() -> Box<StatementCounterSnapshot> {
         source: source.into(),
         context: Some(Box::new(NativeReadContext {
             target: DatabaseIdentity::server(
-                crate::engine_ids::MYSQL,
+                culprit_portable_roster::engine_ids::MYSQL,
                 "public-database",
                 "private-counter-route.invalid",
                 3306,
@@ -71,7 +77,7 @@ fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_ke
                 member.namespace.id.clear();
                 let context = original.context.as_mut().unwrap();
                 context.target = DatabaseIdentity::server(
-                    crate::engine_ids::YUGABYTE,
+                    culprit_portable_roster::engine_ids::YUGABYTE,
                     "public-database",
                     "private-counter-route.invalid",
                     5433,
@@ -99,7 +105,7 @@ fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_ke
             redact(
                 original.clone(),
                 &stamps.lookup(),
-                &mut SourceLabels::new(&crate::engine_ids::MYSQL, &stamps.lookup())
+                &mut SourceLabels::new(&culprit_portable_roster::engine_ids::MYSQL, &stamps.lookup())
             )
             .unwrap_err()
             .detail,
@@ -141,9 +147,12 @@ fn a_genuine_partial_archive_roster_keeps_its_original_counts_and_exact_positive
     let stamps = crate::redact::visit::test_stamps::stamps_for(|record| {
         crate::redact::visit::visit_statement_work(&original, record);
     });
-    let shared =
-        redact(original, &stamps.lookup(), &mut SourceLabels::new(&crate::engine_ids::MYSQL, &stamps.lookup()))
-            .unwrap();
+    let shared = redact(
+        original,
+        &stamps.lookup(),
+        &mut SourceLabels::new(&culprit_portable_roster::engine_ids::MYSQL, &stamps.lookup()),
+    )
+    .unwrap();
     assert_eq!(shared.coverage.records, 2);
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-source-canary"));
     assert_eq!(shared.coverage.source, shared.source);

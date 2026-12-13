@@ -41,12 +41,12 @@ fn native_mean_is_required_and_invalid_means_never_turn_into_a_zero_baseline() {
 
 #[test]
 fn measured_empty_compilation_baseline_still_claims_sql_server() {
-    let owner = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let foreign = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let owner = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let foreign = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let baseline = compilation_baseline_from_observations(
         "original-compiler-read",
         None,
-        Some(crate::SourceState::Empty),
+        Some(culprit_model::coverage::SourceState::Empty),
         &[],
         None,
     )

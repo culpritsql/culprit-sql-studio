@@ -23,7 +23,7 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     let view = &report.sections.numa_nodes().unwrap()[0];
     let nodes = view.numa_nodes.as_ref().unwrap();
     assert_eq!(nodes.populations.len(), 2);
-    assert_eq!(nodes.populations[1].source_state, culprit_core::SourceState::Partial);
+    assert_eq!(nodes.populations[1].source_state, culprit_model::coverage::SourceState::Partial);
     assert_eq!(nodes.context.as_ref().unwrap().native().unwrap().partition, source.partition);
     assert!(view.groups.is_empty());
     let path = workspace.reports().directory("local-evidence").unwrap().join(format!("{}.json", report.snapshot.id));
@@ -32,9 +32,9 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .with_provider(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         ProviderRegistration::new(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             Arc::new(|_, _context| panic!("source-free replay must not construct a provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             vec![],

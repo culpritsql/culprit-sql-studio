@@ -1,5 +1,10 @@
 //! The host projects validated native assignments into the collector’s portable health contracts.
+
 use culprit_core::telemetry::*;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, FleetCollectionEvent, FleetWork,
+    MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, OutboxLimits,
+};
 use culprit_workspace::collector::health::CollectorHealth;
 
 fn empty_outbox() -> OutboxStatus {
@@ -94,16 +99,16 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
     let database = FleetTarget {
         id: "database-owner".into(),
         connection: "member".into(),
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         shard: "alpha".into(),
         admission_group: "pool".into(),
         schedules: vec![schedule],
     };
     let mut pool = database.clone();
     pool.id = "pool-owner".into();
-    pool.subject = culprit_core::telemetry::CollectionSubject::Shared {
+    pool.subject = culprit_protocol::CollectionSubject::Shared {
         resource: culprit_model::SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: culprit_model::SharedResourceKind::Pool,
             namespace: culprit_model::NativeIdentity::new("fixture-server"),
             native: culprit_model::NativeIdentity::new("fixture-pool"),

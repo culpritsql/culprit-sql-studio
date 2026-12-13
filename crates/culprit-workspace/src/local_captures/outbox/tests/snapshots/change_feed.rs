@@ -19,7 +19,7 @@ async fn local_change_feed_reopens_the_original_outbox_and_explains_without_a_na
         else {
             panic!("typed original change-feed report")
         };
-        assert!(report.limitations.contains(&culprit_core::t!("view.change_feed.limit.delivery")));
+        assert!(report.limitations.contains(&culprit_model::t!("view.change_feed.limit.delivery")));
         assert_eq!(report.sources, source.observation.snapshot().unwrap().sources);
     }
 }

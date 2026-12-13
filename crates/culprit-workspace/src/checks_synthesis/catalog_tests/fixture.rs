@@ -1,6 +1,15 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_model::{
+    MeasurementScope,
+    catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES},
+    coverage::StateSourceCoverage,
+    derived_diagnosis::DerivedDisplayContext,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::ResetMarker,
+};
+use culprit_protocol::SourcePartition;
 
 pub(super) fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
@@ -93,13 +102,16 @@ pub(super) fn table_rows(
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let table = native_table();
     let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
-        source_id::TABLES,
+        culprit_model::coverage::sources::TABLES,
         table.identity.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlTable(Box::new(table)),
         )),
     ))];
-    (source(primary, SnapshotDataset::Tables, source_id::TABLES, at, records.len(), partial), records)
+    (
+        source(primary, SnapshotDataset::Tables, culprit_model::coverage::sources::TABLES, at, records.len(), partial),
+        records,
+    )
 }
 pub(super) async fn table(
     primary: &dyn OriginalProjection<NativeProjection>,
@@ -145,13 +157,14 @@ pub(super) async fn index(
     } else {
         CatalogExpression::sql_for_grammar(
             if other_literal { "[status] = N'other-catalog-canary'" } else { "[status] = N'private-catalog-canary'" },
-            crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
+            crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).grammar(),
             MAX_CATALOG_EXPRESSION_BYTES,
         )
     });
     row.key = index.key().unwrap();
     assert!(row.is_valid());
-    let source = source(primary, SnapshotDataset::Indexes, source_id::INDEXES, at, rows.len(), false);
+    let source =
+        source(primary, SnapshotDataset::Indexes, culprit_model::coverage::sources::INDEXES, at, rows.len(), false);
     capture(source, rows, sequence, at, EvidenceFamily::OperationalSamples).await
 }
 pub(super) fn column_rows(
@@ -181,14 +194,15 @@ pub(super) fn column_rows(
     };
     let rows = vec![TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
-            source_id::COLUMNS.into(),
+            culprit_model::coverage::sources::COLUMNS.into(),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlColumn(Box::new(column)),
             )),
         )
         .unwrap(),
     )];
-    let source = source(primary, SnapshotDataset::Columns, source_id::COLUMNS, at, rows.len(), false);
+    let source =
+        source(primary, SnapshotDataset::Columns, culprit_model::coverage::sources::COLUMNS, at, rows.len(), false);
     (source, rows)
 }
 pub(super) async fn columns(
@@ -225,13 +239,20 @@ pub(super) async fn statistics(
         modifications_reset: ResetMarker::Unknown,
     };
     let rows = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
-        source_id::STATISTICS,
+        culprit_model::coverage::sources::STATISTICS,
         statistic.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlStatistics(Box::new(statistic)),
         )),
     ))];
-    let source = source(primary, SnapshotDataset::Statistics, source_id::STATISTICS, at, rows.len(), false);
+    let source = source(
+        primary,
+        SnapshotDataset::Statistics,
+        culprit_model::coverage::sources::STATISTICS,
+        at,
+        rows.len(),
+        false,
+    );
     let collected_at = (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(5)).to_rfc3339();
     capture(source, rows, sequence, &collected_at, EvidenceFamily::OperationalSamples).await
 }
@@ -242,7 +263,7 @@ pub(super) fn settings_rows(
     partial: bool,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let rows = vec![TelemetryRecord::Setting(SettingObservation {
-        source: source_id::SETTINGS.into(),
+        source: culprit_model::coverage::sources::SETTINGS.into(),
         namespace: "sys.database_scoped_configurations".into(),
         name: "MAXDOP".into(),
         scope: MeasurementScope::Database,
@@ -258,7 +279,10 @@ pub(super) fn settings_rows(
         default_value: None,
         default_source: SettingDefaultSource::Unknown,
     })];
-    (source(primary, SnapshotDataset::Settings, source_id::SETTINGS, at, rows.len(), partial), rows)
+    (
+        source(primary, SnapshotDataset::Settings, culprit_model::coverage::sources::SETTINGS, at, rows.len(), partial),
+        rows,
+    )
 }
 pub(super) async fn settings(
     primary: &dyn OriginalProjection<NativeProjection>,

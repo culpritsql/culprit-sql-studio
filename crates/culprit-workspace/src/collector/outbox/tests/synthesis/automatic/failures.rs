@@ -1,4 +1,11 @@
 use super::*;
+use culprit_model::{
+    ComponentVersion,
+    derived_diagnosis::{DerivedCheckEvaluation, DerivedOutputCoverage},
+    error_detail::CollectionStop,
+    limits::OperationGuard,
+};
+use culprit_protocol::derived_diagnosis::{DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope};
 
 struct ScopedAssessment {
     observer: QueueAnalysis,
@@ -15,7 +22,8 @@ impl Synthesizer for ScopedAssessment {
     }
 
     fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
-        use culprit_core::{CheckStatus, DerivedCheckEvaluation, DerivedFindingAssessment, DerivedFindingScope};
+        use culprit_model::{check_evidence::CheckStatus, derived_diagnosis::DerivedCheckEvaluation};
+        use culprit_protocol::derived_diagnosis::{DerivedFindingAssessment, DerivedFindingScope};
         let mut output = self.observer.synthesize(input)?;
         output.description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         output.description.finding_evaluations = DerivedFindingEvaluations {

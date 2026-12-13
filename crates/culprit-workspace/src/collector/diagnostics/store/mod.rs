@@ -1,4 +1,7 @@
 //! Offline diagnostic work uses sealed outbox evidence and the same transactional commit owner as native captures.
+
+use culprit_model::{error_detail::OutboxProblem, plan::digest};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 mod focus_pins;
 mod input;
 pub(crate) mod journal;

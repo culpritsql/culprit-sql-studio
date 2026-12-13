@@ -72,7 +72,7 @@ fn shared_scenario() -> SharedScenario {
     let roster = culprit_portable_roster::builtin_roster();
     let mut scenario = scenario();
     let member = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine"),
         native: NativeIdentity::new("native-instance"),
@@ -238,7 +238,7 @@ fn exact_positive_owner_row_is_required_and_tampered_receipts_descriptors_or_emp
                         snapshot.records = 0;
                         snapshot.sources[0] = StateSourceCoverage::unavailable(
                             snapshot.sources[0].source.clone(),
-                            crate::ErrorCode::PermissionDenied,
+                            culprit_model::error::ErrorCode::PermissionDenied,
                             None,
                         );
                     }

@@ -1,12 +1,12 @@
 use culprit_core::evidence::NativeProjection;
 use culprit_core::retained_synthesis::checks_synthesis::explanations::IncidentExplanations;
 use culprit_core::telemetry::{
-    CollectionDescription, DeliveryProblem, DiagnosticEpisode, MssqlAnswer, MssqlPrerequisite, MysqlAnswer,
-    MysqlPrerequisite, OutputGrantRetentionAnswer, PostgresAnswer, SnapshotCaptureHeader, SourceObservation,
-    SourceReadAnswer, SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, TelemetryRecord,
-    TransactionMetadataWait,
+    CollectionDescription, DiagnosticEpisode, MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite,
+    OutputGrantRetentionAnswer, PostgresAnswer, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, TelemetryRecord, TransactionMetadataWait,
 };
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::error_detail::DeliveryProblem;
 
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::ObjectRecoveryReader;
@@ -56,7 +56,7 @@ fn answered(episode: &DiagnosticEpisode, focus: &SourceReadFocus, answer: Source
 
 #[tokio::test]
 async fn retained_output_grant_requires_the_exact_original_wait() {
-    use culprit_core::ErrorDetail;
+    use culprit_model::error::ErrorDetail;
     for is_output in [true, false] {
         let fixture = culprit_workspace::capture_fixtures::output_grant::output_grant_original();
         let (mut source, rows) = culprit_workspace::capture_fixtures::output_grant::output_grant_result(
@@ -98,7 +98,7 @@ async fn retained_output_grant_requires_the_exact_original_wait() {
             basis_context: focus.original_context(original.source()).unwrap(),
             result: later.original().clone(),
             result_context: later.source().observation.execution_context().unwrap().clone(),
-            source_state: culprit_core::SourceState::Collected,
+            source_state: culprit_model::coverage::SourceState::Collected,
             subject: Some(later_ref.clone()),
             peers: vec![],
             original_wait_ms: Some("27".into()),
@@ -125,7 +125,7 @@ async fn retained_output_grant_requires_the_exact_original_wait() {
         );
         for roster in [
             culprit_portable_roster::builtin_roster(),
-            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap(),
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap(),
         ] {
             let without_basis = IncidentExplanations::new(&[&later]).for_episode_in(&episode, &roster).unwrap();
             assert!(without_basis.mechanism.is_none());
@@ -178,7 +178,7 @@ async fn retained_metadata_lock_answer_uses_the_admitted_presenter() {
         answered(&fixture.episode, &focus, SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(Box::new(answer))));
     let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&original, &result];
     let explanations = IncidentExplanations::new(&originals);
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
     let output = explanations.for_episode_in(&episode, &roster).unwrap();
     assert!(output.mechanism.is_some() && output.action.is_some() && output.verify.is_some());
     assert!(!output.candidates.is_empty());
@@ -193,7 +193,7 @@ async fn retained_metadata_lock_answer_uses_the_admitted_presenter() {
         explanations
             .for_episode_in(
                 &episode,
-                &culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap()
+                &culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap()
             )
             .is_err()
     );
@@ -238,7 +238,7 @@ async fn a_retained_answer_without_its_original_does_not_supply_native_wording()
     let explanations = IncidentExplanations::new(&[]);
     let saved = explanations.for_episode_in(&episode, &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(saved.mechanism.is_none() && saved.action.is_none() && saved.verify.is_none());
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let explained = explanations.for_episode_in(&episode, &roster).unwrap();
     assert!(explained.mechanism.is_none());
     assert!(explained.context_evidence.is_empty());
@@ -249,7 +249,7 @@ async fn a_retained_answer_without_its_original_does_not_supply_native_wording()
     let admitted = explanations
         .for_episode_in(
             &episode,
-            &culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
+            &culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
         )
         .unwrap();
     assert!(saved.mechanism.is_some());

@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::plan::digest;
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::capture_fixtures::group_replication::GroupReplicationCase;
 use culprit_workspace::capture_fixtures::group_replication::group_replication_evidence;
@@ -61,7 +62,7 @@ async fn actual_local_mcp_group_replication_route_keeps_native_values_and_authen
         if case == GroupReplicationCase::Queued {
             assert_eq!(
                 report["entries"][0]["groups"][1]["fields"][0]["value"],
-                culprit_core::format::digits("9007199254740993".into())
+                culprit_model::format::digits("9007199254740993".into())
             );
         }
         assert_eq!(calls.load(Ordering::SeqCst), 0);

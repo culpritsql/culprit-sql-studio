@@ -1,5 +1,7 @@
 use super::*;
 use crate::capture_fixtures::jobs::{JobsCase, assert_jobs_capture, jobs_evidence, jobs_evidence_cases};
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn job_views_run_nulls_lifetime_counters_and_original_receipts_round_trip_without_sql_recovery<

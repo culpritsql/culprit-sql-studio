@@ -1,10 +1,18 @@
 use super::*;
-use culprit_core::{Actionability, StatementTemporaryWork, collected_analysis::CollectedQueryAnalysis};
+use culprit_core::{StatementTemporaryWork, collected_analysis::CollectedQueryAnalysis};
+use culprit_model::finding::Actionability;
+use culprit_model::{
+    derived_diagnosis::CollectedAnalysisLimit,
+    plan::DefinitionPayload,
+    runtime_measurement::{NativeDefinitionReference, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit},
+    time::SourceContinuity,
+};
+use culprit_protocol::CollectionTarget;
 
 fn history() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (_, mut source, mut records) = recorded();
     records.truncate(2);
-    let engine = culprit_core::engine_ids::POSTGRES;
+    let engine = culprit_portable_roster::engine_ids::POSTGRES;
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
     database.engine = engine.clone();
     source.source = "embedding-native-runtime-history".into();

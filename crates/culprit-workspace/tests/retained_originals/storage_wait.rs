@@ -1,5 +1,6 @@
+use culprit_core::telemetry::TelemetryRecord;
 use culprit_core::telemetry::{StorageWaitObservation, YsqlStorageWaitEvidence};
-use culprit_core::{MeasurementScope, telemetry::TelemetryRecord};
+use culprit_model::MeasurementScope;
 
 #[test]
 fn replay_requires_the_original_sample_envelope() {

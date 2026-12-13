@@ -7,7 +7,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::TempdbMetada
     admit_explanation(
         snapshot,
         crate::source_id::TEMPDB_METADATA_MEMORY.into(),
-        crate::message!("view.tempdb_metadata_memory.invalid"),
+        culprit_model::message!("view.tempdb_metadata_memory.invalid"),
         result,
     )
 }

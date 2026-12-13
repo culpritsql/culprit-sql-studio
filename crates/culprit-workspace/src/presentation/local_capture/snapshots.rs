@@ -1,11 +1,9 @@
 //! Bounded historical report values and proven redacted statement previews, without private receipt internals.
 use crate::presentation::{mask::IdentityMasker, statement::statement_json};
 use crate::{LocalSnapshotAnalysis, LocalSnapshotReport};
-use culprit_core::{
-    Result,
-    telemetry::{CollectionTarget, DeliveryProblem},
-};
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_protocol::CollectionTarget;
 use serde_json::{Value, json};
 
 use crate::presentation::local_capture::{
@@ -76,7 +74,10 @@ fn report_value(
     })
 }
 
-fn connection_outcomes(analysis: &LocalSnapshotAnalysis, report: &culprit_core::ConnectionOutcomeReport) -> Value {
+fn connection_outcomes(
+    analysis: &LocalSnapshotAnalysis,
+    report: &culprit_protocol::reports::connection_outcome_report::ConnectionOutcomeReport,
+) -> Value {
     let entries = report
         .entries
         .iter()
@@ -150,7 +151,7 @@ fn jobs(
 
 fn current_request_work(
     analysis: &LocalSnapshotAnalysis,
-    report: &culprit_core::CurrentRequestWorkReport,
+    report: &culprit_protocol::reports::current_request_work_report::CurrentRequestWorkReport,
     policy: Option<SqlDisclosure>,
 ) -> Result<Value> {
     let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {

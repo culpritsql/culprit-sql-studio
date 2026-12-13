@@ -1,34 +1,33 @@
 //! Provider-neutral activity facts and bounded selection of persistent issues and their blocker context.
 use culprit_protocol::activity::BlockingContextSelection;
-pub use culprit_protocol::{
-    ActivityBlockingStatus, ActivityCondition, ActivityDetailStatus, ActivityPopulation, ActivityProgress,
-    ActivityReferenceCoverage, ActivitySnapshotDescription, ActivityWaitClass, ActivityWaitOwner, BlockingObservation,
-    TransactionWaitOwner, UnknownWaitOwner,
-};
+use culprit_protocol::{ActivityBlockingStatus, ActivityCondition, ActivityWaitOwner, BlockingObservation};
 
-use super::{
-    ActivityClient, ActivityFrameEvidence, CollectionDescription, CollectionStop, DefinitionPayload, Deserialize,
-    NativeIdentity, Result, Serialize, TS,
+use super::{ActivityFrameEvidence, CollectionDescription, Deserialize, Result, Serialize, TS};
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::NativeIdentity,
+    plan::{ActivityClient, DefinitionPayload},
 };
-pub use culprit_protocol::activity::{ActivityCounters, RequestResourceCounters};
+use culprit_protocol::activity::ActivityCounters;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod context;
 mod session_context;
+use culprit_model::identity::SessionLifecycle;
 pub use session_context::{
     ActivitySessionContext, MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTimeTokens,
-    MysqlSessionContext, PostgresSessionContext, SessionLifecycle, SessionNativeContext,
+    MysqlSessionContext, PostgresSessionContext, SessionNativeContext,
 };
 
-pub use culprit_protocol::collector_fleet::ActivityPolicy;
+use culprit_protocol::collector_fleet::ActivityPolicy;
 
-pub use culprit_model::{ActivityKey, NativeActivityIdentity};
+use culprit_model::{ActivityKey, NativeActivityIdentity};
 
 pub type ActivityWait = culprit_protocol::activity::ActivityWait<crate::blocking::NativeLockEvidence>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ActivityObservation {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -93,7 +92,7 @@ impl culprit_mssql::request_work::participant::RequestObservation for ActivityOb
         self.database_context_is_consistent(database)
     }
 
-    fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
+    fn redact_for_grammar(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
         self.redact_for_grammar(grammar);
     }
 
@@ -155,7 +154,7 @@ impl ActivityObservation {
 
     /// Engine-scoped session-generation authority: present native details enforce their stricter owner contract;
     /// when native details are absent, the owning profile's declared generation rule decides (refusing if none).
-    pub fn has_session_generation_authority_for_profile(&self, profile: &crate::Profile) -> bool {
+    pub fn has_session_generation_authority_for_profile(&self, profile: &culprit_model::Profile) -> bool {
         if !self.key.is_valid() {
             return false;
         }
@@ -189,7 +188,7 @@ impl ActivityObservation {
     }
 
     /// Resolve a built-in engine ID's declared generation rule; unknown engines and engines with no rule refuse.
-    pub fn has_session_generation_authority_for_engine(&self, engine: &crate::EngineId) -> bool {
+    pub fn has_session_generation_authority_for_engine(&self, engine: &culprit_model::EngineId) -> bool {
         culprit_portable_roster::profile_for_id(engine)
             .is_some_and(|profile| self.has_session_generation_authority_for_profile(profile))
     }
@@ -203,7 +202,7 @@ impl ActivityObservation {
 
     pub(crate) fn fits_source_scope(&self, source: &CollectionDescription) -> bool {
         let instance =
-            source.observation.activity().is_some_and(|frame| frame.scope == crate::MeasurementScope::Server);
+            source.observation.activity().is_some_and(|frame| frame.scope == culprit_model::MeasurementScope::Server);
         if instance || self.scope == ActivityScopeBasis::InstanceMember {
             return self.scope == ActivityScopeBasis::InstanceMember && source.has_qualified_instance_activity();
         }
@@ -239,7 +238,7 @@ impl ActivityObservation {
         })
     }
 
-    pub fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
+    pub fn redact_for_grammar(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
         self.statement.redact_for_grammar(grammar);
         if !self.statement.is_available() {
             self.statement_maintenance = None;
@@ -265,7 +264,11 @@ impl ActivityObservation {
     pub fn conditions(&self, policy: &ActivityPolicy) -> Vec<ActivityCondition> {
         self.conditions_in_frame(policy, false, self.has_session_generation_authority())
     }
-    pub fn conditions_for_engine(&self, policy: &ActivityPolicy, engine: &crate::EngineId) -> Vec<ActivityCondition> {
+    pub fn conditions_for_engine(
+        &self,
+        policy: &ActivityPolicy,
+        engine: &culprit_model::EngineId,
+    ) -> Vec<ActivityCondition> {
         self.conditions_in_frame(policy, false, self.has_session_generation_authority_for_engine(engine))
     }
     fn scope_allows_diagnosis(&self, instance_member: bool) -> bool {
@@ -309,7 +312,7 @@ impl ActivityObservation {
     }
 }
 
-pub use culprit_model::ActivityScopeBasis;
+use culprit_model::ActivityScopeBasis;
 
 pub struct ActivityEvidence {
     pub observations: Vec<ActivityObservation>,
@@ -321,7 +324,7 @@ impl ActivityEvidence {
     /// All native owner relationships in one validated frame, without applying incident-age selection policy.
     pub fn blocking_observations_for_profile(
         rows: &[ActivityObservation],
-        profile: &crate::Profile,
+        profile: &culprit_model::Profile,
     ) -> Result<Vec<BlockingObservation>> {
         let index =
             ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_profile(profile))?;
@@ -329,7 +332,7 @@ impl ActivityEvidence {
     }
     pub fn blocking_observations_for_engine(
         rows: &[ActivityObservation],
-        engine: &crate::EngineId,
+        engine: &culprit_model::EngineId,
     ) -> Result<Vec<BlockingObservation>> {
         let index = ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_engine(engine))?;
         Ok(blocking_observations(&index, rows))
@@ -348,14 +351,14 @@ impl ActivityEvidence {
     /// this set supplies no source, scope, complete-population or positive generation authority.
     pub fn disqualified_session_generations_for_profile<'a>(
         rows: impl IntoIterator<Item = &'a ActivityObservation>,
-        profile: &crate::Profile,
+        profile: &culprit_model::Profile,
     ) -> Result<BTreeSet<NativeActivityIdentity>> {
         Ok(ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_profile(profile))?
             .into_disqualified_sessions())
     }
     pub fn disqualified_session_generations_for_engine<'a>(
         rows: impl IntoIterator<Item = &'a ActivityObservation>,
-        engine: &crate::EngineId,
+        engine: &culprit_model::EngineId,
     ) -> Result<BTreeSet<NativeActivityIdentity>> {
         Ok(ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_engine(engine))?
             .into_disqualified_sessions())
@@ -364,7 +367,7 @@ impl ActivityEvidence {
     /// form a complete Activity frame; absence here supplies no positive generation or population authority.
     pub fn observed_session_generation_refusals_for_profile<'a>(
         rows: impl IntoIterator<Item = &'a ActivityObservation>,
-        profile: &crate::Profile,
+        profile: &culprit_model::Profile,
     ) -> Result<BTreeSet<NativeActivityIdentity>> {
         Self::observed_session_generation_refusals_with(rows, |row| {
             row.has_session_generation_authority_for_profile(profile)
@@ -372,7 +375,7 @@ impl ActivityEvidence {
     }
     pub fn observed_session_generation_refusals_for_engine<'a>(
         rows: impl IntoIterator<Item = &'a ActivityObservation>,
-        engine: &crate::EngineId,
+        engine: &culprit_model::EngineId,
     ) -> Result<BTreeSet<NativeActivityIdentity>> {
         Self::observed_session_generation_refusals_with(rows, |row| {
             row.has_session_generation_authority_for_engine(engine)
@@ -385,7 +388,7 @@ impl ActivityEvidence {
         let mut refused = BTreeSet::new();
         for row in rows {
             if !row.is_valid() {
-                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
             }
             if !has_authority(row) {
                 refused.insert(row.key.session.clone());
@@ -397,7 +400,7 @@ impl ActivityEvidence {
     pub fn context_for_profile(
         rows: &[ActivityObservation],
         roots: &BTreeSet<ActivityKey>,
-        profile: &crate::Profile,
+        profile: &culprit_model::Profile,
     ) -> Result<BTreeSet<ActivityKey>> {
         let index =
             ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_profile(profile))?;
@@ -406,7 +409,7 @@ impl ActivityEvidence {
     pub fn context_for_engine(
         rows: &[ActivityObservation],
         roots: &BTreeSet<ActivityKey>,
-        engine: &crate::EngineId,
+        engine: &culprit_model::EngineId,
     ) -> Result<BTreeSet<ActivityKey>> {
         let index = ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_engine(engine))?;
         Ok(culprit_protocol::activity::all_observed(&roots.iter().cloned().collect::<Vec<_>>(), &index))
@@ -417,7 +420,7 @@ impl ActivityEvidence {
         rows: &[ActivityObservation],
         roots: &BTreeSet<ActivityKey>,
         max_participants: u32,
-        engine: &crate::EngineId,
+        engine: &culprit_model::EngineId,
     ) -> Result<BlockingContextSelection> {
         let index = ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_engine(engine))?;
         culprit_protocol::activity::bounded_context_for_index(&index, roots, max_participants)
@@ -436,7 +439,7 @@ impl ActivityEvidence {
     pub fn select_for_profile(
         rows: &[ActivityObservation],
         policy: &ActivityPolicy,
-        profile: &crate::Profile,
+        profile: &culprit_model::Profile,
     ) -> Result<Self> {
         let index =
             ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_profile(profile))?;
@@ -445,7 +448,7 @@ impl ActivityEvidence {
     pub fn select_for_engine(
         rows: &[ActivityObservation],
         policy: &ActivityPolicy,
-        engine: &crate::EngineId,
+        engine: &culprit_model::EngineId,
     ) -> Result<Self> {
         let index = ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_engine(engine))?;
         Self::select_index(&index, policy, false)

@@ -8,7 +8,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::InstanceReso
         Err(error) => admit_explanation(
             snapshot,
             crate::telemetry::INSTANCE_RESOURCES_SOURCE.into(),
-            crate::message!("view.instance_resources.invalid"),
+            culprit_model::message!("view.instance_resources.invalid"),
             Err(error),
         ),
     };

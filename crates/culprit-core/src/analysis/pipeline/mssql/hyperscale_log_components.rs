@@ -6,7 +6,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::HyperscaleLo
         Err(error) => admit_explanation(
             snapshot,
             crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
-            crate::message!("view.hyperscale_log_components.invalid"),
+            culprit_model::message!("view.hyperscale_log_components.invalid"),
             Err(error),
         ),
     }

@@ -1,7 +1,7 @@
 //! Compare the compact native census with the independent old-order oracle and real published rows.
 mod oracle;
 use super::*;
-use culprit_core::ComponentVersion;
+use culprit_model::ComponentVersion;
 
 const MAX_COHORTS_PER_QUERY: usize = 32;
 

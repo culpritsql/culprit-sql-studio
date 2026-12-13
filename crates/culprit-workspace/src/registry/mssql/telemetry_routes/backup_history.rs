@@ -1,6 +1,13 @@
 //! Composed SQL Server backup-history tests driven through the installed SQL Server binding.
+
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::{
+    coverage::SourceState,
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
 const DATABASE: &str = "10000000-0000-0000-0000-000000000001";
 const FORK: &str = "30000000-0000-0000-0000-000000000003";

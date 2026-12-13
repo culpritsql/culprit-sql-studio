@@ -3,7 +3,10 @@ use culprit_archive_web::{
     ArchiveWebApp, ArchiveWebOptions, EvidenceConfig, EvidenceRuntime, HttpResponse, MAX_CONCURRENT_REQUESTS,
     MAX_HTTP_BODY_BYTES, MAX_HTTP_HEADER_BYTES, RequestRefusal, evidence_runtime,
 };
-use culprit_core::{Error, Result, t};
+use culprit_model::{
+    error::{Error, Result},
+    t,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::{
@@ -369,12 +372,12 @@ fn aws_search_dirs() -> Vec<std::path::PathBuf> {
 fn build_aws_command(
     inherited_path: Option<&std::ffi::OsStr>,
     extra_dirs: &[std::path::PathBuf],
-) -> culprit_core::Result<culprit_process::Command> {
+) -> culprit_model::error::Result<culprit_process::Command> {
     let names: &[&str] = if cfg!(windows) { &["aws.exe", "aws.cmd", "aws.bat"] } else { &["aws"] };
     let paths = culprit_process::absolute_search_paths(inherited_path, extra_dirs);
     let binary = culprit_process::resolve_executable(names, inherited_path, extra_dirs).ok_or_else(|| {
-        culprit_core::Error::not_found(culprit_core::t!("engine.program.aws_missing"))
-            .with_hint(culprit_core::t!("engine.program.aws_install"))
+        culprit_model::error::Error::not_found(culprit_model::t!("engine.program.aws_missing"))
+            .with_hint(culprit_model::t!("engine.program.aws_install"))
     })?;
     let mut command =
         culprit_process::command_with_env_sets(binary, &[culprit_process::BASE_ENV, culprit_process::AWS_CLI_ENV]);

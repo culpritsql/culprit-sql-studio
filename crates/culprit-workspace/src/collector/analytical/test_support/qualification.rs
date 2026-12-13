@@ -1,14 +1,19 @@
 //! Controlled executable issuer for lifecycle tests. These synthetic facts qualify no built-in/native profile.
+
 use super::*;
 use crate::collector::{
     capture::SourceFactory,
     outbox::{NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationSource},
 };
-use culprit_core::RecipeQualificationGap;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
+use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::digest};
+use culprit_protocol::RecipeQualificationGap;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, NativeSourceReadScope, SourceShutdown, TelemetryStream,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},

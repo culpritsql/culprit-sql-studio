@@ -1,5 +1,7 @@
 use super::*;
 use crate::capture_fixtures::object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence};
+use culprit_model::{CaptureIdentity, error::Result, error_detail::CollectionStop};
+use culprit_protocol::{SourceShutdown, TelemetryStream};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},

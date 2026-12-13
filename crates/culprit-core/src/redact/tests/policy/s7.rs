@@ -6,7 +6,7 @@ use culprit_model::sql::redact_sql_for_grammar;
 #[test]
 fn s7_cut_clauses_and_external_relation_functions() {
     // SQL Server OPTION (...) and external functions.
-    let mssql = crate::engine_ids::MSSQL;
+    let mssql = culprit_portable_roster::engine_ids::MSSQL;
     assert_eq!(
         assert_sql_clean(
             &mssql,
@@ -47,7 +47,7 @@ fn s7_cut_clauses_and_external_relation_functions() {
     }
 
     // ClickHouse SETTINGS, FORMAT, ON CLUSTER, ENGINE, and external table functions.
-    let ch = crate::engine_ids::CLICKHOUSE;
+    let ch = culprit_portable_roster::engine_ids::CLICKHOUSE;
     assert_eq!(
         assert_sql_clean(
             &ch,
@@ -98,7 +98,7 @@ fn s7_cut_clauses_and_external_relation_functions() {
     }
 
     // PostgreSQL & YugabyteDB dblink*, OWNER TO, AUTHORIZATION, TABLESPACE, OPTIONS (.
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         assert_eq!(
             assert_sql_clean(&engine, "SELECT * FROM dblink(prod_billing_srv, 'SELECT 1')", &["prod_billing_srv"]),
             "SELECT * FROM …",
@@ -153,7 +153,7 @@ fn s7_cut_clauses_and_external_relation_functions() {
     );
 
     // R42a-M2: MySQL ENGINE / SERVER cut clauses and ClickHouse external table-function variants.
-    let mysql = crate::engine_ids::MYSQL;
+    let mysql = culprit_portable_roster::engine_ids::MYSQL;
     assert_eq!(
         assert_sql_clean(
             &mysql,

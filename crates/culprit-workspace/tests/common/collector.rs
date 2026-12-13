@@ -1,12 +1,25 @@
 //! Sealed interval and population controls for collector readback.
+
 use culprit_core::telemetry::*;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable},
+    resources::{ResourceLimitBasis, ResourceStatistic, ResourceUnit},
+    runtime_measurement::{
+        MeasurementValue, NativeDefinitionReference, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey,
+        RuntimeMetricUnit, StatementReferences, WaitMeasurement,
+    },
+    workload::StatementOrigin,
+};
+use culprit_protocol::{CollectionTarget, SampleHistoryHeader, StatementCounter, StatementCounterSample};
 use culprit_workspace::capture_fixtures::{Recovery, fixture, queries, query_compilation_evidence};
 
 /// A real export/recovery fixture for each shared scope; no database identity is invented for it.
 pub(crate) fn shared_resource(kind: SharedResourceKind, namespace: &str) -> (CollectionDescription, TelemetryRecord) {
     let (mut manifest, mut row) = fixture();
     manifest.source.target = CollectionTarget::Shared(SharedResourceIdentity {
-        engine: culprit_core::engine_ids::POSTGRES,
+        engine: culprit_portable_roster::engine_ids::POSTGRES,
         kind,
         namespace: NativeIdentity::new(namespace),
         native: NativeIdentity::new("resource"),
@@ -25,7 +38,7 @@ pub(crate) fn shared_resource(kind: SharedResourceKind, namespace: &str) -> (Col
 pub(crate) fn pool_history() -> (CollectionDescription, TelemetryRecord) {
     let (mut source, mut record) = shared_resource(SharedResourceKind::Pool, "fixture-server");
     let CollectionTarget::Shared(resource) = &mut source.target else { unreachable!() };
-    resource.engine = culprit_core::engine_ids::MSSQL;
+    resource.engine = culprit_portable_roster::engine_ids::MSSQL;
     source.source = culprit_core::source_id::POOL_RESOURCES.into();
     let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), .. } =
         &mut source.observation
@@ -120,7 +133,7 @@ pub(crate) fn interval_queries(destination: &str, schema: &str) -> Recovery {
 pub(crate) fn cumulative_queries(destination: &str, schema: &str) -> Recovery {
     let (mut manifest, _) = fixture();
     let CollectionTarget::Database(database) = &mut manifest.source.target else { panic!("database fixture") };
-    database.engine = culprit_core::engine_ids::POSTGRES;
+    database.engine = culprit_portable_roster::engine_ids::POSTGRES;
     manifest.source.source = "statement-counters-fixture".into();
     manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::StatementCounters,

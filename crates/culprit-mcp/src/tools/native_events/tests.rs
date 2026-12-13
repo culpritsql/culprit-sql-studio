@@ -1,5 +1,6 @@
 use super::super::incidents::tests::{Host, body};
 use super::*;
+use culprit_model::{error_detail::DeliveryProblem, plan::NativeLogLimits};
 use rmcp::ServerHandler;
 
 fn xml(at: &str) -> String {
@@ -158,8 +159,9 @@ async fn analyze_event_xml_and_xel_refuse_when_owner_engine_is_excluded_from_ros
         std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
     ));
-    let pg_only =
-        std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap());
+    let pg_only = std::sync::Arc::new(
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
+    );
     let ws = std::sync::Arc::new(culprit_workspace::Workspace::open_in(&dir, pg_only));
     let server = CulpritMcp::new(ws, crate::Options::default());
 

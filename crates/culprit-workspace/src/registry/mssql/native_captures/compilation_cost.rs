@@ -1,7 +1,8 @@
 //! Exercise the real collector writer and native qualification decisions on controlled scripted read work.
+
 use super::scripted;
 use culprit_core::{
-    RecipeQualificationAssessment, RecipeQualificationGap,
+    RecipeQualificationAssessment,
     facts::mssql::{LogicalBinding, admit_qualification_phase, bind_reader_work},
     telemetry::*,
 };
@@ -9,6 +10,8 @@ use culprit_mssql_provider::{
     LogicalRead,
     native_test_support::{CompilationCostFixture, compilation_cost_fixture},
 };
+use culprit_protocol::RecipeQualificationGap;
+use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, SourcePartition};
 
 const FIRST: &str = "2020-01-01T08:01:00Z";
 const LAST: &str = "2020-01-01T08:01:01Z";

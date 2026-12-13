@@ -1,11 +1,15 @@
 //! One bounded local intake over the provider's acquisition-independent parser. No workspace, credentials or source
 //! database are touched, and a native database name never establishes resource ownership or feed publication.
 use chrono::{SecondsFormat, Utc};
-use culprit_core::limits::{OperationGuard, OperationHandle};
-use culprit_core::telemetry::CollectionStop;
-use culprit_core::{
-    Error, ErrorCode, NativeLogAnalysis, NativeLogArtifact, NativeLogFormat, NativeLogIssue, NativeLogLimits,
-    NativeLogProblem, Result, SourceOutcome, SourceState, message, t, telemetry::digest,
+use culprit_core::{NativeLogAnalysis, NativeLogArtifact, NativeLogFormat};
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::limits::{OperationGuard, OperationHandle};
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    error::{Error, ErrorCode, Result},
+    message,
+    plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem, digest},
+    t,
 };
 
 pub mod formats;
@@ -24,7 +28,7 @@ fn invalid_capture() -> Error {
 /// observations. Unowned log evidence uses the same engine projection as shared snapshot observations.
 pub fn prepare_presentation(
     mut analysis: NativeLogAnalysis,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
     disclosure: culprit_model::AdviceDisclosure,
 ) -> Result<(NativeLogAnalysis, culprit_model::AdvicePresentation)> {
     let input =
@@ -52,11 +56,11 @@ pub async fn open_selected_file(
     let guard = OperationGuard::new(LOG_IMPORT_TIMEOUT)?;
     let operation = guard.handle();
     let remaining = operation.remaining();
-    let language = culprit_core::i18n::current();
+    let language = culprit_model::i18n::current();
     tokio::time::timeout(
         remaining,
         blocking.run(move || {
-            culprit_core::i18n::scope(&language.code, || analyze_file_with(&path, format, limits, &operation))
+            culprit_model::i18n::scope(&language.code, || analyze_file_with(&path, format, limits, &operation))
         }),
     )
     .await
@@ -150,7 +154,7 @@ fn analyze(
     let partial = !complete_input || decoded.stopped.is_some() || !decoded.issues.is_empty();
     let reason = partial.then(|| message!("native_logs.partial"));
     let source = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(source_name)?,
+        source: culprit_model::SourceId::parse(source_name)?,
         state: if partial {
             SourceState::Partial
         } else if decoded.observations.is_empty() {
@@ -158,7 +162,7 @@ fn analyze(
         } else {
             SourceState::Collected
         },
-        reason: reason.map(culprit_core::LocalizedText::new),
+        reason: reason.map(culprit_model::LocalizedText::new),
     };
     let evidence = decoded.observations.into_fact(source_name.into(), started, utc_now());
     if !evidence.is_valid_native_failures_read() {

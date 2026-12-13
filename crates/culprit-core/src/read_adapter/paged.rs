@@ -1,6 +1,9 @@
 //! Bind a page's original rows to the same header under which its native stream was opened.
+
 use super::{SnapshotReader, SnapshotRecheck, SnapshotRecord, invalid_source};
-use crate::{Result, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::error::Result;
+use culprit_protocol::SourceShutdown;
 use culprit_read::{NativePagedCapture, ReadBatch};
 
 pub trait PageBinding<R: NativePagedCapture>: Send {

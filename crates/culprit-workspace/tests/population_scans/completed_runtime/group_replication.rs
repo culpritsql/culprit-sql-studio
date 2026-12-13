@@ -1,5 +1,7 @@
 use super::*;
 use culprit_core::Report;
+use culprit_model::{coverage::SourceState, identity::NativeIdentity};
+use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalSnapshotAnalysis;
 use culprit_workspace::capture_fixtures::group_replication::GroupReplicationCase;
 use culprit_workspace::capture_fixtures::group_replication::group_replication_evidence;
@@ -21,7 +23,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(&read.description, source);
     let [group] = report.sections.group_replication().unwrap() else { panic!() };
     assert_eq!(group.original.as_ref().unwrap().context, read.context().unwrap());
-    assert!(group.limitations.contains(&culprit_core::t!("view.group_replication.limit.history")));
+    assert!(group.limitations.contains(&culprit_model::t!("view.group_replication.limit.history")));
     assert_eq!(
         culprit_core::facts::mysql::group_replication(report.evidence.as_ref().unwrap().collected.as_ref().unwrap()),
         culprit_core::facts::mysql::group_replication(&report.snapshot)
@@ -163,7 +165,7 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
     let original = captured.read(ScanAttachment::GROUP_REPLICATION).await;
     let report = attach(&workspace, "shop", ScanAttachment::GROUP_REPLICATION, original).await.unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )

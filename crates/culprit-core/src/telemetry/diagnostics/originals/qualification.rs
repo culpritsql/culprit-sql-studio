@@ -10,7 +10,7 @@ use culprit_model::t;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum DiagnosticInputIneligibility {
     OriginalSourceUnavailable,
     SharedOwnershipUnavailable,
@@ -24,7 +24,7 @@ pub enum DiagnosticInputIneligibility {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum DiagnosticInputQualification {
     Qualified { source: DiagnosticSourceKind },
     Ineligible { reason: DiagnosticInputIneligibility },
@@ -217,7 +217,7 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
 }
 
 impl SnapshotDataset {
-    fn incident_family(self, engine: &crate::EngineId) -> Option<DiagnosticSourceKind> {
+    fn incident_family(self, engine: &culprit_model::EngineId) -> Option<DiagnosticSourceKind> {
         use culprit_mssql::dataset::{IncidentDataset, IncidentFamily};
 
         let dataset = match self {

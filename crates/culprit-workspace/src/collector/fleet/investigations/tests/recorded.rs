@@ -8,6 +8,11 @@ use crate::collector::{
     fleet::scheduler::Outcome,
 };
 use culprit_core::telemetry::*;
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
+use culprit_protocol::{
+    CollectionBudget, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticEvidenceRef,
+    collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 async fn original_incident() -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolicies) {

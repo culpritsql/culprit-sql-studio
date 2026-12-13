@@ -1,10 +1,10 @@
 #[cfg(test)]
 mod tests {
-    use super::super::{PagedProgress, invalid_source};
-    use crate::{
-        Result,
-        telemetry::{CollectionRead, TelemetryCollection, TelemetryStream},
-    };
+    use super::super::invalid_source;
+    use crate::telemetry::{CollectionRead, TelemetryCollection};
+    use culprit_model::error::Result;
+    use culprit_protocol::TelemetryStream;
+    use culprit_read::PagedProgress;
     fn page(next: Option<&str>) -> Result<CollectionRead> {
         Ok(CollectionRead::Page { records: vec![], next_cursor: next.map(String::from) })
     }

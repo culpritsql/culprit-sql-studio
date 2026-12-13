@@ -1,7 +1,7 @@
 //! Bounded native context only: no raw source/endpoint, SQL, manifest or private authentication material.
 use crate::LocalSessionCensus;
-use culprit_core::Result;
-use culprit_core::telemetry::digest;
+use culprit_model::error::Result;
+use culprit_model::plan::digest;
 use serde_json::{Value, json};
 
 use super::ENTRY_LIMIT;
@@ -58,7 +58,7 @@ pub(super) fn captured(analysis: &LocalSessionCensus) -> Result<Value> {
     }))
 }
 
-fn client_groups(groups: &culprit_core::SessionCensusClientGroups) -> Value {
+fn client_groups(groups: &culprit_protocol::reports::session_census_report::SessionCensusClientGroups) -> Value {
     let entries = groups
         .entries
         .iter()

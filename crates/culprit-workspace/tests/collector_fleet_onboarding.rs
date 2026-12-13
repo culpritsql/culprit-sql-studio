@@ -1,5 +1,6 @@
-use culprit_core::telemetry::{FleetInventory, MonitoringPolicy};
+use culprit_core::telemetry::FleetInventory;
 use culprit_model::{AuthKind, EngineId, Environment};
+use culprit_protocol::collector_fleet::MonitoringPolicy;
 use culprit_workspace::collector::fleet::onboarding::{OnboardingCandidate, OnboardingOptions, plan_inventory_in};
 use std::collections::{BTreeMap, BTreeSet};
 

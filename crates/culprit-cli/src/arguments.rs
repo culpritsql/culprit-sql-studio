@@ -5,9 +5,10 @@ use clap::{
     builder::{PossibleValue, PossibleValuesParser, TypedValueParser},
     error::{ContextKind, ContextValue, ErrorKind},
 };
-use culprit_core::{Environment, PublishedResourceCursor, Severity, t};
 use culprit_model::REDACTED_PLACEHOLDER;
 use culprit_model::window::WindowMinutes;
+use culprit_model::{Environment, Severity, t};
+use culprit_protocol::PublishedResourceCursor;
 use std::error::Error;
 
 use crate::Cli;
@@ -127,8 +128,8 @@ pub(crate) fn parse_window_days_arg(text: &str) -> Result<u32, ValidationMessage
 
 pub(crate) fn parse_workload_population(
     value: &str,
-) -> Result<culprit_core::telemetry::NativeIdentity, ValidationMessage> {
-    let identity = culprit_core::telemetry::NativeIdentity::new(value);
+) -> Result<culprit_model::identity::NativeIdentity, ValidationMessage> {
+    let identity = culprit_model::identity::NativeIdentity::new(value);
     if identity.is_valid() { Ok(identity) } else { Err(ValidationMessage(t!("cli.scan.workload_population_invalid"))) }
 }
 
@@ -148,7 +149,7 @@ pub(crate) fn parse_cursor(value: &str) -> Result<PublishedResourceCursor, Valid
         return Err(invalid());
     }
     let cursor: PublishedResourceCursor = serde_json::from_str(value).map_err(|_| invalid())?;
-    if !culprit_core::telemetry::valid_digest(&cursor.selection_key) || !cursor.position.is_valid() {
+    if !culprit_model::valid_digest(&cursor.selection_key) || !cursor.position.is_valid() {
         return Err(invalid());
     }
     Ok(cursor)
@@ -156,13 +157,15 @@ pub(crate) fn parse_cursor(value: &str) -> Result<PublishedResourceCursor, Valid
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{Environment, Severity, t};
+
     use super::*;
     use clap::Parser;
 
     #[test]
     fn connection_commands_share_environment_and_permission_values() {
         use crate::{Command::Conn, conn_cmd::ConnCommand};
-        use culprit_core::AuthKind;
+        use culprit_model::AuthKind;
         use culprit_workspace::AgentAccess;
         let parsed = |args: &[&str]| Cli::try_parse_from(args).unwrap().command;
         let Conn(ConnCommand::Add(add)) =

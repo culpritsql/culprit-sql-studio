@@ -1,7 +1,9 @@
 use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
-use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{error_detail::CollectionStop, plan::DefinitionPayload};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionStatus, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
     path::PathBuf,

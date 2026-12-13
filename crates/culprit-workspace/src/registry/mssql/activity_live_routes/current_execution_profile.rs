@@ -1,11 +1,27 @@
 //! Composed SQL Server current-execution-profile tests routed through `MssqlBinding`.
+
 use super::{current_request_work as current, *};
 use culprit_core::{
-    Error, ErrorCode, NodeKind, Observation, ObservationBody, Result, SourceState,
+    Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
-    plan_facts::{RelationalInputKind, RelationalInputProvenance},
+};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, error_detail::CollectionStop,
+    identity::FocusedRequestMembership, plan::digest, workload::StatementOrigin,
+};
+use culprit_model::{
+    coverage::SourceState,
+    error::{Error, ErrorCode, Result},
+    plan::{
+        NodeKind,
+        facts::{RelationalInputKind, RelationalInputProvenance},
+    },
 };
 use culprit_mssql_provider::capture_budgets;
+use culprit_protocol::{
+    ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
+    SourceShutdown, TelemetryStream, collector_fleet::ActivityPolicy,
+};
 
 const SELECTED_SQL: &str = "SELECT id FROM dbo.items WHERE secret='private-profile-literal'";
 const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-profile-literal'" QueryHash="0x0123456789ABCDEF" QueryPlanHash="0x0123456789ABCDEF"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" Parallel="true" EstimateRows="100" EstimatedTotalSubtreeCost="1"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="999" ActualExecutions="1" ActualCPUms="987" /></RunTimeInformation><TableScan><Object Database="[shop]" Schema="[dbo]" Table="[items]"/><Predicate><ScalarOperator ScalarString="[secret]='private-profile-literal'"/></Predicate></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
@@ -785,7 +801,7 @@ async fn bound_ordinary_current_work_never_requests_module_columns_or_profile_ve
 
 #[test]
 fn bound_execution_profile_output_stays_bounded() {
-    assert!(std::mem::size_of::<culprit_core::Result<Box<MssqlCurrentExecutionProfilePoint>>>() <= 4096);
+    assert!(std::mem::size_of::<culprit_model::error::Result<Box<MssqlCurrentExecutionProfilePoint>>>() <= 4096);
 }
 
 async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> Result<Option<SourceReadFocus>> {

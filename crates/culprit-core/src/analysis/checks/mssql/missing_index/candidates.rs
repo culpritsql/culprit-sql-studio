@@ -1,8 +1,9 @@
 //! Missing-index candidate merging, existing index overlap/widening analysis, table size/history checks, and INCLUDE
 //! trimming shared by the `missing-index` check and the index advisor.
 
-use super::{EngineId, MissingIndex, QueryStat, check_query_plan, permits_table_index_advice_in};
+use super::{QueryStat, check_query_plan, permits_table_index_advice_in};
 use crate::SnapshotDraft as Snapshot;
+use culprit_model::{EngineId, catalog::MissingIndex};
 
 pub use culprit_mssql::optimizer_requests::Candidate;
 
@@ -26,7 +27,7 @@ pub(crate) fn merge_candidates_in(snapshot: &Snapshot, engine: EngineId) -> Vec<
 pub(crate) fn asking_queries<'a>(
     queries: &'a [QueryStat],
     candidate: &Candidate,
-    plans: Option<crate::CheckPlans<'_>>,
+    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<&'a QueryStat> {
     candidate.linked_queries(
         queries,

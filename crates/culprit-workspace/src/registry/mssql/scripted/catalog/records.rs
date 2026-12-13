@@ -1,5 +1,13 @@
 //! Core union identity, definition versioning, export redaction, and roster admission for streamed catalog facts.
+
 use super::*;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    plan::{DefinitionPayload, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{SourcePartition, SourceShutdown};
 
 async fn stream_one(read: CatalogRead, row: NativeRow) -> TelemetryRecord {
     let (mut source, _) = azure_catalog_source(read, row, true, true, Default::default());
@@ -164,8 +172,8 @@ async fn foreign_key_definition_replay_keeps_ids_but_conflicting_versions_cannot
     let roster = culprit_portable_roster::builtin_roster();
     let source = CollectionDescription {
         partition: SourcePartition::Target,
-        target: culprit_core::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
             "db",
             "fixture.invalid",
             1433,

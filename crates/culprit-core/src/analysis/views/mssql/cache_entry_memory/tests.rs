@@ -1,19 +1,21 @@
 use super::{NativeReadContext, SourceOutcome, explain};
-use crate::{SourceState, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::coverage::SourceState;
 use culprit_model::t;
+use culprit_protocol::SourcePartition;
 
 mod comparison;
 
 fn context() -> NativeReadContext {
     let read = crate::analysis::statement_grant_fixture::read(&crate::analysis::waits::snapshot_with(
-        crate::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
     ));
     read.description.snapshot_read_context().unwrap()
 }
 
 fn observation(plan: &str, options: Option<&str>) -> crate::Observation {
     let read = crate::analysis::statement_grant_fixture::read(&crate::analysis::waits::snapshot_with(
-        crate::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
     ));
     let mut statement = read.observations[0].context.clone();
     statement.identity.plan_handle = plan.into();
@@ -43,19 +45,19 @@ fn observation(plan: &str, options: Option<&str>) -> crate::Observation {
             CacheEntryStatement {
                 context: statement,
                 statement: {
-                    let engine_id = crate::engine_ids::MSSQL;
+                    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
                     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
-                    crate::telemetry::DefinitionPayload::sql_with_grammar("SELECT 1", owner.grammar())
+                    culprit_model::plan::DefinitionPayload::sql_with_grammar("SELECT 1", owner.grammar())
                 },
             },
             CacheEntryStatement {
                 context: second,
                 statement: {
-                    let engine_id = crate::engine_ids::MSSQL;
+                    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
                     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
-                    crate::telemetry::DefinitionPayload::sql_with_grammar("SELECT 2", owner.grammar())
+                    culprit_model::plan::DefinitionPayload::sql_with_grammar("SELECT 2", owner.grammar())
                 },
             },
         ],
@@ -172,7 +174,7 @@ fn clocks_source_mismatches_and_repeated_entries_are_rejected() {
     wrong_clock.key = native(&mut wrong_clock).key().unwrap();
     assert!(explain(&context(), &[&wrong_clock], None).is_err());
     let source = SourceOutcome {
-        source: crate::coverage::SourceId::parse("different-native-source").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("different-native-source").expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: None,
     };
@@ -185,9 +187,9 @@ fn clocks_source_mismatches_and_repeated_entries_are_rejected() {
 #[test]
 fn unavailable_or_empty_selected_reads_never_claim_a_healthy_empty_cache() {
     let source = SourceOutcome {
-        source: crate::coverage::SourceId::parse("selected-cache-memory").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("selected-cache-memory").expect("a valid source identifier"),
         state: SourceState::Unavailable,
-        reason: Some(crate::LocalizedText::raw("native metadata denied")),
+        reason: Some(culprit_model::LocalizedText::raw("native metadata denied")),
     };
     let report = explain(&context(), &[], Some(&source)).unwrap();
     assert!(report.entries.is_empty());

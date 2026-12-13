@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::{coverage::SourceState, plan::digest};
+use culprit_protocol::SourceShutdown;
 use culprit_workspace::LocalSnapshotAnalysis;
 use culprit_workspace::capture_fixtures::full_text_populations::FullTextPopulationCase;
 use culprit_workspace::capture_fixtures::full_text_populations::full_text_population_evidence;
@@ -80,7 +82,7 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     culprit_core::facts::mssql::set_full_text_populations(&mut snapshot, vec![original.clone(), original.clone()]);
     let restored = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let replay = culprit_core::analysis::analyze_admitted(restored, &[], roster, owner).unwrap();
     assert_eq!(replay.sections.full_text_populations().unwrap().len(), 1);
     assert_eq!(
@@ -92,7 +94,7 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     contradictory.origin.capture.manifest_sha256 = digest(b"different-original-manifest");
     assert!(contradictory.is_valid(), "untrusted saved structural validity is not collection consistency");
     let marker = RecordedOperationalRead::Unavailable {
-        reason: culprit_core::message!("view.full_text_populations.sharing_withheld"),
+        reason: culprit_model::message!("view.full_text_populations.sharing_withheld"),
     };
     let mut populations = vec![original];
     populations.extend(std::iter::repeat_n(marker, MAX_RECORDED_OPERATIONAL_READS + 1));
@@ -133,7 +135,7 @@ async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_
     let original = captured.read(ScanAttachment::FULL_TEXT_POPULATIONS).await;
     let report = attach(&workspace, "shop", ScanAttachment::FULL_TEXT_POPULATIONS, original).await.unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )

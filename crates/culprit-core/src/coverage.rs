@@ -4,19 +4,19 @@
 //! account with a [`Coverage`], so "what this login can see" means the same thing on every engine and checks that need
 //! a missing capability are listed as locked instead of running on missing data.
 
+use culprit_model::SourceId;
+use culprit_model::coverage::{CollectorNote, Coverage, SourceOutcome, SourceState};
 #[cfg(test)]
-use crate::error::Error;
-pub use culprit_model::SourceId;
-pub use culprit_model::coverage::{CollectorNote, Coverage, Source, SourceOutcome, SourceState, same_source};
+use culprit_model::error::Error;
 
 /// Canonical built-in source identifiers shared between engine collectors and check evidence contracts.
 /// External providers may still record custom source names.
 pub mod source_id {
-    pub use culprit_model::coverage::sources::{
+    use culprit_model::coverage::sources::{
         CATALOG, COLUMNS, DEADLOCKS, FOREIGN_KEYS, HISTOGRAMS, INDEXES, QUERY_COSTS, QUERY_ERRORS, QUERY_WAITS,
         SETTINGS, STATISTICS, TABLE_STORAGE, TABLES, WORKLOAD,
     };
-    pub use culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE as READABLE_SECONDARY_RECOVERY;
+    use culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE as READABLE_SECONDARY_RECOVERY;
     pub const SIZES: &str = "sizes";
     pub const CONSTRAINTS: &str = "constraints";
     pub const CHECK_CONSTRAINTS: &str = "check_constraints";
@@ -355,7 +355,7 @@ pub mod source_id {
         CLUSTER_HEALTH,
         WAL_FILE,
         DEADLOCKS,
-        crate::POSTURE_SOURCE,
+        culprit_model::posture::POSTURE_SOURCE,
         crate::telemetry::CACHED_RUNTIME_READ_SOURCE,
         MSSQL_AVAILABILITY_GROUP_STATE,
         MSSQL_GEO_REPLICATION_LINKS,
@@ -445,7 +445,7 @@ pub mod source_id {
 
 impl crate::SnapshotDraft {
     /// Withheld or uninterpretable evidence remains an explicit gap rather than an empty successful read.
-    pub fn record_unavailable_evidence(&mut self, source_id: &str, message: crate::i18n::Message) {
+    pub fn record_unavailable_evidence(&mut self, source_id: &str, message: culprit_model::i18n::Message) {
         if let Ok(source) = SourceId::parse(source_id) {
             let outcome =
                 SourceOutcome { source, state: SourceState::Unavailable, reason: Some(message.clone().into()) };
@@ -486,7 +486,7 @@ impl crate::SnapshotDraft {
                 .population_catalog
                 .as_ref()
                 .filter(|catalog| catalog.is_valid() && !catalog.has_complete_membership())
-                .map(|_| crate::t!("pipeline.note.runtime_population_observed"))
+                .map(|_| culprit_model::t!("pipeline.note.runtime_population_observed"))
         })
     }
 
@@ -499,8 +499,9 @@ impl crate::SnapshotDraft {
 
 #[cfg(test)]
 mod tests {
-    use super::{Coverage, CoverageExt, Error, Source, SourceState, source_id};
-    use crate::Capability;
+    use super::{CoverageExt, Error, source_id};
+    use culprit_model::Capability;
+    use culprit_model::coverage::{Coverage, Source, SourceState};
 
     #[test]
     fn unimplemented_requested_shared_details_stay_unavailable_without_withdrawing_other_evidence() {
@@ -516,8 +517,8 @@ mod tests {
                 outcomes[0]
                     .reason
                     .as_ref()
-                    .and_then(crate::LocalizedText::source)
-                    .is_some_and(crate::i18n::Message::is_translatable)
+                    .and_then(culprit_model::LocalizedText::source)
+                    .is_some_and(culprit_model::i18n::Message::is_translatable)
             );
             let (have, missing, notes) = coverage.finish();
             assert!(have.contains(&Capability::TableStats));
@@ -529,7 +530,7 @@ mod tests {
     #[test]
     fn unavailable_request_memory_does_not_withdraw_other_capabilities_or_claim_empty_measurements() {
         let mut coverage = Coverage::with(vec![Capability::TableStats], vec![]);
-        coverage.request_memory_unavailable_in(crate::engine_ids::POSTGRES.as_ref());
+        coverage.request_memory_unavailable_in(culprit_portable_roster::engine_ids::POSTGRES.as_ref());
         let outcomes = coverage.outcomes();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].source, source_id::CURRENT_REQUEST_MEMORY);
@@ -538,8 +539,8 @@ mod tests {
             outcomes[0]
                 .reason
                 .as_ref()
-                .and_then(crate::LocalizedText::source)
-                .is_some_and(crate::i18n::Message::is_translatable)
+                .and_then(culprit_model::LocalizedText::source)
+                .is_some_and(culprit_model::i18n::Message::is_translatable)
         );
         let (have, missing, notes) = coverage.finish();
         assert_eq!(have, [Capability::TableStats]);

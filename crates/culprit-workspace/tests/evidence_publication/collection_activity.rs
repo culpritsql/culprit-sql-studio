@@ -1,4 +1,6 @@
 use culprit_core::telemetry::*;
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription};
 
 fn row() -> ActivityObservation {
     serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"login"},"request":{"id":"0","generation":"request"}},"blocking_status":"unknown","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"120000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap()

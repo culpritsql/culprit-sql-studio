@@ -1,9 +1,11 @@
 //! Public worker facts retain opaque locators, not a second native source authority. The existing canonical
 //! recovery reader restores and authenticates whole original rows; public keys never reconstruct a context.
+
 use crate::telemetry::*;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::NativeReadContext;
 use serde_json::{Value, json};
 pub(super) fn project_request(
     input: &mut Value,

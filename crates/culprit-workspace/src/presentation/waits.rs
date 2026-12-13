@@ -1,10 +1,13 @@
 //! Select retained wait drill-downs for the shared presentation boundary.
 
 use culprit_core::{
-    CleanupReport, CompilationReport, CompilerAdmissionReport, CompletedSpillReport, ConnectionOutcomeReport,
-    InstanceResourceReport, PageWaitReport, PerformanceCounterReport, Report, ResolvedReport, SourceOutcome,
-    StatementWorkReport, TaskSpaceReport, WaitCounterReport, facts, source_id, t,
+    CompilationReport, CompilerAdmissionReport, CompletedSpillReport, InstanceResourceReport, PageWaitReport,
+    PerformanceCounterReport, Report, ResolvedReport, StatementWorkReport, TaskSpaceReport, facts, source_id,
     telemetry::{CACHED_RUNTIME_READ_SOURCE, INSTANCE_RESOURCES_SOURCE, StatementCounterSnapshot},
+};
+use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, t};
+use culprit_protocol::reports::{
+    connection_outcome_report::ConnectionOutcomeReport, wait_counter_report::WaitCounterReport,
 };
 
 /// The precomputed drill-downs with the same authority on both saved routes.

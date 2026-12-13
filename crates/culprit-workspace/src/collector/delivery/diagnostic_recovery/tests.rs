@@ -7,6 +7,13 @@ use crate::collector::delivery::recovery::stage_and_commit;
 use culprit_core::evidence::{CommittedRange, RangeManifest};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_model::{
+    CaptureIdentity, coverage::StateSourceCoverage, error_detail::DeliveryProblem, plan::digest, time::SourceContinuity,
+};
+use culprit_protocol::{
+    CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, SourceWorkState,
+    collector_fleet::DiagnosticAttemptReceipt,
+};
 use std::path::Path;
 
 mod page_writers;
@@ -91,7 +98,7 @@ impl CapturedInvestigation {
         };
         assert!(result.accepts_observation(&page));
         let source = CollectionDescription {
-            partition: culprit_core::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             target: intent.focus.target().clone(),
             source: "focused-pages".into(),
             continuity: SourceContinuity::Unverified,
@@ -169,7 +176,7 @@ impl CapturedInvestigation {
         };
         checkpoint.id = checkpoint.expected_id().unwrap();
         let source = CollectionDescription {
-            partition: culprit_core::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             target: self.intent.focus.target().clone(),
             source: DIAGNOSTICS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,

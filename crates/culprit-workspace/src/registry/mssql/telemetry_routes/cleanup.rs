@@ -1,10 +1,18 @@
 //! Composed SQL Server Cleanup snapshot tests driven through the installed SQL Server binding.
+
 use super::*;
 use culprit_core::{
     facts::{EngineFact, MssqlFact},
     source_id,
 };
+use culprit_model::{
+    coverage::{SourceState, StateSourceCoverage},
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    time::SourceContinuity,
+};
 use culprit_mssql::cleanup::capture::CLEANUP_HORIZON_OBSERVATION_KEY;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 fn cleanup_request() -> CollectionRequest {
     CollectionRequest {

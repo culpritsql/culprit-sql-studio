@@ -2,8 +2,9 @@ use super::super::{
     CONFIGURED_LOG_RATES_SOURCE, CollectionDescription, ConfiguredLogRateLimits, ConfiguredLogRateRead,
     SnapshotDataset, configured_log_rate_read,
 };
-use crate::DatabaseIdentity;
-use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord, digest};
+use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use culprit_model::identity::DatabaseIdentity;
+use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition, canonical_time};
 
@@ -20,7 +21,8 @@ fn point() -> ConfiguredLogRateLimits {
 }
 
 fn source() -> CollectionDescription {
-    let mut target = DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
+    let mut target =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
     target.incarnation = Some("original-logical-guid".into());
     CollectionDescription {
         target: target.into(),
@@ -102,7 +104,7 @@ fn same_logical_incarnation_cannot_bind_a_configuration_point_to_a_foreign_owner
     let captured = configured_log_rate_read(&source, Some(point())).unwrap();
     let mut foreign = captured.context.clone();
     let CollectionTarget::Database(database) = &mut foreign.target else { panic!("database context") };
-    database.engine = crate::engine_ids::POSTGRES;
+    database.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(foreign.is_valid());
     assert!(!point().matches_context(&foreign));
     assert!(ConfiguredLogRateRead::from_original(foreign, captured.source.clone(), Some(point()), true).is_err());
@@ -121,8 +123,11 @@ fn missing_archived_body_keeps_original_count_and_cannot_be_a_complete_empty_rea
     assert_eq!(read.source.records, 1);
     assert!(read.observation.is_none());
     let mut changed = read;
-    changed.source =
-        StateSourceCoverage::unavailable(CONFIGURED_LOG_RATES_SOURCE.into(), crate::ErrorCode::PermissionDenied, None);
+    changed.source = StateSourceCoverage::unavailable(
+        CONFIGURED_LOG_RATES_SOURCE.into(),
+        culprit_model::error::ErrorCode::PermissionDenied,
+        None,
+    );
     changed.observation = Some(Box::new(point()));
     assert!(!changed.is_valid_read(false));
 }

@@ -1,7 +1,8 @@
 use super::fixture::Fixture;
 use culprit_core::analysis::tempdb_metadata_memory::{TempdbMetadataMemoryEvidence, explain};
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::coverage::SourceState;
 use culprit_workspace::capture_fixtures::assert_operational_capture;
 use culprit_workspace::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
 use culprit_workspace::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
@@ -43,7 +44,7 @@ async fn authenticated_tempdb_metadata_points_preserve_native_scope_nullable_fea
             assert_eq!(analysis.report.entries[0].used_bytes.as_deref(), Some("9007199254740992"));
             assert_eq!(
                 analysis.report.entries[0].explanation,
-                culprit_core::t!("view.tempdb_metadata_memory.usage.reservation")
+                culprit_model::t!("view.tempdb_metadata_memory.usage.reservation")
             );
         } else {
             assert!(analysis.report.entries.is_empty());
@@ -55,7 +56,7 @@ async fn authenticated_tempdb_metadata_points_preserve_native_scope_nullable_fea
         if matches!(case, TempdbMetadataMemoryCase::Unknown | TempdbMetadataMemoryCase::NativePartial) {
             assert_eq!(analysis.report.source_state, SourceState::Partial);
             assert!(
-                analysis.report.limitations.contains(&culprit_core::t!("view.tempdb_metadata_memory.limit.partial"))
+                analysis.report.limitations.contains(&culprit_model::t!("view.tempdb_metadata_memory.limit.partial"))
             );
         }
         for row in &records {

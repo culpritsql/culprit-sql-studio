@@ -1,8 +1,19 @@
 use culprit_core::coverage::CoverageExt as _;
+use culprit_model::{
+    ServerInfo,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use culprit_core::{ConnectionSpec, Coverage, Secret, Source};
+use culprit_model::{
+    Secret,
+    coverage::{Coverage, Source},
+};
+use culprit_protocol::connection::ConnectionSpec;
 use culprit_workspace::secrets::{Memory, SecretStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -34,7 +45,7 @@ struct NativeFailure {
 
 impl NativeFailure {
     fn fixture_snapshot(&self) -> culprit_core::SnapshotDraft {
-        let name = format!("{}-demo.json", culprit_core::wire_name(&self.native.engine().id()));
+        let name = format!("{}-demo.json", culprit_model::wire_name(&self.native.engine().id()));
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name);
         serde_json::from_slice(&std::fs::read(path).expect("fixture")).expect("snapshot")
     }
@@ -42,7 +53,7 @@ impl NativeFailure {
 
 #[async_trait]
 impl Provider for NativeFailure {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         self.native.engine()
     }
 
@@ -60,12 +71,12 @@ impl Provider for NativeFailure {
 
     async fn last_actual_plan(
         &self,
-        request: &culprit_core::telemetry::RetainedActualPlanRequest,
+        request: &culprit_protocol::RetainedActualPlanRequest,
     ) -> Result<culprit_core::telemetry::RetainedActualPlan> {
         self.native.last_actual_plan(request).await
     }
 
-    async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
+    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
         self.native.explain_recorded(statement).await
     }
 
@@ -76,8 +87,8 @@ impl Provider for NativeFailure {
     async fn deadlocks_in(
         &self,
         hours: f64,
-        engine: culprit_core::EngineAccess,
-    ) -> Result<culprit_core::DeadlockReport> {
+        engine: culprit_model::engine_access::EngineAccess,
+    ) -> Result<culprit_model::deadlock::DeadlockReport> {
         self.native.deadlocks_in(hours, engine).await
     }
 
@@ -93,7 +104,7 @@ impl Provider for NativeFailure {
         let mut coverage = Coverage::default();
         let failure = self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err();
         coverage.read::<()>(&Source::QUERY_LOG, Err(failure));
-        if snapshot.server.engine == culprit_core::engine_ids::CLICKHOUSE {
+        if snapshot.server.engine == culprit_portable_roster::engine_ids::CLICKHOUSE {
             let mut fields = snapshot.checked_pair()?.base().clone().into_fields();
             fields.workload = None;
             let base = culprit_model::SnapshotBase::assemble(fields, coverage)?;
@@ -112,13 +123,13 @@ impl Provider for NativeFailure {
         self.native.run(sql, limit).await
     }
 
-    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         self.native.source_shutdown()
     }
 }
 
 fn provider(spec: &ConnectionSpec, forward_live: bool) -> Result<Box<dyn Provider>> {
-    let native: Box<dyn Provider> = if spec.engine == Some(culprit_core::engine_ids::MSSQL) {
+    let native: Box<dyn Provider> = if spec.engine == Some(culprit_portable_roster::engine_ids::MSSQL) {
         assert_eq!(spec.host, "127.0.0.1");
         culprit_workspace::registry::bind_mssql(
             culprit_mssql_provider::native_test_support::loopback_statement_provider(spec.port.unwrap()),
@@ -131,7 +142,7 @@ fn provider(spec: &ConnectionSpec, forward_live: bool) -> Result<Box<dyn Provide
 
 fn fixture_with_native_source(
     tag: &str,
-    engine: culprit_core::EngineId,
+    engine: culprit_model::EngineId,
     input: impl FnOnce(&std::path::Path) -> String,
 ) -> Fixture {
     fixture_native(tag, engine, input, false)
@@ -139,7 +150,7 @@ fn fixture_with_native_source(
 
 fn fixture_with_live_sessions(
     tag: &str,
-    engine: culprit_core::EngineId,
+    engine: culprit_model::EngineId,
     input: impl FnOnce(&std::path::Path) -> String,
 ) -> Fixture {
     fixture_native(tag, engine, input, true)
@@ -147,7 +158,7 @@ fn fixture_with_live_sessions(
 
 fn fixture_native(
     tag: &str,
-    engine: culprit_core::EngineId,
+    engine: culprit_model::EngineId,
     input: impl FnOnce(&std::path::Path) -> String,
     forward_live: bool,
 ) -> Fixture {
@@ -176,8 +187,8 @@ fn fixture_native(
             name: "native-demo".into(),
             input: input(&dir).into(),
             engine: Some(engine.clone()),
-            environment: culprit_core::Environment::Development,
-            password: (engine != culprit_core::engine_ids::SQLITE).then(|| "fixture-password".into()),
+            environment: culprit_model::Environment::Development,
+            password: (engine != culprit_portable_roster::engine_ids::SQLITE).then(|| "fixture-password".into()),
             ..Default::default()
         })
         .unwrap();
@@ -185,7 +196,7 @@ fn fixture_native(
 }
 
 fn sqlite_source(tag: &str) -> Fixture {
-    fixture_with_native_source(tag, culprit_core::engine_ids::SQLITE, |dir| {
+    fixture_with_native_source(tag, culprit_portable_roster::engine_ids::SQLITE, |dir| {
         let path = dir.join("empty.sqlite");
         std::fs::File::create(&path).unwrap();
         path.to_string_lossy().into()
@@ -276,7 +287,7 @@ async fn approved_read_publishes_native_detail_and_stops_if_its_alias_moves() {
         .add(NewConnection {
             name: "replacement".into(),
             input: f.dir.join("empty.sqlite").to_string_lossy().into_owned().into(),
-            engine: Some(culprit_core::engine_ids::SQLITE),
+            engine: Some(culprit_portable_roster::engine_ids::SQLITE),
             ..Default::default()
         })
         .unwrap();
@@ -338,9 +349,9 @@ async fn pre_native_alias_reassignment_stops_blocking_and_both_explain_paths() {
                 .with_secrets(secrets.clone())
                 .unwrap()
                 .with_provider(
-                    culprit_core::engine_ids::POSTGRES,
+                    culprit_portable_roster::engine_ids::POSTGRES,
                     culprit_workspace::ProviderRegistration::new(
-                        culprit_core::engine_ids::POSTGRES,
+                        culprit_portable_roster::engine_ids::POSTGRES,
                         never_open,
                         culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                         Vec::new(),
@@ -446,8 +457,8 @@ async fn postgres_read(listener: &TcpListener) {
 #[tokio::test]
 async fn postgres_and_yugabyte_rejections_use_sql_received_by_the_wire_peer() {
     for (tag, engine, scheme) in [
-        ("postgres", culprit_core::engine_ids::POSTGRES, "postgres"),
-        ("yugabyte", culprit_core::engine_ids::YUGABYTE, "yugabyte"),
+        ("postgres", culprit_portable_roster::engine_ids::POSTGRES, "postgres"),
+        ("yugabyte", culprit_portable_roster::engine_ids::YUGABYTE, "yugabyte"),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -468,7 +479,7 @@ async fn postgres_and_yugabyte_rejections_use_sql_received_by_the_wire_peer() {
 async fn sql_server_rejection_uses_sql_received_by_the_tds_peer() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let f = fixture_with_native_source("mssql", culprit_core::engine_ids::MSSQL, |_| {
+    let f = fixture_with_native_source("mssql", culprit_portable_roster::engine_ids::MSSQL, |_| {
         format!("Server=127.0.0.1,{port};Database=fixture;User ID=fixture;Encrypt=false")
     });
     let peer = tokio::spawn(async move {
@@ -610,7 +621,7 @@ mod mysql_wire {
 async fn mysql_rejection_uses_sql_received_by_the_statement_peer() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let f = fixture_with_native_source("mysql", culprit_core::engine_ids::MYSQL, |_| {
+    let f = fixture_with_native_source("mysql", culprit_portable_roster::engine_ids::MYSQL, |_| {
         format!("mysql://fixture@127.0.0.1:{port}/db?sslmode=disabled")
     });
     let peer = tokio::spawn(async move {
@@ -626,7 +637,7 @@ async fn mysql_rejection_uses_sql_received_by_the_statement_peer() {
 async fn clickhouse_discards_the_statement_derived_body_at_both_grants() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let f = fixture_with_native_source("clickhouse", culprit_core::engine_ids::CLICKHOUSE, |_| {
+    let f = fixture_with_native_source("clickhouse", culprit_portable_roster::engine_ids::CLICKHOUSE, |_| {
         format!("clickhouse://fixture@127.0.0.1:{port}/db?sslmode=disable")
     });
     let peer = std::thread::spawn(move || {

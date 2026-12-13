@@ -1,15 +1,22 @@
 //! Pure native record classification shared by the jobs report, saved timeline and Gold adapter.
-use super::{
-    BTreeMap, EngineFact, Error, NativeReadContext, Result, SharedResourceIdentity, SourcePartition,
-    StateSourceCoverage, canonical_time, digest, t,
-};
+use super::{BTreeMap, EngineFact, Error, Result, t};
 use crate::{
-    ChangeEvent, EventKind, EventSource, JobAcquisitionReference, JobExecution, JobExecutionAssessment,
-    JobExecutionIdentity, JobExecutionKind, JobExecutionPlacement, JobExecutionProjection, JobExecutionReference,
-    JobExecutionSourceCoverage, JobExecutionStatus, JobExecutionTime, MAX_JOB_EXECUTION_ENTRIES,
-    telemetry::parse_utc_instant,
+    ChangeEvent, JobExecution, JobExecutionIdentity, JobExecutionProjection, JobExecutionReference, JobExecutionTime,
 };
 use culprit_model::locate_error;
+use culprit_model::{
+    JobExecutionStatus,
+    events::{EventKind, EventSource},
+    parse_utc_instant,
+    reports::jobs::{
+        JobAcquisitionReference, JobExecutionAssessment, JobExecutionKind, JobExecutionPlacement,
+        JobExecutionSourceCoverage, MAX_JOB_EXECUTION_ENTRIES,
+    },
+};
+use culprit_model::{
+    coverage::StateSourceCoverage, identity::SharedResourceIdentity, plan::digest, time::canonical_time,
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 pub(crate) type JobExecutionBuilder<'a> = Box<dyn FnOnce(&JobAcquisitionReference) -> Result<Vec<JobExecution>> + 'a>;
 
@@ -202,8 +209,8 @@ fn event(entry: &JobExecution) -> Option<Result<ChangeEvent>> {
         let job = entry.reference.native.job_id();
         let (title, detail) = if entry.placement == JobExecutionPlacement::SourceQualifiedWindow {
             (
-                crate::message!("view.jobs.execution.event.active_title", job = &job),
-                crate::message!("view.jobs.execution.event.active_detail"),
+                culprit_model::message!("view.jobs.execution.event.active_title", job = &job),
+                culprit_model::message!("view.jobs.execution.event.active_detail"),
             )
         } else {
             let status = match entry.status {
@@ -212,12 +219,12 @@ fn event(entry: &JobExecution) -> Option<Result<ChangeEvent>> {
                 _ => "unknown",
             };
             (
-                crate::message!(
+                culprit_model::message!(
                     "view.jobs.execution.event.title",
                     job = &job,
                     status = culprit_model::i18n::MessageValue::keyword(status)
                 ),
-                crate::message!("view.jobs.execution.event.detail"),
+                culprit_model::message!("view.jobs.execution.event.detail"),
             )
         };
         let mut event =

@@ -5,9 +5,7 @@ use super::{
 };
 use culprit_model::locate_error;
 
-pub use culprit_evidence::original_projection::references::{
-    from_record, selected_record, validate_capture, validate_capture_reference,
-};
+use culprit_evidence::original_projection::references::validate_capture;
 
 pub(super) fn captured_read(capture: &EvidenceCapture) -> Result<CapturedReadRef> {
     validate_capture(capture)?;

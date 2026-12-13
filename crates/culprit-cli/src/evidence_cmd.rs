@@ -5,17 +5,14 @@ use crate::{
 };
 use clap::{Args, Subcommand};
 #[cfg(test)]
-use culprit_core::NativeRuntimePopulationCatalog;
-#[cfg(test)]
 use culprit_core::telemetry::SourceObservation;
-use culprit_core::{
-    Result, t,
-    telemetry::{DeliveryProblem, NativeIdentity, valid_digest},
-};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::format;
+use culprit_model::{error::Result, error_detail::DeliveryProblem, identity::NativeIdentity, t, valid_digest};
+#[cfg(test)]
+use culprit_protocol::runtime_population::NativeRuntimePopulationCatalog;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_warehouse::evidence::Analysis;
 use culprit_workspace::evidence::EvidenceConfig;
@@ -40,9 +37,9 @@ mod selection;
 
 #[derive(Subcommand)]
 pub(crate) enum EvidenceCommand {
-    #[command(about=culprit_core::t!("evidence.cli.read"))]
+    #[command(about=culprit_model::t!("evidence.cli.read"))]
     Read(ReadArgs),
-    #[command(about=culprit_core::t!("evidence.cli.analyze"))]
+    #[command(about=culprit_model::t!("evidence.cli.analyze"))]
     Analyze(AnalyzeArgs),
 }
 
@@ -50,26 +47,26 @@ pub(crate) enum EvidenceCommand {
 pub(crate) struct ReadArgs {
     #[command(flatten)]
     common: CommonArgs,
-    #[arg(long="family",value_parser=archive_choice(EvidenceFamily::ALL, EvidenceFamily::name),required=true,value_delimiter=',',help=culprit_core::t!("evidence.cli.family"))]
+    #[arg(long="family",value_parser=archive_choice(EvidenceFamily::ALL, EvidenceFamily::name),required=true,value_delimiter=',',help=culprit_model::t!("evidence.cli.family"))]
     families: Vec<EvidenceFamily>,
 }
 #[derive(Args)]
 pub(crate) struct AnalyzeArgs {
     #[command(flatten)]
     common: CommonArgs,
-    #[arg(long,value_parser=archive_choice(Analysis::ALL, Analysis::name),help=culprit_core::t!("evidence.cli.analysis"))]
+    #[arg(long,value_parser=archive_choice(Analysis::ALL, Analysis::name),help=culprit_model::t!("evidence.cli.analysis"))]
     analysis: Analysis,
-    #[arg(long, value_name="ID", value_parser=crate::parse_workload_population, help=culprit_core::t!("evidence.cli.workload_population"))]
+    #[arg(long, value_name="ID", value_parser=crate::parse_workload_population, help=culprit_model::t!("evidence.cli.workload_population"))]
     workload_population: Option<NativeIdentity>,
-    #[arg(long,value_name="SHA256",help=culprit_core::t!("evidence.cli.activity_range"))]
+    #[arg(long,value_name="SHA256",help=culprit_model::t!("evidence.cli.activity_range"))]
     activity_range: Option<String>,
-    #[arg(long,value_name="SHA256",help=culprit_core::t!("evidence.cli.compilation_baseline"))]
+    #[arg(long,value_name="SHA256",help=culprit_model::t!("evidence.cli.compilation_baseline"))]
     compilation_baseline: Option<String>,
-    #[arg(long,value_name="SHA256",help=culprit_core::t!("evidence.cli.cache_baseline"))]
+    #[arg(long,value_name="SHA256",help=culprit_model::t!("evidence.cli.cache_baseline"))]
     cache_baseline: Option<String>,
-    #[arg(long,value_name="SHA256",help=culprit_core::t!("evidence.cli.blocking_range"))]
+    #[arg(long,value_name="SHA256",help=culprit_model::t!("evidence.cli.blocking_range"))]
     blocking_range: Option<String>,
-    #[arg(long,value_name="SHA256",help=culprit_core::t!("evidence.cli.definitions_range"))]
+    #[arg(long,value_name="SHA256",help=culprit_model::t!("evidence.cli.definitions_range"))]
     definitions_range: Option<String>,
 }
 
@@ -91,36 +88,36 @@ impl AnalyzeArgs {
 
 #[derive(Args)]
 struct CommonArgs {
-    #[arg(long,value_name="FILE",help=culprit_core::t!("evidence.cli.config"))]
+    #[arg(long,value_name="FILE",help=culprit_model::t!("evidence.cli.config"))]
     config: PathBuf,
-    #[arg(long,value_name="SHA256",help=culprit_core::t!("evidence.cli.range"))]
+    #[arg(long,value_name="SHA256",help=culprit_model::t!("evidence.cli.range"))]
     range: String,
     #[command(flatten)]
     budget: Budget,
-    #[arg(long,default_value_t=bounded_output::DEFAULT_JSON_BYTES,help=culprit_core::t!("evidence.cli.max_output_bytes"))]
+    #[arg(long,default_value_t=bounded_output::DEFAULT_JSON_BYTES,help=culprit_model::t!("evidence.cli.max_output_bytes"))]
     max_output_bytes: usize,
 }
 #[derive(Args)]
 struct Budget {
-    #[arg(long,default_value_t=EvidenceReadBudget::default().page_rows,help=culprit_core::t!("evidence.cli.page_rows"))]
+    #[arg(long,default_value_t=EvidenceReadBudget::default().page_rows,help=culprit_model::t!("evidence.cli.page_rows"))]
     page_rows: u32,
-    #[arg(long,default_value_t=EvidenceReadBudget::default().page_bytes,help=culprit_core::t!("evidence.cli.page_bytes"))]
+    #[arg(long,default_value_t=EvidenceReadBudget::default().page_bytes,help=culprit_model::t!("evidence.cli.page_bytes"))]
     page_bytes: u32,
-    #[arg(long,default_value_t=EvidenceReadBudget::default().max_rows,help=culprit_core::t!("evidence.cli.max_rows"))]
+    #[arg(long,default_value_t=EvidenceReadBudget::default().max_rows,help=culprit_model::t!("evidence.cli.max_rows"))]
     max_rows: u32,
-    #[arg(long,default_value_t=EvidenceReadBudget::default().max_queries,help=culprit_core::t!("evidence.cli.max_queries"))]
+    #[arg(long,default_value_t=EvidenceReadBudget::default().max_queries,help=culprit_model::t!("evidence.cli.max_queries"))]
     max_queries: u32,
-    #[arg(long,default_value_t=EvidenceReadBudget::default().max_bytes,help=culprit_core::t!("evidence.cli.max_bytes"))]
+    #[arg(long,default_value_t=EvidenceReadBudget::default().max_bytes,help=culprit_model::t!("evidence.cli.max_bytes"))]
     max_bytes: u64,
-    #[arg(long,default_value_t=EvidenceReadBudget::default().max_proof_bytes,help=culprit_core::t!("evidence.cli.max_proof_bytes"))]
+    #[arg(long,default_value_t=EvidenceReadBudget::default().max_proof_bytes,help=culprit_model::t!("evidence.cli.max_proof_bytes"))]
     max_proof_bytes: u64,
-    #[arg(long,default_value_t=EvidenceReadBudget::default().timeout_ms,help=culprit_core::t!("evidence.cli.timeout"))]
+    #[arg(long,default_value_t=EvidenceReadBudget::default().timeout_ms,help=culprit_model::t!("evidence.cli.timeout"))]
     timeout_ms: u32,
-    #[arg(long,help=culprit_core::t!("evidence.cli.with_recovery_payloads"))]
+    #[arg(long,help=culprit_model::t!("evidence.cli.with_recovery_payloads"))]
     with_recovery_payloads: bool,
-    #[arg(long,requires="with_recovery_payloads",help=culprit_core::t!("evidence.cli.max_recovery_objects", default=format::count(RecoveryPayloadBudget::default().max_objects as f64)))]
+    #[arg(long,requires="with_recovery_payloads",help=culprit_model::t!("evidence.cli.max_recovery_objects", default=format::count(RecoveryPayloadBudget::default().max_objects as f64)))]
     max_recovery_objects: Option<u32>,
-    #[arg(long,requires="with_recovery_payloads",help=culprit_core::t!("evidence.cli.max_recovery_bytes", default=format::digits(RecoveryPayloadBudget::default().max_bytes.to_string())))]
+    #[arg(long,requires="with_recovery_payloads",help=culprit_model::t!("evidence.cli.max_recovery_bytes", default=format::digits(RecoveryPayloadBudget::default().max_bytes.to_string())))]
     max_recovery_bytes: Option<u64>,
 }
 impl Budget {
@@ -152,13 +149,13 @@ fn archive_choice<T: Copy + Send + Sync + 'static>(
 }
 
 impl CommonArgs {
-    fn service(&self, roster: std::sync::Arc<culprit_core::Roster>) -> Result<EvidenceService> {
+    fn service(&self, roster: std::sync::Arc<culprit_model::Roster>) -> Result<EvidenceService> {
         culprit_workspace::evidence::builtin_runtime(roster).evidence(&EvidenceConfig::from_file(&self.config)?)
     }
 
     fn validate(&self, output: Format) -> Result<EvidenceReadBudget> {
         if !matches!(output, Format::Text | Format::Json) {
-            return Err(culprit_core::Error::invalid(t!("evidence.cli.format")));
+            return Err(culprit_model::error::Error::invalid(t!("evidence.cli.format")));
         }
         bounded_output::validate_json_limit(self.max_output_bytes)?;
         if !valid_digest(&self.range) {
@@ -179,7 +176,7 @@ impl CommonArgs {
 pub(crate) async fn run(
     command: EvidenceCommand,
     out: &Out,
-    roster: std::sync::Arc<culprit_core::Roster>,
+    roster: std::sync::Arc<culprit_model::Roster>,
 ) -> Result<u8> {
     let selection::EvidenceSelection { common, plan } = selection::EvidenceSelection::from_command(command)?;
     if plan.analysis.is_some_and(|analysis| analysis.admission() == culprit_warehouse::evidence::Admission::Metadata) {
@@ -206,7 +203,7 @@ fn present_captures(
     output.finish(complete)
 }
 
-async fn source_overhead(common: &CommonArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
+async fn source_overhead(common: &CommonArgs, out: &Out, roster: std::sync::Arc<culprit_model::Roster>) -> Result<u8> {
     let budget = common.validate(out.format())?;
     let service = common.service(roster)?;
     let cancellation = CollectionCancellation::default();
@@ -222,7 +219,7 @@ async fn source_overhead(common: &CommonArgs, out: &Out, roster: std::sync::Arc<
 
 fn present_source_overhead(
     metadata: &culprit_core::evidence::EvidenceCaptureMetadata,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
     output: &mut EvidenceOutput<'_>,
 ) -> Result<u8> {
     let mut display = output.for_source(roster, metadata.source());
@@ -239,14 +236,14 @@ struct EvidenceOutput<'a> {
 /// The archive verifier hashes the saved representation before handing its selected value to this sink.
 struct EvidenceDisplay<'a, 'writer> {
     output: &'a mut EvidenceOutput<'writer>,
-    roster: &'a culprit_core::Roster,
-    engine: culprit_core::EngineId,
+    roster: &'a culprit_model::Roster,
+    engine: culprit_model::EngineId,
 }
 
 impl<'writer> EvidenceOutput<'writer> {
     fn for_source<'a>(
         &'a mut self,
-        roster: &'a culprit_core::Roster,
+        roster: &'a culprit_model::Roster,
         source: &culprit_core::telemetry::CollectionDescription,
     ) -> EvidenceDisplay<'a, 'writer> {
         EvidenceDisplay { output: self, roster, engine: source.target.engine() }
@@ -285,8 +282,8 @@ impl EvidenceOutput<'_> {
         writeln!(self.writer, "{text}").map_err(|_| output_failed())
     }
 }
-fn output_failed() -> culprit_core::Error {
-    culprit_core::Error::internal(t!("cli.output_failed"))
+fn output_failed() -> culprit_model::error::Error {
+    culprit_model::error::Error::internal(t!("cli.output_failed"))
 }
 
 #[cfg(test)]

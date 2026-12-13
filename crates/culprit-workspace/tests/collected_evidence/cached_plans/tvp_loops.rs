@@ -1,4 +1,10 @@
 use super::*;
+use culprit_model::{
+    coverage::SourceState,
+    error_detail::DeliveryProblem,
+    plan::{PlanKind, facts::RelationalInputKind},
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 use culprit_workspace::capture_fixtures::object_definitions::tvp_loops::TvpLoopCase;
 use culprit_workspace::capture_fixtures::object_definitions::tvp_loops::tvp_loop_evidence;
 
@@ -78,14 +84,14 @@ async fn archived_tvp_loop_cases_share_the_selected_native_parser_and_never_prom
         if case == TvpLoopCase::WrongBinding {
             let error =
                 collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
             assert!(culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, &source).is_err());
             continue;
         }
         let direct = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, &source)
             .unwrap_or_else(|error| panic!("direct retained parser failed for {case:?}: {error:?}"));
         let expected = {
-            let plan: &culprit_core::Plan = &direct;
+            let plan: &culprit_portable_roster::BuiltinPlan = &direct;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             culprit_core::analysis::plan_presentation::insights_in(
@@ -166,7 +172,7 @@ async fn archived_tvp_loop_cases_share_the_selected_native_parser_and_never_prom
             assert_eq!(input.act_rows, Some(10_000.0));
             assert_eq!(plan.root.act_rows, Some(if case == TvpLoopCase::ScalarInput { 10_000.0 } else { 1.0 }));
             let completed =
-                culprit_core::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
+                culprit_model::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
             let proved = matches!(case, TvpLoopCase::ConsumedInput | TvpLoopCase::ScalarInput);
             assert_eq!(
                 plan.insights.as_ref().unwrap().items.iter().any(|insight| insight.detail.contains(&completed)),
@@ -174,7 +180,7 @@ async fn archived_tvp_loop_cases_share_the_selected_native_parser_and_never_prom
                 "{case:?}"
             );
             if proved {
-                let output = culprit_core::t!(
+                let output = culprit_model::t!(
                     "insight.relational_input.root_output",
                     actual = if case == TvpLoopCase::ScalarInput { "10K" } else { "1" }
                 );
@@ -247,12 +253,12 @@ async fn original_tvp_scope_and_module_proof_cannot_move_to_a_different_namespac
     for shifted in [other_database, other_epoch] {
         let error =
             culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, &shifted).unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
     let mut other_module = native.clone();
     other_module.module_parameters.as_mut().unwrap().object_id += 1;
     let error =
         culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&other_module, &source).unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(fixture.recovery_object_reads(), opens, "scope validation performs no source I/O");
 }

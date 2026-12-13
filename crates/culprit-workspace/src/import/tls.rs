@@ -1,7 +1,8 @@
 //! Carry only TLS settings declared by the engine's connection descriptor.
 use std::{collections::BTreeMap, path::Path};
 
-use culprit_core::{ConnectionSpec, connection_security::ConnectionSecuritySpec};
+use culprit_model::connection_security::ConnectionSecuritySpec;
+use culprit_protocol::connection::ConnectionSpec;
 use serde_json::Value;
 
 use crate::connstr;
@@ -54,7 +55,7 @@ impl SourceTls {
     }
 
     /// The parser's options map is lossy. Use the original property pairs to detect disagreement.
-    pub(super) fn apply_for_profile(&self, spec: &mut ConnectionSpec, profile: &culprit_core::Profile) -> ImportTls {
+    pub(super) fn apply_for_profile(&self, spec: &mut ConnectionSpec, profile: &culprit_model::Profile) -> ImportTls {
         let kept = honoured_options(profile, &spec.options);
         let security = profile.connection_security();
         let result = self.apply_in(spec, security.as_ref());
@@ -148,7 +149,7 @@ impl From<&BTreeMap<String, String>> for SourceTls {
 /// Keep only non-TLS options declared by `profile` (`connection_option` or `auth_option`), stored under
 /// their canonical key with trimmed non-empty values.
 pub(super) fn honoured_options(
-    profile: &culprit_core::Profile,
+    profile: &culprit_model::Profile,
     options: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
     let mut kept = BTreeMap::new();

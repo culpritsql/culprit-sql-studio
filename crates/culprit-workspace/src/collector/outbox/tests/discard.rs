@@ -1,5 +1,7 @@
 use super::*;
 use crate::collector::capture::test_capture_admission;
+use culprit_model::error_detail::OutboxProblem;
+use culprit_protocol::{CollectionStatus, OutboxLimits, SourceShutdown};
 
 #[tokio::test]
 async fn operator_discard_reclaims_quota_without_reusing_the_revision() {

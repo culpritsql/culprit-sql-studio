@@ -2,8 +2,14 @@ use super::{
     CounterRatioIssue, CounterRatioKind, MAX_COUNTER_RATIO_ENTRIES, NativeCounterRatio, NativeCounterSet,
     SourceOutcome, SourceState, explain, t,
 };
-use crate::{ResetMarker, SnapshotDraft as Snapshot, telemetry::*};
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::MeasurementScope;
+use culprit_model::time::ResetMarker;
+use culprit_model::{
+    identity::NativeIdentity,
+    native_counters::{CounterNature, CounterRatioGap, CounterRatioSupport, CounterUnit, NativeCounterSample},
+    runtime_measurement::MeasurementValue,
+};
 
 fn sample() -> NativeCounterSet {
     let counters = [
@@ -47,7 +53,7 @@ fn exact_counts_and_aggregate_ratio_are_text_metrics_without_a_grade_rate_or_cur
     assert_eq!(entry.metrics[0].text.as_deref(), Some("9007199254740993"));
     assert_eq!(entry.metrics[1].text.as_deref(), Some("9007199254740994"));
     assert_eq!(entry.metrics[2].text.as_deref(), Some("99.99%"));
-    assert!(entry.metrics.iter().all(|metric| metric.unit == crate::Unit::Text));
+    assert!(entry.metrics.iter().all(|metric| metric.unit == culprit_model::Unit::Text));
     let json = serde_json::to_value(&report).unwrap();
     for absent in ["severity", "status", "rate", "database", "query", "fix_sql", "observations"] {
         assert!(json.get(absent).is_none());
@@ -81,7 +87,7 @@ fn missing_and_rejected_inputs_stay_unknown_while_zero_remains_zero() {
 #[test]
 fn partial_and_unavailable_sources_never_become_a_healthy_empty_cache() {
     let source = SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS)
+        source: culprit_model::SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS)
             .expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: None,
@@ -91,7 +97,7 @@ fn partial_and_unavailable_sources_never_become_a_healthy_empty_cache() {
     assert!(report.entries.is_empty());
     assert_eq!(report.summary, t!("view.counter_ratios.summary.partial"));
     let wrong = SourceOutcome {
-        source: crate::coverage::SourceId::parse("other-native-source").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("other-native-source").expect("a valid source identifier"),
         ..source
     };
     assert!(explain(&[sample()], Some(&wrong), true).is_err());

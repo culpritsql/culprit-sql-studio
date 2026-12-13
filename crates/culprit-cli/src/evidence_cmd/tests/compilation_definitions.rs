@@ -1,10 +1,11 @@
 use super::super::selection::EvidenceSelection;
 use super::*;
+use culprit_model::error_detail::DeliveryProblem;
 
 #[test]
 fn compilation_companions_select_query_definitions_and_share_the_original_action_budget() {
-    let baseline = culprit_core::telemetry::digest(b"original-compiler-baseline");
-    let definitions = culprit_core::telemetry::digest(b"original-query-store-definitions");
+    let baseline = culprit_model::plan::digest(b"original-compiler-baseline");
+    let definitions = culprit_model::plan::digest(b"original-query-store-definitions");
     let args = analyze_args(
         "compilation",
         &[
@@ -48,16 +49,16 @@ fn definition_read_profiles_require_their_actual_native_primary_dataset_and_engi
     assert!(RetainedDefinition::CachedStatement.check_primary(&case.current.0).is_err());
     assert!(RetainedDefinition::QueryStoreCompilation.check_primary(&case.definitions.unwrap().0).is_err());
     let mut foreign = case.current.0;
-    let culprit_core::telemetry::CollectionTarget::Database(database) = &mut foreign.target else { panic!() };
-    database.engine = culprit_core::engine_ids::POSTGRES;
+    let culprit_protocol::CollectionTarget::Database(database) = &mut foreign.target else { panic!() };
+    database.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(RetainedDefinition::QueryStoreCompilation.check_primary(&foreign).is_err());
     assert!(RetainedDefinition::CachedStatement.check_primary(&foreign).is_err());
 }
 
 #[tokio::test]
 async fn malformed_or_reused_companion_ranges_fail_before_configuration_and_credentials() {
-    let original = culprit_core::telemetry::digest(b"archive-population-capture");
-    let baseline = culprit_core::telemetry::digest(b"compiler-baseline");
+    let original = culprit_model::plan::digest(b"archive-population-capture");
+    let baseline = culprit_model::plan::digest(b"compiler-baseline");
     for definitions in ["../outside", "", original.as_str(), baseline.as_str()] {
         let mut args =
             analyze_args("compilation", &["--compilation-baseline", &baseline, "--definitions-range", definitions]);
@@ -69,6 +70,6 @@ async fn malformed_or_reused_companion_ranges_fail_before_configuration_and_cred
         )
         .await
         .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     }
 }

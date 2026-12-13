@@ -19,7 +19,7 @@ pub fn request_memory_acquisition_context(source: &CollectionDescription) -> Res
         .snapshot()
         .is_none_or(|header| header.dataset != SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory))
     {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     if source.observation.source_read_header().is_some() {
         SourceReadExecutionScope::context_from_source(source)

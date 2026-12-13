@@ -29,7 +29,9 @@ struct Fixture {
 fn fixture(snapshot_protector: bool) -> Fixture {
     let roster = culprit_portable_roster::builtin_roster();
     let mut context = super::super::super::native_read_context::tests::read_context();
-    context.target = DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "owned.invalid", 1433, None).into();
+    context.target =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "sample", "owned.invalid", 1433, None)
+            .into();
     let source = CollectionDescription {
         target: context.target.clone(),
         partition: context.partition.clone(),
@@ -111,11 +113,11 @@ fn capture(id: &str) -> CaptureIdentity {
     }
 }
 fn task(execution: u32) -> TaskSpaceObservation {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut request = super::super::super::activity::tests::request("42");
-    request.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+    request.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
         "SELECT value FROM dbo.items WHERE id=9274",
-        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
     );
     request.statement_identity = Some(NativeIdentity::new("original-statement-handle"));
     TaskSpaceObservation {
@@ -148,7 +150,7 @@ fn task(execution: u32) -> TaskSpaceObservation {
 fn result(
     fixture: &Fixture,
     tasks: Vec<TaskSpaceObservation>,
-    state: crate::SourceState,
+    state: culprit_model::coverage::SourceState,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ExportedRecord)>) {
     let roster = culprit_portable_roster::builtin_roster();
     let execution = NativeReadContext {
@@ -161,12 +163,12 @@ fn result(
     let mut coverage = StateSourceCoverage::observed(
         crate::source_id::TASK_SPACE.into(),
         tasks.len() as u32,
-        state != crate::SourceState::Partial,
+        state != culprit_model::coverage::SourceState::Partial,
     );
-    if state == crate::SourceState::Unavailable {
+    if state == culprit_model::coverage::SourceState::Unavailable {
         coverage = StateSourceCoverage::unavailable(
             crate::source_id::TASK_SPACE.into(),
-            crate::ErrorCode::PermissionDenied,
+            culprit_model::error::ErrorCode::PermissionDenied,
             None,
         );
     }
@@ -219,7 +221,11 @@ fn result(
     };
     (source, capture, rows)
 }
-fn answer(fixture: &Fixture, tasks: Vec<TaskSpaceObservation>, state: crate::SourceState) -> TemporaryResourceAnswer {
+fn answer(
+    fixture: &Fixture,
+    tasks: Vec<TaskSpaceObservation>,
+    state: culprit_model::coverage::SourceState,
+) -> TemporaryResourceAnswer {
     let (source, capture, rows) = result(fixture, tasks, state);
     let rows = rows.iter().map(|(reference, row)| (reference, row)).collect::<Vec<_>>();
     fixture.focus.temporary_resource_answer(&fixture.source, &fixture.original, &source, &capture, &rows).unwrap()
@@ -299,7 +305,7 @@ fn historical_unknown_or_changed_role_is_not_repaired_by_new_execution_authority
 #[test]
 fn several_native_contexts_coexist_without_spill_bad_estimate_or_exclusive_cause_credit() {
     let original = fixture(true);
-    let answer = answer(&original, vec![task(0), task(1)], crate::SourceState::Collected);
+    let answer = answer(&original, vec![task(0), task(1)], culprit_model::coverage::SourceState::Collected);
     assert!(answer.is_valid());
     for mechanism in [
         TemporaryResourceMechanism::UserAllocations,
@@ -326,7 +332,7 @@ fn several_native_contexts_coexist_without_spill_bad_estimate_or_exclusive_cause
 #[test]
 fn a_logged_boundary_alone_is_not_a_version_protector_or_memory_pressure_verdict() {
     let original = fixture(false);
-    let answer = answer(&original, vec![task(0)], crate::SourceState::Collected);
+    let answer = answer(&original, vec![task(0)], culprit_model::coverage::SourceState::Collected);
     assert!(matches!(
         contribution(&answer, TemporaryResourceMechanism::CleanupBoundary),
         TemporaryResourceContribution::Observed { observations: 1, .. }
@@ -340,7 +346,11 @@ fn a_logged_boundary_alone_is_not_a_version_protector_or_memory_pressure_verdict
 #[test]
 fn empty_partial_and_denied_reads_retain_boundary_context_without_negative_cause_or_recovery() {
     let original = fixture(true);
-    for state in [crate::SourceState::Empty, crate::SourceState::Partial, crate::SourceState::Unavailable] {
+    for state in [
+        culprit_model::coverage::SourceState::Empty,
+        culprit_model::coverage::SourceState::Partial,
+        culprit_model::coverage::SourceState::Unavailable,
+    ] {
         let answer = answer(&original, vec![], state);
         assert_eq!(answer.source_state, state);
         assert_eq!(answer.observed_tasks, 0);
@@ -371,7 +381,7 @@ fn recorded_session_refusals_withdraw_only_their_exact_generation_and_keep_alloc
                 native: None,
             }));
         }
-        let answer = answer(&original, vec![first, second], crate::SourceState::Collected);
+        let answer = answer(&original, vec![first, second], culprit_model::coverage::SourceState::Collected);
         assert_eq!(answer.observed_tasks, 2);
         assert_eq!(answer.checked_task_context_count, checked);
         assert!(matches!(
@@ -384,7 +394,8 @@ fn recorded_session_refusals_withdraw_only_their_exact_generation_and_keep_alloc
 fn full_roster_validation_rejects_wrong_receipts_missing_rows_and_native_clock_or_owner_drift() {
     let original = fixture(true);
     for defect in ["ordinal", "payload", "missing-row", "member", "epoch", "clock"] {
-        let (mut source, capture, mut rows) = result(&original, vec![task(0), task(1)], crate::SourceState::Collected);
+        let (mut source, capture, mut rows) =
+            result(&original, vec![task(0), task(1)], culprit_model::coverage::SourceState::Collected);
         match defect {
             "ordinal" => rows[1].0.row_ordinal = 0,
             "payload" => rows[0].0.payload_sha256 = digest(b"forged"),
@@ -429,7 +440,7 @@ fn full_roster_validation_rejects_wrong_receipts_missing_rows_and_native_clock_o
 #[test]
 fn bounded_answer_keeps_full_native_population_counts_and_explicit_receipt_prefixes() {
     let original = fixture(true);
-    let answer = answer(&original, (0..200).map(task).collect(), crate::SourceState::Collected);
+    let answer = answer(&original, (0..200).map(task).collect(), culprit_model::coverage::SourceState::Collected);
     assert_eq!((answer.observed_tasks, answer.checked_task_context_count), (200, 200));
     assert_eq!(answer.checked_task_contexts.len(), 8);
     assert!(
@@ -445,7 +456,7 @@ fn bounded_answer_keeps_full_native_population_counts_and_explicit_receipt_prefi
 #[test]
 fn recorded_task_receipts_must_belong_to_the_observed_sql_server_population() {
     let original = fixture(true);
-    let valid = answer(&original, vec![task(0), task(1)], crate::SourceState::Collected);
+    let valid = answer(&original, vec![task(0), task(1)], culprit_model::coverage::SourceState::Collected);
     assert!(valid.is_valid());
     let mut unobserved = valid.clone();
     unobserved.checked_task_contexts[0].row_ordinal = valid.observed_tasks;
@@ -463,12 +474,12 @@ fn recorded_task_receipts_must_belong_to_the_observed_sql_server_population() {
 
     let mut foreign = valid;
     for context in [&mut foreign.basis_context, &mut foreign.result_context] {
-        let crate::telemetry::CollectionTarget::Database(target) = &mut context.target else { unreachable!() };
-        target.engine = crate::engine_ids::POSTGRES;
+        let culprit_protocol::CollectionTarget::Database(target) = &mut context.target else { unreachable!() };
+        target.engine = culprit_portable_roster::engine_ids::POSTGRES;
         let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else {
             unreachable!()
         };
-        member.engine = crate::engine_ids::POSTGRES;
+        member.engine = culprit_portable_roster::engine_ids::POSTGRES;
     }
     assert!(foreign.result_context.has_qualified_local_owner());
     assert!(!foreign.is_valid());

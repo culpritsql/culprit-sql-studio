@@ -6,8 +6,8 @@ use culprit_cloud::{CloudConnection, CloudHostPolicy, CloudServices, MetricsCach
 #[cfg(feature = "auth-azure")]
 use culprit_cloud::{CloudHttp, JsonReply};
 #[cfg(feature = "auth-azure")]
-use culprit_core::error::HttpFailure;
-use culprit_core::{CloudSignals, ResolvedEngine, Result};
+use culprit_model::error::HttpFailure;
+use culprit_model::{ResolvedEngine, cloud::CloudSignals, error::Result};
 use std::path::Path;
 #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
 use std::sync::Arc;
@@ -17,14 +17,14 @@ struct Http;
 #[cfg(feature = "auth-azure")]
 #[async_trait::async_trait]
 impl CloudHttp for Http {
-    async fn get_bearer(&self, url: &str, token: &culprit_core::Secret, max_bytes: u64) -> Result<JsonReply> {
+    async fn get_bearer(&self, url: &str, token: &culprit_model::Secret, max_bytes: u64) -> Result<JsonReply> {
         self.get_bearer_observed(url, token, max_bytes).await.map(|(reply, _)| reply)
     }
 
     async fn get_bearer_observed(
         &self,
         url: &str,
-        token: &culprit_core::Secret,
+        token: &culprit_model::Secret,
         max_bytes: u64,
     ) -> Result<(JsonReply, HttpFailure)> {
         let reply = crate::http::get_bearer_limited(url.into(), token.copy_secret(), max_bytes).await?;
@@ -53,7 +53,7 @@ pub(crate) fn metadata(engine: ResolvedEngine, name: &str, host: &str, database:
     let profile = engine.spec();
     CloudConnection {
         name: name.into(),
-        engine_tag: culprit_core::wire_name(&engine.id()),
+        engine_tag: culprit_model::wire_name(&engine.id()),
         cache_engine_label: engine.label(),
         host_policy: CloudHostPolicy {
             entra_suffixes: profile.entra_allowed_host_suffixes(),

@@ -1,5 +1,7 @@
 use super::fixture::Fixture;
-use culprit_core::{ErrorDetail, collected_analysis::CollectedAnalysisLimit, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{CaptureIdentity, CaptureRevision, error_detail::DeliveryProblem, identity::NativeIdentity};
+use culprit_model::{derived_diagnosis::CollectedAnalysisLimit, error::ErrorDetail};
 use culprit_workspace::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
 use culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture;
 

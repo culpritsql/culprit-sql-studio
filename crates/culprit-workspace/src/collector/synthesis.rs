@@ -1,10 +1,13 @@
 //! Pure diagnosis consumes authenticated, retained observations after native collection has settled.
 //! The host supplies its existing analysis engine; this boundary exposes no provider or credentials.
+
 use crate::collector::outbox::CompletedCaptureBudget;
 use culprit_core::telemetry::*;
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{derived_diagnosis::DerivedDisplayContext, error_detail::DeliveryProblem, time::canonical_time};
+use culprit_protocol::{DiagnosticCaptureRef, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES};
 mod automatic;
 mod context;
 pub(crate) mod store;
@@ -54,7 +57,7 @@ impl SynthesisInput {
     pub fn context_issues(&self) -> &[SynthesisContextIssue] {
         &self.context_issues
     }
-    pub fn derived_context_issues(&self) -> Vec<culprit_core::DerivedContextIssue> {
+    pub fn derived_context_issues(&self) -> Vec<culprit_model::derived_diagnosis::DerivedContextIssue> {
         let mut issues = Vec::new();
         for issue in self.context_issues.iter().map(SynthesisContextIssue::derived_issue) {
             if !issues.contains(&issue) {

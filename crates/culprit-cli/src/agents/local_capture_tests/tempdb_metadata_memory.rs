@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::coverage::StateSourceCoverage;
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
 use culprit_workspace::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;

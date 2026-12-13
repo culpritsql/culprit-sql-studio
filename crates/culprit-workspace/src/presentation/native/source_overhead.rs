@@ -1,4 +1,5 @@
-use culprit_core::{CollectedSourceOverheadAnalysis, SourceOverheadReport, format, t};
+use culprit_core::{CollectedSourceOverheadAnalysis, SourceOverheadReport};
+use culprit_model::{format, t};
 
 const TEMPLATE_LIMIT: usize = 5;
 
@@ -71,8 +72,8 @@ pub(super) fn append_work(
     text: &mut String,
     metrics: Option<&culprit_core::telemetry::ReadWorkSummary>,
     order: &[u32],
-    connection: Option<&culprit_core::SourceConnectionExplanation>,
-    native: Option<&culprit_core::SourceNativeIntervalExplanation>,
+    connection: Option<&culprit_model::reports::source_overhead::SourceConnectionExplanation>,
+    native: Option<&culprit_model::reports::source_overhead::SourceNativeIntervalExplanation>,
 ) {
     if let Some(metrics) = metrics {
         for index in order.iter().take(TEMPLATE_LIMIT) {

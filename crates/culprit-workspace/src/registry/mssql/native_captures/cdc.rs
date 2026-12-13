@@ -1,10 +1,14 @@
 //! Compare disabled, enabled and genuinely failed CDC originals through Workspace.
+
 use super::{Captured, OwnedCaptures};
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{NativeActivityIdentity, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{
     CdcFixture, PRIVATE_PAYLOAD, finish_case, receipt_directory, save_cost_receipt,
 };
+use culprit_protocol::CollectionStatus;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::{Value, json};
@@ -123,7 +127,7 @@ async fn capture(
                 return Err(invalid_data());
             };
             assert!(culprit_core::telemetry::cdc_point_fits_source(point, captured.source()?));
-            assert_eq!(point.reset, culprit_core::ResetMarker::Unknown);
+            assert_eq!(point.reset, culprit_model::time::ResetMarker::Unknown);
         }
         Ok(captured)
     })

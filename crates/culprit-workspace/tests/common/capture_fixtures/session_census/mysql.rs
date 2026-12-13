@@ -1,26 +1,35 @@
 //! Native-shaped current-default-schema metadata; synthetic contract controls, not native acceptance.
 use super::{
-    ActivityCounters, ActivityObservation, ActivityPopulation, ActivityScopeBasis, CollectionDescription,
-    CollectionStop, NativeActivityIdentity, SessionCensusCase, SessionLifecycle, SessionNativeContext,
-    SourceObservation, StateSourceCoverage, TelemetryRecord,
+    ActivityObservation, CollectionDescription, SessionCensusCase, SessionNativeContext, SourceObservation,
+    TelemetryRecord,
 };
-use culprit_core::telemetry::{
-    ActivityBlockingStatus, ActivityClient, ActivitySessionContext, ActivitySnapshotDescription, DefinitionPayload,
-    MysqlSessionContext, PayloadUnavailable, digest,
-};
+use culprit_core::telemetry::{ActivitySessionContext, MysqlSessionContext};
+use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest};
 use culprit_model::{ActivityKey, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
+use culprit_model::{
+    ActivityScopeBasis, NativeActivityIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop,
+    identity::SessionLifecycle,
+};
 use culprit_model::{DatabaseIdentity, MeasurementScope};
 use culprit_protocol::SourcePartition;
+use culprit_protocol::{ActivityBlockingStatus, ActivitySnapshotDescription};
+use culprit_protocol::{ActivityPopulation, activity::ActivityCounters};
 
 pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let switched = matches!(case, SessionCensusCase::MysqlSwitched);
     let database = if switched { "other" } else { "db" };
     let mut source = CollectionDescription {
-        target: DatabaseIdentity::server(culprit_core::engine_ids::MYSQL, database, "fixture.invalid", 3306, None)
-            .into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MYSQL,
+            database,
+            "fixture.invalid",
+            3306,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MYSQL,
+                engine: culprit_portable_roster::engine_ids::MYSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("mysql-server-uuid").qualified("kind", "mysql-server-uuid"),
                 native: NativeIdentity::new("f54a461c-0001-4000-8000-000000000001"),

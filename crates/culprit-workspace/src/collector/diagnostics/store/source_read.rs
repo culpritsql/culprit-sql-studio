@@ -1,6 +1,8 @@
 //! One authenticated result retains bounded original rows only for closed answer families.
+
 use super::*;
 use culprit_model::locate_error;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticLifecycle};
 
 impl CaptureStore {
     /// Exact saved-lineage lookup only. The caller still authenticates canonical result bytes and consumption

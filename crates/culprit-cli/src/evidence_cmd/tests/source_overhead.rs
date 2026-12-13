@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::error_detail::DeliveryProblem;
 
 #[test]
 fn source_overhead_selects_metadata_only_and_preserves_explicit_archive_read_budgets() {
@@ -18,7 +19,7 @@ fn source_overhead_selects_metadata_only_and_preserves_explicit_archive_read_bud
 
 #[tokio::test]
 async fn invalid_overhead_selectors_and_bounds_fail_before_configuration_or_credentials() {
-    let range = culprit_core::telemetry::digest(b"other-capture");
+    let range = culprit_model::plan::digest(b"other-capture");
     for options in [
         vec!["--workload-population", "17"],
         vec!["--activity-range", &range],
@@ -34,7 +35,7 @@ async fn invalid_overhead_selectors_and_bounds_fail_before_configuration_or_cred
         )
         .await
         .unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     }
     for invalid_range in [true, false] {
         let mut args = analyze_args("source-overhead", &[]);
@@ -53,7 +54,7 @@ async fn invalid_overhead_selectors_and_bounds_fail_before_configuration_or_cred
         .unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(if invalid_range {
+            Some(culprit_model::error::ErrorDetail::Delivery(if invalid_range {
                 DeliveryProblem::InvalidContract
             } else {
                 DeliveryProblem::Capacity

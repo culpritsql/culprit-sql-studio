@@ -18,7 +18,7 @@ pub fn suspect_pages(capture: &EvidenceCapture) -> Result<CollectedSuspectPageHi
         return Err(locate_error!(invalid()));
     };
     Ok(CollectedSuspectPageHistoryAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }

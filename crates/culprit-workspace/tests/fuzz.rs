@@ -4,18 +4,18 @@
 //! `PROPTEST_CASES=20000 cargo test --locked -p culprit-workspace --test all fuzz::`.
 //! A failing case is shrunk to a minimal input and saved under proptest-regressions/ to be replayed first.
 
-use culprit_core::engine_ids;
 use culprit_model::sql::{fingerprint::fingerprint_for_grammar, redact_sql_for_grammar};
+use culprit_portable_roster::engine_ids;
 use std::path::Path;
 
-use culprit_core::EngineId;
+use culprit_model::EngineId;
 use proptest::prelude::*;
 
 fn parse_fixture_connection(
     input: &str,
     engine: Option<EngineId>,
     via_ssh: bool,
-) -> culprit_core::Result<culprit_workspace::ParsedConnection> {
+) -> culprit_model::error::Result<culprit_workspace::ParsedConnection> {
     let home = tempfile::tempdir().unwrap();
     let workspace = culprit_workspace::Workspace::open_in(
         home.path(),
@@ -155,7 +155,7 @@ proptest! {
         let text = mutate(&corpus, sample, &edits);
         if let Ok(plan) = crate::fixture_admission::parse_plan_fixture(&text) {
             let json = serde_json::to_string(&plan).expect("a parsed plan serializes");
-            let back = culprit_core::Plan::decode_wire(json.as_bytes(), crate::fixture_admission::fixture_roster(), Some(plan.engine_id()))
+            let back = culprit_portable_roster::BuiltinPlan::decode_wire(json.as_bytes(), crate::fixture_admission::fixture_roster(), Some(plan.engine_id()))
                 .expect("a saved plan reads back under its admitted engine");
             prop_assert_eq!(back.nodes().len(), plan.nodes().len());
         }
@@ -172,7 +172,7 @@ proptest! {
 /// stack and depth regressions are in culprit-plans' saved_plan_tests.
 #[test]
 fn a_deeply_nested_plan_is_refused_not_a_stack_overflow() {
-    use culprit_core::MAX_PLAN_DEPTH;
+    use culprit_model::plan::MAX_PLAN_DEPTH;
 
     std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)
@@ -187,7 +187,7 @@ fn a_deeply_nested_plan_is_refused_not_a_stack_overflow() {
                 }
                 let over_limit = format!("{text}\n{}{child}", " ".repeat(MAX_PLAN_DEPTH * indent));
                 assert!(over_limit.len() < culprit_plans::MAX_PLAN_BYTES);
-                let too_deep = culprit_core::plan::too_deep();
+                let too_deep = culprit_model::plan::too_deep();
                 if format == "mysql-tree" {
                     // The live provider calls the tree reader directly, before the importer's final depth check.
                     let result = culprit_mysql_portable::plan::parse_tree(&over_limit, None, None).map(|p| p.depth());
@@ -197,9 +197,9 @@ fn a_deeply_nested_plan_is_refused_not_a_stack_overflow() {
                 assert_eq!(error.code, too_deep.code);
                 assert_eq!(
                     error.message,
-                    culprit_core::t!(
+                    culprit_model::t!(
                         "engine.plans.unreadable",
-                        format = culprit_core::i18n::t(
+                        format = culprit_model::i18n::t(
                             culprit_portable_roster::PLAN_REGISTRATIONS
                                 .iter()
                                 .flat_map(|owner| owner.codecs)
@@ -315,14 +315,14 @@ proptest! {
         engine in prop::sample::select(ENGINES.to_vec()),
     ) {
         let sql = format!("{}{verb}{tail}", lead.concat());
-        prop_assert!(!culprit_core::sql::reads_only_for_grammar(&sql, crate::fixture_admission::fixture_engine(&engine)), "{engine:?} took a write for a read: {sql}");
+        prop_assert!(!culprit_model::sql::reads_only_for_grammar(&sql, crate::fixture_admission::fixture_engine(&engine)), "{engine:?} took a write for a read: {sql}");
     }
 
     /// Arbitrary text through the statement checks and the DDL linter: an answer, never a crash.
     #[test]
     fn arbitrary_sql_is_checked_not_a_crash(text in "\\PC{0,300}", engine in prop::sample::select(ENGINES.to_vec())) {
-        let _ = culprit_core::sql::check_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine));
-        let _ = culprit_core::sql::reads_only_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine));
+        let _ = culprit_model::sql::check_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine));
+        let _ = culprit_model::sql::reads_only_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine));
         let _ = redact_sql_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine).grammar());
         let _ = fingerprint_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine).grammar());
     }
@@ -440,7 +440,7 @@ fn a_number_past_a_double_is_refused_not_saved_unreadable() {
     ] {
         let plan = crate::fixture_admission::parse_plan_fixture(text).unwrap();
         let json = serde_json::to_string(&plan).unwrap();
-        assert!(serde_json::from_str::<culprit_core::Plan>(&json).is_ok(), "{text}");
+        assert!(serde_json::from_str::<culprit_portable_roster::BuiltinPlan>(&json).is_ok(), "{text}");
     }
 }
 
@@ -455,15 +455,19 @@ mod leak {
     use super::config;
     use super::disclosure_probe::*;
     use super::disclosure_snapshot::{engines, marked_snapshot, marked_snapshot_with_sql, markup_probe};
-    use culprit_core::engine_ids;
-    use culprit_core::export::ExportOptions;
-    use culprit_core::{
-        ChangeEvent, ChangeStatus, DatabaseIdentity, Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource,
-        EngineId, EventAction, EventKind, EventLink, EventSource, LocalizedText, MeasurementScope, QueryChange,
-        QueryProgress, SnapshotDraft, TimelineSource,
-    };
+    use culprit_core::{ChangeEvent, QueryProgress, SnapshotDraft};
     use culprit_model::disclosure::SqlDisclosure;
+    use culprit_model::plan::export::ExportOptions;
     use culprit_model::sql::redact_sql_for_grammar;
+    use culprit_model::{
+        EngineId, LocalizedText, MeasurementScope,
+        changes::{ChangeStatus, QueryChange},
+        deadlock::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource},
+        events::{EventAction, EventKind, EventLink, EventSource},
+        identity::DatabaseIdentity,
+        workload::TimelineSource,
+    };
+    use culprit_portable_roster::engine_ids;
     use culprit_workspace::export::{report_html_in, report_markdown_in, verification_markdown};
     use culprit_workspace::presentation::disclosure::{self, index_advice, query_progress};
     use culprit_workspace::presentation::mask::IdentityMasker;
@@ -542,12 +546,12 @@ mod leak {
             *self.accepted.entry(surface).or_default() += 1;
         }
 
-        fn refusal(&mut self, surface: &'static str, engine: &str, error: &culprit_core::Error) {
+        fn refusal(&mut self, surface: &'static str, engine: &str, error: &culprit_model::error::Error) {
             self.accepted.entry(surface).or_default();
             assert_private(surface, engine, &serde_json::to_string(error).unwrap());
         }
 
-        fn document(&mut self, surface: &'static str, engine: &str, result: culprit_core::Result<String>) {
+        fn document(&mut self, surface: &'static str, engine: &str, result: culprit_model::error::Result<String>) {
             match result {
                 Ok(document) => self.output(surface, engine, &document),
                 Err(error) => self.refusal(surface, engine, &error),
@@ -559,7 +563,7 @@ mod leak {
             surface: &'static str,
             engine: &str,
             source: T,
-            redact: impl Fn(T) -> culprit_core::Result<T>,
+            redact: impl Fn(T) -> culprit_model::error::Result<T>,
         ) {
             let first = match redact(source) {
                 Ok(first) => first,
@@ -606,7 +610,7 @@ mod leak {
         }
         let owner = crate::fixture_admission::fixture_engine(engine);
         for deadlock in &mut deadlocks {
-            culprit_core::deadlock::classify_in(owner.spec(), deadlock);
+            culprit_model::deadlock::classify_in(owner.spec(), deadlock);
         }
         snapshot.deadlocks = Some(DeadlockReport {
             scope: Some(MeasurementScope::Database),
@@ -618,7 +622,7 @@ mod leak {
         snapshot
     }
 
-    fn disclosure_outputs(hits: &mut Hits, engine: &EngineId, sql: &str, roster: &culprit_core::Roster) {
+    fn disclosure_outputs(hits: &mut Hits, engine: &EngineId, sql: &str, roster: &culprit_model::Roster) {
         let owner = crate::fixture_admission::fixture_engine(engine);
         let policy = SqlDisclosure::redacted(owner);
         let masker = IdentityMasker::unstamped();
@@ -637,8 +641,14 @@ mod leak {
             engine: engine.clone(),
             source: TimelineSource::Scans,
             population: None,
-            baseline: culprit_core::Period { start: "2026-01-01T00:00:00Z".into(), end: "2026-01-02T00:00:00Z".into() },
-            recent: culprit_core::Period { start: "2026-01-02T00:00:00Z".into(), end: "2026-01-03T00:00:00Z".into() },
+            baseline: culprit_model::changes::Period {
+                start: "2026-01-01T00:00:00Z".into(),
+                end: "2026-01-02T00:00:00Z".into(),
+            },
+            recent: culprit_model::changes::Period {
+                start: "2026-01-02T00:00:00Z".into(),
+                end: "2026-01-03T00:00:00Z".into(),
+            },
             baseline_total: Default::default(),
             recent_total: Default::default(),
             baseline_coverage: 1.0,
@@ -731,7 +741,7 @@ mod leak {
     }
 
     #[cfg(feature = "notify")]
-    fn alert_json(engine: &EngineId, sql: &str, roster: &culprit_core::Roster) -> String {
+    fn alert_json(engine: &EngineId, sql: &str, roster: &culprit_model::Roster) -> String {
         let event = culprit_notify::RedactedAlertEvent {
             dedup_key: format!("leak-harness-{TENANT}"),
             category: culprit_notify::AlertCategory::HighFinding,
@@ -837,10 +847,10 @@ mod leak {
         let mut deadlock = opposite(sql, "SELECT 1");
         // Construct the story before disclosure as a provider does. Its stored message arguments and its display
         // text are both part of the output, including the 59-character preview of each participant's statement.
-        culprit_core::deadlock::classify_in(owner.spec(), &mut deadlock);
-        culprit_core::deadlock::redact_in(&mut deadlock, owner.spec());
+        culprit_model::deadlock::classify_in(owner.spec(), &mut deadlock);
+        culprit_model::deadlock::redact_in(&mut deadlock, owner.spec());
         let first = serde_json::to_string(&deadlock).unwrap();
-        culprit_core::deadlock::redact_in(&mut deadlock, owner.spec());
+        culprit_model::deadlock::redact_in(&mut deadlock, owner.spec());
         assert_eq!(serde_json::to_string(&deadlock).unwrap(), first);
         first
     }
@@ -866,7 +876,7 @@ mod leak {
 
     #[test]
     fn a_value_marker_that_straddles_a_clip_never_survives() {
-        use culprit_core::telemetry::DefinitionPayload;
+        use culprit_model::plan::DefinitionPayload;
         use culprit_workspace::presentation::statement;
 
         for engine in engines() {
@@ -878,7 +888,7 @@ mod leak {
                     let redacted = redact_sql_for_grammar(&sql, grammar);
                     assert_eq!(violation(&redacted), None, "{} clip {clip} offset {offset}", engine.as_str());
                     assert_eq!(redact_sql_for_grammar(&redacted, grammar), redacted);
-                    let clipped = culprit_core::format::text_excerpt(&redacted, clip);
+                    let clipped = culprit_model::format::text_excerpt(&redacted, clip);
                     assert_eq!(violation(&clipped), None);
                     let preview = statement::bounded_template(&redacted, SqlDisclosure::redacted(owner), clip);
                     assert_eq!(violation(&preview), None);
@@ -896,7 +906,7 @@ mod leak {
 
     #[test]
     fn statement_previews_never_publish_the_prefix_of_a_kept_name() {
-        use culprit_core::telemetry::DefinitionPayload;
+        use culprit_model::plan::DefinitionPayload;
         use culprit_workspace::presentation::statement;
 
         for engine in engines() {

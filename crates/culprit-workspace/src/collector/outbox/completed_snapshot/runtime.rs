@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 
 impl CompletedSnapshot {

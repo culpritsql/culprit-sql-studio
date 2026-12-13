@@ -1,6 +1,8 @@
 //! Existing PostgreSQL structured decoder, isolated from the source-free XML intake.
+
 #[cfg(feature = "postgres")]
 use super::*;
+use culprit_model::plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem};
 #[cfg(feature = "postgres")]
 use culprit_postgres_provider::structured_logs::{self, ParsedLogBatch, PostgresLogFormat};
 
@@ -49,7 +51,7 @@ fn safe_rows(batch: ParsedLogBatch) -> DecodedLog {
 pub(super) fn project(
     evidence: &mut culprit_core::facts::EngineFact,
     disclosure: culprit_model::AdviceDisclosure,
-) -> culprit_core::Result<()> {
+) -> culprit_model::error::Result<()> {
     use culprit_core::facts::{EngineFact, PostgresFact};
     let EngineFact::Postgres(PostgresFact::LogFailures(input)) = evidence else {
         return Err(super::invalid_capture());

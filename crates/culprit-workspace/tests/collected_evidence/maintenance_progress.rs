@@ -1,7 +1,10 @@
 use super::fixture::Fixture;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
+use culprit_model::identity::FocusedRequestMembership;
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::capture_fixtures::maintenance_progress::maintenance_progress_evidence_cases;
 use culprit_workspace::collected_resources;
 mod non_index;

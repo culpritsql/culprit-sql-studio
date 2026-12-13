@@ -1,11 +1,15 @@
 //! Actual owned relation-lock queues through the existing provider/factory/sealed-parent path.
+
 use culprit_core::{
-    blocking::{MetadataQueueResource, MetadataQueueStatus, NativeLockEvidence},
+    blocking::{MetadataQueueResource, NativeLockEvidence},
     telemetry::*,
 };
+use culprit_model::blocking::MetadataQueueStatus;
+use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
 use culprit_postgres_provider::native_test_support::{
     self as owned, MaintenanceFixture, RelationQueueCase, RelationQueueRole,
 };
+use culprit_protocol::activity::BlockingClosureStatus;
 mod captures;
 #[cfg(test)]
 mod footprints;

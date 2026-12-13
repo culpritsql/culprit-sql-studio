@@ -3,7 +3,11 @@
 //! matches where the fix lives (the statements, the schema, a setting, the database's upkeep, the connection pool),
 //! never a promise that the finding goes away where a later scan can't show it.
 
-use culprit_core::{Category, Finding, Fix, Metric, QueryRef, Report, SnapshotDraft as Snapshot, SubjectKind, Unit};
+use culprit_core::{Finding, Report, SnapshotDraft as Snapshot};
+use culprit_model::{
+    Fix, Metric, Unit,
+    finding::{Category, QueryRef, SubjectKind},
+};
 
 fn snapshot(name: &str) -> Snapshot {
     let text =
@@ -66,8 +70,8 @@ fn with_fix(finding: &Finding, summary: &str, sql: Option<&str>) -> Finding {
     let mut f = finding.clone();
     f.fix =
         Some(Fix { summary: summary.into(), sql: sql.map(culprit_model::SuggestedSql::user_statement), cost: None });
-    f.facts.advice.disposition = culprit_core::AdviceDisposition::Change;
-    f.facts.advice.application = culprit_core::ApplicationAdvice::Unspecified;
+    f.facts.advice.disposition = culprit_model::finding::AdviceDisposition::Change;
+    f.facts.advice.application = culprit_model::finding::ApplicationAdvice::Unspecified;
     f
 }
 
@@ -172,7 +176,7 @@ fn a_measurement_only_fix_gathers_evidence_before_prescribing_code_changes() {
         "Capture an actual execution plan for a representative run in a test environment.",
     ] {
         let mut f = with_fix(heavy, diagnostic, None);
-        f.facts.advice.disposition = culprit_core::AdviceDisposition::GatherRuntimeEvidence;
+        f.facts.advice.disposition = culprit_model::finding::AdviceDisposition::GatherRuntimeEvidence;
         let section = codebase(&{
             let report: &culprit_core::Report = &report;
             let roster =
@@ -189,11 +193,12 @@ fn a_measurement_only_fix_gathers_evidence_before_prescribing_code_changes() {
 
 #[test]
 fn a_scan_heavy_diagnostic_gathers_measurements_before_choosing_a_change() {
-    use culprit_core::{EngineRefusal, ResolvedSnapshot};
+    use culprit_core::ResolvedSnapshot;
+    use culprit_model::EngineRefusal;
     let saved: Report = serde_json::from_str(include_str!("../../../../fixtures/mariadb-demo.report.json")).unwrap();
     let mut relabelled = saved.snapshot.clone();
-    relabelled.server.engine = culprit_core::engine_ids::POSTGRES;
-    let postgres = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    relabelled.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
+    let postgres = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     assert_eq!(ResolvedSnapshot::resolve(&relabelled, &postgres).err(), Some(EngineRefusal::InvalidSource));
 
     let mut pg = snapshot("postgres-demo.json");
@@ -203,16 +208,17 @@ fn a_scan_heavy_diagnostic_gathers_measurements_before_choosing_a_change() {
         query.plan = None;
         query.plans.clear();
     }
-    for (engine, snapshot) in
-        [(culprit_core::engine_ids::MYSQL, saved.snapshot), (culprit_core::engine_ids::POSTGRES, pg)]
-    {
+    for (engine, snapshot) in [
+        (culprit_portable_roster::engine_ids::MYSQL, saved.snapshot),
+        (culprit_portable_roster::engine_ids::POSTGRES, pg),
+    ] {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
         let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         let diagnostic = finding(&report, "scan-heavy:");
         let fix = diagnostic.fix.as_ref().unwrap();
         assert!(fix.sql.is_none() && fix.summary.contains("capture an actual plan with representative values"));
-        if engine == culprit_core::engine_ids::POSTGRES {
+        if engine == culprit_portable_roster::engine_ids::POSTGRES {
             assert!(fix.summary.contains("Culprit can show a generic plan, which does not measure actual rows"));
         }
         let section = codebase(&{
@@ -280,7 +286,7 @@ fn temporary_resource_observations_request_no_setting_or_guessed_operator_change
     };
     for report in [&mysql, &mariadb] {
         let spill = finding(report, "temp-spill:");
-        assert_eq!(spill.actionability, culprit_core::Actionability::Information);
+        assert_eq!(spill.actionability, culprit_model::finding::Actionability::Information);
         assert!(spill.impact.db_time_share.is_none());
         assert!(spill.fix.as_ref().unwrap().sql.is_none());
         assert!(spill.queries.iter().all(|query| query.plan_node.is_none()));
@@ -321,7 +327,7 @@ fn explicit_query_and_index_alternatives_keep_their_separate_ownership() {
         super::granted_fix(&postgres.snapshot.server.engine, index).unwrap()
     );
     let mut alternative = with_fix(index, "Test the index or change the application's query.", Some(&sql));
-    alternative.facts.advice.application = culprit_core::ApplicationAdvice::Alternative;
+    alternative.facts.advice.application = culprit_model::finding::ApplicationAdvice::Alternative;
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
         let roster =
@@ -401,7 +407,7 @@ fn a_setting_the_fix_calls_a_fallback_comes_after_the_application_change() {
             "-- Prefer fixing the app. As a database-wide fallback:\nALTER DATABASE [culprit_demo] SET PARAMETERIZATION FORCED;",
         ),
     );
-    f.facts.advice.application = culprit_core::ApplicationAdvice::Preferred;
+    f.facts.advice.application = culprit_model::finding::ApplicationAdvice::Preferred;
     f.queries.clear();
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
@@ -429,7 +435,7 @@ fn upkeep_the_fix_calls_optional_or_follows_with_a_code_change_is_briefed_as_suc
         "No update is needed before a query uses these statistics: SQL Server refreshes them on that query's compile. Updating them now (below) spares that compile the wait.",
         Some("UPDATE STATISTICS [shop].[products];"),
     );
-    optional.facts.advice.disposition = culprit_core::AdviceDisposition::OptionalUpkeep;
+    optional.facts.advice.disposition = culprit_model::finding::AdviceDisposition::OptionalUpkeep;
     optional.queries.clear();
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
@@ -447,7 +453,7 @@ fn upkeep_the_fix_calls_optional_or_follows_with_a_code_change_is_briefed_as_suc
             "UPDATE STATISTICS [shop].[products];\n\n-- If a re-scan still shows about 750 pages a run, change the statement in the application:\n--    read [shop].[products] WITH (FORCESEEK ([ix_products_sku] ([sku])))",
         ),
     );
-    hinted.facts.advice.application = culprit_core::ApplicationAdvice::Alternative;
+    hinted.facts.advice.application = culprit_model::finding::ApplicationAdvice::Alternative;
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
         let roster =
@@ -473,7 +479,7 @@ fn statements_a_pool_sends_are_not_looked_for_in_the_code() {
     workload.queries.push(discard);
     let mut f = finding(&report, "heavy-query:").clone();
     f.queries = vec![QueryRef { id: "discard".into(), plan_node: None, note: None }];
-    f.actionability = culprit_core::Actionability::OptionalImprovement;
+    f.actionability = culprit_model::finding::Actionability::OptionalImprovement;
     let section = codebase(&{
         let report: &culprit_core::Report = &report;
         let roster =
@@ -536,7 +542,7 @@ fn statements_that_stopped_running_may_need_nothing() {
         "Nothing to check unless it runs again: a later scan that sees it run lists this finding as current again."
             .into(),
     ];
-    f.facts.nothing_to_check = Some(culprit_core::NothingToCheck::UntilItReturns);
+    f.facts.nothing_to_check = Some(culprit_model::finding::NothingToCheck::UntilItReturns);
     let stopped = codebase(&{
         let report: &culprit_core::Report = &report;
         let roster =
@@ -601,7 +607,7 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::dashboard_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -750,7 +756,7 @@ fn a_share_resting_on_a_default_guess_is_left_out() {
     crate::check_analysis::plan_fixture::edit(q.plan.as_mut().expect("its plan"), |fixture| {
         let scan = &mut fixture.root.children[0].children[0];
         scan.facts_mut().selectivity_guess = None;
-        scan.props.remove(culprit_core::GUESSED_SELECTIVITY);
+        scan.props.remove(culprit_model::plan::GUESSED_SELECTIVITY);
     });
     let measured = plan_line(&{
         let report: &culprit_core::Report = &postgres;
@@ -826,7 +832,7 @@ fn a_findings_whole_table_read_is_said_whatever_the_tables_size() {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/postgres-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
     let mut snapshot: Snapshot = serde_json::from_str(&text).expect("snapshot");
-    fn node(n: &mut culprit_core::PlanNode, id: u32) -> Option<&mut culprit_core::PlanNode> {
+    fn node(n: &mut culprit_model::plan::PlanNode, id: u32) -> Option<&mut culprit_model::plan::PlanNode> {
         if n.id == id {
             return Some(n);
         }
@@ -836,7 +842,7 @@ fn a_findings_whole_table_read_is_said_whatever_the_tables_size() {
     let plan = q.plan.as_mut().expect("its plan");
     crate::check_analysis::plan_fixture::edit(plan, |fixture| {
         let scan = node(&mut fixture.root, 2).expect("step 2");
-        (scan.kind, scan.op, scan.table_rows) = (culprit_core::NodeKind::Scan, "Seq Scan".into(), Some(3_900.0));
+        (scan.kind, scan.op, scan.table_rows) = (culprit_model::plan::NodeKind::Scan, "Seq Scan".into(), Some(3_900.0));
     });
     let postgres = {
         let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
@@ -969,7 +975,7 @@ fn a_fix_that_advises_against_itself_ships_nothing() {
          usually not worth having. If the queries that read orders are slow all the same, create it online.",
         sql.as_deref(),
     );
-    low.facts.advice.disposition = culprit_core::AdviceDisposition::NoChange;
+    low.facts.advice.disposition = culprit_model::finding::AdviceDisposition::NoChange;
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
         let roster =
@@ -985,7 +991,7 @@ fn a_fix_that_advises_against_itself_ships_nothing() {
     assert!(section.contains("A later `culprit scan mssql-demo` shows where"), "{section}");
 
     let mut nothing = with_fix(index, "Nothing to create: an index already finds these rows.", None);
-    nothing.facts.advice.disposition = culprit_core::AdviceDisposition::NoChange;
+    nothing.facts.advice.disposition = culprit_model::finding::AdviceDisposition::NoChange;
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
         let roster =
@@ -996,7 +1002,7 @@ fn a_fix_that_advises_against_itself_ships_nothing() {
     assert!(section.contains("there is nothing to do in the codebase"), "{section}");
     assert!(!section.contains("After any change is live"), "{section}");
     nothing.verify.clear();
-    nothing.facts.advice.disposition = culprit_core::AdviceDisposition::NoChange;
+    nothing.facts.advice.disposition = culprit_model::finding::AdviceDisposition::NoChange;
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
         let roster =
@@ -1188,7 +1194,7 @@ fn slow_runs_that_waited_change_no_statement() {
         None,
     );
     (waited.check, waited.verify) = (culprit_model::CheckId::parse("unstable-query").unwrap(), Vec::new());
-    waited.facts.refine_role = Some(culprit_core::FindingRole::UnstableQuery);
+    waited.facts.refine_role = Some(culprit_model::finding::FindingRole::UnstableQuery);
     waited.queries = vec![QueryRef { id: "insert".into(), plan_node: None, note: None }];
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
@@ -1232,7 +1238,7 @@ fn slow_runs_that_waited_change_no_statement() {
         "Nothing to check unless it runs again: a later scan that sees it run lists this finding as current again."
             .into(),
     ];
-    waited.facts.nothing_to_check = Some(culprit_core::NothingToCheck::UntilItReturns);
+    waited.facts.nothing_to_check = Some(culprit_model::finding::NothingToCheck::UntilItReturns);
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
         let roster =
@@ -1258,7 +1264,7 @@ fn a_statement_that_waited_is_not_rewritten() {
     let about_query = |report: &Report, id: &str| {
         let mut f = with_fix(finding(report, "heavy-query:"), "Find what holds it.", None);
         f.queries = vec![QueryRef { id: id.into(), plan_node: None, note: None }];
-        f.actionability = culprit_core::Actionability::OptionalImprovement;
+        f.actionability = culprit_model::finding::Actionability::OptionalImprovement;
         f
     };
     let section = codebase(&{
@@ -1310,7 +1316,7 @@ fn a_statement_that_waited_is_not_rewritten() {
     // The source's explicit scalar lock timer can establish that most of the statement's elapsed time was waiting.
     let update = mysql.snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "update").unwrap();
     update.waits.clear();
-    update.spread = Some(culprit_core::Spread { lock_ms: Some(4500.0), ..Default::default() });
+    update.spread = Some(culprit_model::workload::Spread { lock_ms: Some(4500.0), ..Default::default() });
     let section = codebase(&{
         let report: &culprit_core::Report = &mysql;
         let roster =
@@ -1360,7 +1366,7 @@ fn a_statement_that_waited_is_not_rewritten() {
     assert!(demo.findings.iter().any(|f| f.check == "lock-time"), "the demo's lock-time finding");
     // Settings-only SQL catches the next wait; it doesn't turn the fix into a rewrite of the waiting statement.
     let mut pg_wait = about_query(&postgres, "lock");
-    pg_wait.facts.refine_role = Some(culprit_core::FindingRole::LockTime);
+    pg_wait.facts.refine_role = Some(culprit_model::finding::FindingRole::LockTime);
     let mysql_wait = demo.findings.iter().find(|f| f.check == "lock-time").unwrap().clone();
     for (report, mut finding, sql) in [
         (&postgres, pg_wait, "ALTER SYSTEM SET log_lock_waits = 'on';\nSELECT pg_reload_conf();"),
@@ -1384,7 +1390,7 @@ fn a_plan_note_does_not_invent_a_row_misestimate_from_large_reads_or_hide_a_few_
         plan.root.children.clear();
         plan.root.object = None;
         plan.root.props.clear();
-        plan.root.kind = culprit_core::NodeKind::Modify;
+        plan.root.kind = culprit_model::plan::NodeKind::Modify;
         plan.root.est_rows = 1.0;
         plan.total_cost = 0.001;
         plan.root.subtree_cost = 0.001;
@@ -1501,7 +1507,7 @@ fn an_option_in_the_application_is_kept_beside_the_query_store_one() {
              --    append OPTION (OPTIMIZE FOR UNKNOWN) to the statement",
         ),
     );
-    f.facts.advice.application = culprit_core::ApplicationAdvice::Alternative;
+    f.facts.advice.application = culprit_model::finding::ApplicationAdvice::Alternative;
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
         let roster =
@@ -1536,8 +1542,8 @@ fn a_total_wait_in_the_evidence_reads_as_its_title_says_it() {
     let postgres = report("postgres-demo.json");
     let mut f = finding(&postgres, "chatty-query:").clone();
     f.metrics = vec![
-        Metric::said(culprit_core::key!("check.row_lock_waits.metric.time"), 152_000.0, Unit::Ms),
-        Metric::said(culprit_core::key!("check.last_page_insert.metric.time"), 88_960.0, Unit::Ms),
+        Metric::said(culprit_model::key!("check.row_lock_waits.metric.time"), 152_000.0, Unit::Ms),
+        Metric::said(culprit_model::key!("check.last_page_insert.metric.time"), 88_960.0, Unit::Ms),
         Metric::new("Average duration", 152_000.0, Unit::Ms),
     ];
     let brief = {
@@ -1566,7 +1572,7 @@ fn a_statement_quoted_in_a_caveat_is_the_one_to_look_for() {
     );
     (family.check, family.queries, family.verify) =
         (culprit_model::CheckId::parse("query-family").unwrap(), Vec::new(), Vec::new());
-    family.facts.advice.statement_quote = Some(culprit_core::StatementQuote::Caveat);
+    family.facts.advice.statement_quote = Some(culprit_model::finding::StatementQuote::Caveat);
     family.caveats = vec!["One of them, as recorded:\nSELECT count(*) FROM (VALUES ($1),($2)) v(x)".into()];
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
@@ -1586,7 +1592,7 @@ fn a_statement_quoted_in_a_caveat_is_the_one_to_look_for() {
         ),
     );
     fallback.caveats = family.caveats.clone();
-    fallback.facts.advice.application = culprit_core::ApplicationAdvice::Preferred;
+    fallback.facts.advice.application = culprit_model::finding::ApplicationAdvice::Preferred;
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
         let roster =
@@ -1613,7 +1619,7 @@ fn a_heavy_query_line_states_the_share_its_finding_states() {
     let w = postgres.snapshot.workload.as_ref().expect("a workload");
     let q = w.query(&heavy.queries[0].id).expect("its statement");
     assert_eq!(heavy.impact.db_time_share, Some(w.statement_share(q)));
-    let said = format!(" — {} of DB time, ", culprit_core::format::percent(w.statement_share(q)));
+    let said = format!(" — {} of DB time, ", culprit_model::format::percent(w.statement_share(q)));
     heavy.impact.db_time_share = Some(0.42);
     for check in ["heavy-query", "unstable-query"] {
         heavy.check = culprit_model::CheckId::parse(check).unwrap();
@@ -1634,9 +1640,9 @@ fn codebase_routing_is_independent_of_translated_words_and_sql_comments() {
     let report = report("mssql-demo.json");
     let base = finding(&report, "heavy-query:");
     for intent in [
-        culprit_core::AdviceDisposition::GatherRuntimeEvidence,
-        culprit_core::AdviceDisposition::NoChange,
-        culprit_core::AdviceDisposition::OptionalUpkeep,
+        culprit_model::finding::AdviceDisposition::GatherRuntimeEvidence,
+        culprit_model::finding::AdviceDisposition::NoChange,
+        culprit_model::finding::AdviceDisposition::OptionalUpkeep,
     ] {
         let mut f =
             with_fix(base, "No update is needed: not worth changing", Some("UPDATE STATISTICS [shop].[products];"));
@@ -1670,7 +1676,7 @@ fn codebase_routing_is_independent_of_translated_words_and_sql_comments() {
 ALTER DATABASE [shop] SET PARAMETERIZATION FORCED;",
         ),
     );
-    f.facts.advice.application = culprit_core::ApplicationAdvice::Preferred;
+    f.facts.advice.application = culprit_model::finding::ApplicationAdvice::Preferred;
     let expected = codebase(&{
         let report: &culprit_core::Report = &report;
         let roster =

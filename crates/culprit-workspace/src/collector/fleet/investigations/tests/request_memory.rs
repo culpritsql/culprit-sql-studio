@@ -1,4 +1,5 @@
 //! Real sealed-outbox/runtime ownership with synthetic native facts; these receipts do not qualify production cost.
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness},
@@ -10,6 +11,15 @@ use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityWaitClass, CollectionStatus, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 

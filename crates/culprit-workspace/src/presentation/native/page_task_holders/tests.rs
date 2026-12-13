@@ -2,8 +2,10 @@ use super::super::statement::preview as sql_preview;
 use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_evidence;
-use culprit_core::{SourceOutcome, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceOutcome;
 use culprit_model::i18n::ReportText;
+use culprit_model::{format, plan::DefinitionPayload, t};
 
 fn report(case: PageTaskHolderCase, row_available: bool, source_available: bool) -> PageTaskHolderReport {
     let (source, rows) = page_task_holder_evidence(case);
@@ -29,8 +31,7 @@ fn report(case: PageTaskHolderCase, row_available: bool, source_available: bool)
         panic!()
     };
     let outcome = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&snapshot.sources[0].source)
-            .expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&snapshot.sources[0].source).expect("a valid source identifier"),
         state: snapshot.sources[0].state,
         reason: None,
     };
@@ -103,7 +104,7 @@ fn native_sql_unavailability_preserves_its_reason_without_discarding_the_qualifi
         let report = report(case, true, true);
         let text = page_task_holders(&report);
         assert!(report.entries.iter().all(|entry| entry.request.is_some()));
-        assert!(text.contains(&culprit_core::i18n::t(key, &[])));
+        assert!(text.contains(&culprit_model::i18n::t(key, &[])));
         assert!(text.contains(&t!("evidence.cli.source_partial")));
         assert!(!text.contains(&t!("evidence.cli.page_holders.sql_not_retained")));
     }

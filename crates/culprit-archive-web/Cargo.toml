@@ -20,6 +20,7 @@ auth-azure = ["culprit-store-registry/auth-azure"]
 auth-aws = ["culprit-store-registry/auth-aws", "dep:culprit-process"]
 
 [dependencies]
+culprit-protocol.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 culprit-core = { workspace = true, features = ["native-plan-codecs"] }

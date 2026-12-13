@@ -1,10 +1,18 @@
 //! Compare the original schema-queue actors with the installed capture's selected native object.
+
 use super::{Captured, OwnedCaptures};
-use culprit_core::{Error, Result, blocking::*, telemetry::*};
+use culprit_core::{blocking::*, telemetry::*};
+use culprit_model::error::{Error, Result};
+use culprit_model::{
+    blocking::MetadataQueueStatus,
+    error_detail::CollectionStop,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+};
 use culprit_mssql_provider::native_test_support::{
     GATE_APP, OTHER_APP, PageFixture, VICTIM_APP, finish_case, receipt_directory, require_active, run_page_case,
     save_cost_receipt,
 };
+use culprit_protocol::CollectionStatus;
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 

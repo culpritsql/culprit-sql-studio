@@ -1,14 +1,17 @@
 //! Manufactured typed original catalogs for canonical reader/projector controls; not native/provider qualification.
-use culprit_mssql::catalog::partitions::MssqlPartitionBoundary;
-use {
-    super::{
-        CatalogExpression, CollectionDescription, DefinitionPayload, MAX_CATALOG_EXPRESSION_BYTES, MssqlCatalogObject,
-        MssqlCheckConstraint, MssqlDmlTrigger, MssqlForeignKey, MssqlForeignKeyAction, MssqlForeignKeyColumn,
-        MssqlObjectIdentity, MssqlTableSnapshot, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable,
-        SnapshotDataset, SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
-    },
-    crate::capture_fixtures::table_full_text::{TableFullTextCase, table_full_text_evidence},
+use super::{
+    CollectionDescription, MssqlCatalogObject, MssqlCheckConstraint, MssqlDmlTrigger, MssqlForeignKey,
+    MssqlForeignKeyAction, MssqlForeignKeyColumn, MssqlTableSnapshot, ObjectDefinitionFact, ObjectDefinitionRecord,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
+use crate::capture_fixtures::table_full_text::{TableFullTextCase, table_full_text_evidence};
+use culprit_model::{
+    catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES},
+    coverage::StateSourceCoverage,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_mssql::catalog::partitions::MssqlPartitionBoundary;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MssqlSchemaCatalogCase {
@@ -118,9 +121,9 @@ impl CatalogFacts {
         vec![
             (
                 SnapshotDataset::ForeignKeys,
-                culprit_core::source_id::FOREIGN_KEYS,
+                culprit_model::coverage::sources::FOREIGN_KEYS,
                 vec![record(
-                    culprit_core::source_id::FOREIGN_KEYS,
+                    culprit_model::coverage::sources::FOREIGN_KEYS,
                     ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(self.foreign_key)),
                     )),
@@ -232,7 +235,7 @@ fn foreign_key(table: &MssqlTableSnapshot) -> MssqlForeignKey {
 }
 
 fn check_constraint(table: &MssqlTableSnapshot) -> MssqlCheckConstraint {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     MssqlCheckConstraint {
         identity: identity(102, "2020-01-01T09:00:00.030"),
         schema: "dbo".into(),
@@ -244,7 +247,7 @@ fn check_constraint(table: &MssqlTableSnapshot) -> MssqlCheckConstraint {
         parent_column_id: 0,
         definition: CatalogExpression::sql_for_grammar(
             "CONVERT(nvarchar(20),[status]) <> N'private-schema-canary'",
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
             MAX_CATALOG_EXPRESSION_BYTES,
         ),
         disabled: false,
@@ -276,7 +279,7 @@ fn trigger(table: &MssqlTableSnapshot) -> MssqlDmlTrigger {
 }
 
 fn partition_boundary(table: &MssqlTableSnapshot) -> MssqlPartitionBoundary {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     MssqlPartitionBoundary {
         table: table.identity.clone(),
         schema: table.schema.clone(),
@@ -308,7 +311,7 @@ fn partition_boundary(table: &MssqlTableSnapshot) -> MssqlPartitionBoundary {
         native_value_sha256: Some(digest(b"manufactured-native-partition-binary")),
         display_value: Some(CatalogExpression::partition_bound_for_grammar(
             "N'2020-02-01'",
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
             MAX_CATALOG_EXPRESSION_BYTES,
         )),
     }

@@ -1,10 +1,11 @@
 #[cfg(test)]
 mod tests {
-    use culprit_core::{NodeKind, Plan, PlanKind, PlanNode, PlanWarning, engines::ids};
     use culprit_model::Properties;
+    use culprit_model::plan::{NodeKind, PlanKind, PlanNode, PlanWarning};
     use culprit_plans::{
         CompareCatalog, CompareCatalogs, CompareContext, PlanDiff, ScenarioKind, plan_compare::CatalogStatistic,
     };
+    use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids as ids};
 
     fn compare_fixture(a: &Plan, a_name: &str, b: &Plan, b_name: &str, context: &CompareContext) -> PlanDiff {
         compare_with_database(a, a_name, b, b_name, context, "local_db")
@@ -76,7 +77,7 @@ mod tests {
         }
         number(&mut root, &mut 0);
         crate::plan_boundary::fixture::set_names(&mut root);
-        let mut plan = Plan::new(culprit_core::PortablePlan {
+        let mut plan = Plan::new(culprit_model::plan::PortablePlan {
             facts,
             view: None,
             engine: ids::MSSQL,

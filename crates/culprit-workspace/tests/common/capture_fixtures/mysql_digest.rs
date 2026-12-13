@@ -1,12 +1,16 @@
 //! Three adjacent observations of one Performance Schema digest with recorded time and disk-table counts.
-use super::{
-    CollectionDescription, CollectionTarget, MeasurementValue, NativeIdentity, NativeQueryIdentity, NativeReadContext,
-    RuntimeMetricKey, RuntimeMetricUnit, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, StatementCounter,
-    StatementCounterSample, TelemetryRecord,
-};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{MeasurementScope, ResetMarker};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+    time::SourceContinuity,
+};
 use culprit_mysql_knowledge::digest_history::MYSQL_DIGEST_SOURCE;
+use culprit_protocol::{
+    CollectionTarget, NativeReadContext, SourcePartition, StatementCounter, StatementCounterSample,
+};
 pub const MYSQL_DIGEST_FIXTURE_BIRTH: &str = "1577836800000000";
 pub const MYSQL_DIGEST_FIXTURE_ID: &str = "5428c3a7ac044ed5a14b3b5442f49a08";
 const PICOSECONDS_PER_MS: u64 = 1_000_000_000;
@@ -18,7 +22,7 @@ pub fn mysql_digest_sample(
     tables: u64,
     birth: &str,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let engine = culprit_core::engine_ids::MYSQL;
+    let engine = culprit_portable_roster::engine_ids::MYSQL;
     let member = SharedResourceIdentity {
         engine: engine.clone(),
         kind: SharedResourceKind::Instance,

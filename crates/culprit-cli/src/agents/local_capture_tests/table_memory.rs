@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::plan::digest;
+use culprit_protocol::{DiagnosticCaptureRef, TelemetryStream};
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::capture_fixtures::table_memory::TableMemoryCase;
 use culprit_workspace::capture_fixtures::table_memory::table_memory_evidence;
@@ -68,7 +70,7 @@ async fn actual_local_mcp_table_memory_route_preserves_canonical_values_and_qual
             assert_eq!(entry["reference"], expected);
             assert_eq!(entry["metrics"].as_array().unwrap().len(), 4);
             if case == TableMemoryCase::Exact {
-                assert_eq!(entry["metrics"][0]["text"], culprit_core::format::digits("9007199254740993".into()));
+                assert_eq!(entry["metrics"][0]["text"], culprit_model::format::digits("9007199254740993".into()));
             }
         }
         for private in [

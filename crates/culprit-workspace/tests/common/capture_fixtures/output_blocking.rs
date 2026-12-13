@@ -1,22 +1,30 @@
 //! Canonical controlled originals shared across consumers; no native or cost qualification.
+
+use super::{
+    ActivityBlockingFocusResult, ActivityWait, CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode,
+    DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, ExportedRecord, SourceObservation, TelemetryRecord,
+    observe_diagnostic_activity,
+};
+use crate::capture_fixtures::{
+    Recovery,
+    blocking::{BlockingCase, blocking_evidence},
+    investigations::memory::request_memory_investigation_fixture,
+};
 use culprit_core::{LockWait, blocking::*};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
 use culprit_postgres_knowledge::relation_locks::{PostgresLockBlocker, PostgresLockPoint};
 use culprit_protocol::MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
-use {
-    super::{
-        ActivityBlockingFocusResult, ActivityBlockingStatus, ActivityClient, ActivityPolicy, ActivityPopulation,
-        ActivitySnapshotDescription, ActivityWait, ActivityWaitOwner, BlockingClosureDescription,
-        BlockingClosureStatus, BlockingRequestState, CollectionDescription, DefinitionPayload, DiagnosticActivityRow,
-        DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal,
-        ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS,
-        MAX_BLOCKING_PARTICIPANTS, NativeIdentity, PayloadUnavailable, SourceContinuity, SourceObservation,
-        StateSourceCoverage, TelemetryRecord, digest, observe_diagnostic_activity,
-    },
-    crate::capture_fixtures::{
-        Recovery,
-        blocking::{BlockingCase, blocking_evidence},
-        investigations::memory::request_memory_investigation_fixture,
-    },
+use culprit_protocol::activity::NativeBlockingOwnerContext;
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef,
+    MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
+    activity::{BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH},
+    collector_fleet::ActivityPolicy,
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputBlockingCaseFixture {

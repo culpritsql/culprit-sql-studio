@@ -1,5 +1,7 @@
 //! Compilation replay tests exercise the production directory reader and the admitted baseline selection.
+
 use super::*;
+use culprit_model::Roster;
 
 fn apply(
     dir: &Path,

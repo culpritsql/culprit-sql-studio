@@ -11,6 +11,8 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+culprit-checks.workspace = true
+culprit-protocol.workspace = true
 culprit-read.workspace = true
 culprit-admission = { path = "../culprit-admission" }
 culprit-core.workspace = true
@@ -26,6 +28,7 @@ serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false, features = ["plan-codecs"] }
 culprit-clickhouse-knowledge.workspace = true
 culprit-check-kit.workspace = true
 culprit-admission = { workspace = true, features = ["test-support"] }

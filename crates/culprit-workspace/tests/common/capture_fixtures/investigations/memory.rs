@@ -1,19 +1,26 @@
 //! Synthetic native points and structural receipts test transport; no fixture grants production work authority.
 use super::{
-    ActivityPolicy, CollectionBudget, CollectionDescription, DefinitionPayload, DiagnosticActivityRow,
-    DiagnosticEvidenceRef, DiagnosticInvestigationIntent, ExportedRecord, FocusedRecipeKind, InvestigationFixture,
-    NativeIdentity, PayloadUnavailable, RecipeAdmission, RecipeSelector, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
-    investigation_fixture, observe_diagnostic_activity,
+    CollectionDescription, DiagnosticActivityRow, DiagnosticInvestigationIntent, ExportedRecord, FocusedRecipeKind,
+    InvestigationFixture, RecipeAdmission, RecipeSelector, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, investigation_fixture, observe_diagnostic_activity,
 };
 use crate::capture_fixtures::observations::request_memory_evidence;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{
-    ActivityBlockingStatus, ActivityClient, ActivityRequestMemoryFocusResult, ActivityWaitClass, CollectionRequest,
-    DiagnosticFocusPlan, DiagnosticSignal, ExecutionGrantObservation, ExecutionGrantState, FocusSourceState,
-    GrantStatementRelationship, MAX_REQUEST_MEMORY_OBSERVATIONS, RequestMemoryMembership,
+    ActivityRequestMemoryFocusResult, CollectionRequest, DiagnosticFocusPlan, DiagnosticSignal,
+    ExecutionGrantObservation, ExecutionGrantState, FocusSourceState, GrantStatementRelationship,
+    MAX_REQUEST_MEMORY_OBSERVATIONS, RequestMemoryMembership,
 };
 use culprit_model::NativeActivityIdentity;
+use culprit_model::plan::ActivityClient;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{ActivityBlockingStatus, ActivityWaitClass};
+use culprit_protocol::{CollectionBudget, DiagnosticEvidenceRef, SourcePartition, collector_fleet::ActivityPolicy};
 
 pub fn request_memory_investigation_fixture() -> InvestigationFixture {
     request_memory_investigation_fixture_with_peers(0)

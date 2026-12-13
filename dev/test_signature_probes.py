@@ -35,7 +35,7 @@ ADMITTED_OWNER = """
 MODEL_ARTIFACT = ("culprit_model", "crates/culprit-model/Cargo.toml")
 POSTGRES_ARTIFACT = ("culprit_postgres_portable", "crates/engines/postgres/portable/Cargo.toml")
 CALLS = {
-    name: f'let _ = culprit_core::sql::{name}("SELECT 1", OWNER)'
+    name: f'let _ = culprit_model::sql::{name}("SELECT 1", OWNER)'
     for name in ("reads_only_for_grammar", "read_only_statement_for_grammar", "check_for_grammar")
 }
 CALLS["capability_label"] = "let _ = culprit_model::Capability::EstimatedPlans.label_for_in(OWNER)"
@@ -53,7 +53,7 @@ RETIRED_ENGINE_PROBES = tuple(
         ("bare engine profile", "_id./*arg*/spec/*end*/()"),
         ("bare engine grammar", "_id./*arg*/grammar/*end*/()"),
         ("bare engine list", "culprit_model::Engine::/*arg*/ALL/*end*/"),
-        ("legacy access constructor", "culprit_core::EngineAccess::/*arg*/for_legacy_entry/*end*/"),
+        ("legacy access constructor", "culprit_model::engine_access::EngineAccess::/*arg*/for_legacy_entry/*end*/"),
         ("saved check context", "culprit_core::CheckEngines::/*arg*/Saved/*end*/"),
     )
 )
@@ -68,13 +68,15 @@ RETIRED_PLAN_PROBE = Probe(
 # validation cannot hide the loss of another.
 PLAN_OPERATIONS = """
     use culprit_core::analysis::plan_runs::WorkloadPlan;
-    use culprit_core::{Plan, PortablePlan, QueryStat, Snapshot, ResolvedSnapshot, engines::PlanView};
+    use culprit_core::{QueryStat, Snapshot, ResolvedSnapshot, engines::PlanView};
+    use culprit_model::plan::PortablePlan;
+    use culprit_portable_roster::BuiltinPlan as Plan;
     use culprit_model::plan::{ExportFormat, ExportOptions, PlanRunContext};
     use culprit_plans::{CompareCatalogs, PlanDiff, export::export_diff_in};
     pub fn exercise(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>, row: &QueryStat,
                     checked: &Plan, portable: &PortablePlan, saved_snapshot: &Snapshot,
                     runs: &PlanRunContext, catalogs: CompareCatalogs<'_>, diff: &PlanDiff,
-                    options: &ExportOptions, roster: &culprit_core::Roster) {
+                    options: &ExportOptions, roster: &culprit_model::Roster) {
         let scope = culprit_core::analysis::plan_presentation::scope(roster);
         let _ = scope.open(OPEN);
         let _ = scope.open_pair(LEFT, RIGHT);
@@ -349,6 +351,7 @@ class SignatureProbeTests(unittest.TestCase):
             "crates/culprit-core/Cargo.toml", "culprit_core", {"default", "locales"},
             additional=(
                 ("culprit_plans", "crates/culprit-plans/Cargo.toml"),
+                ("culprit_portable_roster", "crates/culprit-portable-roster/Cargo.toml"),
                 MODEL_ARTIFACT,
             ),
         ) as build:

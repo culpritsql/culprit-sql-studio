@@ -11,7 +11,7 @@ pub use culprit_mssql::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoR
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct MssqlReadableSecondaryRecoveryPoint {
     pub context: NativeReadContext,
     pub focus: Box<ActivityRequestFocus>,
@@ -94,7 +94,7 @@ impl MssqlReadableSecondaryRecoveryPoint {
         )
     }
 
-    pub(crate) fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
+    pub(crate) fn redact_for_grammar(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
         self.focus.original.redact_for_grammar(grammar);
     }
 }

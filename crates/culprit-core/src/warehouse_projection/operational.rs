@@ -1,8 +1,7 @@
-use crate::{
-    Result, WindowNativeClock, WindowTelemetry, evidence::EvidenceCapture, telemetry::DiagnosticCaptureRef,
-    warehouse_projection::BuiltinWarehouseProjection,
-};
+use crate::{WindowTelemetry, evidence::EvidenceCapture, warehouse_projection::BuiltinWarehouseProjection};
+use culprit_model::error::Result;
 use culprit_protocol::OperationalWindowRead;
+use culprit_protocol::{DiagnosticCaptureRef, WindowNativeClock};
 
 /// A warehouse row and its interpretation are registered together by the native owner.
 pub(super) struct MemoryProjection {

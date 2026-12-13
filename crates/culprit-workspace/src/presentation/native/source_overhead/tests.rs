@@ -1,13 +1,13 @@
 use super::*;
-use culprit_core::{
-    SourceOverheadEvidence,
-    telemetry::{CaptureIdentity, CollectionStatus, CollectionStop},
-};
+use culprit_core::SourceOverheadEvidence;
+use culprit_model::t;
+use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
+use culprit_protocol::CollectionStatus;
 
 fn evidence() -> SourceOverheadEvidence {
     SourceOverheadEvidence {
         capture: CaptureIdentity { observation_id: "capture".into(), revision: None },
-        engine: Some(culprit_core::engine_ids::POSTGRES),
+        engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
         source: None,
         status: CollectionStatus::Complete,
         started_at: "2026-11-17T12:00:00.000000001Z".into(),

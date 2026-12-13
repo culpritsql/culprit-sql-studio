@@ -2,6 +2,8 @@ use super::super::tests::support::*;
 use super::*;
 use crate::collector::fleet::scheduler::{FocusEnrollment, Scheduler};
 use culprit_model::ErrorDetail;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::{ActivityBlockingStatus, CollectionBudget};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 mod optional_evidence;

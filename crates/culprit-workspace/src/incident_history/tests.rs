@@ -1,7 +1,16 @@
 use super::*;
 use crate::capture_fixtures::incident_history::IncidentHistoryCase;
 use crate::capture_fixtures::incident_history::incident_history_evidence;
-use culprit_core::{ErrorDetail, limits::OperationGuard};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    error::Result,
+    error_detail::{CollectionStop, DeliveryProblem},
+};
+use culprit_model::{error::ErrorDetail, limits::OperationGuard};
+use culprit_protocol::{
+    DiagnosticLifecycle, TelemetryStream,
+    reports::incident_history_report::{IncidentHistoryProvenance, IncidentHistoryReport},
+};
 fn bytes(case: IncidentHistoryCase) -> Vec<u8> {
     let (source, records) = incident_history_evidence(case);
     let capture = CaptureIdentity {

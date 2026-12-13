@@ -2,20 +2,25 @@ use super::{
     ProviderAcquisitionReport, ProviderAcquisitionSummary, ProviderReadDisposition, RecordedProviderAcquisition,
     SourceAdmissionRoute, explain, explain_snapshot, t,
 };
-use crate::{ProviderReadKind, ProviderReadObservation, telemetry::*};
+use crate::{ProviderReadKind, ProviderReadObservation};
+use culprit_protocol::SourceShutdown;
+use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 fn summary(separate: bool, complete: bool) -> ProviderAcquisitionSummary {
     let owner =
         ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Scan).unwrap();
     let operation = owner.operation().unwrap();
     operation.bind_route(SourceAdmissionRoute::SavedConnection { name: "pg-demo".into() });
-    operation.bind_engine(crate::engine_ids::POSTGRES);
+    operation.bind_engine(culprit_portable_roster::engine_ids::POSTGRES);
     let context = operation.context();
     if complete {
         context.complete_reader_coverage();
     }
-    let reader = context.reader(crate::engine_ids::POSTGRES);
+    let reader = context.reader(culprit_portable_roster::engine_ids::POSTGRES);
     let metrics = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster().require(&crate::engine_ids::POSTGRES).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::POSTGRES)
+            .unwrap()
+            .grammar(),
     );
     let id = metrics.begin("SELECT 'private-source-canary'");
     metrics.finish(
@@ -29,7 +34,10 @@ fn summary(separate: bool, complete: bool) -> ProviderAcquisitionSummary {
         reader.setup_checkpoint(
             1,
             ReadMetricsRecorder::with_grammar(
-                culprit_portable_roster::builtin_roster().require(&crate::engine_ids::POSTGRES).unwrap().grammar(),
+                culprit_portable_roster::builtin_roster()
+                    .require(&culprit_portable_roster::engine_ids::POSTGRES)
+                    .unwrap()
+                    .grammar(),
             )
             .snapshot()
             .map(Into::into),
@@ -38,7 +46,9 @@ fn summary(separate: bool, complete: bool) -> ProviderAcquisitionSummary {
         reader.setup_included();
     }
     reader.finish(SourceShutdown::Quiescent);
-    operation.source_finished(&Ok::<(), crate::Error>(()), ProviderReadDisposition::Quiescent, Ok(())).unwrap()
+    operation
+        .source_finished(&Ok::<(), culprit_model::error::Error>(()), ProviderReadDisposition::Quiescent, Ok(()))
+        .unwrap()
 }
 #[test]
 fn total_counts_setup_once_and_withholds_the_total_for_partial_reader_coverage() {
@@ -74,10 +84,10 @@ fn malformed_or_edited_reader_metadata_is_unavailable_instead_of_a_healthy_empty
     assert!(matches!(explain(&raw), ProviderAcquisitionReport::Unavailable { .. }));
     let mut raw = summary(false, true);
     raw.readers[0].work.as_mut().unwrap().templates[0].statement = {
-        let engine_id = crate::engine_ids::POSTGRES;
+        let engine_id = culprit_portable_roster::engine_ids::POSTGRES;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar("SELECT private_edit", owner.grammar())
+        culprit_model::plan::DefinitionPayload::sql_with_grammar("SELECT private_edit", owner.grammar())
     };
     assert!(!raw.is_valid());
     assert!(matches!(explain(&raw), ProviderAcquisitionReport::Unavailable { .. }));
@@ -114,7 +124,7 @@ fn saved_current_acquisition_rejects_a_foreign_logical_route_kind_or_provider_wi
         match change {
             0 => edited.route = Some(SourceAdmissionRoute::SavedConnection { name: "another-route".into() }),
             1 => edited.kind = ProviderReadKind::Probe,
-            _ => edited.engine = Some(crate::engine_ids::MSSQL),
+            _ => edited.engine = Some(culprit_portable_roster::engine_ids::MSSQL),
         };
         assert!(edited.is_valid());
         snapshot.set_provider_acquisition(Some(Box::new(RecordedProviderAcquisition::Available {

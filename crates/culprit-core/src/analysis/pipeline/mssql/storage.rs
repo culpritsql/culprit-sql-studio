@@ -8,7 +8,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::StorageRepor
         Err(error) => admit_explanation(
             snapshot,
             crate::source_id::FILE_CAPACITY.into(),
-            crate::message!("view.storage.invalid"),
+            culprit_model::message!("view.storage.invalid"),
             Err(error),
         ),
     }

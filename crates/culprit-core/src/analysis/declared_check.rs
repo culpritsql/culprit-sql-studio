@@ -1,8 +1,9 @@
 //! Attach a registered diagnosis to the admitted scan without interpreting its evidence.
 use crate::analysis::checks::KitCheck;
-use crate::{CheckEngines, CheckEvidence, CheckInfo, EngineAccess, Finding, ResolvedSnapshot, SnapshotDraft};
+use crate::{CheckEngines, Finding, ResolvedSnapshot, SnapshotDraft};
 use culprit_check_kit::{Check as Diagnosis, CheckDecl, Scan};
 use culprit_model::SectionProvenance;
+use culprit_model::{check_evidence::CheckEvidence, engine_access::EngineAccess, finding::CheckInfo};
 
 type BindDiagnosis = for<'a> fn(SectionProvenance, &'a SnapshotDraft) -> Box<dyn Diagnosis + 'a>;
 
@@ -16,7 +17,10 @@ pub(crate) struct DeclaredScanCheck {
 }
 
 impl DeclaredScanCheck {
-    pub(crate) fn for_snapshot<'a>(&self, snapshot: &'a SnapshotDraft) -> crate::Result<Box<dyn Diagnosis + 'a>> {
+    pub(crate) fn for_snapshot<'a>(
+        &self,
+        snapshot: &'a SnapshotDraft,
+    ) -> culprit_model::error::Result<Box<dyn Diagnosis + 'a>> {
         let origin = snapshot.section_origin()?;
         Ok((self.bind)(origin, snapshot))
     }
@@ -27,7 +31,7 @@ impl KitCheck for DeclaredScanCheck {
         (self.declaration)().info(engines.roster().engines(), (self.title)(), (self.description)())
     }
 
-    fn run(&self, source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+    fn run(&self, source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
         let bound = self.for_snapshot(source.wire())?;
         Ok(culprit_checks::analyze(scan, source.roster(), &[bound.as_ref()])?.into_iter().map(Finding::from).collect())
     }

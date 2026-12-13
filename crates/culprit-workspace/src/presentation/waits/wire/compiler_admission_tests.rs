@@ -1,8 +1,9 @@
 use super::*;
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::{
-    CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation, SourceState, t, telemetry::*,
-};
+use culprit_core::{CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation, telemetry::*};
+use culprit_model::{coverage::SourceState, t};
+use culprit_model::{identity::NativeIdentity, plan::DefinitionPayload};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn data() -> Report {
     let mut data: Report = serde_json::from_str(include_str!(concat!(
@@ -21,15 +22,18 @@ fn data() -> Report {
     let mut waiter = CompilerWaiterObservation { observed_at: "2026-11-16T10:00:00Z".into(), request };
     waiter.request.statement = DefinitionPayload::sql_with_grammar(
         "SELECT private_value FROM compiler_raw_sql_body_canary",
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     );
     culprit_core::facts::mssql::set_compiler_admission(
         &mut data.snapshot,
         Some(CompilerAdmissionSnapshot {
             source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
             context: Some(NativeReadContext {
-                target: culprit_core::DatabaseIdentity::server(
-                    culprit_core::engine_ids::MSSQL,
+                target: culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
                     "app",
                     "private-native-owner-canary.invalid",
                     1433,

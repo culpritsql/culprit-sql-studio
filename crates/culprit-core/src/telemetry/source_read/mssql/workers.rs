@@ -1,14 +1,15 @@
 //! An authenticated point answers one worker-resource question without declaring exclusive cause or recovery.
 use super::{MssqlAnswer, TelemetryRecord};
-use crate::Result;
 use crate::telemetry::MssqlQuestion;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, ExportedRecord,
     SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadHeader, SourceReadQuestion, SourceReadStageState, WorkerStarvationEvidence, worker_point_fits_source,
+    SourceReadQuestion, SourceReadStageState, WorkerStarvationEvidence, worker_point_fits_source,
 };
+use culprit_model::error::Result;
 use culprit_model::{ObservationBounds, SharedResourceIdentity};
+use culprit_protocol::SourceReadHeader;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
     TelemetryStream,
@@ -19,7 +20,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WorkerStarvationAnswer {
     pub basis: DiagnosticEvidenceRef,
     pub basis_context: NativeReadContext,
@@ -28,7 +29,7 @@ pub struct WorkerStarvationAnswer {
     pub point: DiagnosticEvidenceRef,
     pub worker_scope: SharedResourceIdentity,
     pub observed_at: String,
-    pub source_state: crate::SourceState,
+    pub source_state: culprit_model::coverage::SourceState,
     pub evidence: WorkerStarvationEvidence,
 }
 impl WorkerStarvationAnswer {
@@ -46,11 +47,11 @@ impl WorkerStarvationAnswer {
             scope: Some(_),
         } = &source.observation
         else {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         };
         if source.observation.source_read_question() != Some(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let scope = SourceReadExecutionScope::from_context(
             SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
@@ -66,11 +67,11 @@ impl WorkerStarvationAnswer {
             || snapshot.records != 1
             || rows.len() != 1
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let (reference, row) = rows[0];
         if reference.capture_ref() != *capture || reference.validate_canonical_record(source, &row.record).is_err() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let TelemetryRecord::Operational(crate::Observation {
             body:
@@ -80,10 +81,10 @@ impl WorkerStarvationAnswer {
             ..
         }) = &row.record
         else {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         };
         if !worker_point_fits_source(point, source) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let answer = Self {
             basis: focus.basis.as_ref().clone(),
@@ -96,7 +97,7 @@ impl WorkerStarvationAnswer {
             source_state: snapshot.coverage_state()?,
             evidence: crate::telemetry::worker_starvation_evidence(point)?,
         };
-        answer.is_valid().then_some(answer).ok_or_else(|| crate::locate_error!(invalid()))
+        answer.is_valid().then_some(answer).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
         let Ok(execution) = SourceReadExecutionScope::from_context(
@@ -113,13 +114,16 @@ impl WorkerStarvationAnswer {
             && execution.matches_original_context(&self.basis_context)
             && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && self.worker_scope.is_valid()
-            && self.worker_scope.engine == crate::engine_ids::MSSQL
+            && self.worker_scope.engine == culprit_portable_roster::engine_ids::MSSQL
             && matches!(&self.result_context.partition,SourcePartition::InstanceLocal{member:Some(member),epoch:Some(_)} if member==&self.worker_scope)
             && ObservationBounds::new(&self.result_context.observed_from, &self.result_context.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.observed_at))
             && self.point.stream == TelemetryStream::OperationalSamples
             && matches!(&self.point.native_key,NativeRecordIdentity::Operational{source,..} if source==crate::source_id::WORKER_QUEUE)
-            && matches!(self.source_state, crate::SourceState::Collected | crate::SourceState::Partial)
+            && matches!(
+                self.source_state,
+                culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
+            )
             && self.evidence.is_valid()
     }
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
@@ -137,9 +141,11 @@ impl DiagnosticEpisode {
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
         if !intent.matches_episode(self) || !intent.matches_result_source(source) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
+            return Err(culprit_model::locate_error!(invalid()));
+        };
         let answer = WorkerStarvationAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
         self.transition_source_read(
             focus,

@@ -3,13 +3,20 @@
 use crate::collector::synthesis::{SynthesisCapture, SynthesisInput, Synthesizer};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-#[cfg(not(test))]
-use culprit_core::{ComponentVersion, DerivedContextIssue, DerivedDiagnosis, DerivedDisplayContext, Result, Roster};
 #[cfg(test)]
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_synthesis::checks_synthesis as synthesis;
 use std::sync::Arc;
+#[cfg(not(test))]
+use {
+    culprit_core::DerivedDiagnosis,
+    culprit_model::{
+        ComponentVersion, Roster,
+        derived_diagnosis::{DerivedContextIssue, DerivedDisplayContext},
+        error::Result,
+    },
+};
 
 #[cfg(test)]
 pub(super) use culprit_core::retained_synthesis::checks_synthesis::{incidents, queries};

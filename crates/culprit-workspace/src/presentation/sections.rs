@@ -2,7 +2,8 @@
 
 use std::borrow::Cow;
 
-use culprit_core::{ResolvedReport, Result, SectionSet};
+use culprit_core::{ResolvedReport, SectionSet};
+use culprit_model::error::Result;
 use culprit_model::{
     GenericSection, JobEntryRow, JobsSection,
     disclosure::SqlDisclosure,

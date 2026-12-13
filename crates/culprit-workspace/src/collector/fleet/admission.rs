@@ -1,10 +1,16 @@
 //! A durable reservation grants a bounded start window; waiting on disk cannot authorize a late native start.
+
 use super::{FleetBackend, FleetSourceAdmission, scheduler::ADMISSION_START_WINDOW};
 use crate::collector::capture::{CaptureResult, CollectionAdmissionWindow};
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
 use culprit_model::Result;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, SourceWorkState,
+    collector_fleet::{DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Mutex, OnceLock,

@@ -1,16 +1,17 @@
 //! Attach the owner's event catalog presentation to the common jobs report.
 use super::{
-    CollectionBudget, JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES,
-    MysqlEventsSnapshot, Result, outcome,
+    JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES, MysqlEventsSnapshot, Result,
+    outcome,
 };
+use culprit_protocol::CollectionBudget;
 
 pub(crate) fn explain(
     read: &MysqlEventsSnapshot,
     read_complete: bool,
     max_entries: usize,
     executions: JobExecutionProjection,
-    access: crate::EngineAccess,
-    roster: &crate::Roster,
+    access: culprit_model::engine_access::EngineAccess,
+    roster: &culprit_model::Roster,
 ) -> Result<JobsReport> {
     let typed = read.declared_read(read_complete)?;
     access.require_owner(read.context.target.engine())?;

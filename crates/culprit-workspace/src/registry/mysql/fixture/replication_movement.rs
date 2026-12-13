@@ -1,4 +1,5 @@
 //! Advancing native coordinates in one owned MySQL8.4 topology. This is not a lag, pressure or cost verdict.
+
 use super::{
     channel_replication::{self, counter, required, valid_owner},
     retained,
@@ -6,8 +7,10 @@ use super::{
 use crate::collector::capture::collect_once;
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;
+use culprit_model::time::SourceContinuity;
 use culprit_mysql_knowledge::reads::Flavor;
 use culprit_mysql_provider::native_test_support as support;
+use culprit_protocol::{CollectionBudget, CollectionStatus, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use fixture::Topology;
 use std::{

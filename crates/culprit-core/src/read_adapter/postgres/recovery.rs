@@ -1,5 +1,8 @@
 //! Attach the authenticated request to original local recovery endpoints.
-use crate::{Result, read_adapter::FrozenObservation, telemetry::*};
+
+use crate::{read_adapter::FrozenObservation, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_knowledge::secondary_recovery::RecoveryRead;
 
 pub fn bind_postgres_recovery(read: RecoveryRead, request: &CollectionRequest) -> Result<FrozenObservation> {

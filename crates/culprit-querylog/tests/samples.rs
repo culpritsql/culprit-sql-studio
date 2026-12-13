@@ -2,7 +2,7 @@
 //! statement shape added up.
 
 use culprit_core::Workload;
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use culprit_querylog::{Aggregator, Reader};
 
 fn read_sample<'a>(lines: impl IntoIterator<Item = &'a str> + Clone) -> Option<(&'static str, Aggregator)> {

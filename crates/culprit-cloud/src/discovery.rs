@@ -2,18 +2,21 @@
 //! through Azure Resource Graph and Resource Manager, Amazon RDS and Aurora through `aws rds describe-*`. Only resource
 //! metadata is read; nothing secret is involved.
 
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use std::collections::BTreeMap;
 
-use culprit_core::{
-    AuthKind, EngineId, Environment, Error, ErrorCode, Result, connection_security::ConnectionReview, t,
+use culprit_core::connection_security::ConnectionReview;
+use culprit_model::{
+    AuthKind, EngineId, Environment,
+    error::{Error, ErrorCode, Result},
+    t,
 };
-use culprit_core::{Profile, ResolvedEngine, Roster};
+use culprit_model::{Profile, ResolvedEngine, Roster};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{AwsCloud, AzureCloud};
-use culprit_core::cloud::aws;
+use culprit_model::cloud::aws;
 
 mod paging;
 
@@ -493,8 +496,10 @@ fn rds_rows(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{AuthKind, Environment, error::ErrorCode};
+
     use super::*;
-    use culprit_core::engine_ids;
+    use culprit_portable_roster::engine_ids;
 
     fn db(server: &str, database: &str) -> DiscoveredDatabase {
         DiscoveredDatabase {

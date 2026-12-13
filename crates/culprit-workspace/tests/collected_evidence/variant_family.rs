@@ -1,11 +1,18 @@
 use super::*;
-use culprit_core::{QueryVariantFamily, collected_analysis::CollectedQueryAnalysis};
+use culprit_core::collected_analysis::CollectedQueryAnalysis;
+use culprit_model::workload::QueryVariantFamily;
+use culprit_model::{
+    derived_diagnosis::CollectedAnalysisLimit,
+    identity::{NativePlanIdentity, NativeQueryIdentity},
+    runtime_measurement::{NativeDefinitionReference, RuntimeMetricKey},
+};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 
 fn history(with_family: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (_, mut source, mut records) = recorded();
     records.truncate(2);
     let CollectionTarget::Database(database) = &mut source.target else { panic!("database source") };
-    database.engine = culprit_core::engine_ids::POSTGRES;
+    database.engine = culprit_portable_roster::engine_ids::POSTGRES;
     source.source = "embedding-variant-history".into();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!("query history") };
     history.native_properties.insert(

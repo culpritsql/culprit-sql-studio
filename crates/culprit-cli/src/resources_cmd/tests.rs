@@ -1,8 +1,10 @@
 use super::*;
-use culprit_core::{
-    IncidentDatabaseSelector, PublishedDatabaseResource, PublishedResourcePosition, PublishedResourceSelector,
-    collected_analysis::CollectedEvidenceMetrics, telemetry::*,
+use culprit_core::{PublishedDatabaseResource, telemetry::*};
+use culprit_model::{coverage::StateSourceCoverage, t, time::SourceContinuity};
+use culprit_protocol::{
+    CollectedEvidenceMetrics, IncidentDatabaseSelector, PublishedResourcePosition, PublishedResourceSelector,
 };
+use culprit_protocol::{PublishedResourceCoverage, PublishedResourceTime};
 fn report(n: usize) -> PublishedResources {
     PublishedResources {
         as_of: "2026-11-22T12:00:00Z".into(),
@@ -19,7 +21,7 @@ fn report(n: usize) -> PublishedResources {
                     namespace_id: "e".repeat(64),
                     database: IncidentDatabaseSelector::from_key(&"f".repeat(64)).unwrap(),
                 },
-                engine: culprit_core::engine_ids::POSTGRES,
+                engine: culprit_portable_roster::engine_ids::POSTGRES,
                 database_name: "<script>db\u{1b}[2J</script>".into(),
                 connection_alias: None,
                 source_name: "native\nsource".into(),
@@ -110,13 +112,13 @@ fn resources_human_output_escapes_and_bounds_labels_and_never_displays_private_p
 }
 #[test]
 fn resource_summary_plural_and_unavailable_state_use_catalogs_for_zero_one_many() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         assert!(human(&report(0)).contains("0 authenticated observations"));
         assert!(human(&report(1)).contains("1 authenticated observation"));
         assert!(human(&report(2)).contains("2 authenticated observations"));
     });
     let mut missing = report(0);
     missing.discovery_complete = false;
-    missing.gaps.push(culprit_core::PublishedResourceGap::OriginalUnavailable);
+    missing.gaps.push(culprit_protocol::PublishedResourceGap::OriginalUnavailable);
     assert!(human(&missing).contains(&t!("resources.cli.unavailable")));
 }

@@ -1,9 +1,16 @@
 //! Historical participation is bound to the original Activity receipt, not a later request with the same ID.
+
 use super::PageWaitActivityEvidence;
-use crate::{Result, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::error::Result;
 use culprit_model::locate_error;
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem},
+    time::ObservationBounds,
+};
 pub use culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS;
 use culprit_mssql::page_wait_blocking::{self, ContextIssue, ReportedOwner};
+use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, DiagnosticEvidenceRef, TelemetryStream};
 // bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_mssql::request_work::page_waits::report::{
     PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingContext, PageWaitBlockingIssue,

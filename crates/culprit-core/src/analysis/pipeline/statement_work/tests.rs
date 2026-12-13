@@ -1,13 +1,27 @@
 use crate::SnapshotDraft as Snapshot;
-use crate::{ResetMarker, SourceState, telemetry::*};
+use crate::telemetry::*;
 use culprit_model::{DatabaseIdentity, ErrorCode, MeasurementScope};
+use culprit_model::{coverage::SourceState, time::ResetMarker};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeQueryIdentity,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+};
+use culprit_protocol::{
+    CollectionTarget, NativeReadContext, SourcePartition, StatementCounter, StatementCounterSample,
+};
 
 fn snapshot() -> Box<Snapshot> {
     let mut snapshot: Box<Snapshot> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
             .unwrap();
-    let database =
-        DatabaseIdentity::server(crate::engine_ids::MYSQL, &snapshot.server.database, "fixture.invalid", 3306, None);
+    let database = DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MYSQL,
+        &snapshot.server.database,
+        "fixture.invalid",
+        3306,
+        None,
+    );
     snapshot.bind_identity(database.clone());
     let sample = StatementCounterSample {
         member: None,
@@ -55,12 +69,12 @@ fn snapshot() -> Box<Snapshot> {
 #[test]
 fn the_scan_report_reuses_the_exact_shared_counter_view_without_adding_an_error_diagnosis() {
     let snapshot = snapshot();
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
-    let owner = roster.require(&crate::engine_ids::MYSQL).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
     let expected = crate::analysis::statement_work::explain_in(
         snapshot.statement_work().unwrap(),
         true,
-        crate::EngineAccess::admitted(owner),
+        culprit_model::engine_access::EngineAccess::admitted(owner),
     )
     .unwrap();
     let baseline_findings = {
@@ -90,11 +104,16 @@ fn another_engine_database_or_endpoint_cannot_supply_this_scans_counter_report()
         let context = snapshot.statement_work_mut().unwrap().context.as_mut().unwrap();
         let CollectionTarget::Database(database) = &mut context.target else { panic!() };
         match change {
-            "engine" => database.engine = crate::engine_ids::POSTGRES,
+            "engine" => database.engine = culprit_portable_roster::engine_ids::POSTGRES,
             "database" => database.database = "another_database".into(),
             "endpoint" => {
-                *database =
-                    DatabaseIdentity::server(crate::engine_ids::MYSQL, &database_name, "another.invalid", 3306, None)
+                *database = DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MYSQL,
+                    &database_name,
+                    "another.invalid",
+                    3306,
+                    None,
+                )
             }
             _ => database.incarnation = Some("another-incarnation".into()),
         }

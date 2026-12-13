@@ -3,8 +3,8 @@ use super::{Capability, Category, CheckInfo, Finding, measured_writes};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::indexes::diagnosis::catalog_check;
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::engines::IndexWriteAccounting;
 use culprit_checks::indexes::{CatalogRule, overindexed::IndexWrites};
+use culprit_model::IndexWriteAccounting;
 use culprit_model::t;
 
 pub(crate) use culprit_checks::indexes::overindexed::{MANY_INDEXES, MANY_WRITES_A_DAY};
@@ -31,10 +31,13 @@ pub fn over_indexed_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 check!(
     OverIndexedCheck: over_indexed_info,
     kit = run,
-    evidence = &[Evidence::IndexCatalog, Evidence::Tables(crate::analysis::evidence::TableMeasure::Writes)],
+    evidence = &[Evidence::IndexCatalog, Evidence::Tables(culprit_check_kit::evidence::requirements::TableMeasure::Writes)],
 );
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &culprit_check_kit::Scan<'_>,
+) -> culprit_model::error::Result<Vec<Finding>> {
     catalog_check(source, scan, CatalogRule::OverIndexed, over_indexed_declaration())
 }
 
@@ -43,7 +46,7 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>) 
 pub(crate) fn index_writes_in(
     snapshot: &Snapshot,
     t: &crate::TableStat,
-    profile: &crate::Profile,
+    profile: &culprit_model::Profile,
 ) -> Option<IndexWrites> {
     index_writes_for(snapshot, t, profile.index_write_accounting())
 }

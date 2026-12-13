@@ -1,6 +1,8 @@
 use super::fixture::Fixture;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::CaptureIdentity;
+use culprit_protocol::SourcePartition;
 use culprit_workspace::capture_fixtures::assert_operational_capture;
 use culprit_workspace::capture_fixtures::columnstore_rowgroups::ColumnstoreRowgroupCase;
 use culprit_workspace::capture_fixtures::columnstore_rowgroups::columnstore_rowgroup_evidence;

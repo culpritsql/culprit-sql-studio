@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::{CollectionSubject, TelemetryStream};
 use std::sync::atomic::Ordering;
 
 pub async fn diagnostic_revisions_keep_private_targets_out_of_warehouse_rows_and_restore_exact_originals<

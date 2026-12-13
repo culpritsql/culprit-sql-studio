@@ -1,10 +1,14 @@
 use super::{
-    ActivitySessionContext, CollectionStop, DefinitionPayload, ExecutionGrantObservation,
-    ExecutionGrantResourceObservation, ExecutionGrantState, GrantStatementRelationship, MemoryParticipantsReport,
-    NativeIdentity, NativeReadContext, PayloadUnavailable, RequestGrantAssociation, RequestMemoryEvidence, Result,
-    SessionLifecycle, SharedResourceKind, SourceOutcome, SourcePartition, SourceState, associated, context, coverage,
-    observation, t,
+    ActivitySessionContext, ExecutionGrantObservation, ExecutionGrantResourceObservation, ExecutionGrantState,
+    GrantStatementRelationship, MemoryParticipantsReport, RequestGrantAssociation, RequestMemoryEvidence, Result,
+    SourceOutcome, SourceState, associated, context, coverage, observation, t,
 };
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SessionLifecycle, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn waiter(available: Option<&str>) -> ExecutionGrantObservation {
     let mut row = observation("waiter", ExecutionGrantState::Waiting);
@@ -40,7 +44,7 @@ fn explain_resource_read(
     super::super::explain_in(
         RequestMemoryEvidence { context: &admission_context(), observations: rows },
         source,
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
 }
 
@@ -186,7 +190,7 @@ fn resource_values_cannot_repair_missing_owner_statement_or_request_authority() 
         let report = super::super::explain_in(
             RequestMemoryEvidence { context: &native, observations: &rows },
             None,
-            crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         )
         .unwrap();
         assert!(!report.entries[0].explanation.contains(&t!("view.request_memory.resource.limit")), "{missing}");
@@ -221,7 +225,7 @@ fn negative_mars_peers_withdraw_the_relation_only_for_their_observed_session_gen
             recycled.request.as_mut().unwrap().key.session.id = row.request.as_ref().unwrap().key.session.id.clone();
             assert_eq!(
                 explain_resource_read(&[&recycled, &row], None).unwrap_err().detail,
-                Some(crate::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)),
+                Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)),
                 "two generations of the same native session cannot coexist in one frame"
             );
         }
@@ -265,7 +269,7 @@ fn tenant_node_scope_and_zero_identifiers_do_not_upgrade_a_shared_resource_obser
     let report = super::super::explain_in(
         RequestMemoryEvidence { context: &native, observations: &rows },
         None,
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
     .unwrap();
     assert!(report.entries[0].qualified_request.is_some(), "original request context is preserved");

@@ -1,9 +1,7 @@
 //! Preserve the admitted MARS root and idle population through the original Workspace archive.
 use super::{Captured, OwnedCaptures};
-use culprit_core::{
-    RecentClientPopulationCoverage, Result,
-    telemetry::{CollectionSelection, NativeActivityIdentity},
-};
+use culprit_core::telemetry::CollectionSelection;
+use culprit_model::{NativeActivityIdentity, error::Result};
 use culprit_mssql::{activity::MssqlActivityPoint, row::invalid_data};
 use culprit_mssql_provider::{
     MssqlProvider, SourceReadMetrics,
@@ -12,6 +10,7 @@ use culprit_mssql_provider::{
     },
 };
 use culprit_protocol::activity::ActivityFrame;
+use culprit_protocol::reports::session_census_report::RecentClientPopulationCoverage;
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::{ffi::OsString, path::Path, process::Stdio};

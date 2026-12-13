@@ -14,6 +14,11 @@ use culprit_core::evidence::{NativeRange, RecoveryRecords};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_model::{CaptureIdentity, error::Result, error_detail::CollectionStop, plan::digest};
+use culprit_protocol::{
+    CollectorConnectionOutcome, DeliveryEntry, OutboxCaptureState, OutboxLimits, SourceWorkState,
+    collector_fleet::DiagnosticAttemptReceipt,
+};
 use serde::Serialize;
 
 const OUTBOX_CAPTURE_LIMIT: u32 = 2;
@@ -127,7 +132,7 @@ impl Archive {
             || control.source_work != SourceWorkState::Quiescent
             || control.original_source_queries != Some(1)
             || control.collector_outcome
-                != (CollectorCaptureOutcome::Failed { code: culprit_core::ErrorCode::ConnectionFailed })
+                != (CollectorCaptureOutcome::Failed { code: culprit_model::error::ErrorCode::ConnectionFailed })
             || control.connection_outcome() != CollectorConnectionOutcome::Failure
             || control.native.is_some()
             || !control.fits_source(&manifest.source)

@@ -9,8 +9,12 @@ use culprit_checks::history::{
     trends::{Counters, PreviousWindow, WorkloadPreparation, plan_mark},
 };
 
-use crate::{
-    BaselineReference, ChangeEvent, EngineAccess, ResolvedEngine, Result, ScanReference, SnapshotDraft as Snapshot,
+use crate::{ChangeEvent, SnapshotDraft as Snapshot};
+use culprit_model::{
+    ResolvedEngine,
+    engine_access::EngineAccess,
+    error::Result,
+    identity::{BaselineReference, ScanReference},
 };
 
 pub use baselines::{apply_native_baselines, apply_operations, growth_baseline};
@@ -63,7 +67,7 @@ impl Preparation<'_> {
         engine: ResolvedEngine,
         history: &impl ScanHistory,
     ) -> Result<PreparedHistory> {
-        crate::ResolvedServer::open(&snapshot.server, engine)?;
+        culprit_model::ResolvedServer::open(&snapshot.server, engine)?;
         let previous = match &self {
             Self::Scan { previous, .. } => {
                 set_aside_replica_usage(snapshot, engine);

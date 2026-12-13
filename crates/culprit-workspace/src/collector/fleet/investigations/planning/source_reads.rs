@@ -1,6 +1,9 @@
 //! Exact original capture authority is recovered once, separately from the current execution route and cost proof.
+
 use super::*;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 
 impl EvidencePlanner<'_> {
     pub(super) async fn source_read(

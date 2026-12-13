@@ -1,14 +1,22 @@
 //! Manufactured original counter evidence; no native instrumentation, workload, ownership or cost claim.
 use super::{
-    CollectionDescription, CollectionTarget, MeasurementScope, MeasurementValue, NativeCounterSample, NativeCounterSet,
-    NativeIdentity, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
-    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterCase, ResetMarker, SourceObservation, SourcePartition,
-    StateSourceCoverage, TelemetryRecord, digest, performance_counter_evidence,
+    CollectionDescription, MeasurementScope, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterCase, ResetMarker, SourceObservation, TelemetryRecord,
+    performance_counter_evidence,
 };
 use culprit_core::telemetry::{
-    CounterNature, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
+    MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
     MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, MssqlResourceGovernorCounterKind, PerformanceCounterFamily,
 };
+use culprit_model::native_counters::CounterNature;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    runtime_measurement::MeasurementValue,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResourceGovernorCounterCase {

@@ -1,26 +1,33 @@
 use super::{
     ActivityRequestFocus, CollectionDescription, CollectionTarget, CompilationAdmissionReport, DiagnosticEvidenceRef,
-    ExportedRecord, MssqlPrerequisite, NativeReadContext, NativeSourceReadScope, PostgresQuestion,
-    SnapshotCaptureHeader, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages,
-    TelemetryRecord, digest,
+    ExportedRecord, MssqlPrerequisite, NativeReadContext, PostgresQuestion, SnapshotCaptureHeader, SourceObservation,
+    SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    SourceReadStage, SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
 };
+use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
 use crate::telemetry::{
-    ActivityCompilationAdmissionFocusResult, ActivityPopulation, ActivitySessionContext, ActivitySnapshotDescription,
-    ActivityWait, CollectionRequest, CollectionSelection, CompilationAdmissionMembership, CompilerWaiterObservation,
-    DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode,
-    DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticLifecycle,
-    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, FocusSourceState,
-    FocusedRecipeKind, PagedSnapshotDescription, PayloadUnavailable, ReadQueryMetrics, ReadWorkMetrics,
-    RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipePurpose, RecipeSelector,
-    RecipeSubject, SessionLifecycle, SnapshotDataset, SourceCompletion, SourceProfileAdmission, SourceReadHeader,
+    ActivityCompilationAdmissionFocusResult, ActivitySessionContext, ActivityWait, CollectionRequest,
+    CollectionSelection, CompilationAdmissionMembership, CompilerWaiterObservation, DiagnosticEpisode,
+    DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticRecoveryProof,
+    DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, FocusSourceState, FocusedRecipeKind,
+    PagedSnapshotDescription, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
+    RecipePurpose, RecipeSelector, RecipeSubject, SnapshotDataset, SourceCompletion, SourceProfileAdmission,
     StateSnapshotDescription, TelemetryCollection,
 };
-use crate::telemetry::{ActivityWaitClass, DiagnosticFocusPlan};
-use crate::{DatabaseIdentity, MeasurementScope};
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
+use culprit_model::{
+    identity::SessionLifecycle,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::ActivityWaitClass;
+use culprit_protocol::NativeSourceReadScope;
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, DiagnosticLifecycle, ReadQueryMetrics,
+    SourceReadHeader, collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticCaptureRef};
 mod log_rates;
 mod temporary;
@@ -43,7 +50,8 @@ fn original() -> Original {
 fn original_in_epoch(epoch: Option<&str>) -> Original {
     let roster = culprit_portable_roster::builtin_roster();
     let mut context = super::super::native_read_context::tests::read_context();
-    let mut database = DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "owned.invalid", 1433, None);
+    let mut database =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "sample", "owned.invalid", 1433, None);
     database.incarnation = Some("native-database-incarnation".into());
     context.target = database.into();
     if let Some(value) = epoch {
@@ -236,7 +244,7 @@ fn scope_matches_native_database_aliases_without_borrowing_new_member_epoch_or_u
     let original = original();
     let mut context = original.source.activity_read_context().unwrap();
     let CollectionTarget::Database(database) = &mut context.target else { panic!() };
-    let crate::DatabaseLocation::Server { host, .. } = &mut database.location else { panic!() };
+    let culprit_model::identity::DatabaseLocation::Server { host, .. } = &mut database.location else { panic!() };
     *host = "another-owned-route.invalid".into();
     assert!(original.execution.matches_context(&context));
     context.database_writable = Some(false);
@@ -516,8 +524,8 @@ fn result_capture(original: &Original) -> DiagnosticCaptureRef {
     }
 }
 
-fn recipe(original: &Original) -> (RecipeDescriptor, crate::ComponentVersion) {
-    let component = crate::ComponentVersion::package("fixture-source-read", "1", Some("fixture-revision"));
+fn recipe(original: &Original) -> (RecipeDescriptor, culprit_model::ComponentVersion) {
+    let component = culprit_model::ComponentVersion::package("fixture-source-read", "1", Some("fixture-revision"));
     let receipt = RecipeCostReceipt {
         recipe_id: "fixture.compilation-history".into(),
         recipe_version: 1,
@@ -887,8 +895,10 @@ fn a_source_read_cannot_borrow_a_missing_unrelated_or_foreign_question_scope() {
     assert!(source.partition_is_consistent());
     for scope in [
         None,
-        SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata).snapshot_scope(crate::engine_ids::POSTGRES),
-        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).snapshot_scope(crate::engine_ids::MSSQL),
+        SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)
+            .snapshot_scope(culprit_portable_roster::engine_ids::POSTGRES),
+        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)
+            .snapshot_scope(culprit_portable_roster::engine_ids::MSSQL),
     ] {
         let mut changed = source.clone();
         let SourceObservation::Snapshot { scope: captured, .. } = &mut changed.observation else { panic!() };
@@ -903,8 +913,8 @@ fn native_question_scope_decodes_only_for_the_original_question_owner() {
     let mssql = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation);
     let postgres = SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata);
     for (question, owner, other) in [
-        (mssql, crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES),
-        (postgres, crate::engine_ids::POSTGRES, crate::engine_ids::MSSQL),
+        (mssql, culprit_portable_roster::engine_ids::MSSQL, culprit_portable_roster::engine_ids::POSTGRES),
+        (postgres, culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::MSSQL),
     ] {
         let scope = question.snapshot_scope(owner.clone()).unwrap();
         let replay: crate::facts::EngineFact = serde_json::from_slice(&serde_json::to_vec(&scope).unwrap()).unwrap();
@@ -913,8 +923,8 @@ fn native_question_scope_decodes_only_for_the_original_question_owner() {
         assert!(question.snapshot_scope(other).is_none());
     }
     let recovery = SourceReadQuestion::ReadableSecondaryRecovery;
-    for owner in [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES] {
+    for owner in [culprit_portable_roster::engine_ids::MSSQL, culprit_portable_roster::engine_ids::POSTGRES] {
         assert_eq!(recovery.snapshot_scope(owner.clone()).unwrap().engine(), owner);
     }
-    assert!(recovery.snapshot_scope(crate::engine_ids::YUGABYTE).is_none());
+    assert!(recovery.snapshot_scope(culprit_portable_roster::engine_ids::YUGABYTE).is_none());
 }

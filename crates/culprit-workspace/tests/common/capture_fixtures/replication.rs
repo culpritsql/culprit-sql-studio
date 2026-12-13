@@ -1,19 +1,27 @@
 //! Source-owned replication points for the common codec, warehouse and SDK paths. No provider or database I/O.
-#[cfg(test)]
-use super::TelemetryStream;
-#[cfg(test)]
-use super::digest;
 use super::{
     AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, CollectionDescription,
-    CollectionStop, CounterNature, CounterUnit, GeoReplicationSample, MSSQL_AZURE_REPLICA_STATE_SOURCE,
-    MSSQL_HYPERSCALE_REPLICAS_SOURCE, MeasurementValue, MssqlAzureReplicaState, MssqlHyperscaleReplica,
-    MssqlReplicaDatabaseProgress, MssqlReplicationScope, MysqlPurgedGtids, NativeActivityIdentity, NativeCounterSample,
-    NativeCounterSet, NativeIdentity, NativeReadContext, NativeReplicationSample, ReplicationFact,
-    ReplicationObservation, ReplicationSnapshot, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
+    GeoReplicationSample, MSSQL_AZURE_REPLICA_STATE_SOURCE, MSSQL_HYPERSCALE_REPLICAS_SOURCE, MssqlAzureReplicaState,
+    MssqlHyperscaleReplica, MssqlReplicaDatabaseProgress, MssqlReplicationScope, MysqlPurgedGtids, ReplicationFact,
+    ReplicationObservation, ReplicationSnapshot, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
 };
+#[cfg(test)]
+use culprit_model::plan::digest;
 use culprit_model::{DatabaseIdentity, ErrorCode, MeasurementScope};
+use culprit_model::{
+    NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    replication::NativeReplicationSample,
+    runtime_measurement::MeasurementValue,
+    time::SourceContinuity,
+};
+#[cfg(test)]
+use culprit_protocol::TelemetryStream;
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 #[derive(Clone, Copy, Debug)]
 pub enum ReplicationCase {
@@ -77,36 +85,46 @@ pub fn replication_evidence_cases() -> Vec<(CollectionDescription, Vec<Telemetry
 pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     use ReplicationCase::*;
     let (engine, rows, source_names) = match case {
-        PostgresSender | Partial | UnqualifiedOwner => {
-            (culprit_core::engine_ids::POSTGRES, senders(), vec!["pg_stat_replication", "pg_replication_slots"])
-        }
+        PostgresSender | Partial | UnqualifiedOwner => (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            senders(),
+            vec!["pg_stat_replication", "pg_replication_slots"],
+        ),
         PostgresStandbyPaused | PostgresStandbyRequested => (
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             vec![standby(matches!(case, PostgresStandbyPaused))],
             vec!["pg_recovery", "pg_replication_slots"],
         ),
-        PostgresSlots => {
-            (culprit_core::engine_ids::POSTGRES, slots(), vec!["pg_stat_replication", "pg_replication_slots"])
-        }
+        PostgresSlots => (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            slots(),
+            vec!["pg_stat_replication", "pg_replication_slots"],
+        ),
         PostgresLegacySlot => (
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             vec![legacy_slot()],
             vec!["pg_stat_replication", "pg_replication_slots"],
         ),
-        MySqlPurgedGtids => (culprit_core::engine_ids::MYSQL, vec![purged_channel()], vec!["replication-channels"]),
-        MySqlChannel | MariaDbChannel => {
-            (culprit_core::engine_ids::MYSQL, channels(matches!(case, MariaDbChannel)), vec!["replication-channels"])
+        MySqlPurgedGtids => {
+            (culprit_portable_roster::engine_ids::MYSQL, vec![purged_channel()], vec!["replication-channels"])
         }
+        MySqlChannel | MariaDbChannel => (
+            culprit_portable_roster::engine_ids::MYSQL,
+            channels(matches!(case, MariaDbChannel)),
+            vec!["replication-channels"],
+        ),
         MssqlAvailabilityGroup => (
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             availability_group(),
             vec!["availability-group-state", "geo-replication-links"],
         ),
-        MssqlGeoLink => {
-            (culprit_core::engine_ids::MSSQL, geo_links(), vec!["availability-group-state", "geo-replication-links"])
-        }
+        MssqlGeoLink => (
+            culprit_portable_roster::engine_ids::MSSQL,
+            geo_links(),
+            vec!["availability-group-state", "geo-replication-links"],
+        ),
         MssqlHyperscale | MssqlHyperscaleNulls | MssqlHyperscalePartial | MssqlHyperscaleUnavailable => (
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             if matches!(case, MssqlHyperscaleUnavailable) {
                 vec![]
             } else {
@@ -115,7 +133,7 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             vec![MSSQL_HYPERSCALE_REPLICAS_SOURCE],
         ),
         MssqlAzureLocalState | MssqlAzureLocalNulls | MssqlAzureLocalUnavailable => (
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             if matches!(case, MssqlAzureLocalUnavailable) {
                 vec![]
             } else {
@@ -127,13 +145,13 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             let mut rows = hyperscale(false);
             rows.push(azure_local(false));
             (
-                culprit_core::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 rows,
                 vec![MSSQL_HYPERSCALE_REPLICAS_SOURCE, MSSQL_AZURE_REPLICA_STATE_SOURCE],
             )
         }
         Empty | Unavailable | NotApplicable => {
-            (culprit_core::engine_ids::POSTGRES, vec![], vec!["pg_stat_replication", "pg_replication_slots"])
+            (culprit_portable_roster::engine_ids::POSTGRES, vec![], vec!["pg_stat_replication", "pg_replication_slots"])
         }
     };
     let sources = source_names
@@ -176,9 +194,9 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             engine.clone(),
             "app",
             "replication.fixture.invalid",
-            if engine == culprit_core::engine_ids::POSTGRES {
+            if engine == culprit_portable_roster::engine_ids::POSTGRES {
                 5432
-            } else if engine == culprit_core::engine_ids::MYSQL {
+            } else if engine == culprit_portable_roster::engine_ids::MYSQL {
                 3306
             } else {
                 1433
@@ -238,13 +256,18 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             | MssqlAzureLocalUnavailable
             | MssqlAzureLocalAndTopology
     ) {
-        let mut database =
-            DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "app", "replication.fixture.invalid", 1433, None);
+        let mut database = DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "app",
+            "replication.fixture.invalid",
+            1433,
+            None,
+        );
         database.incarnation = Some("original-logical-database".into());
         source.target = database.into();
         source.partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Node,
                 namespace: NativeIdentity::new("original-logical-database")
                     .qualified("kind", "azure-sql-logical-database"),
@@ -809,18 +832,15 @@ fn geo_links() -> Vec<ReplicationObservation> {
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::SourceState;
-    use {
-        super::{
-            CollectionStop, NativeIdentity, ReplicationFact, ReplicationSnapshot, SourceObservation, TelemetryRecord,
-            TelemetryStream, digest,
-        },
-        crate::capture_fixtures::{
-            Recovery, fixture,
-            object_definitions::object_definition_evidence_cases,
-            replication::{ReplicationCase, replication_evidence},
-        },
+    use super::{ReplicationFact, ReplicationSnapshot, SourceObservation, TelemetryRecord};
+    use crate::capture_fixtures::{
+        Recovery, fixture,
+        object_definitions::object_definition_evidence_cases,
+        replication::{ReplicationCase, replication_evidence},
     };
+    use culprit_model::SourceState;
+    use culprit_model::{error_detail::CollectionStop, identity::NativeIdentity, plan::digest};
+    use culprit_protocol::TelemetryStream;
 
     #[test]
     fn every_case_seals_through_original_capture_and_native_receipts_without_changing_facts() {

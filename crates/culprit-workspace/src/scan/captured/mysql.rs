@@ -1,8 +1,7 @@
 use crate::scan::CapturedScanEvidence as Evidence;
 use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, ScanAttachment};
-use culprit_core::{
-    ResolvedEngine, Result, local_capture_analysis::MysqlCaptureAnalysis as Analysis, telemetry::DeliveryProblem,
-};
+use culprit_core::local_capture_analysis::MysqlCaptureAnalysis as Analysis;
+use culprit_model::{ResolvedEngine, error::Result, error_detail::DeliveryProblem};
 
 impl ScanAttachment {
     pub const GROUP_REPLICATION: Self = Self::new(Kind::Mysql(Analysis::GroupReplication), capture_scan_evidence);

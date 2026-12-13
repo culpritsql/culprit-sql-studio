@@ -1,7 +1,7 @@
 //! A native statement counter point retains its exact identity and reset qualification without copying raw rows.
-use crate::{MeasurementScope, ResetMarker, SourceState, TemporaryWorkExplanation, telemetry::NativeQueryIdentity};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_yugabyte_portable::reports::StatementRetryCounts;
+use crate::TemporaryWorkExplanation;
+use culprit_model::{MeasurementScope, coverage::SourceState, identity::NativeQueryIdentity, time::ResetMarker};
+use culprit_yugabyte_portable::reports::StatementRetryCounts;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -10,10 +10,10 @@ pub type StatementOutcomeCounts =
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct StatementWorkReport {
     pub source: String,
-    pub context: Option<Box<crate::telemetry::NativeReadContext>>,
+    pub context: Option<Box<culprit_protocol::NativeReadContext>>,
     pub source_state: Option<SourceState>,
     pub source_reason: Option<String>,
     pub title: String,
@@ -24,7 +24,7 @@ pub struct StatementWorkReport {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct StatementWorkEntry {
     pub source: String,
     pub observation_key: String,
@@ -35,5 +35,5 @@ pub struct StatementWorkEntry {
     pub reset: ResetMarker,
     pub work: Vec<TemporaryWorkExplanation>,
     pub outcomes: StatementOutcomeCounts,
-    pub outcome_metrics: Vec<crate::Metric>,
+    pub outcome_metrics: Vec<culprit_model::Metric>,
 }

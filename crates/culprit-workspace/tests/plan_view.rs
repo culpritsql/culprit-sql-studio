@@ -1,3 +1,10 @@
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+    workload::StatementOrigin,
+};
+use culprit_protocol::{NativeReadContext, RetainedActualPlanRequest, SourcePartition};
 #[path = "support/plan_view_cases.rs"]
 pub(super) mod inputs;
 #[path = "plan_view/owner_admission.rs"]
@@ -5,7 +12,9 @@ mod owner_admission;
 
 fn mark_fixture_plans(
     snapshot: &mut culprit_core::SnapshotDraft,
-    mark: impl FnOnce(culprit_core::ResolvedSnapshot<'_>) -> culprit_core::ResolveResult<Vec<Option<culprit_core::Plan>>>,
+    mark: impl FnOnce(
+        culprit_core::ResolvedSnapshot<'_>,
+    ) -> culprit_model::ResolveResult<Vec<Option<culprit_portable_roster::BuiltinPlan>>>,
 ) {
     let projected = mark(crate::fixture_admission::admit_snapshot(snapshot)).unwrap();
     let workload = snapshot.workload.as_mut().unwrap();
@@ -60,10 +69,10 @@ fn landing_two_pin_stopped_catalog_requires_known_and_unambiguous_names() {
     let inspect = |snapshot: &mut Snapshot, mut plan: Plan, schema: Option<&str>, table: &str| {
         plan.edit_portable(|plan_fields| {
             plan_fields.root.object = Some(schema.map_or_else(|| table.into(), |schema| format!("{schema}.{table}")));
-            plan_fields.root.names.relation = Some(culprit_core::PlanRelationName {
+            plan_fields.root.names.relation = Some(culprit_model::PlanRelationName {
                 catalog: None,
-                schema: schema.map(culprit_core::SqlIdent::new).transpose()?,
-                relation: culprit_core::SqlIdent::new(table)?,
+                schema: schema.map(culprit_model::SqlIdent::new).transpose()?,
+                relation: culprit_model::SqlIdent::new(table)?,
             });
             Ok(())
         })
@@ -84,11 +93,15 @@ fn landing_two_pin_stopped_catalog_requires_known_and_unambiguous_names() {
 }
 
 use async_trait::async_trait;
-use culprit_core::engine_ids;
-use culprit_core::{
-    Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot,
-    SnapshotOptions, telemetry::*,
+use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::{
+    ServerInfo,
+    error::{Error, Result},
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids;
 
 #[derive(Clone)]
 struct PlanReader {
@@ -99,7 +112,7 @@ struct PlanReader {
 
 #[async_trait]
 impl Provider for PlanReader {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -124,7 +137,7 @@ impl Provider for PlanReader {
         request.validate()?;
         let mut plan = self.plan.clone();
         plan.edit_portable(|plan_fields| {
-            plan_fields.kind = culprit_core::PlanKind::Actual;
+            plan_fields.kind = culprit_model::plan::PlanKind::Actual;
             Ok(())
         })
         .unwrap();
@@ -143,7 +156,7 @@ impl Provider for PlanReader {
     }
 }
 
-fn known_retained_fixture() -> (inputs::Case, PlanReader, culprit_core::DatabaseIdentity) {
+fn known_retained_fixture() -> (inputs::Case, PlanReader, culprit_model::identity::DatabaseIdentity) {
     let mut case = inputs::cases().into_iter().find(|case| case.name == "slow-variant").unwrap();
     let query = case.query.as_mut().unwrap();
     let native_query = NativeQueryIdentity {
@@ -176,8 +189,13 @@ fn known_retained_fixture() -> (inputs::Case, PlanReader, culprit_core::Database
         .iter()
         .find(|variant| Some(&variant.id) == query.plan_id.as_ref())
         .and_then(|variant| variant.native_identity.clone());
-    let mut target =
-        culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "culprit_demo", "replay.invalid", 1433, None);
+    let mut target = culprit_model::identity::DatabaseIdentity::server(
+        engine_ids::MSSQL,
+        "culprit_demo",
+        "replay.invalid",
+        1433,
+        None,
+    );
     target.incarnation = Some("owned-test-database-incarnation".into());
     let provenance = RetainedPlanProvenance {
         read: NativeReadContext {
@@ -251,8 +269,8 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
         .add(culprit_workspace::NewConnection {
             name: "replayed".into(),
             input: "mssql://reader@replay.invalid/culprit_demo".into(),
-            auth: Some(culprit_core::AuthKind::PASSWORD),
-            environment: culprit_core::Environment::Development,
+            auth: Some(culprit_model::AuthKind::PASSWORD),
+            environment: culprit_model::Environment::Development,
             ..Default::default()
         })
         .unwrap();
@@ -303,7 +321,7 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
                 )
                 .await
                 .unwrap_err();
-            assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::ActualPlanIdentityUnverified)));
+            assert!(matches!(error.detail, Some(culprit_model::error::ErrorDetail::ActualPlanIdentityUnverified)));
             continue;
         }
         let retained = ws
@@ -330,14 +348,14 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     assert!(explained.view.as_ref().unwrap().query.is_none());
     let progress = ws.execution().query_progress("replayed", "52", true).await.unwrap().plan.unwrap();
     let view = progress.view.as_ref().unwrap();
-    assert_eq!(view.kind, culprit_core::PlanKind::Estimated);
+    assert_eq!(view.kind, culprit_model::plan::PlanKind::Estimated);
     assert!(view.actual.is_none());
     std::fs::remove_dir_all(home).unwrap();
 }
 
 fn retained_workspace(
     query: culprit_core::QueryStat,
-    target: Option<culprit_core::DatabaseIdentity>,
+    target: Option<culprit_model::identity::DatabaseIdentity>,
     reader: Option<PlanReader>,
 ) -> (tempfile::TempDir, culprit_workspace::Workspace, culprit_core::Report) {
     let directory = tempfile::tempdir().unwrap();
@@ -364,8 +382,8 @@ fn retained_workspace(
         .add(culprit_workspace::NewConnection {
             name: "replayed".into(),
             input: "mssql://reader@replay.invalid/culprit_demo".into(),
-            auth: Some(culprit_core::AuthKind::PASSWORD),
-            environment: culprit_core::Environment::Development,
+            auth: Some(culprit_model::AuthKind::PASSWORD),
+            environment: culprit_model::Environment::Development,
             ..Default::default()
         })
         .unwrap();
@@ -475,7 +493,7 @@ async fn landing_three_pin_redacted_retained_plan_bytes() {
     for withheld in ["private-plan-marker", "owned-test-machine", "replay.invalid", "\"retained\""] {
         assert!(!text.contains(withheld), "{withheld} escaped redaction");
     }
-    assert_eq!(shared.plan_version(), culprit_core::PLAN_WIRE_VERSION);
+    assert_eq!(shared.plan_version(), culprit_model::plan::PLAN_WIRE_VERSION);
     assert_eq!(shared.statement.as_deref(), Some("SELECT id FROM shop.widgets WHERE name = '?'"));
     assert_eq!(shared.root.act_rows, Some(7.0));
     assert_eq!(shared.root.act_executions, Some(1.0));
@@ -489,11 +507,11 @@ fn standalone_plan_rejects_the_removed_retained_field() {
     let mut document = serde_json::to_value(reader.plan).unwrap();
     assert!(document.get("format").is_none());
     let current = crate::fixture_admission::parse_plan_fixture(&document.to_string()).unwrap();
-    assert_eq!(current.plan_version(), culprit_core::PLAN_WIRE_VERSION);
+    assert_eq!(current.plan_version(), culprit_model::plan::PLAN_WIRE_VERSION);
 
     document["facts"]["retained"] = serde_json::to_value(reader.provenance).unwrap();
     let error = crate::fixture_admission::parse_plan_fixture(&document.to_string()).unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     assert!(error.message.contains("the saved plan does not match the expected shape"), "{error}");
 }
 
@@ -530,7 +548,7 @@ async fn missing_report_query_plan_or_target_identity_refuses_retained_reads_bef
             )
             .await
             .unwrap_err();
-        assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::ActualPlanIdentityUnverified)));
+        assert!(matches!(error.detail, Some(culprit_model::error::ErrorDetail::ActualPlanIdentityUnverified)));
     }
 }
 
@@ -557,7 +575,7 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
         .add(culprit_workspace::NewConnection {
             name: "replayed".into(),
             input: "postgres://reader@replay.invalid/sample".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
+            auth: Some(culprit_model::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -581,11 +599,13 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
         )
         .await
         .unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
     assert!(error.detail.is_none(), "the normal unsupported capability still permits the UI's measured-run path");
     assert_eq!(
         error.message,
-        culprit_core::EngineAccess::admitted(owner).refused(culprit_core::Ability::LastActualPlan).message
+        culprit_model::engine_access::EngineAccess::admitted(owner)
+            .refused(culprit_model::Ability::LastActualPlan)
+            .message
     );
 }
 
@@ -682,9 +702,9 @@ fn actual_facts_share_one_clock_and_keep_missing_values_unknown() {
 fn partial_execution_is_not_projected_as_a_completed_actual_run() {
     let cases = inputs::cases();
     let progress = cases.iter().find(|c| c.name == "in-progress").unwrap();
-    assert_eq!(progress.plan.kind, culprit_core::PlanKind::Actual, "the collected plan stays intact");
+    assert_eq!(progress.plan.kind, culprit_model::plan::PlanKind::Actual, "the collected plan stays intact");
     let view = progress.plan.view.as_ref().unwrap();
-    assert_eq!(view.kind, culprit_core::PlanKind::Estimated);
+    assert_eq!(view.kind, culprit_model::plan::PlanKind::Estimated);
     assert!(view.actual.is_none());
     assert!(view.timed_total_ms.is_none());
 }
@@ -773,7 +793,7 @@ mod current_type_schema;
 mod native_presentation;
 mod page_server_io;
 
-fn fixture_plan() -> culprit_core::Plan {
+fn fixture_plan() -> culprit_portable_roster::BuiltinPlan {
     let snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap()

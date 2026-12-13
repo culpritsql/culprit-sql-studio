@@ -24,8 +24,8 @@ pub(crate) fn pool_accepts_operational(
         (crate::ObservationBody::CounterSet(sample), source) => authority.accepts_counter_set(source, sample),
         (crate::ObservationBody::OperationalSpace(space), crate::source_id::TEMP_CAPACITY) => {
             space.population == StoragePopulation::SharedTempdbDataFiles
-                && space.kind == crate::FileKind::Temp
-                && space.scope == crate::FileScope::Server
+                && space.kind == culprit_model::FileKind::Temp
+                && space.scope == culprit_model::resources::FileScope::Server
                 && space.database.is_none()
                 && space.native_name.is_none()
                 && ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)

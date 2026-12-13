@@ -1,9 +1,11 @@
 //! The shared native settings corpus traverses the real physical encoder/proof reader, including empty/partial frames.
+
 use super::*;
 use crate::capture_fixtures::{
     global_settings_findings::{GlobalSettingsFindingCase, global_settings_finding_evidence},
     settings_findings::{SettingsFindingCase, settings_finding_evidence},
 };
+use culprit_protocol::{SourcePartition, TelemetryStream};
 
 pub async fn ordinary_settings_keep_exact_values_scope_acquisition_and_empty_coverage_in_the_canonical_codec<
     H: StoreEvidenceHarness,

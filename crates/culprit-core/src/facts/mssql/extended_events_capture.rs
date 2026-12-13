@@ -1,9 +1,12 @@
 //! Attach original SQL Extended Events and their coverage to the selected archive.
+
 use crate::{
-    Observation, Result,
+    Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql::{
     native_failures::extended_events::ExtendedEventsFrame, read_sources::native_failures::NATIVE_FAILURES,
     row::invalid_data,

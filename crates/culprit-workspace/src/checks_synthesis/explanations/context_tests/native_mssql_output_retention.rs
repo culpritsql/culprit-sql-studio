@@ -5,6 +5,7 @@
 //! 3. Draining the stream unblocks the waiter -> ended `OutputGrantRetention` + ended `FocusedBlocking` + post-drain `Activity`.
 //! 4. Canonical reopen after actor retirement -> Gold `DerivedDiagnosis` (active + resolved) for both mechanisms,
 //!    without inferring HTTP calls, application loops, sustained duration, or network faults.
+
 use super::*;
 use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
@@ -15,8 +16,10 @@ use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_core::{blocking::OutputBlockingStatus, limits::OperationGuard};
+use culprit_model::{NativeActivityIdentity, error::Result, identity::FocusedRequestMembership, key};
+use culprit_model::{blocking::OutputBlockingStatus, limits::OperationGuard};
 use culprit_mssql_provider::native_test_support::{self, OUTPUT_STREAM_ROWS, OutputRetentionFixture, SourceEndpoint};
+use culprit_protocol::{CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 
@@ -84,8 +87,8 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
         &grant_answer,
         &grant_read,
         None,
-        culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        culprit_model::engine_access::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         ),
     )?;
     assert_eq!(grant_report.status, OutputGrantRetentionStatus::Observed);
@@ -97,8 +100,8 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
         &grant_ended_answer,
         &grant_ended_read,
         None,
-        culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        culprit_model::engine_access::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         ),
     )?;
     assert_ne!(grant_ended_report.status, OutputGrantRetentionStatus::Observed);

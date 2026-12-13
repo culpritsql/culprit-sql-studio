@@ -212,11 +212,13 @@ mod pool_settings_tests {
 mod pool_operational_tests;
 
 mod readable_resource_tests {
+    use culprit_protocol::{NativeReadContext, SampleHistoryDescription, SourcePartition};
+
     use super::*;
     #[test]
     fn readable_history_public_context_keeps_role_and_unknowns_without_native_reader_authority() {
         let mut database = culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "shop",
             "fixture.invalid",
             1433,

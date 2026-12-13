@@ -13,6 +13,7 @@
 //!    same-reset `PostgresProvider` `TransactionMetadata` points bracket real MultiXact creation -> Gold surfaces
 //!    `PostgresSlruChange::Observed` on `multixact_offset` / `multixact_member` with `view.transaction_metadata.multixact.{mechanism,action}`
 //!    and zero culprits, then resolves cleanly after actor retirement (`records == 0`).
+
 use super::*;
 use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
@@ -22,8 +23,13 @@ use crate::registry::postgres::PostgresBinding;
 use culprit_core::TelemetryProvider;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::PostgresQuestion;
+use culprit_model::{coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus, error::Result, t};
 use culprit_postgres_provider::native_test_support::{
     self as owned, MULTIXACT_ROWS, TXMETA_OVERFLOW_APP, TXMETA_RETAINER_APP, TransactionMetadataInterventionFixture,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle, SourceReadHeader, SourceShutdown,
+    TelemetryStream, collector_fleet::ActivityPolicy,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
@@ -371,7 +377,7 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
 }
 
 async fn capture_activity(
-    spec: &culprit_core::ConnectionSpec,
+    spec: &culprit_protocol::connection::ConnectionSpec,
     captures: &mut OwnedCaptures,
     request: CollectionRequest,
     cancellation: &CollectionCancellation,
@@ -391,7 +397,7 @@ async fn capture_activity(
 }
 
 async fn read_transaction_metadata_source(
-    spec: &culprit_core::ConnectionSpec,
+    spec: &culprit_protocol::connection::ConnectionSpec,
     focus: &SourceReadFocus,
     execution: &SourceReadExecutionScope,
 ) -> (CollectionDescription, Vec<TelemetryRecord>, u32) {

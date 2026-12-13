@@ -1,7 +1,8 @@
 //! What each signal check says, word for word, in every shape of finding it makes (the demo goldens reach only a few):
 //! its words come from locales/en.json, and these pin them, so a change to a message or to the code that says it shows.
 
-use culprit_core::{FileKind, FileScope, Finding, SnapshotDraft as Snapshot};
+use culprit_core::{Finding, SnapshotDraft as Snapshot};
+use culprit_model::{FileKind, resources::FileScope};
 
 fn fixture(name: &str) -> Snapshot {
     let path = format!("{}/../../fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
@@ -259,7 +260,7 @@ fn sqlite_wal(wal_mb: f64, before_mb: Option<f64>) -> Vec<OwnedFinding> {
         &mut s,
         Some(culprit_core::operations::SqliteFileHealth {
             wal_bytes: Some(wal_mb * 1024.0 * 1024.0),
-            before: before_mb.map(|mb| culprit_core::operations::CounterReading {
+            before: before_mb.map(|mb| culprit_model::measurement::CounterReading {
                 at: "2026-10-16T09:00:00Z".into(),
                 count: mb * 1024.0 * 1024.0,
                 reference: None,
@@ -311,7 +312,10 @@ verify: Compare WAL allocation across scans and correlate it with application ch
 
 #[test]
 fn operational_errors_of_every_kind() {
-    use culprit_core::operations::{CounterReading, OperationalCounter, OperationalCounterKind as Kind};
+    use culprit_model::{
+        measurement::CounterReading,
+        resources::{OperationalCounter, OperationalCounterKind as Kind},
+    };
     let counter = |kind: Kind, subject: &str, scope: FileScope, count: f64, before: Option<f64>| OperationalCounter {
         kind,
         subject: subject.into(),
@@ -468,7 +472,7 @@ fn only<'s>(s: &'s mut Snapshot, text: &str) -> &'s mut culprit_core::QueryStat 
 
 /// Make `s` a window of three days in which its statement last ran 30 hours before the end: it stopped running.
 fn stopped(s: &mut Snapshot) {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     let w = s.workload.as_mut().expect("workload");
     let end = w.window_end.clone().unwrap_or_else(|| s.taken_at.clone());
     w.window_end = Some(end.clone());
@@ -482,7 +486,7 @@ fn stopped(s: &mut Snapshot) {
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.retain(|x| x.name != name);
-    s.settings.push(culprit_core::Setting {
+    s.settings.push(culprit_model::catalog::Setting {
         name: name.into(),
         value: value.into(),
         default_value: None,
@@ -548,7 +552,7 @@ fn jit_that_stopped_on_a_managed_server() {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AmazonRds), owner).unwrap()
     };
     stopped(&mut s);
     says(
@@ -715,9 +719,9 @@ caveat: This Query Store entry's first compile falls within the selected period,
 fn latched(uptime_hours: Option<f64>, mut c: culprit_core::IndexContention) -> Vec<OwnedFinding> {
     let mut s = fixture("mssql-demo");
     s.indexes.iter_mut().for_each(|i| i.contention = None);
-    c.reset = uptime_hours.map_or(culprit_core::ResetMarker::Unknown, |hours| {
-        culprit_core::ResetMarker::At(culprit_core::format::iso_from_epoch(
-            culprit_core::format::epoch_seconds(&s.taken_at).unwrap() - hours * 3600.0,
+    c.reset = uptime_hours.map_or(culprit_model::time::ResetMarker::Unknown, |hours| {
+        culprit_model::time::ResetMarker::At(culprit_model::format::iso_from_epoch(
+            culprit_model::format::epoch_seconds(&s.taken_at).unwrap() - hours * 3600.0,
         ))
     });
     s.indexes[0].contention = Some(c);
@@ -795,8 +799,12 @@ caveat: SQL Server keeps latch waits for the index metadata’s lifetime. Its st
 
 // ── untrusted-constraint ───────────────────────────────────────────────────────────────────────────
 
-fn constraint(table: &str, name: &str, kind: culprit_core::ConstraintKind) -> culprit_core::ConstraintIssue {
-    culprit_core::ConstraintIssue {
+fn constraint(
+    table: &str,
+    name: &str,
+    kind: culprit_model::catalog::ConstraintKind,
+) -> culprit_model::catalog::ConstraintIssue {
+    culprit_model::catalog::ConstraintIssue {
         schema: "shop".into(),
         table: table.into(),
         name: name.into(),
@@ -808,7 +816,8 @@ fn constraint(table: &str, name: &str, kind: culprit_core::ConstraintKind) -> cu
 
 #[test]
 fn sharing_keeps_a_builtin_findings_quoted_catalog_identifier() {
-    use culprit_core::{CatalogObjectRef, ConstraintKind::Check, ResolvedSnapshot};
+    use culprit_core::ResolvedSnapshot;
+    use culprit_model::{catalog::ConstraintKind::Check, finding::CatalogObjectRef};
     let mut snapshot = fixture("mssql-demo");
     let name = r#"orders "quoted-identifier""#;
     let table = snapshot.tables.iter_mut().find(|table| table.schema == "shop" && table.name == "orders").unwrap();
@@ -821,9 +830,11 @@ fn sharing_keeps_a_builtin_findings_quoted_catalog_identifier() {
     assert!(finding.facts.catalog_refs.contains(&catalog_link));
     let CatalogObjectRef::Table { schema, table } = &catalog_link else { unreachable!() };
     assert_eq!(snapshot.table(schema, table).unwrap().name, name);
-    let roster =
-        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL, culprit_core::engine_ids::MYSQL])
-            .unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MYSQL,
+    ])
+    .unwrap();
     let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
 
     let shared = culprit_core::redact::redact_finding_in(finding, &checked).unwrap();
@@ -834,10 +845,13 @@ fn sharing_keeps_a_builtin_findings_quoted_catalog_identifier() {
 
 #[test]
 fn untrusted_constraints_on_sql_server() {
-    use culprit_core::ConstraintKind::{Check, ForeignKey};
+    use culprit_model::catalog::ConstraintKind::{Check, ForeignKey};
     let mut s = fixture("mssql-demo");
     s.constraints = vec![
-        culprit_core::ConstraintIssue { disabled: true, ..constraint("orders", "fk_orders_customers", ForeignKey) },
+        culprit_model::catalog::ConstraintIssue {
+            disabled: true,
+            ..constraint("orders", "fk_orders_customers", ForeignKey)
+        },
         constraint("products", "ck_products_price", Check),
         constraint("customers", "ck_customers_email", Check),
         constraint("customers", "fk_customers_region", ForeignKey),
@@ -879,10 +893,13 @@ verify: Re-scan: the constraint should no longer be listed."#,
 
 #[test]
 fn not_valid_checks_on_postgres() {
-    use culprit_core::ConstraintKind::Check;
+    use culprit_model::catalog::ConstraintKind::Check;
     let mut s = fixture("postgres-demo");
     s.constraints = vec![
-        culprit_core::ConstraintIssue { inheritance_child: true, ..constraint("orders", "ck_orders_total", Check) },
+        culprit_model::catalog::ConstraintIssue {
+            inheritance_child: true,
+            ..constraint("orders", "ck_orders_total", Check)
+        },
         constraint("products", "ck_products_price", Check),
         constraint("customers", "ck_customers_email", Check),
         constraint("customers", "ck_customers_name", Check),
@@ -939,7 +956,7 @@ verify: Re-scan: the constraint should no longer be listed."#,
 
 #[test]
 fn constraints_awaiting_validation_on_yugabyte() {
-    use culprit_core::ConstraintKind::{Check, ForeignKey};
+    use culprit_model::catalog::ConstraintKind::{Check, ForeignKey};
     let mut s = fixture("yugabyte-demo");
     s.constraints = vec![
         constraint("orders", "fk_orders_customers", ForeignKey),
@@ -1083,7 +1100,10 @@ fn churn(name: &str, signals: &[(&str, f64)], settings: &[(&str, &str)]) -> Vec<
 }
 
 fn churn_snapshot(name: &str, signals: &[(&str, f64)], settings: &[(&str, &str)]) -> Snapshot {
-    use culprit_core::{Signal, SignalScope, SignalUnit};
+    use culprit_model::{
+        resources::{Signal, SignalUnit},
+        waits::SignalScope,
+    };
     let mut s = fixture(name);
     let p = s.pressure.get_or_insert_with(Default::default);
     p.uptime_hours = Some(72.0);
@@ -1468,7 +1488,7 @@ fn failing_runs_on_sql_server() {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlDatabase), owner).unwrap()
     };
     findings.extend(run("failing-query", &s));
     says(
@@ -1740,7 +1760,7 @@ type IndexWaits = (usize, (f64, f64), (f64, f64), f64);
 
 /// The SQL Server demo with lock waits on its indexes, the earlier scan `before_hours` ago.
 fn hot(before_hours: Option<f64>, rcsi: &str, counts: &[IndexWaits]) -> Vec<OwnedFinding> {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     let mut s = fixture("mssql-demo");
     s.indexes.iter_mut().for_each(|i| i.contention = None);
     set(&mut s, "is_read_committed_snapshot_on", rcsi);
@@ -1748,14 +1768,14 @@ fn hot(before_hours: Option<f64>, rcsi: &str, counts: &[IndexWaits]) -> Vec<Owne
     for &(i, then, now, escalations) in counts {
         before.indexes[i].contention = Some(culprit_core::IndexContention {
             source_owner: Some(contention_owner()),
-            reset: culprit_core::ResetMarker::Generation("controlled-native-index-generation".into()),
+            reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
             row_lock_waits: then.0,
             row_lock_wait_ms: then.1,
             ..Default::default()
         });
         s.indexes[i].contention = Some(culprit_core::IndexContention {
             source_owner: Some(contention_owner()),
-            reset: culprit_core::ResetMarker::Generation("controlled-native-index-generation".into()),
+            reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
             row_lock_waits: now.0,
             row_lock_wait_ms: now.1,
             lock_escalations: escalations,
@@ -1980,9 +2000,15 @@ verify: Re-scan: the columns should have histograms, and EXPLAIN ANALYZE should 
 
 // ── slow-storage ───────────────────────────────────────────────────────────────────────────────────
 
-fn file(name: &str, db: &str, kind: FileKind, reads: (f64, f64, f64), writes: (f64, f64)) -> culprit_core::FileIo {
-    culprit_core::FileIo {
-        context: culprit_core::FileIoContext::STORAGE,
+fn file(
+    name: &str,
+    db: &str,
+    kind: FileKind,
+    reads: (f64, f64, f64),
+    writes: (f64, f64),
+) -> culprit_model::resources::FileIo {
+    culprit_model::resources::FileIo {
+        context: culprit_model::resources::FileIoContext::STORAGE,
         name: name.into(),
         name_token: Some(super::fixture_file_token(name)),
         kind,
@@ -2003,7 +2029,7 @@ fn file(name: &str, db: &str, kind: FileKind, reads: (f64, f64, f64), writes: (f
     }
 }
 
-fn slow(name: &str, uptime_hours: Option<f64>, files: Vec<culprit_core::FileIo>) -> Snapshot {
+fn slow(name: &str, uptime_hours: Option<f64>, files: Vec<culprit_model::resources::FileIo>) -> Snapshot {
     let mut s = fixture(name);
     let p = s.pressure.get_or_insert_with(Default::default);
     p.uptime_hours = uptime_hours;
@@ -2033,7 +2059,7 @@ fn slow_storage_on_sql_server() {
     let mut s = slow(
         "mssql-demo",
         None,
-        vec![culprit_core::FileIo {
+        vec![culprit_model::resources::FileIo {
             queued_read_ms: None,
 
             queued_write_ms: None,
@@ -2042,7 +2068,7 @@ fn slow_storage_on_sql_server() {
 
             maximum_size: None,
 
-            write_operation: Some(culprit_core::FileWriteOperation::Flush),
+            write_operation: Some(culprit_model::resources::FileWriteOperation::Flush),
             ..file("shop_log", db, FileKind::Log, (0.0, 0.0, 0.0), (20_000.0, 400_000.0))
         }],
     );
@@ -2050,14 +2076,14 @@ fn slow_storage_on_sql_server() {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlDatabase), owner).unwrap()
     };
     findings.extend(run("slow-storage", &s));
     {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(culprit_core::Platform::AzureSqlManagedInstance), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlManagedInstance), owner).unwrap()
     };
     findings.extend(run("slow-storage", &s));
     says(
@@ -2141,7 +2167,7 @@ caveat: Historical file statistics do not establish that this database's queries
 
 #[test]
 fn slow_storage_on_postgres_and_mysql() {
-    let pg = |kind: FileKind, scope: Option<FileScope>, reset: Option<&str>| culprit_core::FileIo {
+    let pg = |kind: FileKind, scope: Option<FileScope>, reset: Option<&str>| culprit_model::resources::FileIo {
         scope,
         stats_reset: reset.map(str::to_string),
         ..file("relation", "demo", kind, (5_000.0, 150_000.0, 5_000.0 * 8_192.0), (5_000.0, 150_000.0))
@@ -2267,7 +2293,7 @@ fn slow_storage_of_several_files_on_mysql() {
         vec![
             file("./shop/orders.ibd", "shop", FileKind::Data, (5_000.0, 150_000.0, 5_000.0 * 16_384.0), (0.0, 0.0)),
             file("./shop/items.ibd", "shop", FileKind::Data, (5_000.0, 150_000.0, 5_000.0 * 16_384.0), (0.0, 0.0)),
-            culprit_core::FileIo {
+            culprit_model::resources::FileIo {
                 queued_read_ms: None,
 
                 queued_write_ms: None,
@@ -2276,7 +2302,7 @@ fn slow_storage_of_several_files_on_mysql() {
 
                 maximum_size: None,
 
-                write_operation: Some(culprit_core::FileWriteOperation::Flush),
+                write_operation: Some(culprit_model::resources::FileWriteOperation::Flush),
                 ..file("./binlog.000001", "shop", FileKind::Log, (0.0, 0.0, 0.0), (5_000.0, 150_000.0))
             },
             file("./undo_001", "shop", FileKind::Log, (0.0, 0.0, 0.0), (5_000.0, 150_000.0)),
@@ -2325,7 +2351,7 @@ caveat: Historical file statistics do not establish that this database's queries
 
 // ── replica-lag ────────────────────────────────────────────────────────────────────────────────────
 
-fn lagging(name: &str, version: Option<&str>, replicas: Vec<culprit_core::Replica>) -> Vec<OwnedFinding> {
+fn lagging(name: &str, version: Option<&str>, replicas: Vec<culprit_model::resources::Replica>) -> Vec<OwnedFinding> {
     let mut s = fixture(name);
     if let Some(v) = version {
         s.server.version = v.into();
@@ -2335,22 +2361,28 @@ fn lagging(name: &str, version: Option<&str>, replicas: Vec<culprit_core::Replic
 }
 
 /// A replica as the engine words its state (streaming, a WAL receiver's status).
-fn replica(name: &str, role: culprit_core::ReplicaRole, state: &str) -> culprit_core::Replica {
-    culprit_core::Replica { state: Some(state.into()), ..culprit_core::Replica::new(name, role) }
+fn replica(name: &str, role: culprit_model::resources::ReplicaRole, state: &str) -> culprit_model::resources::Replica {
+    culprit_model::resources::Replica {
+        state: Some(state.into()),
+        ..culprit_model::resources::Replica::new(name, role)
+    }
 }
 
 /// A replica in a condition its provider established, said from the catalog.
 fn stood(
     name: &str,
-    role: culprit_core::ReplicaRole,
-    condition: culprit_core::ReplicaCondition,
-) -> culprit_core::Replica {
-    culprit_core::Replica { condition, ..culprit_core::Replica::new(name, role) }
+    role: culprit_model::resources::ReplicaRole,
+    condition: culprit_model::resources::ReplicaCondition,
+) -> culprit_model::resources::Replica {
+    culprit_model::resources::Replica { condition, ..culprit_model::resources::Replica::new(name, role) }
 }
 
 #[test]
 fn replicas_stopped_with_unknown_intent_or_native_error() {
-    use culprit_core::{Replica, ReplicaCondition as C, ReplicaRole::Replica as Sends, ReplicaRole::ThisServer};
+    use culprit_model::resources::{
+        Replica, ReplicaCondition as C,
+        ReplicaRole::{Replica as Sends, ThisServer},
+    };
     let mut findings = lagging(
         "mysql-demo",
         None,
@@ -2421,7 +2453,10 @@ verify: Re-scan: the lag should be seconds."#,
 
 #[test]
 fn replicas_behind() {
-    use culprit_core::{Replica, ReplicaRole::Replica as Sends, ReplicaRole::ThisServer};
+    use culprit_model::resources::{
+        Replica,
+        ReplicaRole::{Replica as Sends, ThisServer},
+    };
     const GB: f64 = 1024.0 * 1024.0 * 1024.0;
     let mut findings = lagging(
         "postgres-demo",
@@ -2443,7 +2478,7 @@ fn replicas_behind() {
         vec![Replica {
             lag_seconds: Some(700.0),
             delay_seconds: Some(3_600.0),
-            ..stood("from 10.0.0.5", ThisServer, culprit_core::ReplicaCondition::Replicating)
+            ..stood("from 10.0.0.5", ThisServer, culprit_model::resources::ReplicaCondition::Replicating)
         }],
     ));
     findings.extend(lagging(
@@ -2512,12 +2547,12 @@ verify: Re-scan: the lag should be seconds."#,
 
 #[test]
 fn inactive_replication_slots() {
-    use culprit_core::{Replica, ReplicaRole::Slot};
+    use culprit_model::resources::{Replica, ReplicaRole::Slot};
     const GB: f64 = 1024.0 * 1024.0 * 1024.0;
     let slot = |name: &str, logical: bool, gb: f64| Replica {
         logical: Some(logical),
         lag_bytes: Some(gb * GB),
-        ..stood(name, Slot, culprit_core::ReplicaCondition::SlotInactive)
+        ..stood(name, Slot, culprit_model::resources::ReplicaCondition::SlotInactive)
     };
     let mut findings = lagging(
         "postgres-demo",
@@ -2607,7 +2642,7 @@ verify: Re-read this exact slot's activity and native WAL positions, and confirm
 
 #[test]
 fn a_native_lost_slot_is_reported_without_a_size_or_inactivity_inference() {
-    use culprit_core::{Replica, ReplicaRole::Slot};
+    use culprit_model::resources::{Replica, ReplicaRole::Slot};
     let findings = lagging(
         "postgres-demo",
         None,
@@ -2640,7 +2675,7 @@ fn large(name: &str, table: &str, columns: &[(&str, &str)]) -> Snapshot {
     let (schema, table) = (t.schema.clone(), t.name.clone());
     s.columns.retain(|c| c.table != table);
     for (ordinal, (name, data_type)) in columns.iter().enumerate() {
-        s.columns.push(culprit_core::ColumnInfo {
+        s.columns.push(culprit_model::catalog::ColumnInfo {
             schema: schema.clone(),
             table: table.clone(),
             name: (*name).into(),
@@ -2768,7 +2803,7 @@ fn json_columns_on_large_postgres_tables() {
     {
         s.tables.iter_mut().find(|t| t.name == table).unwrap().rows = Some(rows);
         for (i, column) in columns.into_iter().enumerate() {
-            s.columns.push(culprit_core::ColumnInfo {
+            s.columns.push(culprit_model::catalog::ColumnInfo {
                 schema: "public".into(),
                 table: table.into(),
                 name: column.into(),
@@ -3165,7 +3200,11 @@ verify: Re-scan after building `ix_customers_created_at_brin`: verify time-range
 
 #[test]
 fn sharing_keeps_a_builtin_findings_recorded_sequence_name() {
-    use culprit_core::{CatalogObjectRef, ResolvedSnapshot, SubjectKind, operations::SequenceCapacity};
+    use culprit_core::ResolvedSnapshot;
+    use culprit_model::{
+        finding::{CatalogObjectRef, SubjectKind},
+        resources::SequenceCapacity,
+    };
 
     let mut snapshot = fixture("postgres-demo");
     let name = r#"public.order_numbers "quoted-identifier""#;
@@ -3187,9 +3226,12 @@ fn sharing_keeps_a_builtin_findings_recorded_sequence_name() {
     assert_eq!(finding.facts.catalog_refs.as_slice(), std::slice::from_ref(&link));
     assert!(snapshot.tables.iter().all(|table| table.qualified() != name));
     for roster in [
-        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
-        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL])
-            .unwrap(),
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
+        culprit_portable_roster::builtin_subset(&[
+            culprit_portable_roster::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::MYSQL,
+        ])
+        .unwrap(),
     ] {
         let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let shared = culprit_core::redact::redact_finding_in(finding, &checked).unwrap();
@@ -3201,9 +3243,11 @@ fn sharing_keeps_a_builtin_findings_recorded_sequence_name() {
     let mut forged = finding.clone();
     forged.subject.kind = SubjectKind::Table;
     forged.facts.table = Some(name.into());
-    let roster =
-        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL])
-            .unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::MYSQL,
+    ])
+    .unwrap();
     let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = culprit_core::redact::redact_finding_in(&forged, &checked).unwrap();
     assert_eq!(shared.subject.name, "…");
@@ -3225,7 +3269,7 @@ fn sharing_keeps_a_builtin_findings_recorded_sequence_name() {
 
 #[test]
 fn sequences_near_their_bound() {
-    use culprit_core::operations::SequenceCapacity;
+    use culprit_model::resources::SequenceCapacity;
     let sequence = |name: &str, current: &str, allocated: bool, table: Option<&str>| SequenceCapacity {
         name: name.into(),
         table: table.map(str::to_string),
@@ -3276,9 +3320,9 @@ fn int32_primary_keys_on_huge_tables() {
     for (table, rows) in [("orders", 150_000_000.0), ("customers", 600_000_000.0)] {
         s.tables.iter_mut().find(|t| t.name == table).unwrap().rows = Some(rows);
         let pk = s.indexes.iter().find(|i| i.table == table && i.is_primary_key).expect("a primary key").clone();
-        let column = culprit_core::strip_direction(&pk.columns[0]).to_string();
+        let column = culprit_model::dialect::grammar::strip_direction(&pk.columns[0]).to_string();
         s.columns.retain(|c| !(c.table == table && c.name == column));
-        s.columns.push(culprit_core::ColumnInfo {
+        s.columns.push(culprit_model::catalog::ColumnInfo {
             schema: "public".into(),
             table: table.into(),
             name: column,
@@ -3349,10 +3393,10 @@ verify: Re-scan after creating future partitions: shop.products's highest partit
 
 // ── lock-escalations ───────────────────────────────────────────────────────────────────────────────
 
-fn contention_owner() -> culprit_core::telemetry::SharedResourceIdentity {
-    use culprit_core::telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+fn contention_owner() -> culprit_model::identity::SharedResourceIdentity {
+    use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
     SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new("controlled-native-cluster"),
         native: NativeIdentity::new("controlled-native-member"),
@@ -3369,14 +3413,17 @@ fn escalated(table: &str, escalations: f64, lock_wait_ms: f64, started: Option<&
     for index in s.indexes.iter_mut().filter(|i| i.schema == schema && i.table == table) {
         index.contention = Some(culprit_core::IndexContention {
             source_owner: Some(owner.clone()),
-            reset: started.map_or(culprit_core::ResetMarker::Unknown, |at| culprit_core::ResetMarker::At(at.into())),
+            reset: started.map_or(culprit_model::time::ResetMarker::Unknown, |at| {
+                culprit_model::time::ResetMarker::At(at.into())
+            }),
             ..Default::default()
         });
     }
     let i = s.indexes.iter_mut().find(|i| i.table == table).expect("an index");
     i.contention = Some(culprit_core::IndexContention {
         source_owner: Some(owner),
-        reset: started.map_or(culprit_core::ResetMarker::Unknown, |at| culprit_core::ResetMarker::At(at.into())),
+        reset: started
+            .map_or(culprit_model::time::ResetMarker::Unknown, |at| culprit_model::time::ResetMarker::At(at.into())),
         lock_escalations: escalations,
         row_lock_waits: if lock_wait_ms > 0.0 { 10.0 } else { 0.0 },
         row_lock_wait_ms: lock_wait_ms,
@@ -3401,14 +3448,14 @@ fn ran(s: &mut Snapshot, id: &str, text: &str, runs: f64, rows: f64) {
 
 /// An earlier native point, with an optional different counter reset. Probe uptime does not qualify it.
 fn scanned_before(s: &mut Snapshot, hours: f64, table: &str, escalations: f64, reset_at: Option<&str>) {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     let mut before = s.clone();
     before.taken_at = iso_from_epoch(epoch_seconds(&s.taken_at).unwrap() - hours * 3600.0);
     for (position, i) in before.indexes.iter_mut().filter(|i| i.table == table && i.contention.is_some()).enumerate() {
         if let Some(c) = i.contention.as_mut() {
             c.lock_escalations = if position == 0 { escalations } else { 0.0 };
             if let Some(at) = reset_at {
-                c.reset = culprit_core::ResetMarker::At(at.into());
+                c.reset = culprit_model::time::ResetMarker::At(at.into());
             }
         }
     }

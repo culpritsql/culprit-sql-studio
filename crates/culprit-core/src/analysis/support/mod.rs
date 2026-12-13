@@ -5,14 +5,14 @@ pub(crate) use mssql::request_memory;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub(crate) use culprit_check_kit::statement_handle::write_targets_with;
 pub use handles::{
-    Handle, app_queries_in, first_verb, is_monitoring_query_in, is_monitoring_text, main_statement, mentions_word,
-    names_table, query_handle, query_handle_of, statement_handle, statement_handle_of, write_target_in,
-    writes_table_in,
+    app_queries_in, is_monitoring_query_in, is_monitoring_text, query_handle, query_handle_of, statement_handle,
+    statement_handle_of,
 };
 pub(crate) use handles::{
     app_queries_with_profile, check_monitoring_query, check_queries_touching, check_query_plan,
-    is_monitoring_query_for_check, write_targets_with,
+    is_monitoring_query_for_check,
 };
 
 #[cfg(test)]
@@ -30,15 +30,7 @@ use culprit_model::format;
 use culprit_model::key;
 use culprit_model::{EngineId, Severity};
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_check_kit::{
-    evidence::severity_for_recent_time,
-    index_findings::lower_set,
-    lock_advice::LockHolder,
-    predicate_columns::predicate_columns,
-    settings::{parse_epoch_seconds, setting_change as setting_change_in},
-    workload_finding::{QueryImpact, query_refs, window_phrase},
-};
+use culprit_check_kit::{lock_advice::LockHolder, workload_finding::QueryImpact};
 
 #[cfg(test)]
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
@@ -73,8 +65,8 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         | "query-family" => Some(ElapsedTimeExplanation::Direct),
         _ => None,
     };
-    let check = crate::CheckId::parse(check).expect("declared check ID");
-    let id = crate::FindingId::new(&check, key).expect("bounded finding subject key");
+    let check = culprit_model::CheckId::parse(check).expect("declared check ID");
+    let id = culprit_model::FindingId::new(&check, key).expect("bounded finding subject key");
     let facts =
         culprit_model::finding::FindingFacts { refine_role, signal_slot, explains_elapsed_time, ..Default::default() };
     Finding {
@@ -215,7 +207,7 @@ pub(crate) fn drop_large_includes_in(
     large_includes_in(snapshot, id, schema, table, include).map(|l| l.note(schema, table))
 }
 
-pub fn supports_online_index_in(snapshot: &Snapshot, profile: &crate::Profile) -> bool {
+pub fn supports_online_index_in(snapshot: &Snapshot, profile: &culprit_model::Profile) -> bool {
     culprit_check_kit::index_findings::supports_online_index_in(&snapshot.server, profile)
 }
 
@@ -227,7 +219,7 @@ pub fn create_filtered_index_sql_in(
     keys: &[String],
     include: &[String],
     filter: &str,
-    profile: &crate::Profile,
+    profile: &culprit_model::Profile,
 ) -> Option<culprit_model::AdviceSql> {
     let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
     culprit_check_kit::index_findings::create_filtered_index_sql_in(
@@ -247,7 +239,7 @@ pub fn drop_index_for_snapshot_in(
     schema: &str,
     table: &str,
     index: &str,
-    profile: &crate::Profile,
+    profile: &culprit_model::Profile,
 ) -> Option<culprit_model::AdviceSql> {
     let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
     culprit_check_kit::index_findings::drop_index_for_table_in(kind, schema, table, index, profile)
@@ -257,14 +249,20 @@ pub fn counter_days(snapshot: &Snapshot) -> Option<f64> {
     culprit_check_kit::settings::counter_days(snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours))
 }
 
-pub fn how_many_in(snapshot: &Snapshot, total: f64, days: f64, noun: &str, engine: crate::EngineAccess) -> String {
+pub fn how_many_in(
+    snapshot: &Snapshot,
+    total: f64,
+    days: f64,
+    noun: &str,
+    engine: culprit_model::engine_access::EngineAccess,
+) -> String {
     let per_day = counters_measure_a_day_in(snapshot, days, engine.profile());
     counter_period_in(snapshot, engine).how_many(total, days, noun, per_day)
 }
 
 pub(crate) fn counter_period_in(
     snapshot: &Snapshot,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> culprit_check_kit::counter_period::CounterPeriod {
     culprit_check_kit::settings::CounterClock::observed(
         &snapshot.server,
@@ -276,7 +274,7 @@ pub(crate) fn counter_period_in(
     .period()
 }
 
-pub fn counters_measure_a_day_in(snapshot: &Snapshot, days: f64, profile: &crate::Profile) -> bool {
+pub fn counters_measure_a_day_in(snapshot: &Snapshot, days: f64, profile: &culprit_model::Profile) -> bool {
     culprit_check_kit::settings::counters_measure_a_day(&snapshot.server, snapshot.workload.as_ref(), days, profile)
 }
 
@@ -290,7 +288,7 @@ pub fn counters_may_be_reset(snapshot: &Snapshot) -> bool {
     })
 }
 
-pub fn counters_may_be_reset_in(snapshot: &Snapshot, profile: &crate::Profile) -> bool {
+pub fn counters_may_be_reset_in(snapshot: &Snapshot, profile: &culprit_model::Profile) -> bool {
     culprit_check_kit::settings::statement_counters_may_have_reset(
         &snapshot.server,
         snapshot.workload.as_ref(),
@@ -308,7 +306,7 @@ fn watched_days(snapshot: &Snapshot) -> Option<f64> {
     })
 }
 
-pub fn watched_days_in(snapshot: &Snapshot, profile: &crate::Profile) -> Option<f64> {
+pub fn watched_days_in(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Option<f64> {
     culprit_check_kit::settings::watched_days(
         &snapshot.server,
         snapshot.workload.as_ref(),
@@ -321,7 +319,7 @@ pub fn watched_days_in(snapshot: &Snapshot, profile: &crate::Profile) -> Option<
     )
 }
 
-pub fn since_phrase_in(snapshot: &Snapshot, engine: crate::EngineAccess) -> String {
+pub fn since_phrase_in(snapshot: &Snapshot, engine: culprit_model::engine_access::EngineAccess) -> String {
     culprit_check_kit::settings::since_phrase(
         &snapshot.server,
         snapshot.workload.as_ref(),
@@ -384,17 +382,21 @@ pub fn counter_rate_per_day(snapshot: &Snapshot, total: f64) -> Option<f64> {
     culprit_check_kit::settings::counter_rate_per_day(snapshot.pressure.as_ref().and_then(|p| p.uptime_hours), total)
 }
 
-pub fn counter_days_since(snapshot: &Snapshot, reset: &crate::ResetMarker) -> Option<f64> {
+pub fn counter_days_since(snapshot: &Snapshot, reset: &culprit_model::time::ResetMarker) -> Option<f64> {
     culprit_check_kit::settings::counter_days_since(reset, &snapshot.taken_at)
 }
 
-pub fn counter_rate_per_day_since(snapshot: &Snapshot, total: f64, reset: &crate::ResetMarker) -> Option<f64> {
+pub fn counter_rate_per_day_since(
+    snapshot: &Snapshot,
+    total: f64,
+    reset: &culprit_model::time::ResetMarker,
+) -> Option<f64> {
     culprit_check_kit::settings::counter_rate_per_day_since(total, reset, &snapshot.taken_at)
 }
 
 #[cfg(test)]
-fn setting_change(server: &crate::ServerInfo, name: &str, value: &str) -> crate::SettingChange {
-    setting_change_in(server, name, &culprit_model::SettingValue::user(value), {
+fn setting_change(server: &culprit_model::ServerInfo, name: &str, value: &str) -> culprit_model::SettingChange {
+    culprit_check_kit::settings::setting_change(server, name, &culprit_model::SettingValue::user(value), {
         let engine_id = server.engine.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
@@ -411,23 +413,27 @@ fn log_next_waits(snapshot: &Snapshot, slow_ms: Option<f64>) -> LockHolder {
 }
 
 #[cfg(test)]
-pub fn log_next_waits_in(snapshot: &Snapshot, slower_than: Option<f64>, profile: &crate::Profile) -> LockHolder {
+pub fn log_next_waits_in(
+    snapshot: &Snapshot,
+    slower_than: Option<f64>,
+    profile: &culprit_model::Profile,
+) -> LockHolder {
     log_lock_waits(&snapshot.server, &snapshot.settings, slower_than, profile)
 }
 
 // Cut 5: moves to engine knowledge dispatch (Postgres / MySQL lock capture).
 pub(crate) fn log_lock_waits(
-    server: &crate::ServerInfo,
+    server: &culprit_model::ServerInfo,
     settings: &[culprit_model::catalog::Setting],
     slower_than: Option<f64>,
-    profile: &crate::Profile,
+    profile: &culprit_model::Profile,
 ) -> LockHolder {
-    use crate::engines::LockCapture;
+    use culprit_model::LockCapture;
     let Ok(policy) = profile.server_policy(server) else {
         return LockHolder { lead: String::new(), sql: None };
     };
     match profile.lock_history(policy).capture {
-        LockCapture::Existing(message) => LockHolder { lead: crate::i18n::t(message, &[]), sql: None },
+        LockCapture::Existing(message) => LockHolder { lead: culprit_model::i18n::t(message, &[]), sql: None },
         LockCapture::LogLockWaits => {
             culprit_postgres_knowledge::lock_capture::log_next_waits(server, settings, slower_than, profile)
         }
@@ -450,7 +456,7 @@ pub fn find_lock_holder_in(
     snapshot: &Snapshot,
     q: &QueryStat,
     waits: Option<f64>,
-    profile: &crate::Profile,
+    profile: &culprit_model::Profile,
 ) -> LockHolder {
     culprit_check_kit::lock_advice::words(
         lock_advice(snapshot, q, waits),

@@ -1,8 +1,6 @@
 use super::{MssqlBinding, bind_source_metrics};
-use culprit_core::{
-    Result,
-    telemetry::{CollectionRequest, TelemetrySource},
-};
+use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
+use culprit_model::error::Result;
 use culprit_mssql_provider::CatalogRead;
 impl MssqlBinding {
     pub(super) fn catalog_source(

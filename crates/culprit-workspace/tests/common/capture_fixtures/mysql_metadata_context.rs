@@ -2,29 +2,36 @@
 #[cfg(test)]
 use super::MysqlPrerequisite;
 #[cfg(test)]
-use super::NativeIdentity;
-#[cfg(test)]
 use super::SourceReadPrerequisite;
+use super::{
+    ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivitySessionContext,
+    ActivityWait, CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode, DiagnosticSignal, ExportedRecord,
+    MetadataLockContextDescription, MetadataLockContextReceipt, MysqlSessionContext, SessionNativeContext,
+    SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord,
+    observe_diagnostic_activity,
+};
+use crate::capture_fixtures::{
+    Recovery,
+    activity::activity_observation,
+    session_census::{SessionCensusCase, session_census_evidence},
+};
 use culprit_core::telemetry::MysqlQuestion;
 use culprit_core::{LockWait, blocking::*};
 use culprit_model::MeasurementScope;
-use {
-    super::{
-        ActivityBlockingFocusResult, ActivityClient, ActivityCounters, ActivityFrameEvidence, ActivityFrameRow,
-        ActivityKey, ActivityObservation, ActivityPolicy, ActivityPopulation, ActivityScopeBasis,
-        ActivitySessionContext, ActivitySnapshotDescription, ActivityWait, BlockingClosureDescription,
-        BlockingClosureStatus, BlockingRequestState, CollectionDescription, DefinitionPayload, DiagnosticActivityRow,
-        DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, ExportedRecord, FocusedRequestBinding,
-        FocusedRequestMembership, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MetadataLockContextDescription,
-        MetadataLockContextReceipt, MysqlSessionContext, NativeActivityIdentity, NativeReadContext, PayloadUnavailable,
-        SessionNativeContext, SourceContinuity, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
-        SourceReadQuestion, StateSourceCoverage, TelemetryRecord, digest, observe_diagnostic_activity,
-    },
-    crate::capture_fixtures::{
-        Recovery,
-        activity::activity_observation,
-        session_census::{SessionCensusCase, session_census_evidence},
-    },
+#[cfg(test)]
+use culprit_model::identity::NativeIdentity;
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, DiagnosticEvidenceRef, MAX_BLOCKING_LOOKUPS,
+    MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
+    activity::{ActivityCounters, BlockingClosureDescription, BlockingClosureStatus},
+    collector_fleet::ActivityPolicy,
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetadataLockContextCase {
@@ -129,7 +136,7 @@ pub fn metadata_lock_context_result(
     execution: &SourceReadExecutionScope,
     case: MetadataLockContextCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
     use MetadataLockContextCase::*;
     let original = focus.metadata_lock_request().unwrap();
     let mut root = original.original.clone();
@@ -137,7 +144,7 @@ pub fn metadata_lock_context_result(
     let holder = actor(703, true);
     gate.statement = DefinitionPayload::sql_with_grammar(
         "ALTER TABLE db.items ADD COLUMN note varchar(20) DEFAULT 'mdl-private-canary'",
-        roster.require(&culprit_core::engine_ids::MYSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().grammar(),
     );
     if case == MissingSql {
         gate.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
@@ -262,10 +269,10 @@ pub fn metadata_lock_context_result(
     (source, rows.into_iter().map(TelemetryRecord::from).collect())
 }
 fn actor(id: u32, idle: bool) -> ActivityObservation {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
     let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT id FROM db.items WHERE token='mdl-private-canary'",
-        roster.require(&culprit_core::engine_ids::MYSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().grammar(),
     ));
     actor.key = ActivityKey {
         session: NativeActivityIdentity { id: id.to_string(), generation: (id + 300).to_string() },
@@ -360,16 +367,15 @@ pub fn assert_metadata_lock_context_capture(
 
 #[cfg(test)]
 mod original_statement_controls {
-    use {
-        super::{
-            DefinitionPayload, DiagnosticSignal, MysqlPrerequisite, MysqlQuestion, NativeIdentity, SourceReadFocus,
-            SourceReadPrerequisite, SourceReadQuestion, TelemetryRecord,
-        },
-        crate::capture_fixtures::mysql_metadata_context::metadata_lock_original,
+    use super::{
+        DiagnosticSignal, MysqlPrerequisite, MysqlQuestion, SourceReadFocus, SourceReadPrerequisite,
+        SourceReadQuestion, TelemetryRecord,
     };
+    use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
+    use culprit_model::{identity::NativeIdentity, plan::DefinitionPayload};
     #[test]
     fn native_lock_signal_uses_its_exact_original_focus_and_receipt_without_a_second_statement_token() {
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
         let original = metadata_lock_original();
         assert!(
             matches!(&original.episode.signal,DiagnosticSignal::LockWait {key} if key==&original.focus.metadata_lock_request().unwrap().original.key)
@@ -389,7 +395,7 @@ mod original_statement_controls {
         let TelemetryRecord::Activity(actor) = &mut row.record else { panic!() };
         actor.statement = DefinitionPayload::sql_with_grammar(
             "SELECT id FROM db.other_items WHERE id=99",
-            roster.require(&culprit_core::engine_ids::MYSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().grammar(),
         );
         assert!(
             SourceReadFocus::from_followup_input(

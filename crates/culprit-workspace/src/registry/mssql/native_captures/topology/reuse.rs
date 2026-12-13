@@ -1,9 +1,12 @@
 //! An owned index rebuild withdraws the native mapping while the original quiet capture stays replayable.
+
 use super::*;
-use culprit_core::SourceOutcome;
+use culprit_model::coverage::SourceOutcome;
+use culprit_model::{coverage::SourceState, error::Result, error_detail::CollectionStop, time::ObservationBounds};
 use culprit_mssql_provider::native_test_support::{
     REBUILD_FIXTURE_DISPATCH_CAP, REBUILD_READER_QUERIES, REBUILD_TOTAL_QUERIES, shutdown_state,
 };
+use culprit_protocol::SourceShutdown;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
@@ -23,13 +26,13 @@ fn quiet_report(original: &super::super::Captured) -> Result<culprit_core::PageW
     culprit_core::analysis::page_waits::explain(
         &[],
         Some(&SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse(&source.source).expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse(&source.source).expect("a valid source identifier"),
             state: source.state,
             reason: None,
         }),
         None,
-        culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL)?,
+        culprit_model::engine_access::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL)?,
         ),
     )
 }
@@ -81,7 +84,7 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
             "original_mapping_refused_at_both_new_points":true,"original_quiet_capture_and_report_unchanged":true,
             "native_page_wait_proved":false,"native_holder_proved":false,"page_aba_excluded":false,
         }))?;
-        Ok::<_,culprit_core::Error>(())
+        Ok::<_,culprit_model::error::Error>(())
     }).catch_unwind().await;
     let settled = Box::pin(reader.close()).await;
     let queries = settled.queries;

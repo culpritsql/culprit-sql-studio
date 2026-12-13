@@ -5,10 +5,8 @@ use crate::telemetry::{
     MAX_MSSQL_CURRENT_TYPE_PARAMETERS, MAX_MSSQL_CURRENT_TYPES, MssqlCurrentTableType, MssqlCurrentTypeColumn,
     MssqlCurrentTypeIndex, MssqlCurrentTypeModule, MssqlCurrentTypeParameter, MssqlCurrentTypeSchema,
 };
-use crate::{
-    BuiltinPlanExt,
-    telemetry::{MssqlCatalogIndexColumn, MssqlObjectIdentity},
-};
+use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
+use culprit_portable_roster::BuiltinPlanExt;
 
 pub(crate) fn schema() -> MssqlCurrentTypeSchema {
     MssqlCurrentTypeSchema {
@@ -244,10 +242,13 @@ fn a_current_schema_does_not_rewrite_or_supply_original_declarations() {
 
 #[test]
 fn saved_companion_preserves_valid_current_schema_and_refuses_invalid_context() {
-    let mut plan = crate::Plan::new(crate::plan::plan_fixture(crate::engine_ids::MSSQL)).unwrap();
+    let mut plan = culprit_portable_roster::BuiltinPlan::new(crate::plan::plan_fixture(
+        culprit_portable_roster::engine_ids::MSSQL,
+    ))
+    .unwrap();
     plan.set_current_type_schema(Some(Box::new(schema()))).unwrap();
     let encoded = serde_json::to_value(&plan).unwrap();
-    let decoded: crate::Plan = serde_json::from_value(encoded.clone()).unwrap();
+    let decoded: culprit_portable_roster::BuiltinPlan = serde_json::from_value(encoded.clone()).unwrap();
     assert_eq!(decoded.mssql_facts(), plan.mssql_facts());
     for case in ["empty-types", "partial-unavailable"] {
         let mut invalid = encoded.clone();
@@ -256,6 +257,6 @@ fn saved_companion_preserves_valid_current_schema_and_refuses_invalid_context() 
             "empty-types" => schema["types"] = serde_json::json!([]),
             _ => schema["status"] = "restricted".into(),
         }
-        assert!(serde_json::from_value::<crate::Plan>(invalid).is_err(), "{case}");
+        assert!(serde_json::from_value::<culprit_portable_roster::BuiltinPlan>(invalid).is_err(), "{case}");
     }
 }

@@ -1,8 +1,10 @@
 //! Selected lock closure reuses Live's native reader; healthy Activity capture never calls it.
+
 use super::*;
 #[cfg(test)]
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_blocking};
+use culprit_model::error::Result;
 #[cfg(test)]
 use culprit_pgwire_host::NativeRead;
 use culprit_postgres_provider::capture::BlockingRequest;
@@ -52,7 +54,7 @@ fn selected(request: &CollectionRequest) -> Result<BlockingRequest> {
     let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
         return Err(invalid());
     };
-    if focus.target.engine() != culprit_core::engine_ids::POSTGRES {
+    if focus.target.engine() != culprit_portable_roster::engine_ids::POSTGRES {
         return Err(invalid());
     }
     culprit_postgres_provider::capture::blocking_pid(&focus.original.key.session.id)?;
@@ -85,7 +87,7 @@ async fn capture_with_profile<R: NativeRead>(
     port: u16,
     request: &CollectionRequest,
     profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::dialect::grammar::GrammarProfile,
 ) -> Result<FrozenObservation> {
     if let Some(profile) = profile {
         profile.ensure_active()?;

@@ -1,13 +1,20 @@
 //! Exact-count native populations for shared transport and pure runtime-analysis conformance.
 use super::{
-    CollectionDescription, DefinitionPayload, ExportedRecord, MeasurementValue, NativeDefinitionReference,
-    NativeIdentity, NativeMeasurementKey, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,
-    NativeQueryIdentityExt, PayloadUnavailable, PlanDefinition, QueryDefinition, RuntimeMeasurement, RuntimeMetric,
-    RuntimeMetricKey, RuntimeMetricUnit, SourceObservation, StatementOrigin, StatementReferences, TelemetryRecord,
-    WaitCaptureState, WaitMeasurement,
+    CollectionDescription, ExportedRecord, NativePlanIdentityExt, NativeQueryIdentityExt, PlanDefinition,
+    QueryDefinition, RuntimeMeasurement, SourceObservation, TelemetryRecord,
 };
-use culprit_core::QueryVariantFamily;
 use culprit_core::evidence::EvidenceCapture;
+use culprit_model::workload::QueryVariantFamily;
+use culprit_model::{
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
+    plan::{DefinitionPayload, PayloadUnavailable},
+    runtime_measurement::{
+        MeasurementValue, NativeDefinitionReference, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey,
+        RuntimeMetricUnit, StatementReferences, WaitMeasurement,
+    },
+    workload::StatementOrigin,
+};
+use culprit_protocol::wait_semantics::WaitCaptureState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueryCohortCase {

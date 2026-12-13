@@ -1,12 +1,13 @@
 //! Synthetic original change-feed points; these do not attest native support or collection cost.
 use super::{
-    CollectionDescription, CollectionStop, MSSQL_CHANGE_FEED_ERRORS_SOURCE, MSSQL_CHANGE_FEED_SCANS_SOURCE,
+    CollectionDescription, MSSQL_CHANGE_FEED_ERRORS_SOURCE, MSSQL_CHANGE_FEED_SCANS_SOURCE,
     MSSQL_CHANGE_FEED_STATUS_SOURCE, MssqlChangeCaptureFamily, MssqlChangeFeedAvailability, MssqlChangeFeedData,
-    MssqlChangeFeedError, MssqlChangeFeedObservation, MssqlChangeFeedScanSession, SnapshotDataset, SourceContinuity,
-    SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, valid_change_capture_header,
+    MssqlChangeFeedError, MssqlChangeFeedObservation, MssqlChangeFeedScanSession, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, valid_change_capture_header,
 };
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::ErrorCode;
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeFeedCase {
     ProgressAndError,

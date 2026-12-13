@@ -24,7 +24,7 @@ pub fn bind_agent_inventory(read: AgentInventory) -> MssqlAgentJobsSnapshot {
     }
 }
 
-pub fn require_agent_selection(request: &crate::telemetry::CollectionRequest) -> crate::Result<()> {
+pub fn require_agent_selection(request: &crate::telemetry::CollectionRequest) -> culprit_model::error::Result<()> {
     use crate::telemetry::{CollectionSelection, SnapshotDataset};
     request.validate()?;
     if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Jobs) {
@@ -37,7 +37,9 @@ pub fn bind_agent_capture<W: Send + 'static>(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = AgentInventory, Work = W>>,
     request: &crate::telemetry::CollectionRequest,
     work: fn(W) -> crate::telemetry::ReadWorkMetrics,
-) -> crate::Result<crate::read_adapter::FrozenSource<crate::read_adapter::BoundFrozenReader<AgentInventory, W>>> {
+) -> culprit_model::error::Result<
+    crate::read_adapter::FrozenSource<crate::read_adapter::BoundFrozenReader<AgentInventory, W>>,
+> {
     use crate::read_adapter::{BoundFrozenReader, FrozenSource};
     require_agent_selection(request)?;
     FrozenSource::new(BoundFrozenReader::new(reader, bind_agent_read, work), request)
@@ -46,8 +48,9 @@ pub fn bind_agent_capture<W: Send + 'static>(
 fn bind_agent_read(
     read: AgentInventory,
     request: &crate::telemetry::CollectionRequest,
-) -> crate::Result<crate::read_adapter::FrozenObservation> {
+) -> culprit_model::error::Result<crate::read_adapter::FrozenObservation> {
     use crate::telemetry::*;
+    use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
     let read = bind_agent_inventory(read);
     let description = CollectionDescription {
         target: read.context.target,

@@ -2,7 +2,8 @@
 use culprit_model::{Engine, Result, Roster, error_detail::DeliveryProblem};
 use culprit_protocol::ReportParts;
 
-use crate::{DatabaseIdentity, Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
+use crate::{Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
+use culprit_model::identity::DatabaseIdentity;
 
 pub struct RetainedReportParts;
 

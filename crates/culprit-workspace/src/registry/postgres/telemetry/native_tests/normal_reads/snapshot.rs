@@ -1,9 +1,11 @@
 //! One owned child database isolates the native snapshot's one-plan positive from other tests' workload ranks.
 use super::{case, specification};
 use crate::registry::postgres::PostgresBinding as PostgresProvider;
-use culprit_core::{ConnectionSpec, Result, SnapshotOptions, telemetry::SourceShutdown};
-use culprit_core::{Provider as _, engine_ids};
+use culprit_core::Provider as _;
+use culprit_model::{error::Result, snapshot_options::SnapshotOptions};
+use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::native_test_support::{actor::Actor, inspection::quote_ident};
+use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, time::Duration};
@@ -27,7 +29,7 @@ pub(super) async fn run() {
             let read = case::admitted(&cancellation, provider.0.acquire("owned-normal-readers", &options)).await?;
             let snapshot = culprit_core::SnapshotAcquisition::from_postgres(read, &options)?
                 .compose(provider.engine(), &culprit_postgres_provider::native_test_support::inspection::roster())?;
-            Ok::<_, culprit_core::Error>((server, Box::new(snapshot)))
+            Ok::<_, culprit_model::error::Error>((server, Box::new(snapshot)))
         })
         .catch_unwind(),
     )
@@ -138,7 +140,7 @@ impl SnapshotDatabase {
         workload.start_workload("SELECT sum(value) FROM public.native_plan_rows WHERE id>0".into())?;
         workload.settle().await?;
         if !workload.retire().await {
-            return Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
+            return Err(culprit_model::error_detail::CollectionStop::CancellationUnconfirmed.error());
         }
         self.provider = Some(PostgresProvider::new(&selected)?);
         Ok(())

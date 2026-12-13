@@ -1,14 +1,17 @@
 //! Controlled original node populations for source-free conformance, never native/production-cost proof.
-use culprit_core::telemetry::MssqlDataset;
-use std::collections::BTreeMap;
-use {
-    super::{
-        CollectionDescription, MSSQL_NUMA_NODES_SOURCE, MeasurementValue, MssqlNativeFieldKind, MssqlNumaNodeKind,
-        MssqlNumaNodePoint, NativeCounterSample, NativeCounterSet, NativeIdentity, SnapshotDataset, SourceObservation,
-        StateSourceCoverage, TelemetryRecord, numa_node_header_is_valid,
-    },
-    crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence},
+use super::{
+    CollectionDescription, MSSQL_NUMA_NODES_SOURCE, MssqlNativeFieldKind, MssqlNumaNodeKind, MssqlNumaNodePoint,
+    SnapshotDataset, SourceObservation, TelemetryRecord, numa_node_header_is_valid,
 };
+use crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence};
+use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{NativeCounterSample, NativeCounterSet},
+    runtime_measurement::MeasurementValue,
+};
+use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NumaNodeCase {
     Exact,

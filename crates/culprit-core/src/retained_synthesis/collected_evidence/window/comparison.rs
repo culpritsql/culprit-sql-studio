@@ -2,11 +2,12 @@
 use super::{
     BTreeMap, Changes, CollectedComparisonGap, CollectedQueryPopulation, CollectedWindowComparison, OriginalProjection,
     Part, PlanVariant, PreparedPopulation, PublishedResourceWindow, QueryStat, Result, RetainedAccess, TimelineSource,
-    canonical_time, invalid, merge, selection, validation,
+    invalid, merge, selection, validation,
 };
-use crate::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
 use crate::evidence::NativeProjection;
+use culprit_model::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
 use culprit_model::locate_error;
+use culprit_model::time::canonical_time;
 use culprit_model::{derived_diagnosis::runtime::CapturedTotals, native_counters::MAX_EXACT_COUNT};
 
 const COMPARISON_RULES_VERSION: &str = "native-interval-comparison-1";
@@ -84,8 +85,8 @@ impl PeriodSelection {
     ) -> Result<Self> {
         let first = validation::time(&observed.from)?;
         let end = validation::time(&observed.until)?;
-        let requested = crate::changes::resolve(
-            &crate::changes::ChangeRequest::default(),
+        let requested = culprit_model::changes::resolve(
+            &culprit_model::changes::ChangeRequest::default(),
             (first.timestamp_millis() as f64 / 1000.0, end.timestamp_millis() as f64 / 1000.0),
         )?;
         let boundaries = parts.iter().map(|part| part.from).chain(std::iter::once(end)).collect::<Vec<_>>();
@@ -207,7 +208,7 @@ fn query_periods(
             ..Default::default()
         };
         if earlier.is_none() || later.is_none() {
-            query.untracked = Some(crate::t!("core.changes.reason.native_intervals"));
+            query.untracked = Some(culprit_model::t!("core.changes.reason.native_intervals"));
             gaps.push(CollectedComparisonGap::QueryMissingFromPeriod { query_id: id.into() });
         }
         if let Some((before, after)) = earlier.zip(later) {

@@ -1,9 +1,24 @@
 use super::*;
-use culprit_core::collected_analysis::CollectedAnalysisLimit as Limit;
-#[cfg(test)]
-use culprit_core::engine_ids;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_model::derived_diagnosis::CollectedAnalysisLimit as Limit;
+use culprit_model::{
+    MeasurementScope,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedDisplayContext, DerivedOutputCoverage, DerivedOutputGap},
+    identity::NativeQueryIdentity,
+    key,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+    time::{ResetMarker, canonical_time},
+    workload::StatementOrigin,
+};
+#[cfg(test)]
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionStatus, StatementCounter, StatementCounterSample,
+    derived_diagnosis::{DerivedFindingAssessment, DerivedFindingScope},
+};
 
 use crate::capture_fixtures::ReadOnlyFixture;
 use crate::capture_fixtures::settings_findings::SettingsFindingCase;
@@ -139,7 +154,7 @@ async fn canonical_pg_counter_point_has_explicit_application_analysis_gaps_and_n
         output.description.output_coverage.findings,
         DerivedOutputCoverage::ContextUnavailable { reason: DerivedOutputGap::AnalysisSourceUnavailable }
     ));
-    assert!(output.description.limitations().contains(&culprit_core::t!("view.synthesis.limit.analysis_source")));
+    assert!(output.description.limitations().contains(&culprit_model::t!("view.synthesis.limit.analysis_source")));
     assert_eq!(serde_json::to_vec(capture.source()).unwrap(), original);
     let serialized = serde_json::to_string(&output).unwrap();
     for private in ["fixture.invalid", "native-pg-system", "native-pg-member"] {
@@ -205,7 +220,7 @@ async fn automatic_completed_counter_capture_seals_its_assessment_through_the_ex
         outbox::CompletedCaptureBudget,
         synthesis::{AutomaticSynthesis, SynthesisTurn},
     };
-    use culprit_core::limits::OperationGuard;
+    use culprit_model::limits::OperationGuard;
     let policy = ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "automatic-counter-assessment-1",
@@ -694,7 +709,7 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
         outbox::CompletedCaptureBudget,
         synthesis::{AutomaticSynthesis, SynthesisTurn},
     };
-    use culprit_core::limits::OperationGuard;
+    use culprit_model::limits::OperationGuard;
 
     let policy = ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),

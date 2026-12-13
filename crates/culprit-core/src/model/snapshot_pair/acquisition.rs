@@ -1,10 +1,12 @@
 use culprit_clickhouse_knowledge::evidence::ClickHouseAcquisition;
 use culprit_sqlite_knowledge::scan::SqliteAcquisition;
 
-use crate::{
-    EngineId, EngineOwners, OwnerVisitor, QueryNative, ResolvedEngine, ResolvedServer, ResolvedSnapshot, Result,
-    Roster, SnapshotDraft, SnapshotNative, WorkloadNative, engine_ids, telemetry::CollectionStop,
+use crate::{QueryNative, ResolvedSnapshot, SnapshotDraft, SnapshotNative, WorkloadNative};
+use culprit_model::{
+    EngineId, EngineOwners, OwnerVisitor, ResolvedEngine, ResolvedServer, Roster, error::Result,
+    error_detail::CollectionStop,
 };
+use culprit_portable_roster::engine_ids;
 
 use super::Snapshot;
 
@@ -120,7 +122,7 @@ fn require_source_ownership(native: &SnapshotNative) -> Result<()> {
     OwnerVisitor::walk(&claims, &mut |id| id == owner).map_err(|_| CollectionStop::InvalidPage.error())
 }
 
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 struct SourceNativeClaims<'a, T: EngineOwners<EngineId>> {
     owner: &'a EngineId,

@@ -1,6 +1,11 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    plan::{DefinitionPayload, digest},
+};
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::capture_fixtures::object_definitions::page_server_io::{
     PageServerIoCase as Case, page_server_io_evidence,
 };
@@ -85,7 +90,7 @@ async fn page_server_statement_scope_and_native_body_tampering_fail_before_recov
         let error = read(&fixture, true).await.unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{column}{pointer}"
         );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
@@ -123,7 +128,7 @@ fn retained(record: &TelemetryRecord) -> &MssqlRetainedPlanDefinition {
     native
 }
 
-async fn read(fixture: &Fixture, recovery: bool) -> culprit_core::Result<EvidenceCapture> {
+async fn read(fixture: &Fixture, recovery: bool) -> culprit_model::error::Result<EvidenceCapture> {
     fixture
         .reader()
         .read_capture(

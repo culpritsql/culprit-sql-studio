@@ -1,7 +1,13 @@
 //! Native-group hints and selected reconciliation reuse the current journal and immutable artifact reader.
+
 use super::*;
 use culprit_core::telemetry::original_revision;
 use culprit_model::locate_error;
+use culprit_model::{
+    CaptureIdentity,
+    error_detail::{DeliveryProblem, OutboxProblem},
+};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, TelemetryStream};
 
 impl CaptureStore {
     pub(super) fn original_history_witness(&self) -> Result<crate::collector::outbox::OriginalHistoryWitness> {

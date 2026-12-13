@@ -15,7 +15,7 @@ impl FileReadObserver for FileObservation {
     }
 
     fn reader_started(&self) -> FileReadObservation {
-        let reader = self.0.reader(culprit_core::engine_ids::SQLITE);
+        let reader = self.0.reader(culprit_portable_roster::engine_ids::SQLITE);
         reader.setup_included();
         let observer = reader.observer();
         FileReadObservation {

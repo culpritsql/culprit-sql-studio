@@ -1,6 +1,7 @@
 //! Config shorthand changes no source authority or immutable native budget grammar.
-use super::{CollectionBudget, MonitoringPolicy};
+use super::CollectionBudget;
 use crate::telemetry::FleetInventory;
+use culprit_protocol::collector_fleet::MonitoringPolicy;
 use serde_json::json;
 
 fn inventory() -> serde_json::Value {

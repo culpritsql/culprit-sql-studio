@@ -33,7 +33,7 @@ fn many_rows_in_one_statement_are_said_in_each_engines_terms() {
 
 #[test]
 fn a_statements_average_without_a_workload_is_its_average() {
-    let mut s = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let q = s.workload.as_ref().unwrap().queries[0].clone();
     s.workload = None;
     let labels: Vec<String> = average_metrics(&s, &q).into_iter().map(|m| m.label).collect();

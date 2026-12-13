@@ -5,10 +5,10 @@ use super::{
 use crate::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    CollectionRequest, CollectionSelection, ExportedRecord, FocusedRecipeKind, MssqlObjectIdentity, RecipeSelector,
-    TelemetryRecord,
+    CollectionRequest, CollectionSelection, ExportedRecord, FocusedRecipeKind, RecipeSelector, TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 
 pub(super) fn target() -> MssqlColumnstoreTarget {
@@ -25,11 +25,17 @@ pub(super) fn target() -> MssqlColumnstoreTarget {
 }
 fn context() -> NativeReadContext {
     NativeReadContext {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "owned-db", "original.invalid", 1433, None)
-            .into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "owned-db",
+            "original.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("machine"),
                 native: NativeIdentity::new("native-member"),
@@ -118,7 +124,7 @@ fn native_scope_target_role_source_family_and_clock_contradictions_are_refused()
         match change {
             "vendor" => {
                 let CollectionTarget::Database(db) = &mut source.target else { panic!() };
-                db.engine = crate::engine_ids::POSTGRES;
+                db.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {

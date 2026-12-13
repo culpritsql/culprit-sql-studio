@@ -26,7 +26,7 @@ impl CatalogContext {
                 if let Some(projected_table) = crate::TableStat::from_mssql_catalog(table.as_ref().clone()) {
                     crate::retained_synthesis::collected_evidence::record_provenance(
                         &mut self.provenance,
-                        crate::CatalogObjectRef::Table {
+                        culprit_model::finding::CatalogObjectRef::Table {
                             schema: projected_table.schema.clone(),
                             table: projected_table.name.clone(),
                         },
@@ -62,7 +62,7 @@ impl CatalogContext {
                 {
                     crate::retained_synthesis::collected_evidence::record_provenance(
                         &mut self.provenance,
-                        crate::CatalogObjectRef::Index {
+                        culprit_model::finding::CatalogObjectRef::Index {
                             schema: projected_index.schema.clone(),
                             table: projected_index.table.clone(),
                             index: projected_index.name.clone(),
@@ -90,7 +90,7 @@ impl CatalogContext {
                 };
                 crate::retained_synthesis::collected_evidence::record_provenance(
                     &mut self.provenance,
-                    crate::CatalogObjectRef::Column {
+                    culprit_model::finding::CatalogObjectRef::Column {
                         schema: projected_col.schema.clone(),
                         table: projected_col.table.clone(),
                         column: projected_col.name.clone(),
@@ -113,7 +113,7 @@ impl CatalogContext {
                 let projected_stat = statistic.as_ref().clone().into_statistics_info(None);
                 crate::retained_synthesis::collected_evidence::record_provenance(
                     &mut self.provenance,
-                    crate::CatalogObjectRef::Statistics {
+                    culprit_model::finding::CatalogObjectRef::Statistics {
                         schema: projected_stat.schema.clone(),
                         table: projected_stat.table.clone(),
                         name: projected_stat.name.clone(),

@@ -4,26 +4,31 @@ use crate::{
     output::{Format, Out},
 };
 use clap::{Args, builder::TypedValueParser};
-use culprit_core::{Error, NativeLogFormat, NativeLogLimits, Result, t};
+use culprit_core::NativeLogFormat;
+use culprit_model::{
+    error::{Error, Result},
+    plan::NativeLogLimits,
+    t,
+};
 use culprit_workspace::native_logs::formats::INPUTS;
 use culprit_workspace::presentation::native;
 use std::{io::Write, path::PathBuf};
 
 #[derive(Args)]
 pub(crate) struct LogsArgs {
-    #[arg(value_name="FILE",help=culprit_core::t!("native_logs.cli.file"))]
+    #[arg(value_name="FILE",help=culprit_model::t!("native_logs.cli.file"))]
     file: PathBuf,
-    #[arg(long,value_parser=input_formats(),help=culprit_core::t!("native_logs.cli.input_format"))]
+    #[arg(long,value_parser=input_formats(),help=culprit_model::t!("native_logs.cli.input_format"))]
     input_format: NativeLogFormat,
-    #[arg(long,default_value_t=NativeLogLimits::default().input_bytes,help=culprit_core::t!("native_logs.cli.input_bytes"))]
+    #[arg(long,default_value_t=NativeLogLimits::default().input_bytes,help=culprit_model::t!("native_logs.cli.input_bytes"))]
     max_input_bytes: usize,
-    #[arg(long,default_value_t=NativeLogLimits::default().record_bytes,help=culprit_core::t!("native_logs.cli.record_bytes"))]
+    #[arg(long,default_value_t=NativeLogLimits::default().record_bytes,help=culprit_model::t!("native_logs.cli.record_bytes"))]
     max_record_bytes: usize,
-    #[arg(long,default_value_t=NativeLogLimits::default().field_bytes,help=culprit_core::t!("native_logs.cli.field_bytes"))]
+    #[arg(long,default_value_t=NativeLogLimits::default().field_bytes,help=culprit_model::t!("native_logs.cli.field_bytes"))]
     max_field_bytes: usize,
-    #[arg(long,default_value_t=NativeLogLimits::default().records,help=culprit_core::t!("native_logs.cli.records"))]
+    #[arg(long,default_value_t=NativeLogLimits::default().records,help=culprit_model::t!("native_logs.cli.records"))]
     max_records: usize,
-    #[arg(long,default_value_t=bounded_output::DEFAULT_JSON_BYTES,help=culprit_core::t!("native_logs.cli.output_bytes"))]
+    #[arg(long,default_value_t=bounded_output::DEFAULT_JSON_BYTES,help=culprit_model::t!("native_logs.cli.output_bytes"))]
     max_output_bytes: usize,
 }
 
@@ -47,7 +52,7 @@ impl LogsArgs {
     }
 }
 
-pub(crate) async fn run(args: LogsArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
+pub(crate) async fn run(args: LogsArgs, out: &Out, roster: std::sync::Arc<culprit_model::Roster>) -> Result<u8> {
     let limits = args.limits(out.format())?;
     let output_limit = args.max_output_bytes;
     let analysis = culprit_workspace::native_logs::open_selected_file(

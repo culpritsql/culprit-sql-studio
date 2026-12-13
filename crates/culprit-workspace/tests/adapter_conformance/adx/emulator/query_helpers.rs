@@ -1,4 +1,5 @@
 use culprit_core::evidence::CommittedRange;
+use culprit_protocol::{DiagnosticLifecycle, TelemetryStream};
 pub(crate) mod census;
 mod deployment;
 mod eligibility;
@@ -8,7 +9,7 @@ mod status;
 use super::*;
 
 use culprit_evidence::analytical::query_helpers::{QueryHelperBinding, QueryHelperPolicy};
-fn binding(range: &CommittedRange, analyzer: culprit_core::ComponentVersion, rules: String) -> QueryHelperBinding {
+fn binding(range: &CommittedRange, analyzer: culprit_model::ComponentVersion, rules: String) -> QueryHelperBinding {
     QueryHelperBinding::new(
         QueryHelperPolicy {
             name: "FriendlySmoke".into(),

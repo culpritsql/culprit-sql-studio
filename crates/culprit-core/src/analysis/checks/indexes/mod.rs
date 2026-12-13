@@ -3,13 +3,13 @@ pub(crate) use crate::analysis::support::counters_may_be_reset;
 pub(crate) use crate::analysis::support::{
     LargeIncludes, app_queries_in, check_query_plan, counter_days, counter_days_for_rate, counter_rate_per_day,
     counters_may_be_reset_in, counters_measure_a_day_in, create_filtered_index_sql_in, drop_large_includes_in,
-    fits_index_filter, large_includes_in, lower_set, predicate_columns, query_impact, severity_for_impact,
-    severity_for_statement_share, severity_for_time_of, since_phrase_in, supports_online_index_in, watched_days_in,
-    writes_per_day,
+    fits_index_filter, large_includes_in, query_impact, severity_for_impact, severity_for_statement_share,
+    severity_for_time_of, since_phrase_in, supports_online_index_in, watched_days_in, writes_per_day,
 };
-pub(crate) use crate::{Finding, IndexStat, MissingIndex, QueryStat, SnapshotDraft as Snapshot};
+pub(crate) use crate::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
+pub(crate) use culprit_check_kit::{index_findings::lower_set, predicate_columns::predicate_columns};
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
-pub(crate) use culprit_model::{Capability, EngineId, Fix, Severity, t};
+pub(crate) use culprit_model::{Capability, Fix, Severity, t};
 
 pub(crate) mod diagnosis;
 mod duplicate_index;
@@ -86,7 +86,7 @@ pub(crate) fn widen_index(snapshot: &Snapshot, existing: &IndexStat, include: &[
 
 pub(crate) fn widen_index_in(
     snapshot: &Snapshot,
-    access: crate::EngineAccess,
+    access: culprit_model::engine_access::EngineAccess,
     existing: &IndexStat,
     include: &[String],
 ) -> Widening {
@@ -94,13 +94,13 @@ pub(crate) fn widen_index_in(
 }
 
 fn widen_index_for(
-    server: &crate::ServerInfo,
-    access: crate::EngineAccess,
+    server: &culprit_model::ServerInfo,
+    access: culprit_model::engine_access::EngineAccess,
     existing: &IndexStat,
     include: &[String],
 ) -> Widening {
     let engine = access.resolved();
-    let Ok(server) = crate::ResolvedServer::open(server, engine) else {
+    let Ok(server) = culprit_model::ResolvedServer::open(server, engine) else {
         return Widening::Refused(t!("view.plan_advice.index.definitions_unavailable"));
     };
     let change = crate::engines::ExistingIndexChange::new(server, existing, include);
@@ -115,7 +115,7 @@ pub(crate) fn widen_fix(snapshot: &Snapshot, existing: &IndexStat, include: &[St
 
 pub(crate) fn widen_fix_in(
     snapshot: &Snapshot,
-    access: crate::EngineAccess,
+    access: culprit_model::engine_access::EngineAccess,
     existing: &IndexStat,
     include: &[String],
 ) -> Fix {
@@ -123,8 +123,8 @@ pub(crate) fn widen_fix_in(
 }
 
 fn widen_fix_for(
-    server: &crate::ServerInfo,
-    access: crate::EngineAccess,
+    server: &culprit_model::ServerInfo,
+    access: culprit_model::engine_access::EngineAccess,
     existing: &IndexStat,
     include: &[String],
 ) -> Fix {
@@ -150,7 +150,7 @@ pub(crate) fn table_gone(snapshot: &Snapshot, table: &str, statements: &[&QueryS
 /// so.
 pub(crate) fn new_index_fix_in(
     snapshot: &Snapshot,
-    access: crate::EngineAccess,
+    access: culprit_model::engine_access::EngineAccess,
     target: (&str, &str),
     keys: &[String],
     include: &[String],
@@ -199,7 +199,7 @@ pub(crate) struct IndexTable<'a> {
 }
 
 impl<'a> IndexTable<'a> {
-    pub fn dialect(self, profile: &crate::Profile) -> &'static dyn crate::Dialect {
+    pub fn dialect(self, profile: &culprit_model::Profile) -> &'static dyn culprit_model::dialect::grammar::Dialect {
         profile.table_dialect(self.kind)
     }
 
@@ -209,8 +209,8 @@ impl<'a> IndexTable<'a> {
 
     pub fn create_index(
         self,
-        profile: &crate::Profile,
-        online: crate::Online,
+        profile: &culprit_model::Profile,
+        online: culprit_model::dialect::grammar::Online,
         keys: &[String],
         include: &[String],
         wording: Option<&culprit_check_kit::Wording<'_>>,
@@ -226,21 +226,31 @@ struct NewIndexAdvice<'a> {
     schema: String,
     table: String,
     kind: Option<&'a str>,
-    profile: &'static crate::Profile,
-    online: crate::Online,
+    profile: &'static culprit_model::Profile,
+    online: culprit_model::dialect::grammar::Online,
     write_cost: Option<IndexWriteCost>,
     gone: bool,
 }
 
 impl<'a> NewIndexAdvice<'a> {
-    fn for_catalog(snapshot: &'a Snapshot, access: crate::EngineAccess, schema: &str, table: &str, gone: bool) -> Self {
+    fn for_catalog(
+        snapshot: &'a Snapshot,
+        access: culprit_model::engine_access::EngineAccess,
+        schema: &str,
+        table: &str,
+        gone: bool,
+    ) -> Self {
         let profile = access.profile();
         Self {
             schema: schema.to_owned(),
             table: table.to_owned(),
             kind: IndexCatalogRows::from_snapshot(snapshot).table(schema, table).and_then(|row| row.kind.as_deref()),
             profile,
-            online: if supports_online_index_in(snapshot, profile) { crate::Online::Yes } else { crate::Online::No },
+            online: if supports_online_index_in(snapshot, profile) {
+                culprit_model::dialect::grammar::Online::Yes
+            } else {
+                culprit_model::dialect::grammar::Online::No
+            },
             write_cost: if gone { None } else { index_write_cost(snapshot, access, schema, table) },
             gone,
         }
@@ -305,7 +315,7 @@ pub(crate) fn write_cost_of(snapshot: &Snapshot, schema: &str, table: &str, inde
 
 pub(crate) fn write_cost_in(
     snapshot: &Snapshot,
-    access: crate::EngineAccess,
+    access: culprit_model::engine_access::EngineAccess,
     schema: &str,
     table: &str,
 ) -> Option<String> {
@@ -315,7 +325,7 @@ pub(crate) fn write_cost_in(
 #[cfg(test)]
 fn write_cost_of_in(
     snapshot: &Snapshot,
-    access: crate::EngineAccess,
+    access: culprit_model::engine_access::EngineAccess,
     schema: &str,
     table: &str,
     index: &str,
@@ -327,7 +337,7 @@ pub(crate) use culprit_checks::indexes::wording::IndexWriteCost;
 
 pub(crate) fn index_write_cost(
     snapshot: &Snapshot,
-    access: crate::EngineAccess,
+    access: culprit_model::engine_access::EngineAccess,
     schema: &str,
     table: &str,
 ) -> Option<IndexWriteCost> {
@@ -370,7 +380,7 @@ fn is_unused(snapshot: &Snapshot, i: &IndexStat) -> bool {
     })
 }
 
-pub(crate) fn is_unused_in(snapshot: &Snapshot, i: &IndexStat, profile: &crate::Profile) -> bool {
+pub(crate) fn is_unused_in(snapshot: &Snapshot, i: &IndexStat, profile: &culprit_model::Profile) -> bool {
     diagnosis::usage(snapshot, profile).proves_unused(&diagnosis::search_index(i), &snapshot.taken_at)
 }
 
@@ -395,7 +405,7 @@ pub(crate) fn watched_long_enough(snapshot: &Snapshot) -> bool {
     })
 }
 
-pub(crate) fn watched_long_enough_in(snapshot: &Snapshot, profile: &crate::Profile) -> bool {
+pub(crate) fn watched_long_enough_in(snapshot: &Snapshot, profile: &culprit_model::Profile) -> bool {
     watched_days_in(snapshot, profile).is_some_and(|d| d >= MIN_INDEX_DAYS)
 }
 
@@ -420,7 +430,10 @@ pub(crate) fn is_partition_copy(i: &IndexStat) -> bool {
     i.partition_of.is_some()
 }
 
-pub(crate) fn redundant_indexes_in(snapshot: &Snapshot, engine: crate::EngineAccess) -> Vec<(&IndexStat, &IndexStat)> {
+pub(crate) fn redundant_indexes_in(
+    snapshot: &Snapshot,
+    engine: culprit_model::engine_access::EngineAccess,
+) -> Vec<(&IndexStat, &IndexStat)> {
     let rows = diagnosis::search_rows(snapshot);
     let profile = engine.profile();
     culprit_checks::indexes::catalog::redundant(

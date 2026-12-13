@@ -1,6 +1,12 @@
 use super::*;
-use culprit_core::Secret;
-use culprit_core::engine_ids;
+use culprit_model::Secret;
+use culprit_model::{
+    EngineId,
+    error::{Error, ErrorCode, Result},
+    t,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::connection::{ConnectionEndpoint, ConnectionSpec, SshConfig};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -88,8 +94,8 @@ impl culprit_auth::SecretStore for ListingCredentials {
 }
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseTokenProvider for ListingCredentials {
-    fn auth_kind(&self) -> culprit_core::AuthKind {
-        culprit_core::AuthKind::ENTRA
+    fn auth_kind(&self) -> culprit_model::AuthKind {
+        culprit_model::AuthKind::ENTRA
     }
     async fn database_token(
         &self,
@@ -100,8 +106,8 @@ impl culprit_auth::DatabaseTokenProvider for ListingCredentials {
 }
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseAuthentication for ListingCredentials {
-    fn auth_kind(&self) -> culprit_core::AuthKind {
-        culprit_core::AuthKind::ENTRA
+    fn auth_kind(&self) -> culprit_model::AuthKind {
+        culprit_model::AuthKind::ENTRA
     }
     async fn credential(
         &self,
@@ -114,7 +120,7 @@ impl culprit_auth::DatabaseAuthentication for ListingCredentials {
 
 #[test]
 fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_factory() {
-    use culprit_core::AuthKind;
+    use culprit_model::AuthKind;
     let directory = tempfile::tempdir().unwrap();
     let factories = Arc::new(AtomicUsize::new(0));
     let factory_calls = factories.clone();
@@ -458,7 +464,7 @@ fn editing_ssh_preserves_cloud_authentication_and_credentials_and_failed_edits_d
         .add(crate::NewConnection {
             name: "cloud".into(),
             input: "postgres://app@shop.abc.us-east-1.rds.amazonaws.com/shop".into(),
-            auth: Some(culprit_core::AuthKind::AWS_IAM),
+            auth: Some(culprit_model::AuthKind::AWS_IAM),
             ..Default::default()
         })
         .unwrap();
@@ -523,7 +529,7 @@ async fn testing_a_draft_uses_saved_credentials_and_preserves_the_saved_route() 
 
 #[tokio::test]
 async fn recovery_records_the_jump_actually_used_by_a_saved_connection_probe() {
-    use culprit_core::telemetry::CollectionStop;
+    use culprit_model::error_detail::CollectionStop;
     use culprit_protocol::CurrentRecoveryTarget;
 
     let temp = Temp::new();
@@ -534,7 +540,7 @@ async fn recovery_records_the_jump_actually_used_by_a_saved_connection_probe() {
         .add(crate::NewConnection {
             name: "shop".into(),
             input: "postgres://reader@localhost:5432/orders".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
+            auth: Some(culprit_model::AuthKind::NONE),
             ssh: Some(ssh("saved-private-login@saved-jump.fixture.invalid:2222")),
             ..Default::default()
         })
@@ -711,7 +717,10 @@ async fn parallel_dials_keep_their_diagnoses_and_capacity_rejection_cannot_clobb
     assert_eq!(a.failure().unwrap().message, a_error.message);
     assert!(pending.iter().all(|endpoint| endpoint.failure().is_none()));
     let database_error = Error::new(ErrorCode::ConnectionFailed, "too many database connections");
-    assert_eq!(culprit_core::transport_error(pending.first(), database_error.clone()).message, database_error.message);
+    assert_eq!(
+        culprit_protocol::connection::transport_error(pending.first(), database_error.clone()).message,
+        database_error.message
+    );
     drop(pending);
     tokio::task::yield_now().await;
     assert_eq!(manager.sessions.available_permits(), MAX_SESSIONS);
@@ -845,7 +854,7 @@ fn ssh_settings_that_cannot_be_used_say_why_in_english() {
 
 #[tokio::test]
 async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passwords() {
-    use culprit_core::{AuthKind, Environment, ErrorCode};
+    use culprit_model::{AuthKind, Environment, error::ErrorCode};
     use std::sync::Arc;
 
     #[derive(Default)]
@@ -886,10 +895,10 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
     }
 
     static NO_DRIVER_ID: EngineId = EngineId::from_static("fixture-ssh-nodriver");
-    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
     let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
         let base = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
-        Box::leak(Box::new(culprit_core::Profile {
+        Box::leak(Box::new(culprit_model::Profile {
             id: &NO_DRIVER_ID,
             debug_name: "FixtureSshNoDriver",
             products: base.products,
@@ -903,7 +912,7 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
         }))
     });
 
-    let cases: Vec<(&str, EngineId, AuthKind, culprit_core::Roster)> = vec![
+    let cases: Vec<(&str, EngineId, AuthKind, culprit_model::Roster)> = vec![
         (
             "unknown-auth-kind",
             engine_ids::POSTGRES,
@@ -925,7 +934,7 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
             "missing-driver-engine",
             NO_DRIVER_ID.clone(),
             AuthKind::PASSWORD,
-            culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap(),
+            culprit_model::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap(),
         ),
     ];
 
@@ -951,7 +960,7 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
         stored.password_account = None;
         stored.engine = engine.clone();
         stored.auth = auth.clone();
-        stored.options.insert("sslrootcert".into(), culprit_core::cloud::aws::RDS_CA.into());
+        stored.options.insert("sslrootcert".into(), culprit_model::cloud::aws::RDS_CA.into());
         if engine == engine_ids::SQLITE {
             stored.ssh = None;
         }
@@ -1057,7 +1066,7 @@ async fn ssh_route_endpoint_enforces_configured_destination_engine_redirect_poli
         assert!(!format!("{error:?}").contains(host), "debug leaked {host}: {error:?}");
         assert!(!serde_json::to_string(error).unwrap().contains(host), "json leaked {host}: {error:?}");
         assert!(
-            culprit_core::error::local_operation_error_detail(error).is_none_or(|d| !d.contains(host)),
+            culprit_model::error::local_operation_error_detail(error).is_none_or(|d| !d.contains(host)),
             "native detail leaked {host}: {error:?}"
         );
     }

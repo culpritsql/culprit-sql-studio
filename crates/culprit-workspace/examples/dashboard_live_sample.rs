@@ -76,8 +76,8 @@ fn main() {
             culprit_core::analysis::dashboard::refresh(
                 engine.spec(),
                 dashboard.clone(),
-                Err(culprit_core::Error::new(
-                    culprit_core::ErrorCode::PermissionDenied,
+                Err(culprit_model::error::Error::new(
+                    culprit_model::error::ErrorCode::PermissionDenied,
                     "Session visibility was denied",
                 )),
             ),

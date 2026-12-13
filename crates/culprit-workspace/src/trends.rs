@@ -2,8 +2,9 @@ use culprit_checks::history::trends::{
     Counters, PlanHotspot, StepKind, TREND_QUERIES, WorkloadPreparation, query_step, step_kind,
 };
 use culprit_core::analysis::history::{Preparation, counters as snapshot_counters};
-use culprit_core::{MeasurementContext, SnapshotDraft as Snapshot, TimelineSource, Workload, WorkloadKind};
+use culprit_core::{SnapshotDraft as Snapshot, Workload};
 use culprit_model::period::epoch;
+use culprit_model::{WorkloadKind, time::MeasurementContext, workload::TimelineSource};
 use culprit_postgres_knowledge::statements::EVICTIONS_SETTING;
 
 #[test]
@@ -12,8 +13,8 @@ fn persisted_plan_hotspots_are_worded_when_read() {
     let stored = serde_json::to_string(&hotspot).unwrap();
     assert!(!stored.contains(" on "));
     let restored: PlanHotspot = serde_json::from_str(&stored).unwrap();
-    assert_eq!(culprit_core::i18n::scope("en", || restored.label()), "Seq Scan on orders");
-    assert_eq!(culprit_core::i18n::scope("fr", || restored.label()), "Seq Scan sur orders");
+    assert_eq!(culprit_model::i18n::scope("en", || restored.label()), "Seq Scan on orders");
+    assert_eq!(culprit_model::i18n::scope("fr", || restored.label()), "Seq Scan sur orders");
 }
 
 use culprit_core::QueryStat;
@@ -38,7 +39,7 @@ fn workload(reset: &str, queries: Vec<QueryStat>) -> Workload {
         counter_set: None,
         history_inputs: Vec::new(),
         source: "pg_stat_statements".into(),
-        kind: Some(culprit_core::WorkloadKind::StatementStats),
+        kind: Some(culprit_model::WorkloadKind::StatementStats),
         windowed: false,
         window_start: (!reset.is_empty()).then(|| reset.into()),
         window_end: None,
@@ -64,8 +65,8 @@ fn scan_of(w: Workload, at: &str, identified: bool) -> Snapshot {
     (s.server.database, s.taken_at, s.workload, s.identity) = ("shop".into(), at.into(), Some(w), None);
     s.settings.clear();
     if identified {
-        s.bind_identity(culprit_core::DatabaseIdentity::server(
-            culprit_core::engine_ids::POSTGRES,
+        s.bind_identity(culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
             "shop",
             "127.0.0.1",
             5432,
@@ -275,16 +276,16 @@ fn an_unknown_window_takes_the_previous_scans_while_the_counters_keep_counting()
     // The scan before had narrowed its own window the same way: a bound, not a reset time.
     let mut before = workload("2026-09-01T00:00:00Z", vec![query("a", 100.0, 10.0)]);
     before.window_hours = Some(39.0 * 24.0);
-    before.history_inputs.push(culprit_core::BaselineReference {
-        purpose: culprit_core::BaselinePurpose::WindowInference,
-        scan: culprit_core::ScanReference::dated("2026-08-31T00:00:00Z"),
+    before.history_inputs.push(culprit_model::identity::BaselineReference {
+        purpose: culprit_model::identity::BaselinePurpose::WindowInference,
+        scan: culprit_model::identity::ScanReference::dated("2026-08-31T00:00:00Z"),
         measurement: None,
         redaction_stamps: None,
     });
     let w = infer(&unknown, &before);
     assert_eq!(w.window_start.as_deref(), Some("2026-09-01T00:00:00Z"));
     assert!((w.measurement_hours().unwrap() - 40.0 * 24.0).abs() < 1e-6);
-    assert!(w.history_inputs.iter().any(|r| r.purpose == culprit_core::BaselinePurpose::WindowInference
+    assert!(w.history_inputs.iter().any(|r| r.purpose == culprit_model::identity::BaselinePurpose::WindowInference
         && r.scan.taken_at == "2026-10-10T00:00:00Z"
         && r.measurement.is_some()));
 
@@ -350,7 +351,7 @@ fn replay_refreshes_trends_from_the_same_series_without_rewriting_observed_activ
         refreshed
             .history_inputs
             .iter()
-            .filter(|input| input.purpose == culprit_core::BaselinePurpose::WorkloadTrend)
+            .filter(|input| input.purpose == culprit_model::identity::BaselinePurpose::WorkloadTrend)
             .count(),
         1
     );
@@ -387,7 +388,7 @@ fn evictions_are_read_against_the_oldest_scan_a_day_back() {
     s.taken_at = "2026-10-15T08:38:38Z".into();
     s.workload.as_mut().unwrap().window_start = Some(reset.into());
     s.settings.retain(|x| x.name != EVICTIONS_SETTING);
-    s.settings.push(culprit_core::Setting {
+    s.settings.push(culprit_model::catalog::Setting {
         name: EVICTIONS_SETTING.into(),
         value: "15090".into(),
         default_value: None,

@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
 
 #[tokio::test]
 async fn activity_readback_preserves_exact_originals_unknowns_empty_populations_and_native_coverage() {
@@ -47,7 +49,7 @@ async fn activity_readback_preserves_exact_originals_unknowns_empty_populations_
                     )
                     .await
                     .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
                 assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
             }
         }

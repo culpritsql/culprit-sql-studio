@@ -142,8 +142,8 @@ mod tests {
 
     #[test]
     fn bind_reader_work_preserves_settlement_and_restricts_statement_previews_in_summary() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-        let owner = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+        let owner = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
         let metric = ReadQueryMetrics {
             template_id: digest(b"SELECT @P1 AS label"),
             statement: DefinitionPayload::sql_with_grammar("SELECT @P1 AS label", owner.grammar()),

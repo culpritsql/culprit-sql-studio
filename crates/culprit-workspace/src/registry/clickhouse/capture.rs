@@ -1,5 +1,17 @@
 //! Attach the admitted recipe and capture custody to the driver's native results.
 
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{FocusedRequestBinding, FocusedRequestMembership, SharedResourceKind},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, CollectionSubject, NativeReadContext,
+    SourceShutdown,
+    activity::{ActivityCounters, RequestResourceCounters},
+};
+
 use std::sync::Arc;
 
 use super::ClickHouseBinding;
@@ -30,9 +42,9 @@ impl TelemetryProvider for ClickHouseBinding {
         match input {
             TelemetryRequest::Ordinary(request) => self.capture(request, None),
             TelemetryRequest::Profiled { profile, .. } if profile.qualification().is_some() => {
-                Err(culprit_core::Error::new(
-                    culprit_core::ErrorCode::Unsupported,
-                    culprit_core::t!("collection.unsupported"),
+                Err(culprit_model::error::Error::new(
+                    culprit_model::error::ErrorCode::Unsupported,
+                    culprit_model::t!("collection.unsupported"),
                 ))
             }
             TelemetryRequest::Profiled { request, profile } => {

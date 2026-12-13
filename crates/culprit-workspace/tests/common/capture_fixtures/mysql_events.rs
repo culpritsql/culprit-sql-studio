@@ -1,11 +1,17 @@
 //! One native event corpus drives the SDK and both offline stores, without a second decoder.
 use super::{
-    CollectionDescription, CollectionStop, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus,
-    MysqlEventType, MysqlEventsMetadata, MysqlScheduledEvent, NativeIdentity, SharedResourceIdentity,
-    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    CollectionDescription, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType,
+    MysqlEventsMetadata, MysqlScheduledEvent, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use culprit_core::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::SourceContinuity,
+};
+use culprit_protocol::SourcePartition;
 
 #[derive(Clone, Copy)]
 pub enum MysqlEventsCase {
@@ -84,14 +90,14 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
         coverage.stopped = Some(CollectionStop::RowLimit);
     }
     let member = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MYSQL,
+        engine: culprit_portable_roster::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("mysql-server").qualified("server_uuid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
         native: NativeIdentity::new("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
     };
     let source = CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             "shop",
             "fixture.invalid",
             3306,

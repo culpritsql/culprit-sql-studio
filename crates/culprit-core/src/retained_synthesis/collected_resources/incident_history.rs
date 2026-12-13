@@ -1,7 +1,8 @@
 //! The selected authenticated diagnostic stream is read once; referenced application evidence is not reopened.
-use super::{DiagnosticCaptureRef, EvidenceCapture, EvidenceFamily, Result, invalid, references};
+use super::{EvidenceCapture, EvidenceFamily, Result, invalid};
 use crate::collected_resource_analysis::CollectedIncidentHistoryAnalysis;
 use culprit_model::locate_error;
+use culprit_protocol::DiagnosticCaptureRef;
 
 pub fn incident_history(capture: &EvidenceCapture) -> Result<CollectedIncidentHistoryAnalysis> {
     incident_history_impl(capture, None)
@@ -9,16 +10,16 @@ pub fn incident_history(capture: &EvidenceCapture) -> Result<CollectedIncidentHi
 
 pub fn incident_history_in(
     capture: &EvidenceCapture,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<CollectedIncidentHistoryAnalysis> {
     incident_history_impl(capture, Some(roster))
 }
 
 fn incident_history_impl(
     capture: &EvidenceCapture,
-    roster: Option<&crate::Roster>,
+    roster: Option<&culprit_model::Roster>,
 ) -> Result<CollectedIncidentHistoryAnalysis> {
-    references::validate_capture(capture)?;
+    culprit_evidence::original_projection::references::validate_capture(capture)?;
     if capture.families() != [EvidenceFamily::OperationalSamples] {
         return Err(locate_error!(invalid()));
     }
@@ -31,7 +32,7 @@ fn incident_history_impl(
         .records()
         .iter()
         .map(|row| {
-            let reference = references::from_record(capture, row)?;
+            let reference = culprit_evidence::original_projection::references::from_record(capture, row)?;
             Ok((row.row(), reference.row_ordinal))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -43,7 +44,7 @@ fn incident_history_impl(
         roster,
     )?;
     Ok(CollectedIncidentHistoryAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

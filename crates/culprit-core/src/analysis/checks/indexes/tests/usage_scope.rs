@@ -1,6 +1,7 @@
 use super::{Snapshot, unused_index, watched_long_enough};
 use crate::analysis::checks::indexes::is_unused;
-use crate::{CheckEvidence, CheckStatus, CleanupKind, operations::IndexUsageScope};
+use crate::{CleanupKind, operations::IndexUsageScope};
+use culprit_model::check_evidence::{CheckEvidence, CheckStatus};
 
 fn snapshot() -> Snapshot {
     let mut snapshot: Snapshot =
@@ -49,7 +50,7 @@ fn identical_zero_counts_and_a_week_require_explicit_all_read_member_coverage() 
             crate::analysis::evidence::assess_in(
                 &[crate::analysis::evidence::Requirement::IndexHistory],
                 snapshot,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         };
         assert_eq!(matches!(evidence, CheckEvidence::Available), qualified);
@@ -95,7 +96,7 @@ fn local_or_unknown_usage_is_unassessed_and_cannot_authorize_advisor_disable_sql
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::analysis::index_advice_in(
                 report,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -144,7 +145,7 @@ fn local_zero_or_rare_usage_cannot_fall_through_to_overlapping_index_disable_adv
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::analysis::index_advice_in(
                 report,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -179,7 +180,7 @@ fn local_zero_or_rare_usage_cannot_fall_through_to_overlapping_index_disable_adv
                     let owner = roster.require(&report.snapshot.server.engine).unwrap();
                     crate::analysis::index_advice_in(
                         report,
-                        crate::EngineAccess::admitted(owner),
+                        culprit_model::engine_access::EngineAccess::admitted(owner),
                         crate::CheckEngines::Admitted(&roster).plans(),
                     )
                     .unwrap()
@@ -213,7 +214,7 @@ fn incomplete_usage_does_not_remove_catalog_proven_duplicate_cleanup() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         crate::analysis::index_advice_in(
             report,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -239,10 +240,10 @@ fn current_member_totals_with_old_epochs_do_not_authorize_global_cleanup_after_h
     snapshot.set_index_usage_scope(Some(IndexUsageScope::ObservedMembers));
     let usage =
         snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::DOCDB_INDEX_USAGE).unwrap();
-    usage.state = crate::SourceState::Collected;
+    usage.state = culprit_model::coverage::SourceState::Collected;
     usage.reason = None;
-    snapshot.server.missing.retain(|missing| missing.capability != crate::Capability::IndexUsage);
-    snapshot.server.capabilities.push(crate::Capability::IndexUsage);
+    snapshot.server.missing.retain(|missing| missing.capability != culprit_model::Capability::IndexUsage);
+    snapshot.server.capabilities.push(culprit_model::Capability::IndexUsage);
 
     assert!(watched_long_enough(&snapshot), "the current contributors' old epochs establish a week of counters");
     assert!(!is_unused(&snapshot, &snapshot.indexes[0]), "a departed member can hold unobserved reads");
@@ -263,7 +264,7 @@ fn current_member_totals_with_old_epochs_do_not_authorize_global_cleanup_after_h
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::analysis::index_advice_in(
                 report,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()

@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::table_full_text::TableFullTextCase;
 use crate::capture_fixtures::table_full_text::table_full_text_evidence;
+use culprit_model::limits::OperationGuard;
 
 #[tokio::test]
 async fn table_catalog_action_keeps_the_exact_original_owner_counts_and_local_read_budget() {

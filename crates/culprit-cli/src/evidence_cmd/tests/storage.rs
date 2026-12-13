@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::format;
 
 #[test]
 fn storage_selects_only_original_operational_rows_without_queries_or_payload_hydration() {

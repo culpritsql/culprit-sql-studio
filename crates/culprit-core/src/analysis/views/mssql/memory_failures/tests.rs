@@ -1,7 +1,8 @@
 use super::{MemoryFailureSnapshot, SourceOutcome, explain};
 use crate::telemetry::MemoryFailureJsonDocument;
-use crate::{SourceState, telemetry::MssqlOutOfMemoryObservation};
+use crate::telemetry::MssqlOutOfMemoryObservation;
 use culprit_model::MeasurementScope;
+use culprit_model::coverage::SourceState;
 use culprit_model::t;
 
 fn observation(position: u32, cause: u8) -> MssqlOutOfMemoryObservation {
@@ -48,19 +49,19 @@ fn source(evidence: &MemoryFailureSnapshot, state: SourceState) -> SourceOutcome
 #[test]
 fn every_native_cause_selects_its_own_bounded_investigation_from_the_code_only() {
     let expected = [
-        crate::t!("view.memory_failures.cause.unknown.title"),
-        crate::t!("view.memory_failures.cause.in_memory.title"),
-        crate::t!("view.memory_failures.cause.engine.title"),
-        crate::t!("view.memory_failures.cause.os.title"),
-        crate::t!("view.memory_failures.cause.other_instances.title"),
-        crate::t!("view.memory_failures.cause.non_sos.title"),
-        crate::t!("view.memory_failures.cause.serverless.title"),
-        crate::t!("view.memory_failures.cause.sos.title"),
-        crate::t!("view.memory_failures.cause.shrink.title"),
-        crate::t!("view.memory_failures.cause.internal.title"),
-        crate::t!("view.memory_failures.cause.system.title"),
-        crate::t!("view.memory_failures.cause.grants.title"),
-        crate::t!("view.memory_failures.cause.replicas.title"),
+        culprit_model::t!("view.memory_failures.cause.unknown.title"),
+        culprit_model::t!("view.memory_failures.cause.in_memory.title"),
+        culprit_model::t!("view.memory_failures.cause.engine.title"),
+        culprit_model::t!("view.memory_failures.cause.os.title"),
+        culprit_model::t!("view.memory_failures.cause.other_instances.title"),
+        culprit_model::t!("view.memory_failures.cause.non_sos.title"),
+        culprit_model::t!("view.memory_failures.cause.serverless.title"),
+        culprit_model::t!("view.memory_failures.cause.sos.title"),
+        culprit_model::t!("view.memory_failures.cause.shrink.title"),
+        culprit_model::t!("view.memory_failures.cause.internal.title"),
+        culprit_model::t!("view.memory_failures.cause.system.title"),
+        culprit_model::t!("view.memory_failures.cause.grants.title"),
+        culprit_model::t!("view.memory_failures.cause.replicas.title"),
     ];
     let evidence = evidence((0..=12).map(|code| observation(u32::from(code), code)).collect());
     let report = explain(&evidence, Some(&source(&evidence, SourceState::Collected))).expect("native observations");
@@ -139,7 +140,7 @@ fn malformed_scope_generation_clock_or_source_cannot_be_rendered_as_qualified_ev
         assert!(explain(&invalid, Some(&source(&invalid, state))).is_err());
     }
     let mismatched = SourceOutcome {
-        source: crate::coverage::SourceId::parse("another-source").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("another-source").expect("a valid source identifier"),
         ..source(&invalid, SourceState::Collected)
     };
     assert!(explain(&invalid, Some(&mismatched)).is_err());
@@ -156,7 +157,7 @@ fn malformed_scope_generation_clock_or_source_cannot_be_rendered_as_qualified_ev
 #[test]
 fn public_pipeline_preserves_the_captured_custom_sources_partial_qualification() {
     let captured = evidence(vec![observation(0, 11)]);
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     crate::facts::mssql::set_memory_failures(&mut snapshot, Some(captured.clone()));
     let mut custom = source(&captured, SourceState::Partial);
     custom.reason = Some("bounded native read was partial".into());
@@ -177,10 +178,10 @@ fn public_pipeline_preserves_the_captured_custom_sources_partial_qualification()
 fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evidence_with_a_localized_note() {
     let mut captured = evidence(vec![observation(0, 11)]);
     captured.observed_until = "2020-01-01T00:00:00Z".into();
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     crate::facts::mssql::set_memory_failures(&mut snapshot, Some(captured.clone()));
     let canonical = SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::MEMORY_FAILURES).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(crate::source_id::MEMORY_FAILURES).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     };
@@ -196,12 +197,12 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
         report.snapshot.sources.iter().find(|source| *source.source == *captured.source).expect("actual source");
     assert_eq!(custom.state, SourceState::Unavailable);
     assert_eq!(custom.reason_text(), Some(t!("view.memory_failures.invalid_capture").as_str()));
-    assert!(custom.reason.as_ref().and_then(crate::LocalizedText::source).is_some());
+    assert!(custom.reason.as_ref().and_then(culprit_model::LocalizedText::source).is_some());
     assert!(report.snapshot.sources.contains(&canonical), "another source must not be overwritten");
     assert!(report.snapshot.notes.iter().any(|note| {
         note.collector == captured.source
             && note.message.text() == t!("view.memory_failures.invalid_capture")
-            && matches!(&note.message.source().cloned(), Some(crate::i18n::Message::Catalog { key, .. }) if key == "view.memory_failures.invalid_capture")
+            && matches!(&note.message.source().cloned(), Some(culprit_model::i18n::Message::Catalog { key, .. }) if key == "view.memory_failures.invalid_capture")
     }));
 }
 

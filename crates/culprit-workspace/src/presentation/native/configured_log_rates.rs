@@ -1,5 +1,6 @@
 use super::{SourceQualification, Summary, render_summary};
-use culprit_core::{ConfiguredLogRateReport, t};
+use culprit_core::ConfiguredLogRateReport;
+use culprit_model::t;
 
 pub fn configured_log_rates(report: &ConfiguredLogRateReport) -> String {
     let mut text = render_summary(

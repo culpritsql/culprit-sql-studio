@@ -1,7 +1,7 @@
 //! Bind Timescale scheduler points to the host's checked capture.
 use super::invalid;
-use crate::Result;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use culprit_model::error::Result;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleOriginal, TimescaleOriginalSource};
 use culprit_protocol::NativeReadContext;
 
@@ -113,10 +113,10 @@ pub fn timescale_jobs_from_source(
         scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata })),
     } = &source.observation
     else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     if !timescale_metadata_matches_source(metadata, source, snapshot) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let value = TimescaleJobsSnapshot {
         context: NativeReadContext {
@@ -130,7 +130,7 @@ pub fn timescale_jobs_from_source(
         sources: snapshot.sources.clone(),
         observations,
     };
-    value.is_valid_read(false).then_some(value).ok_or_else(|| crate::locate_error!(invalid()))
+    value.is_valid_read(false).then_some(value).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }
 
 #[cfg(test)]

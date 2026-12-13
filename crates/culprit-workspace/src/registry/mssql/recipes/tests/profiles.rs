@@ -1,4 +1,7 @@
 use super::*;
+use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{ActivityPopulation, CollectionSubject, NativeReadContext, SourceShutdown};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -35,7 +38,7 @@ fn safety_admission(
             population: DiagnosticPopulation::Activity {
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             },
-            measurement_scope: culprit_core::MeasurementScope::Database,
+            measurement_scope: culprit_model::MeasurementScope::Database,
         };
         RecipeExecutionAdmission::for_recipe(recipe, &scope, &request.budget).unwrap().scope().clone()
     });

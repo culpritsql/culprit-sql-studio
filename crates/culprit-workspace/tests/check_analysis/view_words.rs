@@ -2,11 +2,13 @@
 //! invariants compare) don't reach. Their words come from the language catalog (locales/en.json); these tests hold the
 //! English to what the views said when they wrote it in code.
 
-use culprit_core::{Drift, IndexAdvice, IndexStat, MissingIndex, PlanNode, Report, SnapshotDraft as Snapshot};
+use culprit_core::{Drift, IndexAdvice, IndexStat, Report, SnapshotDraft as Snapshot};
+use culprit_model::{catalog::MissingIndex, plan::PlanNode};
 
 #[test]
 fn drift_and_history_detect_a_changed_index_operator_class() {
-    use culprit_core::{DriftKind, DriftPresence, EventAction, EventKind};
+    use culprit_core::{DriftKind, DriftPresence};
+    use culprit_model::events::{EventAction, EventKind};
 
     let before = snapshot("postgres-demo.json");
     let mut after = before.clone();
@@ -40,8 +42,8 @@ fn drift_and_history_detect_a_changed_index_operator_class() {
         culprit_core::analysis::drift_in(
             previous,
             current,
-            culprit_core::EngineAccess::admitted(previous_owner),
-            culprit_core::EngineAccess::admitted(current_owner),
+            culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+            culprit_model::engine_access::EngineAccess::admitted(current_owner),
         )
     };
     let changed = drift.items.iter().find(|i| i.kind == DriftKind::Index).expect("drift reports the changed index");
@@ -57,7 +59,7 @@ fn drift_and_history_detect_a_changed_index_operator_class() {
             Some(&before),
             snapshot,
             vec![],
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
         )
     };
     let indexes: Vec<_> = events.iter().filter(|e| e.kind == EventKind::Index).collect();
@@ -184,7 +186,7 @@ fn optimizer_requests_say_what_they_said() {
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::index_advice_in(
                     report,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -362,7 +364,7 @@ fn cleanups_and_tables_say_what_they_said() {
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::index_advice_in(
                     report,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -472,7 +474,7 @@ fn tables_read_in_full_and_engine_built_indexes_say_what_they_said() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -507,7 +509,7 @@ fn tables_read_in_full_and_engine_built_indexes_say_what_they_said() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -554,7 +556,7 @@ fn advisor_notes_say_what_they_said() {
         t.name = name.into();
         t.rows = Some(500.0);
         s.tables.push(t);
-        s.foreign_keys.push(culprit_core::ForeignKey {
+        s.foreign_keys.push(culprit_model::catalog::ForeignKey {
             name: format!("{name}_customer_fk"),
             schema: "public".into(),
             table: name.into(),
@@ -584,7 +586,7 @@ fn advisor_notes_say_what_they_said() {
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::index_advice_in(
                     report,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -637,8 +639,8 @@ fn drift_says_what_it_said() {
         culprit_core::analysis::drift_in(
             previous,
             current,
-            culprit_core::EngineAccess::admitted(previous_owner),
-            culprit_core::EngineAccess::admitted(current_owner),
+            culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+            culprit_model::engine_access::EngineAccess::admitted(current_owner),
         )
     }));
     out.push(drift_words(&{
@@ -653,8 +655,8 @@ fn drift_says_what_it_said() {
         culprit_core::analysis::drift_in(
             previous,
             current,
-            culprit_core::EngineAccess::admitted(previous_owner),
-            culprit_core::EngineAccess::admitted(current_owner),
+            culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+            culprit_model::engine_access::EngineAccess::admitted(current_owner),
         )
     }));
     // Every kind of difference, each way round.
@@ -693,11 +695,11 @@ fn drift_says_what_it_said() {
     s.foreign_keys[1].columns.push("note".into());
     let table = s.tables[0].clone();
     for (name, disabled) in [("ck_amount", true), ("ck_status", false)] {
-        s.constraints.push(culprit_core::ConstraintIssue {
+        s.constraints.push(culprit_model::catalog::ConstraintIssue {
             schema: table.schema.clone(),
             table: table.name.clone(),
             name: name.into(),
-            kind: culprit_core::ConstraintKind::Check,
+            kind: culprit_model::catalog::ConstraintKind::Check,
             disabled,
             inheritance_child: false,
         });
@@ -720,8 +722,8 @@ fn drift_says_what_it_said() {
         culprit_core::analysis::drift_in(
             previous,
             current,
-            culprit_core::EngineAccess::admitted(previous_owner),
-            culprit_core::EngineAccess::admitted(current_owner),
+            culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+            culprit_model::engine_access::EngineAccess::admitted(current_owner),
         )
     }));
     out.push(drift_words(&{
@@ -736,8 +738,8 @@ fn drift_says_what_it_said() {
         culprit_core::analysis::drift_in(
             previous,
             current,
-            culprit_core::EngineAccess::admitted(previous_owner),
-            culprit_core::EngineAccess::admitted(current_owner),
+            culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+            culprit_model::engine_access::EngineAccess::admitted(current_owner),
         )
     }));
     // One index apart; a side without column or index data; engines that differ.
@@ -757,8 +759,8 @@ fn drift_says_what_it_said() {
         culprit_core::analysis::drift_in(
             previous,
             current,
-            culprit_core::EngineAccess::admitted(previous_owner),
-            culprit_core::EngineAccess::admitted(current_owner),
+            culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+            culprit_model::engine_access::EngineAccess::admitted(current_owner),
         )
     }));
     let mut bare = a.clone();
@@ -776,8 +778,8 @@ fn drift_says_what_it_said() {
         culprit_core::analysis::drift_in(
             previous,
             current,
-            culprit_core::EngineAccess::admitted(previous_owner),
-            culprit_core::EngineAccess::admitted(current_owner),
+            culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+            culprit_model::engine_access::EngineAccess::admitted(current_owner),
         )
     }));
     bare.snapshot.indexes.clear();
@@ -793,8 +795,8 @@ fn drift_says_what_it_said() {
         culprit_core::analysis::drift_in(
             previous,
             current,
-            culprit_core::EngineAccess::admitted(previous_owner),
-            culprit_core::EngineAccess::admitted(current_owner),
+            culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+            culprit_model::engine_access::EngineAccess::admitted(current_owner),
         )
     }));
     let mut no_indexes = a.clone();
@@ -812,8 +814,8 @@ fn drift_says_what_it_said() {
         culprit_core::analysis::drift_in(
             previous,
             current,
-            culprit_core::EngineAccess::admitted(previous_owner),
-            culprit_core::EngineAccess::admitted(current_owner),
+            culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+            culprit_model::engine_access::EngineAccess::admitted(current_owner),
         )
     }));
     out.push(drift_words(&{
@@ -828,8 +830,8 @@ fn drift_says_what_it_said() {
         culprit_core::analysis::drift_in(
             previous,
             current,
-            culprit_core::EngineAccess::admitted(previous_owner),
-            culprit_core::EngineAccess::admitted(current_owner),
+            culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+            culprit_model::engine_access::EngineAccess::admitted(current_owner),
         )
     }));
     same(&out.join("\n---\n"), DRIFT);

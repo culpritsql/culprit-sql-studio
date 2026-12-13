@@ -1,5 +1,6 @@
 //! Minimal recorded inputs for Core tests that need private interpretation or admission.
-use crate::telemetry::{CollectionDescription, NativeRange, ObservationReferences, ReferenceCoverage, TelemetryRecord};
+use crate::telemetry::{CollectionDescription, NativeRange, ObservationReferences, TelemetryRecord};
+use culprit_protocol::ReferenceCoverage;
 
 type Original = (CollectionDescription, Vec<TelemetryRecord>);
 

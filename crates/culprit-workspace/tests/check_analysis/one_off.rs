@@ -1,7 +1,8 @@
 //! A statement that ran once in the window is what happened, not a pattern to fix: the same on every engine and for
 //! every check that rests on how statements ran.
 
-use culprit_core::{Severity, SnapshotDraft as Snapshot};
+use culprit_core::SnapshotDraft as Snapshot;
+use culprit_model::Severity;
 
 fn snapshot(name: &str) -> Snapshot {
     let text =
@@ -55,7 +56,7 @@ fn findings_about_a_single_run_are_low_and_say_so() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()

@@ -1,5 +1,11 @@
 use super::*;
-use culprit_core::{IncidentHistoryProvenance, telemetry::DiagnosticLifecycle};
+use culprit_model::{
+    error::{ErrorDetail, Result},
+    error_detail::CollectionStop,
+    limits::OperationGuard,
+};
+use culprit_protocol::TelemetryStream;
+use culprit_protocol::{DiagnosticLifecycle, reports::incident_history_report::IncidentHistoryProvenance};
 async fn history(reader: &OutboxCaptureReader, fixture: &LocalCaptureFixture) -> Result<Box<LocalIncidentHistory>> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     match reader
@@ -43,7 +49,7 @@ async fn actual_durable_revisions_remain_readable_after_resolved_work_leaves_the
                 report.entries[0]
                     .evidence
                     .iter()
-                    .any(|evidence| evidence.label == culprit_core::t!("view.incident_history.evidence.recovery"))
+                    .any(|evidence| evidence.label == culprit_model::t!("view.incident_history.evidence.recovery"))
             );
         }
     }
@@ -69,7 +75,7 @@ async fn history_keeps_original_connection_tamper_rows_bytes_and_cancellation_ad
         })
         .await
         .unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let operation = guard.handle();
     drop(guard);

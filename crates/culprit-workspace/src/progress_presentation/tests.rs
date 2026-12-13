@@ -1,5 +1,12 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, NodeProgress, NodeState, SessionProgressContext, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{
+    actual::{NodeProgress, NodeState},
+    identity::DatabaseIdentity,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::activity::SessionProgressContext;
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 #[test]
 fn native_request_count_is_reexplained_exactly_and_provider_derived_text_is_never_authority() {
@@ -14,7 +21,7 @@ fn native_request_count_is_reexplained_exactly_and_provider_derived_text_is_neve
     let report = output.page_server_reads_report.unwrap();
     assert_eq!(
         report.metrics[0].text.as_deref(),
-        Some(culprit_core::format::digits("9007199254740993".into()).as_str())
+        Some(culprit_model::format::digits("9007199254740993".into()).as_str())
     );
     assert!(!report.summary.contains("STALE-PROVIDER"));
     input.page_server_reads = None;

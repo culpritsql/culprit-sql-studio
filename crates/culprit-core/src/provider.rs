@@ -1,19 +1,19 @@
 mod snapshot_opt_in;
-pub use culprit_protocol::RecordedStatement;
+use culprit_protocol::RecordedStatement;
 pub use snapshot_opt_in::SnapshotOptIn;
 
 use async_trait::async_trait;
 
 use crate::actual::QueryProgress;
-use crate::error::{Error, ErrorCode, Result};
-use crate::model::{
-    LiveState, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition,
-};
-use crate::plan::Plan;
+use crate::model::{LiveState, SnapshotAcquisition};
 use crate::runtime_population::PopulationAcquisition;
+use culprit_model::error::{Error, ErrorCode, Result};
+use culprit_model::{ServerInfo, SessionAction, interactive::ResultSet};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 
-pub use culprit_model::interactive::ExplainMode;
-pub use culprit_model::snapshot_options::SnapshotOptions;
+use culprit_model::interactive::ExplainMode;
+use culprit_model::snapshot_options::SnapshotOptions;
 
 /// One statement reported by the database server's own parser without running it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +29,7 @@ impl ServerStatement {
         Self { label: label.into(), reads_only }
     }
 
-    pub fn for_engine(engine: crate::Engine, label: impl Into<String>) -> Self {
+    pub fn for_engine(engine: culprit_model::Engine, label: impl Into<String>) -> Self {
         let label = label.into();
         let reads_only = engine.spec().is_server_read_statement(&label);
         Self { label, reads_only }
@@ -49,7 +49,9 @@ impl<'a> TelemetryRequest<'a> {
     pub fn require_ordinary(self) -> Result<&'a crate::telemetry::CollectionRequest> {
         match self {
             Self::Ordinary(request) => Ok(request),
-            Self::Profiled { .. } => Err(Error::new(ErrorCode::Unsupported, crate::t!("collection.unsupported"))),
+            Self::Profiled { .. } => {
+                Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
+            }
         }
     }
 }
@@ -63,16 +65,16 @@ pub trait TelemetryProvider: Send + Sync {
     /// The request selects a logical collection, independently of this provider's engine and any export destination.
     /// Unsupported collections must return an explicit error; they must not manufacture successful empty streams.
     fn telemetry_source(&self, _request: TelemetryRequest<'_>) -> Result<Box<dyn crate::telemetry::TelemetrySource>> {
-        Err(Error::new(ErrorCode::Unsupported, crate::t!("collection.unsupported")))
+        Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
     }
 
     /// Discover bounded native closed intervals for scheduling. Keep native boundaries, identity and reset evidence;
     /// an unavailable history source is an error. Owned native work must settle before returning a successful page.
     async fn telemetry_intervals(
         &self,
-        _request: &crate::telemetry::IntervalDiscoveryRequest,
-    ) -> Result<crate::telemetry::IntervalDiscoveryPage> {
-        Err(Error::new(ErrorCode::Unsupported, crate::t!("collection.unsupported")))
+        _request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
+    ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
+        Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
     }
 
     /// Resolve native shared-resource identities and supported collection routes using bounded metadata reads.
@@ -81,7 +83,7 @@ pub trait TelemetryProvider: Send + Sync {
         &self,
         _request: &crate::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<crate::telemetry::CollectionResource>> {
-        Err(Error::new(ErrorCode::Unsupported, crate::t!("collection.unsupported")))
+        Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
     }
 }
 
@@ -91,7 +93,7 @@ pub trait TelemetryProvider: Send + Sync {
 /// completion/errors even after display retention stops.
 #[async_trait]
 pub trait Provider: Send + Sync {
-    fn engine(&self) -> crate::Engine;
+    fn engine(&self) -> culprit_model::Engine;
 
     /// Background telemetry reader for this provider when implemented; `None` for interactive-only embedders.
     fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
@@ -100,7 +102,8 @@ pub trait Provider: Send + Sync {
 
     /// Require background telemetry support on this provider, failing closed with `Unsupported` when absent.
     fn telemetry(&self) -> Result<&dyn TelemetryProvider> {
-        self.as_telemetry().ok_or_else(|| Error::new(ErrorCode::Unsupported, crate::t!("collection.unsupported")))
+        self.as_telemetry()
+            .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
     }
 
     /// An embedded provider can select its own catalog dialect while retaining the bounded read lifecycle.
@@ -111,13 +114,13 @@ pub trait Provider: Send + Sync {
     /// Native work across this provider's sessions must be settled before another observation starts.
     /// Implementations that retain workers override this state; an uncertain cancellation must never be hidden in
     /// a successful snapshot or collector note. A closed socket alone does not prove native shutdown.
-    fn source_shutdown(&self) -> crate::telemetry::SourceShutdown {
-        crate::telemetry::SourceShutdown::Quiescent
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
     }
 
     /// The collector that actually supplied this snapshot. Runtime wrappers need not claim a builtin's version.
-    fn collector_version(&self) -> crate::ComponentVersion {
-        crate::ComponentVersion::unknown("external provider")
+    fn collector_version(&self) -> culprit_model::ComponentVersion {
+        culprit_model::ComponentVersion::unknown("external provider")
     }
 
     /// Connect, identify the server and report which capabilities this login can use. Cheap; used by `conn test` and `doctor`.
@@ -163,7 +166,7 @@ pub trait Provider: Send + Sync {
     async fn live(&self) -> Result<LiveState>;
 
     /// The live reply and, when established by that read, the database identity of its native session.
-    async fn live_with_database(&self) -> Result<(LiveState, Option<crate::DatabaseIdentity>)> {
+    async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_model::identity::DatabaseIdentity>)> {
         Ok((self.live().await?, None))
     }
 
@@ -185,7 +188,7 @@ pub trait Provider: Send + Sync {
     /// Run a statement that changes data (or that Culprit can't prove only reads) in a read-write session and commit it.
     /// Callers have already asked for confirmation where the environment requires it.
     async fn execute(&self, _sql: &str, _limit: usize) -> Result<ResultSet> {
-        Err(crate::EngineAccess::admitted(self.engine()).refused(crate::model::Ability::Writes))
+        Err(culprit_model::engine_access::EngineAccess::admitted(self.engine()).refused(culprit_model::Ability::Writes))
     }
 
     /// The statements the server itself would run for `sql`, classified without running anything; `None` when the
@@ -205,27 +208,28 @@ pub trait Provider: Send + Sync {
     async fn deadlocks_in(
         &self,
         _since_hours: f64,
-        engine: crate::EngineAccess,
-    ) -> Result<crate::deadlock::DeadlockReport> {
-        Err(engine.refused(crate::model::Ability::Deadlocks))
+        engine: culprit_model::engine_access::EngineAccess,
+    ) -> Result<culprit_model::deadlock::DeadlockReport> {
+        Err(engine.refused(culprit_model::Ability::Deadlocks))
     }
 
     /// What the server waits on right now: two readings `seconds` apart (or sessions sampled every second). Reads
     /// statistics views only; safe on production.
     async fn wait_sample(&self, _seconds: u32) -> Result<crate::waits::WaitSample> {
-        Err(crate::EngineAccess::admitted(self.engine()).refused(crate::model::Ability::WaitSample))
+        Err(culprit_model::engine_access::EngineAccess::admitted(self.engine())
+            .refused(culprit_model::Ability::WaitSample))
     }
 
     /// Every query's runs and time in two periods, from a source that keeps history by interval (Query Store).
     /// `None` when the engine only keeps running totals; callers then compare Culprit's own scans.
     async fn period_stats(
         &self,
-        _baseline: &crate::changes::Period,
-        _recent: &crate::changes::Period,
-        population: Option<&crate::telemetry::NativeIdentity>,
-    ) -> Result<Option<crate::changes::PeriodData>> {
+        _baseline: &culprit_model::changes::Period,
+        _recent: &culprit_model::changes::Period,
+        population: Option<&culprit_model::identity::NativeIdentity>,
+    ) -> Result<Option<culprit_model::changes::PeriodData>> {
         if population.is_some() {
-            return Err(Error::new(ErrorCode::Unsupported, crate::t!("model.workload.population_unavailable")));
+            return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("model.workload.population_unavailable")));
         }
         Ok(None)
     }
@@ -233,7 +237,7 @@ pub trait Provider: Send + Sync {
     /// A plan linked to an exact execution sample in the report. A missing sample permits the normal plan lookup.
     async fn sampled_execution_plan(
         &self,
-        _target: &crate::DatabaseIdentity,
+        _target: &culprit_model::identity::DatabaseIdentity,
         _query: &crate::QueryStat,
     ) -> Result<Option<Plan>> {
         Ok(None)
@@ -248,9 +252,10 @@ pub trait Provider: Send + Sync {
     /// read and statement relation; it does not assign the retained execution to a workload population.
     async fn last_actual_plan(
         &self,
-        _request: &crate::telemetry::RetainedActualPlanRequest,
+        _request: &culprit_protocol::RetainedActualPlanRequest,
     ) -> Result<crate::telemetry::RetainedActualPlan> {
-        Err(crate::EngineAccess::admitted(self.engine()).refused(crate::model::Ability::LastActualPlan))
+        Err(culprit_model::engine_access::EngineAccess::admitted(self.engine())
+            .refused(culprit_model::Ability::LastActualPlan))
     }
 
     /// How far along another session's running statement is. `with_plan` asks for the plan as well; engines whose
@@ -286,7 +291,7 @@ pub trait Provider: Send + Sync {
     async fn recorded_changes_in(
         &self,
         _since: &str,
-        engine: crate::EngineAccess,
+        engine: culprit_model::engine_access::EngineAccess,
     ) -> Result<Vec<crate::events::ChangeEvent>> {
         Err(Error::new(ErrorCode::Unsupported, format!("{} doesn't date schema changes", engine.profile().label())))
     }

@@ -1,5 +1,4 @@
 use super::{CollectionDescription, SnapshotDataset, source};
-use crate::ResetMarker;
 use crate::telemetry::MSSQL_POOL_OPERATIONAL_SOURCES;
 use crate::telemetry::{
     ExportedRecord, OperationalSpace, SourceObservation, StoragePopulation, StorageRead, TelemetryRecord,
@@ -8,6 +7,7 @@ use crate::telemetry::{
     MSSQL_POOL_OPERATIONAL_SOURCE, MssqlPoolNativeAuthority, MssqlPoolNativeMember, MssqlPoolNativeScope,
     MssqlPoolOperationalRead, pool_accepts_operational,
 };
+use culprit_model::time::ResetMarker;
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
 fn native_source() -> CollectionDescription {
     let mut original = source();
@@ -35,7 +35,9 @@ fn native_source() -> CollectionDescription {
     snapshot.records = 0;
     snapshot.sources = MSSQL_POOL_OPERATIONAL_SOURCES
         .iter()
-        .map(|source| StateSourceCoverage::unavailable((*source).into(), crate::ErrorCode::Unsupported, None))
+        .map(|source| {
+            StateSourceCoverage::unavailable((*source).into(), culprit_model::error::ErrorCode::Unsupported, None)
+        })
         .collect();
     assert!(original.partition_is_consistent());
     original
@@ -151,8 +153,8 @@ fn tempdb_row() -> crate::Observation {
         crate::source_id::TEMP_CAPACITY,
         "shared-tempdb",
         crate::ObservationBody::OperationalSpace(OperationalSpace {
-            kind: crate::FileKind::Temp,
-            scope: crate::FileScope::Server,
+            kind: culprit_model::FileKind::Temp,
+            scope: culprit_model::resources::FileScope::Server,
             population: StoragePopulation::SharedTempdbDataFiles,
             observed_at: "2026-11-21T00:00:01Z".into(),
             database: None,
@@ -306,12 +308,12 @@ fn a_selected_database_label_different_population_or_missing_pool_authority_cann
             0 => space.database = Some("anchor".into()),
             1 => space.native_name = Some("anchor".into()),
             2 => {
-                space.kind = crate::FileKind::Log;
+                space.kind = culprit_model::FileKind::Log;
                 space.population = StoragePopulation::SharedTempdbTransactionLog;
             }
             3 => {
-                space.kind = crate::FileKind::Data;
-                space.scope = crate::FileScope::Database;
+                space.kind = culprit_model::FileKind::Data;
+                space.scope = culprit_model::resources::FileScope::Database;
                 space.population = StoragePopulation::WritableOnlineDataFilegroups;
             }
             4 => row.source = crate::source_id::LOG_CAPACITY.into(),

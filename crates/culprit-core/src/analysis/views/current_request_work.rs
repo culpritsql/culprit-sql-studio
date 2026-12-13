@@ -1,11 +1,18 @@
 //! Native event counters describe the selected request's work, without deriving spill cost or resource limits.
-use crate::{CurrentRequestWorkEntry, CurrentRequestWorkReport, telemetry::*};
+
+use crate::telemetry::*;
 use culprit_check_kit::request_work::RequestWorkDetails;
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis,
+    identity::{FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
+    plan::DefinitionPayload,
+};
 use culprit_model::{Error, Result, locate_error, t};
 use culprit_model::{i18n::ReportText, message};
 use culprit_mssql::request_work as mssql;
 use culprit_mysql_knowledge::request_work as mysql;
 use culprit_postgres_knowledge::request_work as postgres;
+use culprit_protocol::reports::current_request_work_report::{CurrentRequestWorkEntry, CurrentRequestWorkReport};
 
 pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Result<CurrentRequestWorkReport> {
     if !snapshot.is_valid_read(read_complete) {

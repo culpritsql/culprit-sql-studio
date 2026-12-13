@@ -7,10 +7,9 @@ use crate::collector::outbox::{
     CaptureRoute, CompletedCaptureBudget, CompletedResourceSamples, CompletedSnapshot, OutboxDelivery,
 };
 use crate::{PopulationReports, Workspace};
-use culprit_core::{
-    LocalCaptureAnalysisKind, LocalCaptureReadPlan, Report, Result, SnapshotOptions,
-    telemetry::{CollectionStop, DiagnosticAttemptReceipt, SnapshotDataset},
-};
+use culprit_core::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, Report, telemetry::SnapshotDataset};
+use culprit_model::{error::Result, error_detail::CollectionStop, snapshot_options::SnapshotOptions};
+use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use culprit_read::cancellation::CollectionCancellation;
 use tokio::time::Instant;
 
@@ -45,12 +44,12 @@ impl CompletedCaptureAnalysis {
 enum Attachment {
     Snapshot {
         dataset: SnapshotDataset,
-        decode: fn(CompletedSnapshot, culprit_core::ResolvedEngine) -> Result<CapturedScanEvidence>,
+        decode: fn(CompletedSnapshot, culprit_model::ResolvedEngine) -> Result<CapturedScanEvidence>,
     },
-    ResourceSamples(fn(CompletedResourceSamples, culprit_core::ResolvedEngine) -> Result<CompletedOriginal>),
+    ResourceSamples(fn(CompletedResourceSamples, culprit_model::ResolvedEngine) -> Result<CompletedOriginal>),
 }
-fn unsupported() -> culprit_core::Error {
-    culprit_core::telemetry::DeliveryProblem::UnsupportedSchema.error()
+fn unsupported() -> culprit_model::error::Error {
+    culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error()
 }
 
 /// One exact local artifact read, independent of native scan budgets and source cost approval.
@@ -69,7 +68,7 @@ impl CompletedCaptureScanInput<'_> {
         route: CaptureRoute<'_>,
         budget: CompletedCaptureBudget,
         deadline: Instant,
-        owner: culprit_core::ResolvedEngine,
+        owner: culprit_model::ResolvedEngine,
     ) -> Result<CompletedOriginal> {
         let original = match self.analysis.plan()? {
             Attachment::ResourceSamples(decode) => {
@@ -97,7 +96,8 @@ impl CompletedCaptureScanInput<'_> {
                         deadline,
                     )
                     .await?;
-                culprit_core::EngineAccess::admitted(owner).require_owner(capture.source().target.engine())?;
+                culprit_model::engine_access::EngineAccess::admitted(owner)
+                    .require_owner(capture.source().target.engine())?;
                 CompletedOriginal {
                     rows: capture.records().len(),
                     bytes: capture.bytes_read(),
@@ -161,8 +161,8 @@ impl OriginalReadAllowance {
         Ok(())
     }
 }
-fn capacity() -> culprit_core::Error {
-    culprit_core::telemetry::DeliveryProblem::Capacity.error()
+fn capacity() -> culprit_model::error::Error {
+    culprit_model::error_detail::DeliveryProblem::Capacity.error()
 }
 
 fn validate_selection(inputs: &[CompletedCaptureScanInput<'_>]) -> Result<()> {
@@ -171,11 +171,11 @@ fn validate_selection(inputs: &[CompletedCaptureScanInput<'_>]) -> Result<()> {
     for input in inputs {
         // Serialize the existing complete identity type, rather than inventing a partial native/name key.
         let identity = serde_json::to_string(&input.attempt.capture)
-            .map_err(|_| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
+            .map_err(|_| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;
         if let Some(attempt) = claimed.insert(identity, input.attempt)
             && attempt != input.attempt
         {
-            return Err(culprit_core::telemetry::DeliveryProblem::Conflict.error());
+            return Err(culprit_model::error_detail::DeliveryProblem::Conflict.error());
         }
     }
     if inputs.is_empty() || inputs.len() > culprit_core::telemetry::MAX_RECORDED_OPERATIONAL_READS {
@@ -183,7 +183,7 @@ fn validate_selection(inputs: &[CompletedCaptureScanInput<'_>]) -> Result<()> {
     }
     for input in inputs {
         if !input.attempt.is_valid() || input.attempt.manifest_sha256.is_none() {
-            return Err(culprit_core::telemetry::DeliveryProblem::InvalidContract.error());
+            return Err(culprit_model::error_detail::DeliveryProblem::InvalidContract.error());
         }
         input.budget.validate()?;
         input.analysis.plan()?;

@@ -2,7 +2,8 @@
 //! open and the command to run next, the same as the app's dashboard.
 
 use clap::Args;
-use culprit_core::{Dashboard, Result, SnapshotOptions, Tile, TileStatus, dashboard::TileAction};
+use culprit_core::{Dashboard, Tile, TileStatus, dashboard::TileAction};
+use culprit_model::{error::Result, snapshot_options::SnapshotOptions};
 use culprit_workspace::Workspace;
 
 use crate::{
@@ -68,7 +69,7 @@ async fn from_connection(
         source.require_current()?;
         let defaults = SnapshotOptions::default();
         let options = defaults.clone().with_window_minutes(window.unwrap_or(defaults.window_in_minutes()))?;
-        out.progress(&culprit_core::t!("cli.scanning", connection = &args.connection));
+        out.progress(&culprit_model::t!("cli.scanning", connection = &args.connection));
         let selected = &mut *source;
         let options = &options;
         let attempt = ws
@@ -97,7 +98,7 @@ thread_local! {
     static BEFORE_SCAN: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
 }
 
-fn print_dashboard(mut dashboard: Dashboard, out: &Out, roster: &culprit_core::Roster) -> Result<()> {
+fn print_dashboard(mut dashboard: Dashboard, out: &Out, roster: &culprit_model::Roster) -> Result<()> {
     let connection = dashboard.connection.clone();
     let engine = roster.require(&dashboard.engine)?;
     let policy = culprit_model::disclosure::SqlDisclosure::redacted(engine);
@@ -116,7 +117,7 @@ fn print_dashboard(mut dashboard: Dashboard, out: &Out, roster: &culprit_core::R
     Ok(())
 }
 
-fn next(tile: &Tile, connection: &str, profile: &culprit_core::Profile) -> Option<String> {
+fn next(tile: &Tile, connection: &str, profile: &culprit_model::Profile) -> Option<String> {
     let c = shell_word(connection);
     Some(match tile.next_action(profile)? {
         TileAction::Compare => format!("culprit changes {c}"),
@@ -153,11 +154,11 @@ fn mark(out: &Out, status: TileStatus) -> String {
 
 fn status_word(status: TileStatus) -> String {
     match status {
-        TileStatus::Bad => culprit_core::t!("cli.dashboard.status.bad"),
-        TileStatus::Watch => culprit_core::t!("cli.dashboard.status.watch"),
-        TileStatus::Good => culprit_core::t!("cli.dashboard.status.good"),
-        TileStatus::Info => culprit_core::t!("cli.dashboard.status.info"),
-        TileStatus::Unavailable => culprit_core::t!("cli.dashboard.status.unavailable"),
+        TileStatus::Bad => culprit_model::t!("cli.dashboard.status.bad"),
+        TileStatus::Watch => culprit_model::t!("cli.dashboard.status.watch"),
+        TileStatus::Good => culprit_model::t!("cli.dashboard.status.good"),
+        TileStatus::Info => culprit_model::t!("cli.dashboard.status.info"),
+        TileStatus::Unavailable => culprit_model::t!("cli.dashboard.status.unavailable"),
     }
 }
 
@@ -173,7 +174,7 @@ const PAD: usize = 18;
 
 fn print_text(d: &Dashboard, out: &Out, policy: culprit_model::disclosure::SqlDisclosure) -> Result<()> {
     println!("{}", out.bold(&format!("{} · {} · {}", d.connection, d.product, d.database)));
-    let scanned = age(&d.taken_at).map(|a| culprit_core::t!("cli.dashboard.scanned", age = a)).unwrap_or_default();
+    let scanned = age(&d.taken_at).map(|a| culprit_model::t!("cli.dashboard.scanned", age = a)).unwrap_or_default();
     let under = [coverage(d).unwrap_or_default().to_owned(), crate::output::environment_word(d.environment), scanned]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -184,7 +185,7 @@ fn print_text(d: &Dashboard, out: &Out, policy: culprit_model::disclosure::SqlDi
     if d.attention.is_empty() {
         println!("{}", d.headline);
     } else {
-        println!("{} {}", out.bold(&culprit_core::t!("cli.dashboard.needs_a_look")), d.headline);
+        println!("{} {}", out.bold(&culprit_model::t!("cli.dashboard.needs_a_look")), d.headline);
     }
     let indent = " ".repeat(PAD + 2);
     for tile in &d.tiles {
@@ -193,7 +194,7 @@ fn print_text(d: &Dashboard, out: &Out, policy: culprit_model::disclosure::SqlDi
         // A public takeaway already contains the numbers. Keep the existing query handles
         // for drill-down without printing a row of placeholders for the withheld subjects.
         for id in tile.items.iter().take(3).filter_map(|item| item.query_id.as_deref()) {
-            println!("{indent}· {}", out.dim(&culprit_core::t!("cli.dashboard.id", id = id)));
+            println!("{indent}· {}", out.dim(&culprit_model::t!("cli.dashboard.id", id = id)));
         }
         if let Some(sql) = &tile.fix_sql {
             let sql = policy.present_suggested(sql)?;
@@ -213,14 +214,14 @@ fn print_markdown(d: &Dashboard, policy: culprit_model::disclosure::SqlDisclosur
     println!("## {} · {}", d.connection, d.product);
     println!();
     if let Some(coverage) = coverage(d) {
-        let when = culprit_core::changes::dated_time(&d.taken_at);
-        println!("_{}_", culprit_core::t!("cli.dashboard.coverage", coverage = coverage, when = when));
+        let when = culprit_model::changes::dated_time(&d.taken_at);
+        println!("_{}_", culprit_model::t!("cli.dashboard.coverage", coverage = coverage, when = when));
         println!();
     }
     if d.attention.is_empty() {
         println!("{}", d.headline);
     } else {
-        println!("**{}** {}", culprit_core::t!("cli.dashboard.needs_a_look"), d.headline);
+        println!("**{}** {}", culprit_model::t!("cli.dashboard.needs_a_look"), d.headline);
     }
     println!();
     for tile in &d.tiles {
@@ -252,7 +253,7 @@ mod tests {
 
     #[tokio::test]
     async fn dashboard_scan_never_opens_an_alias_replaced_after_route_validation() {
-        use culprit_core::AuthKind;
+        use culprit_model::AuthKind;
         use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration};
         use std::sync::{
             Arc,
@@ -265,12 +266,12 @@ mod tests {
         let ws = Arc::new(
             Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()))
                 .with_provider(
-                    culprit_core::engine_ids::POSTGRES,
+                    culprit_portable_roster::engine_ids::POSTGRES,
                     ProviderRegistration::new(
-                        culprit_core::engine_ids::POSTGRES,
+                        culprit_portable_roster::engine_ids::POSTGRES,
                         Arc::new(move |_, _| {
                             calls.fetch_add(1, Ordering::SeqCst);
-                            Err(culprit_core::Error::internal("fixture attempted to open a provider"))
+                            Err(culprit_model::error::Error::internal("fixture attempted to open a provider"))
                         }),
                         ProviderConstructionPolicy::DeferredNativeWork,
                         Vec::new(),
@@ -304,7 +305,7 @@ mod tests {
             no_live: true,
         };
         let refused = from_connection(&ws, &args, &Out::new(Format::Json), &mut captured).await.unwrap_err();
-        assert_eq!(refused.code, culprit_core::ErrorCode::NotFound);
+        assert_eq!(refused.code, culprit_model::error::ErrorCode::NotFound);
         assert_eq!(refused.message, "No connection named 'shop.json'");
         assert_eq!(factories.load(Ordering::SeqCst), 0);
         assert_eq!(ws.connections().get("shop.json").unwrap().host, "replacement.invalid");
@@ -319,7 +320,7 @@ mod tests {
         let fixture =
             std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"));
         let error = from_file(&ws, fixture).unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("mssql"));
     }
@@ -328,9 +329,13 @@ mod tests {
     fn a_dashboard_never_suggests_an_unsupported_deadlock_command() {
         let tile = Tile::new(culprit_core::TileKey::Deadlocks, TileStatus::Unavailable, "History unavailable");
         let roster = culprit_portable_roster::builtin_roster();
-        assert!(next(&tile, "native", roster.require(&culprit_core::engine_ids::YUGABYTE).unwrap().spec()).is_none());
+        assert!(
+            next(&tile, "native", roster.require(&culprit_portable_roster::engine_ids::YUGABYTE).unwrap().spec())
+                .is_none()
+        );
         assert_eq!(
-            next(&tile, "postgres", roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().spec()).as_deref(),
+            next(&tile, "postgres", roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().spec())
+                .as_deref(),
             Some("culprit deadlocks postgres")
         );
     }

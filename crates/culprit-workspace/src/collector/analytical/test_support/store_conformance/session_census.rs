@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::session_census::SessionCensusCase;
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
 async fn collected<H: StoreEvidenceHarness>(

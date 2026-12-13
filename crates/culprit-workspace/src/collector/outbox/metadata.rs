@@ -1,4 +1,5 @@
 //! Connection-bound metadata inspection reuses the bounded manifest parser and existing worker owner.
+
 use super::completed_capture::CaptureBinding;
 use super::{
     Files, Outbox, OutboxDelivery,
@@ -11,8 +12,10 @@ use super::{
     problem, read_identity, repository,
 };
 use culprit_core::telemetry::*;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
+use culprit_protocol::OutboxCaptureState;
 use std::path::Path;
 
 /// Only the original journal/manifest owner may construct this value. It carries no native result rows.

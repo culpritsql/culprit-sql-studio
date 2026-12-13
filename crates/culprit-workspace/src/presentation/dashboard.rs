@@ -1,6 +1,7 @@
 //! One dashboard projection for CLI and agent readers.
 use super::mask::{IdentityMasker, is_timestamp, is_timestamp_scan_id, mask_finding_id, mask_finding_id_str};
-use culprit_core::{Dashboard, Finding, ItemKind, ResolvedEngine, Result, Tile, TileKey, TileMetric, TileStatus, t};
+use culprit_core::{Dashboard, Finding, ItemKind, Tile, TileKey, TileMetric, TileStatus};
+use culprit_model::{ResolvedEngine, error::Result, t};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use std::collections::BTreeMap;
 
@@ -106,6 +107,8 @@ pub fn project(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::t;
+
     use super::*;
     use crate::fixture_admission::{admit_report, analyze_fixture, fixture_engine};
 
@@ -113,7 +116,7 @@ mod tests {
     fn signal_rows_distinguish_public_metrics_from_private_replica_names_and_plugin_keys() {
         use culprit_model::resources::signal_id::CONNECTIONS;
         let ingress =
-            crate::redaction_ingress::RedactionIngress::from_test_secret(&culprit_core::Secret::from("75".repeat(32)))
+            crate::redaction_ingress::RedactionIngress::from_test_secret(&culprit_model::Secret::from("75".repeat(32)))
                 .unwrap();
         let masker = IdentityMasker::keyed(ingress);
         let id = |tile, value: &str| {
@@ -206,8 +209,8 @@ mod tests {
         let mut granted = dashboard.clone();
         struct Grant;
         impl culprit_model::disclosure::QueryAccess for Grant {
-            fn allows_original_sql(&self, owner: &culprit_core::EngineId) -> bool {
-                owner == &culprit_core::engine_ids::POSTGRES
+            fn allows_original_sql(&self, owner: &culprit_model::EngineId) -> bool {
+                owner == &culprit_portable_roster::engine_ids::POSTGRES
             }
         }
         project(&mut granted, owner, SqlDisclosure::at_publication(owner, &Grant), &masker, None).unwrap();

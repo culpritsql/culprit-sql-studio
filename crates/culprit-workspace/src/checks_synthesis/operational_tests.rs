@@ -1,10 +1,28 @@
 //! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, Cleanup, and enriched FocusedBlocking causes.
+
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
-use culprit_core::engine_ids;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, FileKind, MeasurementScope, Severity,
+    check_evidence::CheckStatus,
+    coverage::{SourceState, StateSourceCoverage},
+    derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage},
+    error::ErrorCode,
+    identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    key,
+    native_counters::{CounterUnit, NativeCounterSample},
+    resources::FileScope,
+    time::{ResetMarker, SourceContinuity},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, CollectionTarget, DeadlockEvent,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, EventHistoryDescription, ReferenceCoverage, SourcePartition,
+    TelemetryStream, derived_diagnosis::DerivedFindingScope, wait_semantics::WaitCounterObservation,
+};
 
 use crate::capture_fixtures::ReadOnlyFixture;
 use crate::capture_fixtures::blocking::BlockingCase;
@@ -431,7 +449,7 @@ impl OriginalProjection<NativeProjection> for RetainedDeadlockProjection<'_> {
     fn collected_until(&self) -> &str {
         "2020-01-01T12:00:01Z"
     }
-    fn gaps(&self) -> &[culprit_core::collected_analysis::EvidenceGap] {
+    fn gaps(&self) -> &[culprit_protocol::EvidenceGap] {
         &[]
     }
 }
@@ -444,7 +462,7 @@ fn sample_deadlock_record() -> TelemetryRecord {
         graph_ordinal: 0,
         at: "2020-01-01T11:55:00.000000000Z".into(),
         processes: vec![
-            culprit_core::DeadlockProcess {
+            culprit_model::deadlock::DeadlockProcess {
                 id: "process1".into(),
                 session: Some("52".into()),
                 victim: true,
@@ -452,7 +470,7 @@ fn sample_deadlock_record() -> TelemetryRecord {
                 wait_mode: Some("S".into()),
                 ..Default::default()
             },
-            culprit_core::DeadlockProcess {
+            culprit_model::deadlock::DeadlockProcess {
                 id: "process2".into(),
                 session: Some("67".into()),
                 victim: false,
@@ -462,24 +480,36 @@ fn sample_deadlock_record() -> TelemetryRecord {
             },
         ],
         resources: vec![
-            culprit_core::DeadlockResource {
+            culprit_model::deadlock::DeadlockResource {
                 id: "keylock1".into(),
                 kind: "keylock".into(),
                 object: Some("dbo.Orders".into()),
                 index: Some("PK_Orders".into()),
-                holders: vec![culprit_core::LockHolder { process: "process2".into(), mode: Some("X".into()) }],
-                waiters: vec![culprit_core::LockHolder { process: "process1".into(), mode: Some("S".into()) }],
+                holders: vec![culprit_model::deadlock::LockHolder {
+                    process: "process2".into(),
+                    mode: Some("X".into()),
+                }],
+                waiters: vec![culprit_model::deadlock::LockHolder {
+                    process: "process1".into(),
+                    mode: Some("S".into()),
+                }],
             },
-            culprit_core::DeadlockResource {
+            culprit_model::deadlock::DeadlockResource {
                 id: "keylock2".into(),
                 kind: "keylock".into(),
                 object: Some("dbo.Orders".into()),
                 index: Some("IX_Orders_CustomerId".into()),
-                holders: vec![culprit_core::LockHolder { process: "process1".into(), mode: Some("S".into()) }],
-                waiters: vec![culprit_core::LockHolder { process: "process2".into(), mode: Some("X".into()) }],
+                holders: vec![culprit_model::deadlock::LockHolder {
+                    process: "process1".into(),
+                    mode: Some("S".into()),
+                }],
+                waiters: vec![culprit_model::deadlock::LockHolder {
+                    process: "process2".into(),
+                    mode: Some("X".into()),
+                }],
             },
         ],
-        pattern: culprit_core::DeadlockPattern::KeyLookup,
+        pattern: culprit_model::deadlock::DeadlockPattern::KeyLookup,
     };
     event.redact_in(crate::fixture_admission::fixture_engine(engine_ids::MSSQL).spec());
     TelemetryRecord::Deadlock(event)
@@ -499,7 +529,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
             member: Some(instance),
             epoch: Some(digest(b"system-health-epoch-v3")),
         },
-        source: source_id::DEADLOCKS.into(),
+        source: culprit_model::coverage::sources::DEADLOCKS.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::event_history(EventHistoryDescription {
             from: "2020-01-01T11:00:00Z".into(),
@@ -597,7 +627,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
     let db_source = CollectionDescription {
         target: base_db.target,
         partition: SourcePartition::Target,
-        source: source_id::DEADLOCKS.into(),
+        source: culprit_model::coverage::sources::DEADLOCKS.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::event_history(EventHistoryDescription {
             from: "2020-01-01T11:00:00Z".into(),
@@ -895,7 +925,7 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
     let db_source = CollectionDescription {
         target: base_db.target,
         partition: SourcePartition::Target,
-        source: source_id::DEADLOCKS.into(),
+        source: culprit_model::coverage::sources::DEADLOCKS.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::event_history(EventHistoryDescription {
             from: "2020-01-01T11:00:00Z".into(),
@@ -907,14 +937,14 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
         }),
     };
     let canary_db = "canary_retained_db";
-    let event = culprit_core::telemetry::DeadlockEvent {
+    let event = culprit_protocol::DeadlockEvent {
         position: digest(b"retained-deadlock-pos"),
         file_id: digest(b"retained-deadlock-file"),
         file_offset: "100".into(),
         graph_ordinal: 0,
         at: "2020-01-01T11:30:00Z".into(),
         processes: vec![
-            culprit_core::DeadlockProcess {
+            culprit_model::deadlock::DeadlockProcess {
                 id: "p1".into(),
                 session: Some("52".into()),
                 victim: true,
@@ -924,7 +954,7 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
                 wait_mode: Some("S".into()),
                 ..Default::default()
             },
-            culprit_core::DeadlockProcess {
+            culprit_model::deadlock::DeadlockProcess {
                 id: "p2".into(),
                 session: Some("67".into()),
                 victim: false,
@@ -935,24 +965,24 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
             },
         ],
         resources: vec![
-            culprit_core::DeadlockResource {
+            culprit_model::deadlock::DeadlockResource {
                 id: "keylock1".into(),
                 kind: "keylock".into(),
                 object: Some(format!("{canary_db}.dbo.Orders")),
                 index: Some("PK_Orders".into()),
-                holders: vec![culprit_core::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
-                waiters: vec![culprit_core::LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                holders: vec![culprit_model::deadlock::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                waiters: vec![culprit_model::deadlock::LockHolder { process: "p1".into(), mode: Some("S".into()) }],
             },
-            culprit_core::DeadlockResource {
+            culprit_model::deadlock::DeadlockResource {
                 id: "keylock2".into(),
                 kind: "keylock".into(),
                 object: Some(format!("{canary_db}.dbo.Orders")),
                 index: Some("IX_Orders_CustomerId".into()),
-                holders: vec![culprit_core::LockHolder { process: "p1".into(), mode: Some("S".into()) }],
-                waiters: vec![culprit_core::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                holders: vec![culprit_model::deadlock::LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                waiters: vec![culprit_model::deadlock::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
             },
         ],
-        pattern: culprit_core::DeadlockPattern::KeyLookup,
+        pattern: culprit_model::deadlock::DeadlockPattern::KeyLookup,
     };
     let db_buf = DeadlockCaptureBuffer::new(db_source, "db-deadlock-canary-1", vec![TelemetryRecord::Deadlock(event)]);
     let TelemetryRecord::Deadlock(retained) = &db_buf.exported[0].record else { panic!("expected retained graph") };

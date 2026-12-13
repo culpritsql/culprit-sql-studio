@@ -1,12 +1,15 @@
 //! One native registration catalog owns declarations, dispatch and shared-resource routes, without source I/O.
+
 use super::builtin_safety;
 use super::telemetry::{
     activity, blocking, bound_source, invalid, job_source, progress, readable_secondary_recovery, required_major,
     transaction_metadata,
 };
-use culprit_core::engine_ids;
 use culprit_core::telemetry::PostgresDataset;
-use culprit_core::{Error, ErrorCode, Result, read_adapter::postgres_page_dataset, telemetry::*};
+use culprit_core::{read_adapter::postgres_page_dataset, telemetry::*};
+use culprit_model::error::{Error, ErrorCode, Result};
+use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
+use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::{
     PostgresProvider,
     capture::{
@@ -14,6 +17,7 @@ use culprit_postgres_provider::{
         settings_budget, statement_budget,
     },
 };
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 
 #[derive(Clone, Copy)]
 enum Route {
@@ -307,7 +311,7 @@ pub(crate) fn open(driver: &PostgresProvider, request: &CollectionRequest) -> Re
 }
 
 fn unsupported() -> Error {
-    Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))
+    Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
 }
 
 #[cfg(test)]

@@ -6,6 +6,19 @@ use super::{
 use chrono::Timelike;
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_model::DatabaseIdentity;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::{SourceContinuity, TelemetryInterval},
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, EXPORT_FORMAT_VERSION,
+    FleetCollectionEvent, OutboxLimits, QueryHistoryDescription, ReferenceCoverage, SampleHistoryDescription,
+    SourceWorkState,
+    collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
 use std::sync::Mutex;
 
 pub(super) struct Backend {
@@ -58,7 +71,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         admission.window.check_start()?;
         *self.discoveries.lock().unwrap() += 1;
         let page = IntervalDiscoveryPage {
-            partition: culprit_core::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             database: self.database.lock().unwrap().clone(),
             source: "query_store".into(),
             observed_at: "2026-11-10T12:00:00Z".into(),
@@ -87,7 +100,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 CollectionSelection::QueryHistory { from, .. } => {
                     SourceObservation::QueryHistory(QueryHistoryDescription {
                         acquisition_owner: None,
-                        population_binding: culprit_core::telemetry::QueryHistoryPopulationBinding::Unknown,
+                        population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
                         population_catalog: None,
                         waits: None,
                         interval: if work::parse_time(from).unwrap().hour() == 10 {
@@ -151,7 +164,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 finished_at: Some("2026-11-10T12:00:01Z".into()),
                 request,
                 description: Some(self.description_override.lock().unwrap().clone().unwrap_or(CollectionDescription {
-                    partition: culprit_core::telemetry::SourcePartition::Target,
+                    partition: culprit_protocol::SourcePartition::Target,
                     target,
                     source: "query_store".into(),
                     continuity: SourceContinuity::Unverified,
@@ -180,7 +193,7 @@ pub(super) fn inventory(collection: ScheduledCollection) -> FleetInventory {
     FleetInventory {
         targets: vec![FleetTarget {
             id: "fixture".into(),
-            subject: culprit_core::telemetry::CollectionSubject::Database,
+            subject: culprit_protocol::CollectionSubject::Database,
             connection: "fixture".into(),
             shard: "one".into(),
             admission_group: "pool".into(),

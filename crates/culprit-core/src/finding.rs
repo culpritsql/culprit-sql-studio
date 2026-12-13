@@ -1,21 +1,15 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{SnapshotDraft, t};
-
-pub use culprit_model::finding::{
-    Actionability, Category, Confidence, Impact, QueryRef, Subject, SubjectKind, VerificationBasis,
-};
-pub use culprit_model::finding::{
-    CategoryCount, CheckInfo, ForeignKeyIndex, IndexNote, LockedCheck, PlanIndexUse, RunsSaid, SeverityCount, Summary,
-};
-pub use culprit_model::{Fix, Metric, Severity, Unit};
+use crate::SnapshotDraft;
+use culprit_model::t;
 
 mod telemetry_finding {
-    use super::{Deserialize, LockedCheck, PlanIndexUse, Serialize, SnapshotDraft, Summary, TS, t};
+    use super::{Deserialize, Serialize, SnapshotDraft, TS, t};
+    use culprit_model::finding::{LockedCheck, PlanIndexUse, Summary};
 
     /// The concrete finding sent by Core, with the portable fields and Core's original evidence in one wire object.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
     #[ts(export, as = "FindingDeclaration")]
     pub struct Finding {
         #[serde(flatten)]
@@ -126,7 +120,7 @@ mod telemetry_finding {
     /// A snapshot together with everything derived from it. This is what a scan produces and what gets stored.
     #[derive(Serialize, TS, Clone, Debug)]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
+    #[derive(culprit_model::EngineOwners)]
     #[engine_owners(validate = Self::validate_admission_identities)]
     pub struct Report {
         pub sections: crate::SectionSet,
@@ -134,12 +128,12 @@ mod telemetry_finding {
         pub findings: Vec<Finding>,
         pub locked: Vec<LockedCheck>,
         pub summary: Summary,
-        pub assessments: Vec<crate::check::CheckAssessment>,
+        pub assessments: Vec<culprit_model::check_evidence::CheckAssessment>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub refinement: Vec<crate::RefinementDecision>,
+        pub refinement: Vec<culprit_model::refinement::RefinementDecision>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub provenance: Option<crate::AnalysisProvenance>,
+        pub provenance: Option<culprit_model::analysis_provenance::AnalysisProvenance>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(skip)]
         pub evidence: Option<crate::ReportEvidence>,
@@ -152,11 +146,11 @@ mod telemetry_finding {
         findings: Vec<Finding>,
         locked: Vec<LockedCheck>,
         summary: Summary,
-        assessments: Vec<crate::check::CheckAssessment>,
+        assessments: Vec<culprit_model::check_evidence::CheckAssessment>,
         #[serde(default)]
-        refinement: Vec<crate::RefinementDecision>,
+        refinement: Vec<culprit_model::refinement::RefinementDecision>,
         #[serde(default)]
-        provenance: Option<crate::AnalysisProvenance>,
+        provenance: Option<culprit_model::analysis_provenance::AnalysisProvenance>,
         #[serde(default)]
         evidence: Option<crate::ReportEvidence>,
     }
@@ -185,7 +179,7 @@ mod telemetry_finding {
     }
 
     impl Report {
-        pub fn section(&self, id: &str) -> Option<&crate::GenericSection> {
+        pub fn section(&self, id: &str) -> Option<&culprit_model::GenericSection> {
             self.sections.section(id)
         }
     }
@@ -201,8 +195,8 @@ mod telemetry_finding {
 
         fn validate_admission_identities(
             &self,
-            visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
-        ) -> crate::OwnerWalkResult {
+            visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
+        ) -> culprit_model::OwnerWalkResult {
             visitor.check_integrity(self.snapshot_identities_match() && self.sections.is_bound_to(&self.snapshot))
         }
 
@@ -221,13 +215,13 @@ mod telemetry_finding {
                 return Some(if names.is_empty() {
                     t!("model.absence.capability_missing")
                 } else {
-                    t!("model.absence.needs", capabilities = crate::format::list(&names))
+                    t!("model.absence.needs", capabilities = culprit_model::format::list(&names))
                 });
             }
             let Some(assessment) = self.assessments.iter().find(|a| a.check == check) else {
                 return Some(t!("model.absence.check_not_run"));
             };
-            use crate::CheckStatus;
+            use culprit_model::check_evidence::CheckStatus;
             match assessment.status {
                 CheckStatus::Unavailable | CheckStatus::InsufficientEvidence => {
                     Some(assessment.reason.clone().unwrap_or_else(|| t!("model.absence.evidence_incomplete")))
@@ -254,7 +248,9 @@ mod telemetry_finding {
                 // This bypasses only the missing historical comparison, never a locked, unrun or failed check.
                 if queries != [baseline.query.as_str()]
                     || self.locked.iter().any(|l| l.check.id.as_str() == check)
-                    || !self.assessments.iter().any(|a| a.check == check && a.status != crate::CheckStatus::Unavailable)
+                    || !self.assessments.iter().any(|a| {
+                        a.check == check && a.status != culprit_model::check_evidence::CheckStatus::Unavailable
+                    })
                 {
                     return Some(t!("model.absence.plan_regression_unassessed"));
                 }
@@ -271,7 +267,11 @@ mod telemetry_finding {
                 && !self.locked.iter().any(|l| l.check.id.as_str() == check)
                 && self.assessments.iter().any(|a| {
                     a.check == check
-                        && matches!(a.status, crate::CheckStatus::InsufficientEvidence | crate::CheckStatus::Findings)
+                        && matches!(
+                            a.status,
+                            culprit_model::check_evidence::CheckStatus::InsufficientEvidence
+                                | culprit_model::check_evidence::CheckStatus::Findings
+                        )
                         && queries.iter().all(|q| a.assessed_queries.iter().any(|id| id == q))
                 });
             self.check_absence_problem(check).filter(|_| !measured).or_else(|| self.refinement_absence_problem(finding))
@@ -284,7 +284,8 @@ mod telemetry_finding {
                     decision.finding.as_deref() == Some(finding)
                         && matches!(
                             decision.outcome,
-                            crate::RefinementOutcome::Absorbed { .. } | crate::RefinementOutcome::Covered { .. }
+                            culprit_model::refinement::RefinementOutcome::Absorbed { .. }
+                                | culprit_model::refinement::RefinementOutcome::Covered { .. }
                         )
                 })
                 .then(|| t!("model.absence.combined"))
@@ -296,17 +297,22 @@ pub use telemetry_finding::{Finding, Report, canonical_index_key, snapshot_index
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Actionability, Category, Confidence, Finding, Impact, Severity, Subject, SubjectKind, VerificationBasis,
+    use super::Finding;
+    use culprit_model::{
+        Severity,
+        finding::{Actionability, Category, Confidence, Impact, Subject, SubjectKind, VerificationBasis},
     };
 
     #[test]
     fn finding_keeps_native_and_portable_facts_in_the_same_wire_object() {
         let mut finding = Finding {
             base: culprit_model::finding::Finding {
-                id: culprit_model::FindingId::new(&crate::CheckId::parse("table-advice").unwrap(), "sales.orders")
-                    .unwrap(),
-                check: crate::CheckId::parse("table-advice").unwrap(),
+                id: culprit_model::FindingId::new(
+                    &culprit_model::CheckId::parse("table-advice").unwrap(),
+                    "sales.orders",
+                )
+                .unwrap(),
+                check: culprit_model::CheckId::parse("table-advice").unwrap(),
                 category: Category::Indexes,
                 severity: Severity::Low,
                 actionability: Actionability::Information,

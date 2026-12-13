@@ -5,18 +5,20 @@ use culprit_model::disclosure::QueryAccess;
 
 struct GrantedAccess;
 impl QueryAccess for GrantedAccess {
-    fn allows_original_sql(&self, _: &culprit_core::EngineId) -> bool {
+    fn allows_original_sql(&self, _: &culprit_model::EngineId) -> bool {
         true
     }
 }
 
 fn redacted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
 
 fn granted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::at_publication(engine, &GrantedAccess)
 }
 
@@ -89,7 +91,7 @@ fn compact_pool_fields_text_and_limitations_are_bounded_even_for_extra_supplied_
 }
 #[test]
 fn withdrawn_original_does_not_publish_a_known_zero_native_population_or_recover_owner_clocks() {
-    let report = culprit_core::analysis::pool_settings::unavailable(&culprit_core::message!(
+    let report = culprit_core::analysis::pool_settings::unavailable(&culprit_model::message!(
         "view.pool_settings.sharing_withheld"
     ));
     let value = value(&report, redacted_policy());

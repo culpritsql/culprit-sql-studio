@@ -1,7 +1,11 @@
-use super::{
-    Ability, Cadence, Capability, LiveState, MissingCapability, PlanHistory, PlanHistoryKind, QueryStat, QueryTrend,
-    SNAPSHOT_FORMAT, SnapshotDraft, Spread, Timeline, TimelineSource, Workload, WorkloadKind, session_number,
-    span_when, span_words, version_at_least, wire_name,
+use super::{LiveState, PlanHistory, QueryStat, SNAPSHOT_FORMAT, SnapshotDraft, Workload};
+use culprit_model::{
+    Ability, Capability, MissingCapability, WorkloadKind,
+    format::span_when,
+    session_number,
+    span::span_words,
+    version_at_least, wire_name,
+    workload::{Cadence, PlanHistoryKind, QueryTrend, Spread, Timeline, TimelineSource},
 };
 
 #[test]
@@ -32,7 +36,7 @@ fn a_scan_without_query_history_says_why() {
     snapshot.server.missing.push(MissingCapability {
         action: None,
         capability: Capability::IntervalHistory,
-        reason: crate::LocalizedText::raw("Query Store is OFF on this database."),
+        reason: culprit_model::LocalizedText::raw("Query Store is OFF on this database."),
         fix: None,
     });
     assert_eq!(snapshot.no_workload_reason().as_deref(), Some("Query Store is OFF on this database."));
@@ -40,7 +44,7 @@ fn a_scan_without_query_history_says_why() {
 
 #[test]
 fn independent_quantile_bounds_are_not_rewritten_by_statement_extrema() {
-    use crate::{
+    use culprit_model::workload::{
         DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration, RuntimeQuantile,
     };
     let observed = RuntimeDistribution {
@@ -67,7 +71,7 @@ fn independent_quantile_bounds_are_not_rewritten_by_statement_extrema() {
 #[test]
 fn ordered_roster_facts_match_the_parent_wire_file() {
     let roster = culprit_portable_roster::builtin_roster();
-    let table: std::collections::BTreeMap<String, crate::engines::EngineFacts> =
+    let table: std::collections::BTreeMap<String, culprit_model::EngineFacts> =
         roster.engines().map(|engine| (wire_name(&engine.id()), engine.facts())).collect();
     assert_eq!(table.len(), roster.engines().len());
     // Every ability an engine lacks has its own reason.
@@ -79,7 +83,7 @@ fn ordered_roster_facts_match_the_parent_wire_file() {
         }
     }
     // In the engines' own order (the built-in roster), which the app keeps wherever it lists them.
-    struct InOrder<'a>(&'a crate::Roster);
+    struct InOrder<'a>(&'a culprit_model::Roster);
     impl serde::Serialize for InOrder<'_> {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
             use serde::ser::SerializeMap;
@@ -166,15 +170,33 @@ fn export_clickhouse_observation_sources() {
 
 #[test]
 fn statement_and_sampling_semantics_cover_every_engine_and_round_trip() {
-    use crate::engines::{EngineFacts, WaitSampling};
-    use crate::i18n::t;
+    use culprit_model::i18n::t;
+    use culprit_model::{EngineFacts, WaitSampling};
     let cases = [
-        (crate::engine_ids::MSSQL, "Compiling", Some("Rows per run"), "log", Some(WaitSampling::Counters)),
-        (crate::engine_ids::POSTGRES, "Planning", Some("Rows changed per run"), "WAL", Some(WaitSampling::Sessions)),
-        (crate::engine_ids::YUGABYTE, "Planning", Some("Rows changed per run"), "log", Some(WaitSampling::Sessions)),
-        (crate::engine_ids::MYSQL, "Planning", None, "log", Some(WaitSampling::Counters)),
-        (crate::engine_ids::SQLITE, "Planning", Some("Rows returned per run"), "log", None),
-        (crate::engine_ids::CLICKHOUSE, "Planning", None, "log volume", None),
+        (
+            culprit_portable_roster::engine_ids::MSSQL,
+            "Compiling",
+            Some("Rows per run"),
+            "log",
+            Some(WaitSampling::Counters),
+        ),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "Planning",
+            Some("Rows changed per run"),
+            "WAL",
+            Some(WaitSampling::Sessions),
+        ),
+        (
+            culprit_portable_roster::engine_ids::YUGABYTE,
+            "Planning",
+            Some("Rows changed per run"),
+            "log",
+            Some(WaitSampling::Sessions),
+        ),
+        (culprit_portable_roster::engine_ids::MYSQL, "Planning", None, "log", Some(WaitSampling::Counters)),
+        (culprit_portable_roster::engine_ids::SQLITE, "Planning", Some("Rows returned per run"), "log", None),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "Planning", None, "log volume", None),
     ];
     let roster = culprit_portable_roster::builtin_roster();
     assert!(
@@ -190,7 +212,7 @@ fn statement_and_sampling_semantics_cover_every_engine_and_round_trip() {
         assert_eq!(facts.wait_sampling.is_some(), facts.abilities.wait_sample);
         // What the app reads round-trips; the write rows' label is said for the checks, not written for the app.
         let loaded: EngineFacts = serde_json::from_value(serde_json::to_value(&facts).unwrap()).unwrap();
-        let said = crate::engines::StatementMetrics { write_rows_label: None, ..facts.statement_metrics };
+        let said = culprit_model::StatementMetrics { write_rows_label: None, ..facts.statement_metrics };
         assert_eq!(loaded.statement_metrics, said);
     }
 }
@@ -360,8 +382,9 @@ fn a_burst_in_a_window_under_a_day_is_when_it_ran_and_its_total() {
 /// Six days of Query Store in 2-hour buckets, Oct 11 06:00 to Oct 17 06:00.
 fn six_days_in_buckets() -> Workload {
     let mut w = six_days();
-    let start = crate::format::epoch_seconds("2026-10-11T06:00:00Z").unwrap();
-    let starts: Vec<String> = (0..72).map(|i| crate::format::iso_from_epoch(start + i as f64 * 7200.0)).collect();
+    let start = culprit_model::format::epoch_seconds("2026-10-11T06:00:00Z").unwrap();
+    let starts: Vec<String> =
+        (0..72).map(|i| culprit_model::format::iso_from_epoch(start + i as f64 * 7200.0)).collect();
     w.timeline = Some(Timeline {
         source: TimelineSource::IntervalHistory,
         time_ms: vec![Some(1000.0); starts.len()],
@@ -447,8 +470,8 @@ fn running_totals(runs: f64, time_ms: f64) -> (Workload, QueryStat) {
     }))
     .unwrap();
     w.window_hours = Some(
-        (crate::format::epoch_seconds("2026-10-11T12:00:00Z").unwrap()
-            - crate::format::epoch_seconds("2026-01-01T00:00:00Z").unwrap())
+        (culprit_model::format::epoch_seconds("2026-10-11T12:00:00Z").unwrap()
+            - culprit_model::format::epoch_seconds("2026-01-01T00:00:00Z").unwrap())
             / 3600.0,
     );
     // 283.5 days at 388 runs a day, a third of all the time.
@@ -569,9 +592,9 @@ fn cached_plan_statistics_never_substitute_for_workload_variants() {
     assert!(q.captured_plan_variant().is_some());
     assert!(!q.workload_plans().is_empty());
     q.plan_history = Some(PlanHistory {
-        source: crate::LocalizedText::raw("native plan cache"),
+        source: culprit_model::LocalizedText::raw("native plan cache"),
         kind: PlanHistoryKind::Cache,
-        note: crate::LocalizedText::raw("Independent cache periods"),
+        note: culprit_model::LocalizedText::raw("Independent cache periods"),
         captured_plan_id: None,
         captured_plan: None,
     });
@@ -656,12 +679,12 @@ fn source_labels_follow_the_reader_without_changing_counter_identity() {
     workload.kind = Some(WorkloadKind::PlanCache);
     workload.source = "Plan cache".into();
     for language in ["en", "fr", "de", "es", "en"] {
-        crate::i18n::scope(language, || {
+        culprit_model::i18n::scope(language, || {
             workload.refresh_language();
             assert_eq!(workload.source, "Plan cache");
-            assert_eq!(workload.source_name(), crate::t!("model.workload.source.plan_cache"));
+            assert_eq!(workload.source_name(), culprit_model::t!("model.workload.source.plan_cache"));
             assert_eq!(
-                workload.source_label.as_ref().map(crate::LocalizedText::text),
+                workload.source_label.as_ref().map(culprit_model::LocalizedText::text),
                 Some(workload.source_name().as_str())
             );
         });
@@ -681,7 +704,7 @@ fn source_labels_preserve_explicit_provider_authority_and_counter_identity_throu
     let mut workload = snapshot.workload.unwrap();
     workload.source = "native-plugin-counter-series".into();
     workload.kind = Some(WorkloadKind::PlanCache);
-    let message = crate::message!(
+    let message = culprit_model::message!(
         "model.workload.source.ysql",
         scope = "node",
         node = "native-plugin-node",
@@ -694,7 +717,7 @@ fn source_labels_preserve_explicit_provider_authority_and_counter_identity_throu
     let encoded = serde_json::to_vec(&workload).unwrap();
     let mut restored: Workload = serde_json::from_slice(&encoded).unwrap();
     for language in ["en", "fr", "de", "es", "en"] {
-        crate::i18n::scope(language, || {
+        culprit_model::i18n::scope(language, || {
             restored.refresh_language();
             assert_eq!(restored.source_message(), message);
             assert_eq!(restored.source_name(), message.render());
@@ -717,7 +740,7 @@ fn source_labels_keep_literal_plugin_words_and_only_explicit_clearing_restores_d
     let literal = "model.workload.source.plan_cache";
     workload.set_source_label(literal);
     for language in ["en", "fr", "de", "es"] {
-        crate::i18n::scope(language, || {
+        culprit_model::i18n::scope(language, || {
             workload.refresh_language();
             assert_eq!(workload.source_name(), literal);
             assert!(workload.source_label.as_ref().unwrap().source().is_none());
@@ -725,9 +748,9 @@ fn source_labels_keep_literal_plugin_words_and_only_explicit_clearing_restores_d
         });
     }
     workload.source_label = None;
-    crate::i18n::scope("fr", || {
+    culprit_model::i18n::scope("fr", || {
         workload.refresh_language();
-        assert_eq!(workload.source_name(), crate::t!("model.workload.source.plan_cache"));
+        assert_eq!(workload.source_name(), culprit_model::t!("model.workload.source.plan_cache"));
         assert_eq!(workload.source, "native-plugin-counter-series");
     });
     (workload.kind, workload.source, workload.source_label) = (None, literal.into(), None);
@@ -748,14 +771,14 @@ fn session_id_numbers_preserve_existing_trimming_digits_and_range_policy() {
 #[test]
 fn session_id_errors_keep_english_bytes_and_can_render_the_original_error_in_each_language() {
     for input in ["", "  ", "42;KILL 7", "-1", "１２", "١٢", "18446744073709551615", " id "] {
-        let error = crate::i18n::scope("en", || session_number(input).unwrap_err());
-        assert_eq!(error.code, crate::ErrorCode::InvalidInput);
+        let error = culprit_model::i18n::scope("en", || session_number(input).unwrap_err());
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, format!("'{}' is not a session id", input.trim()));
         assert!(error.detail.is_none() && error.hint.is_none());
         for language in ["es", "fr", "de"] {
-            crate::i18n::scope(language, || {
+            culprit_model::i18n::scope(language, || {
                 let rendered = error.message_source().render();
-                assert_eq!(rendered, crate::t!("core.model.session_id", session = input.trim()));
+                assert_eq!(rendered, culprit_model::t!("core.model.session_id", session = input.trim()));
                 assert_ne!(rendered, error.message);
             });
         }

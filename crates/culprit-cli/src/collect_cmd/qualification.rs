@@ -1,14 +1,16 @@
 //! Explicit native experiments and local approval administration; input JSON is a request, never authority.
+
 use super::*;
+use culprit_model::error::Result;
 use culprit_workspace::collector::outbox::Outbox;
 
 #[derive(Subcommand)]
 pub(crate) enum QualificationCommand {
-    #[command(about=culprit_core::t!("recipe_qualification.cli.run"))]
+    #[command(about=culprit_model::t!("recipe_qualification.cli.run"))]
     Run(RunArgs),
-    #[command(about=culprit_core::t!("recipe_qualification.cli.inspect"))]
+    #[command(about=culprit_model::t!("recipe_qualification.cli.inspect"))]
     Inspect(StoredArgs),
-    #[command(about=culprit_core::t!("recipe_qualification.cli.revoke"))]
+    #[command(about=culprit_model::t!("recipe_qualification.cli.revoke"))]
     Revoke(RevokeArgs),
 }
 #[derive(Args)]
@@ -45,7 +47,7 @@ pub(crate) struct RevokeArgs {
 pub(crate) async fn run(
     command: QualificationCommand,
     out: &Out,
-    roster: std::sync::Arc<culprit_core::Roster>,
+    roster: std::sync::Arc<culprit_model::Roster>,
 ) -> Result<u8> {
     match command {
         QualificationCommand::Run(args) => {
@@ -99,7 +101,7 @@ pub(crate) async fn run(
 fn value(out: &Out, value: &impl serde::Serialize) -> Result<()> {
     out.value(
         &serde_json::to_value(value)
-            .map_err(|_| culprit_core::Error::internal(culprit_core::t!("collection.manifest_failed")))?,
+            .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("collection.manifest_failed")))?,
     );
     Ok(())
 }

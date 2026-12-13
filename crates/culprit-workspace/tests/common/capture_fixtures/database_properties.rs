@@ -1,9 +1,10 @@
 use super::{
     CollectionDescription, DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertyCode,
     MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable, SnapshotDataset,
-    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_protocol::SourcePartition;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DatabasePropertiesCase {
@@ -205,7 +206,7 @@ pub fn database_properties_evidence(case: DatabasePropertiesCase) -> (Collection
     };
     let source = CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "sample",
             "fixture.invalid",
             1433,

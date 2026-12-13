@@ -1,5 +1,6 @@
 //! Explicit companion selections share one action budget; their native and archive scopes stay independent.
-use super::{CommonArgs, EvidenceCommand, ReadPlan, Result};
+use super::{CommonArgs, EvidenceCommand, ReadPlan};
+use culprit_model::error::Result;
 use culprit_warehouse::evidence::CompanionReadPlan;
 
 pub(super) struct EvidenceSelection {

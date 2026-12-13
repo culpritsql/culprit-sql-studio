@@ -42,7 +42,7 @@ async fn actual_mcp_startup_pool_wait_analysis_uses_original_references_and_neve
                 | PoolWaitCounterCase::Denied
         ) {
             assert_eq!(report["sources"][0]["state"], "unavailable");
-            assert_ne!(report["summary"], culprit_core::t!("view.wait_counters.summary.empty"));
+            assert_ne!(report["summary"], culprit_model::t!("view.wait_counters.summary.empty"));
         }
         for private in [
             "qualifiers",

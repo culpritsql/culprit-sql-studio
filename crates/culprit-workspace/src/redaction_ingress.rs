@@ -8,10 +8,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use culprit_core::{BaselineReference, Error, ErrorCode, Secret, SnapshotDraft};
+use culprit_core::SnapshotDraft;
 #[cfg(test)]
 use culprit_model::SensitiveValue;
 use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, redaction_token::constant_time_eq};
+use culprit_model::{
+    Secret,
+    error::{Error, ErrorCode},
+    identity::BaselineReference,
+};
 use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
 
@@ -39,7 +44,7 @@ type KeyResult<T> = Result<T, RedactionKeyUnavailable>;
 
 impl From<RedactionKeyUnavailable> for Error {
     fn from(_: RedactionKeyUnavailable) -> Self {
-        Self::new(ErrorCode::PermissionDenied, culprit_core::t!("engine.secrets.redaction_key_unavailable"))
+        Self::new(ErrorCode::PermissionDenied, culprit_model::t!("engine.secrets.redaction_key_unavailable"))
     }
 }
 
@@ -48,7 +53,7 @@ pub(crate) fn stamp_snapshot(
     snapshot: &mut SnapshotDraft,
     config: &Path,
     store: &dyn SecretStore,
-) -> culprit_core::Result<()> {
+) -> culprit_model::error::Result<()> {
     let ingress = RedactionIngress::for_detached_digest(config, store, config)?;
     stamp_snapshot_with(snapshot, &ingress);
     Ok(())
@@ -334,6 +339,8 @@ fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{Secret, error::ErrorCode, identity::BaselineReference};
+
     use super::*;
     use crate::secrets::Memory;
 
@@ -348,17 +355,17 @@ mod tests {
         let mut snapshot: SnapshotDraft =
             serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
         let database = snapshot.server.database.clone();
-        let mut previous = culprit_core::ScanReference::from(&snapshot);
+        let mut previous = culprit_model::identity::ScanReference::from(&snapshot);
         previous.id = Some("previous-scan".into());
         let baseline = BaselineReference {
-            purpose: culprit_core::BaselinePurpose::WorkloadTrend,
+            purpose: culprit_model::identity::BaselinePurpose::WorkloadTrend,
             scan: previous,
             measurement: snapshot.identified_measurement(),
             redaction_stamps: Some(RedactionStamps::shared()),
         };
         snapshot.workload.as_mut().unwrap().history_inputs.push(baseline.clone());
         let mut age = baseline;
-        age.purpose = culprit_core::BaselinePurpose::IndexAge;
+        age.purpose = culprit_model::identity::BaselinePurpose::IndexAge;
         age.scan.id = Some("age-only".into());
         let mut retained = [age.clone(), age];
         let mut issued = std::collections::BTreeSet::new();
@@ -562,28 +569,28 @@ mod tests {
 
     #[test]
     fn redacted_snapshot_and_report_contain_zero_cleartext_identities_and_zero_key_bytes() {
-        use culprit_core::engine_ids;
+        use culprit_portable_roster::engine_ids;
         let key_hex = "a9b8c7d6e5f40312a9b8c7d6e5f40312a9b8c7d6e5f40312a9b8c7d6e5f40312";
         let ingress = RedactionIngress::from_secret(&Secret::new(key_hex.to_owned())).unwrap();
         let other_ingress = RedactionIngress::from_secret(&Secret::new("f".repeat(64))).unwrap();
 
         let mut snapshot: SnapshotDraft =
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
-        snapshot.identity = Some(culprit_core::DatabaseIdentity {
+        snapshot.identity = Some(culprit_model::identity::DatabaseIdentity {
             engine: engine_ids::MSSQL,
             database: snapshot.server.database.clone(),
-            location: culprit_core::DatabaseLocation::Server {
+            location: culprit_model::identity::DatabaseLocation::Server {
                 host: "canary-host.private.invalid".into(),
                 port: 14333,
                 instance: Some("CANARY_INSTANCE_01".into()),
             },
             incarnation: Some("canary-incarnation-991".into()),
         });
-        snapshot.pressure.get_or_insert_default().files.push(culprit_core::signals::FileIo {
-            context: culprit_core::FileIoContext::STORAGE,
+        snapshot.pressure.get_or_insert_default().files.push(culprit_model::resources::FileIo {
+            context: culprit_model::resources::FileIoContext::STORAGE,
             name: "/canary/private-mount/orders.mdf".into(),
             name_token: None,
-            kind: culprit_core::FileKind::Data,
+            kind: culprit_model::FileKind::Data,
             database: Some(snapshot.server.database.clone()),
             reads: 100.0,
             read_ms: Some(250.0),
@@ -591,7 +598,7 @@ mod tests {
             writes: 0.0,
             write_ms: Some(0.0),
             write_bytes: Some(0.0),
-            scope: Some(culprit_core::FileScope::Database),
+            scope: Some(culprit_model::resources::FileScope::Database),
             stats_reset: None,
             queued_read_ms: None,
             queued_write_ms: None,
@@ -599,9 +606,9 @@ mod tests {
             maximum_size: None,
             write_operation: None,
         });
-        let mut replica = culprit_core::signals::Replica::new(
+        let mut replica = culprit_model::resources::Replica::new(
             "canary-replica-east.invalid",
-            culprit_core::signals::ReplicaRole::Replica,
+            culprit_model::resources::ReplicaRole::Replica,
         );
         replica.state = Some("SYNCHRONIZED".into());
         replica.lag_seconds = Some(0.5);
@@ -663,7 +670,7 @@ mod tests {
 
     #[test]
     fn nested_plan_redaction_stays_fail_closed_under_keyed_ingress() {
-        use culprit_core::engine_ids;
+        use culprit_portable_roster::engine_ids;
         let ingress = RedactionIngress::from_secret(&Secret::new("3".repeat(64))).unwrap();
         let mut snapshot: SnapshotDraft =
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();

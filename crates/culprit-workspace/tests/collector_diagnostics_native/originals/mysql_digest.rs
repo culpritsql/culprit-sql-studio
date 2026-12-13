@@ -1,5 +1,7 @@
 use super::*;
 use culprit_model::MeasurementScope;
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_protocol::SourcePartition;
 use culprit_workspace::capture_fixtures::mysql_digest::MYSQL_DIGEST_FIXTURE_BIRTH as BIRTH;
 use culprit_workspace::capture_fixtures::mysql_digest::MYSQL_DIGEST_FIXTURE_ID as DIGEST;
 use culprit_workspace::capture_fixtures::mysql_digest::mysql_digest_sample;

@@ -1,4 +1,4 @@
-use crate::telemetry::DefinitionPayload;
+use culprit_model::plan::DefinitionPayload;
 use culprit_plans::redact::redact_native_in;
 
 fn attribute(xml: &str, element: &str, name: &str) -> String {
@@ -12,8 +12,8 @@ fn available(payload: &DefinitionPayload) -> &str {
 }
 #[test]
 fn showplan_routine_names_keep_only_admitted_schema_and_routine_components() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let policy = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
     let oversized = "r".repeat(1025);
     for (element, key, wrong_key) in [("UDF", "FunctionName", "ProcName"), ("StoredProc", "ProcName", "FunctionName")] {
         for (input, expected) in [
@@ -42,8 +42,9 @@ fn showplan_routine_names_keep_only_admitted_schema_and_routine_components() {
 
 #[test]
 fn showplan_attribute_whitespace_references_preserve_meaning_privacy_and_one_pass_canonical_bytes() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql_plan_policy =
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
     let raw = r#"<?xml version="1.0"?><ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT&#xD;&#xA;&#x9;[keep&#x9;column], &quot;keep&#xA;&amp;column&quot; FROM dbo.rows WHERE secret=N&apos;PRIVATE_STATEMENT&apos; AND id=987654321 option (PLAN PER VALUE(ObjectID=12345, QueryVariantID=2))" QueryHash="0x0123456789ABCDEF" QueryPlanHash="0x0000000000000001"><QueryPlan QueryVariantID="2"><RelOp NodeId="7" EstimateRows="3.5"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="9007199254740993" ActualExecutions="1"/></RunTimeInformation><ScalarOperator ScalarString="[PRIVATE_DATABASE].[dbo].[rows].[id]&#x9;=&#xA;&#xD;(987654321)"/><Object Database="[PRIVATE_DATABASE]" Schema="[dbo]" Table="[rows]"/></RelOp><ParameterList><ColumnReference Column="@p" ParameterDataType="int" ParameterCompiledValue="(987654321)" ParameterRuntimeValue="(987654322)"/></ParameterList></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
     let once = crate::telemetry::plan_in(raw, mssql_plan_policy);
     assert!(once.is_valid());
@@ -68,8 +69,9 @@ fn showplan_attribute_whitespace_references_preserve_meaning_privacy_and_one_pas
 }
 #[test]
 fn showplan_character_combinations_and_existing_entities_keep_their_decoded_values() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql_plan_policy =
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
     for (encoded, decoded) in [
         ("&#x9;", "\t"),
         ("&#xA;", "\n"),
@@ -104,8 +106,8 @@ fn showplan_character_combinations_and_existing_entities_keep_their_decoded_valu
 }
 #[test]
 fn showplan_masks_element_bodies_and_routes_statement_attributes_through_the_statement_scanner() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let policy = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
     let raw = r#"<ShowPlanXML><StmtSimple StatementText="CREATE LOGIN private_login WITH DEFAULT_DATABASE = private_db" ParameterizedText="SELECT &#x27;private_token&#x27; FROM private_db.dbo.orders"/><RelOp>SELECT private_user FROM private_host</RelOp><Detail><![CDATA[SELECT private_secret]]></Detail></ShowPlanXML>"#;
     let once = crate::telemetry::plan_in(raw, policy);
     let public = available(&once);
@@ -120,8 +122,8 @@ fn showplan_masks_element_bodies_and_routes_statement_attributes_through_the_sta
 
 #[test]
 fn showplan_validates_every_fragment_root_and_each_identifier_slot() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let policy = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
     for raw in ["<EvilRoot/>", "<StmtSimple/><private_host/>"] {
         assert_eq!(redact_native_in(raw, policy), culprit_mssql_portable::plan::showplan::redaction_failed());
     }
@@ -138,8 +140,9 @@ fn showplan_validates_every_fragment_root_and_each_identifier_slot() {
 
 #[test]
 fn psp_boundary_values_are_withheld_for_every_native_spelling_while_ids_and_measurements_survive() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql_plan_policy =
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
     for value in [
         "987654321",
         "-987654321.25",
@@ -170,11 +173,11 @@ fn psp_boundary_values_are_withheld_for_every_native_spelling_while_ids_and_meas
 fn only_the_declared_xml_owner_can_publish_an_xml_definition() {
     let roster = culprit_portable_roster::builtin_roster();
     let raw = "<ShowPlanXML/>";
-    let refused = DefinitionPayload::Unavailable { reason: crate::telemetry::PayloadUnavailable::RedactionFailed };
+    let refused = DefinitionPayload::Unavailable { reason: culprit_model::plan::PayloadUnavailable::RedactionFailed };
     for engine in super::policy::all_engines() {
         let owner = crate::test_support::engine(&roster, &engine);
         let policy = owner.plan_policy();
-        if engine == crate::engine_ids::MSSQL {
+        if engine == culprit_portable_roster::engine_ids::MSSQL {
             assert_eq!(available(&crate::telemetry::plan_in(raw, policy)), raw);
             let broken = "CANARY_LOG_PREFIX<ShowPlanXML";
             assert_eq!(redact_native_in(broken, policy), culprit_model::XmlPlanRedaction::WITHHELD);
@@ -190,8 +193,8 @@ fn only_the_declared_xml_owner_can_publish_an_xml_definition() {
 #[test]
 fn plan_in_matches_native_showplan_redactor_and_digests_across_document_sizes() {
     const COMPRESS_FROM_BYTES: usize = 32 * 1024;
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let owner = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let owner = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
     for (padding, expected_sha256) in [
         (1, "07654b4ffac86d12efd35ba441ab47540d7d1de1f6797743e82424c0b95949b7"),
         (COMPRESS_FROM_BYTES, "3435b3a0a4140d5a7f3c2d7fceb8f1573f85647988769b6cd3ba20bc3d7e4bd6"),
@@ -220,8 +223,9 @@ fn plan_in_matches_native_showplan_redactor_and_digests_across_document_sizes() 
 
 #[test]
 fn showplan_redacts_remote_query_namespaced_and_unknown_attributes_and_both_quote_modes() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql_plan_policy =
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
 
     let raw = r#"<?xml version="1.0"?><p:ShowPlanXML xmlns:p="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><p:BatchSequence><p:Batch><p:Statements><p:StmtSimple p:StatementText="SELECT * FROM dbo.orders WHERE secret = 'CANARY_NS_STMT' AND note = &quot;CANARY_NS_DQ&quot;" p:StatementSubTreeCost="1.25" StatementType="SELECT" QueryHash="0x0123456789ABCDEF" UnknownSecret="CANARY_UNKNOWN_ATTR" Hint="CANARY_HINT_ATTR"><p:Dispatcher><p:ParameterSensitivePredicate p:LowBoundary="CANARY_NS_BOUND" p:HighBoundary="CANARY_NS_HIGH"/></p:Dispatcher><p:QueryPlan><p:RelOp NodeId="1" PhysicalOp="Remote Query" LogicalOp="Remote Query" EstimateRows="4.5"><p:RemoteQuery RemoteSource="CANARY_REMOTE_SRV" RemoteQuery="SELECT * FROM t WHERE s = 'CANARY_REMOTE_SQL' AND pwd = &quot;CANARY_REMOTE_DQ&quot;"/><p:RemoteScan p:RemoteSource="CANARY_NS_RSRV" p:RemoteQuery="SELECT 'CANARY_NS_RSQL'"/><p:Object p:Database="[CANARY_NS_DB]" p:Server="[CANARY_NS_SRV]" Schema="[dbo]" Table="[orders]"/><p:ScalarOperator ConstValue="&quot;CANARY_DQ_CONST&quot;"/></p:RelOp><p:ParameterList><p:ColumnReference Column="@p" ParameterDataType="nvarchar(100)" p:ParameterCompiledValue="(&quot;CANARY_DQ_COMPILED&quot;)" ParameterRuntimeValue="(&quot;CANARY_DQ_RUNTIME&quot;)"/></p:ParameterList></p:QueryPlan></p:StmtSimple></p:Statements></p:Batch></p:BatchSequence></p:ShowPlanXML>"#;
 
@@ -274,8 +278,8 @@ fn showplan_redacts_remote_query_namespaced_and_unknown_attributes_and_both_quot
 
 #[test]
 fn showplan_redaction_closes_xml_decl_xmlns_scoped_attrs_split_text_ns_dups_and_caps() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let policy = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
     let failed = culprit_mssql_portable::plan::showplan::redaction_failed();
 
     // 1. XML declaration secrets: malformed/secret decl refused; valid decl emits fixed `<?xml version="1.0"?>`;
@@ -374,8 +378,8 @@ fn showplan_redaction_closes_xml_decl_xmlns_scoped_attrs_split_text_ns_dups_and_
 
 #[test]
 fn round40_critical10_showplan_top_level_text_and_cdata_fail_closed() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let policy = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
     let failed = culprit_mssql_portable::plan::showplan::redaction_failed();
 
     for (raw, canary) in [

@@ -3,7 +3,9 @@ use culprit_admission::SourceGate;
 use culprit_collector::capture::writer::ObservationWriter;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
+use culprit_model::time::SourceContinuity;
 use culprit_model::{Error, Result};
+use culprit_protocol::SourceShutdown;
 use culprit_protocol::{CollectionBudget, CollectionStatus, TelemetryStream};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{path::Path, sync::Arc, time::Duration};
@@ -37,9 +39,9 @@ impl TelemetrySource for Source {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.0.entered.notify_one();
         Ok(CollectionDescription {
-            partition: culprit_core::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             target: culprit_model::DatabaseIdentity::server(
-                culprit_core::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 "fixture",
                 "localhost",
                 1433,
@@ -74,7 +76,7 @@ impl TelemetrySource for Source {
 async fn cancellation_closes_native_work_before_waiting_for_stalled_artifact_io() {
     let directory = tempfile::tempdir().unwrap();
     let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget::default(),
     };

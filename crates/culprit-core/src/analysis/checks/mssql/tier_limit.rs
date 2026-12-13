@@ -14,7 +14,7 @@ pub fn tier_limit_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.tier_limit.info.title"),
         category: Category::Configuration,
-        engines: vec![crate::engine_ids::MSSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.tier_limit.info.description"),
     })
@@ -30,7 +30,7 @@ pub(crate) fn bind() -> TierLimitDiagnosis {
     TierLimitDiagnosis::new(CheckId::parse(ID).expect("declared check ID"))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind())
 }
 

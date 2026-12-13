@@ -1,4 +1,5 @@
 //! Synthesis selects authenticated originals through the existing cumulative canonical worker.
+
 use crate::collector::{
     outbox::{
         Files, OutboxDelivery,
@@ -8,8 +9,10 @@ use crate::collector::{
     synthesis::{SynthesisInput, SynthesisRequest, Synthesizer},
 };
 use culprit_core::telemetry::*;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, ReferenceCoverage, TelemetryStream};
 use std::sync::Arc;
 
 /// Immutable native evidence. Only the serialized Outbox verifier creates this owner.

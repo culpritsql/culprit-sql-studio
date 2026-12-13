@@ -1,11 +1,10 @@
 use super::*;
-use culprit_core::{
-    ErrorCode, MeasurementScope, SnapshotOptIn, SourceState,
-    telemetry::{CollectionBudget, SourceShutdown},
-};
+use culprit_core::SnapshotOptIn;
+use culprit_model::{MeasurementScope, coverage::SourceState, error::ErrorCode};
 use culprit_pgwire_host::NativeRead;
 use culprit_postgres_knowledge::scan::SHARED_MEMORY_ALLOCATIONS as SOURCE_NAME;
 use culprit_postgres_provider::native_test_support::scripted::{Reader, metadata_with, row};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 use inspection::collect_memory as collect_from;
 use inspection::memory::{Access, MAX_ALLOCATIONS, access, read};
 
@@ -39,8 +38,9 @@ async fn opt_in_spec_matches_shared_memory_scan_coverage() {
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permission_failures_explicit() {
-    use culprit_core::{ConnectionSpec, SnapshotOptions};
+    use culprit_model::snapshot_options::SnapshotOptions;
     use culprit_pgwire_host::read::ReadSession;
+    use culprit_protocol::connection::ConnectionSpec;
     let specification = ConnectionSpec {
         engine: Some(culprit_postgres_portable::ID),
         host: "127.0.0.1".into(),

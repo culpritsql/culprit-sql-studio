@@ -1,14 +1,21 @@
 use super::{
-    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, DefinitionPayload, DerivedCaller, DerivedFinding,
-    DerivedIncidentQuery, DerivedQuery, DerivedQueryIdentity, DiagnosticEvidenceRef, Finding, FindingContext,
-    IncidentDatabaseSelector, MAX_DERIVED_REFERENCES, NativePlanIdentity, NativeQueryIdentity, PayloadUnavailable,
-    ResolvedSnapshot, Result, TelemetryRecord, capacity, finding_rows, invalid,
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, DerivedCaller, DerivedFinding, DerivedIncidentQuery,
+    DerivedQueryIdentity, Finding, FindingContext, ResolvedSnapshot, Result, TelemetryRecord, capacity, finding_rows,
+    invalid,
 };
 use crate::collected_analysis::CollectedQueryAnalysisResult;
 use crate::evidence::NativeProjection;
 use crate::telemetry::StatementCounterEvidence as _;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::locate_error;
+use culprit_model::{
+    identity::{NativePlanIdentity, NativeQueryIdentity},
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, IncidentDatabaseSelector,
+    derived_diagnosis::{DerivedQuery, MAX_DERIVED_REFERENCES},
+};
 use std::collections::BTreeSet;
 
 pub(super) fn findings(

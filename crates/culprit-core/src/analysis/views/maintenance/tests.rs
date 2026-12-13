@@ -1,17 +1,24 @@
 use super::{
-    ActivityBlockingStatus, ActivityCounters, ActivityFrameRow, ActivityKey, ActivityObservation, ActivityPopulation,
-    ActivityScopeBasis, ActivitySessionContext, ActivitySnapshotDescription, ActivityWait, ActivityWaitOwner,
-    CaptureIdentity, CaptureRevision, CollectionDescription, CollectionTarget, DefinitionPayload,
-    DiagnosticEvidenceRef, MAX_MAINTENANCE_ENTRIES, MAX_MAINTENANCE_REFERENCES_PER_ENTRY, MaintenanceDirection,
-    MaintenanceRelationIssue, MaintenanceReport, NativeActivityIdentity, NativeIdentity, PayloadUnavailable, Result,
-    SessionLifecycle, SourceContinuity, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord,
-    digest, explain_in, t,
+    ActivityFrameRow, ActivityObservation, ActivitySessionContext, ActivityWait, CollectionDescription,
+    MAX_MAINTENANCE_ENTRIES, MAX_MAINTENANCE_REFERENCES_PER_ENTRY, MaintenanceDirection, MaintenanceRelationIssue,
+    MaintenanceReport, Result, SourceObservation, TelemetryRecord, explain_in, t,
 };
-use crate::SourceState;
 use culprit_model::MeasurementScope;
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SessionLifecycle},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, CollectionTarget,
+    DiagnosticEvidenceRef, SourcePartition, activity::ActivityCounters,
+};
 
 pub(in crate::analysis::views) fn current(session: &str, sql: &str) -> ActivityObservation {
-    let engine_id = crate::engine_ids::MSSQL;
+    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
     let owner = roster.require(&engine_id).unwrap();
     current_for_grammar(session, sql, owner.grammar())
@@ -20,7 +27,7 @@ pub(in crate::analysis::views) fn current(session: &str, sql: &str) -> ActivityO
 pub(in crate::analysis::views) fn current_for_grammar(
     session: &str,
     sql: &str,
-    grammar: &crate::dialect::GrammarProfile,
+    grammar: &culprit_model::dialect::grammar::GrammarProfile,
 ) -> ActivityObservation {
     ActivityObservation {
         session_context: None,
@@ -53,7 +60,7 @@ pub(in crate::analysis::views) fn current_for_grammar(
         query_hash: None,
         statement_identity: Some(NativeIdentity::new(format!("statement-{session}"))),
         client: None,
-        statement: crate::telemetry::DefinitionPayload::sql_with_grammar(sql, grammar),
+        statement: culprit_model::plan::DefinitionPayload::sql_with_grammar(sql, grammar),
         statement_maintenance: Some(culprit_model::StatementMaintenance::classify_for_grammar(sql, grammar)),
     }
 }
@@ -79,7 +86,14 @@ pub(in crate::analysis::views) fn waiting(
 
 pub(in crate::analysis::views) fn frame(rows: usize) -> CollectionDescription {
     CollectionDescription {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "db",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         source: "captured-activity".into(),
         continuity: SourceContinuity::Unverified,
@@ -116,9 +130,12 @@ fn scoped_maintenance_requires_the_activity_source_owner() {
     let maintenance = current("57", "ALTER INDEX ix ON dbo.orders REBUILD");
     let rows = [ActivityFrameRow { observation: &maintenance, reference: None }];
     let source = frame(1);
-    let roster =
-        culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES]).unwrap();
-    let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::POSTGRES,
+    ])
+    .unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let scoped = explain_in(&source, &rows, true, owner).unwrap();
     let standalone = explain_in(
         &source,
@@ -129,7 +146,7 @@ fn scoped_maintenance_requires_the_activity_source_owner() {
     .unwrap();
     assert_eq!(scoped.entries.len(), 1);
     assert_eq!(serde_json::to_value(scoped).unwrap(), serde_json::to_value(standalone).unwrap());
-    let foreign = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    let foreign = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     assert!(explain_in(&source, &rows, true, foreign).is_err());
 }
 
@@ -372,7 +389,11 @@ fn unavailable_statement_native_partial_and_read_gaps_never_become_complete_main
         unreachable!()
     };
     native.epoch = None;
-    native.coverage = StateSourceCoverage::unavailable(source.source.clone(), crate::ErrorCode::PermissionDenied, None);
+    native.coverage = StateSourceCoverage::unavailable(
+        source.source.clone(),
+        culprit_model::error::ErrorCode::PermissionDenied,
+        None,
+    );
     let unavailable = report(&source, &[], true).unwrap();
     assert_eq!(unavailable.source_state, SourceState::Unavailable);
     assert!(unavailable.limitations.contains(&t!("view.maintenance.limit.unavailable")));

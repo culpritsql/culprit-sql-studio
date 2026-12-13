@@ -1,7 +1,13 @@
 //! Paired populations name their exact original frame in the authenticated source manifest before acquisition.
+
 use super::*;
 use culprit_model::locate_error;
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+    plan::digest,
+};
 use culprit_protocol::PagePrerequisite;
+use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticCaptureRef, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(crate) async fn resolve_original_activity(

@@ -3,13 +3,14 @@ use super::localization::{AppLang, AppLanguage};
 use super::operation_error::{DesktopError, DesktopResult};
 use super::presentation::granted;
 use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
-use culprit_core::{ExplainMode, Plan, PlanPolicy, Result};
 use culprit_model::PresentedJson;
 #[cfg(test)]
 use culprit_model::plan::WireDepth;
 use culprit_model::plan::WireShape;
+use culprit_model::{PlanPolicy, error::Result, interactive::ExplainMode};
 use culprit_plans::PlanDiff;
 use culprit_plans::{PlanReadError, PlanReadStep, PlanScope, PlanSource};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
 use culprit_workspace::plan_io::{self, AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use serde_json::value::RawValue;
@@ -18,7 +19,7 @@ use std::sync::Arc;
 /// Plans round-trip through the desktop with rendered SQL. Treat returned insights and views as display only.
 type ReturnedPlan = Box<RawValue>;
 
-fn rebuild_pair(roster: &culprit_core::Roster, a: &RawValue, b: &RawValue) -> Result<[Plan; 2]> {
+fn rebuild_pair(roster: &culprit_model::Roster, a: &RawValue, b: &RawValue) -> Result<[Plan; 2]> {
     plan_io::scope(roster).rebuild_returned_pair(WireShape::returned(a.get())?, WireShape::returned(b.get())?)
 }
 
@@ -252,8 +253,10 @@ fn fixture_parse_plan(text: &str) -> std::result::Result<Plan, PlanReadError> {
 
 #[cfg(test)]
 mod admission_tests {
+    use culprit_portable_roster::BuiltinPlan as Plan;
+
     use super::*;
-    use culprit_core::Roster;
+    use culprit_model::Roster;
     use culprit_workspace::Workspace;
     use tauri::Manager;
 
@@ -293,7 +296,7 @@ mod admission_tests {
                 })
                 .await
                 .unwrap_err();
-            assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+            assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
             assert_eq!(error.message, "Can't tell which database engine this is");
             assert_eq!(error.hint.as_deref(), Some("postgres"));
         }
@@ -312,7 +315,7 @@ mod admission_tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
         assert_eq!(error.message, "This JSON isn't a plan Culprit knows");
         assert_eq!(error.hint.as_deref(), Some("postgres"));
     }

@@ -1,8 +1,7 @@
 use crate::scan::CapturedScanEvidence as Evidence;
 use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCapturedAnalysis as Mssql, ScanAttachment};
-use culprit_core::{
-    ResolvedEngine, Result, local_capture_analysis::MssqlCaptureAnalysis as Analysis, telemetry::DeliveryProblem,
-};
+use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
+use culprit_model::{ResolvedEngine, error::Result, error_detail::DeliveryProblem};
 
 impl ScanAttachment {
     pub const DATABASE_PERFORMANCE_COUNTERS: Self =

@@ -3,19 +3,26 @@ mod capture;
 pub(super) mod recipes;
 use std::sync::Arc;
 
+use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
 use culprit_clickhouse_provider::{ClickHouseProvider, EstimatedPlan, component_version};
-use culprit_core::{
-    AnyNativePlan, ClickHousePlanFacts, ConnectionSpec, DatabaseIdentity, ExplainMode, LiveState, Plan, Provider,
-    ProviderReadContext, QueryStat, ResolvedEngine, Result, ResultSet, ServerInfo, Session, SessionResourceUsage,
-    SessionStatementContext, SnapshotAcquisition, SnapshotOptions, TelemetryProvider,
-    changes::{PeriodData, QueryPeriods},
-    telemetry::SourceShutdown,
-};
+use culprit_core::{LiveState, Provider, ProviderReadContext, QueryStat, SnapshotAcquisition, TelemetryProvider};
 use culprit_model::{
     ComponentVersion, EngineId, EngineRefusal, NativeIdentity, Period, ResolveResult,
     plan::{ParsedPlan, PlanAdmission, PortablePlan},
 };
+use culprit_model::{
+    ResolvedEngine, ServerInfo,
+    changes::{PeriodData, QueryPeriods},
+    error::Result,
+    identity::DatabaseIdentity,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan};
 use culprit_portable_roster::{ExtendedEventsBatch, PLAN_REGISTRATIONS};
+use culprit_protocol::{
+    Session, SessionResourceUsage, SessionStatementContext, SourceShutdown, connection::ConnectionSpec,
+};
 use culprit_read::{StatementObserver, StatementSettlement};
 
 pub(super) struct ClickHouseBinding(ClickHouseProvider);
@@ -24,7 +31,7 @@ impl ClickHouseBinding {
     pub(super) fn open(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
         let owner = context.admitted_engine().unwrap_or_else(|| {
             culprit_portable_roster::builtin_roster()
-                .require(&culprit_core::engine_ids::CLICKHOUSE)
+                .require(&culprit_portable_roster::engine_ids::CLICKHOUSE)
                 .expect("the built-in roster includes ClickHouse")
         });
         let observer =

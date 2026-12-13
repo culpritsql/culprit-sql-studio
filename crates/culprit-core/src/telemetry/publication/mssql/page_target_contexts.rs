@@ -1,8 +1,11 @@
 //! Warehouse references disclose no native member names. Only the authenticated manifest can restore them;
 //! reference digests bind content and relationships, not independently measured native authority.
+
 use crate::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{error_detail::DeliveryProblem, time::ObservationBounds};
+use culprit_protocol::{CollectionTarget, NativeReadContext};
 use serde_json::{Value, json};
 
 #[doc(hidden)]

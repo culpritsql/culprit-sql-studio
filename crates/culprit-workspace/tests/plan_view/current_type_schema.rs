@@ -1,9 +1,11 @@
-use culprit_core::BuiltinPlanExt;
 use culprit_core::telemetry::MssqlCurrentTypeSchema;
-use culprit_core::{Plan, t, telemetry::MssqlCurrentTypeSchemaStatus};
+use culprit_core::telemetry::MssqlCurrentTypeSchemaStatus;
+use culprit_model::t;
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::BuiltinPlanExt;
 fn plan_type_schema_in(
     view: culprit_core::engines::PlanView<'_>,
-) -> Option<culprit_core::plan_view::PlanCurrentTypeSchemaView> {
+) -> Option<culprit_model::plan::view::PlanCurrentTypeSchemaView> {
     culprit_core::analysis::plan_presentation::plan_view_resolved(view).ok()?.current_type_schema
 }
 

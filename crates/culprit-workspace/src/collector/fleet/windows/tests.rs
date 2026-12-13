@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 
 #[test]
 fn a_pending_request_cannot_resume_under_a_different_subject() {

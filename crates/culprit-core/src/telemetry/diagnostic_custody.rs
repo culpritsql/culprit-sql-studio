@@ -1,12 +1,14 @@
 //! Native diagnostic eligibility and focus are decided against the authenticated original.
 use super::{
-    BuiltinCaptureFiles, CollectionDescription, CollectionTarget, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE,
-    DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSourceKind, Error,
-    OutboxProblem, ReferenceCoverage, Result, SnapshotDataset, SourceObservation, SourcePartition, SourceReadFocus,
-    StateSnapshotDescription, TelemetryRecord, diagnostic_original_source_kind,
+    BuiltinCaptureFiles, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticFocus,
+    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSourceKind, Error, Result,
+    SnapshotDataset, SourceObservation, SourceReadFocus, StateSnapshotDescription, TelemetryRecord,
+    diagnostic_original_source_kind,
 };
-use crate::locate_error;
+use culprit_model::error_detail::OutboxProblem;
+use culprit_model::locate_error;
 use culprit_protocol::DiagnosticCapturePolicy;
+use culprit_protocol::{CollectionTarget, ReferenceCoverage, SourcePartition};
 
 fn integrity() -> Error {
     OutboxProblem::Integrity.error()

@@ -1,21 +1,29 @@
 //! Controlled current MySQL/MariaDB events replay through the ordinary authenticated operational envelope.
+use super::{
+    ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection,
+    CurrentRequestWorkProfile, ExportedRecord, FocusedRequestResult, MysqlCurrentRequestWork,
+    MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation, MysqlStageUnavailable, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord, bind_mysql_request_work,
+    mysql_request_work_fits_source,
+};
+use crate::capture_fixtures::{Recovery, activity::activity_observation, assert_operational_capture};
 use culprit_clickhouse_knowledge::evidence::{
     ClickHouseProcessInterval, clickhouse_running_actor, clickhouse_running_statement,
 };
-use culprit_model::{MeasurementScope, SourceState};
-use {
-    super::{
-        ActivityBlockingStatus, ActivityClient, ActivityKey, ActivityObservation, ActivityPopulation,
-        ActivityRequestFocus, ActivityScopeBasis, ActivitySnapshotDescription, CollectionBudget, CollectionDescription,
-        CollectionRequest, CollectionSelection, CollectionStop, CollectionSubject, CurrentRequestWorkProfile,
-        DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership,
-        FocusedRequestResult, MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent,
-        MysqlStageObservation, MysqlStageUnavailable, NativeActivityIdentity, NativeIdentity, PayloadUnavailable,
-        SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
-        SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, bind_mysql_request_work,
-        digest, mysql_request_work_fits_source,
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{
+        FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     },
-    crate::capture_fixtures::{Recovery, activity::activity_observation, assert_operational_capture},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_model::{MeasurementScope, SourceState};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionSubject,
+    DiagnosticEvidenceRef, SourcePartition,
 };
 
 pub mod mssql;
@@ -67,7 +75,7 @@ pub fn current_request_work_evidence_cases() -> Vec<(CollectionDescription, Vec<
 }
 
 fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
     let sql = if case == Case::LongSql {
         format!(
             "SELECT {} FROM orders WHERE customer_id=9264",
@@ -119,7 +127,7 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
             statement_identity: focus.statement_identity.clone(),
             statement: DefinitionPayload::sql_with_grammar(
                 &sql,
-                roster.require(&culprit_core::engine_ids::MYSQL).unwrap().grammar(),
+                roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().grammar(),
             ),
             work: Box::new(MysqlCurrentRequestWork {
                 thread_id: "107".into(),
@@ -210,7 +218,7 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
 pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut original) = original(Case::Matched, "");
     let db = culprit_model::DatabaseIdentity::server(
-        culprit_core::engine_ids::CLICKHOUSE,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
         "db",
         "fixture.invalid",
         8123,
@@ -218,7 +226,7 @@ pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec
     );
     source.target = db.into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { panic!() };
-    member.engine = culprit_core::engine_ids::CLICKHOUSE;
+    member.engine = culprit_portable_roster::engine_ids::CLICKHOUSE;
     member.kind = SharedResourceKind::Node;
     source.source = "system.processes".into();
     let SourceObservation::Activity { snapshot: header, .. } = &mut source.observation else { panic!() };
@@ -313,10 +321,10 @@ fn focus_from_original(parent_source: CollectionDescription, original: ActivityO
 }
 
 fn original(case: Case, sql: &str) -> (CollectionDescription, ActivityObservation) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
     let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
         sql,
-        roster.require(&culprit_core::engine_ids::MYSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().grammar(),
     ));
     row.key = ActivityKey {
         session: NativeActivityIdentity { id: "7".into(), generation: "107".into() },
@@ -347,7 +355,7 @@ fn original(case: Case, sql: &str) -> (CollectionDescription, ActivityObservatio
     });
     let source = CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             "db",
             "fixture.invalid",
             3306,
@@ -377,14 +385,14 @@ fn partition(case: Case) -> SourcePartition {
     let uuid = "f54a461c-0001-4000-8000-000000000001";
     let member = if case == Case::MariaStage {
         SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MYSQL,
+            engine: culprit_portable_roster::engine_ids::MYSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("mariadb-server-uid"),
             native: NativeIdentity::new("q83hHHfky00d9QAi5bwmy+JVlfE="),
         }
     } else {
         SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MYSQL,
+            engine: culprit_portable_roster::engine_ids::MYSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("mysql-server").qualified("server_uuid", uuid),
             native: NativeIdentity::new(uuid),

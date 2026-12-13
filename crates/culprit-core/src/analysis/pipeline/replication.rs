@@ -7,7 +7,7 @@ pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::ReplicationR
     admit_explanation(
         snapshot,
         crate::source_id::REPLICATION.into(),
-        crate::message!("view.replication.invalid"),
+        culprit_model::message!("view.replication.invalid"),
         result,
     )
 }

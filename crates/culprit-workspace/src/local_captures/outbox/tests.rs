@@ -1,3 +1,9 @@
+use culprit_model::{
+    error::Result,
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+    plan::DefinitionPayload,
+};
+use culprit_protocol::{CollectionStatus, QueryHistoryPopulationBinding, TelemetryStream};
 mod query_wait_fragments;
 mod replication;
 mod rowgroups_backup;
@@ -10,7 +16,8 @@ mod tempdb_metadata_memory;
 use super::*;
 use crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
 use crate::collector::analytical::test_support::LocalCaptureFixture;
-use culprit_core::{ErrorDetail, limits::OperationGuard, query_store_statement_report::QueryStoreStatementBinding};
+use culprit_core::query_store_statement_report::QueryStoreStatementBinding;
+use culprit_model::{error::ErrorDetail, limits::OperationGuard};
 mod snapshots;
 
 fn fixture_route(id: &str) -> LocalCaptureRoute<'_> {
@@ -96,7 +103,7 @@ async fn only_an_exact_original_definition_binding_may_provide_a_bounded_redacte
                     "private-literal-canary",
                     vec!["column_name"; 100].join(",")
                 ),
-                crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
+                crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).grammar(),
             );
         }
     }
@@ -128,14 +135,14 @@ async fn canonical_verification_and_projection_preserve_the_requested_language_w
     )
     .unwrap();
     let result =
-        culprit_core::i18n::scope_async("fr", read(&reader, &fixture.manifest.capture.observation_id)).await.unwrap();
+        culprit_model::i18n::scope_async("fr", read(&reader, &fixture.manifest.capture.observation_id)).await.unwrap();
     assert_eq!(
         result.report().title,
-        culprit_core::i18n::scope("fr", || culprit_core::t!("view.page_server_reads.title"))
+        culprit_model::i18n::scope("fr", || culprit_model::t!("view.page_server_reads.title"))
     );
     assert_ne!(
         result.report().title,
-        culprit_core::i18n::scope("en", || culprit_core::t!("view.page_server_reads.title"))
+        culprit_model::i18n::scope("en", || culprit_model::t!("view.page_server_reads.title"))
     );
     assert_eq!(result.report().entries[0].executions, "9007199254740993");
 }
@@ -150,11 +157,11 @@ async fn startup_directory_is_lazy_and_never_bypasses_an_existing_owner() {
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
-    let error = culprit_core::i18n::scope_async("fr", read(&reader, &fixture.manifest.capture.observation_id))
+    let error = culprit_model::i18n::scope_async("fr", read(&reader, &fixture.manifest.capture.observation_id))
         .await
         .unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::Locked)));
-    assert_eq!(error.message, culprit_core::i18n::scope("fr", || culprit_core::t!("outbox.locked")));
+    assert_eq!(error.message, culprit_model::i18n::scope("fr", || culprit_model::t!("outbox.locked")));
     drop(fixture.outbox.take());
     let result = read(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
     assert_eq!(result.report().observed_rows, 1);
@@ -174,9 +181,9 @@ async fn observed_window_and_unknown_population_metadata_never_become_a_complete
         let mut case = page_server_read_evidence_cases().remove(0);
         let SourceObservation::QueryHistory(history) = &mut case.source.observation else { panic!() };
         let expected = if observed {
-            let membership = culprit_core::RuntimePopulationMembership::ObservedWindow {
-                from: culprit_core::UtcInstant::parse(&history.interval.from).unwrap(),
-                until: culprit_core::UtcInstant::parse(&history.interval.until).unwrap(),
+            let membership = culprit_model::workload::RuntimePopulationMembership::ObservedWindow {
+                from: culprit_model::UtcInstant::parse(&history.interval.from).unwrap(),
+                until: culprit_model::UtcInstant::parse(&history.interval.until).unwrap(),
             };
             history.population_catalog.as_mut().unwrap().membership = membership.clone();
             Some(membership)
@@ -222,7 +229,7 @@ async fn journal_scope_and_queued_cancellation_cannot_return_another_connections
         })
         .await
         .unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
     let permit = reader.readers.acquire().await.unwrap();
     let operation = guard.handle();
     drop(guard);
@@ -268,7 +275,7 @@ mod incident_history;
 #[tokio::test]
 async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projection() {
     use crate::collector::analytical::test_support::SourceAcquisitionCase;
-    use culprit_core::ErrorCode;
+    use culprit_model::error::ErrorCode;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let home = tempfile::tempdir().unwrap();
@@ -315,7 +322,7 @@ async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projec
     let path = fixture.capture_directory.join("manifest.json");
     let held = fixture.capture_directory.join("held-for-test.json");
     std::fs::rename(&path, &held).unwrap();
-    workspace.connections().set_environment(connection, culprit_core::Environment::Production).unwrap();
+    workspace.connections().set_environment(connection, culprit_model::Environment::Production).unwrap();
     let edited = workspace.agent_read(connection).unwrap();
     let refused = reader.analyze(request(edited.local_capture_route())).await;
     assert_eq!(refused.unwrap_err().code, ErrorCode::NotFound);
@@ -372,7 +379,7 @@ async fn issued_capture_lookup_cannot_use_another_rows_observation_even_while_re
             .add(crate::NewConnection {
                 name: name.into(),
                 input: "mssql://reader@fixture.example.test/orders".into(),
-                auth: Some(culprit_core::AuthKind::PASSWORD),
+                auth: Some(culprit_model::AuthKind::PASSWORD),
                 ..Default::default()
             })
             .unwrap();
@@ -435,7 +442,7 @@ async fn reassigned_journal_does_not_make_another_rows_sealed_capture_wait_for_a
             .add(crate::NewConnection {
                 name: name.into(),
                 input: "mssql://reader@fixture.example.test/orders".into(),
-                auth: Some(culprit_core::AuthKind::PASSWORD),
+                auth: Some(culprit_model::AuthKind::PASSWORD),
                 ..Default::default()
             })
             .unwrap();
@@ -490,7 +497,7 @@ async fn an_observed_revocation_survives_restoring_the_capture_owners_files() {
         .add(crate::NewConnection {
             name: name.into(),
             input: "mssql://reader@fixture.example.test/orders".into(),
-            auth: Some(culprit_core::AuthKind::PASSWORD),
+            auth: Some(culprit_model::AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();
@@ -563,10 +570,10 @@ async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_
         let fixture = settlement::fixture(kind).await;
         let actual_engine =
             fixture.manifest.description.as_ref().expect("complete fixture carries source description").target.engine();
-        let other_engine = if actual_engine == culprit_core::engine_ids::POSTGRES {
-            culprit_core::engine_ids::MSSQL
+        let other_engine = if actual_engine == culprit_portable_roster::engine_ids::POSTGRES {
+            culprit_portable_roster::engine_ids::MSSQL
         } else {
-            culprit_core::engine_ids::POSTGRES
+            culprit_portable_roster::engine_ids::POSTGRES
         };
         let subset_roster =
             Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&other_engine)).unwrap());
@@ -695,10 +702,10 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
         let fixture = settlement::fixture(kind).await;
         let actual_engine =
             fixture.manifest.description.as_ref().expect("complete fixture carries description").target.engine();
-        let other_engine = if actual_engine == culprit_core::engine_ids::POSTGRES {
-            culprit_core::engine_ids::MSSQL
+        let other_engine = if actual_engine == culprit_portable_roster::engine_ids::POSTGRES {
+            culprit_portable_roster::engine_ids::MSSQL
         } else {
-            culprit_core::engine_ids::POSTGRES
+            culprit_portable_roster::engine_ids::POSTGRES
         };
         let subset_roster =
             Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&other_engine)).unwrap());
@@ -772,7 +779,7 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
         // 3. `Workspace::analyze_local_capture` must refuse mismatched engine on saved connection.
         let home = tempfile::tempdir().unwrap();
         let ws = crate::Workspace::open_in(home.path(), full_roster.clone());
-        let other_input = if other_engine == culprit_core::engine_ids::POSTGRES {
+        let other_input = if other_engine == culprit_portable_roster::engine_ids::POSTGRES {
             "postgres://reader@fixture.example.test/orders"
         } else {
             "mssql://reader@fixture.example.test/orders"
@@ -781,7 +788,7 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
             .add(crate::NewConnection {
                 name: "other-conn".into(),
                 input: other_input.into(),
-                auth: Some(culprit_core::AuthKind::PASSWORD),
+                auth: Some(culprit_model::AuthKind::PASSWORD),
                 ..Default::default()
             })
             .unwrap();
@@ -813,11 +820,12 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
         .add(crate::NewConnection {
             name: "mssql-conn".into(),
             input: "mssql://reader@fixture.example.test/orders".into(),
-            auth: Some(culprit_core::AuthKind::PASSWORD),
+            auth: Some(culprit_model::AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();
-    let pg_only = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap());
+    let pg_only =
+        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap());
     let ws_pg_only = crate::Workspace::open_in(home.path(), pg_only);
     let custom = DefaultAuthorizedReader { calls: AtomicUsize::new(0), next: Mutex::new(None) };
     let guard = OperationGuard::new(custom.timeout()).unwrap();

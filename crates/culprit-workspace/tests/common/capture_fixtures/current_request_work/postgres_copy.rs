@@ -1,16 +1,22 @@
 //! Synthetic selected PostgreSQL COPY points use the same receipt/export framework as MySQL work.
 use super::{
-    ActivityKey, ActivityPopulation, ActivityScopeBasis, Case, CollectionBudget, CollectionDescription,
-    CollectionRequest, CollectionSelection, CollectionSubject, CurrentRequestWorkProfile, DefinitionPayload,
-    ExportedRecord, FROM, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult,
-    NativeActivityIdentity, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, UNTIL, focus_from_original,
+    Case, CollectionDescription, CollectionRequest, CollectionSelection, CurrentRequestWorkProfile, ExportedRecord,
+    FROM, FocusedRequestResult, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, UNTIL,
+    focus_from_original,
 };
 use culprit_core::telemetry::bind_postgres_copy;
 use culprit_model::CaptureIdentity;
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::{FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
+    plan::DefinitionPayload,
+    time::SourceContinuity,
+};
 use culprit_postgres_knowledge::request_work::{
     PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, copy::PostgresCopyWorkObservation,
 };
+use culprit_protocol::{ActivityPopulation, CollectionBudget, CollectionSubject, SourcePartition};
 
 #[derive(Clone, Copy)]
 enum CopyCase {
@@ -50,7 +56,7 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     };
     let (mut source, mut original) = super::original(Case::Matched, &sql);
     source.target = culprit_model::DatabaseIdentity::server(
-        culprit_core::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::POSTGRES,
         "db",
         "fixture.invalid",
         5432,
@@ -58,7 +64,7 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     )
     .into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { panic!() };
-    member.engine = culprit_core::engine_ids::POSTGRES;
+    member.engine = culprit_portable_roster::engine_ids::POSTGRES;
     member.namespace = NativeIdentity::new("pg-native-test-namespace");
     member.native = NativeIdentity::new("pg-native-test-member");
     if matches!(case, CopyCase::LogicalOriginal) {
@@ -86,7 +92,7 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     ));
     original.statement = DefinitionPayload::sql_with_grammar(
         &sql,
-        roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar(),
     );
     let focus = focus_from_original(source, original);
     let binding = match case {
@@ -109,7 +115,7 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
             statement_identity: focus.statement_identity.clone(),
             statement: DefinitionPayload::sql_with_grammar(
                 &sql,
-                roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
+                roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar(),
             ),
             progress: Box::new(PostgresCopyProgress {
                 database_oid: "16384".into(),
@@ -142,7 +148,7 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         let (actual, _) = super::original(Case::Matched, &sql);
         partition = actual.partition;
         let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut partition else { panic!() };
-        member.engine = culprit_core::engine_ids::POSTGRES;
+        member.engine = culprit_portable_roster::engine_ids::POSTGRES;
         member.namespace = NativeIdentity::new("pg-native-test-namespace");
         member.native = NativeIdentity::new("pg-native-test-member");
     }

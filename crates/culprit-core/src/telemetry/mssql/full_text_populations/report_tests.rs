@@ -3,10 +3,8 @@ use super::{
     MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, NativeReadContext, SnapshotDataset,
     SourceContinuity, SourceObservation, StateSnapshotDescription, full_text_populations_from_original,
 };
-use crate::{
-    t,
-    telemetry::{MssqlDataset, TelemetryRecord},
-};
+use crate::telemetry::{MssqlDataset, TelemetryRecord};
+use culprit_model::t;
 use culprit_model::{
     DatabaseIdentity, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState,
     StateSourceCoverage,
@@ -29,7 +27,7 @@ pub enum FullTextPopulationCase {
 pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = NativeReadContext {
         target: DatabaseIdentity::server(
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "original-search-db",
             "original.invalid",
             1433,
@@ -38,7 +36,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
         .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-machine"),
                 native: NativeIdentity::new("native-member"),
@@ -233,7 +231,7 @@ fn incomplete_body_and_duplicate_foreign_or_changed_original_points_do_not_borro
 }
 #[test]
 fn sharing_or_invalid_originals_withdraw_context_and_keep_explicit_unavailability_without_a_fake_zero_point() {
-    let reason = crate::message!("view.full_text_populations.sharing_withheld");
+    let reason = culprit_model::message!("view.full_text_populations.sharing_withheld");
     let report = culprit_mssql::operations::full_text_populations::unavailable(&reason);
     assert!(report.original.is_none());
     assert!(report.native_rows.is_none());

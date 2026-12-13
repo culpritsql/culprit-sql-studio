@@ -1,4 +1,7 @@
 //! Composed SQL Server activity and live-read tests routed through the installed `MssqlBinding`.
+
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream};
 mod activity;
 mod blocking;
 mod current_execution_profile;

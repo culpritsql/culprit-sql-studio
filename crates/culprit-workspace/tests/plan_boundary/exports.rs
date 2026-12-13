@@ -1,14 +1,14 @@
 use super::*;
-use culprit_core::{
-    BuiltinPlanExt, EngineRefusal,
-    engines::{PlanView, ids},
-};
+use culprit_core::engines::PlanView;
+use culprit_model::EngineRefusal;
 use culprit_plans::{
     CompareCatalogs,
     export::{
         ExportFormat, ExportOptions, export_diff_in, export_plan_in, file_stem, native_extension, plan_engine_label_in,
     },
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::{BuiltinPlanExt, engine_ids as ids};
 const EXPORTED_AT: &str = "2026-11-22 12:30 UTC";
 
 #[test]
@@ -99,7 +99,8 @@ fn scoped_plan_and_diff_exports_preserve_names_and_native_text() {
 
 #[test]
 fn scoped_share_and_redacted_exports_preserve_the_native_companion() {
-    use culprit_core::{AnyNativePlan, YugabytePlanFacts, signals::DocdbMetrics};
+    use culprit_portable_roster::AnyNativePlan;
+    use culprit_yugabyte_portable::plan::{DocdbMetrics, YugabytePlanFacts};
 
     let mut before = crate::fixture_admission::parse_plan_fixture(
         r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100,"Filter":"(status = 'open'::text)"}}]"#,

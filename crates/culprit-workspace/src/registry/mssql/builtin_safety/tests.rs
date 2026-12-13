@@ -1,9 +1,10 @@
 use super::*;
+use culprit_model::plan::digest;
 use culprit_mssql::activity::profile::supports_builtin_census;
 
 #[test]
 fn only_bounded_dmv_and_catalog_metadata_readers_are_source_validated_and_page_headers_stay_unqualified() {
-    let registration = crate::registry::registration(culprit_core::engine_ids::MSSQL).unwrap();
+    let registration = crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let recipes = registration.telemetry_recipes();
     let policies = recipes
         .iter()

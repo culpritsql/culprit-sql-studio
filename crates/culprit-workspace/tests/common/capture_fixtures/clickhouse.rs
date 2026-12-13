@@ -1,5 +1,7 @@
 use culprit_core::telemetry::*;
 use culprit_model::DatabaseIdentity;
+use culprit_model::{coverage::StateSourceCoverage, plan::DefinitionPayload, time::SourceContinuity};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
     let failure = ClickHouseObservation::Failure(ClickHouseFailure {
@@ -24,7 +26,7 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
         profile: [("SelectedParts".into(), 3)].into(),
     });
     let mut db = DatabaseIdentity::server(
-        culprit_core::engine_ids::CLICKHOUSE,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
         "sales",
         "ch.example.test",
         8443,
@@ -56,7 +58,7 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
 }
 
 pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::CLICKHOUSE]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
     let (mut source, failure) = clickhouse_failure();
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
     let family = ClickHouseObservation::QueryFamily(ClickHouseQueryFamily {
@@ -99,7 +101,7 @@ pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<Telemetry
         last_seen: "2025-01-01T12:00:00Z".into(),
         sample: DefinitionPayload::sql_with_grammar(
             "INSERT INTO sales.orders VALUES (9264)",
-            roster.require(&culprit_core::engine_ids::CLICKHOUSE).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap().grammar(),
         ),
         executions: 3,
         failures: 1,

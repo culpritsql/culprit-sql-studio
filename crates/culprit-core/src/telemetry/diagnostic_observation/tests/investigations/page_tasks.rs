@@ -252,7 +252,7 @@ fn siblings_from_one_original_frame_share_one_population_stage_but_never_one_tri
 
 #[test]
 fn changed_result_owner_role_parent_or_private_original_cannot_repair_a_paired_receipt() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let case = PopulationCase::new();
     let intent = case.intent(0);
     let lineage = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
@@ -293,9 +293,9 @@ fn changed_result_owner_role_parent_or_private_original_cannot_repair_a_paired_r
     }
     let mut private = lineage.clone();
     private.focus.activity_participant_mut().unwrap().original.statement =
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT secret FROM private_input",
-            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
         );
     assert!(private.reconstruct(&private.focus).is_err());
     assert!(!private.matches_request(&CollectionRequest {

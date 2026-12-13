@@ -1,6 +1,18 @@
 use super::*;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::{DefinitionPayload, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    SourcePartition,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase as Case;
 use culprit_workspace::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
@@ -647,7 +659,7 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
 fn ysql_source(node: &str, input: &str) -> CollectionDescription {
     CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::YUGABYTE,
+            culprit_portable_roster::engine_ids::YUGABYTE,
             "app",
             "route.invalid",
             5433,

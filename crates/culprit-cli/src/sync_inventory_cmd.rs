@@ -2,7 +2,10 @@
 
 use crate::output::{Format, Out};
 use clap::{Args, ValueEnum, builder::TypedValueParser};
-use culprit_core::{Error, Result, format, t};
+use culprit_model::{
+    error::{Error, Result},
+    format, t,
+};
 use culprit_workspace::collector::fleet::onboarding::OnboardingOptions;
 use culprit_workspace::{
     Cloud, DiscoveryResult, Workspace,
@@ -30,28 +33,28 @@ fn target_kind_parser() -> impl TypedValueParser<Value = &'static OnboardingPres
 
 #[derive(Args)]
 pub(crate) struct SyncInventoryArgs {
-    #[arg(long, value_parser = crate::arguments::clouds(), conflicts_with = "discovered_json", required_unless_present = "discovered_json", help = culprit_core::t!("onboarding.cli.cloud"))]
+    #[arg(long, value_parser = crate::arguments::clouds(), conflicts_with = "discovered_json", required_unless_present = "discovered_json", help = culprit_model::t!("onboarding.cli.cloud"))]
     pub cloud: Option<Cloud>,
-    #[arg(long, value_name = "FILE", help = culprit_core::t!("onboarding.cli.discovered_json"))]
+    #[arg(long, value_name = "FILE", help = culprit_model::t!("onboarding.cli.discovered_json"))]
     pub discovered_json: Option<PathBuf>,
     /// AWS region(s) to scan when `--cloud aws` is selected.
     #[arg(long = "region", value_name = "REGION")]
     pub regions: Vec<String>,
     /// Optional search terms restricting discovery to matching database/server names.
     pub terms: Vec<String>,
-    #[arg(long, default_value_t = 1, help = culprit_core::t!("onboarding.cli.shards"))]
+    #[arg(long, default_value_t = 1, help = culprit_model::t!("onboarding.cli.shards"))]
     pub shards: u32,
-    #[arg(long, default_value = "shard", help = culprit_core::t!("onboarding.cli.shard_prefix"))]
+    #[arg(long, default_value = "shard", help = culprit_model::t!("onboarding.cli.shard_prefix"))]
     pub shard_prefix: String,
-    #[arg(long, value_enum, default_value = "helm", help = culprit_core::t!("onboarding.cli.format"))]
+    #[arg(long, value_enum, default_value = "helm", help = culprit_model::t!("onboarding.cli.format"))]
     pub render_format: RenderFormatChoice,
-    #[arg(long, value_name = "DIR", help = culprit_core::t!("onboarding.cli.output_dir"))]
+    #[arg(long, value_name = "DIR", help = culprit_model::t!("onboarding.cli.output_dir"))]
     pub output_dir: PathBuf,
-    #[arg(long, help = culprit_core::t!("onboarding.cli.exclude_production"))]
+    #[arg(long, help = culprit_model::t!("onboarding.cli.exclude_production"))]
     pub exclude_production: bool,
-    #[arg(long, default_value = "database-telemetry", help = culprit_core::t!("onboarding.cli.pipeline"))]
+    #[arg(long, default_value = "database-telemetry", help = culprit_model::t!("onboarding.cli.pipeline"))]
     pub pipeline: String,
-    #[arg(long, value_parser = target_kind_parser(), help = culprit_core::t!("onboarding.cli.target_kind"))]
+    #[arg(long, value_parser = target_kind_parser(), help = culprit_model::t!("onboarding.cli.target_kind"))]
     pub target_kind: Option<&'static OnboardingPreset>,
     #[arg(long)]
     pub storage_account: Option<String>,
@@ -71,7 +74,7 @@ pub(crate) struct SyncInventoryArgs {
     pub s3_bucket: Option<String>,
     #[arg(long)]
     pub s3_region: Option<String>,
-    #[arg(long, value_name = "AWS_ACCOUNT_ID", help = culprit_core::t!("onboarding.cli.s3_expected_owner"))]
+    #[arg(long, value_name = "AWS_ACCOUNT_ID", help = culprit_model::t!("onboarding.cli.s3_expected_owner"))]
     pub s3_expected_owner: Option<String>,
     #[arg(long)]
     pub aws_profile: Option<String>,
@@ -98,7 +101,7 @@ struct SyncInventorySummary {
 pub(crate) async fn run(
     args: SyncInventoryArgs,
     out: &Out,
-    roster: std::sync::Arc<culprit_core::Roster>,
+    roster: std::sync::Arc<culprit_model::Roster>,
 ) -> Result<u8> {
     let options = OnboardingOptions {
         shard_count: args.shards,
@@ -180,6 +183,8 @@ fn read_discovery_json(path: &Path) -> Result<DiscoveryResult> {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::t;
+
     use super::*;
     use clap::Parser;
 
@@ -189,7 +194,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let input = dir.join("discovery.json");
         let roster = std::sync::Arc::new(
-            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
         );
         let target = serde_json::json!({
             "alias": "warehouse", "cloud": "azure", "engine": "postgres", "environment": "staging",
@@ -275,8 +280,9 @@ mod tests {
             "has_more": false,
             "warnings": []
         });
-        let roster =
-            std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
+        let roster = std::sync::Arc::new(
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
+        );
         let mut errors = Vec::new();
         for (host, has_more, shards) in
             [(" ", false, "1"), ("fixture.test", true, "0"), ("fixture.test", true, "1"), ("fixture.test", false, "1")]

@@ -2,6 +2,8 @@ use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_model::plan::digest;
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
 mod assertions;
@@ -44,8 +46,8 @@ async fn suspect_pages_page_one_replays_only_the_committed_range_and_ordinal() {
             assert_eq!(row[column(schema, "FactKind")], json!("declared-sample"));
             assert_eq!(row[column(schema, "NativeSource")], json!("suspect_pages"));
             let projected = schema.logical_values(row).unwrap();
-            assert_eq!(projected["FormatVersion"], json!(culprit_core::telemetry::EXPORT_FORMAT_VERSION));
-            assert_eq!(projected["RepresentationVersion"], json!(culprit_core::telemetry::REPRESENTATION_VERSION));
+            assert_eq!(projected["FormatVersion"], json!(culprit_protocol::EXPORT_FORMAT_VERSION));
+            assert_eq!(projected["RepresentationVersion"], json!(culprit_protocol::REPRESENTATION_VERSION));
             assert_eq!(row[column(schema, "RangeId")], json!(manifest.range_id));
             assert_eq!(row[column(schema, "Dataset")], json!("mssql.suspect-pages"));
             assert_eq!(row[column(schema, "NativePayloadDigest")], json!(capture.records()[0].native_payload_sha256()));
@@ -60,7 +62,7 @@ async fn suspect_pages_with_an_unrecognized_preparation_header_refuses_before_cl
     let recovery = Recovery::capture("clickhouse:test", &"1".repeat(64), source, rows, 140_000);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let error = fixture.reader.read_capture(&range, FAMILY, budget(), None).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
     assert!(fixture.query.requests.lock().unwrap().is_empty());
     assert_eq!(recovery.object_reads.load(Ordering::SeqCst), 0);
 }
@@ -167,7 +169,10 @@ fn column(schema: &Schema, name: &str) -> usize {
 }
 
 fn assert_integrity(result: Result<EvidenceCapture>) {
-    assert_eq!(result.unwrap_err().detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(
+        result.unwrap_err().detail,
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+    );
 }
 
 fn assert_gap(

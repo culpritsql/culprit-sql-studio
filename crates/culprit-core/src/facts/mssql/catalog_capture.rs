@@ -1,11 +1,14 @@
 //! Bind the qualified SQL Server catalog read to the installed snapshot format.
+
 use super::MssqlFact;
 use crate::{
-    Observation, ObservationBody, Result,
+    Observation, ObservationBody,
     facts::EngineFact,
     read_adapter::{BoundPagedReader, PageBinding, SnapshotRecord, SnapshotSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::catalog::capture::{CatalogHeader, CatalogRead, CatalogRow};
 use culprit_read::NativePagedCapture;
 use std::convert::Infallible;

@@ -83,21 +83,22 @@ fn every_stream_has_one_physical_schema_without_adx_presence_columns() {
     let catalog = culprit_store_clickhouse::catalog::SchemaCatalog::new().unwrap();
     assert_eq!(
         catalog.schemas().count(),
-        culprit_core::telemetry::TelemetryStream::ALL.into_iter().filter(|stream| stream.delivery_required()).count()
+        culprit_protocol::TelemetryStream::ALL.into_iter().filter(|stream| stream.delivery_required()).count()
     );
     for (_, schema) in catalog.schemas() {
         assert!(schema.columns().iter().all(|column| !column.name.starts_with("Has")));
         assert_eq!(schema.columns().len(), schema.verification_columns().len());
     }
-    assert!(catalog.get(culprit_core::telemetry::TelemetryStream::DiagnosticCheckpoints).is_err());
+    assert!(catalog.get(culprit_protocol::TelemetryStream::DiagnosticCheckpoints).is_err());
 }
 
 #[tokio::test]
 async fn recovered_shared_resources_preserve_subject_and_scope_in_the_clickhouse_projection() {
     use crate::common::collector::shared_resource;
     use culprit_core::evidence::Envelope;
-    use culprit_core::telemetry::{SharedResourceKind, TelemetryStream};
     use culprit_evidence::delivery::recovery::reopen;
+    use culprit_model::identity::SharedResourceKind;
+    use culprit_protocol::TelemetryStream;
     use culprit_workspace::capture_fixtures::Recovery;
     let catalog = culprit_store_clickhouse::catalog::SchemaCatalog::new().unwrap();
     let schema = catalog.get(TelemetryStream::ResourceSamples).unwrap();
@@ -140,8 +141,10 @@ async fn recovered_shared_resources_preserve_subject_and_scope_in_the_clickhouse
 async fn raw_tuning_plan_scopes_roundtrip_and_cannot_change_under_existing_receipts() {
     use culprit_core::evidence::Envelope;
 
-    use culprit_core::telemetry::{DeliveryProblem, ExportedRecord, TelemetryStream};
+    use culprit_core::telemetry::ExportedRecord;
     use culprit_evidence::delivery::recovery::reopen;
+    use culprit_model::error_detail::DeliveryProblem;
+    use culprit_protocol::TelemetryStream;
     let catalog = culprit_store_clickhouse::catalog::SchemaCatalog::new().unwrap();
     let schema = catalog.get(TelemetryStream::TuningObservations).unwrap();
     let (source, records) = culprit_workspace::capture_fixtures::tuning::tuning_scope_evidence();
@@ -187,7 +190,7 @@ async fn raw_tuning_plan_scopes_roundtrip_and_cannot_change_under_existing_recei
         culprit_workspace::capture_fixtures::tuning::change_tuning_plan_scope(&mut forged);
         assert_eq!(
             envelope.input(index + 1, &forged).unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
         );
     }
 }

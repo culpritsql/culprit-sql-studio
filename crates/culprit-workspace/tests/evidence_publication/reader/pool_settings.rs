@@ -1,4 +1,5 @@
 use super::*;
+use culprit_protocol::TelemetryStream;
 #[tokio::test]
 async fn shared_settings_projection_restores_all_nullable_native_fields_and_original_pool_header() {
     let roster = culprit_portable_roster::builtin_roster();

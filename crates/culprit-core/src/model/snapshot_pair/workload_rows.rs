@@ -1,8 +1,8 @@
 use super::{Result, WorkloadNative, WorkloadPlanSlot, join_waits, split_waits};
-use crate::Plan;
 use crate::{PlanAttachment, QueryCosts, QueryCostsNative, QueryNative, QueryStat, Workload};
 use culprit_model::workload as portable_workload;
 use culprit_model::{Counter, workload::QueryEvidence};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 pub(super) fn split(workload: Option<Workload>) -> Result<(Option<portable_workload::Workload>, WorkloadNative)> {
     let mut native = WorkloadNative::default();
@@ -38,7 +38,7 @@ fn split_plan(
     query_id: &str,
     slot: WorkloadPlanSlot,
     id: Option<&str>,
-) -> Result<(Option<crate::PortablePlan>, Option<PlanAttachment>)> {
+) -> Result<(Option<culprit_model::plan::PortablePlan>, Option<PlanAttachment>)> {
     let Some(plan) = plan else { return Ok((None, None)) };
     let (portable, native) = plan.into_parts();
     let attachment =
@@ -47,7 +47,7 @@ fn split_plan(
 }
 
 pub(super) struct BoundPlans {
-    pub direct: Option<crate::PortablePlan>,
+    pub direct: Option<culprit_model::plan::PortablePlan>,
     pub history: Option<portable_workload::PlanHistory>,
     pub attachments: QueryNative,
 }

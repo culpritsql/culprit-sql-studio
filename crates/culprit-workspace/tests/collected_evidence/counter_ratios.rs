@@ -1,8 +1,10 @@
 use super::fixture::Fixture;
+use culprit_protocol::TelemetryStream;
 
-use culprit_core::{SnapshotDraft as Snapshot, SourceOutcome, telemetry::*};
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceOutcome;
 use culprit_workspace::capture_fixtures::counter_ratios::CounterRatioCase;
 use culprit_workspace::collected_resources;
 
@@ -33,7 +35,7 @@ async fn captured_counter_ratios_reuse_the_scan_view_and_preserve_original_exact
         let native = source.observation.snapshot().unwrap();
         let coverage = &native.sources[0];
         let outcome = SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
             state: coverage.state,
             reason: None,
         };
@@ -86,7 +88,7 @@ async fn a_missing_original_body_remains_partial_even_with_recovery_available() 
     let analysis = collected_resources::counter_ratios(&capture).unwrap();
     assert_eq!(analysis.context.source, source);
     assert!(!analysis.report.read_complete);
-    assert_eq!(analysis.report.source_state, Some(culprit_core::SourceState::Partial));
+    assert_eq!(analysis.report.source_state, Some(culprit_model::coverage::SourceState::Partial));
     assert!(analysis.report.entries.is_empty());
     assert_eq!(capture.captured_rows(TelemetryStream::OperationalSamples), Some(1));
 }

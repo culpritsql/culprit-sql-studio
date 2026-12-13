@@ -2,7 +2,11 @@
 
 use async_trait::async_trait;
 use culprit_auth::{ConfiguredCredentials, CredentialProfile, CredentialResolver, https_origin};
-use culprit_core::{Error, ErrorCode, Result, error::HttpFailure, t, telemetry::CollectionStop};
+use culprit_model::{
+    error::{Error, ErrorCode, HttpFailure, Result},
+    error_detail::CollectionStop,
+    t,
+};
 use culprit_notify::{
     AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, DeduplicationStore, DeliveryWarnings,
     DurableFileDeduplicationStore, HttpMethod, NotificationRoute, NotificationSink, NotificationTransport, Notifier,
@@ -64,7 +68,7 @@ impl NotificationTransport for EngineNotificationTransport {
 
         let method = request.method;
         let url = request.url;
-        let headers: Vec<(String, culprit_core::Secret)> =
+        let headers: Vec<(String, culprit_model::Secret)> =
             request.headers.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
         let body_bytes = request.body;
         let max_bytes = request.max_response_bytes;
@@ -72,7 +76,7 @@ impl NotificationTransport for EngineNotificationTransport {
         let permit =
             NOTIFY_HTTP_PERMITS.acquire().await.map_err(|_| Error::internal(t!("engine.http.readers_unavailable")))?;
         let cancel_clone = cancellation.clone();
-        let language = culprit_core::i18n::LanguageContext::current();
+        let language = culprit_model::i18n::LanguageContext::current();
         tokio::task::spawn_blocking(move || {
             language.run(move || {
                 let _permit = permit;
@@ -195,13 +199,13 @@ pub struct NotifyRunReport {
 
 pub struct NotifyRunOptions<'a> {
     pub dry_run: bool,
-    pub roster: Arc<culprit_core::Roster>,
+    pub roster: Arc<culprit_model::Roster>,
     /// Write the pre-replacement notice and return whether to include a copy in the report or error.
     pub announce_discard: &'a (dyn Fn(&str) -> io::Result<bool> + Sync),
 }
 
 impl NotifyRunOptions<'_> {
-    pub fn new(dry_run: bool, roster: Arc<culprit_core::Roster>) -> Self {
+    pub fn new(dry_run: bool, roster: Arc<culprit_model::Roster>) -> Self {
         Self { dry_run, roster, announce_discard: &|notice| writeln!(io::stderr().lock(), "{notice}").map(|()| true) }
     }
 }

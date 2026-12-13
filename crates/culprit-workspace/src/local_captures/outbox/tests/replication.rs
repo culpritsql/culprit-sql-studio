@@ -1,6 +1,8 @@
 use super::*;
 use crate::capture_fixtures::replication::ReplicationCase;
 use crate::capture_fixtures::replication::replication_evidence;
+use culprit_model::{error::Result, limits::OperationGuard};
+use culprit_protocol::TelemetryStream;
 async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalReplication>> {
     let operation = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader

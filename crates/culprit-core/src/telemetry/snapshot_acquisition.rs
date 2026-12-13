@@ -1,9 +1,10 @@
 //! An ordinary snapshot's actual read owner is separate from its native data population and reset evidence.
 use super::{
-    CollectionDescription, CollectionStop, NativeReadContext, NativeSettingsContext, PagedCaptureHeader, Result,
-    SharedResourceKind, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourcePartition,
-    StateSnapshotDescription, same_time,
+    CollectionDescription, NativeSettingsContext, PagedCaptureHeader, Result, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, same_time,
 };
+use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 impl SourceObservation {
     /// Completed original acquisition facts only. The caller still authenticates this source and its rows;
@@ -117,7 +118,7 @@ pub(super) fn complete(
         scope: None,
     } = &source.observation
     else {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     };
     if source_is_consistent(source) != Some(true)
         || !declared.accepts_completion(&snapshot)
@@ -125,12 +126,12 @@ pub(super) fn complete(
         || !execution.completes_read(initial)
         || !completed_header_is_valid(&snapshot, &execution, settings_context.as_ref())
     {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     };
     let mut completed = source.clone();
     completed.observation = SourceObservation::snapshot_acquisition(snapshot, execution, settings_context);
     if source_is_consistent(&completed) != Some(true) {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     Ok(completed)
 }

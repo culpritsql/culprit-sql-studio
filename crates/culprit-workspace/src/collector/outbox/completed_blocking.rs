@@ -1,11 +1,14 @@
 //! A retained closure and its exact original participant are authenticated under one local read owner.
+
 use super::{
     Files, OutboxDelivery,
     completed_capture::{CaptureLookup, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead, ReadRequest},
 };
 use culprit_core::telemetry::*;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 /// Only the canonical Outbox worker constructs these original Activity bytes and positions.
 #[derive(Debug)]
@@ -217,7 +220,7 @@ impl Files {
         let (original, original_manifest) = self.authenticate_completed_capture(read)?;
 
         if let Some(engine) = engine {
-            let access = culprit_core::EngineAccess::admitted(engine);
+            let access = culprit_model::engine_access::EngineAccess::admitted(engine);
             for manifest in [&followup_manifest, &original_manifest] {
                 let source = manifest.manifest.description.as_ref().ok_or_else(invalid)?;
                 access.require_owner(source.target.engine())?;

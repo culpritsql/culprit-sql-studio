@@ -1,5 +1,12 @@
 //! SQL Server native facts (`MssqlFact`).
 
+use culprit_model::{
+    ActivityKey,
+    error_detail::CollectionStop,
+    identity::{FocusedRequestMembership, NativeIdentity},
+};
+use culprit_protocol::{DefinitionContentKind, DefinitionReference, NativeReadContext};
+
 mod logical_capture;
 pub(super) mod sharing;
 pub use logical_capture::LogicalBinding;
@@ -146,12 +153,15 @@ pub use snapshot::{
 /// Attach an owner-finished SQL Server plan to the native plan union.
 pub fn bind_plan(
     plan: culprit_model::plan::PlanWire<culprit_mssql_portable::plan::MssqlPlanFacts>,
-) -> crate::Result<crate::Plan> {
+) -> culprit_model::error::Result<culprit_portable_roster::BuiltinPlan> {
     if plan.engine_id() != &culprit_mssql_portable::ID {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     let (portable, native) = plan.into_parts();
-    crate::Plan::from_parts(portable, native.map(|facts| crate::AnyNativePlan::Mssql(Box::new(facts))))
+    culprit_portable_roster::BuiltinPlan::from_parts(
+        portable,
+        native.map(|facts| culprit_portable_roster::AnyNativePlan::Mssql(Box::new(facts))),
+    )
 }
 
 use super::EngineFact;
@@ -201,14 +211,14 @@ pub(crate) trait MssqlHostFact {
         source: &CollectionDescription,
         observations: Vec<crate::Observation>,
         read_complete: bool,
-    ) -> crate::Result<Self>
+    ) -> culprit_model::error::Result<Self>
     where
         Self: Sized;
     fn is_valid_jobs_read(&self) -> bool;
     fn jobs_context(&self) -> Option<&NativeReadContext>;
     fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot>;
     fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot>;
-    fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)>;
+    fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
         &self,
@@ -274,7 +284,7 @@ impl MssqlHostFact for MssqlFact {
 
     fn matches_sample_source(&self, source: &str) -> bool {
         match self {
-            Self::ReadableSecondaryRecovery(_) => source == crate::source_id::READABLE_SECONDARY_RECOVERY,
+            Self::ReadableSecondaryRecovery(_) => source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
             _ => self.matches_native_sample_source(source),
         }
     }
@@ -472,7 +482,7 @@ impl MssqlHostFact for MssqlFact {
         source: &CollectionDescription,
         observations: Vec<crate::Observation>,
         read_complete: bool,
-    ) -> crate::Result<Self> {
+    ) -> culprit_model::error::Result<Self> {
         match self {
             Self::MssqlAgentJobsScope { .. } => {
                 let snapshot = MssqlAgentJobsSnapshot::from_source(source, observations)?;
@@ -507,10 +517,11 @@ impl MssqlHostFact for MssqlFact {
         None
     }
 
-    fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)> {
-        use crate::{MeasurementScope, source_id};
+    fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)> {
+        use crate::source_id;
+        use culprit_model::MeasurementScope;
         match self {
-            Self::IndexedViews(_) => Some((source_id::INDEXES, MeasurementScope::Database)),
+            Self::IndexedViews(_) => Some((culprit_model::coverage::sources::INDEXES, MeasurementScope::Database)),
             Self::ManagedInstanceResources(_) => {
                 Some((MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MeasurementScope::Server))
             }
@@ -531,7 +542,9 @@ impl MssqlHostFact for MssqlFact {
             Self::CompilerAdmission(_) => Some((source_id::COMPILATION_GATEWAYS, MeasurementScope::Server)),
             Self::DatabasePerformanceCounters(_) => Some((source_id::PERFORMANCE_COUNTERS, MeasurementScope::Database)),
             Self::RuntimeFragments(_) => Some((source_id::QUERY_STORE, MeasurementScope::Database)),
-            Self::QueryWaitFragments(_) => Some((source_id::QUERY_WAITS, MeasurementScope::Database)),
+            Self::QueryWaitFragments(_) => {
+                Some((culprit_model::coverage::sources::QUERY_WAITS, MeasurementScope::Database))
+            }
             _ => None,
         }
     }
@@ -602,7 +615,10 @@ impl crate::ObservationBody {
         Some(point)
     }
 
-    pub(crate) fn retaining_task_request(&self, owner: &crate::EngineId) -> Option<(&ActivityKey, &NativeIdentity)> {
+    pub(crate) fn retaining_task_request(
+        &self,
+        owner: &culprit_model::EngineId,
+    ) -> Option<(&ActivityKey, &NativeIdentity)> {
         use culprit_mssql::operations::task_incidents::{RetainedTaskAllocation, TaskRequest};
 
         let task = self.task_allocation()?;
@@ -663,7 +679,7 @@ pub fn bind_catalog_change(change: culprit_mssql::catalog::changes::CatalogChang
 /// Bind an independently settled request point. Reader connection identity carries no cross-poll cache authority.
 pub fn bind_progress(
     read: culprit_mssql::request_work::progress::MssqlProgress,
-) -> crate::Result<crate::QueryProgress> {
+) -> culprit_model::error::Result<crate::QueryProgress> {
     use culprit_mssql::request_work::progress::CommandCompletion;
     let mut progress = crate::QueryProgress::unobserved(&read.session, culprit_mssql::ID, read.taken_at);
     progress.running = read.running;
@@ -688,7 +704,7 @@ pub fn bind_progress(
 
 pub fn bind_query_compilation(
     point: culprit_mssql::query_store::compilation::MssqlQueryCompilation,
-) -> crate::Result<crate::Observation> {
+) -> culprit_model::error::Result<crate::Observation> {
     Ok(bind_keyed_compilation(culprit_mssql::query_store::compilation::capture::CompilationPoint::new(point)?))
 }
 

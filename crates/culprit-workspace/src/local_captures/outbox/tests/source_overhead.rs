@@ -2,6 +2,12 @@ use super::*;
 use crate::capture_fixtures::source_overhead::assert_native_source_overhead_summary;
 use crate::collector::analytical::test_support::SourceAcquisitionCase;
 use culprit_core::{HistoricalSourceOverhead, SourceAcquisitionSeal};
+use culprit_model::{
+    error::{ErrorDetail, Result},
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+    limits::OperationGuard,
+};
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalSourceOverhead>> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
@@ -130,7 +136,7 @@ async fn allocation_without_manifest_is_typed_unavailable_not_a_borrowed_clock_o
     let LocalCapturedAnalysis::SourceOverhead(result) = result else { panic!("the requested metadata") };
     assert!(result.original().is_none());
     assert!(matches!(result.report(),HistoricalSourceOverhead::Unavailable{reason}
-        if reason==&culprit_core::t!("view.source_overhead.initial_missing")));
+        if reason==&culprit_model::t!("view.source_overhead.initial_missing")));
     assert!(result.measurements().is_none());
     lease.finish().await.unwrap();
 }
@@ -174,7 +180,7 @@ async fn a_matching_manifest_digest_without_the_saved_binding_cannot_authorize_a
         .add(crate::NewConnection {
             name: "shop".into(),
             input: "mssql://reader@fixture.example.test/orders".into(),
-            auth: Some(culprit_core::AuthKind::PASSWORD),
+            auth: Some(culprit_model::AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();
@@ -204,7 +210,7 @@ async fn a_matching_manifest_digest_without_the_saved_binding_cannot_authorize_a
     let rows = database
         .execute(
             "UPDATE captures SET manifest_sha = ?1 WHERE observation_id = ?2",
-            rusqlite::params![culprit_core::telemetry::digest(&bytes), id],
+            rusqlite::params![culprit_model::plan::digest(&bytes), id],
         )
         .unwrap();
     assert_eq!(rows, 1);
@@ -217,7 +223,9 @@ async fn a_matching_manifest_digest_without_the_saved_binding_cannot_authorize_a
 #[tokio::test]
 async fn source_overhead_checked_invariant_refuses_complete_without_engine_mismatched_engine_unsealed_and_foreign_or_stale_route()
  {
-    use culprit_core::{AuthKind, ProviderOperationObservation, SnapshotOptions, engine_ids};
+    use culprit_core::ProviderOperationObservation;
+    use culprit_model::{AuthKind, snapshot_options::SnapshotOptions};
+    use culprit_portable_roster::engine_ids;
 
     let full_roster = Arc::new(culprit_portable_roster::builtin_roster());
 
@@ -235,7 +243,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
         value["description"] = serde_json::Value::Null;
         let tampered_bytes = serde_json::to_vec(&value).unwrap();
         std::fs::write(&manifest_path, &tampered_bytes).unwrap();
-        let new_sha = culprit_core::telemetry::digest(&tampered_bytes);
+        let new_sha = culprit_model::plan::digest(&tampered_bytes);
         let journal_path = fixture.directory.join("journal.sqlite3");
         assert!(journal_path.exists(), "outbox journal must exist at {}", journal_path.display());
         let conn = rusqlite::Connection::open(&journal_path).unwrap();

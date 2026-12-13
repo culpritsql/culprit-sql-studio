@@ -1,11 +1,24 @@
 //! Genuine canonical readers supply all four originals before the pure synthesizer runs.
+
 use super::*;
 use crate::capture_fixtures::{
     object_definitions::tvp_loops::TvpLoopCase, relational_input_question::relational_input_question_fixture,
 };
-use culprit_core::collected_analysis::EvidenceGapReason;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    derived_diagnosis::DerivedAttributionStatus,
+    error::{ErrorDetail, Result},
+    error_detail::DeliveryProblem,
+    plan::DefinitionPayload,
+    t,
+    time::SourceContinuity,
+};
+use culprit_protocol::EvidenceGapReason;
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, SourcePartition, SourceReadHeader,
+};
 
 struct Captures {
     activity: EvidenceCapture,
@@ -367,7 +380,7 @@ async fn custom_retained_gold(
     retained.statement = MssqlCachedPayload {
         payload: DefinitionPayload::sql_with_grammar(
             &padded_sql,
-            crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
+            crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).grammar(),
         ),
         source_utf16_bytes: Some((padded_sql.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(padded_sql.as_bytes())),
@@ -385,7 +398,7 @@ async fn custom_retained_gold(
     retained.batch_plan = MssqlCachedPayload {
         payload: culprit_core::telemetry::plan_in(
             &padded_xml,
-            crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).plan_policy(),
+            crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).plan_policy(),
         ),
         source_utf16_bytes: Some((padded_xml.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(padded_xml.as_bytes())),
@@ -516,7 +529,7 @@ async fn custom_retained_gold(
 #[cfg(feature = "mssql")]
 async fn tvp_vs_local_table_variable_accurate_estimates_skew_and_large_to_small_grants_preserve_distinct_gold_remedies()
 {
-    use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+    use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 
     // 1. Small-to-large TVP loop gives TVP-specific advice (explicitly rejecting local table-variable deferred compilation).
     let tvp_c = captures(TvpLoopCase::RepeatedAccess).await;
@@ -648,7 +661,7 @@ async fn tvp_vs_local_table_variable_accurate_estimates_skew_and_large_to_small_
 #[tokio::test]
 #[cfg(feature = "mssql")]
 async fn competing_implicit_conversion_other_table_spill_reused_handles_and_resolved_tvp_episodes_stay_honest() {
-    use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+    use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 
     // 1. Implicit conversion + spill caused by dbo.Items (while @Rows estimate 10 == actual 10) surfaces competing causes without blaming @Rows.
     let comp_sql = "SELECT r.value, i.code FROM @Rows AS r JOIN dbo.Items AS i ON r.value = i.id WHERE i.code = N'A'";

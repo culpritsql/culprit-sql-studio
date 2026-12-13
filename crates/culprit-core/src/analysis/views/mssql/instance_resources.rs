@@ -1,6 +1,8 @@
 //! Bind retained native shared-instance resource facts to the owner's pure interpretation.
+
 use crate::telemetry::MssqlDataset;
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::instance::report::{
     self as owner, InstanceResourceReport, ProcessCpuIntervalReport, ProcessCpuReport,

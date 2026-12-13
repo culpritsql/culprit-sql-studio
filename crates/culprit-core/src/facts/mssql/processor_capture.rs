@@ -1,9 +1,12 @@
 //! Bind the independently observed CPU/NUMA populations and the original instance epoch.
+
 use crate::{
-    Observation, Result,
+    Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::time::SourceContinuity;
 use culprit_mssql::resources::processor_capture::{ProcessorFrame, ProcessorPopulation, ProcessorRead};
 
 pub fn bind_processor_capture<W: Send + 'static>(

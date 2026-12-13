@@ -1,8 +1,19 @@
 use super::*;
 use crate::registry::postgres::fixtures::{self as fixture, AT, BACKEND, REQUEST, Reader as NativeReader};
 use culprit_core::TelemetryProvider;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error::{Error, ErrorCode, Result},
+    error_detail::CollectionStop,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    plan::{DefinitionPayload, digest},
+};
 use culprit_pgwire::rows::Row;
 use culprit_postgres_provider::native_test_support::inspection::{self as native_activity, Context};
+use culprit_protocol::{
+    ActivityPopulation, ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, SourcePartition,
+    SourceShutdown, TelemetryStream, TransactionWaitOwner, activity::BlockingClosureStatus,
+};
 use std::collections::VecDeque;
 
 #[cfg(feature = "collector")]
@@ -166,8 +177,11 @@ async fn original_native_member_and_request_bind_all_owner_roles_through_one_fro
             row.as_ref().clone()
         })
         .collect::<Vec<_>>();
-    let edges =
-        ActivityEvidence::blocking_observations_for_engine(&observations, &culprit_core::engine_ids::POSTGRES).unwrap();
+    let edges = ActivityEvidence::blocking_observations_for_engine(
+        &observations,
+        &culprit_portable_roster::engine_ids::POSTGRES,
+    )
+    .unwrap();
     assert_eq!(edges.len(), 2);
     assert!(edges.iter().any(|edge| matches!(
         edge.owner,
@@ -272,7 +286,7 @@ async fn missing_selected_visibility_or_initial_native_owner_stops_before_option
             ])]);
         } else {
             reader.replies[1] =
-                Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")));
+                Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")));
         }
         let error = capture(&mut reader, "fixture.invalid", 9, &request(focus.clone())).await.err().unwrap();
         if missing == "actor" {
@@ -309,9 +323,9 @@ async fn final_statistics_visibility_loss_is_explicit_in_the_retained_focused_re
     let snapshot = captured.description.observation.activity().unwrap();
     assert_eq!(snapshot.coverage.error_code, Some(ErrorCode::PermissionDenied));
     assert_eq!(report.binding, FocusedRequestBinding::Matched, "the independently observed original key stays exact");
-    assert_eq!(report.source_state, culprit_core::SourceState::Partial);
+    assert_eq!(report.source_state, culprit_model::coverage::SourceState::Partial);
     assert!(
-        report.limitations.iter().any(|limitation| limitation == &culprit_core::t!("view.blocking.limit.visibility"))
+        report.limitations.iter().any(|limitation| limitation == &culprit_model::t!("view.blocking.limit.visibility"))
     );
 }
 
@@ -369,8 +383,8 @@ fn lazy_recipe_and_every_caller_dimension_remain_stricter_without_a_runtime_or_c
         assert!(profile.page_rows <= requested.page_rows);
         assert!(profile.max_queries <= requested.max_queries);
     }
-    let provider = crate::registry::postgres::PostgresBinding::new(&culprit_core::ConnectionSpec {
-        engine: Some(culprit_core::engine_ids::POSTGRES),
+    let provider = crate::registry::postgres::PostgresBinding::new(&culprit_protocol::connection::ConnectionSpec {
+        engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
         host: "fixture.invalid".into(),
         port: Some(9),
         database: Some("shop".into()),
@@ -556,7 +570,7 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
         population: DiagnosticPopulation::Activity {
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         },
-        measurement_scope: culprit_core::MeasurementScope::Database,
+        measurement_scope: culprit_model::MeasurementScope::Database,
     };
     let request = request(original);
     let recipe = crate::registry::postgres::recipes::declarations()

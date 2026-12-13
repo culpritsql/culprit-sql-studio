@@ -1,5 +1,10 @@
 use super::*;
-use culprit_core::{AuthKind, Environment, Error, ExplainMode, LiveState, Plan, Provider, ServerInfo, SnapshotOptions};
+use culprit_core::{LiveState, Provider};
+use culprit_model::{
+    AuthKind, Environment, ServerInfo, error::Error, interactive::ExplainMode, snapshot_options::SnapshotOptions,
+};
+use culprit_model::{error::Result, interactive::ResultSet};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use std::sync::{
     Arc,
@@ -10,8 +15,8 @@ struct Writer(Arc<AtomicUsize>);
 
 #[async_trait::async_trait]
 impl Provider for Writer {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap()
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap()
     }
     async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
         self.0.fetch_add(1, Ordering::SeqCst);
@@ -82,9 +87,9 @@ async fn desktop_production_approval_stays_with_the_original_route() {
     let writes = Arc::new(AtomicUsize::new(0));
     let workspace = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             ProviderRegistration::new(
-                culprit_core::engine_ids::POSTGRES,
+                culprit_portable_roster::engine_ids::POSTGRES,
                 Arc::new({
                     let (factories, writes) = (factories.clone(), writes.clone());
                     move |_, _| {
@@ -117,10 +122,8 @@ async fn desktop_production_approval_stays_with_the_original_route() {
 
 #[test]
 fn preview_text_uses_the_admitted_engines_quoting_and_limit() {
-    use culprit_core::{
-        TablePreviewOptions, engine_ids,
-        sql::{ColumnSort, SortDirection},
-    };
+    use culprit_model::sql::{ColumnSort, SortDirection, TablePreviewOptions};
+    use culprit_portable_roster::engine_ids;
     let roster = culprit_portable_roster::builtin_roster();
     let name = "odd`\"\\]name";
     let options = TablePreviewOptions {
@@ -144,7 +147,7 @@ fn preview_text_uses_the_admitted_engines_quoting_and_limit() {
     }
     let narrow = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
     let error = render_preview_in(&narrow, &engine_ids::POSTGRES, &options).unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     assert_eq!(error.hint.as_deref(), Some("postgres"));
 }
 

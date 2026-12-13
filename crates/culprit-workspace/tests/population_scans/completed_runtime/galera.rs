@@ -1,5 +1,7 @@
 use super::*;
 use culprit_core::Report;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalSnapshotAnalysis;
 use culprit_workspace::capture_fixtures::galera::GaleraCase;
 use culprit_workspace::capture_fixtures::galera::galera_evidence;
@@ -19,7 +21,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(&read.description, source);
     let [group] = report.sections.galera().unwrap() else { panic!() };
     assert_eq!(group.original.as_ref().unwrap().context, read.context().unwrap());
-    assert!(group.limitations.contains(&culprit_core::t!("view.galera.non_atomic")));
+    assert!(group.limitations.contains(&culprit_model::t!("view.galera.non_atomic")));
     assert_eq!(
         culprit_core::facts::mysql::galera(report.evidence.as_ref().unwrap().collected.as_ref().unwrap()),
         culprit_core::facts::mysql::galera(&report.snapshot)
@@ -151,7 +153,7 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
     let original = captured.read(ScanAttachment::GALERA).await;
     let report = attach(&workspace, "shop", ScanAttachment::GALERA, original).await.unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )

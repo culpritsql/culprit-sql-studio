@@ -1,14 +1,20 @@
 use super::{borrowed, references, request, source};
 use crate::telemetry::{
-    ActivityCondition, ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, ActivityPolicy, ActivityPopulation,
-    ActivityRequestFocus, ActivityScopeBasis, CaptureIdentity, CollectionDescription, CollectionTarget,
-    DiagnosticActivityRow, ExportedRecord, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
-    SourceObservation, SourcePartition, TelemetryRecord, digest, observe_diagnostic_activity,
+    ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, CollectionDescription,
+    DiagnosticActivityRow, ExportedRecord, SourceObservation, TelemetryRecord, observe_diagnostic_activity,
 };
-use crate::{DatabaseIdentity, MeasurementScope};
+use culprit_model::{
+    ActivityScopeBasis, CaptureIdentity,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+};
+use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
+use culprit_protocol::{
+    ActivityCondition, ActivityPopulation, CollectionTarget, SourcePartition, collector_fleet::ActivityPolicy,
+};
 pub(crate) fn instance_source(rows: usize) -> CollectionDescription {
     let instance = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("controlled-native-server"),
         native: NativeIdentity::new("controlled-native-member"),
@@ -84,8 +90,14 @@ fn member_rows_and_server_headers_refuse_cross_target_member_role_epoch_populati
         actor.scope = ActivityScopeBasis::InstanceMember;
         match case {
             "database" => {
-                source.target =
-                    DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None).into()
+                source.target = DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    "sample",
+                    "fixture.invalid",
+                    1433,
+                    None,
+                )
+                .into()
             }
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {

@@ -22,16 +22,16 @@ fn original_point<'a>(
     source: &crate::telemetry::CollectionDescription,
     receipt: &culprit_protocol::DiagnosticEvidenceRef,
     row: &'a crate::telemetry::ExportedRecord,
-) -> crate::Result<&'a crate::Observation> {
+) -> culprit_model::error::Result<&'a crate::Observation> {
     receipt.validate_canonical_record(source, &row.record)?;
     if receipt.capture != row.capture
         || receipt.batch_id != row.batch_id
         || receipt.payload_sha256 != row.payload_sha256()?
     {
-        return Err(crate::locate_error!(super::invalid()));
+        return Err(culprit_model::locate_error!(super::invalid()));
     }
     let TelemetryRecord::Operational(point) = &row.record else {
-        return Err(crate::locate_error!(super::invalid()));
+        return Err(culprit_model::locate_error!(super::invalid()));
     };
     Ok(point)
 }

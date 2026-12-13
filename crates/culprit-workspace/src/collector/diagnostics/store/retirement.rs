@@ -1,5 +1,7 @@
 //! Archive acknowledgement retires local replay metadata; the recovery pending index owns old work admission.
+
 use super::*;
+use culprit_model::locate_error;
 
 pub(crate) use capture_journal::retention::diagnostic_generation as generation;
 

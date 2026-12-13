@@ -1,6 +1,7 @@
 //! Bind the owner-defined candidates to the original host focus and receipt.
-use crate::Result;
-use crate::telemetry::{ActivityObservation, digest};
+use crate::telemetry::ActivityObservation;
+use culprit_model::error::Result;
+use culprit_model::plan::digest;
 use culprit_protocol::CollectionStop;
 use serde::Serialize;
 
@@ -16,9 +17,9 @@ pub type PageWaitWriterObservation =
     culprit_mssql::request_work::page_waits::writers::PageWaitWriterObservation<ActivityObservation>;
 
 fn hash(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
+    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }

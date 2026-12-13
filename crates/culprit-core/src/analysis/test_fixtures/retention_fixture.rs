@@ -1,6 +1,16 @@
 //! Native retention controls for the analysis unit tests.
-use crate::{CleanupHolder, OpenTransaction, SnapshotDraft as Snapshot, SourceState, telemetry::*};
+
+use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::MeasurementScope;
+use culprit_model::{
+    NativeActivityIdentity,
+    identity::NativeIdentity,
+    plan::{ActivityClient, PayloadUnavailable},
+};
+use culprit_model::{
+    coverage::SourceState,
+    resources::{CleanupHolder, OpenTransaction},
+};
 
 pub(crate) fn observation(snapshot: &Snapshot, display: &OpenTransaction) -> RetentionObservation {
     let source = match display.holder {

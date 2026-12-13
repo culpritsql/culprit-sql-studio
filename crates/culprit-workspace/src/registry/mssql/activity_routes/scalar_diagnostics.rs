@@ -1,11 +1,14 @@
 //! Structural scalar-plan diagnostics over retained definitions bound through the installed `MssqlBinding`.
+
 use crate::registry::mssql::MssqlBinding;
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::{
     CacheRead,
     native_test_support::scripted::{StreamScript, cache as native, replace},
 };
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::ReadBatch;
 use {
     crate::capture_fixtures::scalar_plan_diagnostics::{MAX_DIAGNOSTIC_BYTES, describe},

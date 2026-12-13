@@ -1,5 +1,8 @@
 //! Scripted ADX query transport. Rows and publication use the real physical encoder, schema and readback.
 
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
+
 use std::{collections::BTreeMap, sync::atomic::Ordering};
 
 use culprit_core::evidence::EvidenceCapture;
@@ -49,8 +52,8 @@ fn assert_requests_consumed(fixture: &Fixture, expected: usize) {
     assert!(fixture.query.replies.lock().unwrap().is_empty());
 }
 
-fn assert_integrity(error: culprit_core::Error) {
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+fn assert_integrity(error: culprit_model::error::Error) {
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 #[tokio::test]
@@ -145,8 +148,8 @@ fn assert_physical_contract(fixture: &Fixture, capture: &EvidenceCapture) {
         assert_eq!(row["Dataset"], "mssql.suspect-pages");
         assert_eq!(row["NativeSource"], "suspect_pages");
         assert_eq!(row["FactKind"], "declared-sample");
-        assert_eq!(row["FormatVersion"], json!(culprit_core::telemetry::EXPORT_FORMAT_VERSION));
-        assert_eq!(row["RepresentationVersion"], json!(culprit_core::telemetry::REPRESENTATION_VERSION));
+        assert_eq!(row["FormatVersion"], json!(culprit_protocol::EXPORT_FORMAT_VERSION));
+        assert_eq!(row["RepresentationVersion"], json!(culprit_protocol::REPRESENTATION_VERSION));
         assert_eq!(row["RowOrdinal"], json!(1));
         assert_eq!(row["NativePayloadDigest"], batch.rows[0].payload_digest);
         let TelemetryRecord::Operational(record) = &capture.records()[0].row().record else {
@@ -172,7 +175,7 @@ async fn suspect_pages_with_an_unrecognized_preparation_header_refuses_before_ad
     let recovery = Recovery::capture("adx:test", &"1".repeat(64), source, rows, 50_000);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let error = fixture.reader().read_capture(&range, FAMILY, one_row_budget(), None).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
     assert_requests_consumed(&fixture, 0);
     assert_eq!(recovery.object_reads.load(Ordering::SeqCst), 0);
 }
@@ -191,7 +194,7 @@ async fn suspect_pages_prepared_row_refuses_an_unsupported_header_before_native_
         let error = decode_fixture_record(&fixture.range, OPERATIONS, &obsolete, &batch.rows[0])
             .err()
             .expect("an unsupported header must refuse before interpreting details");
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
     }
 }
 
@@ -206,7 +209,7 @@ async fn suspect_page_proof_budget_and_audit_refuse_before_fetching_rows() {
     )
     .await
     .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert_requests_consumed(&fixture, 2);
 
     let fixture = active_fixture().await;
@@ -224,7 +227,7 @@ async fn manifest_row_budget_refuses_an_operational_range_without_querying() {
     assert_eq!(fixture.rows.len(), 2);
     let error =
         read(&fixture, fixture.reader(), EvidenceReadBudget { max_rows: 1, ..one_row_budget() }).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert_requests_consumed(&fixture, 0);
 
     fixture.reply_families(FAMILY, 1);

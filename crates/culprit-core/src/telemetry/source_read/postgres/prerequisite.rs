@@ -12,7 +12,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum PostgresPrerequisite {
     ObservedTransactionMetadataWait {
         key: ActivityKey,
@@ -61,7 +61,7 @@ impl PostgresPrerequisite {
         source: &'a CollectionDescription,
     ) -> Result<Option<&'a ActivityRequestFocus>> {
         if self.continuation().is_none() {
-            return source.observation.focus().map(Some).ok_or_else(|| crate::locate_error!(invalid()));
+            return source.observation.focus().map(Some).ok_or_else(|| culprit_model::locate_error!(invalid()));
         }
         let question = SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata);
         if source.observation.source_read_question() == Some(question)
@@ -69,7 +69,7 @@ impl PostgresPrerequisite {
         {
             Ok(None)
         } else {
-            Err(crate::locate_error!(invalid()))
+            Err(culprit_model::locate_error!(invalid()))
         }
     }
 }

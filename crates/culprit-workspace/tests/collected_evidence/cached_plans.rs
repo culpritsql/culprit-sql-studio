@@ -1,12 +1,20 @@
 use super::fixture::Fixture;
-use culprit_core::engine_ids;
-use culprit_core::plan_facts::RelationalInputKind;
-use culprit_core::{
-    CachedPlanIdentity, CachedPlanLimit, CachedPlanPayload, MeasurementScope, PlanKind, SourceState, telemetry::*,
-};
+use culprit_core::{CachedPlanIdentity, CachedPlanLimit, CachedPlanPayload, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::plan::facts::RelationalInputKind;
+use culprit_model::{MeasurementScope, coverage::SourceState, plan::PlanKind};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::DeliveryProblem,
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    runtime_measurement::MeasurementValue,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::capture_fixtures::object_definitions::bound_joins::object_definition_bound_join_evidence;
 use culprit_workspace::capture_fixtures::object_definitions::object_definition_evidence_cases;
 use culprit_workspace::capture_fixtures::object_definitions::object_definition_hydration_evidence;
@@ -134,7 +142,7 @@ async fn explicit_hydration_restores_large_native_plans_and_original_tvp_context
             let direct =
                 culprit_core::analysis::mssql_plan_capture::parse_cached_definition(native, capture.source()).unwrap();
             let direct_insights = {
-                let plan: &culprit_core::Plan = &direct;
+                let plan: &culprit_portable_roster::BuiltinPlan = &direct;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                 culprit_core::analysis::plan_presentation::insights_in(
@@ -160,11 +168,16 @@ async fn explicit_hydration_restores_large_native_plans_and_original_tvp_context
             let insights = &plan.insights.as_ref().unwrap().items;
             let cartesian = expected_cartesian.next().unwrap();
             assert_eq!(
-                direct.nodes().iter().any(|node| node.warnings.contains(&culprit_core::PlanWarning::NoJoinPredicate)),
+                direct
+                    .nodes()
+                    .iter()
+                    .any(|node| node.warnings.contains(&culprit_model::plan::PlanWarning::NoJoinPredicate)),
                 cartesian
             );
             assert_eq!(
-                plan.nodes().iter().any(|node| node.warnings.contains(&culprit_core::PlanWarning::NoJoinPredicate)),
+                plan.nodes()
+                    .iter()
+                    .any(|node| node.warnings.contains(&culprit_model::plan::PlanWarning::NoJoinPredicate)),
                 cartesian
             );
             if cartesian {
@@ -253,7 +266,7 @@ async fn redacted_join_namespaces_cannot_be_reconstructed_from_an_authenticated_
             "a redacted Object.Database is not the original namespace: {evidence}"
         );
         assert!(entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::UnknownRelationalInput));
-        assert!(plan.root.warnings.contains(&culprit_core::PlanWarning::NoJoinPredicate));
+        assert!(plan.root.warnings.contains(&culprit_model::plan::PlanWarning::NoJoinPredicate));
         let insights = &plan.insights.as_ref().unwrap().items;
         assert!(insights.iter().any(|insight| insight.rule.as_str() == "no-join-predicate"));
         assert!(!insights.iter().any(|insight| insight.rule.as_str() == "misestimate"));
@@ -341,18 +354,18 @@ async fn retained_native_input_proofs_restore_exact_archived_join_kinds_and_inde
     assert_eq!(chained_originals, 2, "both archived chain populations must reach the fresh native parser");
 }
 
-fn assert_join_proof_explanation(plan: &culprit_core::Plan, entry: &culprit_core::CachedPlanEntry) {
+fn assert_join_proof_explanation(plan: &culprit_portable_roster::BuiltinPlan, entry: &culprit_core::CachedPlanEntry) {
     assert_eq!(plan.root.children[0].facts().table_alias.as_deref(), Some("r"));
     assert_eq!(
         plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
         RelationalInputKind::TableValuedParameter
     );
     assert!(!entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::UnknownRelationalInput));
-    assert!(plan.root.warnings.contains(&culprit_core::PlanWarning::NoJoinPredicate));
+    assert!(plan.root.warnings.contains(&culprit_model::plan::PlanWarning::NoJoinPredicate));
     let insights = &plan.insights.as_ref().unwrap().items;
     assert!(insights.iter().any(|insight| insight.rule.as_str() == "no-join-predicate"));
     let completion =
-        culprit_core::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
+        culprit_model::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
     assert!(insights.iter().all(|insight| !insight.detail.contains(&completion) && insight.fix_sql.is_none()));
     assert!(plan.raw.is_none() && plan.statement.is_none());
     assert!(!plan.props.contains_key("CachedExecutions"));
@@ -402,7 +415,7 @@ async fn omitted_proof_stays_unknown_while_a_false_self_consistent_node_proof_is
             if wrong_node {
                 let error = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster())
                     .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
             } else {
                 let analysis =
                     collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
@@ -520,7 +533,7 @@ async fn retained_input_completion_survives_authenticated_hydration_and_requires
         };
         assert_eq!(plan.root.facts().relational_input.unwrap().qualified_kind(), expected_kind, "{evidence}");
         let completion =
-            culprit_core::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "10K");
+            culprit_model::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "10K");
         let insights = &plan.insights.as_ref().unwrap().items;
         assert_eq!(
             insights.iter().any(|insight| insight.detail.contains(&completion)),
@@ -658,7 +671,7 @@ async fn authenticated_yugabyte_node_cache_uses_the_native_parser_and_keeps_inde
     assert_eq!(raw.counters.scope, MeasurementScope::Node);
     assert_eq!(raw.counters.identity.qualifiers["node"], node);
     assert_eq!(raw.counters.counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
-    assert_eq!(raw.counters.counters[0].reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(raw.counters.counters[0].reset, culprit_model::time::ResetMarker::Unknown);
     assert_eq!(raw.first_used, expected.first_used);
     assert_eq!(raw.last_used, expected.last_used);
     assert!(!serde_json::to_string(&result.report).unwrap().contains("9007199254740993"));
@@ -826,7 +839,7 @@ async fn missing_current_metadata_withholds_optimizer_requested_index_sql_withou
     let direct = culprit_core::analysis::mssql_plan_capture::parse_cached_definition(native, &source).unwrap();
     assert!(
         {
-            let plan: &culprit_core::Plan = &direct;
+            let plan: &culprit_portable_roster::BuiltinPlan = &direct;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             culprit_core::analysis::plan_presentation::insights_in(

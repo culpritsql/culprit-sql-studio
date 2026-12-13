@@ -1,13 +1,18 @@
 //! Synthetic original scheduler rows exercise the existing source/receipt path, never native cost qualification.
 use super::{
-    CollectionDescription, InstanceResourceCase, MeasurementValue, NativeCounterSample, NativeCounterSet,
-    SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, instance_resource_evidence,
+    CollectionDescription, InstanceResourceCase, SourceObservation, TelemetryRecord, instance_resource_evidence,
 };
 use culprit_core::telemetry::{
     MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MssqlNativeFieldKind, MssqlSchedulerPoint,
 };
 use culprit_model::NativeIdentity;
 use culprit_model::{ErrorCode, MeasurementScope, ResetMarker};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    native_counters::{NativeCounterSample, NativeCounterSet},
+    runtime_measurement::MeasurementValue,
+};
+use culprit_protocol::SourcePartition;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

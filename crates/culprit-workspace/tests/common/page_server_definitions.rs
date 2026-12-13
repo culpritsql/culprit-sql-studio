@@ -2,9 +2,13 @@
 //! These fixtures exercise codecs and binding semantics; they are not native cost or platform qualification.
 use culprit_core::query_store_statement_report::QueryStoreStatementBinding;
 use culprit_core::telemetry::{
-    CollectionDescription, DefinitionPayload, NativeDefinitionReference, NativePlanIdentityExt, NativeQueryIdentityExt,
-    PageServerReadAvailability, PageServerReadStatistics, PayloadUnavailable, StatementOrigin, StatementReferences,
-    TelemetryRecord,
+    CollectionDescription, NativePlanIdentityExt, NativeQueryIdentityExt, PageServerReadAvailability,
+    PageServerReadStatistics, TelemetryRecord,
+};
+use culprit_model::{
+    plan::{DefinitionPayload, PayloadUnavailable},
+    runtime_measurement::{NativeDefinitionReference, StatementReferences},
+    workload::StatementOrigin,
 };
 
 pub(crate) struct QueryStoreStatementCase {

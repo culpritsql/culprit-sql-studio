@@ -34,7 +34,7 @@ check!(
     evidence = &[Evidence::IndexCatalog, Evidence::IndexHistory],
 );
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     let check = bind_unused(source, scan.base())?;
     Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
 }
@@ -48,7 +48,7 @@ impl PortableCheck for UnusedCheck<'_> {
     fn declaration(&self) -> &CheckDecl {
         self.portable.declaration()
     }
-    fn run(&self, scan: &Scan<'_>) -> crate::Result<Vec<culprit_check_kit::Finding>> {
+    fn run(&self, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<culprit_check_kit::Finding>> {
         let mut findings = self.portable.run(scan)?;
         if let Some(invalid) = &self.invalid {
             findings.extend(invalid.run(scan)?);
@@ -59,16 +59,16 @@ impl PortableCheck for UnusedCheck<'_> {
 
 pub(crate) fn bind_unused<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    base: &'a crate::SnapshotBase,
-) -> crate::Result<UnusedCheck<'a>> {
+    base: &'a culprit_model::SnapshotBase,
+) -> culprit_model::error::Result<UnusedCheck<'a>> {
     let snapshot = source.wire();
-    let access = crate::EngineAccess::admitted(source.engine());
+    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let profile = access.profile();
     let facts = catalog_contribution(source)?;
     let invalid = if profile.check_support().index_usage_or_filtered
         && profile
             .server_policy(&snapshot.server)
-            .is_ok_and(|policy| profile.inactive_index_state(policy) == crate::IndexState::Invalid)
+            .is_ok_and(|policy| profile.inactive_index_state(policy) == culprit_model::IndexState::Invalid)
     {
         let ready = crate::analysis::evidence::index_catalog_in(snapshot, access).is_none();
         let usage = usage(snapshot, profile);
@@ -120,22 +120,25 @@ pub(crate) fn unused_index(snapshot: &Snapshot) -> Vec<Finding> {
         super::diagnosis::run_registered(
             ID,
             snapshot,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
     }
 }
 
-pub(crate) fn unused_index_finding_id(index: &IndexStat) -> Option<crate::FindingId> {
-    crate::FindingId::new(&declaration().id, &unread_subject_key(&index.schema, &index.table)).ok()
+pub(crate) fn unused_index_finding_id(index: &IndexStat) -> Option<culprit_model::FindingId> {
+    culprit_model::FindingId::new(&declaration().id, &unread_subject_key(&index.schema, &index.table)).ok()
 }
 
-pub(crate) fn invalid_index_finding_id(index: &IndexStat) -> Option<crate::FindingId> {
-    crate::FindingId::new(&declaration().id, &invalid_subject_key(&index_subject_key(index))).ok()
+pub(crate) fn invalid_index_finding_id(index: &IndexStat) -> Option<culprit_model::FindingId> {
+    culprit_model::FindingId::new(&declaration().id, &invalid_subject_key(&index_subject_key(index))).ok()
 }
 
 /// Unread indexes in the schema view use the same test and keep foreign key backers.
-pub(super) fn unused_indexes_in(snapshot: &Snapshot, access: crate::EngineAccess) -> Vec<&IndexStat> {
+pub(super) fn unused_indexes_in(
+    snapshot: &Snapshot,
+    access: culprit_model::engine_access::EngineAccess,
+) -> Vec<&IndexStat> {
     let rows = search_rows(snapshot);
     let profile = access.profile();
     let usage = usage(snapshot, profile);
@@ -150,7 +153,10 @@ pub(super) fn unused_indexes_in(snapshot: &Snapshot, access: crate::EngineAccess
 }
 
 /// The foreign key whose columns this index leads with, if any: dropping it would leave that foreign key unindexed.
-pub(crate) fn backs_foreign_key<'a>(snapshot: &'a Snapshot, index: &IndexStat) -> Option<&'a crate::ForeignKey> {
+pub(crate) fn backs_foreign_key<'a>(
+    snapshot: &'a Snapshot,
+    index: &IndexStat,
+) -> Option<&'a culprit_model::catalog::ForeignKey> {
     let keys = index.key_names();
     snapshot.foreign_keys.iter().find(|fk| {
         fk.schema.eq_ignore_ascii_case(&index.schema)

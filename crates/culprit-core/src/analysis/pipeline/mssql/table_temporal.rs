@@ -5,8 +5,8 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::TableTempora
         Ok(report) => report.map(Box::new),
         Err(error) => admit_explanation(
             snapshot,
-            crate::source_id::TABLES.into(),
-            crate::message!("view.table_temporal.invalid"),
+            culprit_model::coverage::sources::TABLES.into(),
+            culprit_model::message!("view.table_temporal.invalid"),
             Err(error),
         ),
     }

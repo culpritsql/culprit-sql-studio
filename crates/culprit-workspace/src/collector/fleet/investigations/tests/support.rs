@@ -1,4 +1,5 @@
 //! Sealed synthetic evidence for planner and runtime admission tests; it is never a production cost qualification.
+
 use super::super::{
     RouteBindings,
     planning::{PreparedInvestigation, prepare},
@@ -23,6 +24,20 @@ use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::ComponentVersion;
 use culprit_model::MeasurementScope;
 use culprit_model::Result;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, OutboxLimits,
+    SourcePartition, SourceShutdown, SourceWorkState,
+    collector_fleet::{ActivityPolicy, DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,

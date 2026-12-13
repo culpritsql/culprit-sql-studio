@@ -1,6 +1,8 @@
 use super::{SessionMemoryObservation, SourceOutcome, explain};
-use crate::{SourceState, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::coverage::SourceState;
 use culprit_model::t;
+use culprit_model::{NativeActivityIdentity, identity::NativeIdentity};
 
 fn observation(id: &str) -> SessionMemoryObservation {
     SessionMemoryObservation {
@@ -27,7 +29,7 @@ fn observation(id: &str) -> SessionMemoryObservation {
 
 fn coverage(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: crate::coverage::SourceId::parse("session memory").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("session memory").expect("a valid source identifier"),
         state,
         reason: None,
     }

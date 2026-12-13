@@ -6,6 +6,7 @@ use crate::capture_fixtures::performance_counters::performance_counter_evidence;
 use crate::reports::fixtures::ReportFixture;
 use culprit_core::analysis::performance_counters::PerformanceCounterEvidence;
 use culprit_core::telemetry::*;
+use culprit_model::{format, native_counters::CounterRatioKind, t};
 
 #[test]
 fn original_governor_output_keeps_native_ids_local_clock_and_partial_unknown_values_in_the_existing_bound() {
@@ -26,8 +27,8 @@ fn original_governor_output_keeps_native_ids_local_clock_and_partial_unknown_val
             coverage,
             &rows,
             true,
-            culprit_core::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_model::engine_access::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             ),
         )
         .unwrap();
@@ -85,8 +86,8 @@ fn report(case: PerformanceCounterCase, missing: bool) -> PerformanceCounterRepo
             observations: &rows,
             read_complete: !missing,
         },
-        culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        culprit_model::engine_access::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         ),
     )
     .unwrap()
@@ -107,8 +108,8 @@ fn database_report(case: DatabasePerformanceCounterCase) -> PerformanceCounterRe
         coverage,
         &observations,
         true,
-        culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        culprit_model::engine_access::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         ),
     )
     .unwrap()
@@ -262,7 +263,7 @@ fn saved_report_populations_keep_each_native_scope_counts_bounds_and_detail_limi
 
 #[test]
 fn withdrawn_selected_population_has_explicit_scope_and_unknown_original_counts() {
-    let reason = culprit_core::message!("view.performance_counters.sharing_withheld");
+    let reason = culprit_model::message!("view.performance_counters.sharing_withheld");
     let selected = culprit_core::analysis::performance_counters::unavailable(
         PerformanceCounterPopulation::SelectedDatabase,
         &reason,
@@ -294,8 +295,8 @@ fn common_report(
         coverage,
         &rows,
         true,
-        culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        culprit_model::engine_access::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         ),
     )
     .unwrap()
@@ -352,7 +353,7 @@ fn common_fraction_native_labels_use_the_existing_bounded_terminal_escape_withou
 
 #[test]
 fn unavailable_pool_output_retains_scope_and_unknowns_without_fabricating_a_database() {
-    let reason = culprit_core::message!("view.pool_operational.limit.epoch");
+    let reason = culprit_model::message!("view.pool_operational.limit.epoch");
     let report =
         culprit_core::analysis::performance_counters::unavailable(PerformanceCounterPopulation::SharedPool, &reason);
     let before = serde_json::to_value(&report).unwrap();

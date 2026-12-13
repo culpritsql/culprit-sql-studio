@@ -1,5 +1,7 @@
 //! Current table-only candidates cannot borrow an indexed view or an unknown catalog subject.
+
 use crate::analysis::checks::indexes::*;
+use culprit_model::EngineId;
 
 #[cfg(test)]
 pub(crate) fn permits_table_index_advice(snapshot: &Snapshot, schema: &str, name: &str) -> bool {
@@ -7,12 +9,15 @@ pub(crate) fn permits_table_index_advice(snapshot: &Snapshot, schema: &str, name
 }
 
 pub(crate) fn permits_table_index_advice_in(snapshot: &Snapshot, engine: EngineId, schema: &str, name: &str) -> bool {
-    if engine != crate::engine_ids::MSSQL {
+    if engine != culprit_portable_roster::engine_ids::MSSQL {
         return true;
     }
     let table_source_unreadable = snapshot.sources.iter().any(|source| {
-        source.source == crate::source_id::TABLES
-            && matches!(source.state, crate::SourceState::Unavailable | crate::SourceState::NotApplicable)
+        source.source == culprit_model::coverage::sources::TABLES
+            && matches!(
+                source.state,
+                culprit_model::coverage::SourceState::Unavailable | culprit_model::coverage::SourceState::NotApplicable
+            )
     });
     let matches = |parent_schema: &str, parent_name: &str| {
         parent_schema.eq_ignore_ascii_case(schema) && parent_name.eq_ignore_ascii_case(name)
@@ -24,7 +29,8 @@ pub(crate) fn permits_table_index_advice_in(snapshot: &Snapshot, engine: EngineI
                 !catalog.is_valid()
                     || matches!(
                         catalog.source.state,
-                        crate::SourceState::Unavailable | crate::SourceState::NotApplicable
+                        culprit_model::coverage::SourceState::Unavailable
+                            | culprit_model::coverage::SourceState::NotApplicable
                     )
                     || catalog.indexes.iter().any(|index| matches(&index.parent_schema, &index.parent_name))
             })

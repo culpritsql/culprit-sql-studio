@@ -1,11 +1,14 @@
 //! Same delegated archive action as incidents/resources; no native connection, rule or alternate reader.
+
 use super::{
     warehouse::{arguments, check},
     *,
 };
-use culprit_core::{
+use culprit_model::error::Error;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::{
     PublishedResourceCursor, PublishedResourceSelector, PublishedResourceWindow, WarehouseWindowQuery,
-    WarehouseWindowView, telemetry::DeliveryProblem,
+    WarehouseWindowView,
 };
 use culprit_read::cancellation::CollectionCancellation;
 mod presentation;
@@ -26,7 +29,7 @@ pub(super) struct WindowArgs {
     until: String,
     as_of: Option<String>,
     view: Option<View>,
-    #[schemars(range(min = 1, max = culprit_core::MAX_WAREHOUSE_WINDOW_PAGE_ROWS))]
+    #[schemars(range(min = 1, max = culprit_protocol::MAX_WAREHOUSE_WINDOW_PAGE_ROWS))]
     page_rows: Option<u32>,
     /// Return the opaque next-page token unchanged, with the original as_of cutoff.
     #[schemars(with = "Option<rmcp::model::JsonObject>")]
@@ -41,13 +44,13 @@ fn window_paging(schema: &mut schemars::Schema) {
 }
 
 pub(super) fn definition() -> Tool {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         Tool::new(
             super::ToolId::Window.name(),
-            format!("{}{DATA_NOTE}", culprit_core::t!("mcp.window.description")),
+            format!("{}{DATA_NOTE}", culprit_model::t!("mcp.window.description")),
             super::ToolId::Window.input_schema(),
         )
-        .with_title(culprit_core::t!("mcp.window.title"))
+        .with_title(culprit_model::t!("mcp.window.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))
     })
 }
@@ -59,7 +62,7 @@ impl CulpritMcp {
     ) -> ToolResult<Value> {
         let args: WindowArgs = arguments(value)?;
         if args.after.is_some() && args.as_of.is_none() {
-            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
+            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
                 "mcp.warehouse.invalid_arguments"
             ))));
         }
@@ -71,7 +74,7 @@ impl CulpritMcp {
                 View::PublishedAnswers => WarehouseWindowView::PublishedAnswers,
                 View::CompatibleWorkload => WarehouseWindowView::CompatibleWorkload,
             },
-            page_rows: args.page_rows.unwrap_or(culprit_core::DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS),
+            page_rows: args.page_rows.unwrap_or(culprit_protocol::DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS),
             after: args.after,
         };
         request.validate().map_err(ToolFailure::InvalidArguments)?;

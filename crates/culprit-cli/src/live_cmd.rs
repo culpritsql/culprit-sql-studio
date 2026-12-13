@@ -1,7 +1,13 @@
 //! Administrative signals use the original saved observation. A fresh lookup cannot recover the generation
 //! the person intended when they selected a reusable numeric session ID.
 use crate::{LiveArgs, output::Out};
-use culprit_core::{Error, LiveState, Result, SessionAction, SessionActionRequest, SessionActionTarget, t};
+use culprit_core::{LiveState, SessionActionRequest};
+use culprit_model::{
+    SessionAction,
+    error::{Error, Result},
+    t,
+};
+use culprit_protocol::SessionActionTarget;
 use culprit_workspace::Workspace;
 use std::path::Path;
 
@@ -42,7 +48,7 @@ fn action_request(
     observed: &LiveState,
     id: &str,
     action: SessionAction,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<SessionActionRequest> {
     let request = observed.action_request_in(id, action, roster)?;
     if request.route.connection != name {

@@ -1,4 +1,5 @@
 //! Diagnostic recovery retains the entire working set and exact original receipt references, not one latest episode.
+
 use super::recovery::RecoveryStore;
 pub use super::recovery::verify_reference;
 use culprit_core::evidence::CommittedRange;
@@ -7,8 +8,10 @@ use culprit_core::telemetry::*;
 use culprit_evidence::delivery::evidence::range_id_for;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::DiagnosticCapturePolicy;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, TelemetryStream};
 use std::collections::{BTreeMap, BTreeSet};
 mod originals;
 mod replication_pressure;

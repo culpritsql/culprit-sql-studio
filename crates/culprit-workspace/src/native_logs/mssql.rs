@@ -1,11 +1,13 @@
 //! Imported artifact placement is separate from native feed authority and query causality.
+
 use super::*;
-use culprit_core::{
-    ImportedEventDeadlock, ImportedNativeEvents,
-    events::{ChangeEvent, EventKind, EventSource},
+use culprit_core::{ImportedNativeEvents, events::ChangeEvent, telemetry::MssqlExtendedEventKind};
+use culprit_model::plan::{NativeLogLimits, digest};
+use culprit_model::{
+    events::{EventKind, EventSource},
     format, message,
-    telemetry::MssqlExtendedEventKind,
 };
+use culprit_mssql_portable::plan::ImportedEventDeadlock;
 
 pub(super) fn decode(input: &[u8], limits: NativeLogLimits, artifact: &str) -> DecodedLog {
     match culprit_mssql_portable::plan::events::parse_xml(input, limits) {
@@ -85,7 +87,7 @@ fn project_batch(
 pub(super) fn project(
     evidence: &mut culprit_core::facts::EngineFact,
     disclosure: culprit_model::AdviceDisclosure,
-) -> culprit_core::Result<()> {
+) -> culprit_model::error::Result<()> {
     use culprit_core::facts::{EngineFact, MssqlFact};
     let EngineFact::Mssql(MssqlFact::ExtendedEvents(input)) = evidence else {
         return Err(super::invalid_capture());

@@ -1,8 +1,9 @@
 //! Register the portable runtime-variation finding with qualified native compilation context.
 
 use crate::Finding;
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Scan;
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::runtime_variation::ParameterSensitiveDiagnosis;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, Result, SnapshotBase, t};

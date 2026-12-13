@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
-use culprit_core::{Error, ErrorCode, Result};
+use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_read::cancellation::CollectionCancellation;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
@@ -20,7 +20,7 @@ pub(crate) struct WindowRequests {
 }
 
 fn canceled() -> Error {
-    Error::new(ErrorCode::QueryFailed, culprit_core::t!("desktop.requests.canceled"))
+    Error::new(ErrorCode::QueryFailed, culprit_model::t!("desktop.requests.canceled"))
 }
 
 impl WindowRequests {
@@ -32,7 +32,7 @@ impl WindowRequests {
     /// Registration precedes the async invocation, so a late old invocation cannot replace a newer request.
     pub(crate) fn begin(&self, window: &str, id: String) -> Result<()> {
         if id.is_empty() || id.len() > 128 {
-            return Err(Error::invalid(culprit_core::t!("desktop.requests.invalid_id")));
+            return Err(Error::invalid(culprit_model::t!("desktop.requests.invalid_id")));
         }
         let request = Request { id, canceled: Arc::new(Notify::new()), started: false };
         if let Some(previous) = self.active.lock().unwrap_or_else(|e| e.into_inner()).insert(window.into(), request) {
@@ -160,6 +160,8 @@ impl Drop for Owner<'_> {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::error::{Error, Result};
+
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;

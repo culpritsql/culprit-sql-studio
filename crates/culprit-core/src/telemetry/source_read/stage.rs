@@ -1,10 +1,9 @@
 //! One immutable question focus owns its finite state transitions.
 use super::mysql::MysqlPrerequisiteReceipts;
 use super::{Deserialize, Result, Serialize, SourceReadAnswer, SourceReadFocus, SourceReadPrerequisite, TS, invalid};
-use crate::telemetry::{
-    ActivityCondition, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticSignal,
-};
+use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
 /// Only the implemented transaction metadata question can own one later observation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -24,7 +23,7 @@ impl SourceReadFocus {
     /// One identity owner serves model transitions and durable scheduler deduplication.
     pub fn stage_key(&self, episode_id: &str) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         crate::telemetry::investigations::question_stage_key(
             episode_id,
@@ -40,7 +39,7 @@ impl SourceReadFocus {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct SourceReadStage {
     pub focus: SourceReadFocus,
     pub state: SourceReadStageState,
@@ -48,7 +47,7 @@ pub struct SourceReadStage {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum SourceReadStageState {
     Pending,
     Deferred { issue: DiagnosticAnalysisIssue },
@@ -76,7 +75,7 @@ impl SourceReadStage {
     /// Stable finite-stage identity can be checked before recovering original bodies or cost artifacts.
     pub fn key(&self, episode_id: &str) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         self.focus.stage_key(episode_id)
     }
@@ -132,7 +131,7 @@ impl SourceReadStage {
     }
     pub fn transition(&self, state: SourceReadStageState) -> Result<Self> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         if self.state == state {
             return Ok(self.clone());
@@ -167,7 +166,7 @@ impl SourceReadStage {
         };
         let next = Self { focus: self.focus.clone(), state };
         if !permitted || !next.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(next)
     }

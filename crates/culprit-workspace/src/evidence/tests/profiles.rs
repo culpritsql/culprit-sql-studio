@@ -3,13 +3,14 @@ use crate::evidence::EvidenceRecoveryProvider;
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
+use culprit_model::error::Result;
 use serde_json::json;
 use std::{collections::BTreeMap, sync::Mutex};
 
 struct NoAcquisition;
 #[async_trait::async_trait]
 impl BearerTokenProvider for NoAcquisition {
-    async fn bearer_token(&self, _: &str) -> Result<culprit_core::Secret> {
+    async fn bearer_token(&self, _: &str) -> Result<culprit_model::Secret> {
         panic!("constructing a read-only client must not acquire a token")
     }
 }

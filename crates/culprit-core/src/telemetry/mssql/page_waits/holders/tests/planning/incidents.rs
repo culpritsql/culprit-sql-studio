@@ -1,15 +1,17 @@
 use super::{CollectionDescription, Result, Scenario, SnapshotDataset, WaitResourceKind, fixture};
-use crate::ObservedWaitResource;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    ActivityPolicy, DiagnosticActivityRow, DiagnosticAnalysisStatus, DiagnosticCheckpoint, DiagnosticFocus,
-    DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticPageTaskHolderRow, DiagnosticRecoveryProof,
-    DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    analyze_diagnostic_page_task_holders, digest, observe_diagnostic_activity, observe_diagnostic_page_task,
+    DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticObservationUpdate,
+    DiagnosticPageTaskHolderRow, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord, analyze_diagnostic_page_task_holders,
+    observe_diagnostic_activity, observe_diagnostic_page_task,
 };
 use crate::telemetry::{MssqlPageTaskHolder, PageTaskHolderRelation};
+use culprit_model::plan::digest;
+use culprit_model::wait_resources::ObservedWaitResource;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
 fn observe(scenario: &Scenario, previous: Option<&DiagnosticCheckpoint>) -> Result<DiagnosticObservationUpdate> {

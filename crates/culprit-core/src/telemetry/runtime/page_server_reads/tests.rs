@@ -2,11 +2,15 @@ use super::{PageServerReadAvailability, PageServerReadStatistics, PageServerRead
 use crate::telemetry::RuntimeMeasurementExt;
 use crate::telemetry::{
     CapturedReadRef, CapturedRecordReference, CapturedStreamRows, CollectionDescription, ExportedRecord,
-    NativeMeasurementKey, QueryHistoryDescription, QueryHistoryPopulationBinding, RuntimeMeasurement,
-    SourceObservation, StatementReferences, TelemetryRecord, digest,
+    RuntimeMeasurement, SourceObservation, TelemetryRecord,
 };
 use culprit_model::NativeIdentity;
 use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, TelemetryInterval};
+use culprit_model::{
+    plan::digest,
+    runtime_measurement::{NativeMeasurementKey, StatementReferences},
+};
+use culprit_protocol::{QueryHistoryDescription, QueryHistoryPopulationBinding};
 use culprit_protocol::{SourcePartition, TelemetryStream};
 
 fn statistics() -> PageServerReadStatistics {
@@ -122,9 +126,13 @@ fn derived_plan_statistics_cannot_choose_a_last_or_pool_native_standard_deviatio
 
 fn original_runtime() -> (CollectionDescription, RuntimeMeasurement) {
     let source = CollectionDescription {
-        target: crate::DatabaseIdentity {
-            engine: crate::engine_ids::MSSQL,
-            location: crate::DatabaseLocation::Server { host: "fixture.invalid".into(), port: 1433, instance: None },
+        target: culprit_model::identity::DatabaseIdentity {
+            engine: culprit_portable_roster::engine_ids::MSSQL,
+            location: culprit_model::identity::DatabaseLocation::Server {
+                host: "fixture.invalid".into(),
+                port: 1433,
+                instance: None,
+            },
             database: "app".into(),
             incarnation: Some("native-logical-database".into()),
         }

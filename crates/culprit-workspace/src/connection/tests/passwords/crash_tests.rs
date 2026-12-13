@@ -1,6 +1,11 @@
 //! The fake keychain persists only which fixture write reached an account, never the secret it received.
+
 use super::super::*;
 use crate::Workspace;
+use culprit_model::{
+    Environment, Secret,
+    error::{Error, Result},
+};
 #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 use std::process::Command;
 use std::{
@@ -197,7 +202,7 @@ async fn conflicting_metadata_with_failed_cleanup_never_changes_the_selected_cre
     }));
     keychain.fail_deletion.store(true, Ordering::Release);
     let error = workspace.connections().set_password("orders", &"fixture-credential".into()).unwrap_err();
-    assert_eq!(error.message, culprit_core::SessionActionTarget::changed().message);
+    assert_eq!(error.message, culprit_protocol::SessionActionTarget::changed().message);
     assert_eq!(workspace.connections().get("other").unwrap().environment, Environment::Staging);
     let row = workspace.store.get("orders").unwrap();
     workspace.connections().resolve_secrets_in("orders", &row, &mut row.spec(), None).await.unwrap();

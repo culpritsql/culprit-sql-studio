@@ -7,14 +7,14 @@ use culprit_model::locate_error;
 
 pub fn performance_counters_in(
     capture: &EvidenceCapture,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<CollectedPerformanceCounterAnalysis> {
     performance_counters_with(capture, roster)
 }
 
 fn performance_counters_with(
     capture: &EvidenceCapture,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<CollectedPerformanceCounterAnalysis> {
     let dataset = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset;
     if !matches!(
@@ -28,7 +28,8 @@ fn performance_counters_with(
         .find(|input| input.coverage.source == crate::source_id::PERFORMANCE_COUNTERS)
         .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     let rows = input.rows()?;
-    let engine = crate::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
+    let engine =
+        culprit_model::engine_access::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
     let report = culprit_core::analysis::performance_counters::explain_source_in(
         capture.source(),
         input.coverage,
@@ -38,7 +39,7 @@ fn performance_counters_with(
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedPerformanceCounterAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

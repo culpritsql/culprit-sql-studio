@@ -1,7 +1,13 @@
 //! The existing saved-route wrapper and actual session CPU owner share the caller's one real read permit.
+
 use super::*;
 use crate::evidence::EvidenceReadPermit;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+use culprit_model::{
+    error::{self, ErrorDetail},
+    error_detail::{CollectionStop, DeliveryProblem},
+};
+use culprit_protocol::PublishedResourceRequest;
 
 #[tokio::test]
 async fn cancelled_saved_archive_read_settles_admitted_cpu_before_a_replacement_can_enter() {

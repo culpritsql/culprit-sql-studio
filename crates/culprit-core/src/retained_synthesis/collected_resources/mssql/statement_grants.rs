@@ -32,7 +32,7 @@ pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedStatementG
         culprit_core::analysis::statement_grants::explain_read(&[snapshot], &[source], capture.is_read_complete())
             .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedStatementGrantAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }

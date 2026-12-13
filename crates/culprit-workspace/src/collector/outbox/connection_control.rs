@@ -1,7 +1,15 @@
 //! One bounded collector observation per real baseline attempt; no driver, retry loop or native availability claim.
+
 use super::repository::{CaptureTx, Journal, JournalRead};
 use super::*;
 use culprit_model::locate_error;
+use culprit_model::{
+    CaptureIdentity,
+    error_detail::{DeliveryProblem, OutboxProblem},
+    identity::ConfiguredConnectionIdentity,
+    time::canonical_time,
+};
+use culprit_protocol::{OutboxCaptureState, OutboxLimits, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt};
 use serde::{Deserialize, Serialize};
 
 mod writer;

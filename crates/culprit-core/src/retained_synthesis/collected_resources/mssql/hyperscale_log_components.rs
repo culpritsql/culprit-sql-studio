@@ -13,7 +13,7 @@ pub fn hyperscale_log_components(capture: &EvidenceCapture) -> Result<CollectedH
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedHyperscaleLogComponentAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

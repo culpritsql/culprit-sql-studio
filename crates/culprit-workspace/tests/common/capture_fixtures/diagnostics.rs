@@ -1,25 +1,31 @@
 //! Synthetic diagnostic captures preserve private target authority only in recovery, not warehouse Details.
+use super::{
+    ActivityObservation, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE,
+    DiagnosticCaptureDescription, DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticRevision, DiagnosticScope,
+    DiagnosticSignal, ExportedRecord, SourceObservation, TelemetryRecord,
+};
+use crate::capture_fixtures::{
+    activity::{activity_evidence_cases, activity_observation},
+    fixture,
+};
+use culprit_model::{
+    ActivityScopeBasis,
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
 use culprit_model::{DatabaseIdentity, MeasurementScope};
-use {
-    super::{
-        ActivityCondition, ActivityObservation, ActivityPolicy, ActivityPopulation, ActivityScopeBasis,
-        CollectionDescription, CollectionTarget, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DefinitionPayload,
-        DiagnosticCaptureDescription, DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticEvidenceRef,
-        DiagnosticRevision, DiagnosticScope, DiagnosticSignal, ExportedRecord, NativeIdentity, PayloadUnavailable,
-        SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourceObservation, SourcePartition,
-        StateSourceCoverage, TelemetryRecord, TelemetryStream, digest,
-    },
-    crate::capture_fixtures::{
-        activity::{activity_evidence_cases, activity_observation},
-        fixture,
-    },
+use culprit_protocol::{
+    ActivityCondition, ActivityPopulation, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, TelemetryStream,
+    collector_fleet::ActivityPolicy,
 };
 #[cfg(test)]
 mod tests;
 
 pub fn diagnostic_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let mut server = DatabaseIdentity::server(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         "private-diagnostic-database",
         "private-diagnostic-host.internal",
         54339,
@@ -30,13 +36,13 @@ pub fn diagnostic_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
     let mut cases = [
         server.into(),
         DatabaseIdentity::file(
-            culprit_core::engine_ids::SQLITE,
+            culprit_portable_roster::engine_ids::SQLITE,
             "private-diagnostic-file",
             "/private/diagnostics/fixture.sqlite".into(),
         )
         .into(),
         CollectionTarget::Shared(SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("private-diagnostic-namespace"),
             native: NativeIdentity::new("private-diagnostic-native-id")
@@ -48,7 +54,7 @@ pub fn diagnostic_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
     .collect::<Vec<_>>();
     let local = |epoch: &str| SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new("private-diagnostic-compute-namespace"),
             native: NativeIdentity::new("private-diagnostic-member"),
@@ -145,7 +151,7 @@ fn diagnostic_evidence_partition(
     ));
     assert!(row.is_valid());
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: baseline.target,
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,

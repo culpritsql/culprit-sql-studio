@@ -2,11 +2,11 @@
 
 use super::{Finding, FindingCause, PolicyRule, RefineFixture, Severity, SubjectKind, retention_slot_proofs, support};
 use crate::SnapshotDraft as Snapshot;
-use crate::{CatalogObjectRef, CleanupHolder, RefinementOutcome};
 use culprit_checks::refine::RefinePolicy;
 use culprit_checks::refine::maintenance::{COMPILES, Evidence, Policy, SlotHold, decide, slot_holds};
 use culprit_model::finding::FindingRole;
 use culprit_model::key;
+use culprit_model::{finding::CatalogObjectRef, refinement::RefinementOutcome, resources::CleanupHolder};
 
 #[allow(non_snake_case)]
 fn Rule(policy: Policy) -> PolicyRule {
@@ -23,9 +23,9 @@ mod tests {
         COMPILES, CatalogObjectRef, CleanupHolder, Evidence, Finding, FindingCause, FindingRole, Policy, RefineFixture,
         RefinementOutcome, Rule, Severity, SubjectKind, decide, key, retention_proofs, support,
     };
-    use crate::OpenTransaction;
     use crate::SnapshotDraft as Snapshot;
     use culprit_model::finding::Category;
+    use culprit_model::resources::OpenTransaction;
     fn repair(finding: &Finding, snapshot: &Snapshot) -> Option<String> {
         let roster = culprit_portable_roster::builtin_roster();
         let profile = roster.require(&snapshot.server.engine).unwrap().spec();
@@ -114,7 +114,7 @@ mod tests {
     fn partial_retention_or_tied_observations_cannot_be_folded_into_an_exclusive_cause() {
         let (mut snapshot, findings) = slot();
         snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().sources[0].state =
-            crate::SourceState::Partial;
+            culprit_model::coverage::SourceState::Partial;
         assert!(
             decide(Policy::Slot, &snapshot.tables, &retention_proofs(&snapshot, &findings), &findings, {
                 let engine_id = snapshot.server.engine.clone();
@@ -125,9 +125,9 @@ mod tests {
             .is_empty()
         );
         snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().sources[0].state =
-            crate::SourceState::Collected;
+            culprit_model::coverage::SourceState::Collected;
         let mut tied = snapshot.pressure.as_ref().unwrap().native.retention.as_ref().unwrap().holders[0].clone();
-        tied.identity = crate::telemetry::NativeIdentity::new("another-slot");
+        tied.identity = culprit_model::identity::NativeIdentity::new("another-slot");
         tied.name = "another-slot".into();
         snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().holders.push(tied);
         assert!(
@@ -145,7 +145,7 @@ mod tests {
     #[test]
     fn carried_metrics_are_found_by_key_in_another_language() {
         use culprit_model::{Metric, Unit};
-        crate::i18n::scope("fr", || {
+        culprit_model::i18n::scope("fr", || {
             let (s, mut findings) = slot();
             findings[0].metrics = vec![
                 Metric::said(key!("check.held_cleanup.metric.open"), 60_000.0, Unit::Ms),
@@ -227,7 +227,7 @@ mod tests {
             // A plugged-in cleanup check can recommend a vacuum without refreshing statistics.
             let mut cleanup = support::finding("cleanup", name, Category::Maintenance, stats.subject.clone());
             cleanup.facts.cause = Some(FindingCause::DeadRows);
-            cleanup.fix = Some(crate::Fix {
+            cleanup.fix = Some(culprit_model::Fix {
                 summary: String::new(),
                 sql: Some(culprit_model::SuggestedSql::user_statement(format!("VACUUM {target};"))),
                 cost: None,
@@ -256,7 +256,7 @@ mod tests {
         stats.facts.catalog_refs.push(CatalogObjectRef::Table { schema: "shop.eu".into(), table: "orders".into() });
         let mut cleanup = support::finding("cleanup", "orders", Category::Maintenance, subject);
         cleanup.facts.cause = Some(FindingCause::DeadRows);
-        cleanup.fix = Some(crate::Fix {
+        cleanup.fix = Some(culprit_model::Fix {
             summary: String::new(),
             sql: Some(culprit_model::SuggestedSql::user_statement("VACUUM;")),
             cost: None,
@@ -283,7 +283,7 @@ mod tests {
         stats.facts.cause = Some(FindingCause::TableStatistics);
         let mut cleanup = support::finding("cleanup", "orders", Category::Maintenance, table);
         cleanup.facts.cause = Some(FindingCause::DeadRows);
-        cleanup.fix = Some(crate::Fix {
+        cleanup.fix = Some(culprit_model::Fix {
             summary: String::new(),
             sql: Some(culprit_model::SuggestedSql::user_statement("SELECT 1;")),
             cost: None,
@@ -399,7 +399,7 @@ mod tests {
         // Quoted table literally named "ANALYZE" still receives the statistics refresh statement.
         let mut plain_vacuum = support::finding("cleanup", "shop.ANALYZE", Category::Maintenance, subject.clone());
         plain_vacuum.facts.cause = Some(FindingCause::DeadRows);
-        plain_vacuum.fix = Some(crate::Fix {
+        plain_vacuum.fix = Some(culprit_model::Fix {
             summary: String::new(),
             sql: Some(culprit_model::SuggestedSql::user_statement(r#"VACUUM shop."ANALYZE";"#)),
             cost: None,
@@ -411,7 +411,7 @@ mod tests {
         // `VACUUM (ANALYZE)` already refreshes statistics via Postgres's engine capability and is not duplicated.
         let mut vacuum_analyze = support::finding("cleanup", "shop.ANALYZE", Category::Maintenance, subject);
         vacuum_analyze.facts.cause = Some(FindingCause::DeadRows);
-        vacuum_analyze.fix = Some(crate::Fix {
+        vacuum_analyze.fix = Some(culprit_model::Fix {
             summary: String::new(),
             sql: Some(culprit_model::SuggestedSql::user_statement(r#"VACUUM (ANALYZE) shop."ANALYZE";"#)),
             cost: None,

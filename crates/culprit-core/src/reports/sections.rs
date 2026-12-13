@@ -7,11 +7,11 @@ use ts_rs::TS;
 
 mod coverage;
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[ts(export)]
 pub struct SectionSet(Vec<ReportSection>);
 
-#[derive(Clone, Debug, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[derive(Clone, Debug, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
 pub enum ReportSection {
@@ -140,7 +140,7 @@ impl SectionSet {
                 && origin.taken_at.as_str() == snapshot.taken_at
                 && origin.database == snapshot.identity
                 && (header.id != culprit_mssql::suspect_pages::SOURCE
-                    || snapshot.server.engine == crate::engine_ids::MSSQL)
+                    || snapshot.server.engine == culprit_portable_roster::engine_ids::MSSQL)
         })
     }
 }
@@ -168,7 +168,7 @@ macro_rules! detail_accessor {
 
 macro_rules! details {
     ($family:ident, $detail:ident { $( $name:ident => $kind:ident($container:ident<$body:ty>), )+ }) => {
-        #[derive(Clone, Debug, Serialize, Deserialize, TS, crate::EngineOwners)]
+        #[derive(Clone, Debug, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
         #[serde(tag = "kind", content = "body", rename_all = "snake_case", deny_unknown_fields)]
         #[ts(export)]
         pub enum $detail {
@@ -211,15 +211,15 @@ details! {
     Shared, SharedDetail {
         source_acquisitions => SourceAcquisitions(Vec<crate::HistoricalSourceOverhead>),
         provider_acquisition => ProviderAcquisition(Box<crate::ProviderAcquisitionReport>),
-        wait_counters => WaitCounters(Box<crate::WaitCounterReport>),
+        wait_counters => WaitCounters(Box<culprit_protocol::reports::wait_counter_report::WaitCounterReport>),
         counter_ratios => CounterRatios(Box<crate::CounterRatioReport>),
         statement_work => StatementWork(Box<crate::StatementWorkReport>),
         native_failures => NativeFailures(Box<crate::retained_failure_report::RetainedFailureReport>),
         maintenance_progress => MaintenanceProgress(Box<crate::MaintenanceProgressReport>),
         replication => Replication(Box<crate::ReplicationReport>),
-        connection_outcomes => ConnectionOutcomes(Box<crate::ConnectionOutcomeReport>),
+        connection_outcomes => ConnectionOutcomes(Box<culprit_protocol::reports::connection_outcome_report::ConnectionOutcomeReport>),
         configured_log_rates => ConfiguredLogRates(Box<crate::ConfiguredLogRateReport>),
-        cleanup => Cleanup(Box<crate::CleanupReport>),
+        cleanup => Cleanup(Box<culprit_model::cleanup_report::CleanupReport>),
         job_history => JobHistory(Box<crate::JobsReport>),
     }
 }

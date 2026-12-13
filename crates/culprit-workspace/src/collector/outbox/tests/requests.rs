@@ -1,12 +1,21 @@
 //! Original native focus evidence is retained verbatim; its journal bytes also remain part of the quota.
+
 use super::*;
 use crate::capture_fixtures::investigations::InvestigationFixture;
 use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence;
 use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
 use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence;
 use crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture;
-use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{
+    CaptureIdentity,
+    error_detail::OutboxProblem,
+    plan::{DefinitionPayload, digest},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, OutboxCaptureState, OutboxLimits, SourceWorkState,
+};
 mod diagnostic_inputs;
 
 const ORIGINAL_SQL_BYTES: usize = 16 * 1024;

@@ -1,15 +1,14 @@
 //! Installed SQL Server actual-plan and query-progress binding tests through `MssqlBinding`.
 use super::super::MssqlBinding;
-use culprit_core::{
-    NodeRuntime, Plan, PlanKind, Provider, SnapshotDraft,
-    engines::PlanView,
-    telemetry::{CollectionStop, RetainedActualPlanRequest},
-};
+use culprit_core::{Provider, SnapshotDraft, engines::PlanView};
+use culprit_model::{actual::NodeRuntime, error_detail::CollectionStop, plan::PlanKind};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::{
     CacheRead,
     native_test_support::scripted::{self, cache as native, replace},
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::RetainedActualPlanRequest;
 
 const PROGRESS_XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM orders" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="1"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="100" EstimatedTotalSubtreeCost="1"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="10" ActualExecutions="1" /></RunTimeInformation><TableScan><Object Table="[orders]"/></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
 

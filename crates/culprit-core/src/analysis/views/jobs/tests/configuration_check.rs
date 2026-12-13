@@ -92,7 +92,7 @@ fn validation_registration_does_not_change_success_unfinished_or_failed_native_o
         }
         let report = explain_native(&snapshot, true).unwrap();
         let run = report.entries.iter().find(|entry| entry.kind == JobEntryKind::RetainedRun).unwrap();
-        assert_eq!(run.row.entry.title.text(), crate::i18n::t(title, &[("job", "1000".into())]));
+        assert_eq!(run.row.entry.title.text(), culprit_model::i18n::t(title, &[("job", "1000".into())]));
         assert!(run.row.metrics.iter().all(|metric| !metric.is("view.jobs.metric.configuration_check")));
     }
 }

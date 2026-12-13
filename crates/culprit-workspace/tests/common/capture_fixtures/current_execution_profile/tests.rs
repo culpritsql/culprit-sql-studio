@@ -1,15 +1,16 @@
 use super::{
-    CurrentExecutionProfileAnswer, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, ExecutionProfileCase,
-    ExportedRecord, FocusedSnapshotHeader, MssqlCurrentExecutionProfilePoint, MssqlExecutionProfiles,
-    SnapshotCaptureHeader, SourceObservation, SourcePartition, SourceReadFocus, SourceReadQuestion,
-    StateSourceCoverage, TelemetryRecord, capture, current_execution_profile_fixture,
-    current_execution_profile_fixture_without_exchange_wait, digest,
+    CurrentExecutionProfileAnswer, DiagnosticEpisode, DiagnosticSignal, ExecutionProfileCase, ExportedRecord,
+    FocusedSnapshotHeader, MssqlCurrentExecutionProfilePoint, MssqlExecutionProfiles, SnapshotCaptureHeader,
+    SourceObservation, SourceReadFocus, SourceReadQuestion, TelemetryRecord, capture,
+    current_execution_profile_fixture, current_execution_profile_fixture_without_exchange_wait,
 };
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::telemetry::{
     CurrentExecutionPrerequisite, MssqlAnswer, MssqlPrerequisite, SourceReadAnswer, SourceReadPrerequisite,
     SourceReadStageState,
 };
+use culprit_model::{coverage::StateSourceCoverage, plan::digest};
+use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 #[test]
 fn exact_adverse_original_and_matched_current_work_nominate_distinct_question_and_keep_original_scope() {
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);

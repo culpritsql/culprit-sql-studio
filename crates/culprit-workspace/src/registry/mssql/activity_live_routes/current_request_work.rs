@@ -1,10 +1,21 @@
 //! Composed SQL Server current-request-work tests routed through `MssqlBinding`.
+
 use super::*;
 use culprit_core::{
-    Error, ErrorCode, Observation, ObservationBody, SourceState,
+    Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
 };
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    error_detail::CollectionStop,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_model::{
+    coverage::SourceState,
+    error::{Error, ErrorCode},
+};
 use culprit_mssql_provider::capture_budgets;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 pub(super) const SQL: &str = "SELECT id FROM dbo.items WHERE secret='private-current-request-secret'";
 pub(super) const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-current-request-secret'" /></Statements></Batch></BatchSequence></ShowPlanXML>"#;
@@ -360,7 +371,7 @@ async fn bound_role_member_process_database_clock_or_generation_conflicts_never_
 #[test]
 fn bound_current_request_work_output_stays_bounded() {
     const MAX_REQUEST_CAPTURE_OUTPUT_BYTES: usize = 4 * 1024;
-    let output_bytes = std::mem::size_of::<culprit_core::Result<CurrentRequestWorkSnapshot>>();
+    let output_bytes = std::mem::size_of::<culprit_model::error::Result<CurrentRequestWorkSnapshot>>();
     assert!(output_bytes <= MAX_REQUEST_CAPTURE_OUTPUT_BYTES, "actual request output: {output_bytes} bytes");
 }
 

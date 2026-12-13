@@ -1,5 +1,8 @@
 use super::*;
-use culprit_core::{NodeKind, PlanKind, Severity};
+use culprit_model::{
+    Severity,
+    plan::{NodeKind, PlanKind},
+};
 
 #[test]
 fn estimated_desired_memory_stays_informational_even_for_an_expensive_high_share_query() {
@@ -41,7 +44,7 @@ fn estimated_desired_memory_stays_informational_even_for_an_expensive_high_share
         .find(|insight| insight.rule == culprit_mssql_portable::plan::MssqlPlanRule::MemoryGrant.id())
         .expect("the plan viewer retains the estimated memory context");
     assert_eq!(context.severity, Severity::Low);
-    assert_eq!(context.title, culprit_core::t!("insight.memory_grant.desired.title", size = "1.9 GB"));
+    assert_eq!(context.title, culprit_model::t!("insight.memory_grant.desired.title", size = "1.9 GB"));
     assert!(context.fix_sql.is_none());
     assert!(plan_insights(&snapshot).iter().all(|finding| !finding.id.contains("memory-grant:")));
 }

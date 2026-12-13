@@ -1,5 +1,5 @@
 //! Editor batch directives over the admitted lossless scanner.
-use culprit_core::ResolvedEngine;
+use culprit_model::ResolvedEngine;
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::sql::scanner::{RawSpan, ScanOptions, scan_spans};
 use std::borrow::Cow;
@@ -59,7 +59,7 @@ pub(super) fn prepare(sql: &str, engine: ResolvedEngine) -> PreparedEditorSql {
     push_statement(&mut statements, &sql[start..], &code, has_statement);
     let can_open = !statements.is_empty()
         && (engine.abilities().writes
-            || statements.iter().all(|text| culprit_core::sql::reads_only_for_grammar(text, engine)));
+            || statements.iter().all(|text| culprit_model::sql::reads_only_for_grammar(text, engine)));
     PreparedEditorSql { statements, can_open }
 }
 
@@ -176,7 +176,7 @@ fn is_configuration_setting(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::engine_ids;
+    use culprit_portable_roster::engine_ids;
 
     #[test]
     fn splits_only_outside_the_admitted_engines_literals_and_client_directives() {

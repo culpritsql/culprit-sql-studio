@@ -1,7 +1,16 @@
-use culprit_core::engines::ids;
+use culprit_checks::plan_catalog::CatalogTable;
+use culprit_model::{
+    PortablePlanRule, Severity, format,
+    plan::{NodeKind, PlanKind, PlanNode, PlanWarning},
+    t,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
-use culprit_core::plan_facts::{RelationalInput, RelationalInputKind as Kind, RelationalInputProvenance as Provenance};
+use culprit_model::plan::facts::{
+    RelationalInput, RelationalInputKind as Kind, RelationalInputProvenance as Provenance,
+};
 
 mod completion;
 
@@ -125,7 +134,7 @@ fn a_native_function_is_not_a_dropped_table_when_the_call_stops_running() {
     let tables = [CatalogTable {
         schema: "dbo".into(),
         name: "orders".into(),
-        indexes: vec![culprit_core::PlanIndexColumns {
+        indexes: vec![culprit_model::plan::facts::PlanIndexColumns {
             name: "ix_orders_id".into(),
             columns: vec!["id".into()],
             hash_columns: None,
@@ -148,7 +157,7 @@ fn access_plan(estimated_output: f64, actual_output: f64, estimated_access: f64,
     let mut plan = input_plan(Some(input), estimated_output, actual_output);
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.facts_mut().access_rows =
-            culprit_core::plan_facts::PlanAccessRows::new(Some(estimated_access), Some(actual_access))
+            culprit_model::plan::facts::PlanAccessRows::new(Some(estimated_access), Some(actual_access))
     });
     plan
 }
@@ -278,7 +287,7 @@ fn relational_input_filter_and_spool_evidence_never_produce_direct_table_ddl() {
         assert_eq!(filtered.fix, expected_relational_input_advice(input.kind, "@input"));
         let mut spool = measured(0, "Index Spool", NodeKind::Spool, 100.0, 100.0, 1.0);
         spool.detail = Some("Eager Spool".into());
-        spool.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
+        spool.facts_mut().index_spool = Some(culprit_model::plan::facts::PlanIndexSpool::Eager);
         spool.seek_predicate = Some("[value]=(42)".into());
         spool.children = vec![plan.root.clone()];
         let concern = insight_items(&actual(ids::MSSQL, spool, 400.0))
@@ -702,8 +711,8 @@ fn converted_tvp_plan() -> Plan {
 
 fn set_conversion(plan: &mut Plan, expression: &str) {
     crate::plan_boundary::fixture::edit(plan, |plan| plan.root.predicate = Some(expression.into()));
-    plan.facts_mut().conversions = vec![culprit_core::PlanConversion {
-        issue: culprit_core::PlanConversionIssue::CardinalityEstimate,
+    plan.facts_mut().conversions = vec![culprit_model::plan::facts::PlanConversion {
+        issue: culprit_model::plan::facts::PlanConversionIssue::CardinalityEstimate,
         expression: expression.into(),
     }];
 }
@@ -785,7 +794,7 @@ fn unresolved_local_ambiguous_and_detached_inputs_retain_existing_conversion_eng
                 if case == "duplicate-id" {
                     let mut invalid = plan.portable().clone();
                     invalid.root.children[1].id = invalid.root.children[0].id;
-                    assert!(culprit_core::Plan::new(invalid).is_err());
+                    assert!(culprit_portable_roster::BuiltinPlan::new(invalid).is_err());
                     continue;
                 }
             }
@@ -893,8 +902,8 @@ fn direct_native_equalities_bind_the_tvp_counterpart_without_reassigning_the_con
 #[test]
 fn neutral_conversion_verdicts_retain_proved_tvp_roles_and_their_qualified_consequence() {
     for (issue, effect) in [
-        (culprit_core::PlanConversionIssue::SeekPlan, ConversionEffect::SeekObserved),
-        (culprit_core::PlanConversionIssue::Other("Future Issue".into()), ConversionEffect::OtherWarning),
+        (culprit_model::plan::facts::PlanConversionIssue::SeekPlan, ConversionEffect::SeekObserved),
+        (culprit_model::plan::facts::PlanConversionIssue::Other("Future Issue".into()), ConversionEffect::OtherWarning),
     ] {
         let expression = "CONVERT_IMPLICIT(nvarchar(64),[i].[value],0)=[r].[value]";
         let mut plan = counterpart_plan(expression);

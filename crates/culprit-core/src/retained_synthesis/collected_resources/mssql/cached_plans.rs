@@ -1,19 +1,26 @@
 //! Plan definitions are analyzed inside their authenticated capture, without live metadata or counter joins.
 use super::super::{
-    CapturedState, CollectionDescription, DefinitionPayload, DeliveryProblem, EvidenceCapture, EvidenceFamily,
-    NativePlanIdentityExt, NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord, Result, SnapshotDataset,
-    SourceObservation, invalid,
+    CapturedState, CollectionDescription, DeliveryProblem, EvidenceCapture, EvidenceFamily, NativePlanIdentityExt,
+    NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord, Result, SnapshotDataset, SourceObservation,
+    invalid,
 };
+use crate::engines::PlanView;
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use crate::telemetry::MssqlDataset;
 use crate::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
-    CollectedCachedPlanAnalysis, Plan, PlanKind, format, locate_error, plan_facts::RelationalInputKind,
+    CollectedCachedPlanAnalysis,
 };
-use crate::{Roster, engines::PlanView};
 use culprit_core::analysis::plan_presentation::PlanInput;
+use culprit_model::Roster;
 use culprit_model::message;
+use culprit_model::plan::DefinitionPayload;
+use culprit_model::{
+    format, locate_error,
+    plan::{PlanKind, facts::RelationalInputKind},
+};
 use culprit_mssql::synthesis::cached_plans::{CachedPlanPayloadKind, payload_unavailable_explanation};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use std::collections::BTreeSet;
 
 pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<CollectedCachedPlanAnalysis> {
@@ -58,13 +65,13 @@ pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<Col
     });
     let report = CachedPlanReport {
         sources,
-        title: crate::t!("engine.cached_plans.title"),
-        summary: crate::t!("engine.cached_plans.summary", count = format::count(entries.len() as f64)),
-        limitations: vec![crate::t!("engine.cached_plans.limitation.population")],
+        title: culprit_model::t!("engine.cached_plans.title"),
+        summary: culprit_model::t!("engine.cached_plans.summary", count = format::count(entries.len() as f64)),
+        limitations: vec![culprit_model::t!("engine.cached_plans.limitation.population")],
         entries,
     };
     Ok(CollectedCachedPlanAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }
@@ -192,7 +199,7 @@ fn explain_definition(
             Ok(())
         })?;
         // A captured definition has no current schema, indexes or settings. Withhold executable changes.
-        crate::retained_synthesis::archived_advice::withhold_plan_sql(plan);
+        culprit_protocol::synthesis_archived_advice::withhold_plan_sql(plan);
         let view = culprit_core::analysis::plan_presentation::plan_view_resolved(PlanView::open(plan, policy)?)?;
         plan.edit_portable(|plan| {
             plan.view = Some(view);
@@ -212,7 +219,7 @@ fn explain_definition(
 }
 
 fn require_mssql(source: &CollectionDescription) -> Result<()> {
-    if source.target.engine() != crate::engine_ids::MSSQL {
+    if source.target.engine() != culprit_portable_roster::engine_ids::MSSQL {
         return Err(locate_error!(invalid()));
     }
     Ok(())
@@ -232,7 +239,7 @@ fn payload_available(payload: &DefinitionPayload, field: CachedPlanPayload, entr
 fn attach_mssql(entry: &mut CachedPlanEntry, parse: impl FnOnce() -> Result<Plan>) -> Result<()> {
     match parse() {
         Ok(plan) => entry.plan = Some(plan),
-        Err(error) if error.detail == Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)) => {
+        Err(error) if error.detail == Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)) => {
             return Err(error);
         }
         Err(_) => add_limit(entry, CachedPlanLimit::UnusablePlan),

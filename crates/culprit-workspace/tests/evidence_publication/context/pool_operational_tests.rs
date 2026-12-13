@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::coverage::StateSourceCoverage;
 use culprit_workspace::capture_fixtures::wait_counters::PoolWaitCounterCase;
 use culprit_workspace::capture_fixtures::wait_counters::pool_wait_counter_evidence;
 #[test]

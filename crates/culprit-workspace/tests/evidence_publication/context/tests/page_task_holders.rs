@@ -1,4 +1,5 @@
 use super::*;
+use culprit_protocol::DiagnosticCaptureRef;
 
 #[test]
 fn page_population_context_retains_its_role_and_only_an_opaque_original_activity_association() {

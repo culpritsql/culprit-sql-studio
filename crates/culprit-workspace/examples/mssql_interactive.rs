@@ -6,7 +6,7 @@
 //! cargo run -p culprit-workspace --example mssql_interactive -- analyze "SELECT …"
 //! cargo run -p culprit-workspace --example mssql_interactive -- live
 
-use culprit_core::ExplainMode;
+use culprit_model::interactive::ExplainMode;
 use culprit_workspace::{connstr, registry};
 
 #[tokio::main]
@@ -15,7 +15,7 @@ async fn main() {
     let mut args = std::env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "probe".into());
     let sql = args.next().unwrap_or_default();
-    let id = culprit_core::engine_ids::MSSQL;
+    let id = culprit_portable_roster::engine_ids::MSSQL;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id))
         .expect("the installed roster includes SQL Server");
     let (spec, _) = connstr::parse_secret_in(&ado, Some(id), &roster).expect("valid ADO string");

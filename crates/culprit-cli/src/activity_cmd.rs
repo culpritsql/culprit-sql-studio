@@ -3,7 +3,13 @@ use crate::{
     output::{Format, Out},
 };
 use clap::Args;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_protocol::{
+    CollectionStatus,
+    collector_fleet::MIN_ACTIVITY_POLL_SECONDS,
+    monitor::{ActivityMonitorEvent, ActivityMonitorOptions},
+};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::Workspace;
 use culprit_workspace::collector::outbox::Outbox;
@@ -12,11 +18,11 @@ use std::{io::Write, path::PathBuf};
 #[derive(Args)]
 pub(crate) struct ActivityArgs {
     connection: String,
-    #[arg(long,help=culprit_core::t!("outbox.cli.destination"))]
+    #[arg(long,help=culprit_model::t!("outbox.cli.destination"))]
     outbox: PathBuf,
-    #[arg(long,default_value_t=MIN_ACTIVITY_POLL_SECONDS,help=culprit_core::t!("activity.cli.interval"))]
+    #[arg(long,default_value_t=MIN_ACTIVITY_POLL_SECONDS,help=culprit_model::t!("activity.cli.interval"))]
     poll_seconds: u32,
-    #[arg(long,help=culprit_core::t!("activity.cli.max_polls"))]
+    #[arg(long,help=culprit_model::t!("activity.cli.max_polls"))]
     max_polls: Option<u32>,
     #[command(flatten)]
     tuning: ActivityTuning,
@@ -49,29 +55,32 @@ pub(crate) async fn run(ws: &Workspace, args: ActivityArgs, out: &Out) -> Result
 fn print(event: &ActivityMonitorEvent, out: &Out) -> Result<()> {
     let line = line(event, out.format())?;
     writeln!(std::io::stdout().lock(), "{line}")
-        .map_err(|_| culprit_core::Error::internal(culprit_core::t!("activity.cli.output_failed")))
+        .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("activity.cli.output_failed")))
 }
 fn line(event: &ActivityMonitorEvent, format: Format) -> Result<String> {
     Ok(if format == Format::Json {
         serde_json::to_string(event)
-            .map_err(|_| culprit_core::Error::internal(culprit_core::t!("collection.manifest_failed")))?
+            .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("collection.manifest_failed")))?
     } else if event.status == CollectionStatus::Complete {
         match (event.active_episodes, event.uncertain_episodes, &event.native_coverage) {
             (Some(active), Some(uncertain), Some(coverage)) if coverage.complete_scope => {
-                culprit_core::t!("activity.cli.complete", active = active, uncertain = uncertain)
+                culprit_model::t!("activity.cli.complete", active = active, uncertain = uncertain)
             }
             (Some(active), Some(uncertain), Some(_)) => {
-                culprit_core::t!("activity.cli.partial", active = active, uncertain = uncertain)
+                culprit_model::t!("activity.cli.partial", active = active, uncertain = uncertain)
             }
-            _ => culprit_core::t!("activity.cli.analysis_pending"),
+            _ => culprit_model::t!("activity.cli.analysis_pending"),
         }
     } else {
-        culprit_core::t!("activity.cli.unknown")
+        culprit_model::t!("activity.cli.unknown")
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
+    use culprit_protocol::{CollectionStatus, monitor::ActivityMonitorEvent};
+
     use super::*;
     use clap::Parser;
 
@@ -136,7 +145,7 @@ mod tests {
         let mut event = event();
         event.active_episodes = None;
         event.uncertain_episodes = None;
-        assert_eq!(line(&event, Format::Text).unwrap(), culprit_core::t!("activity.cli.analysis_pending"));
+        assert_eq!(line(&event, Format::Text).unwrap(), culprit_model::t!("activity.cli.analysis_pending"));
         let value: serde_json::Value = serde_json::from_str(&line(&event, Format::Json).unwrap()).unwrap();
         assert!(value["active_episodes"].is_null() && value["uncertain_episodes"].is_null());
         assert!(value.get("active_incidents").is_none() && value.get("changes").is_none());
@@ -146,14 +155,14 @@ mod tests {
         let mut event = event();
         assert_eq!(
             line(&event, Format::Text).unwrap(),
-            culprit_core::t!("activity.cli.complete", active = 2, uncertain = 1)
+            culprit_model::t!("activity.cli.complete", active = 2, uncertain = 1)
         );
         event.native_coverage = Some(StateSourceCoverage::observed("native-activity".into(), 3, false));
         assert_eq!(
             line(&event, Format::Text).unwrap(),
-            culprit_core::t!("activity.cli.partial", active = 2, uncertain = 1)
+            culprit_model::t!("activity.cli.partial", active = 2, uncertain = 1)
         );
         event.status = CollectionStatus::Incomplete(CollectionStop::Cancelled);
-        assert_eq!(line(&event, Format::Text).unwrap(), culprit_core::t!("activity.cli.unknown"));
+        assert_eq!(line(&event, Format::Text).unwrap(), culprit_model::t!("activity.cli.unknown"));
     }
 }

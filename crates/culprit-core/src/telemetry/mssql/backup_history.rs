@@ -40,7 +40,7 @@ pub(crate) fn qualified_backup_original(
             Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::BackupHistoryScope { scope, database_writable })),
     } = &source.observation
     else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     let context = NativeReadContext {
         target: source.target.clone(),
@@ -54,17 +54,17 @@ pub(crate) fn qualified_backup_original(
         || !backup_history_header_is_valid(snapshot)
         || !scope.matches_context(&context)
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let [coverage] = snapshot.sources.as_slice() else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     if !scope.accepts_coverage(coverage, snapshot.records) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok((context, scope, coverage))
 }
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 #[cfg(test)]

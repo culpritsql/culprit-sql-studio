@@ -1,17 +1,19 @@
 use super::{
-    ActivityKey, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, DiagnosticAnalysisIssue,
-    DiagnosticAnalysisStatus, DiagnosticCheckpoint, DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticEvidenceRef,
-    DiagnosticLifecycle, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision,
-    DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity, SourceObservation, SourceState,
-    TelemetryStream, diagnostic_baseline_can_resolve, digest,
+    ActivityKey, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, DiagnosticCheckpoint,
+    DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport,
+    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity, SourceObservation,
+    SourceState, TelemetryStream, diagnostic_baseline_can_resolve, digest,
 };
 use crate::telemetry::ActivityWaitFocusResult;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    ActivityPopulation, ActivityWait, FocusSourceState, PageWaitRelation, PageWaitRequestState, SnapshotDataset,
-    StateSnapshotDescription,
+    ActivityWait, FocusSourceState, PageWaitRelation, PageWaitRequestState, SnapshotDataset, StateSnapshotDescription,
 };
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_protocol::ActivityPopulation;
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_protocol::{REPRESENTATION_VERSION, batch_id};
 
 fn reference(id: &str) -> DiagnosticEvidenceRef {
@@ -41,8 +43,8 @@ fn page_signal(reference: &DiagnosticEvidenceRef, resource: &str) -> DiagnosticS
     DiagnosticSignal::PageWait {
         key: key.clone(),
         statement_identity: None,
-        resource: crate::ObservedWaitResource {
-            kind: crate::WaitResourceKind::MemoryPage,
+        resource: culprit_model::wait_resources::ObservedWaitResource {
+            kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
             native: NativeIdentity::new(resource),
         },
     }
@@ -50,15 +52,21 @@ fn page_signal(reference: &DiagnosticEvidenceRef, resource: &str) -> DiagnosticS
 fn episode() -> DiagnosticEpisode {
     DiagnosticEpisode::start(
         DiagnosticScope {
-            partition: crate::telemetry::SourcePartition::Target,
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "fixture.invalid", 1433, None)
-                .into(),
+            partition: culprit_protocol::SourcePartition::Target,
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "db",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             source: "activity".into(),
             native_epoch: Some("native-start".into()),
             population: DiagnosticPopulation::Activity {
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             },
-            measurement_scope: crate::MeasurementScope::Database,
+            measurement_scope: culprit_model::MeasurementScope::Database,
         },
         page_signal(&reference("baseline"), "5:1:42"),
         "2026-11-14T08:00:00Z".into(),
@@ -189,8 +197,14 @@ fn a_checkpoint_preserves_distinct_pending_episodes_and_rejects_other_targets_or
     checkpoint.episodes.push(first);
     assert!(!checkpoint.is_valid());
     checkpoint.episodes.pop();
-    checkpoint.target =
-        crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None).into();
+    checkpoint.target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "other",
+        "fixture.invalid",
+        1433,
+        None,
+    )
+    .into();
     assert!(!checkpoint.is_valid());
 }
 #[test]
@@ -254,8 +268,8 @@ fn focused_episode() -> (DiagnosticEpisode, ActivityWaitFocus) {
     let NativeRecordIdentity::Activity(key) = &episode.first.native_key else { panic!() };
     original.key = key.clone();
     original.database = Some("db".into());
-    let resource = crate::ObservedWaitResource {
-        kind: crate::WaitResourceKind::MemoryPage,
+    let resource = culprit_model::wait_resources::ObservedWaitResource {
+        kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
         native: NativeIdentity::new("5:1:42"),
     };
     let token = NativeIdentity::new("exact-native-token");
@@ -274,7 +288,7 @@ fn focused_episode() -> (DiagnosticEpisode, ActivityWaitFocus) {
     let focus = ActivityWaitFocus {
         participant: ActivityRequestFocus {
             database_writable: None,
-            partition: crate::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             parent: episode.first.clone(),
             target: episode.scope.target.clone(),
             source: episode.scope.source.clone(),
@@ -332,7 +346,7 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
         wait: PageWaitRelation::Unqualified,
     };
     let source = CollectionDescription {
-        partition: crate::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: episode.scope.target.clone(),
         source: "focused-page".into(),
         continuity: SourceContinuity::Unverified,

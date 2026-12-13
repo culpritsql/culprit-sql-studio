@@ -1,7 +1,13 @@
-use culprit_core::engines::ids;
+use culprit_model::{
+    Severity,
+    plan::{NodeKind, PlanKind},
+    t,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
-use culprit_core::plan_facts::{
+use culprit_model::plan::facts::{
     PlanAccessRows, PlanScanCompletion, PlanScanThread, RelationalInput, RelationalInputKind, RelationalInputProvenance,
 };
 

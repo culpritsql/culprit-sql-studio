@@ -1,4 +1,5 @@
 //! Readable-secondary recovery source tests through the installed `MssqlBinding`.
+
 use super::super::super::MssqlBinding;
 use culprit_core::{
     ObservationBody, TelemetryProvider,
@@ -6,12 +7,19 @@ use culprit_core::{
     telemetry::*,
 };
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest, time::SourceContinuity,
+};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::{
     capture_budgets,
     native_test_support::scripted::{
         self, ScriptError, cache as native, database_context, instance_epoch, instance_metadata, replace,
     },
+};
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef,
+    NativeReadContext, SourceShutdown, TelemetryStream,
 };
 
 const ID: &str = "11111111-2222-3333-4444-555555555555";
@@ -224,7 +232,7 @@ async fn recovery_request() -> CollectionRequest {
             observed_until: focus.original_observed_at.clone(),
             epoch: Some(focus.epoch.clone()),
             database_writable: focus.database_writable,
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
             observations: 1,
@@ -308,7 +316,7 @@ fn recovery_replies(defect: Option<&str>) -> Vec<std::result::Result<Vec<NativeR
 async fn read_recovery(
     request: &CollectionRequest,
     defect: Option<&str>,
-) -> culprit_core::Result<MssqlReadableSecondaryRecoveryPoint> {
+) -> culprit_model::error::Result<MssqlReadableSecondaryRecoveryPoint> {
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), recovery_replies(defect)).unwrap();
     let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(request)).unwrap();
     let described = source.describe().await;

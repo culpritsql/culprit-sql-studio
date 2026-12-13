@@ -1,5 +1,6 @@
 //! Local supplied-log analysis is neither a verified external feed nor a database snapshot.
-use crate::{RetainedFailureReport, SourceOutcome, SourceState, facts::EngineFact};
+use crate::{RetainedFailureReport, facts::EngineFact};
+use culprit_model::coverage::{SourceOutcome, SourceState};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -16,7 +17,7 @@ pub enum NativeLogFormat {
     MssqlExtendedEventsXel,
 }
 
-pub use culprit_model::plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem};
+use culprit_model::plan::{NativeLogIssue, NativeLogProblem};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
@@ -66,6 +67,4 @@ pub struct ImportedNativeEvents {
     pub locations: Vec<ImportedEventLocation>,
 }
 
-pub use culprit_mssql_portable::plan::{
-    ExtendedEventsBatch, ExtendedEventsFormat, ImportedEventDeadlock, ImportedEventLocation,
-};
+use culprit_mssql_portable::plan::{ImportedEventDeadlock, ImportedEventLocation};

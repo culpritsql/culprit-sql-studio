@@ -1,10 +1,14 @@
 use super::workspace::{Home, cli, home};
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
-use culprit_core::{Result, Secret, error::local_operation_error_detail, telemetry::OutboxLimits};
+use culprit_model::{
+    Secret,
+    error::{Result, local_operation_error_detail},
+};
 use culprit_notify::{
     AlertBatchInput, AlertEvaluator, DeduplicationState, DeduplicationStore, DurableFileDeduplicationStore,
     NotificationRoute, RecordedTransport,
 };
+use culprit_protocol::OutboxLimits;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::outbox::Outbox;
 use serde_json::{Value, json};
@@ -350,7 +354,7 @@ fn configured_mcp_startup_sanitizes_store_failures_and_missing_names() {
     assert!(absent.stdout.is_empty());
     let stderr = serde_json::from_slice::<Value>(&absent.stderr).unwrap();
     assert_eq!(stderr["error"]["code"], "not_found");
-    assert_eq!(stderr["error"]["message"], culprit_core::t!("mcp.error.no_connection", name = "configured"));
+    assert_eq!(stderr["error"]["message"], culprit_model::t!("mcp.error.no_connection", name = "configured"));
     assert!(stderr["error"]["hint"].is_null());
 }
 
@@ -364,7 +368,7 @@ async fn configured_stdio_starts_for_a_hidden_row_and_agent_init_keeps_owner_val
         .add(culprit_workspace::NewConnection {
             name: CONFIGURED.into(),
             input: "postgres://reader@fixture.invalid/orders".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
+            auth: Some(culprit_model::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -421,7 +425,7 @@ fn successful_json(output: &Output) -> Value {
 }
 
 fn saved_json_alias(home: &Path) -> culprit_workspace::Workspace {
-    use culprit_core::AuthKind;
+    use culprit_model::AuthKind;
     use culprit_workspace::{NewConnection, Workspace, reports};
 
     let ws = Workspace::open_in(home, Arc::new(culprit_portable_roster::builtin_roster()));

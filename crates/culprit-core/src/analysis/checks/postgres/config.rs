@@ -3,15 +3,16 @@
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Scan};
 use culprit_model::finding::Finding;
 
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::config::kit::Bound;
-use crate::{EngineAccess, SnapshotDraft as Snapshot};
+use culprit_model::engine_access::EngineAccess;
 
 pub struct PostgresConfigDiagnosis(culprit_postgres_knowledge::checks::config::PostgresConfigDiagnosis);
 
 impl PostgresConfigDiagnosis {
     pub fn from_snapshot(snapshot: &Snapshot, access: EngineAccess) -> culprit_model::Result<Self> {
         access.require_owner(&snapshot.server.engine)?;
-        access.require_owner(crate::engine_ids::POSTGRES)?;
+        access.require_owner(culprit_portable_roster::engine_ids::POSTGRES)?;
         let bound = Bound::from_snapshot(snapshot, snapshot.postgres_configuration())?.into_contribution();
         Ok(Self(culprit_postgres_knowledge::checks::config::PostgresConfigDiagnosis::bind(bound)))
     }

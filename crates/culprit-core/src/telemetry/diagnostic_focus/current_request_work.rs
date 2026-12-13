@@ -1,11 +1,12 @@
 //! Current native work explains the original request without resolving its symptom or assigning its cause.
 use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticRevision, ReferencedObservation, invalid};
-use crate::Result;
 use crate::telemetry::{
-    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
-    DiagnosticEpisode, DiagnosticInvestigationIntent, DiagnosticReport, FocusedRequestBinding,
-    FocusedRequestMembership, FocusedRequestResult, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticInvestigationIntent,
+    DiagnosticReport, FocusedRequestResult, StateSnapshotDescription, TelemetryRecord,
 };
+use culprit_model::error::Result;
+use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
+use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{DiagnosticCaptureRef, MAX_FOCUSED_REQUEST_OBSERVATIONS};
 
 pub type DiagnosticCurrentRequestWorkRow<'a> = ReferencedObservation<'a, crate::Observation>;
@@ -19,13 +20,13 @@ pub fn analyze_diagnostic_current_request_work(
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
     let Some((_, snapshot, result)) = source.observation.current_request_work_result() else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     let focus = result
         .focus
         .as_deref()
         .filter(|focus| focus.is_current_request_work_focus())
-        .ok_or_else(|| crate::locate_error!(invalid()))?;
+        .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     if !source.observation.covers_request()
         || !result.is_valid_source(source, snapshot)
         || !input.is_valid()
@@ -37,14 +38,14 @@ pub fn analyze_diagnostic_current_request_work(
         || rows.len() > MAX_FOCUSED_REQUEST_OBSERVATIONS
         || intent.is_some_and(|intent| !intent.matches_result_source(source))
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     for row in rows {
         if row.reference.capture_ref() != *input
             || !row.observation.is_valid()
             || !matches!(&row.observation.body, crate::ObservationBody::Engine(fact) if fact.fits_current_request_work_source(source))
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         row.reference.validate_canonical_record(source, &TelemetryRecord::Operational(row.observation.clone()))?;
     }
@@ -64,7 +65,7 @@ pub fn analyze_diagnostic_current_request_work(
                 }
                 revision.id = revision.expected_id()?;
                 if !revision.is_valid() {
-                    return Err(crate::locate_error!(invalid()));
+                    return Err(culprit_model::locate_error!(invalid()));
                 }
                 next = revision.episode.clone();
                 revisions.push(revision);
@@ -81,7 +82,7 @@ pub fn analyze_diagnostic_current_request_work(
         episodes,
     };
     if !checkpoint.is_valid() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(DiagnosticFocusUpdate { revisions, checkpoint })
 }
@@ -97,7 +98,7 @@ fn apply_result(
         && let Some(row) = row
     {
         episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: row.reference.clone() });
-        if snapshot.coverage_state().is_ok_and(|state| state == crate::SourceState::Collected) {
+        if snapshot.coverage_state().is_ok_and(|state| state == culprit_model::coverage::SourceState::Collected) {
             episode.analysis = DiagnosticAnalysisStatus::Analyzed;
             episode.issue = None;
             return;

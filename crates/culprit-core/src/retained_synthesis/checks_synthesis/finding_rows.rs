@@ -4,7 +4,7 @@ use super::SubjectKind;
 use super::{DerivedFinding, Finding, OutputBudget, ResolvedSnapshot, Result, RetainedAccess, invalid};
 use crate::SnapshotDraft as Snapshot;
 #[cfg(test)]
-use crate::{CatalogObjectRef, Subject};
+use culprit_model::finding::{CatalogObjectRef, Subject};
 use culprit_model::locate_error;
 use std::collections::BTreeMap;
 
@@ -88,10 +88,10 @@ mod tests {
         row.finding.facts.histogram_columns = vec![name.into()];
         row.finding.facts.index_keys = vec![name.into()];
         for roster in [
-            culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap(),
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap(),
             culprit_portable_roster::builtin_roster(),
         ] {
-            let access = RetainedAccess::resolve(&roster, crate::engine_ids::MYSQL).unwrap();
+            let access = RetainedAccess::resolve(&roster, culprit_portable_roster::engine_ids::MYSQL).unwrap();
             let mut rows = FindingRows::new();
             let mut budget = OutputBudget::for_replay(&envelope).unwrap();
             rows.admit_from_snapshot(&row.finding, row.clone(), &snapshot, access, &mut budget).unwrap();

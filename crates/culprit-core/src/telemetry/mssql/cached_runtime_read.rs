@@ -1,9 +1,10 @@
 //! Original per-entry cache observations stay separate from query-hash workload aggregates.
 use super::{CollectionDescription, Result, SnapshotDataset};
-use crate::Error;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::valid_key;
-use crate::telemetry::{SourceObservation, StateSnapshotDescription, digest};
+use crate::telemetry::{SourceObservation, StateSnapshotDescription};
+use culprit_model::error::Error;
+use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, valid_digest};
 use culprit_protocol::{CollectionBudget, CollectionStop, DiagnosticEvidenceRef, canonical_time};
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,7 @@ pub use culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CachedRuntimeRead {
     pub origin: CachedRuntimeReadOrigin,
     pub description: CollectionDescription,
@@ -64,7 +65,10 @@ impl CachedRuntimeRead {
                         crate::facts::MssqlFact::MssqlCachedRuntime(_)
                     ))
                 )
-                || !matches!(coverage.state, crate::SourceState::Collected | crate::SourceState::Partial)
+                || !matches!(
+                    coverage.state,
+                    culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
+                )
                 || !keys.insert((observation.source.as_str(), observation.key.as_str()))
             {
                 return false;
@@ -95,7 +99,7 @@ impl CachedRuntimeRead {
     /// Structural matching of an original captured row. The input owner must authenticate the manifest separately.
     pub fn captured_references(&self) -> Result<Option<Vec<DiagnosticEvidenceRef>>> {
         if !Self::accepts_rows(&self.description, &self.observations, self.read_complete) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         self.origin.references(&self.description, &self.observations, self.read_complete)
     }
@@ -113,7 +117,7 @@ fn runtime_snapshot(description: &CollectionDescription) -> Option<&StateSnapsho
 }
 
 fn valid_description(description: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool {
-    description.target.database().is_some_and(|database| database.engine == crate::engine_ids::MSSQL)
+    description.target.database().is_some_and(|database| database.engine == culprit_portable_roster::engine_ids::MSSQL)
         && valid_key(&description.source)
         && description.partition_is_consistent()
         && snapshot.is_valid()
@@ -123,7 +127,7 @@ fn valid_description(description: &CollectionDescription, snapshot: &StateSnapsh
 
 /// This source-owned read key covers runtime or separately acquired definition observations. It grants no archive authority.
 pub fn cached_statement_read_key(read_id: &str, description: &CollectionDescription) -> Result<String> {
-    let snapshot = description.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?;
+    let snapshot = description.observation.snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     if !valid_digest(read_id)
         || !matches!(
             snapshot.dataset,
@@ -135,7 +139,7 @@ pub fn cached_statement_read_key(read_id: &str, description: &CollectionDescript
         || !description.partition_is_consistent()
         || !snapshot.is_valid()
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let from = canonical_time(&snapshot.observed_from)?;
     let until = canonical_time(&snapshot.observed_until)?;
@@ -152,7 +156,7 @@ pub fn cached_statement_read_key(read_id: &str, description: &CollectionDescript
         &snapshot.sources,
     ))
     .map(|bytes| digest(&bytes))
-    .map_err(|_| crate::locate_error!(invalid()))
+    .map_err(|_| culprit_model::locate_error!(invalid()))
 }
 
 /// The completed source owner supplies its actual identity. Hashing it neither authenticates a capture nor
@@ -163,11 +167,11 @@ pub fn cached_statement_read_id(capture: &CaptureIdentity) -> Result<String> {
             ![&revision.outbox_id, &revision.owner_epoch, &revision.sequence].into_iter().all(|field| valid_key(field))
         })
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     serde_json::to_vec(&("cached-statement-read-owner-v1", capture))
         .map(|bytes| digest(&bytes))
-        .map_err(|_| crate::locate_error!(invalid()))
+        .map_err(|_| culprit_model::locate_error!(invalid()))
 }
 
 fn invalid() -> Error {

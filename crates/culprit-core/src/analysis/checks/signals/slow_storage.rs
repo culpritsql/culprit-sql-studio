@@ -6,7 +6,7 @@ const ID: &str = "slow-storage";
 
 pub fn slow_storage_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: crate::CheckId::parse(ID).expect("declared check ID"),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.slow_storage.info.title"),
         category: Category::Configuration,
         engines: engines.where_supported(|_| true),
@@ -27,7 +27,10 @@ pub(crate) fn bind() -> culprit_checks::slow_storage::SlowStorageDiagnosis {
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &culprit_check_kit::Scan<'_>,
+) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind())
 }
 

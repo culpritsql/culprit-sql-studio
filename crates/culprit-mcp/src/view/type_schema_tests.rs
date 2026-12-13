@@ -1,9 +1,10 @@
 use super::{plan_in, test_policy};
 use culprit_core::{
-    BuiltinPlanExt, Plan, Report,
+    Report,
     engines::PlanView,
     telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus},
 };
+use culprit_portable_roster::{BuiltinPlan as Plan, BuiltinPlanExt};
 use culprit_workspace::{AgentAccess, presentation::plan_schema::type_schema};
 use serde_json::{Value, json};
 
@@ -62,8 +63,8 @@ fn native_type_units_and_current_clock_survive_the_compact_plan_projection() {
     let output =
         plan_in(view, test_policy(roster.require(&view.id()).unwrap(), culprit_workspace::AgentAccess::Query)).unwrap();
     for (owner, access) in [
-        (culprit_core::engine_ids::MSSQL, AgentAccess::Stats),
-        (culprit_core::engine_ids::POSTGRES, AgentAccess::Query),
+        (culprit_portable_roster::engine_ids::MSSQL, AgentAccess::Stats),
+        (culprit_portable_roster::engine_ids::POSTGRES, AgentAccess::Query),
     ] {
         let policy = test_policy(roster.require(&owner).unwrap(), access);
         assert!(plan_in(view, policy).unwrap()["current_type_schema"].is_null());
@@ -74,7 +75,7 @@ fn native_type_units_and_current_clock_survive_the_compact_plan_projection() {
     assert_eq!(context["types"][0]["columns"][0]["max_length_bytes"], -1);
     assert_eq!(context["types"][0]["columns"][0]["collation"], "Latin1_General_100_BIN2");
     assert_eq!(context["types"][0]["indexes"][0]["columns"][0]["descending"], true);
-    assert_eq!(context["limitations"][0], culprit_core::t!("view.plan_type_schema.limit.current"));
+    assert_eq!(context["limitations"][0], culprit_model::t!("view.plan_type_schema.limit.current"));
     let encoded = context.to_string();
     for private in ["sql_handle", "object_id", "database_id", "default_value", "statement", "sha256"] {
         assert!(!encoded.contains(private), "private or unrelated native field {private}");

@@ -1,5 +1,7 @@
 //! Target-language coverage uses the same facts and one renderer; no translated string selects a branch.
-use culprit_core::engines::ids;
+
+use culprit_model::{ReadUnit, plan::NodeKind};
+use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
 
@@ -27,7 +29,7 @@ fn localized_complete_sentences_keep_timing_units_and_the_native_read_unit_fact(
             "Der Plan wird als kostengünstig geschätzt, doch seine einzige Ausführung dauerte 1,5 s: Die Zeit spiegelt sich nicht in seinen Kosten wider, daher wird kein Kostenanteil einem Schritt zugeschrieben.",
         ),
     ] {
-        culprit_core::i18n::scope(language, || {
+        culprit_model::i18n::scope(language, || {
             let native_plan = plan(ids::MSSQL, 0.01);
             assert_eq!(cheap_plan_reason(super::super::portable_input(&native_plan), None), cheap);
             assert_eq!(
@@ -53,7 +55,7 @@ fn decimal_row_grammar_is_native_cldr_and_a_missing_table_is_never_rebound_to_a_
         ("fr", 0.96, "1,0 ligne", "sa table"),
         ("de", 1.04, "1,0 Zeilen", "seiner Tabelle"),
     ] {
-        culprit_core::i18n::scope(language, || {
+        culprit_model::i18n::scope(language, || {
             let mut plan = plan(ids::POSTGRES, 1.0);
             super::super::edit(&mut plan, |plan| {
                 plan.root.op = "Seq Scan".into();

@@ -1,13 +1,14 @@
 //! Bind retained native findings and incidents to the portable archive reader.
 use crate::{
     DerivedChange, DerivedFinding, DerivedIncident, DerivedQueryIdentity, WindowPublishedAnalysis,
-    WindowPublishedChange, WindowPublishedFinding, WindowPublishedRules,
+    WindowPublishedChange, WindowPublishedFinding,
 };
 use culprit_evidence::reader_contract::archive::{
     AnalysisContext, ArchivedChange, ArchivedFinding, ArchivedIncident, ChangeClock, PublishedAnswers,
     WindowArtifactChoice,
 };
 use culprit_model::{EngineId, Result, Severity, SharedResourceKind, TelemetryInterval, plan::DefinitionPayload};
+use culprit_protocol::WindowPublishedRules;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, IncidentDatabaseSelector, PublishedResourceWindow, WindowNativeClock,
     WindowRowPlacement, derived_diagnosis::DerivedDiagnosisDescription,

@@ -1,4 +1,5 @@
 //! Composed focus admission and bound page-wait snapshot redaction through `MssqlBinding`.
+
 use super::{capture_page_waits, wait_focus_from};
 use crate::registry::mssql::MssqlBinding;
 use culprit_core::{
@@ -6,7 +7,9 @@ use culprit_core::{
     facts::{EngineFact, MssqlFact},
     telemetry::*,
 };
+use culprit_model::identity::NativeIdentity;
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
 #[tokio::test]
 async fn bound_coordinator_and_task_page_wait_snapshots_redact_private_sql_literals() {

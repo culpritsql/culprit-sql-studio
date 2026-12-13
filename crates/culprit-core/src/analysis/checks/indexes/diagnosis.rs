@@ -1,9 +1,10 @@
 //! Adapter for the index diagnoses during the split between portable and native catalog evidence.
 
-#[cfg(test)]
-use crate::{CheckEngines, CheckPlans};
-use crate::{EngineAccess, Finding, IndexStat, SnapshotDraft as Snapshot};
+use crate::{Finding, IndexStat, SnapshotDraft as Snapshot};
 use culprit_check_kit::{self as kit, CheckDecl, Scan};
+use culprit_model::engine_access::EngineAccess;
+#[cfg(test)]
+use {crate::CheckEngines, culprit_model::engine_access::CheckPlans};
 
 pub(crate) fn index_subject_key(index: &IndexStat) -> String {
     format!("{}.{}.{}", index.schema, index.table, index.name)
@@ -46,7 +47,7 @@ pub(crate) fn search_rows(snapshot: &Snapshot) -> Vec<SearchIndex<'_>> {
     snapshot.indexes.iter().map(search_index).collect()
 }
 
-pub(crate) fn usage(snapshot: &Snapshot, profile: &crate::Profile) -> Usage {
+pub(crate) fn usage(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Usage {
     Usage {
         all_read_members: super::index_usage_covers_all_read_members(snapshot),
         watched_days: crate::analysis::support::watched_days_in(snapshot, profile),
@@ -81,7 +82,7 @@ pub(super) fn catalog_contribution(
 
 pub(crate) fn catalog_checks<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    base: &'a crate::SnapshotBase,
+    base: &'a culprit_model::SnapshotBase,
 ) -> kit::Result<[culprit_checks::indexes::CatalogCheck<'a>; 3]> {
     use culprit_checks::indexes::{CatalogCheck, CatalogRule};
     let facts = catalog_contribution(source)?;
@@ -142,7 +143,7 @@ mod tests {
         use crate::analysis::checks::builtins;
         use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
         use crate::synthesis_report::RetainedReportParts;
-        use crate::{CheckStatus, SourceState};
+        use culprit_model::{check_evidence::CheckStatus, coverage::SourceState};
 
         let roster = culprit_portable_roster::builtin_roster();
         let engines = CheckEngines::Admitted(&roster);
@@ -192,11 +193,11 @@ mod tests {
             assert_eq!(select(&live), select(&replay(snapshot.clone())));
             let optimizer_requests = live.findings.iter().filter(|finding| finding.check == "missing-index");
             let optimizer_requests = optimizer_requests.collect::<Vec<_>>();
-            if owner.id() == crate::engine_ids::MSSQL {
+            if owner.id() == culprit_portable_roster::engine_ids::MSSQL {
                 assert!(!optimizer_requests.is_empty());
                 assert!(optimizer_requests.iter().all(|finding| {
-                    finding.facts.index_advice == Some(crate::IndexAdviceRole::Add)
-                        && finding.facts.refine_role == Some(crate::FindingRole::MissingIndex)
+                    finding.facts.index_advice == Some(culprit_model::finding::IndexAdviceRole::Add)
+                        && finding.facts.refine_role == Some(culprit_model::finding::FindingRole::MissingIndex)
                 }));
             } else {
                 assert!(optimizer_requests.is_empty());
@@ -204,9 +205,9 @@ mod tests {
 
             for state in [SourceState::Unavailable, SourceState::Partial] {
                 let mut incomplete = snapshot.clone();
-                incomplete.sources.retain(|source| source.source != crate::source_id::INDEXES);
-                incomplete.sources.push(crate::SourceOutcome {
-                    source: crate::coverage::SourceId::parse(crate::source_id::INDEXES).unwrap(),
+                incomplete.sources.retain(|source| source.source != culprit_model::coverage::sources::INDEXES);
+                incomplete.sources.push(culprit_model::coverage::SourceOutcome {
+                    source: culprit_model::SourceId::parse(culprit_model::coverage::sources::INDEXES).unwrap(),
                     state,
                     reason: None,
                 });
@@ -268,8 +269,8 @@ mod tests {
         }
         let findings = catalog[0].run(&scan).unwrap();
         assert!(!findings.is_empty(), "the fixture has duplicate index evidence");
-        assert_eq!(findings[0].facts.fix_kind, Some(crate::FixActionKind::DropIndex));
-        assert_eq!(findings[0].facts.index_advice, Some(crate::IndexAdviceRole::Cleanup));
+        assert_eq!(findings[0].facts.fix_kind, Some(culprit_model::finding::FixActionKind::DropIndex));
+        assert_eq!(findings[0].facts.index_advice, Some(culprit_model::finding::IndexAdviceRole::Cleanup));
     }
 
     #[test]
@@ -285,7 +286,7 @@ mod tests {
             .find(|f| f.check.as_str() == "filtered-scan")
             .expect("the prepared Yugabyte scan supports index advice");
         assert!(advice.fix.as_ref().is_some_and(|fix| fix.sql.is_none()));
-        assert_eq!(advice.facts.index_advice, Some(crate::IndexAdviceRole::Add));
+        assert_eq!(advice.facts.index_advice, Some(culprit_model::finding::IndexAdviceRole::Add));
         assert_eq!(advice.facts.fix_kind, None);
     }
 }

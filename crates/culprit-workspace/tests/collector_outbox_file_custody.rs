@@ -28,16 +28,16 @@ fn create_bound(
     Writer::create_in(admission, directory, request, capture, investigation, binding)
 }
 
-use culprit_core::engine_ids;
 use culprit_core::telemetry::{CollectionDescription, CollectionRequest};
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop, locate_error};
+use culprit_portable_roster::engine_ids;
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::CollectionStatus;
 use std::{fs, sync::Arc};
 
 fn request() -> CollectionRequest {
     CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         selection: culprit_core::telemetry::CollectionSelection::QueryHistory {
             from: "2020-01-01T06:00:00Z".into(),
             until: "2020-01-01T07:00:00Z".into(),
@@ -49,6 +49,7 @@ fn request() -> CollectionRequest {
 #[test]
 fn a_valid_header_cannot_fall_back_to_a_builtin_outside_the_supplied_roster() {
     use culprit_core::telemetry::*;
+    use culprit_protocol::CollectionSubject;
 
     let (source, _) = crate::common::runtime_distributions::runtime_distribution_evidence_cases().remove(2);
     let request = CollectionRequest {
@@ -72,6 +73,7 @@ fn a_valid_header_cannot_fall_back_to_a_builtin_outside_the_supplied_roster() {
 #[test]
 fn empty_capture_headers_cannot_publish_a_foreign_dataset() {
     use culprit_core::telemetry::*;
+    use culprit_protocol::{CollectionSubject, CollectionTarget};
 
     let (owned, rows) = crate::common::runtime_distributions::runtime_distribution_evidence_cases().remove(2);
     assert!(rows.is_empty());
@@ -106,6 +108,8 @@ fn empty_capture_headers_cannot_publish_a_foreign_dataset() {
 fn foreign_rows_are_refused_during_append_and_record_reopen() {
     use crate::common::runtime_distributions::runtime_distribution_evidence_cases;
     use culprit_core::telemetry::*;
+    use culprit_model::plan::digest;
+    use culprit_protocol::{CollectionSubject, DiagnosticEvidenceRef};
     use culprit_workspace::capture_fixtures::statement_work::node_statement_work_evidence_cases;
 
     let (source, rows) = runtime_distribution_evidence_cases().remove(0);
@@ -193,6 +197,8 @@ fn export_creation_keeps_the_io_class_without_exposing_the_path() {
 #[test]
 fn final_header_verification_rejects_clock_member_source_byte_hash_and_count_tampering() {
     use culprit_core::telemetry::*;
+    use culprit_model::plan::digest;
+    use culprit_protocol::CollectionSubject;
     for change in ["clock", "member", "source", "bytes", "hash", "count"] {
         let temporary = tempfile::tempdir().unwrap();
         let directory = temporary.path().join("observation");
@@ -259,10 +265,15 @@ fn final_header_verification_rejects_clock_member_source_byte_hash_and_count_tam
 #[test]
 fn paged_snapshots_stream_before_counts_exist_and_commit_only_with_matching_final_coverage() {
     use culprit_core::telemetry::*;
+    use culprit_model::{
+        coverage::StateSourceCoverage,
+        native_counters::{CounterUnit, NativeCounterSample},
+        time::SourceContinuity,
+    };
     for (reported, limit) in [(1, 2), (2, 2), (2, 1)] {
         let temporary = tempfile::TempDir::new().unwrap();
         let request = CollectionRequest {
-            subject: culprit_core::telemetry::CollectionSubject::Database,
+            subject: culprit_protocol::CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
             budget: CollectionBudget { max_snapshot_rows: limit, ..Default::default() },
         };
@@ -275,7 +286,7 @@ fn paged_snapshots_stream_before_counts_exist_and_commit_only_with_matching_fina
         .unwrap();
         files
             .describe(CollectionDescription {
-                partition: culprit_core::telemetry::SourcePartition::Target,
+                partition: culprit_protocol::SourcePartition::Target,
                 target: culprit_model::DatabaseIdentity::server(
                     engine_ids::MSSQL,
                     "sample",
@@ -345,6 +356,8 @@ fn paged_snapshots_stream_before_counts_exist_and_commit_only_with_matching_fina
 #[test]
 fn object_definition_stream_counts_and_seals_typed_versions_without_becoming_an_operational_sample() {
     use culprit_core::telemetry::*;
+    use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+    use culprit_protocol::TelemetryStream;
     let foreign_key: MssqlForeignKey = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/telemetry-foreign-key.json"
@@ -376,7 +389,7 @@ fn object_definition_stream_counts_and_seals_typed_versions_without_becoming_an_
         let temporary = tempfile::TempDir::new().unwrap();
         let capture = CaptureIdentity { observation_id: durable_fs::random_id().unwrap(), revision: None };
         let request = CollectionRequest {
-            subject: culprit_core::telemetry::CollectionSubject::Database,
+            subject: culprit_protocol::CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(dataset),
             budget: Default::default(),
         };
@@ -384,7 +397,7 @@ fn object_definition_stream_counts_and_seals_typed_versions_without_becoming_an_
         let mut files = create(&directory, request, capture, None).unwrap();
         files
             .describe(CollectionDescription {
-                partition: culprit_core::telemetry::SourcePartition::Target,
+                partition: culprit_protocol::SourcePartition::Target,
                 target: culprit_model::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None)
                     .into(),
                 source: format!("{source}-state"),
@@ -436,14 +449,14 @@ fn sealed_query_history(directory: &Path) -> Writer {
     }
     files
         .describe(CollectionDescription {
-            partition: culprit_core::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             target: culprit_model::DatabaseIdentity::server(engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None)
                 .into(),
             source: "query-store".into(),
             observation: culprit_core::telemetry::SourceObservation::QueryHistory(
-                culprit_core::telemetry::QueryHistoryDescription {
+                culprit_protocol::QueryHistoryDescription {
                     acquisition_owner: None,
-                    population_binding: culprit_core::telemetry::QueryHistoryPopulationBinding::Unknown,
+                    population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
                     population_catalog: None,
                     waits: None,
                     interval: culprit_model::TelemetryInterval {

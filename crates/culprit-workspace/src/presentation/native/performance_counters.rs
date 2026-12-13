@@ -1,7 +1,8 @@
 //! Bounded output uses shared exact display values and keeps every finite qualification.
 use super::statement::preview;
 use super::{SourceQualification, Summary, render_summary};
-use culprit_core::{PerformanceCounterPopulation, PerformanceCounterReport, format, t};
+use culprit_core::{PerformanceCounterPopulation, PerformanceCounterReport};
+use culprit_model::{format, t};
 
 pub fn performance_counters(report: &PerformanceCounterReport) -> String {
     let mut text = render_summary(

@@ -1,9 +1,10 @@
 //! Bind task-space observations to the owner's pure interpreter.
 use crate::{
-    SourceOutcome, TaskSpaceReport,
-    telemetry::{ActivityClient, ActivityObservation, TaskSpaceObservation},
+    TaskSpaceReport,
+    telemetry::{ActivityObservation, TaskSpaceObservation},
 };
 use culprit_model::Result;
+use culprit_model::{coverage::SourceOutcome, plan::ActivityClient};
 use culprit_mssql::request_work::task_space::report as owner;
 
 impl owner::TaskSpaceRequest for ActivityObservation {
@@ -19,7 +20,7 @@ impl owner::TaskSpaceRequest for ActivityObservation {
 pub fn explain(
     observations: &[&TaskSpaceObservation],
     source: Option<&SourceOutcome>,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<TaskSpaceReport> {
     owner::explain(observations, source, engine.grammar())
 }

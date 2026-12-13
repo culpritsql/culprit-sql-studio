@@ -1,7 +1,11 @@
-use culprit_core::analysis::evidence::{QueryMeasure, Requirement};
-use culprit_core::{
-    Category, Check, CheckEvidence, CheckInfo, CheckStatus, CollectorNote, Finding, SnapshotDraft as Snapshot,
-    SourceOutcome, SourceState,
+use culprit_check_kit::evidence::requirements::QueryMeasure;
+use culprit_core::analysis::evidence::Requirement;
+use culprit_core::{Check, Finding, SnapshotDraft as Snapshot};
+use culprit_model::{
+    CollectorNote,
+    check_evidence::{CheckEvidence, CheckStatus},
+    coverage::{SourceOutcome, SourceState},
+    finding::{Category, CheckInfo},
 };
 use std::sync::{
     Arc,
@@ -26,7 +30,7 @@ fn typed_success_is_not_reinterpreted_as_failure_by_informational_notes() {
     crate::check_analysis::record(&mut s, "indexes", SourceState::Collected, None);
     s.notes.push(CollectorNote {
         collector: "indexes".into(),
-        message: culprit_core::LocalizedText::raw("Counters cover only this database."),
+        message: culprit_model::LocalizedText::raw("Counters cover only this database."),
         table: None,
     });
     assert!(matches!(
@@ -38,7 +42,7 @@ fn typed_success_is_not_reinterpreted_as_failure_by_informational_notes() {
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::IndexCatalog],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Available
@@ -56,9 +60,9 @@ fn empty_partial_and_unavailable_are_distinct_and_do_not_invent_negative_results
         (SourceState::NotApplicable, "inapplicable"),
     ] {
         s.sources = vec![SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse("team.policy").expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse("team.policy").expect("a valid source identifier"),
             state,
-            reason: Some(culprit_core::LocalizedText::raw("Source explanation")),
+            reason: Some(culprit_model::LocalizedText::raw("Source explanation")),
         }];
         let result = {
             let snapshot: &culprit_core::SnapshotDraft = &s;
@@ -68,7 +72,7 @@ fn empty_partial_and_unavailable_are_distinct_and_do_not_invent_negative_results
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::Source("team.policy")],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         };
         let actual = match result {
@@ -89,7 +93,7 @@ fn empty_partial_and_unavailable_are_distinct_and_do_not_invent_negative_results
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::Source("team.policy")],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Insufficient(_)
@@ -109,7 +113,7 @@ fn empty_partial_and_unavailable_are_distinct_and_do_not_invent_negative_results
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::Source(&configured_source)],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Available
@@ -120,7 +124,11 @@ fn empty_partial_and_unavailable_are_distinct_and_do_not_invent_negative_results
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::evidence::assess_in(&[], snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::evidence::assess_in(
+                &[],
+                snapshot,
+                culprit_model::engine_access::EngineAccess::admitted(owner),
+            )
         },
         CheckEvidence::Insufficient(_)
     ));
@@ -136,12 +144,12 @@ impl Check for Policy {
             id: culprit_model::CheckId::parse(self.id).unwrap(),
             title: "Team policy".into(),
             category: Category::Maintenance,
-            engines: vec![culprit_core::engine_ids::POSTGRES],
+            engines: vec![culprit_portable_roster::engine_ids::POSTGRES],
             requires: Vec::new(),
             description: String::new(),
         }
     }
-    fn evidence_in(&self, s: &Snapshot, _engine: culprit_core::EngineAccess) -> CheckEvidence {
+    fn evidence_in(&self, s: &Snapshot, _engine: culprit_model::engine_access::EngineAccess) -> CheckEvidence {
         {
             let snapshot: &culprit_core::SnapshotDraft = s;
             let roster =
@@ -150,15 +158,15 @@ impl Check for Policy {
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::Source("team.policy")],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         }
     }
     fn run_in(
         &self,
         _: &Snapshot,
-        _engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        _engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Vec::new()
@@ -176,9 +184,9 @@ fn external_checks_declare_requirements_without_a_central_id_registry() {
         ] {
             let mut s = snapshot();
             s.sources.push(SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse("team.policy").expect("a valid source identifier"),
+                source: culprit_model::SourceId::parse("team.policy").expect("a valid source identifier"),
                 state,
-                reason: Some(culprit_core::LocalizedText::raw("Source explanation")),
+                reason: Some(culprit_model::LocalizedText::raw("Source explanation")),
             });
             let calls = Arc::new(AtomicUsize::new(0));
             let report = {
@@ -213,7 +221,7 @@ fn requirements_compose_and_missing_measurements_remain_unknown() {
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::IndexCatalog, Requirement::Query(QueryMeasure::Work)],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Unavailable(_)
@@ -228,7 +236,7 @@ fn requirements_compose_and_missing_measurements_remain_unknown() {
                 culprit_core::analysis::evidence::assess_in(
                     &[Requirement::Incomplete("Not enough history"), Requirement::IndexCatalog],
                     snapshot,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                 )
             },
             CheckEvidence::Unavailable(_)
@@ -246,7 +254,7 @@ fn requirements_compose_and_missing_measurements_remain_unknown() {
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::Query(QueryMeasure::Planning)],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Insufficient(_)
@@ -261,7 +269,7 @@ fn requirements_compose_and_missing_measurements_remain_unknown() {
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::Query(QueryMeasure::Work)],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Unavailable(_)
@@ -281,7 +289,7 @@ fn partial_workload_keeps_positive_evidence_without_claiming_complete_assessment
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::Query(QueryMeasure::Work)],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Insufficient(_)
@@ -303,15 +311,15 @@ fn partial_workload_keeps_positive_evidence_without_claiming_complete_assessment
 #[test]
 fn successful_fallback_is_not_blocked_by_an_unused_source_failure() {
     let mut s = snapshot();
-    s.workload.as_mut().unwrap().kind = Some(culprit_core::WorkloadKind::PlanCache);
+    s.workload.as_mut().unwrap().kind = Some(culprit_model::WorkloadKind::PlanCache);
     s.sources = vec![
         SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse("query_store").expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse("query_store").expect("a valid source identifier"),
             state: SourceState::Unavailable,
-            reason: Some(culprit_core::LocalizedText::raw("Query Store unavailable")),
+            reason: Some(culprit_model::LocalizedText::raw("Query Store unavailable")),
         },
         SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse("plan_cache").expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse("plan_cache").expect("a valid source identifier"),
             state: SourceState::Collected,
             reason: None,
         },
@@ -325,7 +333,7 @@ fn successful_fallback_is_not_blocked_by_an_unused_source_failure() {
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::Query(QueryMeasure::Work)],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Available
@@ -346,7 +354,7 @@ fn an_unrecorded_empty_catalog_is_not_proof_that_foreign_keys_do_not_exist() {
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::IndexCatalog, Requirement::ForeignKeys],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Insufficient(_)
@@ -361,7 +369,7 @@ fn an_unrecorded_empty_catalog_is_not_proof_that_foreign_keys_do_not_exist() {
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::IndexCatalog, Requirement::ForeignKeys],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::NotApplicable(_)
@@ -376,7 +384,7 @@ fn an_unrecorded_empty_catalog_is_not_proof_that_foreign_keys_do_not_exist() {
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::ForeignKeys, Requirement::IndexCatalog],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Unavailable(_)
@@ -387,12 +395,12 @@ fn an_unrecorded_empty_catalog_is_not_proof_that_foreign_keys_do_not_exist() {
 fn ungraded_or_invalid_pressure_is_not_a_healthy_negative_assessment() {
     let mut s = snapshot();
     let mut pressure = culprit_core::Pressure::default();
-    pressure.signals.push(culprit_core::Signal::new(
+    pressure.signals.push(culprit_model::resources::Signal::new(
         "measured",
         "Measured",
         0.0,
-        culprit_core::SignalUnit::Count,
-        culprit_core::SignalScope::Now,
+        culprit_model::resources::SignalUnit::Count,
+        culprit_model::waits::SignalScope::Now,
     ));
     s.pressure = Some(pressure);
     let needs = [Requirement::Pressure { signal: Some("measured"), timed_files: false, complete: true }];
@@ -402,18 +410,26 @@ fn ungraded_or_invalid_pressure_is_not_a_healthy_negative_assessment() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::evidence::assess_in(&needs, snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::evidence::assess_in(
+                &needs,
+                snapshot,
+                culprit_model::engine_access::EngineAccess::admitted(owner),
+            )
         },
         CheckEvidence::Insufficient(_)
     ));
-    s.pressure.as_mut().unwrap().signals[0].status = culprit_core::SignalStatus::Good;
+    s.pressure.as_mut().unwrap().signals[0].status = culprit_model::resources::SignalStatus::Good;
     assert!(matches!(
         {
             let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::evidence::assess_in(&needs, snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::evidence::assess_in(
+                &needs,
+                snapshot,
+                culprit_model::engine_access::EngineAccess::admitted(owner),
+            )
         },
         CheckEvidence::Available
     ));
@@ -424,7 +440,11 @@ fn ungraded_or_invalid_pressure_is_not_a_healthy_negative_assessment() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::evidence::assess_in(&needs, snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::evidence::assess_in(
+                &needs,
+                snapshot,
+                culprit_model::engine_access::EngineAccess::admitted(owner),
+            )
         },
         CheckEvidence::Insufficient(_)
     ));
@@ -444,7 +464,7 @@ fn every_failed_schema_source_blocks_advice_that_needs_a_complete_catalog() {
                 culprit_core::analysis::evidence::assess_in(
                     &[Requirement::IndexCatalog],
                     snapshot,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                 )
             },
             CheckEvidence::Unavailable(_)
@@ -465,7 +485,7 @@ fn every_failed_schema_source_blocks_advice_that_needs_a_complete_catalog() {
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::index_advice_in(
                     report,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -490,7 +510,7 @@ fn unknown_docdb_sharding_cannot_prove_that_a_foreign_key_lacks_an_index() {
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::IndexCatalog],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Available
@@ -505,7 +525,7 @@ fn unknown_docdb_sharding_cannot_prove_that_a_foreign_key_lacks_an_index() {
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::IndexCatalog],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Unavailable(_)
@@ -530,7 +550,7 @@ fn unknown_docdb_sharding_cannot_prove_that_a_foreign_key_lacks_an_index() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -560,7 +580,7 @@ fn an_unavailable_catalog_cannot_turn_a_disappearing_finding_into_a_verified_fix
             None,
             100,
             0,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -590,7 +610,7 @@ fn an_unavailable_catalog_cannot_turn_a_disappearing_finding_into_a_verified_fix
                 Some(&before),
                 100,
                 0,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -607,7 +627,7 @@ fn an_unavailable_catalog_cannot_turn_a_disappearing_finding_into_a_verified_fix
                 &previous,
                 100,
                 0,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -621,7 +641,8 @@ fn an_unavailable_catalog_cannot_turn_a_disappearing_finding_into_a_verified_fix
 
 #[test]
 fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
-    use culprit_core::{RefinementDecision, RefinementOutcome, VerifyStatus, verification::compare_reports};
+    use culprit_core::{VerifyStatus, verification::compare_reports};
+    use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
     let before = {
         let snapshot = snapshot();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -640,7 +661,7 @@ fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
             None,
             100,
             0,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -684,7 +705,7 @@ fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
                     Some(&before),
                     100,
                     0,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -702,7 +723,7 @@ fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
                     &previous,
                     100,
                     0,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -734,7 +755,7 @@ fn removing_a_duplicate_is_verified_by_the_real_catalog_assessment() {
             None,
             100,
             0,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -763,7 +784,7 @@ fn removing_a_duplicate_is_verified_by_the_real_catalog_assessment() {
                 &previous,
                 100,
                 0,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -810,7 +831,7 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
             None,
             100,
             0,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -837,7 +858,7 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
                 &previous,
                 100,
                 0,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -870,7 +891,7 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
                 &previous,
                 100,
                 0,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -897,7 +918,8 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
 
 #[test]
 fn incomplete_statement_timeline_cannot_verify_a_disappearing_regression() {
-    use culprit_core::{QueryTrend, VerifyStatus, verification::compare_reports};
+    use culprit_core::{VerifyStatus, verification::compare_reports};
+    use culprit_model::workload::QueryTrend;
     #[derive(Debug)]
     enum Missing {
         Duration,
@@ -986,7 +1008,7 @@ fn complete_settings_and_catalogs_are_assessed_without_overriding_the_report() {
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::Settings],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Available
@@ -1001,7 +1023,7 @@ fn complete_settings_and_catalogs_are_assessed_without_overriding_the_report() {
             culprit_core::analysis::evidence::assess_in(
                 &[Requirement::Settings],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Available
@@ -1067,14 +1089,14 @@ fn snapshot_with_slow_file() -> Snapshot {
     use culprit_model::{RedactionStamps, SensitiveKind};
 
     let mut s = snapshot();
-    s.pressure.get_or_insert_default().files = vec![culprit_core::signals::FileIo {
-        context: culprit_core::FileIoContext {
+    s.pressure.get_or_insert_default().files = vec![culprit_model::resources::FileIo {
+        context: culprit_model::resources::FileIoContext {
             replica_id: Some("file-replica-canary".into()),
-            ..culprit_core::FileIoContext::STORAGE
+            ..culprit_model::resources::FileIoContext::STORAGE
         },
         name: "/private/file-path-canary/data.db".into(),
         name_token: None,
-        kind: culprit_core::FileKind::Data,
+        kind: culprit_model::FileKind::Data,
         database: Some(s.server.database.to_ascii_uppercase()),
         reads: 5000.0,
         read_ms: Some(250_000.0),
@@ -1082,7 +1104,7 @@ fn snapshot_with_slow_file() -> Snapshot {
         writes: 0.0,
         write_ms: Some(0.0),
         write_bytes: Some(0.0),
-        scope: Some(culprit_core::FileScope::Database),
+        scope: Some(culprit_model::resources::FileScope::Database),
         stats_reset: Some("file-epoch-canary".into()),
         queued_read_ms: None,
         queued_write_ms: None,
@@ -1138,7 +1160,7 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
     let identities = culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref());
     let original_file = &s.pressure.as_ref().unwrap().files[0];
     let key = identities.key(&original_file.reference()).unwrap();
-    assert_eq!(culprit_core::signals::file_reference_key(&reference).unwrap(), key);
+    assert_eq!(culprit_model::signals::file_reference_key(&reference).unwrap(), key);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
     let source = culprit_core::ResolvedSnapshot::resolve(&s, &roster).unwrap();
     let published = culprit_core::redact::redact_finding_in(finding, &source).unwrap();
@@ -1248,7 +1270,7 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
         .add(NewConnection {
             name: name.into(),
             input: "postgres://localhost/demo".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
+            auth: Some(culprit_model::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -1265,11 +1287,16 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
     assert_ne!(finding.id, finding_id);
     assert!(
         route
-            .select_report_finding(None, None, finding_id.as_str(), culprit_core::Error::not_found("stale finding"))
+            .select_report_finding(
+                None,
+                None,
+                finding_id.as_str(),
+                culprit_model::error::Error::not_found("stale finding")
+            )
             .is_err()
     );
     let (selected, index) = route
-        .select_report_finding(None, None, &published_id, culprit_core::Error::not_found("fixture finding"))
+        .select_report_finding(None, None, &published_id, culprit_model::error::Error::not_found("fixture finding"))
         .unwrap()
         .unwrap();
     assert_eq!(selected.findings[index].id, finding.id);
@@ -1323,7 +1350,7 @@ fn measured_zero_jit_and_wal_verify_but_missing_costs_do_not() {
                 None,
                 100,
                 0,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1356,7 +1383,7 @@ fn measured_zero_jit_and_wal_verify_but_missing_costs_do_not() {
                     &previous,
                     100,
                     0,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1385,7 +1412,7 @@ fn measured_zero_jit_and_wal_verify_but_missing_costs_do_not() {
 
 #[test]
 fn zero_waits_verify_only_the_category_actually_measured() {
-    use culprit_core::{QueryWaitCoverage, telemetry::WaitClass};
+    use culprit_model::waits::{QueryWaitCoverage, WaitClass};
     for (check, class) in [("lock-time", WaitClass::Lock), ("network-wait", WaitClass::Network)] {
         let category = class.category();
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
@@ -1424,7 +1451,7 @@ fn zero_waits_verify_only_the_category_actually_measured() {
                 None,
                 100,
                 0,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1466,7 +1493,7 @@ fn zero_waits_verify_only_the_category_actually_measured() {
                     &previous,
                     100,
                     0,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1518,7 +1545,7 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let finding = before.findings.iter().find(|finding| finding.check == "memory-grant").unwrap();
-    assert_eq!(finding.actionability, culprit_core::Actionability::Information);
+    assert_eq!(finding.actionability, culprit_model::finding::Actionability::Information);
     assert!(finding.queries.is_empty());
     let previous = {
         let report: &culprit_core::Report = &before;
@@ -1530,7 +1557,7 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
             None,
             100,
             0,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -1581,7 +1608,7 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
                 &previous,
                 100,
                 0,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1610,7 +1637,7 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
                 &previous,
                 100,
                 0,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1637,7 +1664,7 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
             culprit_core::analysis::evidence::assess_in(
                 &[missing],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Available
@@ -1651,7 +1678,7 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
             culprit_core::analysis::evidence::assess_in(
                 &[tuning],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Insufficient(_)
@@ -1660,7 +1687,7 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
     s.tuning = Some(Default::default());
     s.notes.push(CollectorNote {
         collector: "tuning".into(),
-        message: culprit_core::LocalizedText::raw("Read 3 recommendations."),
+        message: culprit_model::LocalizedText::raw("Read 3 recommendations."),
         table: None,
     });
     assert!(matches!(
@@ -1672,15 +1699,15 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
             culprit_core::analysis::evidence::assess_in(
                 &[tuning],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Insufficient(_)
     ));
     let outcome = |state, reason: Option<&str>| SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse("missing_indexes").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("missing_indexes").expect("a valid source identifier"),
         state,
-        reason: (reason.map(str::to_string)).map(culprit_core::LocalizedText::raw),
+        reason: (reason.map(str::to_string)).map(culprit_model::LocalizedText::raw),
     };
     s.sources.retain(|o| o.source != "missing_indexes");
     s.sources.push(outcome(SourceState::Partial, Some("Some requests could not be read")));
@@ -1693,7 +1720,7 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
             culprit_core::analysis::evidence::assess_in(
                 &[missing],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Insufficient(_)
@@ -1709,7 +1736,7 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
             culprit_core::analysis::evidence::assess_in(
                 &[missing],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Unavailable(_)
@@ -1727,7 +1754,7 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
             culprit_core::analysis::evidence::assess_in(
                 &[missing],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Available
@@ -1738,19 +1765,19 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
 fn failed_statement_detail_sources_prevent_clean_assessments() {
     use culprit_core::source_id;
     for (measure, source) in [
-        (QueryMeasure::Failures, source_id::QUERY_COSTS),
-        (QueryMeasure::Failures, source_id::QUERY_ERRORS),
-        (QueryMeasure::Planning, source_id::QUERY_COSTS),
-        (QueryMeasure::Jit, source_id::QUERY_COSTS),
-        (QueryMeasure::LogBytes, source_id::QUERY_COSTS),
-        (QueryMeasure::Histograms, source_id::HISTOGRAMS),
+        (QueryMeasure::Failures, culprit_model::coverage::sources::QUERY_COSTS),
+        (QueryMeasure::Failures, culprit_model::coverage::sources::QUERY_ERRORS),
+        (QueryMeasure::Planning, culprit_model::coverage::sources::QUERY_COSTS),
+        (QueryMeasure::Jit, culprit_model::coverage::sources::QUERY_COSTS),
+        (QueryMeasure::LogBytes, culprit_model::coverage::sources::QUERY_COSTS),
+        (QueryMeasure::Histograms, culprit_model::coverage::sources::HISTOGRAMS),
     ] {
         let mut s = snapshot();
         s.histograms = Some(Vec::new());
         s.sources = vec![SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Partial,
-            reason: Some(culprit_core::LocalizedText::raw("Statement detail query timed out.")),
+            reason: Some(culprit_model::LocalizedText::raw("Statement detail query timed out.")),
         }];
         assert!(
             matches!(
@@ -1762,7 +1789,7 @@ fn failed_statement_detail_sources_prevent_clean_assessments() {
                     culprit_core::analysis::evidence::assess_in(
                         &[Requirement::Query(measure)],
                         snapshot,
-                        culprit_core::EngineAccess::admitted(owner),
+                        culprit_model::engine_access::EngineAccess::admitted(owner),
                     )
                 },
                 CheckEvidence::Insufficient(_)
@@ -1774,10 +1801,14 @@ fn failed_statement_detail_sources_prevent_clean_assessments() {
 
 #[test]
 fn negative_wait_assessments_require_the_requested_class_even_when_positive_waits_exist() {
-    use culprit_core::{QueryWaitCoverage, Spread, WaitStat, source_id, telemetry::WaitClass};
+    use culprit_core::{WaitStat, source_id};
+    use culprit_model::{
+        waits::{QueryWaitCoverage, WaitClass},
+        workload::Spread,
+    };
     let mut s = snapshot();
-    crate::check_analysis::record(&mut s, source_id::WORKLOAD, SourceState::Collected, None);
-    crate::check_analysis::record(&mut s, source_id::QUERY_WAITS, SourceState::Collected, None);
+    crate::check_analysis::record(&mut s, culprit_model::coverage::sources::WORKLOAD, SourceState::Collected, None);
+    crate::check_analysis::record(&mut s, culprit_model::coverage::sources::QUERY_WAITS, SourceState::Collected, None);
     let queries = &mut s.workload.as_mut().unwrap().queries;
     queries.truncate(1);
     queries[0].spread = None;
@@ -1794,7 +1825,7 @@ fn negative_wait_assessments_require_the_requested_class_even_when_positive_wait
             culprit_core::analysis::evidence::assess_in(
                 &[requirement],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Insufficient(_)
@@ -1819,7 +1850,7 @@ fn negative_wait_assessments_require_the_requested_class_even_when_positive_wait
                 culprit_core::analysis::evidence::assess_in(
                     &[requirement],
                     snapshot,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                 )
             },
             CheckEvidence::Insufficient(_)
@@ -1831,7 +1862,7 @@ fn negative_wait_assessments_require_the_requested_class_even_when_positive_wait
     query.waits.clear();
     query.waits_coverage.as_mut().unwrap().complete = true;
     assert!(
-        matches!({ let snapshot: &culprit_core::SnapshotDraft = &s; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); culprit_core::analysis::evidence::assess_in(&[requirement], snapshot, culprit_core::EngineAccess::admitted(owner)) }, CheckEvidence::Queries { assessed, reason: None } if assessed.len() == 1)
+        matches!({ let snapshot: &culprit_core::SnapshotDraft = &s; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); culprit_core::analysis::evidence::assess_in(&[requirement], snapshot, culprit_model::engine_access::EngineAccess::admitted(owner)) }, CheckEvidence::Queries { assessed, reason: None } if assessed.len() == 1)
     );
 
     let query = &mut s.workload.as_mut().unwrap().queries[0];
@@ -1847,7 +1878,7 @@ fn negative_wait_assessments_require_the_requested_class_even_when_positive_wait
                 culprit_core::analysis::evidence::assess_in(
                     &[requirement],
                     snapshot,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                 )
             },
             CheckEvidence::Insufficient(_)
@@ -1855,7 +1886,12 @@ fn negative_wait_assessments_require_the_requested_class_even_when_positive_wait
         "a native timer can cover a subset of the lock class"
     );
 
-    crate::check_analysis::record(&mut s, source_id::QUERY_WAITS, SourceState::Partial, Some("Wait source is partial"));
+    crate::check_analysis::record(
+        &mut s,
+        culprit_model::coverage::sources::QUERY_WAITS,
+        SourceState::Partial,
+        Some("Wait source is partial"),
+    );
     assert!(matches!(
         {
             let snapshot: &culprit_core::SnapshotDraft = &s;
@@ -1865,7 +1901,7 @@ fn negative_wait_assessments_require_the_requested_class_even_when_positive_wait
             culprit_core::analysis::evidence::assess_in(
                 &[requirement],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Insufficient(_)
@@ -1874,12 +1910,13 @@ fn negative_wait_assessments_require_the_requested_class_even_when_positive_wait
 
 #[test]
 fn missing_unavailable_and_independent_quantile_populations_never_become_clean_variation_assessments() {
-    use culprit_core::{
+    use culprit_core::source_id;
+    use culprit_model::workload::{
         DistributionPopulation, RuntimeDistribution, RuntimeDistributionIssue, RuntimeDistributionOrigin,
-        RuntimeQuantile, Spread, source_id,
+        RuntimeQuantile, Spread,
     };
     let mut s = snapshot();
-    crate::check_analysis::record(&mut s, source_id::WORKLOAD, SourceState::Collected, None);
+    crate::check_analysis::record(&mut s, culprit_model::coverage::sources::WORKLOAD, SourceState::Collected, None);
     let queries = &mut s.workload.as_mut().unwrap().queries;
     queries.truncate(1);
     queries[0].plans.clear();
@@ -1894,7 +1931,7 @@ fn missing_unavailable_and_independent_quantile_populations_never_become_clean_v
             culprit_core::analysis::evidence::assess_in(
                 &[requirement],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Insufficient(_)
@@ -1914,7 +1951,7 @@ fn missing_unavailable_and_independent_quantile_populations_never_become_clean_v
             culprit_core::analysis::evidence::assess_in(
                 &[requirement],
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
         CheckEvidence::Insufficient(_)
@@ -1931,7 +1968,7 @@ fn missing_unavailable_and_independent_quantile_populations_never_become_clean_v
     };
     s.workload.as_mut().unwrap().queries[0].spread.as_mut().unwrap().distributions.push(observed);
     assert!(
-        matches!({ let snapshot: &culprit_core::SnapshotDraft = &s; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); culprit_core::analysis::evidence::assess_in(&[requirement], snapshot, culprit_core::EngineAccess::admitted(owner)) }, CheckEvidence::Queries { assessed, reason: None } if assessed.len() == 1)
+        matches!({ let snapshot: &culprit_core::SnapshotDraft = &s; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); culprit_core::analysis::evidence::assess_in(&[requirement], snapshot, culprit_model::engine_access::EngineAccess::admitted(owner)) }, CheckEvidence::Queries { assessed, reason: None } if assessed.len() == 1)
     );
     let distribution = &mut s.workload.as_mut().unwrap().queries[0].spread.as_mut().unwrap().distributions[1];
     distribution.p50 = None;
@@ -1950,7 +1987,7 @@ fn missing_unavailable_and_independent_quantile_populations_never_become_clean_v
                 culprit_core::analysis::evidence::assess_in(
                     &[requirement],
                     snapshot,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                 )
             },
             CheckEvidence::Insufficient(_)

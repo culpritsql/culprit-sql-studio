@@ -1,12 +1,16 @@
-use {
-    super::{
-        CollectionDescription, CollectionTarget, CounterUnit, INSTANCE_RESOURCES_SOURCE,
-        MAX_INSTANCE_RESOURCE_GRANT_REQUESTS, MAX_INSTANCE_RESOURCE_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS,
-        MSSQL_PROCESS_CPU_OBJECT, MeasurementValue, MssqlInstanceResourceObservation, NativeCounterSample,
-        NativeCounterSet, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, digest,
-    },
-    crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence},
+use super::{
+    CollectionDescription, INSTANCE_RESOURCES_SOURCE, MAX_INSTANCE_RESOURCE_GRANT_REQUESTS,
+    MAX_INSTANCE_RESOURCE_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS, MSSQL_PROCESS_CPU_OBJECT,
+    MssqlInstanceResourceObservation, SourceObservation, TelemetryRecord,
 };
+use crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    runtime_measurement::MeasurementValue,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessCpuCase {
