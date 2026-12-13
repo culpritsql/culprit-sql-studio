@@ -1702,6 +1702,27 @@ fn unknown_write_or_dead_row_counts_cannot_establish_an_append_only_table() {
 }
 
 #[test]
+fn a_measured_non_time_column_vetoes_a_temporal_sounding_index_key() {
+    let mut snapshot = appended_events();
+    snapshot.columns.push(culprit_model::catalog::ColumnInfo {
+        schema: "public".into(),
+        table: "audit_events".into(),
+        name: "created_at".into(),
+        data_type: "integer".into(),
+        nullable: false,
+        default: None,
+        generated: false,
+        ordinal: 1,
+    });
+    let findings = crate::analysis::checks::test_kit_run(&TableBloatCheck, &snapshot);
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding.id != "table-bloat:brin-candidate:public.audit_events.ix_audit_events_created_at")
+    );
+}
+
+#[test]
 fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin() {
     let s = appended_events();
     let out = crate::analysis::checks::test_kit_run(&TableBloatCheck, &s);
