@@ -250,7 +250,7 @@ impl Reports<'_> {
             }
             None => None,
         };
-        input.bind_saved_owner(ingress);
+        input.bind_redaction(ingress.map(Arc::new));
         Ok(())
     }
 
@@ -611,13 +611,13 @@ impl Reports<'_> {
                     RedactionIngress::for_detached_digest(&self.paths.config, store, source)
                 }
             })
-            .transpose()?;
+            .transpose()?
+            .map(Arc::new);
 
-        current.bind_redaction_tokens(ingress.as_ref());
         if let Some((input, _)) = &mut previous_rebased {
-            input.bind_redaction_tokens(ingress.as_ref());
+            input.bind_redaction(ingress.clone());
         }
-        let masker = ingress.map(IdentityMasker::keyed);
+        current.bind_redaction(ingress);
         let previous = previous_rebased.map(analyze).transpose()?;
         if previous_digest.is_some() {
             // An imported digest has no native proof for a per-index baseline.
@@ -640,7 +640,7 @@ impl Reports<'_> {
         let source = resolve_report(&current, self.roster)?;
         let view = digest_view(&source)?;
         let digest = if let Some(mut baseline) = previous_digest {
-            digest_publication::resolve_prior_ids(&mut baseline, &current, view.snapshot(), masker.as_ref())?;
+            digest_publication::resolve_prior_ids(&mut baseline, &current, view.snapshot())?;
             let mut digest = view.since(&baseline, top, top_queries, engine, plans)?;
             digest_baseline::publish_fixed(&mut digest, self.roster);
             digest
@@ -649,7 +649,7 @@ impl Reports<'_> {
                 previous.as_ref().map(|report| digest_view(&resolve_report(report, self.roster)?)).transpose()?;
             view.digest(previous.as_ref(), top, top_queries, engine, plans)?
         };
-        let digest = with_details_in(&source, &view, digest, masker.as_ref(), previous.as_ref())?;
+        let digest = with_details_in(&source, &view, digest, previous.as_ref())?;
         Ok((digest, current_engine))
     }
 
@@ -834,13 +834,12 @@ fn with_details_in(
     source: &ResolvedReport<'_>,
     view: &DigestView<'_>,
     mut digest: culprit_core::Digest,
-    masker: Option<&IdentityMasker<'_>>,
     previous: Option<&Report>,
 ) -> Result<culprit_core::Digest> {
     for item in &mut digest.top {
         item.detail = Some(export::finding_detail_shared_in(view, &item.id, source.snapshot())?);
     }
-    digest_publication::project(&mut digest, source.wire(), source.snapshot().engine(), masker, previous)?;
+    digest_publication::project(&mut digest, source.wire(), source.snapshot().engine(), previous)?;
     Ok(digest)
 }
 
