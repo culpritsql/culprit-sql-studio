@@ -147,7 +147,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
         let f_facts = f_entry.facts();
         match policy {
             Policy::AbsoluteCost if !f.inactive && f.impact.db_time_share.is_some() => {
-                let Some(w) = s.workload else {
+                let Some(w) = s.statements.workload else {
                     continue;
                 };
                 let Some(mut queries) = s.complete_queries(f_entry) else {
@@ -165,7 +165,9 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                         .filter(|_| f_facts.refine_role == Some(FindingRole::HeavyQuery))
                         .zip(queries.iter().find(|q| q.id == f.subject.name))
                         .and_then(|(share, q)| {
-                            cx.host.title_with_cost.and_then(|render| render(s.position(&q.id)?, share, &cost))
+                            cx.host
+                                .title_with_cost
+                                .and_then(|render| render(s.statements.position(&q.id)?, share, &cost))
                         });
                     let direct = matches!(
                         f_facts.refine_role,

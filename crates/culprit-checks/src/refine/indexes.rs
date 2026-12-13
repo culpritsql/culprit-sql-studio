@@ -98,7 +98,7 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                     .queries
                     .iter()
                     .map(|r| {
-                        let plan = admitted_query_plan(s.query(&r.id)?, cx.plans)?;
+                        let plan = admitted_query_plan(s.statements.query(&r.id)?, cx.plans)?;
                         let hint = plan.index_hints.iter().find(|h| {
                             h.target.as_ref().and_then(|name| relation_target_in(&s.server.database, name)).is_some_and(
                                 |(schema, relation)| {
@@ -123,7 +123,9 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                     .map(|into| Action::Move { into, missing_plan_node: false })
             }
             Policy::AutomaticForeignKey if f_facts.cause == Some(FindingCause::AutomaticIndex) => {
-                let Some(positions) = f.queries.iter().map(|r| s.position(&r.id)).collect::<Option<Vec<_>>>() else {
+                let Some(positions) =
+                    f.queries.iter().map(|r| s.statements.position(&r.id)).collect::<Option<Vec<_>>>()
+                else {
                     continue;
                 };
                 let built: Vec<_> = f
@@ -131,7 +133,7 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                     .iter()
                     .zip(&positions)
                     .filter_map(|(r, &position)| {
-                        let plan = admitted_query_plan(&s.queries()[position], cx.plans)?;
+                        let plan = admitted_query_plan(&s.statements.queries()[position], cx.plans)?;
                         let b = culprit_plans::insights::engine_built_indexes(plan)
                             .into_iter()
                             .find(|b| Some(b.node) == r.plan_node)?;
