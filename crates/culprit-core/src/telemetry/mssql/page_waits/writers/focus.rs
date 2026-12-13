@@ -27,7 +27,7 @@ impl PageWaitWriterFocus {
         waiter.is_valid() && WriterSelection::accepts_waiter(waiter.participant().request_origin(), &waiter.resource)
     }
 
-    fn selection(&self) -> Option<WriterSelection<'_>> {
+    fn native_selection(&self) -> Option<WriterSelection<'_>> {
         if !self.waiter.is_valid() {
             return None;
         }
@@ -44,11 +44,11 @@ impl PageWaitWriterFocus {
     }
 
     pub fn is_valid(&self) -> bool {
-        self.selection().is_some()
+        self.native_selection().is_some()
     }
 
     pub fn key(&self) -> Result<String> {
-        self.selection().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        self.native_selection().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         self.encoded_key()
     }
 
@@ -81,11 +81,11 @@ impl PageWaitWriterFocus {
             && source.partition == self.waiter.participant().partition
             && source.captured_range().is_ok_and(|range| range.scope_id == reference.source_scope_id)
             && crate::telemetry::page_wait_fits_source(row, source)
-            && self.selection().is_some_and(|selected| selected.matches_page(row))
+            && self.native_selection().is_some_and(|selected| selected.matches_page(row))
     }
 
     pub fn accepts_observation(&self, context: &NativeReadContext, row: &PageWaitWriterObservation) -> bool {
-        self.selection().is_some_and(|selected| {
+        self.native_selection().is_some_and(|selected| {
             self.encoded_key().is_ok_and(|key| key == row.focus_key) && selected.accepts_observation(context, row)
         })
     }
