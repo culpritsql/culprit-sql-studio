@@ -46,6 +46,40 @@ fn resource_projection_distinguishes_subject_usage_from_shared_context_without_c
 }
 
 #[test]
+fn portable_resource_readback_rejects_missing_or_contradictory_subject_claims() {
+    use culprit_core::telemetry::publication::decode_record;
+    use culprit_model::{ErrorDetail, error_detail::DeliveryProblem};
+    use culprit_protocol::DecodedProjection;
+
+    let (manifest, row) = crate::capture_fixtures::fixture();
+    let TelemetryRecord::ResourceSample(ResourceSampleRecord::Portable(mut sample)) = row.record else {
+        panic!("portable resource fixture")
+    };
+    let mut shared = sample.metrics[0].clone();
+    shared.scope = culprit_model::MeasurementScope::Server;
+    shared.limit_basis = ResourceLimitBasis::InstanceLimit;
+    sample.metrics.push(shared);
+    let record = TelemetryRecord::from(sample);
+    let projection = project_record(&record, &manifest.source).unwrap();
+    let values = serde_json::to_value(projection).unwrap();
+    assert_eq!(values["NativeSample"], Value::Null);
+    let read = |input: &Value| decode_record(&manifest.source, record.stream(), input.as_object().unwrap());
+    let DecodedProjection::Record(restored) = read(&values).unwrap() else { panic!() };
+    assert_eq!(*restored, record);
+    for (index, claim) in [(0, Some(json!(false))), (1, Some(json!(true))), (0, Some(Value::Null)), (1, None)] {
+        let mut altered = values.clone();
+        let metric = altered["Metrics"][index].as_object_mut().unwrap();
+        if let Some(claim) = claim {
+            metric.insert("describes_subject".into(), claim);
+        } else {
+            metric.remove("describes_subject");
+        }
+        let Err(error) = read(&altered) else { panic!("accepted a false or absent metric subject claim") };
+        assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    }
+}
+
+#[test]
 fn admission_resource_details_keep_exact_native_counters_and_the_original_receipt_refuses_changed_values() {
     let roster = culprit_portable_roster::builtin_roster();
 

@@ -33,9 +33,10 @@ impl Runtime {
         .append_to(output)
     }
 
-    pub fn decode<PageStatistics: DeserializeOwned>(
-        values: &Map<String, Value>,
-    ) -> Result<Decoded<RuntimeMeasurement<PageStatistics>>> {
+    pub fn decode<PageStatistics>(values: &Map<String, Value>) -> Result<Decoded<RuntimeMeasurement<PageStatistics>>>
+    where
+        RuntimeMeasurement<PageStatistics>: DeserializeOwned,
+    {
         let row = Self::read(values);
         Ok(measurement(json!({
             "key": measurement_key(values)?,
