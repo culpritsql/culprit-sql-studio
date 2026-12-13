@@ -30,6 +30,7 @@ pub(crate) fn cancel_incident_history(
 }
 #[tauri::command]
 pub(crate) async fn open_incident_history(
+    ws: crate::commands::workspace::Ws<'_>,
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     requests: State<'_, HistoryImports>,
@@ -63,7 +64,7 @@ pub(crate) async fn open_incident_history(
                     let guard = OperationGuard::new(culprit_workspace::incident_history::HISTORY_IMPORT_TIMEOUT)?;
                     let operation = guard.handle();
                     let worker_language = language.clone();
-                    let work = culprit_workspace::run_blocking(move || {
+                    let work = ws.blocking().run(move || {
                         let _permit = permit;
                         operation.check()?;
                         worker_language.run(|| culprit_workspace::incident_history::import_file(&path, &operation))

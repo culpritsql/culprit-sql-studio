@@ -38,6 +38,7 @@ pub(crate) struct QueryLog<'a> {
 }
 
 pub(crate) struct Scan<'a> {
+    blocking: &'a crate::BlockingPool,
     dir: PathBuf,
     checks: &'a [Arc<dyn Check>],
     roster: &'a Arc<culprit_core::Roster>,
@@ -66,12 +67,13 @@ struct SharedEvidence {
 impl<'a> Scan<'a> {
     /// Start the clock before authentication, as the public scan operation always has.
     pub fn begin(
+        blocking: &'a crate::BlockingPool,
         dir: PathBuf,
         checks: &'a [Arc<dyn Check>],
         roster: &'a Arc<culprit_core::Roster>,
         engine: culprit_core::ResolvedEngine,
     ) -> Self {
-        Self { dir, checks, roster, engine, started: Instant::now(), taken_at: chrono::Utc::now() }
+        Self { blocking, dir, checks, roster, engine, started: Instant::now(), taken_at: chrono::Utc::now() }
     }
 
     /// Finish native enrichment and return only facts. Analysis and persistence receive no provider.
@@ -101,13 +103,15 @@ impl<'a> Scan<'a> {
             .chain(populations.iter())
             .map(|snapshot| snapshot.options.as_ref().and_then(|options| options.workload_population.clone()))
             .collect::<Vec<_>>();
-        let previous = crate::run_blocking(move || {
-            selectors
-                .iter()
-                .map(|population| reports::latest_selected_summary(&summary_dir, None, population.as_ref()))
-                .collect::<Result<Vec<_>>>()
-        })
-        .await?;
+        let previous = self
+            .blocking
+            .run(move || {
+                selectors
+                    .iter()
+                    .map(|population| reports::latest_selected_summary(&summary_dir, None, population.as_ref()))
+                    .collect::<Result<Vec<_>>>()
+            })
+            .await?;
         let since = previous
             .iter()
             .map(|previous| previous.as_ref().map(|summary| summary.taken_at.clone()))
@@ -183,7 +187,7 @@ impl<'a> Scan<'a> {
                 self.prepare(snapshot, name, &selected, &evidence, previous)
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(CollectedPopulationScan { requested, populations, catalog })
+        Ok(CollectedPopulationScan { blocking: self.blocking.clone(), requested, populations, catalog })
     }
 
     fn stamp(&self, snapshot: &mut Snapshot, name: &str) -> Result<()> {
@@ -227,6 +231,7 @@ impl<'a> Scan<'a> {
 
 /// The native owner has completed before any of these independent inputs can be analyzed or persisted.
 pub(crate) struct CollectedPopulationScan {
+    blocking: crate::BlockingPool,
     requested: CollectedScan,
     populations: Vec<CollectedScan>,
     catalog: Option<RuntimePopulationCatalog>,
@@ -271,29 +276,33 @@ impl CollectedPopulationScan {
         secrets: Arc<dyn crate::secrets::SecretStore>,
     ) -> Result<PopulationReports> {
         crate::RequestOperation::expect_reports(1 + self.populations.len());
-        crate::run_blocking(move || {
-            let ingress =
-                crate::redaction_ingress::RedactionIngress::for_connection(&config, secrets.as_ref(), &route.stored)?;
-            let requested = self.requested.prepare(&ingress)?;
-            let mut populations = Vec::with_capacity(self.populations.len());
-            for population in self.populations {
-                let prepared = population.prepare(&ingress);
-                let failed = prepared.is_err();
-                populations.push(prepared);
-                if failed {
-                    break;
+        self.blocking
+            .run(move || {
+                let ingress = crate::redaction_ingress::RedactionIngress::for_connection(
+                    &config,
+                    secrets.as_ref(),
+                    &route.stored,
+                )?;
+                let requested = self.requested.prepare(&ingress)?;
+                let mut populations = Vec::with_capacity(self.populations.len());
+                for population in self.populations {
+                    let prepared = population.prepare(&ingress);
+                    let failed = prepared.is_err();
+                    populations.push(prepared);
+                    if failed {
+                        break;
+                    }
                 }
-            }
-            let _lock = routes.lock_current(&route)?;
-            let requested = requested.publish(&route.stored)?;
-            // A later population's preparation can fail after earlier reports are ready.
-            let populations = populations
-                .into_iter()
-                .map(|prepared| prepared.and_then(|prepared| prepared.publish(&route.stored)))
-                .collect::<Result<Vec<_>>>()?;
-            Ok(PopulationReports { requested, populations, catalog: self.catalog })
-        })
-        .await
+                let _lock = routes.lock_current(&route)?;
+                let requested = requested.publish(&route.stored)?;
+                // A later population's preparation can fail after earlier reports are ready.
+                let populations = populations
+                    .into_iter()
+                    .map(|prepared| prepared.and_then(|prepared| prepared.publish(&route.stored)))
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(PopulationReports { requested, populations, catalog: self.catalog })
+            })
+            .await
     }
 }
 
@@ -495,6 +504,7 @@ mod tests {
         rejected.identity =
             Some(DatabaseIdentity::server(engine_ids::MYSQL, "orders", "fixture.example.test", 3306, None));
         let scan = CollectedPopulationScan {
+            blocking: Default::default(),
             requested: prepare(requested),
             populations: vec![prepare(rejected)],
             catalog: None,

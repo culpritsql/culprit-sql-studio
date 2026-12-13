@@ -1100,23 +1100,25 @@ impl CulpritMcp {
                     return Ok(self.authorized_result(&source, &a.connection, Ok(published))?);
                 }
                 let server = self.clone();
-                culprit_workspace::run_blocking(move || {
-                    receipt.admit().map_err(ToolFailure::into_error)?;
-                    let source = server.start_agent_read(&connections, &a.connection)?;
-                    let report = server.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
-                    let report = culprit_workspace::resolve_report(&report, server.roster())?;
-                    let policy = server.publication_sql(&source, &a.connection)?;
-                    let masker = source.identity_masker();
-                    let projected =
-                        culprit_workspace::presentation::waits::wire::report_in_with(&report, policy, &masker);
-                    #[cfg(test)]
-                    if let Some(probe) = &server.saved_report_probe {
-                        probe();
-                    }
-                    server.authorized_result(&source, &a.connection, projected)
-                })
-                .await
-                .map_err(Into::into)
+                self.ws
+                    .blocking()
+                    .run(move || {
+                        receipt.admit().map_err(ToolFailure::into_error)?;
+                        let source = server.start_agent_read(&connections, &a.connection)?;
+                        let report = server.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
+                        let report = culprit_workspace::resolve_report(&report, server.roster())?;
+                        let policy = server.publication_sql(&source, &a.connection)?;
+                        let masker = source.identity_masker();
+                        let projected =
+                            culprit_workspace::presentation::waits::wire::report_in_with(&report, policy, &masker);
+                        #[cfg(test)]
+                        if let Some(probe) = &server.saved_report_probe {
+                            probe();
+                        }
+                        server.authorized_result(&source, &a.connection, projected)
+                    })
+                    .await
+                    .map_err(Into::into)
             }),
             Some(ToolId::Verify) => tool_task(move || async move {
                 let a: VerifyArgs = input.decode()?;
@@ -1149,10 +1151,10 @@ impl CulpritMcp {
                 let server = self.clone();
                 let client = client.to_owned();
                 let tool = tool.to_owned();
-                culprit_workspace::run_blocking(move || {
-                    Ok(server.dispatch_saved(&client, &tool, ToolCall { input, connections }))
-                })
-                .await?
+                self.ws
+                    .blocking()
+                    .run(move || Ok(server.dispatch_saved(&client, &tool, ToolCall { input, connections })))
+                    .await?
             }),
         }
     }

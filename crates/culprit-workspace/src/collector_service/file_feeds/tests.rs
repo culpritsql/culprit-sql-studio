@@ -33,6 +33,7 @@ impl Fixture {
             decoder: Decoder::Postgres(postgres::Format::Json),
         };
         let feed = BoundFeed {
+            blocking: Default::default(),
             config,
             resource,
             route_revision: digest(b"saved-route"),

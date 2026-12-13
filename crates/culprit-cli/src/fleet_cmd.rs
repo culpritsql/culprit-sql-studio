@@ -31,7 +31,7 @@ pub(crate) struct FleetArgs {
     pub(crate) identity: AzureIdentityArgs,
 }
 pub(crate) async fn run(ws: &Workspace, args: FleetArgs, out: &Out) -> Result<u8> {
-    let inventory = read_inventory(&args.inventory).await?;
+    let inventory = read_inventory(ws.blocking(), &args.inventory).await?;
     inventory.validate(&args.shard)?;
     let journal = FleetJournal::open(&args.state, &inventory, &args.shard).await?;
     let mut outbox = Outbox::open(ws.shared_roster(), &args.outbox)?;
@@ -48,12 +48,14 @@ pub(crate) async fn run(ws: &Workspace, args: FleetArgs, out: &Out) -> Result<u8
     .await?;
     Ok(if summary.incomplete > 0 { 2 } else { 0 })
 }
-async fn read_inventory(path: &Path) -> Result<FleetInventory> {
+async fn read_inventory(blocking: &culprit_workspace::BlockingPool, path: &Path) -> Result<FleetInventory> {
     let path = path.to_path_buf();
-    let bytes = culprit_workspace::run_blocking(move || {
-        culprit_admission::durable_fs::read_regular_bounded(&path, MAX_INVENTORY_BYTES).map_err(|_| invalid_inventory())
-    })
-    .await?;
+    let bytes = blocking
+        .run(move || {
+            culprit_admission::durable_fs::read_regular_bounded(&path, MAX_INVENTORY_BYTES)
+                .map_err(|_| invalid_inventory())
+        })
+        .await?;
     serde_json::from_slice(&bytes).map_err(|_| invalid_inventory())
 }
 fn invalid_inventory() -> Error {

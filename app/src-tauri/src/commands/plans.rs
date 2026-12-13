@@ -128,20 +128,21 @@ async fn parse_plan_in(
     installed: &'static [culprit_model::plan::PlanRegistration<AnyNativePlan, ExtendedEventsBatch>],
     observe: impl FnMut(PlanReadStep, &'static PlanPolicy) + Send + 'static,
 ) -> Result<PresentedJson> {
-    culprit_workspace::run_blocking(move || {
-        lang.current().run(|| {
-            let plan = culprit_plans::read_plan_in(
-                &text,
-                PlanSource::Detect,
-                true,
-                PlanScope { registrations: installed, admission: Some(ws.roster()) },
-                observe,
-            )
-            .map_err(PlanReadError::into_error)?;
-            granted(ws.roster(), &plan)
+    ws.blocking()
+        .run(move || {
+            lang.current().run(|| {
+                let plan = culprit_plans::read_plan_in(
+                    &text,
+                    PlanSource::Detect,
+                    true,
+                    PlanScope { registrations: installed, admission: Some(ws.roster()) },
+                    observe,
+                )
+                .map_err(PlanReadError::into_error)?;
+                granted(ws.roster(), &plan)
+            })
         })
-    })
-    .await
+        .await
 }
 /// Each recorded source supplies statistics for only its own plan side.
 #[tauri::command]
@@ -178,15 +179,16 @@ pub(crate) async fn export_plan(
 ) -> Result<ExportFile> {
     let ws = ws.inner().clone();
     let lang = lang.inner().clone();
-    culprit_workspace::run_blocking(move || {
-        lang.current().run(|| {
-            let scope = plan_io::scope(ws.roster());
-            let plan = scope.rebuild_returned(WireShape::returned(plan.get())?)?;
-            let plan = ws.plan_view(&plan)?;
-            ws.export_plan_in(plan, &title, format, &options)
+    ws.blocking()
+        .run(move || {
+            lang.current().run(|| {
+                let scope = plan_io::scope(ws.roster());
+                let plan = scope.rebuild_returned(WireShape::returned(plan.get())?)?;
+                let plan = ws.plan_view(&plan)?;
+                ws.export_plan_in(plan, &title, format, &options)
+            })
         })
-    })
-    .await
+        .await
 }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

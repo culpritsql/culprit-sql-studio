@@ -140,7 +140,7 @@ pub use import::{
     ImportCandidate, ImportRequest, ImportScan, ImportSelection, ImportSkipReason, ImportSource, SkippedImport,
 };
 pub use marks::Mark;
-pub use operation::run_blocking;
+pub use operation::BlockingPool;
 mod request_operation;
 #[cfg(feature = "collector")]
 pub use provider_registration::{ProfileSourceFactory, RecipeQualificationFactory, RecipeQualificationIssuer};
@@ -216,6 +216,7 @@ enum SecretBinding {
 }
 
 pub struct Workspace {
+    blocking: BlockingPool,
     roster: Arc<culprit_core::Roster>,
     #[cfg(feature = "evidence")]
     warehouse: warehouse_connections::WarehouseConnections,
@@ -305,6 +306,7 @@ impl Workspace {
         #[cfg(feature = "evidence")]
         let warehouse = warehouse_connections::WarehouseConnections::new(paths.config.clone(), roster.clone());
         Workspace {
+            blocking: BlockingPool::default(),
             roster,
             #[cfg(feature = "evidence")]
             warehouse,
@@ -361,8 +363,14 @@ impl Workspace {
         }
     }
 
+    /// Shared admission for this workspace's bounded background work, including its front doors.
+    pub fn blocking(&self) -> &BlockingPool {
+        &self.blocking
+    }
+
     pub fn reports(&self) -> Reports<'_> {
         reporting::Reports {
+            blocking: self.blocking().clone(),
             paths: &self.paths,
             store: &self.store,
             roster: &self.roster,
@@ -691,7 +699,7 @@ impl Workspace {
         let query_log = query_log.or(saved).or(found);
         // Once the log is linked, setup and settlement errors belong to the same successor.
         let outcome = async {
-            let scan = scan::Scan::begin(report_dir, &self.extra_checks, &self.roster, engine);
+            let scan = scan::Scan::begin(self.blocking(), report_dir, &self.extra_checks, &self.roster, engine);
             let mut operation = connections.source_operation_on(route, observation).await?;
             let opened = connections.normal_provider_on(route, engine, operation.observation()).await;
             let provider = match opened {

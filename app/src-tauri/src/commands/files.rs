@@ -7,14 +7,15 @@ use culprit_workspace::ConnectionInfo;
 use tauri::AppHandle;
 
 #[tauri::command]
-pub(crate) async fn save_file(lang: AppLang<'_>, name: String, contents: String) -> Result<String> {
+pub(crate) async fn save_file(ws: Ws<'_>, lang: AppLang<'_>, name: String, contents: String) -> Result<String> {
     let language = lang.current();
-    culprit_workspace::run_blocking(move || {
-        language.run(|| {
-            culprit_workspace::files::save_to_downloads(&name, &contents).map(|path| path.display().to_string())
+    ws.blocking()
+        .run(move || {
+            language.run(|| {
+                culprit_workspace::files::save_to_downloads(&name, &contents).map(|path| path.display().to_string())
+            })
         })
-    })
-    .await
+        .await
 }
 /// Copy a picture of part of the window to the clipboard as PNG; nothing is written to disk.
 #[tauri::command]

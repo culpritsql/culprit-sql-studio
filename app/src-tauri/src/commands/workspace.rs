@@ -27,7 +27,7 @@ pub(crate) async fn blocking_workspace<T: Send + 'static>(
     language: LanguageContext,
     update: impl FnOnce(&Workspace) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    culprit_workspace::run_blocking(move || language.run(|| update(&ws))).await
+    ws.blocking().run(move || language.run(|| update(&ws))).await
 }
 
 #[cfg(test)]

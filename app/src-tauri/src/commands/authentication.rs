@@ -16,10 +16,10 @@ pub(crate) fn cancel_sign_in(ws: Ws) {
     ws.connections().cancel_sign_in();
 }
 #[tauri::command]
-pub(crate) async fn open_sign_in_page(sign_in: State<'_, SignIn>, lang: AppLang<'_>) -> Result<()> {
+pub(crate) async fn open_sign_in_page(ws: Ws<'_>, sign_in: State<'_, SignIn>, lang: AppLang<'_>) -> Result<()> {
     let pending = Arc::clone(&sign_in.0);
     let language = lang.current();
-    culprit_workspace::run_blocking(move || language.run(|| sign_in_page::open_pending(&pending))).await
+    ws.blocking().run(move || language.run(|| sign_in_page::open_pending(&pending))).await
 }
 pub(crate) fn on_sign_in(handle: &AppHandle, event: SignInEvent) {
     if let Some(state) = handle.try_state::<SignIn>()

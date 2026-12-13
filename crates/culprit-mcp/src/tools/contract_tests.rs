@@ -943,6 +943,7 @@ async fn with_saturated_pool(name: &str, future: impl std::future::Future<Output
 
 #[derive(Default)]
 struct TwoWorkerReads {
+    blocking: culprit_workspace::BlockingPool,
     first_complete: tokio::sync::Notify,
     next: tokio::sync::Notify,
 }
@@ -953,10 +954,10 @@ impl culprit_workspace::LocalCaptureReader for TwoWorkerReads {
     }
     fn analyze<'a>(&'a self, _: culprit_workspace::LocalCaptureRequest<'a>) -> culprit_workspace::LocalCaptureTask<'a> {
         Box::pin(async move {
-            culprit_workspace::run_blocking(|| Ok(())).await?;
+            self.blocking.run(|| Ok(())).await?;
             self.first_complete.notify_one();
             self.next.notified().await;
-            culprit_workspace::run_blocking(|| Err(DeliveryProblem::Integrity.error())).await
+            self.blocking.run(|| Err(DeliveryProblem::Integrity.error())).await
         })
     }
 }
@@ -968,7 +969,7 @@ async fn round_three_worker_refusals_precede_receipts() {
     add_shop(&server);
     // The test reader takes an original observation ID. Stats accepts only a scoped token.
     server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
-    let reader = std::sync::Arc::new(TwoWorkerReads::default());
+    let reader = std::sync::Arc::new(TwoWorkerReads { blocking: server.ws.blocking().clone(), ..Default::default() });
     let nested_server = server.clone().with_local_captures(reader.clone());
     let args = json!({"connection":"shop","analysis":"page_server_reads","observation_id":"a".repeat(32)});
     let mut nested = Box::pin(nested_server.handle("nested", LOCAL_CAPTURE_TOOL, args.as_object().unwrap().clone()));
@@ -977,7 +978,7 @@ async fn round_three_worker_refusals_precede_receipts() {
     for _ in 0..2 {
         let (entered, started) = tokio::sync::oneshot::channel();
         let (release, wait) = std::sync::mpsc::channel::<()>();
-        let task = tokio::spawn(culprit_workspace::run_blocking(move || {
+        let task = tokio::spawn(server.ws.blocking().run(move || {
             entered.send(()).unwrap();
             let _ = wait.recv();
             Ok(())

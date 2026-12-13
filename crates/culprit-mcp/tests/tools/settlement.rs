@@ -51,12 +51,12 @@ async fn audit_row(ws: &Workspace) -> culprit_workspace::AuditEntry {
 }
 
 // Both bounded slots entering after the request guarantees its detached blocking code has also retired.
-async fn drain_workers() {
+async fn drain_workers(ws: &Workspace) {
     let mut workers = Vec::new();
     for _ in 0..2 {
         let (entered, ready) = tokio::sync::oneshot::channel();
         let (release, wait) = std::sync::mpsc::channel::<()>();
-        let task = tokio::spawn(culprit_workspace::run_blocking(move || {
+        let task = tokio::spawn(ws.blocking().run(move || {
             let _ = entered.send(());
             let _ = wait.recv_timeout(Duration::from_secs(5));
             Ok(())
@@ -107,7 +107,7 @@ async fn dropped_scan_and_verify_audit_the_actual_report_commit() {
                 drop(release);
             }
             let row = audit_row(&f.ws).await;
-            drain_workers().await;
+            drain_workers(&f.ws).await;
             assert_eq!(count(), before + usize::from(committed), "{name}");
             assert_eq!(row.tool, name);
             if committed {
