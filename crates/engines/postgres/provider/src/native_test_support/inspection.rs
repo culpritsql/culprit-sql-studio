@@ -8,10 +8,10 @@ pub use crate::{
         replication::acquire as read_replication,
     },
     probe::probe,
-    telemetry::activity::reader::capture as capture_activity,
     trust::begin,
     wire::connector,
 };
+pub use culprit_postgres_knowledge::reads::activity::capture as capture_activity;
 pub async fn statement_workload(
     reader: &mut impl crate::read::QueryRead,
     probe: &crate::probe::Probe,

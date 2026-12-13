@@ -1,22 +1,21 @@
 //! One held PostgreSQL session brackets the unfiltered client population with metadata and member probes.
-use crate::native::{
+use super::native::{
     local_context::{self, Context},
     metadata,
 };
-use culprit_model::{Error, ErrorCode, MeasurementScope, Result, StateSourceCoverage, t};
-use culprit_pgwire_host::{Connector, NativeRead, QueryRead, ReadSession};
-use culprit_postgres_knowledge::{
+use crate::{
     family::{
         activity::query_for_version,
         activity_point::{BackendPoint, acquire},
     },
     transaction_metadata::native_wait_class,
 };
+use culprit_model::{Error, ErrorCode, MeasurementScope, Result, StateSourceCoverage, t};
+use culprit_protocol::text_query::{QueryRead, ReadBinding};
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown,
+    CollectionBudget, CollectionStop,
     activity::{ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
 };
-use culprit_read::{ClientReadMetrics, NativeFrozenCapture, NativeProfileGuard};
 
 const MAX_BASELINE_ROWS: u32 = 500;
 const MAX_BASELINE_QUERIES: u32 = 6; // Owned setup, two database/member bounds and one Activity projection.
@@ -29,82 +28,13 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget.total_timeout_ms = budget.total_timeout_ms.min(5_000);
     budget
 }
-pub struct ActivityReader<R = ReadSession> {
-    io: R,
-    host: String,
-    port: u16,
-    budget: CollectionBudget,
-    profile: Option<NativeProfileGuard>,
-    required_major: Option<u32>,
-    observed: Option<NativeReadContext>,
-}
-impl ActivityReader {
-    pub(crate) fn new(
-        connector: Connector,
-        budget: CollectionBudget,
-        profile: Option<NativeProfileGuard>,
-        required_major: Option<u32>,
-    ) -> Self {
-        let host = connector.host.clone();
-        let port = connector.port;
-        let mut io = ReadSession::new(connector, budget.clone());
-        if let Some(guard) = &profile {
-            io = io.with_profile(guard.clone());
-        }
-        Self { io, host, port, budget, profile, required_major, observed: None }
-    }
-}
-#[cfg(any(test, feature = "native-test-support"))]
-impl<R> ActivityReader<R> {
-    pub fn fixture(io: R, budget: CollectionBudget) -> Self {
-        Self {
-            io,
-            host: "fixture.invalid".into(),
-            port: 9,
-            budget,
-            profile: None,
-            required_major: None,
-            observed: None,
-        }
-    }
-}
-#[async_trait::async_trait]
-impl<R: NativeRead> NativeFrozenCapture for ActivityReader<R> {
-    type Frame = ActivityFrame<BackendPoint>;
-    type Work = ClientReadMetrics;
-    async fn observe(&mut self) -> Result<Self::Frame> {
-        let frame =
-            capture(&mut self.io, &self.host, self.port, &self.budget, self.profile.as_ref(), self.required_major)
-                .await?;
-        self.observed = Some(frame.context.clone());
-        Ok(frame)
-    }
-    async fn verify(&mut self) -> Result<bool> {
-        let Some(context) = &self.observed else {
-            return Ok(false);
-        };
-        if let Some(profile) = &self.profile {
-            profile.verify_final(context, self.io.connection_generation())?;
-        }
-        Ok(true)
-    }
-    fn query_count(&self) -> u32 {
-        self.io.queries()
-    }
-    fn read_metrics(&self) -> Option<ClientReadMetrics> {
-        self.io.metrics()
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.io.close().await
-    }
-}
 
 pub async fn capture<R: QueryRead>(
     reader: &mut R,
     host: &str,
     port: u16,
     budget: &CollectionBudget,
-    profile: Option<&NativeProfileGuard>,
+    profile: Option<&dyn ReadBinding>,
     required_major: Option<u32>,
 ) -> Result<ActivityFrame<BackendPoint>> {
     if let Some(profile) = profile {
