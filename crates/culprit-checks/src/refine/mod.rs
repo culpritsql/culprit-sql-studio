@@ -1450,6 +1450,22 @@ mod tests {
     }
 
     #[test]
+    fn ambiguous_tables_are_neither_unique_write_targets_nor_absent_tables() {
+        let (server, table, workload) = statement_fixture();
+        let mut other = table.clone();
+        other.schema = "archive".into();
+        let tables = [table, other];
+        let snapshot = RefineSnapshot::new(&server, &tables, &[], None, "", Some(&workload), &[]);
+        let index = TableCatalogIndex::build(&tables, &DOUBLE_GRAMMAR);
+        assert_eq!(index.find_target("orders", &DOUBLE_GRAMMAR), None);
+        assert_eq!(index.find_target("public.orders", &DOUBLE_GRAMMAR), Some(0));
+        assert_eq!(index.find_target("archive.orders", &DOUBLE_GRAMMAR), Some(1));
+        assert!(
+            !try_table_gone_indexed(&snapshot, &index, "orders", &DOUBLE_GRAMMAR, &[&workload.queries[0]]).unwrap()
+        );
+    }
+
+    #[test]
     fn refinement_positions_preserve_the_first_query_and_reject_missing_links() {
         let (server, _, mut workload) = statement_fixture();
         let mut later = workload.queries[0].clone();
