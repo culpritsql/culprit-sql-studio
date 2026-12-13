@@ -1,16 +1,16 @@
 //! Supply admitted relation, plan, and counter evidence to the portable foreign-key rule.
-#[cfg(test)]
-use super::EngineId;
 use super::{
     Capability, Category, CheckInfo, Finding, IndexStat, IndexWriteCost, NewIndexAdvice, QueryStat, Snapshot,
     check_query_plan, counter_days, counter_days_for_rate, counters_measure_a_day_in, index_write_cost, query_impact,
     severity_for_impact, since_phrase_in, watched_long_enough_in,
 };
-use crate::ForeignKey;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::plan_presentation::PlanInput;
 use culprit_checks::indexes::foreign_keys as portable;
 use culprit_checks::indexes::scan_heavy::QueryImpact as PortableImpact;
+#[cfg(test)]
+use culprit_model::EngineId;
+use culprit_model::catalog::ForeignKey;
 use culprit_model::catalog::IndexStat as PortableIndex;
 use culprit_model::t;
 use culprit_model::workload::QueryStat as PortableQuery;
@@ -41,17 +41,20 @@ check!(
     evidence = &[Evidence::IndexCatalog, Evidence::ForeignKeys],
 );
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &culprit_check_kit::Scan<'_>,
+) -> culprit_model::error::Result<Vec<Finding>> {
     let check = bind_foreign_keys(source, scan.base())?;
     Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
 }
 
 pub(crate) fn bind_foreign_keys<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    base: &'a crate::SnapshotBase,
-) -> crate::Result<portable::ForeignKeyCheck<'a, impl portable::Measurements<'a>>> {
+    base: &'a culprit_model::SnapshotBase,
+) -> culprit_model::error::Result<portable::ForeignKeyCheck<'a, impl portable::Measurements<'a>>> {
     let snapshot = source.wire();
-    let access = crate::EngineAccess::admitted(source.engine());
+    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     let days = counter_days(snapshot);
     let counters = portable::CounterEvidence {
@@ -76,7 +79,7 @@ pub(crate) fn bind_foreign_keys<'a>(
     ))
 }
 
-fn foreign_key_words(profile: &crate::Profile) -> portable::ForeignKeyWords {
+fn foreign_key_words(profile: &culprit_model::Profile) -> portable::ForeignKeyWords {
     use culprit_sqlite_knowledge::foreign_key_words as sqlite;
     portable::ForeignKeyWords {
         explain: if profile.plan_omits_filter_predicates() { sqlite::explain } else { explain },
@@ -92,9 +95,9 @@ fn explain(n: usize, query: &str, child: &str, index: &str) -> String {
 
 struct ForeignKeys<'a> {
     snapshot: &'a Snapshot,
-    access: crate::EngineAccess,
-    plans: crate::CheckPlans<'a>,
-    base: &'a crate::SnapshotBase,
+    access: culprit_model::engine_access::EngineAccess,
+    plans: culprit_model::engine_access::CheckPlans<'a>,
+    base: &'a culprit_model::SnapshotBase,
 }
 
 impl<'a> ForeignKeys<'a> {
@@ -163,11 +166,11 @@ impl<'a> portable::Measurements<'a> for ForeignKeys<'a> {
     }
 }
 
-fn generated_index_name(key: &ForeignKey, profile: &crate::Profile) -> String {
+fn generated_index_name(key: &ForeignKey, profile: &culprit_model::Profile) -> String {
     portable::generated_index_name(key, profile)
 }
 
-pub(crate) fn unindexed_fk_finding_id(key: &ForeignKey) -> Option<crate::FindingId> {
+pub(crate) fn unindexed_fk_finding_id(key: &ForeignKey) -> Option<culprit_model::FindingId> {
     portable::unindexed_fk_finding_id(&declared_id(), key)
 }
 
@@ -175,7 +178,7 @@ pub(crate) fn unindexed_fk_finding_id(key: &ForeignKey) -> Option<crate::Finding
 pub(crate) fn parent_never_deletes_in(
     snapshot: &Snapshot,
     key: &ForeignKey,
-    access: crate::EngineAccess,
+    access: culprit_model::engine_access::EngineAccess,
 ) -> Option<String> {
     let parent = snapshot.table(&key.ref_schema, &key.ref_table).map(|row| (row.deletes, row.updates));
     portable::parent_quiet(parent, key, watched_long_enough_in(snapshot, access.profile()))
@@ -192,7 +195,7 @@ pub(crate) fn unindexed_fk(snapshot: &Snapshot) -> Vec<Finding> {
         super::diagnosis::run_registered(
             ID,
             snapshot,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
     }
@@ -201,7 +204,7 @@ pub(crate) fn unindexed_fk(snapshot: &Snapshot) -> Vec<Finding> {
 /// Whether an index can serve the foreign key: it leads with the key columns, isn't disabled, and covers every row the
 /// check can match. A filtered (partial) index can't, unless its filter only leaves out rows whose key is NULL (those
 /// never match a parent row): checking a parent delete has to find soft-deleted children too.
-pub(crate) fn fk_is_indexed(snapshot: &Snapshot, fk: &crate::ForeignKey) -> bool {
+pub(crate) fn fk_is_indexed(snapshot: &Snapshot, fk: &culprit_model::catalog::ForeignKey) -> bool {
     snapshot.indexes_on(&fk.schema, &fk.table).any(|i| {
         !i.is_disabled
             && leads_with(i, &fk.columns)
@@ -220,19 +223,22 @@ pub(super) fn only_excludes_null_keys(filter: &str, columns: &[String]) -> bool 
 }
 
 /// An index led by the key's columns that its filter keeps from serving the key.
-pub(super) fn filtered_fk_index<'a>(snapshot: &'a Snapshot, fk: &'a crate::ForeignKey) -> Option<&'a IndexStat> {
+pub(super) fn filtered_fk_index<'a>(
+    snapshot: &'a Snapshot,
+    fk: &'a culprit_model::catalog::ForeignKey,
+) -> Option<&'a IndexStat> {
     snapshot.indexes_on(&fk.schema, &fk.table).find(|i| {
         leads_with(i, &fk.columns) && i.filter.as_deref().is_some_and(|f| !only_excludes_null_keys(f, &fk.columns))
     })
 }
 
 /// Whether the database checks the key when a parent row is deleted or re-keyed.
-pub(crate) fn fk_is_enforced(snapshot: &Snapshot, fk: &crate::ForeignKey) -> bool {
+pub(crate) fn fk_is_enforced(snapshot: &Snapshot, fk: &culprit_model::catalog::ForeignKey) -> bool {
     portable::fk_is_enforced(&snapshot.constraints, fk)
 }
 
 /// The foreign keys the database checks (see [`fk_is_enforced`]) that have columns.
-pub(crate) fn enforced_foreign_keys(snapshot: &Snapshot) -> impl Iterator<Item = &crate::ForeignKey> {
+pub(crate) fn enforced_foreign_keys(snapshot: &Snapshot) -> impl Iterator<Item = &culprit_model::catalog::ForeignKey> {
     snapshot.foreign_keys.iter().filter(|fk| !fk.columns.is_empty() && fk_is_enforced(snapshot, fk))
 }
 
@@ -256,7 +262,7 @@ pub(crate) fn plan_reads_whole_in(
     q: &QueryStat,
     table: &str,
     columns: &[String],
-    plans: crate::CheckPlans<'_>,
+    plans: culprit_model::engine_access::CheckPlans<'_>,
 ) -> bool {
     let plan = check_query_plan(q, Some(plans));
     plan_reads_whole_for(snapshot, q, plan, table, columns)
@@ -288,7 +294,7 @@ fn plan_reads_whole_for(
 
 pub(crate) fn unindexed_foreign_keys_in(
     snapshot: &Snapshot,
-    access: crate::EngineAccess,
+    access: culprit_model::engine_access::EngineAccess,
 ) -> Vec<(&ForeignKey, Option<f64>)> {
     // Absence needs the catalog of the key's own table: a source that failed, or (on YugabyteDB) one of its indexes
     // without sharding metadata, leaves the key unjudged.
@@ -311,8 +317,8 @@ pub(crate) fn unindexed_foreign_keys_in(
 pub(crate) fn through_foreign_key_in<'a>(
     snapshot: &'a Snapshot,
     fk: &ForeignKey,
-    access: crate::EngineAccess,
-    plans: crate::CheckPlans<'_>,
+    access: culprit_model::engine_access::EngineAccess,
+    plans: culprit_model::engine_access::CheckPlans<'_>,
 ) -> Vec<&'a QueryStat> {
     through_foreign_key_for(snapshot, fk, access.grammar(), Some(plans))
 }
@@ -320,8 +326,8 @@ pub(crate) fn through_foreign_key_in<'a>(
 fn through_foreign_key_for<'a>(
     snapshot: &'a Snapshot,
     fk: &ForeignKey,
-    grammar: &crate::dialect::GrammarProfile,
-    plans: Option<crate::CheckPlans<'_>>,
+    grammar: &culprit_model::dialect::grammar::GrammarProfile,
+    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<&'a QueryStat> {
     crate::analysis::support::check_queries_touching(snapshot, &fk.schema, &fk.table, grammar, plans)
         .filter(|(q, _)| culprit_check_kit::index_findings::uses_foreign_key_in(grammar, &q.text, fk))
@@ -336,7 +342,7 @@ mod admitted_policy_tests {
         EngineId, Snapshot, foreign_key_words, generated_index_name, portable, through_foreign_key_in, unindexed_fk,
         unindexed_fk_finding_id,
     };
-    use crate::EngineAccess;
+    use culprit_model::engine_access::EngineAccess;
 
     fn access(engine: EngineId) -> EngineAccess {
         EngineAccess::admitted(culprit_portable_roster::builtin_roster().require(&engine).unwrap())
@@ -344,8 +350,8 @@ mod admitted_policy_tests {
 
     #[test]
     fn foreign_key_roles_and_native_notes_follow_the_admitted_engine() {
-        for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::SQLITE] {
-            let is_file = engine == crate::engine_ids::SQLITE;
+        for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::SQLITE] {
+            let is_file = engine == culprit_portable_roster::engine_ids::SQLITE;
             let fixture = if is_file {
                 include_str!("../../../../../../fixtures/sqlite-demo.json")
             } else {
@@ -361,20 +367,21 @@ mod admitted_policy_tests {
                 .find(|table| table.schema == key.schema && table.name == key.table)
                 .unwrap()
                 .rows = Some(2_000_000.0);
-            let finding = crate::i18n::scope("en", || unindexed_fk(&snapshot))
+            let finding = culprit_model::i18n::scope("en", || unindexed_fk(&snapshot))
                 .into_iter()
                 .find(|finding| Some(&finding.id) == unindexed_fk_finding_id(&key).as_ref())
                 .expect("an observed large child with no index needs its own finding");
-            assert_eq!(finding.facts.index_advice, Some(crate::IndexAdviceRole::Add));
-            let note = crate::i18n::scope("en", culprit_sqlite_knowledge::foreign_key_words::key_opt_in);
+            assert_eq!(finding.facts.index_advice, Some(culprit_model::finding::IndexAdviceRole::Add));
+            let note = culprit_model::i18n::scope("en", culprit_sqlite_knowledge::foreign_key_words::key_opt_in);
             assert_eq!(finding.caveats.contains(&note), is_file);
         }
     }
 
     #[test]
     fn large_key_query_lookup_uses_the_admitted_grammar() {
-        let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
-        let mut fk = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES).foreign_keys.remove(0);
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
+        let mut fk =
+            crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES).foreign_keys.remove(0);
         fk.table = "orders".into();
         fk.columns = vec!["customer_id".into()];
         let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
@@ -383,34 +390,41 @@ mod admitted_policy_tests {
         snapshot.workload.as_mut().unwrap().queries.truncate(1);
         let roster = culprit_portable_roster::builtin_roster();
         let plans = crate::CheckEngines::Admitted(&roster).plans();
-        assert_eq!(through_foreign_key_in(&snapshot, &fk, access(crate::engine_ids::MSSQL), plans).len(), 1);
-        assert!(through_foreign_key_in(&snapshot, &fk, access(crate::engine_ids::CLICKHOUSE), plans).is_empty());
+        assert_eq!(
+            through_foreign_key_in(&snapshot, &fk, access(culprit_portable_roster::engine_ids::MSSQL), plans).len(),
+            1
+        );
+        assert!(
+            through_foreign_key_in(&snapshot, &fk, access(culprit_portable_roster::engine_ids::CLICKHOUSE), plans)
+                .is_empty()
+        );
     }
 
     #[test]
     fn large_key_verification_uses_the_admitted_index_name_and_explain_style() {
-        let snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
-        let mut fk = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES).foreign_keys.remove(0);
+        let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
+        let mut fk =
+            crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES).foreign_keys.remove(0);
         fk.table = "Orders".into();
         fk.columns = vec!["CustomerId".into()];
         let slowed = [&snapshot.queries()[0]];
-        let (mssql, sqlite) = crate::i18n::scope("en", || {
+        let (mssql, sqlite) = culprit_model::i18n::scope("en", || {
             (
                 portable::fk_verify(
                     &crate::analysis::checks::indexes::wording::between_scans(&snapshot),
                     &fk,
                     slowed.first().map(|query| query.id.as_str()),
                     slowed.len(),
-                    &generated_index_name(&fk, access(crate::engine_ids::MSSQL).profile()),
-                    foreign_key_words(access(crate::engine_ids::MSSQL).profile()).explain,
+                    &generated_index_name(&fk, access(culprit_portable_roster::engine_ids::MSSQL).profile()),
+                    foreign_key_words(access(culprit_portable_roster::engine_ids::MSSQL).profile()).explain,
                 ),
                 portable::fk_verify(
                     &crate::analysis::checks::indexes::wording::between_scans(&snapshot),
                     &fk,
                     slowed.first().map(|query| query.id.as_str()),
                     slowed.len(),
-                    &generated_index_name(&fk, access(crate::engine_ids::SQLITE).profile()),
-                    foreign_key_words(access(crate::engine_ids::SQLITE).profile()).explain,
+                    &generated_index_name(&fk, access(culprit_portable_roster::engine_ids::SQLITE).profile()),
+                    foreign_key_words(access(culprit_portable_roster::engine_ids::SQLITE).profile()).explain,
                 ),
             )
         });

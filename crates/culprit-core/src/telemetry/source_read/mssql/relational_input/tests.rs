@@ -4,22 +4,28 @@ use super::{
 };
 use crate::telemetry::MssqlQuestion;
 use crate::telemetry::{
-    ActivityCondition, ActivityPolicy, ActivityPopulation, ActivityRequestFocus, ActivitySnapshotDescription,
-    CachedStatementContext, CachedStatementIdentity, CollectionDescription, CurrentRequestWorkProfile,
-    DIAGNOSTIC_CONTROLLER_VERSION, DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
-    DiagnosticCheckpoint, DiagnosticCurrentRequestWorkRow, DiagnosticEpisode, DiagnosticFocusPlan, DiagnosticReport,
-    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, ExportedRecord, FocusedRequestBinding,
-    FocusedRequestMembership, FocusedRequestResult, FocusedSnapshotHeader, MssqlCachedPayload, MssqlCurrentRequestPlan,
+    ActivityRequestFocus, CachedStatementContext, CachedStatementIdentity, CollectionDescription,
+    CurrentRequestWorkProfile, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticCurrentRequestWorkRow,
+    DiagnosticEpisode, DiagnosticFocusPlan, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
+    ExportedRecord, FocusedRequestResult, FocusedSnapshotHeader, MssqlCachedPayload, MssqlCurrentRequestPlan,
     MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation, MssqlRetainedPlanDefinition, ObjectDefinitionFact,
-    ObjectDefinitionRecord, PayloadUnavailable, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
-    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadPrerequisite,
-    SourceReadQuestion, SourceReadStageState, StateSnapshotDescription, StatementOrigin,
-    analyze_diagnostic_current_request_work, digest, mssql_request_statement_identity,
+    ObjectDefinitionRecord, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
+    StateSnapshotDescription, analyze_diagnostic_current_request_work, mssql_request_statement_identity,
 };
-use crate::{DatabaseIdentity, MeasurementScope, SourceState};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity,
     SourceContinuity, StateSourceCoverage,
+};
+use culprit_model::{MeasurementScope, coverage::SourceState, identity::DatabaseIdentity};
+use culprit_model::{
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    workload::StatementOrigin,
+};
+use culprit_protocol::{
+    ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, SourceReadHeader,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition};
 
@@ -66,7 +72,9 @@ fn fixture() -> Fixture {
 fn fixture_with_updateability(database_writable: bool) -> Fixture {
     let roster = culprit_portable_roster::builtin_roster();
     let mut context = crate::telemetry::native_read_context::tests::read_context();
-    context.target = DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "owned.invalid", 1433, None).into();
+    context.target =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "sample", "owned.invalid", 1433, None)
+            .into();
     context.observed_from = "2020-01-01T12:00:00Z".into();
     context.observed_until = context.observed_from.clone();
     context.database_writable = Some(database_writable);
@@ -391,12 +399,12 @@ fn later_authenticated_current_work_parent_is_the_basis_while_the_first_observat
     let revision = DiagnosticRevision::between(Some(&f.episode), enrolled, "2020-01-01T12:00:02Z").unwrap().unwrap();
     assert!(revision.inputs.contains(&selected));
     assert!(revision.referenced_evidence().unwrap().iter().any(|link| {
-        link.role == crate::DiagnosticAncestryRole::FirstObservation
+        link.role == culprit_protocol::DiagnosticAncestryRole::FirstObservation
             && matches!(link.target, culprit_protocol::DiagnosticAncestryTarget::Record(value)
                 if value == &first)
     }));
     assert!(revision.referenced_evidence().unwrap().iter().any(|link| {
-        link.role == crate::DiagnosticAncestryRole::SourceBasis
+        link.role == culprit_protocol::DiagnosticAncestryRole::SourceBasis
             && matches!(link.target, culprit_protocol::DiagnosticAncestryTarget::Record(value)
                 if value == &selected)
     }));

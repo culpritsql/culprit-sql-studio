@@ -1,12 +1,19 @@
 //! Exact selected-object memory gauges, reused unchanged by SDK and both offline destinations.
 use super::{
-    CaptureIdentity, CollectionDescription, CollectionStop, ExportedRecord, MSSQL_TABLE_MEMORY_SOURCE,
-    MssqlObjectIdentity, MssqlTableMemory, MssqlTableMemoryMetadata, NativeIdentity, SharedResourceIdentity,
-    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    CollectionDescription, ExportedRecord, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::SourceContinuity,
+};
 use culprit_model::{DatabaseIdentity, ErrorCode};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::SourcePartition;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableMemoryCase {
     Exact,
@@ -107,10 +114,17 @@ pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, V
         }
     };
     let source = CollectionDescription {
-        target: DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "db",
+            "original.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("private-machine-canary"),
                 native: NativeIdentity::new("private-instance-canary"),

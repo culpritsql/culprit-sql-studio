@@ -1,4 +1,5 @@
 //! The ordinary Operational capture and outbox controller must agree with a real standby cancellation.
+
 use super::owned_fixture::capture_reserved;
 use crate::collector::{
     diagnostics::{DiagnosticPolicies, analyze_pending},
@@ -6,6 +7,7 @@ use crate::collector::{
 };
 use culprit_core::telemetry::*;
 use culprit_postgres_provider::native_test_support::ReadableSecondaryFixture;
+use culprit_protocol::{CollectionBudget, CollectionSubject, OutboxLimits, collector_fleet::ActivityPolicy};
 
 #[tokio::test]
 #[ignore = "requires the owned physical PostgreSQL standby and its native recovery deadline"]

@@ -1,7 +1,16 @@
-use culprit_core::engines::ids;
+use culprit_model::{
+    PortablePlanRule, Severity,
+    plan::{
+        NodeKind, PlanKind, PlanWarning,
+        facts::{RelationalInput, RelationalInputKind as Kind, RelationalInputProvenance as Provenance},
+    },
+    t,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
-use culprit_core::plan_facts::{PlanScanCompletion, PlanScanThread};
+use culprit_model::plan::facts::{PlanScanCompletion, PlanScanThread};
 
 mod hash_build;
 
@@ -75,15 +84,15 @@ fn completed_input_volume_and_filter_selectivity_have_different_evidence_and_inv
 fn healthy_large_completed_input_and_parameter_representation_differences_do_not_prove_harmful_reuse() {
     let mut plan = access_plan(10_000.0, 10_000.0, 100_000.0, 100_000.0);
     crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().scan_completion = Some(completion()));
-    plan.facts_mut().parameter_context = Some(culprit_core::plan_facts::PlanParameterContext {
+    plan.facts_mut().parameter_context = Some(culprit_model::plan::facts::PlanParameterContext {
         retrieved_from_cache: None,
-        parameters: vec![culprit_core::plan_facts::PlanParameter {
+        parameters: vec![culprit_model::plan::facts::PlanParameter {
             integer_values_equal: None,
             name: Some("@filter".into()),
             data_type: Some("int".into()),
-            compiled: culprit_core::plan_facts::PlanParameterValueState::Recorded,
-            runtime: culprit_core::plan_facts::PlanParameterValueState::Recorded,
-            comparison: culprit_core::plan_facts::PlanParameterComparison::DifferentRepresentation,
+            compiled: culprit_model::plan::facts::PlanParameterValueState::Recorded,
+            runtime: culprit_model::plan::facts::PlanParameterValueState::Recorded,
+            comparison: culprit_model::plan::facts::PlanParameterComparison::DifferentRepresentation,
         }],
         uses: vec![],
         issues: vec![],
@@ -216,11 +225,11 @@ fn spill_and_type_conversion_remain_independent_competing_mechanisms_even_with_c
     let mut sort = measured(0, "Sort", NodeKind::Sort, 1000.0, 1000.0, 1.0);
     sort.facts_mut().serial_execution_count = Some("1".into());
     sort.warnings.push(PlanWarning::Spill);
-    sort.runtime = Some(culprit_core::NodeRuntime { spill_pages: Some(128.0), ..Default::default() });
+    sort.runtime = Some(culprit_model::actual::NodeRuntime { spill_pages: Some(128.0), ..Default::default() });
     sort.children.push(scan);
     let mut plan = actual(ids::MSSQL, sort, 400.0);
-    plan.facts_mut().conversions.push(culprit_core::PlanConversion {
-        issue: culprit_core::PlanConversionIssue::SeekPlan,
+    plan.facts_mut().conversions.push(culprit_model::plan::facts::PlanConversion {
+        issue: culprit_model::plan::facts::PlanConversionIssue::SeekPlan,
         expression: expression.into(),
     });
     let observed = insight_items(&plan);

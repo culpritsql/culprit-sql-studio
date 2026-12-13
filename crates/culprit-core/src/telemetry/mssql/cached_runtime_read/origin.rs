@@ -9,7 +9,7 @@ use culprit_protocol::DiagnosticCaptureRef;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum CachedRuntimeReadOrigin {
     /// Opaque identity issued by the native read owner; not an epoch or an authenticated archive receipt.
     NativeRead { read_id: String },
@@ -36,7 +36,7 @@ impl CachedRuntimeReadOrigin {
         match self {
             Self::NativeRead { read_id } if valid_digest(read_id) => Ok(read_id.clone()),
             Self::Captured { capture, .. } if capture.is_valid() => cached_statement_read_id(&capture.capture),
-            _ => Err(crate::locate_error!(invalid())),
+            _ => Err(culprit_model::locate_error!(invalid())),
         }
     }
 
@@ -73,7 +73,7 @@ impl CachedRuntimeReadOrigin {
         match self {
             Self::NativeRead { read_id } if valid_digest(read_id) => Ok(None),
             Self::Captured { capture, source_sha256, positions } => {
-                runtime_snapshot(source).ok_or_else(|| crate::locate_error!(invalid()))?;
+                runtime_snapshot(source).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
                 crate::telemetry::captured_snapshot::references(
                     source,
                     capture,
@@ -84,7 +84,7 @@ impl CachedRuntimeReadOrigin {
                 )
                 .map(Some)
             }
-            _ => Err(crate::locate_error!(invalid())),
+            _ => Err(culprit_model::locate_error!(invalid())),
         }
     }
 }

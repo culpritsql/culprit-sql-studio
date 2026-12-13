@@ -1,4 +1,6 @@
 use super::fixture::Fixture;
+use culprit_model::resources::{DataIoAccounting, ResourceUnit};
+use culprit_protocol::TelemetryStream;
 
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -63,7 +65,7 @@ async fn sdk_keeps_all_original_resource_dimensions_and_role_without_a_physical_
         assert_eq!(point.metrics[0].value, Some(0.0));
         assert_eq!(point.metrics[3].value, None);
         assert_eq!(point.metrics[5].key, "sessions");
-        assert_eq!(point.metrics[7].scope, culprit_core::MeasurementScope::Server);
+        assert_eq!(point.metrics[7].scope, culprit_model::MeasurementScope::Server);
         assert_eq!(point.metrics[9].value, None);
         assert_eq!(point.metrics[10].unit, ResourceUnit::Cores);
         assert_eq!(fixture.recovery_object_reads(), opened);

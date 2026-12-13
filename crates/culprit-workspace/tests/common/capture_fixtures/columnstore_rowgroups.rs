@@ -1,12 +1,19 @@
 //! One original selected-current-rowgroup corpus, reused by SDK and both offline destinations.
 use super::{
-    CollectionDescription, CollectionStop, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget, MssqlObjectIdentity,
-    NativeIdentity, NativeReadContext, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    CollectionDescription, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_core::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::SourceContinuity,
+};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::{NativeReadContext, SourcePartition};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColumnstoreRowgroupCase {
     States,
@@ -23,10 +30,17 @@ impl ColumnstoreRowgroupCase {
 }
 pub fn columnstore_rowgroup_evidence(case: ColumnstoreRowgroupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = NativeReadContext {
-        target: DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "db",
+            "original.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-machine"),
                 native: NativeIdentity::new("native-instance"),

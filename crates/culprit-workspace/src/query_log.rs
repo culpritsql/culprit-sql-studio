@@ -10,11 +10,16 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use culprit_core::dialect::GrammarProfile;
-use culprit_core::i18n::{Message, MessageValue};
-use culprit_core::{
-    Capability, CollectorNote, Error, ErrorCode, Provider, Result, SnapshotDraft as Snapshot, SnapshotOptions, Source,
-    message, t,
+use culprit_core::{Provider, SnapshotDraft as Snapshot};
+use culprit_model::dialect::grammar::GrammarProfile;
+use culprit_model::i18n::{Message, MessageValue};
+use culprit_model::{
+    Capability, CollectorNote,
+    coverage::Source,
+    error::{Error, ErrorCode, Result},
+    message,
+    snapshot_options::SnapshotOptions,
+    t,
 };
 use culprit_querylog::{Aggregator, Reader};
 
@@ -107,10 +112,10 @@ pub async fn attach(
     path: &Path,
     options: &SnapshotOptions,
     found: bool,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
     authorize: &(dyn Fn() -> Result<()> + Sync),
 ) -> Result<()> {
-    let server = culprit_core::ResolvedServer::open(&snapshot.server, engine)?;
+    let server = culprit_model::ResolvedServer::open(&snapshot.server, engine)?;
     let grammar = server.engine().grammar();
     let name: Message = path
         .file_name()
@@ -118,19 +123,19 @@ pub async fn attach(
         .unwrap_or_else(|| message!("engine.query_log.the_log"));
     if snapshot.workload.is_some() {
         let said = message!("engine.query_log.not_read", engine = server.name(), log = &name);
-        let mut coverage = culprit_core::Coverage::default();
+        let mut coverage = culprit_model::coverage::Coverage::default();
         coverage.not_applicable(&Source::QUERY_LOG, t!("engine.query_log.has_history"));
         coverage.append_to(snapshot);
         snapshot.notes.push(note(said));
         return Ok(());
     }
     let file = path.to_path_buf();
-    let language = culprit_core::i18n::LanguageContext::current();
+    let language = culprit_model::i18n::LanguageContext::current();
     let read = tokio::task::spawn_blocking(move || language.run(|| read_file(&file, grammar)))
         .await
         .map_err(|e| Error::internal(t!("engine.query_log.stopped", why = e.to_string())))
         .and_then(|result| result);
-    let mut coverage = culprit_core::Coverage::default();
+    let mut coverage = culprit_model::coverage::Coverage::default();
     let Some((format, mut aggregator, limitation)) = coverage.read(&Source::QUERY_LOG, read) else {
         coverage.append_to(snapshot);
         return Ok(());
@@ -142,7 +147,7 @@ pub async fn attach(
         0
     } else {
         aggregator.retain(|text| {
-            let named = culprit_core::sql::tables_in_for_grammar(text, grammar);
+            let named = culprit_model::sql::tables_in_for_grammar(text, grammar);
             named.is_empty() || named.iter().any(|n| here.contains(n.rsplit('.').next().unwrap_or(n)))
         })
     };
@@ -161,7 +166,7 @@ pub async fn attach(
     let mut planned = 0;
     for q in workload.queries.iter_mut().take(options.plans as usize) {
         authorize()?;
-        if let Ok(plan) = provider.explain_recorded(culprit_core::RecordedStatement::unscoped(&q.text)).await {
+        if let Ok(plan) = provider.explain_recorded(culprit_protocol::RecordedStatement::unscoped(&q.text)).await {
             q.plan = Some(plan);
             planned += 1;
         }
@@ -370,10 +375,17 @@ fn read_lines(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        Capability, dialect::grammar::GrammarProfile, i18n::Message, message, snapshot_options::SnapshotOptions,
+    };
+
     use super::*;
 
     fn sqlite_grammar() -> &'static GrammarProfile {
-        culprit_portable_roster::builtin_roster().resolve(&culprit_core::engine_ids::SQLITE).unwrap().grammar()
+        culprit_portable_roster::builtin_roster()
+            .resolve(&culprit_portable_roster::engine_ids::SQLITE)
+            .unwrap()
+            .grammar()
     }
 
     const RAILS: &str = "Started GET \"/\" for 127.0.0.1 at 2026-10-15 12:00:01 +0000\n  Order Load (12.4ms)  SELECT \"orders\".* FROM \"orders\" WHERE \"orders\".\"customer_id\" = ? LIMIT ?  [[\"customer_id\", 3], [\"LIMIT\", 20]]\n";
@@ -395,8 +407,8 @@ mod tests {
         let conn = rusqlite::Connection::open(&database).unwrap();
         conn.execute_batch("CREATE TABLE items (id INTEGER)").unwrap();
         drop(conn);
-        let provider = crate::registry::provider(&culprit_core::ConnectionSpec {
-            engine: Some(culprit_core::engine_ids::SQLITE),
+        let provider = crate::registry::provider(&culprit_protocol::connection::ConnectionSpec {
+            engine: Some(culprit_portable_roster::engine_ids::SQLITE),
             database: Some(database.to_string_lossy().into_owned()),
             ..Default::default()
         })
@@ -411,9 +423,9 @@ mod tests {
         std::fs::write(&path, format!("{{\"sql\":\"SELECT * FROM items\",\"ms\":1}}\n{}", "x".repeat(300 * 1024)))
             .unwrap();
         let roster = culprit_portable_roster::builtin_roster();
-        let engine = roster.resolve(&culprit_core::engine_ids::SQLITE).unwrap();
+        let engine = roster.resolve(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
         attach(provider.as_ref(), &mut snapshot, &path, &options, false, engine, &|| Ok(())).await.unwrap();
-        assert_eq!(snapshot.source_outcome("query log").unwrap().state, culprit_core::SourceState::Partial);
+        assert_eq!(snapshot.source_outcome("query log").unwrap().state, culprit_model::coverage::SourceState::Partial);
         assert_eq!(snapshot.workload.as_ref().unwrap().total_executions, 1.0);
         let mut snapshot = provider
             .acquire("test", &options)
@@ -425,7 +437,7 @@ mod tests {
             .unwrap();
         let listed = culprit_sqlite_provider::sources::ALL.iter().find(|source| source.name == "query log").unwrap();
         let outcome = snapshot.source_outcome(listed.name).unwrap();
-        assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
+        assert_eq!(outcome.state, culprit_model::coverage::SourceState::Unavailable);
         let lock = snapshot.server.missing.iter().find(|lock| lock.capability == Capability::QueryLog).unwrap();
         assert_eq!(
             lock.reason.message(),

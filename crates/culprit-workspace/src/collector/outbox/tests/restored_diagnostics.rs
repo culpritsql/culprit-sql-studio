@@ -4,6 +4,11 @@ use crate::capture_fixtures::current_request_work::mssql::mssql_current_work_evi
 use crate::collector::delivery::{diagnostic_recovery::*, recovery::*};
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::mutations::Fence;
+use culprit_model::plan::digest;
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityWaitOwner, DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits,
+    SourcePartition, TelemetryStream, TransactionWaitOwner, collector_fleet::ActivityPolicy,
+};
 
 fn observation() -> ActivityObservation {
     let mut observation: ActivityObservation = serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T05:58:00.0000000"},"request":{"id":"0","generation":"2020-01-01T05:58:01.0000000"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"120000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();

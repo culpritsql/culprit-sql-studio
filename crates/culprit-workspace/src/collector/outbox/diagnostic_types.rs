@@ -1,9 +1,12 @@
 //! Pure data contracts shared by the capture store and offline diagnostic analysis.
+
 use super::problem;
 use culprit_core::telemetry::diagnostic_custody::{eligible_source, investigation_intent};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{error_detail::OutboxProblem, plan::digest, valid_digest};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]

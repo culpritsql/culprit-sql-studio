@@ -1,12 +1,12 @@
 //! Authenticated original selections own independent native cache points and their shared comparison.
 use super::super::{
-    CapturedState, DeliveryProblem, EvidenceCapture, NativeReadContext, Result, SnapshotDataset, SourceObservation,
-    SourceOutcome, invalid,
+    CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, SourceObservation, SourceOutcome, invalid,
 };
 use crate::collected_resource_analysis::CollectedCacheEntryMemoryAnalysis;
 use crate::telemetry::MssqlDataset;
 use culprit_core::analysis::cache_entry_memory::CacheEntryMemoryEvidence;
 use culprit_model::locate_error;
+use culprit_protocol::NativeReadContext;
 
 pub fn cache_entry_memory(
     capture: &EvidenceCapture,
@@ -27,8 +27,8 @@ pub fn cache_entry_memory(
         )?
     };
     Ok(CollectedCacheEntryMemoryAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
-        baseline_context: baseline.map(crate::retained_synthesis::collected_context::from_capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
+        baseline_context: baseline.map(culprit_evidence::original_projection::context::from_capture),
         report,
     })
 }

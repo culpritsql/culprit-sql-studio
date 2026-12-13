@@ -4,10 +4,12 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use culprit_core::{
-    Error, Result, SessionActionTarget,
-    telemetry::{digest, valid_digest},
+use culprit_model::{
+    error::{Error, Result},
+    plan::digest,
+    valid_digest,
 };
+use culprit_protocol::SessionActionTarget;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
@@ -159,7 +161,7 @@ impl Generations {
 
     fn read_state(&self) -> Result<ReadState> {
         fn generations_unreadable() -> Error {
-            Error::invalid(culprit_core::t!("engine.store.generations_unreadable"))
+            Error::invalid(culprit_model::t!("engine.store.generations_unreadable"))
         }
 
         let file = match private_fs::open_regular(&self.records) {

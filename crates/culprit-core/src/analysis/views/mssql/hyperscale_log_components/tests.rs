@@ -1,10 +1,11 @@
 use super::{
     CollectionDescription, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, HyperscaleLogComponentRead,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, explain,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, explain,
 };
 use crate::telemetry::MssqlDataset;
-use crate::{SourceState, t};
+use culprit_model::{coverage::SourceState, t};
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_protocol::SourcePartition;
 mod captured;
 fn read() -> HyperscaleLogComponentRead {
     let point: HyperscaleLogComponent = serde_json::from_str(include_str!(concat!(
@@ -12,7 +13,13 @@ fn read() -> HyperscaleLogComponentRead {
         "/../../fixtures/retained/hyperscale_log_component.json"
     )))
     .unwrap();
-    let mut database = crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
+    let mut database = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "app",
+        "fixture.invalid",
+        1433,
+        None,
+    );
     database.incarnation = Some(point.database_incarnation.clone());
     let row = crate::Observation::sample(
         HYPERSCALE_LOG_COMPONENTS_SOURCE,
@@ -63,7 +70,7 @@ fn warehouse_body_gap_and_native_failure_are_independent_and_never_healthy_empty
     header.records = 0;
     header.sources[0] = StateSourceCoverage::unavailable(
         HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
-        crate::ErrorCode::PermissionDenied,
+        culprit_model::error::ErrorCode::PermissionDenied,
         None,
     );
     let report = explain(&read).unwrap();

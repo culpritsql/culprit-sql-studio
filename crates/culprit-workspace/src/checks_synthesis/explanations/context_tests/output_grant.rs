@@ -3,6 +3,15 @@ use crate::capture_fixtures::output_grant::OutputGrantCase as Case;
 use crate::capture_fixtures::output_grant::output_grant_original;
 use crate::capture_fixtures::output_grant::output_grant_result;
 use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus,
+    identity::NativeIdentity, t,
+};
+use culprit_protocol::{
+    ActivityCondition, CollectionTarget, DiagnosticCaptureRef, DiagnosticLifecycle, SourcePartition, SourceReadHeader,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+    derived_diagnosis::MAX_DERIVED_QUERIES,
+};
 async fn scenario(
     case: Case,
     sequence: u64,
@@ -127,8 +136,8 @@ async fn canonical_output_wait_plus_same_request_positive_reservation_reuses_the
             &answer,
             &read,
             None,
-            culprit_core::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_model::engine_access::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             ),
         )
         .unwrap();
@@ -169,8 +178,8 @@ async fn changed_wait_zero_null_or_missing_reservation_retains_the_original_symp
             &answer,
             &read,
             None,
-            culprit_core::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_model::engine_access::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             ),
         )
         .unwrap();
@@ -238,8 +247,8 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
             &edited_duration,
             &read,
             None,
-            culprit_core::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap()
+            culprit_model::engine_access::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap()
             )
         )
         .is_err()
@@ -251,14 +260,14 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
             &edited,
             &read,
             None,
-            culprit_core::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap()
+            culprit_model::engine_access::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap()
             )
         )
         .is_err()
     );
-    read.description.target = CollectionTarget::Database(culprit_core::DatabaseIdentity::server(
-        culprit_core::engine_ids::MSSQL,
+    read.description.target = CollectionTarget::Database(culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
         "foreign",
         "elsewhere.invalid",
         1,
@@ -269,8 +278,8 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
             &answer,
             &read,
             None,
-            culprit_core::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap()
+            culprit_model::engine_access::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap()
             )
         )
         .is_err()
@@ -383,8 +392,8 @@ async fn a_complete_large_native_reservation_roster_publishes_a_bounded_incident
         &answer,
         &native_read,
         None,
-        culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        culprit_model::engine_access::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         ),
     )
     .unwrap();

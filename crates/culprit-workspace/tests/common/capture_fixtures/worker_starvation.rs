@@ -1,29 +1,37 @@
 //! Controlled native-shaped corpus shared by controller and canonical EOF consumer controls. No cost proof.
-#[cfg(test)]
-use super::CollectionTarget;
+use super::{
+    ActivityWait, CollectionDescription, ExportedRecord, MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT,
+    MssqlNativeFieldKind, MssqlPrerequisite, MssqlWorkerBinding, MssqlWorkerRequest, MssqlWorkerStarvationPoint,
+    MssqlWorkerTask, MssqlWorkerWait, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion, StateSnapshotDescription, TaskRequestCheck, TaskRequestState,
+    TelemetryRecord,
+};
+use crate::capture_fixtures::{
+    activity::activity_observation,
+    investigations::{memory::request_memory_investigation_fixture, shared::shared_investigation_fixture},
+};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::MeasurementScope;
-use std::collections::BTreeMap;
-use {
-    super::{
-        ActivityScopeBasis, ActivityWait, ActivityWaitClass, ActivityWaitOwner, CaptureIdentity, CaptureRevision,
-        CollectionDescription, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord, MSSQL_SCHEDULER_FIELDS,
-        MSSQL_SCHEDULER_OBJECT, MeasurementValue, MssqlNativeFieldKind, MssqlPrerequisite, MssqlWorkerBinding,
-        MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait, NativeCounterSample,
-        NativeCounterSet, NativeIdentity, NativeReadContext, SnapshotDataset, SourceContinuity, SourceObservation,
-        SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-        StateSnapshotDescription, StateSourceCoverage, TaskRequestCheck, TaskRequestState, TelemetryRecord, digest,
-    },
-    crate::capture_fixtures::{
-        activity::activity_observation,
-        investigations::{memory::request_memory_investigation_fixture, shared::shared_investigation_fixture},
-    },
+use culprit_model::{
+    ActivityScopeBasis, CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{NativeCounterSample, NativeCounterSet},
+    plan::{DefinitionPayload, digest},
+    runtime_measurement::MeasurementValue,
+    time::SourceContinuity,
 };
+#[cfg(test)]
+use culprit_protocol::CollectionTarget;
+use culprit_protocol::{
+    ActivityWaitClass, ActivityWaitOwner, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
+};
+use std::collections::BTreeMap;
 
 pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     // These are separate controlled native owners before any row/receipt is created. The generic Activity
     // corpus deliberately has unknown role/Target scope and cannot authorize a native source question.
     let mut source = if shared {
@@ -33,7 +41,7 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
     };
     let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT value FROM dbo.worker_victim WHERE id=4728",
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     ));
     actor.waiting_on_lock = None;
     actor.wait = Some(ActivityWait {
@@ -94,10 +102,10 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
     (source, vec![TelemetryRecord::Operational(row)])
 }
 fn actor(id: &str) -> MssqlWorkerRequest {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
         &format!("SELECT value FROM dbo.worker_context WHERE id={id}"),
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     ));
     row.key.session.id = id.into();
     row.key.session.generation = format!("2020-01-01T07:00:{:02}.1533333", id.parse::<u32>().unwrap_or(0) % 60);
@@ -331,14 +339,13 @@ pub fn assert_worker_starvation_capture(
 
 #[cfg(test)]
 mod tests {
-    use {
-        super::{
-            CaptureIdentity, CaptureRevision, CollectionTarget, DiagnosticEvidenceRef, ExportedRecord,
-            MssqlPrerequisite, MssqlQuestion, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
-            SourceReadPrerequisite, SourceReadQuestion, digest,
-        },
-        crate::capture_fixtures::worker_starvation::worker_starvation_basis,
+    use super::{
+        ExportedRecord, MssqlPrerequisite, MssqlQuestion, SourceReadExecutionScope, SourceReadFocus,
+        SourceReadPrerequisite, SourceReadQuestion,
     };
+    use crate::capture_fixtures::worker_starvation::worker_starvation_basis;
+    use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+    use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
     #[test]
     fn worker_basis_declares_its_actual_controlled_native_owner_before_canonical_receipts_and_refuses_unknowns() {
         let roster = culprit_portable_roster::builtin_roster();

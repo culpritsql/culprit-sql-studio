@@ -1,18 +1,19 @@
 use super::*;
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
+use culprit_model::error::Result;
 use std::sync::Mutex;
 
 struct NoAcquisition;
 #[async_trait::async_trait]
 impl BearerTokenProvider for NoAcquisition {
-    async fn bearer_token(&self, _: &str) -> Result<culprit_core::Secret> {
+    async fn bearer_token(&self, _: &str) -> Result<culprit_model::Secret> {
         panic!("offline validation acquired a bearer token")
     }
 }
 #[async_trait::async_trait]
 impl DatabaseTokenProvider for NoAcquisition {
-    fn auth_kind(&self) -> culprit_core::AuthKind {
-        culprit_core::AuthKind::ENTRA
+    fn auth_kind(&self) -> culprit_model::AuthKind {
+        culprit_model::AuthKind::ENTRA
     }
     async fn database_token(
         &self,
@@ -97,13 +98,14 @@ fn queued_ingestion_resolves_its_own_identity_without_resolving_a_staging_identi
 #[test]
 fn bind_sources_validates_existence_roster_driver_and_auth_before_resolving_credentials() {
     use crate::collector::fleet::FleetBackend;
-    use culprit_core::{EngineId, engine_ids};
+    use culprit_model::EngineId;
+    use culprit_portable_roster::engine_ids;
 
     static NO_DRIVER_ID: EngineId = EngineId::from_static("fixture-collector-nodriver");
-    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
     let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
         let base = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
-        Box::leak(Box::new(culprit_core::Profile {
+        Box::leak(Box::new(culprit_model::Profile {
             id: &NO_DRIVER_ID,
             debug_name: "FixtureCollectorNoDriver",
             products: base.products,
@@ -129,7 +131,7 @@ fn bind_sources_validates_existence_roster_driver_and_auth_before_resolving_cred
             .unwrap()
             .validate(&config)
             .unwrap_err();
-        assert_eq!(err.code, culprit_core::ErrorCode::NotFound);
+        assert_eq!(err.code, culprit_model::error::ErrorCode::NotFound);
         assert!(
             !profiles.0.lock().unwrap().iter().any(|call| call.starts_with("database:")),
             "missing connection must fail before credentials.database(): {:?}",
@@ -167,7 +169,7 @@ fn bind_sources_validates_existence_roster_driver_and_auth_before_resolving_cred
         let config = config(root.path());
         let seed_ws = Workspace::open_in(&config.workspace, Arc::new(culprit_portable_roster::builtin_roster()));
         seed_ws.store.update("fixture", |stored| stored.engine = NO_DRIVER_ID.clone()).unwrap();
-        let roster = Arc::new(culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
+        let roster = Arc::new(culprit_model::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
         let profiles = Arc::new(Profiles::default());
         assert!(
             CollectorRuntime::new(roster.clone())
@@ -189,9 +191,9 @@ fn bind_sources_validates_existence_roster_driver_and_auth_before_resolving_cred
 
     // 4. Unsupported (engine, auth) pair (e.g., MSSQL + AWS_IAM, MSSQL + NONE, Postgres + unregistered).
     for (engine, auth) in [
-        (engine_ids::MSSQL, culprit_core::AuthKind::AWS_IAM),
-        (engine_ids::MSSQL, culprit_core::AuthKind::NONE),
-        (engine_ids::POSTGRES, culprit_core::AuthKind::parse("unregistered-idp").unwrap()),
+        (engine_ids::MSSQL, culprit_model::AuthKind::AWS_IAM),
+        (engine_ids::MSSQL, culprit_model::AuthKind::NONE),
+        (engine_ids::POSTGRES, culprit_model::AuthKind::parse("unregistered-idp").unwrap()),
     ] {
         let root = tempfile::tempdir().unwrap();
         let config = config(root.path());

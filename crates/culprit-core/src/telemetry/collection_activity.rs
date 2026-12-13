@@ -1,7 +1,6 @@
 //! Closure of one immutable activity baseline. Selection and episode policy run only after its Ready commit.
-use super::{
-    ActivityEvidence, ActivityObservation, ActivityReferenceCoverage, ActivitySnapshotDescription, TelemetryRecord,
-};
+use super::{ActivityEvidence, ActivityObservation, TelemetryRecord};
+use culprit_protocol::{ActivityReferenceCoverage, ActivitySnapshotDescription};
 
 #[derive(Default)]
 pub struct ActivityRecords {

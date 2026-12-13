@@ -1,4 +1,5 @@
-use culprit_core::{MAX_PLAN_DEPTH, Plan};
+use culprit_model::plan::MAX_PLAN_DEPTH;
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 fn unary_plan(depth: usize) -> Plan {
     let plan = crate::fixture_admission::parse_plan_fixture("-> Sort").unwrap();
@@ -39,7 +40,7 @@ fn deepest_accepted_plan_can_be_reopened_on_its_own_and_in_a_report() {
                 culprit_sqlite_portable::plan::plan_from_rows_for_grammar(
                     "SELECT * FROM items",
                     &rows[..length],
-                    crate::fixture_admission::fixture_engine(culprit_core::engine_ids::SQLITE).grammar(),
+                    crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::SQLITE).grammar(),
                 )
             };
             assert!(parse(rows.len()).is_err(), "SQLite accepts a chain beyond the saved plan depth limit");

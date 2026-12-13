@@ -5,15 +5,17 @@ use super::{
     OperationalCounter, PostgresFact, SequenceCapacity, SpaceUsage, SqliteFact, YugabyteFact,
 };
 
-use crate::operations::{ClusterHealth, FreezeAge, OperationalCounterKind, SqliteFileHealth};
+use crate::operations::{ClusterHealth, FreezeAge, SqliteFileHealth};
 use crate::telemetry::RecordedOperationalRead;
-use crate::{FileKind, FileScope};
+use culprit_model::resources::OperationalCounterKind;
+use culprit_model::{FileKind, resources::FileScope};
 
 #[test]
 fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
     let roster = culprit_portable_roster::builtin_roster();
-    let unavailable =
-        || RecordedOperationalRead::Unavailable { reason: crate::message!("view.table_memory.sharing_withheld") };
+    let unavailable = || RecordedOperationalRead::Unavailable {
+        reason: culprit_model::message!("view.table_memory.sharing_withheld"),
+    };
     let samples = vec![
         Observation::database(
             "file_capacity",
@@ -155,7 +157,7 @@ fn sqlite_file_health_keeps_its_current_wire_tag_and_cannot_be_a_publication_hea
     let fact: EngineFact = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(serde_json::to_value(&fact).unwrap(), wire);
     assert_eq!(fact.as_file_health().unwrap().wal_bytes, Some(0.0));
-    assert_eq!(fact.singleton_envelope(), Some(("wal_file", crate::MeasurementScope::Database)));
+    assert_eq!(fact.singleton_envelope(), Some(("wal_file", culprit_model::MeasurementScope::Database)));
     assert!(!fact.is_valid_sample());
     let source = SourceObservation::Snapshot {
         snapshot: StateSnapshotDescription {
@@ -187,8 +189,8 @@ fn postgres_question_tags_round_trip_and_claim_their_native_owner() {
             crate::telemetry::SourceReadQuestion::ReadableSecondaryRecovery,
         ),
     ];
-    let allowed = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::YUGABYTE]).unwrap();
+    let allowed = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::YUGABYTE]).unwrap();
     for (wire, question) in wires {
         let decoded: EngineFact = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(decoded.captured_question(), Some(question));
@@ -217,8 +219,8 @@ fn mysql_owner_reopens_the_saved_event_scope_and_refuses_it_under_a_foreign_rost
     let decoded: EngineFact = serde_json::from_value(wire.clone()).unwrap();
     assert!(decoded.is_jobs_scope());
     assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
-    let allowed = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
-    let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let allowed = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     assert!(allowed.admit_value(&decoded).is_ok());
     assert!(excluded.admit_value(&decoded).is_err());
 }
@@ -230,8 +232,8 @@ fn the_knowledge_catalogue_preserves_sql_server_question_tags_and_owner_refusals
         "fact": {"kind": "source-question", "data": "worker-starvation"}
     });
     let decoded: EngineFact = serde_json::from_value(wire.clone()).unwrap();
-    let allowed = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let allowed = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     assert_eq!(
         decoded.captured_question(),
         Some(crate::telemetry::SourceReadQuestion::Mssql(crate::telemetry::MssqlQuestion::WorkerStarvation))

@@ -1,18 +1,22 @@
 //! Synthetic replay inputs retain separate original Activity/page receipts and two current native task points.
 //! Controller/native tests must rebind both original receipts under their actual outbox before admission.
+use super::{
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus, CollectionDescription,
+    MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, MssqlPageTaskWait,
+    PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck,
+    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWriterTargetState, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord,
+};
+use crate::capture_fixtures::page_writers::{PageWriterCase, PageWriterFixture, page_writer_fixture};
 use crate::capture_fixtures::page_writers::{reference, retained};
 use culprit_core::telemetry::MssqlDataset;
-use {
-    super::{
-        ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus, CollectionDescription,
-        CollectionStop, DefinitionPayload, MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskHolder, MssqlPageTaskHolderPoint,
-        MssqlPageTaskIdentity, MssqlPageTaskWait, NativeActivityIdentity, NativeIdentity, ObservationBounds,
-        PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck,
-        PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWriterTargetState, PayloadUnavailable,
-        SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage,
-        TelemetryRecord,
-    },
-    crate::capture_fixtures::page_writers::{PageWriterCase, PageWriterFixture, page_writer_fixture},
+use culprit_model::{
+    NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::{ObservationBounds, SourceContinuity},
 };
 
 const PARENT_SEQUENCE: u64 = 830_001;
@@ -238,8 +242,8 @@ fn original_task(page: &PageWaitObservation) -> MssqlPageTaskWait {
         execution_context_id: 2,
         wait_type: "PAGELATCH_EX".into(),
         wait_duration_ms: Some("9007199254740993".into()),
-        resource: culprit_core::ObservedWaitResource {
-            kind: culprit_core::WaitResourceKind::MemoryPage,
+        resource: culprit_model::wait_resources::ObservedWaitResource {
+            kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
             native: page.resource.native.clone().qualified("source", "sys.dm_os_waiting_tasks.resource_description"),
         },
         resource_address: Some("00000000AABB0042".into()),
@@ -308,7 +312,7 @@ fn point(
     mut request: ActivityObservation,
     final_point: bool,
 ) -> (MssqlPageTaskWait, MssqlPageTaskHolderPoint) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     if case == PageTaskHolderCase::DifferentHolders && final_point {
         task.blocking_task_address = Some("00000000BBAA0074".into());
         task.blocking_session_id = Some(74);
@@ -317,7 +321,7 @@ fn point(
         request.statement_identity = Some(NativeIdentity::new("native-current-statement-74"));
         request.statement = DefinitionPayload::sql_with_grammar(
             "SELECT customer_id FROM dbo.orders",
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         );
     }
     match case {
@@ -333,7 +337,7 @@ fn point(
             request.statement_identity = Some(NativeIdentity::new("current-long-holder-statement"));
             request.statement = DefinitionPayload::sql_with_grammar(
                 &format!("SELECT customer_id FROM dbo.orders WHERE customer_id IN ({values})"),
-                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+                roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
             );
             let DefinitionPayload::Available { text, .. } = &request.statement else { unreachable!() };
             assert!(text.len() > 1024, "long exact SQL must require authenticated payload recovery after preview");

@@ -1,11 +1,14 @@
 //! Functional query/mapping correctness only. The Kusto emulator is never used for capacity or performance tests.
+
+use culprit_model::{error_detail::DeliveryProblem, identity::SharedResourceKind};
 pub(crate) mod query_helpers;
 use async_trait::async_trait;
 use culprit_core::evidence::CommittedRange;
 
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_model::error::Result;
 use culprit_store_adx::catalog::SchemaCatalog;
 use culprit_store_adx::client;
 use culprit_store_adx::client::QueryRequest;

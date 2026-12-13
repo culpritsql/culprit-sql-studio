@@ -1,6 +1,10 @@
 //! One closed, nonrecursive reference walk for local synthesis and warehouse incident assembly.
 //! Naming an original is not authentication; each caller retains its existing verified read/session owner.
-use crate::{Result, telemetry::*};
+
+use crate::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use std::collections::BTreeSet;
 
 use culprit_protocol::{

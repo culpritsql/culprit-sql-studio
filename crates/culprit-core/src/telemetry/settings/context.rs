@@ -1,14 +1,14 @@
 //! Source-declared native Settings interpretation; public labels never establish its private read owner.
 use super::{Deserialize, Serialize, SettingNature, SettingObservation, TS};
 use crate::engines::retained_settings_product_id;
-use crate::{EngineId, ServerInfo, Setting};
+use culprit_model::{EngineId, ServerInfo, catalog::Setting};
 
 const MAX_NATIVE_VERSION_BYTES: usize = 128;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum NativeSettingsFormat {
     PostgresSettings,
@@ -21,7 +21,7 @@ pub enum NativeSettingsFormat {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct NativeSettingsContext {
     pub format: NativeSettingsFormat,
     /// PostgreSQL server_version_num, SQL Server major version, or original MySQL/MariaDB VERSION() value.
@@ -66,14 +66,14 @@ impl NativeSettingsContext {
         }
     }
 
-    pub fn apply_server_metadata_in(&self, server: &mut ServerInfo, engine: crate::ResolvedEngine) -> bool {
+    pub fn apply_server_metadata_in(&self, server: &mut ServerInfo, engine: culprit_model::ResolvedEngine) -> bool {
         engine.id() == server.engine && self.apply_server_metadata_with(server, || engine.spec())
     }
 
     fn apply_server_metadata_with(
         &self,
         server: &mut ServerInfo,
-        profile: impl FnOnce() -> &'static crate::Profile,
+        profile: impl FnOnce() -> &'static culprit_model::Profile,
     ) -> bool {
         if !self.is_valid_for(server.engine.clone()) {
             return false;
@@ -99,7 +99,7 @@ impl NativeSettingsContext {
     }
 }
 impl NativeSettingsFormat {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.engine())
     }
 

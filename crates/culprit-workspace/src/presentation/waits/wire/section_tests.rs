@@ -34,7 +34,7 @@ fn health_drilldown_preserves_positive_retained_history_without_a_checksum_event
     .unwrap();
     scan.findings.clear();
     let mut history = original(SuspectPageHistoryCase::Active);
-    history.header.provenance.taken_at = culprit_core::UtcInstant::parse(&scan.snapshot.taken_at).unwrap();
+    history.header.provenance.taken_at = culprit_model::UtcInstant::parse(&scan.snapshot.taken_at).unwrap();
     history.header.provenance.scan_id = Some(scan.snapshot.id.clone());
     history.header.provenance.database = scan.snapshot.identity.clone();
     scan.set_generic(vec![history.clone()]);

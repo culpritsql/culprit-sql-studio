@@ -1,5 +1,6 @@
 use super::support::*;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceState;
 
 #[tokio::test]
 #[ignore = "requires a separately nonce-marked owned PostgreSQL fixture WITHOUT Timescale; see dev/timescale/jobs.md"]

@@ -1,9 +1,16 @@
 use super::fixture::Fixture;
-use culprit_core::engine_ids;
-use culprit_core::{MaintenanceDirection, SourceState, telemetry::*};
+use culprit_core::{MaintenanceDirection, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, TelemetryStream};
 use culprit_workspace::capture_fixtures::activity::activity_evidence_cases;
 use culprit_workspace::capture_fixtures::maintenance_blocking::maintenance_activity_evidence;
 use culprit_workspace::collected_resources;
@@ -16,20 +23,16 @@ fn recorded() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let TelemetryRecord::Activity(maintenance) = &mut records[0] else { unreachable!() };
     let maintenance_raw = "ALTER INDEX ix ON dbo.orders REBUILD";
     maintenance.statement = DefinitionPayload::sql_with_grammar(maintenance_raw, mssql_payload_owner.grammar());
-    maintenance.statement_maintenance = Some(culprit_core::maintenance::StatementMaintenance::classify_for_grammar(
-        maintenance_raw,
-        mssql_payload_owner.grammar(),
-    ));
+    maintenance.statement_maintenance =
+        Some(culprit_model::StatementMaintenance::classify_for_grammar(maintenance_raw, mssql_payload_owner.grammar()));
     maintenance.wait = None;
     maintenance.waiting_on_lock = Some(false);
     let owner = maintenance.key.session.clone();
     let TelemetryRecord::Activity(waiter) = &mut records[1] else { unreachable!() };
     let waiter_raw = "SELECT payload FROM dbo.orders";
     waiter.statement = DefinitionPayload::sql_with_grammar(waiter_raw, mssql_payload_owner.grammar());
-    waiter.statement_maintenance = Some(culprit_core::maintenance::StatementMaintenance::classify_for_grammar(
-        waiter_raw,
-        mssql_payload_owner.grammar(),
-    ));
+    waiter.statement_maintenance =
+        Some(culprit_model::StatementMaintenance::classify_for_grammar(waiter_raw, mssql_payload_owner.grammar()));
     waiter.statement_identity = Some(NativeIdentity::new("waiter-current-statement"));
     waiter.blocking_status = ActivityBlockingStatus::Known;
     waiter.waiting_on_lock = Some(true);
@@ -192,18 +195,21 @@ async fn original_maintenance_roles_keep_upstream_and_downstream_references_and_
         assert_eq!(entry.reference.evidence.as_ref().unwrap().capture, *capture.capture());
         let (investigation, verify) = match direction {
             MaintenanceDirection::Both => (
-                culprit_core::t!("view.maintenance.investigate.both"),
-                culprit_core::t!("view.maintenance.verify.both"),
+                culprit_model::t!("view.maintenance.investigate.both"),
+                culprit_model::t!("view.maintenance.verify.both"),
             ),
-            MaintenanceDirection::BlockingSession => {
-                (culprit_core::t!("view.maintenance.investigate.blocking"), culprit_core::t!("view.maintenance.verify"))
-            }
-            MaintenanceDirection::Waiting => {
-                (culprit_core::t!("view.maintenance.investigate.waiting"), culprit_core::t!("view.maintenance.verify"))
-            }
-            MaintenanceDirection::Unlinked => {
-                (culprit_core::t!("view.maintenance.investigate.unlinked"), culprit_core::t!("view.maintenance.verify"))
-            }
+            MaintenanceDirection::BlockingSession => (
+                culprit_model::t!("view.maintenance.investigate.blocking"),
+                culprit_model::t!("view.maintenance.verify"),
+            ),
+            MaintenanceDirection::Waiting => (
+                culprit_model::t!("view.maintenance.investigate.waiting"),
+                culprit_model::t!("view.maintenance.verify"),
+            ),
+            MaintenanceDirection::Unlinked => (
+                culprit_model::t!("view.maintenance.investigate.unlinked"),
+                culprit_model::t!("view.maintenance.verify"),
+            ),
         };
         assert_eq!(entry.investigation, investigation);
         assert_eq!(entry.verify, verify);

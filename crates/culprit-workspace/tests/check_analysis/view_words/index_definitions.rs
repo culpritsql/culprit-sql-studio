@@ -1,6 +1,5 @@
-use culprit_core::{
-    ChangeEvent, DriftItem, DriftKind, DriftPresence, EventAction, EventKind, IndexStat, SnapshotDraft as Snapshot,
-};
+use culprit_core::{ChangeEvent, DriftItem, DriftKind, DriftPresence, IndexStat, SnapshotDraft as Snapshot};
+use culprit_model::events::{EventAction, EventKind};
 
 use super::{names, snapshot};
 
@@ -89,8 +88,8 @@ fn index_changes(before: &Snapshot, after: &Snapshot) -> (Vec<DriftItem>, Vec<Ch
         culprit_core::analysis::drift_in(
             previous,
             current,
-            culprit_core::EngineAccess::admitted(previous_owner),
-            culprit_core::EngineAccess::admitted(current_owner),
+            culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+            culprit_model::engine_access::EngineAccess::admitted(current_owner),
         )
     };
     let history = {
@@ -101,7 +100,7 @@ fn index_changes(before: &Snapshot, after: &Snapshot) -> (Vec<DriftItem>, Vec<Ch
             Some(before),
             snapshot,
             vec![],
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
         )
     };
     (

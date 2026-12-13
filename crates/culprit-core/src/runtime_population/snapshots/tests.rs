@@ -1,21 +1,21 @@
 use super::{NativeIdentity, PopulationSnapshots, RuntimePopulationCatalog, SnapshotOptions};
-use crate::RuntimePopulation;
-use crate::RuntimePopulationMembership;
 use crate::SnapshotDraft as Snapshot;
-use crate::{DatabaseIdentity, WorkloadKind, i18n::Message};
+use culprit_model::workload::RuntimePopulation;
+use culprit_model::workload::RuntimePopulationMembership;
+use culprit_model::{WorkloadKind, i18n::Message, identity::DatabaseIdentity};
 
 fn batch() -> PopulationSnapshots {
     let mut requested: Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     requested.bind_identity(DatabaseIdentity::server(
-        crate::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         &requested.server.database,
         "localhost",
         1433,
         None,
     ));
     let catalog = RuntimePopulationCatalog {
-        membership: crate::RuntimePopulationMembership::NativeCatalog,
+        membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
         source: crate::source_id::QUERY_STORE.into(),
         partitioned: true,
         requires_selection: true,
@@ -89,7 +89,7 @@ fn foreign_duplicate_malformed_or_incomplete_population_results_are_rejected() {
         match defect {
             "foreign" => {
                 batch.populations[0].bind_identity(DatabaseIdentity::server(
-                    crate::engine_ids::MSSQL,
+                    culprit_portable_roster::engine_ids::MSSQL,
                     "other",
                     "localhost",
                     1433,

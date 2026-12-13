@@ -4,6 +4,10 @@ use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_ans
 use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_original;
 use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_result;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::{
+    coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus, identity::NativeIdentity, t,
+};
+use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, SourcePartition, collector_fleet::ActivityPolicy};
 
 async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode) {
     let input = readable_secondary_original(case.engine());

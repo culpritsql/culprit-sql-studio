@@ -6,8 +6,8 @@ use culprit_core::telemetry::*;
 fn report(case: IndexConfigurationCase) -> IndexConfigurationReport {
     let (description, records) = index_configuration_evidence(case);
     let coverage = &description.observation.snapshot().unwrap().sources[0];
-    let source = culprit_core::SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+    let source = culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     };
@@ -67,7 +67,8 @@ fn public_json_bounds_entries_and_excludes_private_source_identity() {
     let mut report = report(IndexConfigurationCase::Partial);
     report.entries = vec![report.entries[0].clone(); 10];
     let before = serde_json::to_value(&report).unwrap();
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let compact = public_json(&report, culprit_model::disclosure::SqlDisclosure::redacted(engine));
     assert_eq!(compact["returned_rows"], ENTRY_LIMIT);
     assert_eq!(compact["entries"][0]["returned_partitions"], PARTITION_LIMIT);

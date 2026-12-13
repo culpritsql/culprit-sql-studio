@@ -1,4 +1,6 @@
 use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
+use culprit_model::identity::SharedResourceKind;
+use culprit_protocol::CollectionBudget;
 #[test]
 fn an_explicit_selection_file_never_falls_back_to_default_history_or_echoes_its_contents() {
     use clap::Parser;
@@ -34,16 +36,18 @@ fn an_explicit_selection_file_never_falls_back_to_default_history_or_echoes_its_
 fn resource_discovery_and_capture_require_explicit_bounded_native_identity() {
     use clap::Parser;
     use culprit_core::telemetry::*;
+    use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    use culprit_protocol::CollectionSubject;
     assert!(crate::Cli::try_parse_from(["culprit", "collect", "resources", "fixture"]).is_err());
     let cli = crate::Cli::try_parse_from(["culprit", "collect", "resources", "fixture", "--kind", "pool"]).unwrap();
     let crate::Command::Collect(super::CollectCommand::Resources(args)) = cli.command else { panic!() };
-    assert!(matches!(args.kind, super::SharedResourceKind::Pool));
+    assert!(matches!(args.kind, culprit_model::identity::SharedResourceKind::Pool));
     assert_eq!(super::requested_subject(None).unwrap(), CollectionSubject::Database);
     let directory = std::env::temp_dir().join(format!("culprit-resource-identity-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("resource.json");
     let identity = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Pool,
         namespace: NativeIdentity::new("fixture-server"),
         native: NativeIdentity::new("fixture-pool"),
@@ -185,7 +189,7 @@ fn resource_history_uses_the_shared_collector_with_its_own_stream_set() {
     );
     assert_eq!(
         args.request(test_recipes()).unwrap().collection().streams(),
-        &[culprit_core::telemetry::TelemetryStream::ResourceSamples]
+        &[culprit_protocol::TelemetryStream::ResourceSamples]
     );
 }
 

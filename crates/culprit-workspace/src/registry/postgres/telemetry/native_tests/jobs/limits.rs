@@ -1,6 +1,9 @@
 use super::support::*;
 use culprit_core::TelemetryProvider;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceState;
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{SourceShutdown, TelemetryStream};
 
 #[tokio::test]
 #[ignore = "requires nonce-owned paused Timescale jobs fixture; see dev/timescale/jobs.md"]

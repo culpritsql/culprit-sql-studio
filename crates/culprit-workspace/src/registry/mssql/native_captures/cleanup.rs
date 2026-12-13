@@ -1,8 +1,12 @@
 //! Preserve the native cleanup participants and their canonical before, active and recovered originals.
+
 use super::{Captured, OwnedCaptures};
-use culprit_core::{CleanupReport, Result, SourceOutcome, source_id, telemetry::*};
+use culprit_core::{source_id, telemetry::*};
+use culprit_model::{NativeActivityIdentity, error_detail::CollectionStop, time::ObservationBounds};
+use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, error::Result};
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{CleanupFixture, finish_case, receipt_directory, save_cost_receipt};
+use culprit_protocol::CollectionStatus;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -92,12 +96,12 @@ async fn exercise(fixture: &mut Fixture, cancellation: &CollectionCancellation) 
     assert!(
         reports[0].entries[0]
             .explanation
-            .contains(&culprit_core::t!("view.cleanup.transaction.context.logged_versioning"))
+            .contains(&culprit_model::t!("view.cleanup.transaction.context.logged_versioning"))
     );
     assert!(
         reports[1].entries[0]
             .explanation
-            .contains(&culprit_core::t!("view.cleanup.transaction.context.snapshot_zero_log"))
+            .contains(&culprit_model::t!("view.cleanup.transaction.context.snapshot_zero_log"))
     );
     assert!(reports[2].entries.iter().all(|entry| entry.mechanisms.is_empty()));
     Ok(json!({
@@ -120,10 +124,10 @@ async fn capture(captures: &mut OwnedCaptures, cancel: &CollectionCancellation) 
     let native = captured.source()?.observation.snapshot().ok_or_else(invalid_data)?;
     assert!(native.sources.iter().all(|source| matches!(
         source.state,
-        culprit_core::SourceState::Collected | culprit_core::SourceState::NotApplicable
+        culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::NotApplicable
     )));
     assert!(native.sources.iter().any(|source| source.source == source_id::PERSISTENT_VERSION_STORE
-        && source.state == culprit_core::SourceState::NotApplicable));
+        && source.state == culprit_model::coverage::SourceState::NotApplicable));
     Ok(captured)
 }
 fn horizon(captured: &Captured) -> &MssqlCleanupHorizon {
@@ -211,7 +215,7 @@ fn report(captured: &Captured) -> Result<CleanupReport> {
         .iter()
         .filter(|source| source.source != source_id::VERSION_STORE)
         .map(|source| SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse(&source.source).expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse(&source.source).expect("a valid source identifier"),
             state: source.state,
             reason: None,
         })

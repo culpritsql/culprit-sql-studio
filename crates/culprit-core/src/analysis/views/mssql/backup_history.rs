@@ -1,5 +1,7 @@
 //! One original-source backup interpretation. Retained records establish neither recovery readiness nor query cause.
+
 use crate::{BackupHistoryReport, telemetry::*};
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
 
 pub struct BackupHistoryEvidence<'a> {
@@ -38,7 +40,7 @@ pub fn explain(evidence: BackupHistoryEvidence<'_>) -> Result<BackupHistoryRepor
     culprit_mssql::backup_history::explain(context, scope, coverage, observations, evidence.read_complete)
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 #[cfg(test)]

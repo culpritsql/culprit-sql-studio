@@ -1,4 +1,5 @@
-pub(in crate::telemetry::settings) const SETTINGS_ENGINE: crate::EngineId = crate::engine_ids::MSSQL;
+pub(in crate::telemetry::settings) const SETTINGS_ENGINE: culprit_model::EngineId =
+    culprit_portable_roster::engine_ids::MSSQL;
 
 mod pool;
 pub use pool::{

@@ -1,5 +1,8 @@
 //! Explicit selection gaps do not change the EOF proof of available selected originals.
+
 use super::*;
+use culprit_model::derived_diagnosis::DerivedContextIssue;
+use culprit_protocol::DiagnosticCaptureRef;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_SYNTHESIS_CONTEXT_ISSUES: usize = 20;
@@ -24,8 +27,8 @@ pub enum SynthesisContextIssue {
 }
 
 impl SynthesisContextIssue {
-    pub fn derived_issue(&self) -> culprit_core::DerivedContextIssue {
-        use culprit_core::DerivedContextIssue;
+    pub fn derived_issue(&self) -> culprit_model::derived_diagnosis::DerivedContextIssue {
+        use culprit_model::derived_diagnosis::DerivedContextIssue;
         match self {
             Self::MissingLocalOriginal { .. } => DerivedContextIssue::MissingOriginal,
             Self::UnavailableOriginal { .. } => DerivedContextIssue::UnavailableOriginal,

@@ -1,15 +1,23 @@
-use super::{NewIndex, Online};
+use culprit_model::dialect::grammar::{NewIndex, Online};
 
 #[test]
 fn a_name_can_never_end_its_quoting() {
     let roster = culprit_portable_roster::builtin_roster();
-    let postgres_profile = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec();
+    let postgres_profile = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec();
     assert_eq!(
-        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec().dialect().quote("a]b").unwrap(),
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL)
+            .spec()
+            .dialect()
+            .quote("a]b")
+            .unwrap(),
         "[a]]b]"
     );
     assert_eq!(
-        crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec().dialect().quote("a`b").unwrap(),
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MYSQL)
+            .spec()
+            .dialect()
+            .quote("a`b")
+            .unwrap(),
         "`a``b`"
     );
     assert_eq!(postgres_profile.dialect().quote("Orders").unwrap(), "\"Orders\"");
@@ -20,9 +28,10 @@ fn a_name_can_never_end_its_quoting() {
 #[test]
 fn indexes_are_built_without_blocking_where_the_engine_can_and_refused_when_unsupported() {
     let roster = culprit_portable_roster::builtin_roster();
-    let postgres_profile = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec();
-    let mysql_profile = crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec();
-    let clickhouse_profile = crate::test_support::engine(&roster, &crate::engine_ids::CLICKHOUSE).spec();
+    let postgres_profile = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec();
+    let mysql_profile = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).spec();
+    let clickhouse_profile =
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE).spec();
     let keys = vec!["customer_id".to_string()];
     let include = vec!["total".to_string(), "customer_id".to_string()];
     let index = |online| NewIndex {
@@ -34,7 +43,7 @@ fn indexes_are_built_without_blocking_where_the_engine_can_and_refused_when_unsu
         filter: None,
         online,
     };
-    let ms = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec().dialect();
+    let ms = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec().dialect();
     assert!(ms.create_index(&index(Online::Yes)).unwrap().ends_with("INCLUDE ([total])\n    WITH (ONLINE = ON);"));
     assert!(ms.create_index(&index(Online::Unknown)).unwrap().contains("-- Add WITH (ONLINE = ON)"));
     assert!(
@@ -55,6 +64,10 @@ fn indexes_are_built_without_blocking_where_the_engine_can_and_refused_when_unsu
     assert!(clickhouse_profile.dialect().create_index(&index(Online::No)).is_none());
     assert!(clickhouse_profile.dialect().refresh_statistics("`analytics`.`events`").is_none());
     assert!(
-        crate::test_support::engine(&roster, &crate::engine_ids::SQLITE).spec().dialect().end_session("1").is_none()
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::SQLITE)
+            .spec()
+            .dialect()
+            .end_session("1")
+            .is_none()
     );
 }

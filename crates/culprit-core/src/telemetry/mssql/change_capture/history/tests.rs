@@ -13,7 +13,7 @@ fn required_family_rosters_survive_roundtrip_without_legacy_keys_or_synthetic_av
         assert!(serde_json::from_value::<RecordedChangeCaptureHistories>(invalid).is_err());
     }
     let original = RecordedOperationalRead::Unavailable {
-        reason: crate::message!("view.change_capture.history.sharing_withheld"),
+        reason: culprit_model::message!("view.change_capture.history.sharing_withheld"),
     };
     let histories: RecordedChangeCaptureHistories =
         serde_json::from_value(serde_json::json!({"cdc":[original],"change_feed":[]})).unwrap();
@@ -26,7 +26,7 @@ fn required_family_rosters_survive_roundtrip_without_legacy_keys_or_synthetic_av
 #[test]
 fn sharing_preserves_each_original_position_and_is_idempotent_without_fabricated_native_context() {
     let marker =
-        RecordedOperationalRead::Unavailable { reason: crate::message!("view.change_capture.history.invalid") };
+        RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.change_capture.history.invalid") };
     let mut histories: RecordedChangeCaptureHistories =
         serde_json::from_value(serde_json::json!({"cdc":[marker.clone(),marker.clone()],"change_feed":[marker]}))
             .unwrap();

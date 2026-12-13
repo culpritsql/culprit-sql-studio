@@ -22,9 +22,10 @@ pub struct CollectedTableFullTextAnalysis {
 }
 
 use crate::{
-    MemoryParticipantsReport, PageWaitReport, RetainedFailureReport, RuntimeDistributionReport, StatementWorkReport,
-    TaskSpaceReport, collected_analysis::CollectedEvidenceContext,
+    MemoryParticipantsReport, PageWaitReport, RetainedFailureReport, StatementWorkReport, TaskSpaceReport,
+    collected_analysis::CollectedEvidenceContext,
 };
+use culprit_mysql_portable::reports::RuntimeDistributionReport;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -39,7 +40,7 @@ pub struct CollectedStorageAnalysis {
 #[ts(export)]
 pub struct CollectedSessionCensusAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::SessionCensusReport>,
+    pub report: Box<culprit_protocol::reports::session_census_report::SessionCensusReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -60,7 +61,7 @@ pub struct CollectedBlockingAnalysis {
 #[ts(export)]
 pub struct CollectedCleanupAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: crate::CleanupReport,
+    pub report: culprit_model::cleanup_report::CleanupReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -186,7 +187,7 @@ pub struct CollectedMaintenanceBlockingAnalysis {
 #[ts(export)]
 pub struct CollectedCurrentRequestWorkAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: crate::CurrentRequestWorkReport,
+    pub report: culprit_protocol::reports::current_request_work_report::CurrentRequestWorkReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -200,7 +201,7 @@ pub struct CollectedReplicationAnalysis {
 #[ts(export)]
 pub struct CollectedConnectionOutcomeAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::ConnectionOutcomeReport>,
+    pub report: Box<culprit_protocol::reports::connection_outcome_report::ConnectionOutcomeReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -245,7 +246,7 @@ pub struct CollectedCounterRatioAnalysis {
 #[ts(export)]
 pub struct CollectedWaitCounterAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: crate::WaitCounterReport,
+    pub report: culprit_protocol::reports::wait_counter_report::WaitCounterReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -302,7 +303,7 @@ pub struct CollectedColumnstoreRowgroupAnalysis {
 #[ts(export)]
 pub struct CollectedSuspectPageHistoryAnalysis {
     pub context: crate::collected_analysis::CollectedEvidenceContext,
-    pub report: Box<crate::GenericSection>,
+    pub report: Box<culprit_model::GenericSection>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -372,5 +373,5 @@ pub struct CollectedIndexedViewsAnalysis {
 #[ts(export)]
 pub struct CollectedIncidentHistoryAnalysis {
     pub context: crate::collected_analysis::CollectedEvidenceContext,
-    pub report: Box<crate::IncidentHistoryReport>,
+    pub report: Box<culprit_protocol::reports::incident_history_report::IncidentHistoryReport>,
 }

@@ -1,10 +1,14 @@
 //! Check the sealed native change-feed snapshots and the distinct coverage of each population.
+
 use super::{OwnedCaptures, shutdown_state};
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::time::SourceContinuity;
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt,
 };
+use culprit_protocol::{CollectionStatus, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -84,15 +88,15 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         || availability.has_permission() != Some(true)
         || !matches!(
             header.sources[1].state,
-            culprit_core::SourceState::Collected
-                | culprit_core::SourceState::Empty
-                | culprit_core::SourceState::Partial
+            culprit_model::coverage::SourceState::Collected
+                | culprit_model::coverage::SourceState::Empty
+                | culprit_model::coverage::SourceState::Partial
         )
         || !matches!(
             header.sources[2].state,
-            culprit_core::SourceState::Collected
-                | culprit_core::SourceState::Empty
-                | culprit_core::SourceState::Partial
+            culprit_model::coverage::SourceState::Collected
+                | culprit_model::coverage::SourceState::Empty
+                | culprit_model::coverage::SourceState::Partial
         )
         || report.entries.len() + 1 != capture.records.len()
         || !rows.iter().all(|row| matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlChangeFeed(p))) if culprit_core::telemetry::change_feed_point_fits_source(p, source)))

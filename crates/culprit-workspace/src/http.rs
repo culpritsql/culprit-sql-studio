@@ -5,8 +5,11 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use culprit_core::error::{FailureClass, HttpFailure};
-use culprit_core::{Error, ErrorCode, Result, locate_error, t};
+use culprit_model::error::{FailureClass, HttpFailure};
+use culprit_model::{
+    error::{Error, ErrorCode, Result},
+    locate_error, t,
+};
 use serde_json::Value;
 
 /// One HTTPS request to a cloud's API.
@@ -34,11 +37,11 @@ pub struct Reply {
 
 /// One page of an Azure Resource Manager database listing. Responses stay bounded even when an ARM endpoint returns an
 /// unpaged list.
-pub async fn get_bearer_limited(url: String, token: culprit_core::Secret, limit: u64) -> Result<Reply> {
-    let guard = culprit_core::limits::OperationGuard::new(TIMEOUT)?;
+pub async fn get_bearer_limited(url: String, token: culprit_model::Secret, limit: u64) -> Result<Reply> {
+    let guard = culprit_model::limits::OperationGuard::new(TIMEOUT)?;
     let handle = guard.handle();
     let permit = INVENTORY_HTTP.acquire().await.map_err(|_| Error::internal(t!("engine.http.readers_unavailable")))?;
-    let language = culprit_core::i18n::LanguageContext::current();
+    let language = culprit_model::i18n::LanguageContext::current();
     tokio::task::spawn_blocking(move || {
         language.run(move || {
             let _permit = permit;
@@ -50,7 +53,7 @@ pub async fn get_bearer_limited(url: String, token: culprit_core::Secret, limit:
     .map_err(|_| Error::internal(t!("engine.http.reader_stopped")))?
 }
 
-fn request_inventory(agent: &ureq::Agent, url: &str, token: &culprit_core::Secret, limit: u64) -> Result<Reply> {
+fn request_inventory(agent: &ureq::Agent, url: &str, token: &culprit_model::Secret, limit: u64) -> Result<Reply> {
     let response = agent
         .get(url)
         .header("Authorization", &format!("Bearer {}", token.expose_secret()))
@@ -79,6 +82,11 @@ fn read_reply(mut response: ureq::http::Response<ureq::Body>, limit: u64) -> Res
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        error::{FailureClass, HttpFailure},
+        t,
+    };
+
     use super::*;
     use crate::http_fixture;
 

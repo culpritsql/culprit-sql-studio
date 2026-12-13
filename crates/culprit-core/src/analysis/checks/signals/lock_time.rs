@@ -2,7 +2,8 @@
 
 use super::{Category, CheckInfo, EngineAccess, Finding, QueryStat, log_lock_waits, query_handle_of, t};
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::lock_time::{LockReading, LockTimeDiagnosis};
 use culprit_model::waits::WaitClass;
@@ -12,7 +13,7 @@ const ID: &str = "lock-time";
 
 pub fn lock_time_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: crate::CheckId::parse(ID).expect("declared check ID"),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.lock_time.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|_| true),
@@ -35,7 +36,7 @@ pub(crate) fn lock_time_counts_the_run_in(snapshot: &Snapshot, query: &QueryStat
     )
 }
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBase) -> LockTimeDiagnosis {
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> LockTimeDiagnosis {
     let snapshot = source.wire();
     let owner = source.engine();
     let access = EngineAccess::admitted(owner);
@@ -69,7 +70,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 

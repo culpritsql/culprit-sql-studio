@@ -1,12 +1,12 @@
 use culprit_model::events::{around_then, link};
 
-use super::{ChangeEvent, EventKind, EventSource, LocalizedText, in_range};
-use crate::changes::{ChangeStatus, QueryChange};
-use crate::t;
-use crate::telemetry::digest;
-use crate::{
-    JobAcquisitionReference, JobExecutionEvent, JobExecutionIdentity, JobExecutionReference, JobExecutionStatus,
-};
+use super::{ChangeEvent, LocalizedText, in_range};
+use crate::{JobExecutionEvent, JobExecutionIdentity, JobExecutionReference};
+use culprit_model::changes::{ChangeStatus, QueryChange};
+use culprit_model::events::{EventKind, EventSource};
+use culprit_model::plan::digest;
+use culprit_model::t;
+use culprit_model::{JobExecutionStatus, reports::jobs::JobAcquisitionReference};
 fn event(status: JobExecutionStatus, observed_until: &str) -> ChangeEvent {
     let reference = JobExecutionReference {
         acquisition: JobAcquisitionReference {
@@ -145,17 +145,17 @@ fn overlap_is_a_weak_context_link_even_for_a_matching_current_procedure() {
 fn saved_catalog_wording_can_change_locale_without_changing_native_slot_status_or_clock() {
     let mut event = event(JobExecutionStatus::Failed, "2026-10-11T14:00:01Z");
     event.title =
-        LocalizedText::new(crate::message!("view.jobs.execution.event.title", job = "1001", status = "failed"));
-    event.detail = Some(LocalizedText::new(crate::message!("view.jobs.execution.event.detail")));
+        LocalizedText::new(culprit_model::message!("view.jobs.execution.event.title", job = "1001", status = "failed"));
+    event.detail = Some(LocalizedText::new(culprit_model::message!("view.jobs.execution.event.detail")));
     let native = event.job_execution.clone();
     let id = event.id.clone();
     let encoded = serde_json::to_vec(&event).unwrap();
     let mut saved: ChangeEvent = serde_json::from_slice(&encoded).unwrap();
-    let english = crate::i18n::scope("en", || {
+    let english = culprit_model::i18n::scope("en", || {
         saved.refresh_language();
         saved.title.text().to_string()
     });
-    let french = crate::i18n::scope("fr", || {
+    let french = culprit_model::i18n::scope("fr", || {
         saved.refresh_language();
         saved.title.text().to_string()
     });

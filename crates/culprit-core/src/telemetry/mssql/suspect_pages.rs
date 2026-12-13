@@ -2,7 +2,8 @@
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{CapturedOperationalRead, StateSnapshotDescription};
-use crate::{Observation, ObservationBody, SourceState, observation::DeclaredSample};
+use crate::{Observation, ObservationBody, observation::DeclaredSample};
+use culprit_model::coverage::SourceState;
 use culprit_mssql::suspect_pages::{READ, SuspectPageSample, SuspectPagesRead, SuspectPagesScope, validate_read};
 use culprit_protocol::CollectionStop;
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
@@ -101,7 +102,7 @@ pub fn suspect_page_context(source: &CollectionDescription) -> Result<NativeRead
     })
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

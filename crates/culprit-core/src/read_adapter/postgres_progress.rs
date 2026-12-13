@@ -1,9 +1,13 @@
 //! Bind the selected PostgreSQL reading to the original investigation or independent Live request.
-use crate::{Result, telemetry::*};
+
+use crate::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_postgres_knowledge::{
     family::activity_point::BackendPoint,
     request_work::acquisition::{PostgresProgressFrame, ProgressRead},
 };
+use culprit_protocol::NativeReadContext;
 use culprit_protocol::request_work::FocusedRequestOutcome;
 
 pub struct PostgresProgressRead {
@@ -101,7 +105,7 @@ pub fn postgres_progress_focus(request: &CollectionRequest) -> Result<(FocusedPr
         } if focus.is_current_request_work_focus() => (FocusedProgress::CurrentWork, focus),
         _ => return Err(CollectionStop::InvalidPage.error()),
     };
-    if !focus.is_valid() || focus.target.engine() != crate::engine_ids::POSTGRES {
+    if !focus.is_valid() || focus.target.engine() != culprit_portable_roster::engine_ids::POSTGRES {
         return Err(CollectionStop::InvalidPage.error());
     }
     Ok((mode, focus))

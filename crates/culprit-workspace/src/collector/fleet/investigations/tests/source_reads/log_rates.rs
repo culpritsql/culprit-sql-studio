@@ -1,7 +1,12 @@
 //! Controlled facts exercise the real outbox, scheduler and admission path; no fixture approves native cost.
+
 use super::*;
 use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
 use culprit_core::telemetry::MssqlQuestion;
+use culprit_protocol::{
+    ActivityWaitClass, DiagnosticLifecycle, NativeReadContext, NativeSourceReadScope, SourcePartition,
+    collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 

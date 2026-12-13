@@ -3,14 +3,14 @@
 pub(super) use super::{Snapshot, recorded_operational};
 
 fn owns_snapshot(snapshot: &Snapshot) -> bool {
-    snapshot.server.engine == crate::engine_ids::MSSQL
+    snapshot.server.engine == culprit_portable_roster::engine_ids::MSSQL
 }
 
 pub(super) fn admit_explanation<R>(
     snapshot: &mut Snapshot,
     source: String,
-    message: crate::i18n::Message,
-    result: crate::Result<R>,
+    message: culprit_model::i18n::Message,
+    result: culprit_model::error::Result<R>,
 ) -> Option<R> {
     if result.is_err() && !owns_snapshot(snapshot) {
         return None;
@@ -48,12 +48,12 @@ pub(super) fn explained_memory_failures(snapshot: &mut Snapshot) -> Option<crate
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
     let result = crate::analysis::memory_failures::explain(captured, source);
     let source_id = captured.source.clone();
-    admit_explanation(snapshot, source_id, crate::message!("view.memory_failures.invalid_capture"), result)
+    admit_explanation(snapshot, source_id, culprit_model::message!("view.memory_failures.invalid_capture"), result)
 }
 
 pub(super) fn explained_page_waits(
     snapshot: &mut Snapshot,
-    access: crate::EngineAccess,
+    access: culprit_model::engine_access::EngineAccess,
 ) -> Option<crate::PageWaitReport> {
     let captured = crate::facts::mssql::page_waits(snapshot)?;
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
@@ -61,15 +61,15 @@ pub(super) fn explained_page_waits(
         let rows: Vec<_> = captured.observations.iter().collect();
         crate::analysis::page_waits::explain(&rows, source, None, access)
     } else {
-        Err(crate::Error::invalid(crate::t!("view.page_waits.invalid_capture")))
+        Err(culprit_model::error::Error::invalid(culprit_model::t!("view.page_waits.invalid_capture")))
     };
     let source_id = captured.source.clone();
-    admit_explanation(snapshot, source_id, crate::message!("view.page_waits.invalid_capture"), result)
+    admit_explanation(snapshot, source_id, culprit_model::message!("view.page_waits.invalid_capture"), result)
 }
 
 pub(super) fn explained_task_space(
     snapshot: &mut Snapshot,
-    access: crate::EngineAccess,
+    access: culprit_model::engine_access::EngineAccess,
 ) -> Option<crate::TaskSpaceReport> {
     let captured = crate::facts::mssql::task_space(snapshot)?;
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
@@ -77,10 +77,10 @@ pub(super) fn explained_task_space(
         let rows: Vec<_> = captured.observations.iter().collect();
         crate::analysis::task_space::explain(&rows, source, access)
     } else {
-        Err(crate::Error::invalid(crate::t!("view.task_space.invalid_capture")))
+        Err(culprit_model::error::Error::invalid(culprit_model::t!("view.task_space.invalid_capture")))
     };
     let source_id = captured.source.clone();
-    admit_explanation(snapshot, source_id, crate::message!("view.task_space.invalid_capture"), result)
+    admit_explanation(snapshot, source_id, culprit_model::message!("view.task_space.invalid_capture"), result)
 }
 
 mod operational_sections;

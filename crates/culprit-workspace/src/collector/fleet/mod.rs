@@ -1,4 +1,9 @@
 //! Destination-independent static fleet collection. The embedding backend retains authentication and native guards.
+
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, FleetCollectionEvent, FleetSummary, SourceWorkState,
+    collector_fleet::{DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
 mod admission;
 use culprit_collector_host::fleet::admission_state;
 mod history;

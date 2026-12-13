@@ -1,5 +1,7 @@
 use super::*;
 use culprit_model::ErrorCode;
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
 use scripted::full_text as rows;
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -81,7 +83,7 @@ async fn native_empty_denied_unsupported_and_capped_rosters_keep_their_own_cover
         let coverage = &description.observation.snapshot().unwrap().sources[0];
         assert_eq!(captured.len(), usize::from(case == "capped"));
         if case == "capped" {
-            assert_eq!(coverage.state, culprit_core::SourceState::Partial);
+            assert_eq!(coverage.state, culprit_model::coverage::SourceState::Partial);
             assert_eq!(coverage.stopped, Some(CollectionStop::RowLimit));
         }
         if case == "denied" {

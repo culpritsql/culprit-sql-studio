@@ -1,7 +1,8 @@
 //! Shared evidence rules, with arbitrary application SQL and all providers. Both quiet and costly controls matter.
-use culprit_core::{
-    Actionability, Category, Check, CheckInfo, EngineId, Finding, Fix, IndexContention, QueryRef, Severity,
-    SnapshotDraft as Snapshot,
+use culprit_core::{Check, Finding, IndexContention, SnapshotDraft as Snapshot};
+use culprit_model::{
+    EngineId, Fix, Severity,
+    finding::{Actionability, Category, CheckInfo, QueryRef},
 };
 use std::sync::Arc;
 
@@ -13,7 +14,7 @@ fn snapshot(engine: EngineId) -> Snapshot {
     }
     s.taken_at = "2026-10-18T12:00:00Z".into();
     s.server.started_at = Some("2026-10-01T00:00:00Z".into());
-    s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(120).unwrap());
+    s.options = Some(culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(120).unwrap());
     if let Some(w) = &mut s.workload {
         w.window_end = Some(s.taken_at.clone());
         w.window_start = None;
@@ -29,15 +30,15 @@ fn snapshot(engine: EngineId) -> Snapshot {
 
 /// Explicit native proof for the counters this test supplies; ordinary saved fixture points remain unqualified.
 fn native_contention() -> IndexContention {
-    use culprit_core::telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
     IndexContention {
         source_owner: Some(SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new("controlled-native-cluster"),
             native: NativeIdentity::new("controlled-native-member"),
         }),
-        reset: culprit_core::ResetMarker::Generation("controlled-native-index-generation".into()),
+        reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
         ..Default::default()
     }
 }
@@ -46,14 +47,14 @@ struct Probe(Finding);
 impl Check for Probe {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: culprit_core::CheckId::parse("example.index").expect("declared check ID"),
+            id: culprit_model::CheckId::parse("example.index").expect("declared check ID"),
             title: "Example index".into(),
             category: Category::Indexes,
             engines: vec![
-                culprit_core::engine_ids::MSSQL,
-                culprit_core::engine_ids::POSTGRES,
-                culprit_core::engine_ids::MYSQL,
-                culprit_core::engine_ids::SQLITE,
+                culprit_portable_roster::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::POSTGRES,
+                culprit_portable_roster::engine_ids::MYSQL,
+                culprit_portable_roster::engine_ids::SQLITE,
             ],
             requires: vec![],
             description: String::new(),
@@ -62,8 +63,8 @@ impl Check for Probe {
     fn run_in(
         &self,
         _: &Snapshot,
-        _engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        _engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
         vec![self.0.clone()]
     }
@@ -82,7 +83,7 @@ fn candidate(s: &Snapshot) -> Finding {
     .expect("demo findings");
     f.id = culprit_model::FindingId::parse("example.index:shop.orders(customer_id)").unwrap();
     f.check = culprit_model::CheckId::parse("example.index").unwrap();
-    f.subject.kind = culprit_core::SubjectKind::Query;
+    f.subject.kind = culprit_model::finding::SubjectKind::Query;
     f.subject.name = s.queries()[0].id.clone();
     f.queries = vec![QueryRef { id: s.queries()[0].id.clone(), plan_node: None, note: None }];
     f.inactive = false;
@@ -101,10 +102,10 @@ fn candidate(s: &Snapshot) -> Finding {
 #[test]
 fn measured_index_gate_is_provider_independent_and_keeps_costly_controls() {
     for engine in [
-        culprit_core::engine_ids::MSSQL,
-        culprit_core::engine_ids::POSTGRES,
-        culprit_core::engine_ids::MYSQL,
-        culprit_core::engine_ids::SQLITE,
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::SQLITE,
     ] {
         for (runs, mean, actionable) in [(2.0, 7.0, false), (2.0, 50.0, true), (1_000_000.0, 0.4, true)] {
             let mut s = snapshot(engine.clone());
@@ -145,7 +146,7 @@ fn measured_index_gate_is_provider_independent_and_keeps_costly_controls() {
 
 #[test]
 fn explicit_information_stays_visible_without_an_opportunity_or_digest_alert() {
-    let s = snapshot(culprit_core::engine_ids::MSSQL);
+    let s = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     let mut f = candidate(&s);
     f.actionability = Actionability::Information;
     f.severity = Severity::High;
@@ -169,7 +170,7 @@ fn explicit_information_stays_visible_without_an_opportunity_or_digest_alert() {
             None,
             100,
             10,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -188,7 +189,7 @@ fn explicit_information_stays_visible_without_an_opportunity_or_digest_alert() {
 
 #[test]
 fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
-    let mut s = snapshot(culprit_core::engine_ids::MSSQL);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     for i in &mut s.indexes {
         i.contention = None;
     }
@@ -227,11 +228,12 @@ fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
     };
     assert!(!culprit_core::analysis::gone_after_rescan(&r, r.findings.iter().find(|f| f.check == "hot-rows").unwrap()));
     for minutes in [1440, 7 * 1440, 30 * 1440] {
-        s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(minutes).unwrap());
+        s.options =
+            Some(culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(minutes).unwrap());
         assert_eq!(classify(s.clone()).actionability, Actionability::NeedsAttention);
     }
     // The same growth over a period extending outside the selected window is undated context.
-    s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(60).unwrap());
+    s.options = Some(culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(60).unwrap());
     assert_eq!(classify(s.clone()).actionability, Actionability::Information);
     s.contention_before.as_mut().unwrap().indexes.values_mut().for_each(|c| c.waits = 1000.0);
     assert!(s.contention_before.as_ref().unwrap().since(&s.indexes[0]).is_none());
@@ -250,8 +252,8 @@ fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
 
 #[test]
 fn a_known_index_reset_prevents_comparison_even_when_its_counts_grew() {
-    let mut current = snapshot(culprit_core::engine_ids::MSSQL);
-    let reset = culprit_core::ResetMarker::At("2026-10-18T10:00:00Z".into());
+    let mut current = snapshot(culprit_portable_roster::engine_ids::MSSQL);
+    let reset = culprit_model::time::ResetMarker::At("2026-10-18T10:00:00Z".into());
     current.indexes[0].contention =
         Some(IndexContention { reset, row_lock_waits: 100.0, row_lock_wait_ms: 100_000.0, ..native_contention() });
     let mut previous = current.clone();
@@ -263,13 +265,13 @@ fn a_known_index_reset_prevents_comparison_even_when_its_counts_grew() {
     let increase = baseline.since(&current.indexes[0]).unwrap();
     assert_eq!(increase.waits, 100.0);
     current.indexes[0].contention.as_mut().unwrap().reset =
-        culprit_core::ResetMarker::At("2026-10-18T11:00:00Z".into());
+        culprit_model::time::ResetMarker::At("2026-10-18T11:00:00Z".into());
     assert!(baseline.since(&current.indexes[0]).is_none());
 }
 
 #[test]
 fn missing_or_unowned_escalation_counters_are_unknown_and_native_qualified_zero_is_comparable() {
-    let mut current = snapshot(culprit_core::engine_ids::MSSQL);
+    let mut current = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     current.indexes.truncate(1);
     current.indexes[0].contention = Some(IndexContention::default());
     let mut previous = current.clone();
@@ -291,15 +293,18 @@ fn missing_or_unowned_escalation_counters_are_unknown_and_native_qualified_zero_
 #[test]
 fn selected_window_changes_the_amount_behind_index_advice() {
     for engine in [
-        culprit_core::engine_ids::MSSQL,
-        culprit_core::engine_ids::POSTGRES,
-        culprit_core::engine_ids::MYSQL,
-        culprit_core::engine_ids::SQLITE,
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::SQLITE,
     ] {
         for (hours, actionable) in [(1.0, true), (24.0, true), (168.0, false), (720.0, false)] {
             let mut s = snapshot(engine.clone());
-            s.options =
-                Some(culprit_core::SnapshotOptions::default().with_window_minutes((hours * 60.0) as u32).unwrap());
+            s.options = Some(
+                culprit_model::snapshot_options::SnapshotOptions::default()
+                    .with_window_minutes((hours * 60.0) as u32)
+                    .unwrap(),
+            );
             let w = s.workload.as_mut().unwrap();
             crate::check_analysis::last_hours(w, hours);
             w.timeline = None;
@@ -331,9 +336,9 @@ fn selected_window_changes_the_amount_behind_index_advice() {
 
 #[test]
 fn schema_policy_without_query_evidence_keeps_its_own_justification() {
-    let s = snapshot(culprit_core::engine_ids::MSSQL);
+    let s = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     let mut f = candidate(&s);
-    f.subject.kind = culprit_core::SubjectKind::Table;
+    f.subject.kind = culprit_model::finding::SubjectKind::Table;
     f.subject.name = "shop.orders".into();
     f.queries.clear();
     let r = {
@@ -350,11 +355,15 @@ fn schema_policy_without_query_evidence_keeps_its_own_justification() {
 #[test]
 fn an_old_index_request_is_context_even_when_its_query_still_runs() {
     for (hours, actionable) in [(1.0, false), (24.0, true)] {
-        let mut s = snapshot(culprit_core::engine_ids::MSSQL);
+        let mut s = snapshot(culprit_portable_roster::engine_ids::MSSQL);
         s.taken_at = "2026-10-18T12:00:00Z".into();
-        s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes((hours * 60.0) as u32).unwrap());
+        s.options = Some(
+            culprit_model::snapshot_options::SnapshotOptions::default()
+                .with_window_minutes((hours * 60.0) as u32)
+                .unwrap(),
+        );
         s.indexes.retain(|i| i.table != "support_tickets" || i.is_primary_key);
-        s.missing_indexes = vec![culprit_core::MissingIndex {
+        s.missing_indexes = vec![culprit_model::catalog::MissingIndex {
             schema: "shop".into(),
             table: "support_tickets".into(),
             equality: vec!["customer_id".into()],
@@ -410,7 +419,7 @@ fn an_old_index_request_is_context_even_when_its_query_still_runs() {
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::index_advice_in(
                     report,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -425,10 +434,10 @@ fn an_old_index_request_is_context_even_when_its_query_still_runs() {
 
 #[test]
 fn a_digest_cannot_call_missing_cumulative_evidence_fixed() {
-    let s = snapshot(culprit_core::engine_ids::MSSQL);
+    let s = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     let mut f = candidate(&s);
     f.fix.as_mut().unwrap().sql = None;
-    f.verification_basis = culprit_core::VerificationBasis::CounterChange;
+    f.verification_basis = culprit_model::finding::VerificationBasis::CounterChange;
     let before = {
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -451,7 +460,7 @@ fn a_digest_cannot_call_missing_cumulative_evidence_fixed() {
             None,
             100,
             0,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -466,7 +475,7 @@ fn a_digest_cannot_call_missing_cumulative_evidence_fixed() {
             &previous,
             100,
             0,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -476,7 +485,7 @@ fn a_digest_cannot_call_missing_cumulative_evidence_fixed() {
 
 #[test]
 fn query_lock_evidence_does_not_inherit_lifetime_wait_totals() {
-    let mut s = snapshot(culprit_core::engine_ids::MSSQL);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     for i in &mut s.indexes {
         i.contention = None;
     }

@@ -1,4 +1,5 @@
 //! The exact eventual production profile; Root applies the separate real policy promotion before execution.
+
 use super::super::profile_native_tests::{Factory, admission, specification};
 use super::*;
 use crate::collector::{
@@ -6,6 +7,10 @@ use crate::collector::{
     outbox::Outbox,
 };
 use culprit_admission::SourceGate;
+use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourcePartition, SourceShutdown,
+};
 
 use culprit_core::TelemetryProvider;
 use culprit_read::cancellation::CollectionCancellation;
@@ -115,7 +120,7 @@ async fn owned_settings_profile_uses_six_actual_phases_and_seals_the_original_re
     assert!(
         retained
             .iter()
-            .any(|setting| setting.name == "work_mem" && setting.scope == culprit_core::MeasurementScope::Session)
+            .any(|setting| setting.name == "work_mem" && setting.scope == culprit_model::MeasurementScope::Session)
     );
     assert!(!retained.iter().any(|setting| setting.name == "primary_conninfo" || setting.name.contains("password")));
     assert_eq!(outbox.status(10, None).await.unwrap().source_debts, 0);

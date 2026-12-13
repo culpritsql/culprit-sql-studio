@@ -1,3 +1,4 @@
+use culprit_model::plan::export::ExportOptions;
 fn shared_report(report: &Report) -> Report {
     let roster = crate::fixture_admission::fixture_roster();
     let owner = roster.require(&report.analysis_input().server.engine).unwrap();
@@ -20,7 +21,7 @@ fn finding_detail_shared(report: &Report, finding: &Finding) -> culprit_core::Di
 }
 
 use super::*;
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 
 #[test]
 fn report_labels_use_the_same_product_identity_as_the_model() {
@@ -39,7 +40,7 @@ fn report_labels_use_the_same_product_identity_as_the_model() {
 fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
     let mut plan = crate::fixture_admission::parse_native_plan_fixture(
         include_str!("../../../engines/yugabyte/provider/tests/data/qpm.json"),
-        culprit_core::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::YUGABYTE,
     )
     .unwrap();
     let policy = crate::fixture_admission::admit_plan(&plan).policy();
@@ -49,7 +50,7 @@ fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
     let markdown = crate::fixture_admission::fixture_plan_file(
         &plan,
         "Retained plan",
-        culprit_core::export::ExportFormat::Markdown,
+        culprit_model::plan::export::ExportFormat::Markdown,
         &options,
         "2026-11-22 12:30 UTC",
     )
@@ -58,7 +59,7 @@ fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
     let html = crate::fixture_admission::fixture_plan_file(
         &plan,
         "Retained plan",
-        culprit_core::export::ExportFormat::Html,
+        culprit_model::plan::export::ExportFormat::Html,
         &options,
         "2026-11-22 12:30 UTC",
     )
@@ -73,7 +74,7 @@ fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
         crate::fixture_admission::fixture_diff_file(
             (&plan, "A"),
             (&plan, "B"),
-            culprit_core::export::ExportFormat::Markdown,
+            culprit_model::plan::export::ExportFormat::Markdown,
             &options,
             "2026-11-22 12:30 UTC"
         )
@@ -85,7 +86,7 @@ fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
         !crate::fixture_admission::fixture_diff_file(
             (&plan, "A"),
             (&plan, "B"),
-            culprit_core::export::ExportFormat::Html,
+            culprit_model::plan::export::ExportFormat::Html,
             &options,
             "2026-11-22 12:30 UTC"
         )
@@ -97,7 +98,7 @@ fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
 
 /// The demo's report with its first query finding saying which values a plan was compiled for, as the
 /// parameter-sensitivity check does.
-fn report_quoting_values() -> (Report, culprit_core::FindingId) {
+fn report_quoting_values() -> (Report, culprit_model::FindingId) {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
@@ -166,8 +167,8 @@ fn masked_exports_identify_each_finding_without_disclosing_the_original_subject(
     let (mut report, _) = report_quoting_values();
     let mut first = report.findings.iter().find(|f| f.check == "missing-index").unwrap().clone();
     let mut second = first.clone();
-    first.id = culprit_core::FindingId::new(&first.check, "tenant_secret_501.orders").unwrap();
-    second.id = culprit_core::FindingId::new(&second.check, "tenant_secret_501.items").unwrap();
+    first.id = culprit_model::FindingId::new(&first.check, "tenant_secret_501.orders").unwrap();
+    second.id = culprit_model::FindingId::new(&second.check, "tenant_secret_501.items").unwrap();
     report.findings = vec![first, second];
     let admitted = crate::fixture_admission::admit_report(&report);
     let selection = crate::ReportSelection::new(&report);
@@ -246,8 +247,8 @@ fn shared_fixes_keep_generated_sql_constants_and_mask_unrechecked_plugin_values(
     );
 
     let mut plugin = finding.clone();
-    plugin.check = culprit_core::CheckId::parse("external-check").expect("fixture check ID");
-    plugin.id = culprit_core::FindingId::new(&plugin.check, "orders").expect("fixture finding ID");
+    plugin.check = culprit_model::CheckId::parse("external-check").expect("fixture check ID");
+    plugin.id = culprit_model::FindingId::new(&plugin.check, "orders").expect("fixture finding ID");
     plugin.fix.as_mut().unwrap().sql =
         Some(culprit_model::SuggestedSql::user_statement("SELECT 'private-plugin-value', 424242"));
     for output in [
@@ -378,7 +379,7 @@ fn a_step_the_plan_puts_no_cost_on_gets_no_share_in_an_export() {
     let table = crate::fixture_admission::fixture_plan_file(
         plan,
         "plan",
-        culprit_core::export::ExportFormat::Markdown,
+        culprit_model::plan::export::ExportFormat::Markdown,
         &options,
         "2026-11-22 12:30 UTC",
     )
@@ -399,14 +400,14 @@ fn a_total_wait_reads_to_the_second_as_its_title_says_it() {
         culprit_core::analysis::analyze_admitted(serde_json::from_str(&text).expect("snapshot"), &[], &roster, owner)
             .unwrap();
     let mut finding = report.findings[0].clone();
-    finding.id = culprit_core::FindingId::parse("row-lock-waits:test").expect("fixture finding ID");
+    finding.id = culprit_model::FindingId::parse("row-lock-waits:test").expect("fixture finding ID");
     finding.metrics = vec![
-        culprit_core::Metric::said(
-            culprit_core::key!("check.row_lock_waits.metric.time"),
+        culprit_model::Metric::said(
+            culprit_model::key!("check.row_lock_waits.metric.time"),
             152_000.0,
-            culprit_core::Unit::Ms,
+            culprit_model::Unit::Ms,
         ),
-        culprit_core::Metric::new("Average wait", 2_500.0, culprit_core::Unit::Ms),
+        culprit_model::Metric::new("Average wait", 2_500.0, culprit_model::Unit::Ms),
     ];
     let options = ExportOptions { redact: false, ..Default::default() };
     let markdown =
@@ -425,8 +426,8 @@ fn text_metrics_keep_their_label_and_full_escaped_evidence() {
     let finding = report.findings.iter_mut().find(|f| f.id == id).expect("finding");
     let evidence = format!("{}\n<img src=x onerror=alert(1)> & details", "long_identifier_".repeat(30));
     finding.metrics = vec![
-        culprit_core::Metric::new("Rows", 486_000.0, culprit_core::Unit::Rows),
-        culprit_core::Metric::text("Evidence <label>", &evidence),
+        culprit_model::Metric::new("Rows", 486_000.0, culprit_model::Unit::Rows),
+        culprit_model::Metric::text("Evidence <label>", &evidence),
     ];
     let finding = finding.clone();
     let options = ExportOptions { redact: false, ..Default::default() };
@@ -453,13 +454,13 @@ fn sharing_uses_retained_input_and_never_copies_private_archived_evidence() {
     evidence.collected = Some(Box::new(collected));
     evidence.recorded_changes.push(
         culprit_core::ChangeEvent::new(
-            culprit_core::EventKind::Table,
-            culprit_core::EventSource::Database,
+            culprit_model::events::EventKind::Table,
+            culprit_model::events::EventSource::Database,
             "private",
             "2026-10-10T00:00:00Z",
             "ARCHIVED_PRIVATE_CHANGE",
         )
-        .detail(culprit_core::message!("core.events.when.at", time = "ARCHIVED_PRIVATE_DETAIL")),
+        .detail(culprit_model::message!("core.events.when.at", time = "ARCHIVED_PRIVATE_DETAIL")),
     );
     report.snapshot.tables.clear();
     let shared = shared_report(&report);
@@ -491,7 +492,7 @@ fn report_label(report: &Report) -> &'static str {
 
 #[test]
 fn scoped_mixed_owner_finding_export_labels_measured_reads_with_the_workload_unit() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         for (fixture, plan_source, expected) in [
             (
                 include_str!("../../../../fixtures/pg-demo.report.json"),
@@ -515,8 +516,11 @@ fn scoped_mixed_owner_finding_export_labels_measured_reads_with_the_workload_uni
             row.plans.clear();
             row.plan_id = None;
             row.plan_history = None;
-            finding.queries =
-                vec![culprit_core::QueryRef { id: row.id.clone(), plan_node: Some(plan.root.id), note: None }];
+            finding.queries = vec![culprit_model::finding::QueryRef {
+                id: row.id.clone(),
+                plan_node: Some(plan.root.id),
+                note: None,
+            }];
             row.plan = Some(plan);
 
             let roster = culprit_portable_roster::builtin_roster();
@@ -532,15 +536,15 @@ fn scoped_mixed_owner_finding_export_labels_measured_reads_with_the_workload_uni
 
 #[test]
 fn scoped_report_exports_mask_literals_in_a_referenced_foreign_plan_grammar() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let mut report: Report =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
         let mut finding = report.findings[0].clone();
-        finding.check = culprit_core::CheckId::parse("external-check").expect("fixture check ID");
-        finding.id = culprit_core::FindingId::new(&finding.check, "orders").expect("fixture finding ID");
+        finding.check = culprit_model::CheckId::parse("external-check").expect("fixture check ID");
+        finding.id = culprit_model::FindingId::new(&finding.check, "orders").expect("fixture finding ID");
         let sql = "SELECT $body$foreign-finding-marker$body$, 'snapshot-finding-marker'";
         finding.summary = format!("Observed `{sql}`");
-        finding.fix = Some(culprit_core::Fix {
+        finding.fix = Some(culprit_model::Fix {
             summary: "Review the statement".into(),
             sql: Some(culprit_model::SuggestedSql::user_statement(sql)),
             cost: None,
@@ -553,7 +557,7 @@ fn scoped_report_exports_mask_literals_in_a_referenced_foreign_plan_grammar() {
         let row = &mut workload.queries[0];
         row.plan = Some(plan);
         row.plan_history = None;
-        finding.queries = vec![culprit_core::QueryRef { id: row.id.clone(), plan_node: None, note: None }];
+        finding.queries = vec![culprit_model::finding::QueryRef { id: row.id.clone(), plan_node: None, note: None }];
         report.findings = vec![finding.clone()];
 
         let roster = culprit_portable_roster::builtin_roster();
@@ -573,12 +577,12 @@ fn scoped_report_exports_mask_literals_in_a_referenced_foreign_plan_grammar() {
 
 #[test]
 fn scoped_finding_exports_use_catalog_corroboration_for_plugin_display_names() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let mut report: Report =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
         let mut finding = report.findings[0].clone();
-        finding.check = culprit_core::CheckId::parse("external-check").expect("fixture check ID");
-        finding.id = culprit_core::FindingId::new(&finding.check, "orders").expect("fixture finding ID");
+        finding.check = culprit_model::CheckId::parse("external-check").expect("fixture check ID");
+        finding.id = culprit_model::FindingId::new(&finding.check, "orders").expect("fixture finding ID");
         finding.queries.clear();
         let literal = "orders 'display-marker'";
         let table = report.snapshot.tables.first().unwrap().clone();
@@ -592,9 +596,12 @@ fn scoped_finding_exports_use_catalog_corroboration_for_plugin_display_names() {
             if corroborate {
                 report.snapshot.tables[0].name = name.into();
             }
-            finding.subject = culprit_core::Subject { kind: culprit_core::SubjectKind::Table, name: name.into() };
-            finding.facts.catalog_refs =
-                vec![culprit_core::CatalogObjectRef::Table { schema: table.schema.clone(), table: name.into() }];
+            finding.subject =
+                culprit_model::finding::Subject { kind: culprit_model::finding::SubjectKind::Table, name: name.into() };
+            finding.facts.catalog_refs = vec![culprit_model::finding::CatalogObjectRef::Table {
+                schema: table.schema.clone(),
+                table: name.into(),
+            }];
             finding.facts.table = Some(name.into());
             finding.summary = "Observed a statement from 'export-literal-marker'".into();
             report.findings = vec![finding.clone()];
@@ -621,15 +628,16 @@ fn scoped_finding_exports_use_catalog_corroboration_for_plugin_display_names() {
 
 #[test]
 fn scoped_report_summaries_use_the_masked_impact_beyond_the_detail_limits() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let mut report: Report =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
         let mut finding = report.findings[0].clone();
-        finding.check = culprit_core::CheckId::parse("external-check").expect("fixture check ID");
-        finding.id = culprit_core::FindingId::new(&finding.check, "orders").expect("fixture finding ID");
+        finding.check = culprit_model::CheckId::parse("external-check").expect("fixture check ID");
+        finding.id = culprit_model::FindingId::new(&finding.check, "orders").expect("fixture finding ID");
         finding.title = "An externally supplied finding".into();
         finding.impact.label = "Rows for 'impact-sample'".into();
-        finding.metrics = vec![culprit_core::Metric::new("Rows from 'metric-sample'", 42.0, culprit_core::Unit::Rows)];
+        finding.metrics =
+            vec![culprit_model::Metric::new("Rows from 'metric-sample'", 42.0, culprit_model::Unit::Rows)];
         let row = &mut report.snapshot.workload.as_mut().unwrap().queries[0];
         row.plan = Some(
             crate::fixture_admission::parse_plan_fixture(
@@ -640,8 +648,8 @@ fn scoped_report_summaries_use_the_masked_impact_beyond_the_detail_limits() {
         row.plan_history = None;
         // A missing reference still needs the safe label even when another reference resolves.
         finding.queries = vec![
-            culprit_core::QueryRef { id: row.id.clone(), plan_node: None, note: None },
-            culprit_core::QueryRef { id: "missing-order-query".into(), plan_node: None, note: None },
+            culprit_model::finding::QueryRef { id: row.id.clone(), plan_node: None, note: None },
+            culprit_model::finding::QueryRef { id: "missing-order-query".into(), plan_node: None, note: None },
         ];
         report.findings = report.findings.into_iter().cycle().take(10).collect();
         assert_eq!(report.findings.len(), 10);
@@ -672,7 +680,7 @@ fn scoped_report_summaries_use_the_masked_impact_beyond_the_detail_limits() {
 
 #[test]
 fn shared_demo_exports_keep_is_not_null_and_recorded_product_quotes_a1_a2() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let roster = culprit_portable_roster::builtin_roster();
         let redacted = ExportOptions { redact: true, ..Default::default() };
 
@@ -762,7 +770,7 @@ fn redacted_disclosure_uses_expression_entry_for_predicates_defaults_and_index_f
 fn verification_markdown_withholds_unredacted_fields_by_default_and_rebuilds_summary() {
     use culprit_core::{Verification, VerifiedFinding, VerifyStatus};
 
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let v = Verification {
             connection: "prod".into(),
             before_report_id: Some("canary-before-report-id".into()),

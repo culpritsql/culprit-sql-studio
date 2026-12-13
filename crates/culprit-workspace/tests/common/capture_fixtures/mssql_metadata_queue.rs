@@ -1,18 +1,27 @@
 //! Controlled SQL Server native originals for transport/pure/Gold conformance. No runtime or cost qualification.
+
+use super::{
+    ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus,
+    CollectionDescription, ExportedRecord, SourceObservation, TelemetryRecord,
+};
+use crate::capture_fixtures::{Recovery, activity::activity_observation};
 use culprit_core::{LockWait, blocking::*};
 use culprit_model::MeasurementScope;
-use {
-    super::{
-        ActivityBlockingFocusResult, ActivityBlockingStatus, ActivityClient, ActivityFrameEvidence, ActivityFrameRow,
-        ActivityKey, ActivityObservation, ActivityPopulation, ActivityRequestFocus, ActivityScopeBasis,
-        ActivitySnapshotDescription, ActivityWaitOwner, BlockingClosureDescription, BlockingClosureStatus,
-        BlockingRequestState, CollectionDescription, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord,
-        FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS,
-        MAX_BLOCKING_PARTICIPANTS, NativeActivityIdentity, NativeIdentity, PayloadUnavailable, SharedResourceIdentity,
-        SharedResourceKind, SourceContinuity, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord,
-        digest,
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::{
+        BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity,
+        SharedResourceKind,
     },
-    crate::capture_fixtures::{Recovery, activity::activity_observation},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::activity::NativeBlockingOwnerContext;
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef,
+    MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, SourcePartition,
+    activity::{BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH},
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MssqlMetadataQueueCase {
@@ -257,7 +266,7 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
 fn parent_source() -> CollectionDescription {
     CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "db",
             "fixture.invalid",
             1433,
@@ -266,7 +275,7 @@ fn parent_source() -> CollectionDescription {
         .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("controlled-native-instance-lineage"),
                 native: NativeIdentity::new("controlled-native-instance-member"),
@@ -290,10 +299,10 @@ fn parent_source() -> CollectionDescription {
     }
 }
 fn actor(id: u32, sql: &str) -> ActivityObservation {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
         sql,
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     ));
     actor.key = ActivityKey {
         session: NativeActivityIdentity { id: id.to_string(), generation: format!("2020-01-01T11:00:{id}.0030000") },

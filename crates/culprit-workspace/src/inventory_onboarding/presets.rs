@@ -2,7 +2,7 @@
 
 use super::OnboardingTargetSpec;
 use culprit_cloud::Cloud;
-use culprit_core::Result;
+use culprit_model::error::Result;
 
 struct AzureAdxDefaults {
     pub storage_account: &'static str,
@@ -102,7 +102,9 @@ impl OnboardingPreset {
 
 fn azure_adx(pipeline: String, options: TargetOptions, _: Option<String>) -> Result<OnboardingTargetSpec> {
     if options.user.is_some() || options.password_env.is_some() {
-        return Err(culprit_core::Error::invalid(culprit_core::message!("onboarding.target_password_unsupported")));
+        return Err(culprit_model::error::Error::invalid(culprit_model::message!(
+            "onboarding.target_password_unsupported"
+        )));
     }
     let a = options.azure;
     let defaults = AZURE_ADX_DEFAULTS;
@@ -160,7 +162,7 @@ mod tests {
         let options = TargetOptions { user: Some("writer".into()), ..Default::default() };
         let preset = OnboardingPreset::for_discovery(Some(Cloud::Azure));
         let error = preset.configure("pipeline".into(), options, None).unwrap_err();
-        assert_eq!(error.message, culprit_core::t!("onboarding.target_password_unsupported"));
+        assert_eq!(error.message, culprit_model::t!("onboarding.target_password_unsupported"));
     }
 
     #[test]
@@ -186,6 +188,6 @@ mod tests {
             ..TargetOptions::default()
         };
         let error = preset.configure("pipeline".into(), options, Some("123456789012".into())).unwrap_err();
-        assert_eq!(error.message, culprit_core::t!("onboarding.invalid_s3_owner"));
+        assert_eq!(error.message, culprit_model::t!("onboarding.invalid_s3_owner"));
     }
 }

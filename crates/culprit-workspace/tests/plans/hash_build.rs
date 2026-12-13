@@ -1,8 +1,9 @@
 use super::*;
-use culprit_core::{
-    plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance},
+use culprit_model::{
+    plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance},
     t,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 fn scan(id: u32, tvp: bool) -> String {
     let object = if tvp {
@@ -108,7 +109,7 @@ fn public_json_import_withdraws_ambiguous_missing_or_detached_ownership_instead_
         let input = supplied.to_string();
         if case.starts_with("duplicate-") {
             let error = parse_plan(&input).unwrap_err();
-            assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput, "{case}");
+            assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput, "{case}");
             continue;
         }
         let imported = parse_plan(&input).unwrap();

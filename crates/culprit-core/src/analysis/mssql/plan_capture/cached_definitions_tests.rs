@@ -1,23 +1,29 @@
 use crate::{
-    DatabaseIdentity, Plan, PlanKind,
     analysis::{
         mssql_plan_capture::{parse as parse_plan, parse_cached_definition, parse_retained_definition},
         plan_presentation::{PlanInput, insights_in},
     },
-    engine_ids,
-    engines::{PlanView, ResolvedEngine},
+    engines::PlanView,
     facts::{EngineFact, MssqlFact},
-    plan_facts::RelationalInputKind,
     telemetry::{
-        CachedStatementContext, CachedStatementIdentity, CollectionDescription, DefinitionPayload,
-        MssqlCachedDefinition, MssqlCachedPayload, MssqlDataset, MssqlModuleParameters, MssqlRetainedPlanDefinition,
-        NativeReadContext, ObjectDefinitionFact, PayloadUnavailable, SnapshotCaptureHeader, SnapshotDataset,
-        SourceContinuity, SourceObservation, SourcePartition, SourceReadHeader, StateSnapshotDescription,
-        StateSourceCoverage, StatementOrigin, TelemetryRecord, digest, plan_in, retained_plan_proofs_match,
+        CachedStatementContext, CachedStatementIdentity, CollectionDescription, MssqlCachedDefinition,
+        MssqlCachedPayload, MssqlDataset, MssqlModuleParameters, MssqlRetainedPlanDefinition, ObjectDefinitionFact,
+        SnapshotCaptureHeader, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, plan_in,
+        retained_plan_proofs_match,
     },
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{
+    ResolvedEngine,
+    coverage::StateSourceCoverage,
+    identity::DatabaseIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, PlanKind, digest, facts::RelationalInputKind},
+    time::SourceContinuity,
+    workload::StatementOrigin,
+};
 use culprit_plans::insights::PlanInsight;
+use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids};
+use culprit_protocol::{NativeReadContext, SourcePartition, SourceReadHeader};
 
 fn mssql_owner() -> ResolvedEngine {
     culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()

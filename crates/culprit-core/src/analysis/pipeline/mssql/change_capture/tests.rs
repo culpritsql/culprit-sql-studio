@@ -1,6 +1,7 @@
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::pipeline::operational_reports;
-use crate::{SourceState, telemetry::RecordedOperationalRead};
+use crate::telemetry::RecordedOperationalRead;
+use culprit_model::coverage::SourceState;
 fn snapshot() -> Snapshot {
     serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json"))).unwrap()
 }
@@ -16,7 +17,7 @@ fn absent_originals_do_not_create_history_or_healthy_zero() {
 fn explicit_withdrawals_preserve_each_raw_family_without_fabricated_native_context() {
     let mut snapshot = snapshot();
     let original = RecordedOperationalRead::Unavailable {
-        reason: crate::message!("view.change_capture.history.sharing_withheld"),
+        reason: culprit_model::message!("view.change_capture.history.sharing_withheld"),
     };
     crate::facts::mssql::set_change_capture(
         &mut snapshot,
@@ -54,7 +55,7 @@ fn a_foreign_snapshot_does_not_publish_withdrawn_sql_server_change_history() {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/sqlite-demo.json")))
             .unwrap();
     let original = RecordedOperationalRead::Unavailable {
-        reason: crate::message!("view.change_capture.history.sharing_withheld"),
+        reason: culprit_model::message!("view.change_capture.history.sharing_withheld"),
     };
     crate::facts::mssql::set_change_capture(
         &mut snapshot,

@@ -1,6 +1,6 @@
 //! Bind the optimizer owner's catalog policy to the admitted scan's exact rows and SQL writer.
 use super::{IndexStat, QueryStat, Snapshot, Widening, fits_index_filter};
-use crate::EngineAccess;
+use culprit_model::engine_access::EngineAccess;
 use culprit_mssql::optimizer_index_check::CandidateFix;
 use culprit_mssql::optimizer_index_fix::{self as owner, CatalogIndex};
 use culprit_mssql::optimizer_requests::Candidate;

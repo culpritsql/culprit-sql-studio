@@ -1,18 +1,30 @@
 use super::{
     CollectionDescription, ColumnstoreRowgroupEvidence, ColumnstoreRowgroupReport, MssqlColumnstoreRowgroup,
-    MssqlColumnstoreTarget, MssqlObjectIdentity, NativeIdentity, NativeReadContext, Result, SharedResourceIdentity,
-    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, explain,
+    MssqlColumnstoreTarget, Result, SnapshotDataset, SourceObservation, StateSnapshotDescription, explain,
 };
 use crate::telemetry::MssqlDataset;
 use culprit_model::{SourceState, t};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::SourceContinuity,
+};
 use culprit_mssql::columnstore_rowgroups::SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::{NativeReadContext, SourcePartition};
 fn original() -> (CollectionDescription, crate::Observation) {
     let context = NativeReadContext {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "db",
+            "original.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("machine"),
                 native: NativeIdentity::new("instance"),
@@ -143,7 +155,7 @@ fn genuine_empty_and_denied_catalogs_are_distinct_without_index_maintenance_or_h
     };
     snapshot.sources[0] = StateSourceCoverage::unavailable(
         MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
-        crate::ErrorCode::PermissionDenied,
+        culprit_model::error::ErrorCode::PermissionDenied,
         None,
     );
     let denied = report(&source, &[], true).unwrap();

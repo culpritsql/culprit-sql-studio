@@ -1,8 +1,9 @@
 //! Select log allocation evidence for the owner diagnosis; native exact counts take precedence.
 
 use crate::Finding;
-use crate::analysis::evidence::{Observation, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Scan;
+use culprit_check_kit::evidence::requirements::Observation;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{SnapshotBase, t};
 use culprit_mssql::pressure_checks::log_reuse::LogReuseDiagnosis;
@@ -14,7 +15,7 @@ pub fn log_reuse_blocked_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.log_reuse_blocked.info.title"),
         category: Category::Configuration,
-        engines: vec![crate::engine_ids::MSSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.log_reuse_blocked.info.description"),
     })
@@ -30,14 +31,15 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     LogReuseDiagnosis::bind(super::storage_capacity::allocation_readings(source, base))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::LogReuseBlockedCheck;
-    use crate::{FileKind, FileScope, Severity, SnapshotDraft as Snapshot, operations::SpaceUsage};
+    use crate::{SnapshotDraft as Snapshot, operations::SpaceUsage};
+    use culprit_model::{FileKind, Severity, resources::FileScope};
 
     fn log_snapshot(used: f64, total: f64, growth_enabled: bool, reuse_wait: Option<&str>) -> Snapshot {
         let mut s: Snapshot =

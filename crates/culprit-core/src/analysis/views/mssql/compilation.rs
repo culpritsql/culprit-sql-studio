@@ -1,5 +1,6 @@
 //! Bind Query Store compilation observations and definitions to the owner's pure interpreter.
-use crate::{CompilationReport, SourceOutcome, telemetry::MssqlQueryCompilation};
+use crate::{CompilationReport, telemetry::MssqlQueryCompilation};
+use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::query_store::compilation::{
     report::{self as owner, BoundCompilationCase, BoundStatement, CompilationRow},
@@ -19,8 +20,8 @@ pub use super::query_store_definitions::{QueryStoreDefinitionEvidence, QueryStor
 /// remain runtime history; only the original compiler context supplies native compiler read bounds.
 #[derive(Clone, Copy)]
 pub struct CompilationEvidence<'a> {
-    pub engine: crate::EngineAccess,
-    pub context: Option<&'a crate::telemetry::NativeReadContext>,
+    pub engine: culprit_model::engine_access::EngineAccess,
+    pub context: Option<&'a culprit_protocol::NativeReadContext>,
     pub observations: &'a [&'a crate::Observation],
     pub source: Option<&'a SourceOutcome>,
     pub definitions: Option<QueryStoreDefinitionEvidence<'a>>,
@@ -43,7 +44,7 @@ pub fn qualify(input: CompilationEvidence<'_>) -> Result<QualifiedCompilation<'_
 
 /// Definition receipts and observations are checked before selecting the source's policy.
 pub struct BoundCompilationEvidence<'a> {
-    context: Option<&'a crate::telemetry::NativeReadContext>,
+    context: Option<&'a culprit_protocol::NativeReadContext>,
     observations: &'a [&'a crate::Observation],
     source: Option<&'a SourceOutcome>,
     evidence: Option<QueryStoreDefinitionEvidence<'a>>,
@@ -52,7 +53,7 @@ pub struct BoundCompilationEvidence<'a> {
 }
 
 pub fn check_definition_binding<'a>(
-    context: Option<&'a crate::telemetry::NativeReadContext>,
+    context: Option<&'a culprit_protocol::NativeReadContext>,
     observations: &'a [&'a crate::Observation],
     source: Option<&'a SourceOutcome>,
     evidence: Option<QueryStoreDefinitionEvidence<'a>>,
@@ -64,7 +65,7 @@ pub fn check_definition_binding<'a>(
 }
 
 impl<'a> BoundCompilationEvidence<'a> {
-    pub fn qualify(self, engine: crate::EngineAccess) -> Result<QualifiedCompilation<'a>> {
+    pub fn qualify(self, engine: culprit_model::engine_access::EngineAccess) -> Result<QualifiedCompilation<'a>> {
         if let Some(context) = self.context {
             engine.require_owner(context.target.engine())?;
         }

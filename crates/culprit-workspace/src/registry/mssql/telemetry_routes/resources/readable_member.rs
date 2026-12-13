@@ -1,9 +1,16 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::resources::{DataIoAccounting, ResourceLimitBasis};
+use culprit_model::{
+    MeasurementScope,
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    time::SourceContinuity,
+};
 use culprit_mssql::resources::readable_history::{
     MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, MssqlReadableResourceLimitation, MssqlResourceReplicaRole,
 };
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 const LOGICAL: &str = "11111111-1111-1111-1111-111111111111";
 const PHYSICAL: &str = "22222222-2222-2222-2222-222222222222";

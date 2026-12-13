@@ -1,18 +1,24 @@
 //! Structural admission fixture only. Its synthetic cost artifact does not qualify any production recipe.
-use culprit_core::{ObservedWaitResource, WaitResourceKind};
+use super::{
+    ActivityWait, CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode, DiagnosticInvestigationIntent,
+    ExportedRecord, FocusedRecipeKind, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope,
+    RecipeDescriptor, RecipePurpose, RecipeSelector, RecipeSubject, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, observe_diagnostic_activity,
+};
+use crate::capture_fixtures::{activity::activity_evidence_cases, fixture};
 use culprit_model::ComponentVersion;
 use culprit_model::MeasurementScope;
-use {
-    super::{
-        ActivityPolicy, ActivityWait, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription,
-        CounterUnit, DefinitionPayload, DiagnosticActivityRow, DiagnosticEpisode, DiagnosticEvidenceRef,
-        DiagnosticInvestigationIntent, ExportedRecord, FocusedRecipeKind, NativeCounterSample, NativeCounterSet,
-        NativeIdentity, PayloadUnavailable, ReadQueryMetrics, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt,
-        RecipeCostScope, RecipeDescriptor, RecipePurpose, RecipeSelector, RecipeSubject, SnapshotDataset,
-        SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-        TelemetryRecord, digest, observe_diagnostic_activity,
-    },
-    crate::capture_fixtures::{activity::activity_evidence_cases, fixture},
+use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    CollectionBudget, DiagnosticEvidenceRef, ReadQueryMetrics, SourcePartition, collector_fleet::ActivityPolicy,
 };
 pub mod compiler_admission;
 pub mod memory;
@@ -80,7 +86,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
     let episode = update.checkpoint.episodes[0].clone();
     let focus = update.focuses[0].1.clone();
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: baseline_source.target.clone(),
         source: "fixture-native-cost".into(),
         continuity: SourceContinuity::Unverified,

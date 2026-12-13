@@ -1,12 +1,21 @@
 use super::*;
 use crate::{NewConnection, Workspace};
 use async_trait::async_trait;
-use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo,
-    SnapshotDraft as Snapshot, SnapshotOptions,
-    telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset, SourceAdmissionRoute},
+    LiveState, Provider, SnapshotDraft as Snapshot,
+    telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset},
 };
+use culprit_model::{
+    AuthKind, EngineId, ServerInfo,
+    error::{Error, ErrorCode},
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_model::{error::Result, error_detail::CollectionStop};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::SourceAdmissionRoute;
+use culprit_protocol::{ConnectionTestKind, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,
@@ -47,8 +56,8 @@ struct FixtureProvider(Arc<State>);
 impl culprit_core::TelemetryProvider for FixtureProvider {
     async fn telemetry_intervals(
         &self,
-        _: &culprit_core::telemetry::IntervalDiscoveryRequest,
-    ) -> Result<culprit_core::telemetry::IntervalDiscoveryPage> {
+        _: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
+    ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
         self.0.entered.notify_one();
         if self.0.stop_discovery.load(Ordering::Acquire) {
             std::future::pending::<()>().await;
@@ -61,13 +70,19 @@ impl culprit_core::TelemetryProvider for FixtureProvider {
         } else {
             "2026-11-10T06:00:00Z"
         };
-        Ok(culprit_core::telemetry::IntervalDiscoveryPage {
-            partition: culprit_core::telemetry::SourcePartition::Target,
-            database: culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None),
+        Ok(culprit_protocol::collector_fleet::IntervalDiscoveryPage {
+            partition: culprit_protocol::SourcePartition::Target,
+            database: culprit_model::identity::DatabaseIdentity::server(
+                engine_ids::POSTGRES,
+                "db",
+                "fixture.invalid",
+                5432,
+                None,
+            ),
             source: "native-history".into(),
             observed_at: "2026-11-10T08:01:00Z".into(),
             metadata_from: None,
-            intervals: vec![culprit_core::telemetry::TelemetryInterval {
+            intervals: vec![culprit_model::time::TelemetryInterval {
                 native_id: "native-interval-1".into(),
                 from: from.into(),
                 until: "2026-11-10T07:00:00Z".into(),
@@ -81,7 +96,7 @@ impl Provider for FixtureProvider {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster()
             .require(&(self.0.engine.clone().unwrap_or(engine_ids::POSTGRES)))
             .unwrap()
@@ -102,7 +117,7 @@ impl Provider for FixtureProvider {
     async fn recorded_changes_in(
         &self,
         _: &str,
-        _engine: culprit_core::EngineAccess,
+        _engine: culprit_model::engine_access::EngineAccess,
     ) -> Result<Vec<culprit_core::ChangeEvent>> {
         self.0.enrichments.fetch_add(1, Ordering::Relaxed);
         if self.0.poison_enrichment.load(Ordering::Acquire) {
@@ -189,7 +204,7 @@ async fn settled_production_write_does_not_deliver_or_rotate_a_lost_route_approv
         let state = Arc::new(State::default());
         state.pause_write.store(true, Ordering::Release);
         let ws = configured(home.path(), &state);
-        ws.connections().set_environment("pilot", culprit_core::Environment::Production).unwrap();
+        ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
         let sql = "UPDATE orders SET status = 1";
         let token = ws.execution().prepare_run_approval("pilot", &[sql.into(), "SELECT 1".into()]).unwrap().unwrap();
         let execution = ws.execution();
@@ -237,7 +252,7 @@ async fn production_approval_refused_before_dispatch_does_not_claim_a_write_was_
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    ws.connections().set_environment("pilot", culprit_core::Environment::Production).unwrap();
+    ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
     let sql = "UPDATE orders SET status = 1";
     let token = ws.execution().prepare_run_approval("pilot", &[sql.into()]).unwrap().unwrap();
     let gate = ws.source_gate_for("pilot");
@@ -283,7 +298,7 @@ async fn hypothetical_verification_does_not_explain_a_replacement_route() {
         .await;
     assert_eq!(state.explains.load(Ordering::Relaxed), 0);
     let error = result.expect_err("verification opened another connection");
-    assert_eq!(error.message, culprit_core::SessionActionTarget::changed().message);
+    assert_eq!(error.message, culprit_protocol::SessionActionTarget::changed().message);
 }
 fn unused() -> Error {
     Error::new(ErrorCode::Unsupported, "unused fixture operation")
@@ -292,7 +307,7 @@ fn workspace(home: &std::path::Path, state: &Arc<State>) -> Workspace {
     workspace_with_roster(home, state, culprit_portable_roster::builtin_roster())
 }
 
-fn provisioned_workspace(home: &std::path::Path, roster: culprit_core::Roster) -> Workspace {
+fn provisioned_workspace(home: &std::path::Path, roster: culprit_model::Roster) -> Workspace {
     use std::{
         collections::HashMap,
         path::PathBuf,
@@ -311,7 +326,7 @@ fn provisioned_workspace(home: &std::path::Path, roster: culprit_core::Roster) -
     }
 }
 
-fn workspace_with_roster(home: &std::path::Path, state: &Arc<State>, roster: culprit_core::Roster) -> Workspace {
+fn workspace_with_roster(home: &std::path::Path, state: &Arc<State>, roster: culprit_model::Roster) -> Workspace {
     let state = state.clone();
     let engine = state.engine.clone().unwrap_or(engine_ids::POSTGRES);
     let admitted = roster.resolve(&engine).is_ok();
@@ -391,8 +406,8 @@ async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing()
         plan.insights.as_ref().unwrap().note.as_deref().unwrap(),
         format!(
             "{} {}",
-            culprit_core::t!("engine.execution.retained.no_match"),
-            culprit_core::t!("engine.execution.retained.structural")
+            culprit_model::t!("engine.execution.retained.no_match"),
+            culprit_model::t!("engine.execution.retained.structural")
         ),
     );
 }
@@ -415,9 +430,10 @@ async fn fetched_plan_is_admitted_before_contextual_presentation() {
     let full = workspace(home.path(), &state);
     use crate::fixture_admission::{plan_with_owner, unary_plan_fields};
     let foreign_root = plan_with_owner(&plan, engine_ids::MYSQL);
-    let deep = Plan::new(unary_plan_fields(&foreign_root, usize::from(culprit_core::MAX_OWNER_DEPTH))).unwrap();
-    let mismatch = Error::invalid(culprit_core::t!("collection.invalid_source"));
-    for (response, expected) in [(foreign_root, mismatch), (deep, culprit_core::too_deep())] {
+    let deep = Plan::new(unary_plan_fields(&foreign_root, usize::from(culprit_model::engine_owners::MAX_OWNER_DEPTH)))
+        .unwrap();
+    let mismatch = Error::invalid(culprit_model::t!("collection.invalid_source"));
+    for (response, expected) in [(foreign_root, mismatch), (deep, culprit_model::plan::too_deep())] {
         *state.plan.lock().unwrap() = Some(response);
         for selected in [&narrow, &full] {
             CONTEXTUAL_PLAN_ENTERED.set(false);
@@ -464,7 +480,7 @@ async fn progress_refuses_a_foreign_reply_and_omits_an_excluded_optional_plan() 
     *state.progress.lock().unwrap() = Some(progress(engine_ids::MYSQL));
     let error = workspace.execution().query_progress("pilot", "42", true).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
-    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
 
     let mut reply = progress(engine_ids::POSTGRES);
     reply.running = Some(true);
@@ -497,12 +513,18 @@ async fn progress_validates_the_original_shape_and_the_requested_session() {
     let at = "2026-01-01T00:00:01Z";
     let mut reply = culprit_core::QueryProgress::unobserved("42", engine_ids::POSTGRES, at.into());
     reply.running = Some(true);
-    reply.session_context = Some(Box::new(culprit_core::SessionProgressContext {
+    reply.session_context = Some(Box::new(culprit_protocol::activity::SessionProgressContext {
         source: "fixture-sessions".into(),
-        context: culprit_core::telemetry::NativeReadContext {
-            target: culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "demo", "fixture.invalid", 5432, None)
-                .into(),
-            partition: culprit_core::telemetry::SourcePartition::InstanceLocal { member: None, epoch: None },
+        context: culprit_protocol::NativeReadContext {
+            target: culprit_model::identity::DatabaseIdentity::server(
+                engine_ids::POSTGRES,
+                "demo",
+                "fixture.invalid",
+                5432,
+                None,
+            )
+            .into(),
+            partition: culprit_protocol::SourcePartition::InstanceLocal { member: None, epoch: None },
             observed_from: "2026-01-01T00:00:00Z".into(),
             observed_until: at.into(),
             database_writable: None,
@@ -520,7 +542,7 @@ async fn progress_validates_the_original_shape_and_the_requested_session() {
     for workspace in [&full, &narrow] {
         let error = workspace.execution().query_progress("pilot", "42", true).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput);
-        assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+        assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
     }
 
     reply.session_context = None;
@@ -531,7 +553,7 @@ async fn progress_validates_the_original_shape_and_the_requested_session() {
         Some(culprit_core::QueryProgress::unobserved("43", engine_ids::POSTGRES, at.into()));
     let error = full.execution().query_progress("pilot", "42", false).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
-    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
 }
 
 #[tokio::test]
@@ -542,7 +564,7 @@ async fn wait_sampling_requires_the_saved_route_owner_even_under_the_full_roster
     *state.wait_engine.lock().unwrap() = Some(engine_ids::MSSQL);
     let error = workspace.execution().wait_sample("pilot", 1).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
-    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
     *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
     assert_eq!(workspace.execution().wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
 }
@@ -557,7 +579,7 @@ async fn replacing_a_development_alias_while_waiting_to_write_refuses_the_change
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let workspace = configured(home.path(), &state);
-    workspace.store.update("pilot", |row| row.environment = culprit_core::Environment::Development).unwrap();
+    workspace.store.update("pilot", |row| row.environment = culprit_model::Environment::Development).unwrap();
     let original = workspace.store.get("pilot").unwrap();
     let gate = workspace.source_gate_for("pilot");
     let occupied = gate.acquire().await.unwrap();
@@ -575,28 +597,28 @@ async fn replacing_a_development_alias_while_waiting_to_write_refuses_the_change
             name: "pilot".into(),
             input: "postgres://reader@replacement.invalid/orders".into(),
             auth: Some(AuthKind::NONE),
-            environment: culprit_core::Environment::Production,
+            environment: culprit_model::Environment::Production,
             ..Default::default()
         })
         .unwrap();
     assert_ne!(workspace.store.get("pilot").unwrap().id, original.id);
     drop(occupied);
     let error = write.await.unwrap_err();
-    let expected = culprit_core::SessionActionTarget::changed();
+    let expected = culprit_protocol::SessionActionTarget::changed();
     assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
     assert_eq!(state.factories.load(Ordering::Relaxed), 0);
     assert_eq!(state.writes.load(Ordering::Relaxed), 0);
 }
 fn request() -> CollectionRequest {
     CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: Default::default(),
     }
 }
 
-fn discovery_request() -> culprit_core::telemetry::IntervalDiscoveryRequest {
-    culprit_core::telemetry::IntervalDiscoveryRequest {
+fn discovery_request() -> culprit_protocol::collector_fleet::IntervalDiscoveryRequest {
+    culprit_protocol::collector_fleet::IntervalDiscoveryRequest {
         from: "2026-11-10T06:30:00Z".into(),
         until: "2026-11-10T08:00:00Z".into(),
         cursor: None,
@@ -897,12 +919,12 @@ struct BlockingAnalysis {
     wake: std::sync::Condvar,
 }
 impl culprit_core::Check for BlockingAnalysis {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
-        culprit_core::CheckInfo {
-            id: culprit_core::CheckId::parse("test.offline-analysis").expect("declared check ID"),
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+        culprit_model::finding::CheckInfo {
+            id: culprit_model::CheckId::parse("test.offline-analysis").expect("declared check ID"),
             title: "offline fixture".into(),
             description: "blocks offline analysis".into(),
-            category: culprit_core::Category::Configuration,
+            category: culprit_model::finding::Category::Configuration,
             engines: vec![engine_ids::POSTGRES],
             requires: vec![],
         }
@@ -910,8 +932,8 @@ impl culprit_core::Check for BlockingAnalysis {
     fn run_in(
         &self,
         _: &Snapshot,
-        _engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        _engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
         self.entered.notify_one();
         let release = self.released.lock().unwrap();
@@ -1002,10 +1024,8 @@ async fn an_untyped_observation_timeout_cannot_clear_native_ownership() {
 
 #[tokio::test]
 async fn admission_preserves_the_original_route_of_each_probe_kind() {
-    use culprit_core::{
-        ProviderReadKind, ProviderReadObservation,
-        telemetry::{ConnectionTestKind, SourceAdmissionRoute},
-    };
+    use culprit_core::{ProviderReadKind, ProviderReadObservation};
+    use culprit_protocol::{ConnectionTestKind, SourceAdmissionRoute};
     for variant in 0..4 {
         let home = tempfile::tempdir().unwrap();
         let state = Arc::new(State::default());
@@ -1187,7 +1207,7 @@ async fn a_queued_saved_read_cannot_open_an_alias_replacement() {
     add_pilot(&ws);
     drop(permit);
     let error = reading.await.expect("read did not settle").err().expect("replacement was opened");
-    assert_same_refusal(error, &culprit_core::SessionActionTarget::changed(), "queued saved read");
+    assert_same_refusal(error, &culprit_protocol::SessionActionTarget::changed(), "queued saved read");
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
 }
@@ -1309,7 +1329,7 @@ fn a_saved_report_selection_requires_its_granted_owner_and_target() {
     let id = own.snapshot.id.as_str();
     let finding = own.findings[0].id.as_str();
     let select = |read: &crate::agent::AgentRead<'_>| {
-        read.select_report_finding(None, Some(id), finding, culprit_core::Error::not_found("fixture finding"))
+        read.select_report_finding(None, Some(id), finding, culprit_model::error::Error::not_found("fixture finding"))
     };
 
     let store = crate::store::Store::new(ws.paths());
@@ -1399,7 +1419,7 @@ fn report_selection_never_enters_after_a_concurrent_revocation() {
             None,
             Some(&report.snapshot.id),
             &report.findings[0].id,
-            culprit_core::Error::not_found("fixture finding"),
+            culprit_model::error::Error::not_found("fixture finding"),
         )
         .unwrap_err();
     assert_same_refusal(error, &crate::store::connection_not_found("pilot"), "revoked before selection");
@@ -1472,7 +1492,7 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
         assert_ne!(successor.stored.generation, route.stored.generation);
         assert_eq!(successor.stored.query_log.as_deref(), log.to_str());
         if concurrent_edit {
-            ws.connections().set_environment("orders", culprit_core::Environment::Production).unwrap();
+            ws.connections().set_environment("orders", culprit_model::Environment::Production).unwrap();
         }
         drop(permit);
         let result = observation.finish_call(scan.await).into_result();
@@ -1517,11 +1537,11 @@ async fn downgrading_query_access_during_classification_refuses_the_read() {
 struct RevokeDuringAnalysis(crate::store::Store);
 
 impl culprit_core::Check for RevokeDuringAnalysis {
-    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
-        culprit_core::CheckInfo {
-            id: culprit_core::CheckId::parse("fixture.revoke").expect("declared check ID"),
+    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+        culprit_model::finding::CheckInfo {
+            id: culprit_model::CheckId::parse("fixture.revoke").expect("declared check ID"),
             title: "Revoke access".into(),
-            category: culprit_core::Category::Configuration,
+            category: culprit_model::finding::Category::Configuration,
             engines: vec![engine_ids::POSTGRES],
             requires: Vec::new(),
             description: "Revokes the saved route during analysis.".into(),
@@ -1531,8 +1551,8 @@ impl culprit_core::Check for RevokeDuringAnalysis {
     fn run_in(
         &self,
         _: &Snapshot,
-        _: culprit_core::EngineAccess,
-        _: culprit_core::CheckPlans<'_>,
+        _: culprit_model::engine_access::EngineAccess,
+        _: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
         self.0.update("pilot", |row| row.agent = Some(crate::AgentAccess::Off)).unwrap();
         Vec::new()
@@ -1577,7 +1597,7 @@ async fn captured_tool_reads_refuse_changed_and_reassigned_rows() {
                 })
                 .unwrap();
         } else {
-            ws.connections().set_environment("pilot", culprit_core::Environment::Production).unwrap();
+            ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
         }
         let hidden = crate::store::connection_not_found("pilot");
         let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
@@ -1741,7 +1761,7 @@ fn lint_refuses_a_replacement_after_selecting_the_summary() {
     })));
     assert_same_refusal(
         ws.lint_sql("pilot", "SELECT 1").unwrap_err(),
-        &culprit_core::SessionActionTarget::changed(),
+        &culprit_protocol::SessionActionTarget::changed(),
         "lint",
     );
 }
@@ -1809,7 +1829,7 @@ async fn immediate_consent_withholds_a_dispatched_write_after_route_loss() {
         let home = tempfile::tempdir().unwrap();
         let state = Arc::new(State::default());
         let ws = configured(home.path(), &state);
-        ws.connections().set_environment("pilot", culprit_core::Environment::Production).unwrap();
+        ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
         state.pause_write.store(true, Ordering::Release);
         let sql = "UPDATE orders SET status = 1";
         if saved {
@@ -1851,7 +1871,7 @@ async fn failing_to_issue_the_next_approval_reports_the_completed_statement() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    ws.connections().set_environment("pilot", culprit_core::Environment::Production).unwrap();
+    ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
     let sql = "UPDATE orders SET status = 1";
     let statements = [sql.to_string(), "DELETE FROM orders".into()];
     let token = ws.execution().prepare_run_approval("pilot", &statements).unwrap().unwrap();
@@ -1899,12 +1919,13 @@ fn report_structure_is_identical_before_roster_admission() {
         for ws in [&full, &narrow] {
             let read = ws.agent_read("pilot").unwrap();
             let id = Some(report.snapshot.id.as_str());
-            let expected = culprit_core::EngineRefusal::InvalidSource.into();
+            let expected = culprit_model::EngineRefusal::InvalidSource.into();
             crate::agent::REPORT_SELECTIONS.set(0);
             let error = read.report(None, id).unwrap_err();
             assert_same_refusal(error, &expected, "malformed saved report");
-            let error =
-                read.select_report_finding(None, id, "unused", culprit_core::Error::not_found("missing")).unwrap_err();
+            let error = read
+                .select_report_finding(None, id, "unused", culprit_model::error::Error::not_found("missing"))
+                .unwrap_err();
             assert_same_refusal(error, &expected, "malformed saved report selection");
             assert_eq!(crate::agent::REPORT_SELECTIONS.get(), 0);
         }
@@ -1938,12 +1959,12 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
 
     let peer = workspace(home.path(), &state);
     let busy = peer.execution().wait_sample("pilot", 1).await.unwrap_err();
-    assert_eq!(busy.detail, Some(culprit_core::ErrorDetail::SourceAdmissionBusy));
+    assert_eq!(busy.detail, Some(culprit_model::error::ErrorDetail::SourceAdmissionBusy));
     let busy_preview = peer
         .execution()
         .preview_table(
             "pilot",
-            &culprit_core::TablePreviewOptions {
+            &culprit_model::sql::TablePreviewOptions {
                 schema: "public".into(),
                 table: "orders".into(),
                 filter: None,
@@ -1953,7 +1974,7 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
         )
         .await
         .unwrap_err();
-    assert_eq!(busy_preview.detail, Some(culprit_core::ErrorDetail::SourceAdmissionBusy));
+    assert_eq!(busy_preview.detail, Some(culprit_model::error::ErrorDetail::SourceAdmissionBusy));
     assert_eq!(peer.execution().wait_sample("other", 1).await.unwrap().engine, engine_ids::POSTGRES);
     let observation = ws.collection_admission_status().await.unwrap().observation_id.unwrap();
     assert!(peer.acknowledge_collection_quiescence(&observation).await.is_err());
@@ -1961,7 +1982,7 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
 
-    ws.connections().set_environment("pilot", culprit_core::Environment::Staging).unwrap();
+    ws.connections().set_environment("pilot", culprit_model::Environment::Staging).unwrap();
     let edited = ws.execution().wait_sample("pilot", 1).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&edited), CollectionStop::CancellationUnconfirmed);
     ws.connections().rename("pilot", "moved").unwrap();
@@ -2014,7 +2035,7 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     let second_start = second_record.original_target.unwrap();
     assert_ne!(first_id, second_id);
     let busy = ws.acknowledge_scan_quiescence(&second_start, &second_id).await.unwrap_err();
-    assert_eq!(busy.detail, Some(culprit_core::ErrorDetail::SourceAdmissionBusy));
+    assert_eq!(busy.detail, Some(culprit_model::error::ErrorDetail::SourceAdmissionBusy));
     drop(owning_second);
 
     let (attempt, target) = ws.observed_scan("orders", &SnapshotOptions::default(), None).await.unwrap();
@@ -2213,7 +2234,10 @@ async fn opaque_database_names_reach_the_provider_and_stay_masked_on_reopen() {
             })
             .unwrap();
         let (_, probe) = ws.observed_connection_probe(name).await.unwrap();
-        assert!(matches!(probe.outcome, culprit_core::ProbeOutcome::NativeWorkUnconfirmed { .. }));
+        assert!(matches!(
+            probe.outcome,
+            culprit_model::reports::provider_acquisition::ProbeOutcome::NativeWorkUnconfirmed { .. }
+        ));
         let bytes = std::fs::read_to_string(ws.route_admission_path(name).join("state.json")).unwrap();
         assert!(!bytes.contains(database));
         assert!(!bytes.contains("fixture-private"));
@@ -2262,7 +2286,7 @@ async fn recovery_keeps_the_journal_visible_and_owned_when_current_declarations_
         assert_eq!(blocked.record.status.observation_id.as_deref(), Some(id.as_str()));
         assert_eq!(
             ws.acknowledge_scan_quiescence(&original, &id).await.unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::SourceAdmissionBusy)
+            Some(culprit_model::error::ErrorDetail::SourceAdmissionBusy)
         );
         drop(owner);
         drop(ws);

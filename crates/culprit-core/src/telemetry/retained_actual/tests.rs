@@ -1,10 +1,12 @@
-use super::{RetainedActualPlan, RetainedActualPlanRequest, RetainedPlanProvenance};
+use super::{RetainedActualPlan, RetainedPlanProvenance};
+use crate::telemetry::CachedStatementContext;
+use crate::telemetry::CachedStatementIdentity;
 use crate::telemetry::native_read_context::tests::read_context;
-use crate::telemetry::{
-    CachedStatementContext, CollectionTarget, NativePlanIdentity, NativeQueryIdentity, SourcePartition,
-};
-use crate::telemetry::{CachedStatementIdentity, StatementOrigin};
 use culprit_model::ObservationBounds;
+use culprit_model::identity::{NativePlanIdentity, NativeQueryIdentity};
+use culprit_model::workload::StatementOrigin;
+use culprit_protocol::RetainedActualPlanRequest;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn query() -> NativeQueryIdentity {
     NativeQueryIdentity {
@@ -196,18 +198,18 @@ fn retained_response_requires_an_actual_plan_from_the_provenance_database_engine
     estimated
         .plan
         .edit_portable(|plan| {
-            plan.kind = crate::PlanKind::Estimated;
+            plan.kind = culprit_model::plan::PlanKind::Estimated;
             Ok(())
         })
         .unwrap();
     assert!(!estimated.is_valid(), "a valid native DTO cannot turn an estimated plan into retained actual evidence");
     let mut wrong_engine = original.clone();
-    let mut postgres = crate::plan::plan_fixture(crate::engine_ids::POSTGRES);
-    postgres.kind = crate::PlanKind::Actual;
+    let mut postgres = crate::plan::plan_fixture(culprit_portable_roster::engine_ids::POSTGRES);
+    postgres.kind = culprit_model::plan::PlanKind::Actual;
     postgres.root.act_rows = Some(1.0);
     postgres.root.act_executions = Some(1.0);
     postgres.root.act_time_ms = Some(1.0);
-    wrong_engine.plan = crate::Plan::new(postgres).unwrap();
+    wrong_engine.plan = culprit_portable_roster::BuiltinPlan::new(postgres).unwrap();
     assert!(!wrong_engine.is_valid());
     let mut wrong_source = original;
     wrong_source.provenance.statement.identity.sql_handle = "0x0000".into();
@@ -219,7 +221,7 @@ fn actual_response() -> RetainedActualPlan {
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut plan = snapshot.queries()[0].plan.as_ref().unwrap().clone();
     plan.edit_portable(|plan| {
-        plan.kind = crate::PlanKind::Actual;
+        plan.kind = culprit_model::plan::PlanKind::Actual;
         Ok(())
     })
     .unwrap();
@@ -281,7 +283,7 @@ fn a_lookup_checks_full_saved_qualifiers_and_canonical_database_identity() {
     assert!(!different_database.matches_request(&expected));
     let mut canonical_alias = response;
     let CollectionTarget::Database(database) = &mut canonical_alias.provenance.read.target else { panic!() };
-    let crate::DatabaseLocation::Server { host, .. } = &mut database.location else { panic!() };
+    let culprit_model::identity::DatabaseLocation::Server { host, .. } = &mut database.location else { panic!() };
     *host = "OWNED.INVALID".into();
     assert!(!canonical_alias.matches_request(&expected), "an endpoint alias alone cannot establish a native identity");
     let CollectionTarget::Database(database) = &mut canonical_alias.provenance.read.target else { panic!() };

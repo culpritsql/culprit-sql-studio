@@ -1,7 +1,11 @@
 use super::{
-    CounterNature, CounterUnit, NativeActivityIdentity, NativeCounterSample, NativeCounterSet, NativeIdentity,
-    NativeReplicationSample, ReplicationCondition, ReplicationEntry, ReplicationFact, ReplicationObservation,
-    native_entry, with_sample,
+    ReplicationCondition, ReplicationEntry, ReplicationFact, ReplicationObservation, native_entry, with_sample,
+};
+use culprit_model::{
+    NativeActivityIdentity,
+    identity::NativeIdentity,
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    replication::NativeReplicationSample,
 };
 
 const SOURCE: &str = "replication-channels";
@@ -21,7 +25,8 @@ fn explain(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Op
     .map(|details| native_entry(row, details, None))
 }
 
-use crate::{ReplicationField, ResetMarker};
+use culprit_check_kit::replication::ReplicationField;
+use culprit_model::time::ResetMarker;
 use std::collections::BTreeMap;
 
 fn row(io: Option<&str>, sql: Option<&str>, counters: &[(&str, u64)]) -> ReplicationObservation {
@@ -109,7 +114,7 @@ fn conditions_require_the_explicit_native_thread_state_and_never_use_historical_
 
 #[test]
 fn exact_coordinates_stay_with_their_own_files_and_native_clocks_keep_their_original_spelling() {
-    crate::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let mut raw = row(
             Some("Yes"),
             Some("Yes"),
@@ -176,7 +181,7 @@ fn zero_unknown_disabled_and_withheld_are_distinct_without_inventing_missing_con
 
 #[test]
 fn native_parallel_totals_keep_large_counts_and_do_not_authorize_rates_or_worker_counts() {
-    crate::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let mut raw =
             row(Some("Yes"), Some("Yes"), &[("ddl-groups", 9_007_199_254_740_993), ("retried-transactions", 0)]);
         let native = sample_mut(&mut raw);

@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::{coverage::SourceState, identity::SharedResourceKind};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::capture_fixtures::mssql_agent_jobs::MssqlAgentJobsCase;
 use culprit_workspace::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence;
 #[tokio::test]

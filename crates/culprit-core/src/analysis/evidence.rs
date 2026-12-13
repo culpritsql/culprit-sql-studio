@@ -1,18 +1,15 @@
 //! Declarative requirements for a negative check result. Partial evidence can still produce findings;
 //! it cannot establish that an unobserved problem is absent. Requirements live beside each check.
 
-use crate::{CheckEvidence, EngineAccess, SnapshotDraft as Snapshot, SourceState, source_id};
+use crate::SnapshotDraft as Snapshot;
 use culprit_check_kit::evidence::requirements::{
     EvidencePlanVariant, EvidenceQueryCosts, EvidenceTemporaryWork, ScanEvidenceSource, TableMeasureFacts,
     plan_variant_is_measured, table_is_measured,
 };
+use culprit_model::{check_evidence::CheckEvidence, coverage::SourceState, engine_access::EngineAccess};
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_check_kit::evidence::requirements::{
-    Observation, PostureMeasure, QueryMeasure, TableMeasure, source_failed,
-};
+use culprit_check_kit::evidence::requirements::{Observation, TableMeasure};
 
-// bridge(core-cut): concrete Core alias specializing `Requirement` to `SnapshotDraft` for `check!` and `assess_in`
 pub type Requirement<'a> = culprit_check_kit::evidence::requirements::Requirement<'a, Snapshot>;
 
 struct NativeEvidence(&'static dyn crate::engines::NativeEngineSpec);
@@ -99,17 +96,17 @@ impl EvidenceTemporaryWork for crate::StatementTemporaryWork {
 }
 
 impl ScanEvidenceSource for Snapshot {
-    type Plan = crate::Plan;
+    type Plan = culprit_portable_roster::BuiltinPlan;
     type Costs = crate::QueryCosts;
     type Variant = crate::PlanVariant;
     type Wait = crate::WaitStat;
     type TemporaryWork = crate::StatementTemporaryWork;
 
-    fn sources(&self) -> &[crate::SourceOutcome] {
+    fn sources(&self) -> &[culprit_model::coverage::SourceOutcome] {
         &self.sources
     }
 
-    fn server(&self) -> &crate::ServerInfo {
+    fn server(&self) -> &culprit_model::ServerInfo {
         &self.server
     }
 
@@ -125,7 +122,7 @@ impl ScanEvidenceSource for Snapshot {
         self.pressure.as_ref().map(|p| &p.base)
     }
 
-    fn deadlocks(&self) -> Option<&crate::DeadlockReport> {
+    fn deadlocks(&self) -> Option<&culprit_model::deadlock::DeadlockReport> {
         self.deadlocks.as_ref()
     }
 
@@ -140,7 +137,7 @@ impl ScanEvidenceSource for Snapshot {
     fn has_statistics_evidence(&self) -> bool {
         !self.statistics.is_empty()
             || self
-                .source_outcome(source_id::STATISTICS)
+                .source_outcome(culprit_model::coverage::sources::STATISTICS)
                 .is_some_and(|o| matches!(o.state, SourceState::Collected | SourceState::Empty))
             || (!self.tables.is_empty() && self.tables.iter().all(|t| t.modifications_since_analyze.is_some()))
     }
@@ -194,7 +191,7 @@ impl ScanEvidenceSource for Snapshot {
         }
     }
 
-    fn posture(&self) -> Option<&crate::PostureSnapshot> {
+    fn posture(&self) -> Option<&culprit_model::posture::PostureSnapshot> {
         self.posture()
     }
 

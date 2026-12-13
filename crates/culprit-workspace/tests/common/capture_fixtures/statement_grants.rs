@@ -1,13 +1,19 @@
 //! Synthetic original cache-entry facts exercise transport fidelity; no production cost or ownership is inferred.
 use super::{
-    CachedStatementContext, CachedStatementIdentity, CollectionDescription, CollectionTarget, DefinitionPayload,
-    NativeIdentity, PayloadUnavailable, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, StatementGrantStatistics,
-    StatementOrigin, TelemetryRecord,
+    CachedStatementContext, CachedStatementIdentity, CollectionDescription, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, StatementGrantStatistics, TelemetryRecord,
 };
 use culprit_core::source_id;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode, ResetMarker};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::SourceContinuity,
+    workload::StatementOrigin,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatementGrantCase {
@@ -38,7 +44,7 @@ pub fn statement_grant_evidence_cases() -> Vec<(StatementGrantCase, CollectionDe
 }
 
 pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut first = native_grant();
     let mut second = first.clone();
     second.context.identity.plan_handle = "0xAABB".into();
@@ -67,7 +73,7 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
         first.context.source_text_bytes = Some((text.encode_utf16().count() * 2).to_string());
         first.statement = DefinitionPayload::sql_with_grammar(
             &text,
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         );
     }
     let records = if matches!(case, StatementGrantCase::Empty | StatementGrantCase::UnavailableSource) {
@@ -99,7 +105,7 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
     };
     let source = CollectionDescription {
         target: CollectionTarget::Database(DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "fixture",
             "fixture.invalid",
             1433,
@@ -107,7 +113,7 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
         )),
         partition: SourcePartition::InstanceLocal {
             member: qualified.then(|| SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("synthetic-instance-namespace"),
                 native: NativeIdentity::new("native-member-a"),
@@ -128,7 +134,7 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
 }
 
 fn native_grant() -> StatementGrantStatistics {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let text = "SELECT value FROM dbo.grant_input WHERE id=9264";
     StatementGrantStatistics {
         context: CachedStatementContext {
@@ -149,7 +155,7 @@ fn native_grant() -> StatementGrantStatistics {
         },
         statement: DefinitionPayload::sql_with_grammar(
             text,
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         ),
         available_columns: [
             "execution_count",

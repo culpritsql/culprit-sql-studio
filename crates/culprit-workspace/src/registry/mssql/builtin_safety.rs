@@ -1,5 +1,9 @@
 //! Validated built-in safety for bounded SQL Server and Azure SQL metadata readers, not measured CPU or cost receipts.
-use culprit_core::{Result, telemetry::*};
+
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::plan::digest;
+use culprit_protocol::CollectionBudget;
 
 pub(super) fn policy(
     recipe_id: &str,

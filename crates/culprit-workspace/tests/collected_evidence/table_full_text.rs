@@ -1,6 +1,8 @@
 use super::fixture::Fixture;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::capture_fixtures::table_full_text::TableFullTextCase;
 use culprit_workspace::capture_fixtures::table_full_text::assert_table_metadata_capture;
 use culprit_workspace::capture_fixtures::table_full_text::table_full_text_evidence;
@@ -101,7 +103,7 @@ async fn a_missing_table_body_is_unknown_and_cannot_become_a_no_index_row_or_a_c
     assert_eq!(analysis.report.read_complete, Some(false));
     assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
     assert!(analysis.report.entries.is_empty());
-    assert!(analysis.report.limitations.contains(&culprit_core::t!("view.table_full_text.limit.read")));
+    assert!(analysis.report.limitations.contains(&culprit_model::t!("view.table_full_text.limit.read")));
     assert_eq!(analysis.context.source, source);
     assert_eq!(capture.metrics().recovery_objects, 0);
 }
@@ -192,6 +194,6 @@ async fn missing_original_table_body_is_not_an_empty_or_ordinary_temporal_config
     assert_eq!(analysis.report.observed_rows, 0);
     assert_eq!(analysis.report.read_complete, Some(false));
     assert!(analysis.report.entries.is_empty());
-    assert!(analysis.report.limitations.contains(&culprit_core::t!("view.table_temporal.limit.read")));
+    assert!(analysis.report.limitations.contains(&culprit_model::t!("view.table_temporal.limit.read")));
     assert_eq!(capture.metrics().recovery_objects, 0);
 }

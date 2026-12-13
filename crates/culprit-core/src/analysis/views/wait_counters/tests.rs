@@ -4,6 +4,8 @@ use super::{
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::telemetry::*;
+use culprit_model::time::SourceContinuity;
+use culprit_protocol::SourcePartition;
 use std::time::{Duration, SystemTime};
 
 fn read() -> WaitCounterSnapshot {
@@ -13,7 +15,7 @@ fn read() -> WaitCounterSnapshot {
             source: crate::source_id::WAITS.into(),
             wait_type: name.into(),
             mechanism: crate::native_spec(
-                culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap(),
+                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             )
             .native_wait_mechanism(name),
             scope: MeasurementScope::Server,
@@ -39,7 +41,7 @@ fn read() -> WaitCounterSnapshot {
 #[test]
 fn all_native_rows_survive_without_category_filtering_float_rounding_or_current_pressure_claims() {
     let read = read();
-    let report = explain(&read, crate::engine_ids::MSSQL).unwrap();
+    let report = explain(&read, culprit_portable_roster::engine_ids::MSSQL).unwrap();
     assert_eq!((report.native_rows, report.observed_rows, report.presented_rows), (3, 3, 3));
     for (entry, original) in report.entries.iter().zip(&read.observations) {
         assert_eq!(&entry.observation, original);
@@ -56,25 +58,28 @@ fn all_native_rows_survive_without_category_filtering_float_rounding_or_current_
 fn native_visibility_and_missing_archive_bodies_cannot_become_empty_or_healthy() {
     let mut read = read();
     read.sources[0] = StateSourceCoverage::observed(crate::source_id::WAITS.into(), 3, false);
-    let native_partial = explain(&read, crate::engine_ids::MSSQL).unwrap();
+    let native_partial = explain(&read, culprit_portable_roster::engine_ids::MSSQL).unwrap();
     assert!(native_partial.read_complete);
     assert_eq!(native_partial.sources[0].state, SourceState::Partial);
     read.observations.pop();
     read.read_complete = false;
-    let missing = explain(&read, crate::engine_ids::MSSQL).unwrap();
+    let missing = explain(&read, culprit_portable_roster::engine_ids::MSSQL).unwrap();
     assert_eq!((missing.native_rows, missing.observed_rows), (3, 2));
     assert!(!missing.read_complete);
     assert_eq!(missing.sources[0].state, SourceState::Partial);
     read.read_complete = true;
-    assert!(explain(&read, crate::engine_ids::MSSQL).is_err());
+    assert!(explain(&read, culprit_portable_roster::engine_ids::MSSQL).is_err());
     read.observations.clear();
-    read.sources[0] =
-        StateSourceCoverage::unavailable(crate::source_id::WAITS.into(), crate::ErrorCode::PermissionDenied, None);
-    let unavailable = explain(&read, crate::engine_ids::MSSQL).unwrap();
+    read.sources[0] = StateSourceCoverage::unavailable(
+        crate::source_id::WAITS.into(),
+        culprit_model::error::ErrorCode::PermissionDenied,
+        None,
+    );
+    let unavailable = explain(&read, culprit_portable_roster::engine_ids::MSSQL).unwrap();
     assert_eq!(unavailable.sources[0].state, SourceState::Unavailable);
     assert_eq!(unavailable.summary, t!("view.wait_counters.summary.partial"));
     read.sources[0] = StateSourceCoverage::collected(crate::source_id::WAITS.into(), 0);
-    let empty = explain(&read, crate::engine_ids::MSSQL).unwrap();
+    let empty = explain(&read, culprit_portable_roster::engine_ids::MSSQL).unwrap();
     assert_eq!(empty.summary, t!("view.wait_counters.summary.empty"));
     assert_ne!(unavailable.summary, empty.summary);
 }
@@ -83,7 +88,7 @@ fn native_visibility_and_missing_archive_bodies_cannot_become_empty_or_healthy()
 fn inconsistent_signal_keeps_both_original_values_and_withholds_only_derived_resource_time() {
     let mut read = read();
     read.observations[0].signal_wait_time_ms = "9007199254740995".into();
-    let report = explain(&read, crate::engine_ids::MSSQL).unwrap();
+    let report = explain(&read, culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let entry = &report.entries[0];
     assert_eq!(entry.issues, vec![WaitCounterIssue::SignalExceedsTotal]);
     assert_eq!(entry.observation.wait_time_ms, "9007199254740994");
@@ -99,7 +104,7 @@ fn presentation_limits_do_not_shrink_native_population_or_body_completeness() {
     read.observations =
         (0..300).map(|n| WaitCounterObservation { wait_type: format!("CUSTOM_{n}"), ..row.clone() }).collect();
     read.sources[0].records = 300;
-    let report = explain(&read, crate::engine_ids::MSSQL).unwrap();
+    let report = explain(&read, culprit_portable_roster::engine_ids::MSSQL).unwrap();
     assert_eq!((report.native_rows, report.observed_rows, report.presented_rows), (300, 300, 256));
     assert!(report.entries_limited && report.read_complete);
     assert_eq!(read.observations.len(), 300);
@@ -119,9 +124,15 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
     };
     assert_eq!(
         serde_json::to_value(&report.sections.wait_counters().unwrap().entries).unwrap(),
-        serde_json::to_value(explain(&read, crate::engine_ids::MSSQL).unwrap().entries).unwrap()
+        serde_json::to_value(explain(&read, culprit_portable_roster::engine_ids::MSSQL).unwrap().entries).unwrap()
     );
-    let target = crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "foreign", "owned.invalid", 5432, None);
+    let target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "foreign",
+        "owned.invalid",
+        5432,
+        None,
+    );
     let source = CollectionDescription {
         target: target.into(),
         partition: SourcePartition::Target,
@@ -139,16 +150,16 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
     foreign.context =
         Some(ObservationReadContext::Native { context: Box::new(source.snapshot_read_context().unwrap()) });
     snapshot.pressure.as_mut().unwrap().native.wait_counters = Some(Box::new(foreign));
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     assert_eq!(
         crate::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
-        Some(crate::EngineRefusal::UnknownEngine { tag: "postgres".into() }),
+        Some(culprit_model::EngineRefusal::UnknownEngine { tag: "postgres".into() }),
     );
     // The native namespace check still runs independently of the outer roster refusal.
     assert!(explain_snapshot(&snapshot).is_err());
     let full_roster = culprit_portable_roster::builtin_roster();
-    let full_owner = full_roster.require(&crate::engine_ids::MSSQL).unwrap();
+    let full_owner = full_roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let mut baseline = snapshot.clone();
     baseline.pressure.as_mut().unwrap().native.wait_counters = None;
     let baseline = crate::analysis::analyze_admitted(baseline, &[], &full_roster, full_owner).unwrap();
@@ -161,8 +172,14 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
 
     let read = snapshot.pressure.as_mut().unwrap().native.wait_counters.as_mut().unwrap();
     let Some(ObservationReadContext::Native { context }) = read.context.as_mut() else { panic!() };
-    context.target =
-        crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "foreign", "owned.invalid", 1433, None).into();
+    context.target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "foreign",
+        "owned.invalid",
+        1433,
+        None,
+    )
+    .into();
     let denied = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
     assert!(denied.sections.wait_counters().is_none());
     assert!(
@@ -181,8 +198,8 @@ fn unknown_original_namespace_keeps_independent_waits_with_an_explicit_qualifica
     snapshot.identity = None;
     let mut read = read();
     let source = CollectionDescription {
-        target: crate::DatabaseIdentity::server(
-            crate::engine_ids::MSSQL,
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
             &snapshot.server.database,
             "unverified-original.invalid",
             1433,
@@ -208,10 +225,11 @@ fn unknown_original_namespace_keeps_independent_waits_with_an_explicit_qualifica
     assert_eq!(report.entries.len(), 3);
     assert!(report.limitations.contains(&t!("view.observations.limit.namespace")));
     assert!(report.limitations.contains(&t!("view.wait_counters.limit.native_clock")));
-    let mechanism =
-        crate::native_spec(culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap())
-            .native_wait_mechanism("RBIO_RG_STORAGE")
-            .unwrap();
+    let mechanism = crate::native_spec(
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
+    )
+    .native_wait_mechanism("RBIO_RG_STORAGE")
+    .unwrap();
     assert!(report.entries[2].explanation.contains(&mechanism.label()));
     snapshot.pressure.as_mut().unwrap().native.wait_counters.as_mut().unwrap().context = None;
     let report = explain_snapshot(&snapshot).unwrap().unwrap();

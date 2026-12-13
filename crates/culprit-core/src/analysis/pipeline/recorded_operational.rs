@@ -1,9 +1,7 @@
 //! One bounded interpretation of the shared replay policy; families own admission and every message.
-use crate::{
-    i18n::Message,
-    telemetry::{MAX_RECORDED_OPERATIONAL_READS, RecordedOperationalRead},
-};
+use crate::telemetry::{MAX_RECORDED_OPERATIONAL_READS, RecordedOperationalRead};
 use culprit_model::Result;
+use culprit_model::i18n::Message;
 pub(super) fn explain<R>(
     originals: &[RecordedOperationalRead],
     interpret: fn(&RecordedOperationalRead) -> Result<R>,

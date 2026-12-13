@@ -1,8 +1,9 @@
 //! Project declared native counter meanings without inventing intervals, byte amounts or provider identities.
-use super::{Result, RuntimeMeasurement, StatementCounterSample};
-#[cfg(test)]
-use super::{RuntimeMetricKey, RuntimeMetricUnit};
+use super::{Result, RuntimeMeasurement};
 use crate::StatementTemporaryWork;
+#[cfg(test)]
+use culprit_model::runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit};
+use culprit_protocol::StatementCounterSample;
 
 /// Project a single already-qualified native runtime population. The caller owns source, interval, definition
 /// and epoch membership; this function neither joins captures nor differences cumulative counters.

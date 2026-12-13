@@ -2,18 +2,30 @@ use super::{
     CollectionDescription, DiagnosticCheckpointPart, PagedSnapshotDescription, SnapshotDataset, SourceObservation,
     TelemetryRecord,
 };
-use crate::events::{EventKind, EventSource};
+use crate::Finding;
 use crate::telemetry::DIAGNOSTIC_CONTROLLER_VERSION;
-use crate::{Actionability, Category, Confidence, Finding, Severity, Subject, SubjectKind};
-use crate::{DatabaseIdentity, DerivedChange, DerivedFinding, DerivedGuidance};
+use crate::{DerivedChange, DerivedFinding};
 use culprit_model::SourceContinuity;
+use culprit_model::events::{EventKind, EventSource};
+use culprit_model::{
+    Severity,
+    finding::{Actionability, Category, Confidence, Subject, SubjectKind},
+};
+use culprit_model::{derived_diagnosis::DerivedGuidance, identity::DatabaseIdentity};
 use culprit_protocol::SourcePartition;
 
 #[test]
 fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived_rows() {
     let roster = culprit_portable_roster::builtin_roster();
     let source = CollectionDescription {
-        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "shop",
+            "fixture.invalid",
+            5432,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
@@ -34,7 +46,7 @@ fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived
         parts: 1,
         episodes: vec![],
     };
-    let check = crate::CheckId::parse("fixture").unwrap();
+    let check = culprit_model::CheckId::parse("fixture").unwrap();
     let finding = DerivedFinding {
         advice_engine: None,
         analysis_id: incident.analysis_id.clone(),
@@ -42,7 +54,7 @@ fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived
         display: incident.display.clone(),
         finding: Finding {
             base: culprit_model::finding::Finding {
-                id: crate::FindingId::new(&check, "derived").unwrap(),
+                id: culprit_model::FindingId::new(&check, "derived").unwrap(),
                 check,
                 category: Category::Queries,
                 severity: Severity::Low,
@@ -110,7 +122,7 @@ fn retained_typed_fixes_require_the_collection_owner_on_export_and_replay() {
     let (source, original) = crate::test_support::captures::finding();
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&source.target.engine()).unwrap();
-    let foreign = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    let foreign = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     let foreign_id = foreign.id();
     let restricted = culprit_portable_roster::builtin_subset(std::slice::from_ref(&foreign_id)).unwrap();
     let prefix = owner.dialect().advice_fragments().intern("UPDATE STATISTICS ").unwrap();
@@ -130,7 +142,7 @@ fn retained_typed_fixes_require_the_collection_owner_on_export_and_replay() {
         },
     ] {
         let mut row = original.clone();
-        row.finding.fix = Some(crate::Fix { summary: "Review statistics".into(), sql: Some(sql), cost: None });
+        row.finding.fix = Some(culprit_model::Fix { summary: "Review statistics".into(), sql: Some(sql), cost: None });
         row.project_links(owner.spec());
         let capture = row.inputs[0].capture.clone();
         let exported =

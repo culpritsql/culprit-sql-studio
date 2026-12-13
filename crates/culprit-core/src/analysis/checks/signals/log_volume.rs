@@ -4,7 +4,8 @@ use super::{
     Category, CheckInfo, EngineAccess, Finding, QueryStat, first_verb, is_write, main_statement, names_table, t,
 };
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::log_volume::{LogTarget, LogVolumeDiagnosis, LogWriteInput};
 use culprit_model::{CheckId, SnapshotBase};
@@ -47,14 +48,14 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 
 fn log_target(
     snapshot: &Snapshot,
     access: EngineAccess,
-    plans: crate::CheckPlans<'_>,
+    plans: culprit_model::engine_access::CheckPlans<'_>,
     query: &QueryStat,
 ) -> Option<LogTarget> {
     let workload = snapshot.workload.as_ref()?;

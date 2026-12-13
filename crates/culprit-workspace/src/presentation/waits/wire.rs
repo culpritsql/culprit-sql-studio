@@ -11,8 +11,13 @@ use crate::presentation::{
 };
 #[cfg(test)]
 use culprit_core::Report;
-use culprit_core::{FileIo, ResolvedReport, ResolvedSnapshot, Signal, SnapshotDraft, WaitSample, WaitsReport, format};
+use culprit_core::{ResolvedReport, ResolvedSnapshot, SnapshotDraft, WaitSample};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::{
+    format,
+    resources::{FileIo, Signal},
+    waits::WaitsReport,
+};
 use serde_json::{Value, json};
 
 const COMPILATION_ENTRIES: usize = 5;
@@ -244,8 +249,8 @@ pub struct RetainedWaits<'a> {
 pub fn with_retained<T>(
     admitted: &ResolvedReport<'_>,
     policy: SqlDisclosure,
-    render: impl FnOnce(RetainedWaits<'_>) -> culprit_core::Result<T>,
-) -> culprit_core::Result<T> {
+    render: impl FnOnce(RetainedWaits<'_>) -> culprit_model::error::Result<T>,
+) -> culprit_model::error::Result<T> {
     let source = admitted.snapshot();
     let policy = policy.for_owner(source.engine());
     let shared = culprit_core::redact::redact_snapshot_in(source)?;
@@ -282,10 +287,10 @@ impl RetainedWaits<'_> {
 }
 
 #[cfg(test)]
-pub(crate) fn granted_policy_for(engine: culprit_core::ResolvedEngine) -> SqlDisclosure {
+pub(crate) fn granted_policy_for(engine: culprit_model::ResolvedEngine) -> SqlDisclosure {
     struct TestGrant;
     impl culprit_model::disclosure::QueryAccess for TestGrant {
-        fn allows_original_sql(&self, _: &culprit_core::EngineId) -> bool {
+        fn allows_original_sql(&self, _: &culprit_model::EngineId) -> bool {
             true
         }
     }
@@ -293,7 +298,7 @@ pub(crate) fn granted_policy_for(engine: culprit_core::ResolvedEngine) -> SqlDis
 }
 
 #[cfg(test)]
-pub(crate) fn render_granted_fixture_report(report: &Report) -> culprit_core::Result<Value> {
+pub(crate) fn render_granted_fixture_report(report: &Report) -> culprit_model::error::Result<Value> {
     let roster = culprit_portable_roster::builtin_roster();
     let report = crate::resolve_report(report, &roster)?;
     let snapshot = report.snapshot();
@@ -301,14 +306,17 @@ pub(crate) fn render_granted_fixture_report(report: &Report) -> culprit_core::Re
 }
 
 #[cfg(test)]
-pub(crate) fn render_redacted_fixture_report(report: &Report) -> culprit_core::Result<Value> {
+pub(crate) fn render_redacted_fixture_report(report: &Report) -> culprit_model::error::Result<Value> {
     let roster = culprit_portable_roster::builtin_roster();
     let report = crate::resolve_report(report, &roster)?;
     let snapshot = report.snapshot();
     report_in(&report, SqlDisclosure::redacted(snapshot.engine()))
 }
 
-pub fn report_in(admitted: &culprit_core::ResolvedReport<'_>, policy: SqlDisclosure) -> culprit_core::Result<Value> {
+pub fn report_in(
+    admitted: &culprit_core::ResolvedReport<'_>,
+    policy: SqlDisclosure,
+) -> culprit_model::error::Result<Value> {
     let masker = IdentityMasker::from_snapshot(admitted.snapshot().wire());
     report_in_with(admitted, policy, &masker)
 }
@@ -317,11 +325,11 @@ pub fn report_in_with(
     admitted: &culprit_core::ResolvedReport<'_>,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-) -> culprit_core::Result<Value> {
+) -> culprit_model::error::Result<Value> {
     with_retained(admitted, policy, |view| compact_report(view, masker))
 }
 
-fn compact_report(view: RetainedWaits<'_>, masker: &IdentityMasker<'_>) -> culprit_core::Result<Value> {
+fn compact_report(view: RetainedWaits<'_>, masker: &IdentityMasker<'_>) -> culprit_model::error::Result<Value> {
     let admitted = view.admitted;
     let policy = view.policy;
     let snapshot = admitted.snapshot().wire();
@@ -376,7 +384,7 @@ fn compact_report(view: RetainedWaits<'_>, masker: &IdentityMasker<'_>) -> culpr
         "source": waits.as_ref().map(|w| w.source.clone()),
         "categories": categories,
         "notes": waits.map(|w| w.notes).unwrap_or_else(|| {
-            let mut notes=vec![culprit_core::t!("mcp.waits.none_note")];
+            let mut notes=vec![culprit_model::t!("mcp.waits.none_note")];
             notes.extend(overview.activity_unavailable().map(str::to_owned));
             notes
         }),
@@ -404,13 +412,13 @@ pub fn write_retained(
     response: &mut Value,
     admitted: &culprit_core::ResolvedReport<'_>,
     policy: SqlDisclosure,
-) -> culprit_core::Result<()> {
+) -> culprit_model::error::Result<()> {
     let masker = IdentityMasker::from_snapshot(admitted.snapshot().wire());
     with_retained(admitted, policy, |view| view.write_json(response, &masker))
 }
 
 impl RetainedWaits<'_> {
-    pub fn write_json(&self, response: &mut Value, masker: &IdentityMasker<'_>) -> culprit_core::Result<()> {
+    pub fn write_json(&self, response: &mut Value, masker: &IdentityMasker<'_>) -> culprit_model::error::Result<()> {
         let admitted = self.admitted;
         let policy = self.policy;
         let report = admitted.wire();
@@ -436,7 +444,7 @@ impl RetainedWaits<'_> {
                 }
                 Err(_) => {
                     response["replication_evidence_unavailable"] =
-                        json!(culprit_core::t!("mcp.waits.replication_unavailable"));
+                        json!(culprit_model::t!("mcp.waits.replication_unavailable"));
                 }
             }
         }
@@ -460,14 +468,14 @@ impl RetainedWaits<'_> {
 }
 
 fn mask_query_identity(
-    identity: &culprit_core::telemetry::NativeQueryIdentity,
+    identity: &culprit_model::identity::NativeQueryIdentity,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-) -> culprit_core::telemetry::NativeQueryIdentity {
+) -> culprit_model::identity::NativeQueryIdentity {
     if policy.allows_original() {
         return identity.clone();
     }
-    culprit_core::telemetry::NativeQueryIdentity {
+    culprit_model::identity::NativeQueryIdentity {
         query_id: if is_exact_measurement(&identity.query_id) {
             identity.query_id.clone()
         } else {
@@ -484,7 +492,7 @@ fn mask_query_identity(
 pub fn compilation_value(
     compilation: &culprit_core::CompilationReport,
     policy: SqlDisclosure,
-) -> culprit_core::Result<Value> {
+) -> culprit_model::error::Result<Value> {
     compilation_value_with(compilation, policy, &IdentityMasker::unstamped())
 }
 
@@ -492,7 +500,7 @@ pub fn compilation_value_with(
     compilation: &culprit_core::CompilationReport,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-) -> culprit_core::Result<Value> {
+) -> culprit_model::error::Result<Value> {
     let mut value = json!({
         "title": compilation.title,
         "summary": compilation.summary,
@@ -501,7 +509,7 @@ pub fn compilation_value_with(
         "entries_retained": compilation.entries.len(),
         "entries": compilation.entries.iter().take(COMPILATION_ENTRIES)
             .map(|entry| compilation_entry(entry, policy, masker))
-            .collect::<culprit_core::Result<Vec<_>>>()?,
+            .collect::<culprit_model::error::Result<Vec<_>>>()?,
         "limitations": compilation.limitations,
         "comparison": compilation.comparison.as_ref().map(|comparison| json!({
             "title":comparison.title,"summary":comparison.summary,
@@ -606,14 +614,14 @@ pub fn task_space_value_with(
 }
 
 fn mask_cleanup_reference(
-    reference: &culprit_core::CleanupReference,
+    reference: &culprit_model::cleanup_report::CleanupReference,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-) -> culprit_core::CleanupReference {
+) -> culprit_model::cleanup_report::CleanupReference {
     if policy.allows_original() {
         return reference.clone();
     }
-    culprit_core::CleanupReference {
+    culprit_model::cleanup_report::CleanupReference {
         source: reference.source.clone(),
         observation_key: masker.mask(SensitiveKind::ObservationId, &reference.observation_key),
         identity: reference
@@ -623,12 +631,12 @@ fn mask_cleanup_reference(
     }
 }
 
-pub fn cleanup_value(cleanup: &culprit_core::CleanupReport, policy: SqlDisclosure) -> Value {
+pub fn cleanup_value(cleanup: &culprit_model::cleanup_report::CleanupReport, policy: SqlDisclosure) -> Value {
     cleanup_value_with(cleanup, policy, &IdentityMasker::unstamped())
 }
 
 pub fn cleanup_value_with(
-    cleanup: &culprit_core::CleanupReport,
+    cleanup: &culprit_model::cleanup_report::CleanupReport,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Value {
@@ -695,7 +703,7 @@ pub fn replication_value_with(
             masked.groups = entry
                 .groups
                 .iter()
-                .map(|g| culprit_core::ReplicationFieldGroup {
+                .map(|g| culprit_check_kit::replication::ReplicationFieldGroup {
                     title: g.title.clone(),
                     fields: g
                         .fields
@@ -732,7 +740,7 @@ fn compilation_entry(
     entry: &culprit_core::CompilationExplanation,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-) -> culprit_core::Result<Value> {
+) -> culprit_model::error::Result<Value> {
     let mut value = json!({
         "observation_key": masker.mask_if(policy, SensitiveKind::ObservationId, &entry.observation_key),
         "identity": mask_query_identity(&entry.identity, policy, masker),
@@ -766,16 +774,16 @@ fn compilation_entry(
 pub struct LiveSample<'a> {
     original: &'a WaitSample,
     shared: WaitSample,
-    owner: culprit_core::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
 }
 
 impl<'a> LiveSample<'a> {
-    pub fn new(sample: &'a WaitSample, owner: culprit_core::ResolvedEngine) -> culprit_core::Result<Self> {
-        culprit_core::EngineAccess::admitted(owner).require_owner(sample.engine.clone())?;
+    pub fn new(sample: &'a WaitSample, owner: culprit_model::ResolvedEngine) -> culprit_model::error::Result<Self> {
+        culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(sample.engine.clone())?;
         Ok(Self { original: sample, shared: Self::project(sample, owner), owner })
     }
 
-    pub fn categories(&self) -> impl Iterator<Item = culprit_core::waits::WaitSampleCategory<'_>> {
+    pub fn categories(&self) -> impl Iterator<Item = culprit_model::wait_categories::WaitSampleCategory<'_>> {
         self.shared.categories_in(self.owner.spec())
     }
 
@@ -785,7 +793,7 @@ impl<'a> LiveSample<'a> {
 
     /// Reuse one projected sample for both terminal formats and agent publication.
     /// The measured counts and durations are kept at their original precision.
-    fn project(original: &WaitSample, owner: culprit_core::ResolvedEngine) -> WaitSample {
+    fn project(original: &WaitSample, owner: culprit_model::ResolvedEngine) -> WaitSample {
         let policy = SqlDisclosure::redacted(owner);
         let mut sample = original.clone();
         if !culprit_model::redact::is_valid_timestamp(&sample.taken_at) {

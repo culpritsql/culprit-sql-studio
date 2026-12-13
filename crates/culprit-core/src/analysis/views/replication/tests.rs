@@ -1,9 +1,15 @@
 use super::{
-    CounterUnit, Error, MAX_REPLICATION_REPORT_ENTRIES, NativeCounterSample, NativeCounterSet, NativeIdentity,
-    NativeReplicationSample, ObservationReadContext, ReplicationCondition, ReplicationFact, ReplicationObservation,
-    ReplicationSnapshot, SourceState, StateSourceCoverage, explain, t,
+    Error, MAX_REPLICATION_REPORT_ENTRIES, ReplicationCondition, ReplicationFact, ReplicationObservation,
+    ReplicationSnapshot, SourceState, explain, t,
 };
 use culprit_model::MeasurementScope;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    replication::NativeReplicationSample,
+};
+use culprit_protocol::ObservationReadContext;
 use std::{
     collections::BTreeMap,
     time::{Duration, SystemTime},
@@ -78,8 +84,11 @@ fn an_archive_gap_cannot_rewrite_native_membership_counts_or_permission_failure_
     assert_eq!((report.native_rows, report.observed_rows, report.presented_rows), (1, 0, 0));
     assert_eq!(report.sources[0].state, SourceState::Partial);
     assert!(report.entries.is_empty() && !report.read_complete);
-    input.sources[0] =
-        StateSourceCoverage::unavailable("pg_replication_slots".into(), crate::ErrorCode::PermissionDenied, None);
+    input.sources[0] = StateSourceCoverage::unavailable(
+        "pg_replication_slots".into(),
+        culprit_model::error::ErrorCode::PermissionDenied,
+        None,
+    );
     let unavailable = explain(&input, true).unwrap();
     assert_eq!(unavailable.sources[0].state, SourceState::Unavailable);
     assert!(unavailable.entries.is_empty());

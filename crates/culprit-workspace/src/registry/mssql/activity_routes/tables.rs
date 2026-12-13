@@ -1,4 +1,5 @@
 //! Verify SQL Server table decoding and `TelemetryRecord` wire round-trip through the installed `MssqlBinding`.
+
 use crate::registry::mssql::MssqlBinding;
 use culprit_core::{
     ObservationBody, TelemetryProvider,
@@ -14,6 +15,7 @@ use culprit_mssql_provider::{
     native_test_support::scripted::{StreamScript, catalog as native, replace},
     sources,
 };
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::ReadBatch;
 
 fn identity() -> NativeRow {

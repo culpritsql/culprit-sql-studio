@@ -1,7 +1,12 @@
 //! Fresh native observations bind a saved route only for this runner activation.
+
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{error_detail::CollectionStop, time::ObservationBounds};
+use culprit_protocol::{
+    CollectionBudget, CollectionTarget, DiagnosticEvidenceRef, NativeSourceReadScope, SourcePartition, TelemetryStream,
+};
 use std::{collections::BTreeMap, sync::Mutex};
 
 #[derive(Default)]

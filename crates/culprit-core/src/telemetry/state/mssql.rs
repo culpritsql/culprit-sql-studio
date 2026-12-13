@@ -44,33 +44,33 @@ impl SnapshotDataset {
             (Self::Mssql(MssqlDataset::CurrentRequestMemory), SnapshotSelectionFocus::Request(focus), None) => {
                 request.subject.require_database()?;
                 if !(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory { focus: focus.clone() })).is_valid() {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
             (Self::Mssql(MssqlDataset::CompilerAdmission), SnapshotSelectionFocus::Request(focus), None) => {
                 request.subject.require_database()?;
                 if !focus.is_compilation_admission_focus() {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
             (Self::Mssql(MssqlDataset::CompilerAdmission), SnapshotSelectionFocus::Request(focus), Some(partition)) => {
                 if !focus.is_compilation_admission_focus() {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 request.validate_shared_participant(focus, partition)?;
             }
             (Self::Mssql(MssqlDataset::PageWaitTargets), SnapshotSelectionFocus::Wait(focus), None) => {
                 if request.subject != CollectionSubject::Database || !focus.is_valid_for(&request.subject) {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
             (Self::Mssql(MssqlDataset::PageWaitTargets), SnapshotSelectionFocus::Wait(focus), Some(partition)) => {
                 if !focus.is_valid_for(&request.subject) {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 request.validate_shared_participant(focus.participant(), partition)?;
             }
-            _ => return Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
+            _ => return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
         }
         Ok(())
     }

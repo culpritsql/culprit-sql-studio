@@ -3,9 +3,19 @@
 //! Row/page caps bound retained client evidence; they do not establish bounded server enumeration work for SHOW.
 //! MySQL monitoring privilege: https://dev.mysql.com/doc/refman/8.4/en/privileges-provided.html
 //! MariaDB monitoring privilege: https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-replica-status
-use culprit_core::{ErrorCode, MeasurementScope, Provider, Result, telemetry::*};
+
+use culprit_core::{Provider, telemetry::*};
+use culprit_model::{
+    MeasurementScope,
+    error::{ErrorCode, Result},
+};
+use culprit_model::{
+    error_detail::CollectionStop, replication::NativeReplicationSample, runtime_measurement::MeasurementValue,
+    time::SourceContinuity,
+};
 use culprit_mysql_knowledge::{reads::Flavor, replication_trends::CHANNEL_SOURCE};
 use culprit_mysql_provider::native_test_support as support;
+use culprit_protocol::{CollectionStatus, SourcePartition};
 use fixture::{Fixture, Login, budget};
 pub(super) use fixture::{required, valid_owner};
 
@@ -38,7 +48,7 @@ async fn minimal_monitor_captures_multiple_real_channels_with_native_clocks_and_
     assert_eq!(frame.records, 2);
     assert_eq!(frame.sources.len(), 1);
     assert_eq!(frame.sources[0].records, 2);
-    assert_eq!(frame.sources[0].state, culprit_core::SourceState::Collected);
+    assert_eq!(frame.sources[0].state, culprit_model::coverage::SourceState::Collected);
     let samples = capture::samples(&captured.records);
     assert_native_channels(&fixture, &samples);
     let show = capture::show_work(
@@ -172,10 +182,8 @@ fn assert_native_channels(fixture: &Fixture, samples: &[&NativeReplicationSample
         assert_eq!(set.scope, MeasurementScope::Server);
         assert!(sample.session.is_none() && sample.unresolved_session_id.is_none());
         assert_eq!(set.properties.get("source_host").map(String::as_str), Some("127.0.0.1"));
-        assert!(
-            set.counters.iter().all(|counter| counter.scope == MeasurementScope::Server
-                && counter.reset == culprit_core::ResetMarker::Unknown)
-        );
+        assert!(set.counters.iter().all(|counter| counter.scope == MeasurementScope::Server
+            && counter.reset == culprit_model::time::ResetMarker::Unknown));
         assert_eq!(counter(sample, "configured-delay"), Some("0"));
         let read = set
             .counters
@@ -183,7 +191,7 @@ fn assert_native_channels(fixture: &Fixture, samples: &[&NativeReplicationSample
             .find(|counter| counter.key == "received-source-log-position")
             .expect("native read position");
         let current_mysql = fixture.native.flavor == Flavor::Mysql
-            && culprit_core::version_at_least(&fixture.native.version, [8, 0, 22]);
+            && culprit_model::version_at_least(&fixture.native.version, [8, 0, 22]);
         assert_eq!(read.native_name, if current_mysql { "read_source_log_pos" } else { "read_master_log_pos" });
         if counter(sample, "io-error-code") == Some("0") {
             no_errors += 1;

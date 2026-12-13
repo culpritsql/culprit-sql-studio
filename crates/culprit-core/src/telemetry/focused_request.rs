@@ -1,19 +1,20 @@
 //! One request-bound native point shares original-source, membership and read-coverage rules across readers.
 use super::{
-    ActivityKey, ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticEvidenceRef,
-    FocusedSnapshotHeader, NativeIdentity, NativeReadContext, ObservationBounds, Serialize, SnapshotCaptureHeader,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, StateSourceCoverage, TS,
+    ActivityRequestFocus, CollectionDescription, Deserialize, FocusedSnapshotHeader, Serialize, SnapshotCaptureHeader,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, TS,
 };
+use culprit_model::{ActivityKey, coverage::StateSourceCoverage, identity::NativeIdentity, time::ObservationBounds};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext};
 
-pub use culprit_protocol::MAX_FOCUSED_REQUEST_OBSERVATIONS;
+use culprit_protocol::MAX_FOCUSED_REQUEST_OBSERVATIONS;
 use culprit_protocol::request_work::{FocusedRequestOutcome, RequestWorkEvidence};
 
-pub use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
+use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct FocusedRequestResult {
     /// Retained once in the source descriptor. It is absent for an independent live point.
     pub focus: Option<Box<ActivityRequestFocus>>,

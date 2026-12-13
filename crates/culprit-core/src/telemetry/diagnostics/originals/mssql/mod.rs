@@ -1,6 +1,7 @@
 //! Interpret a SQL Server row only after the diagnostic original chose this source and admitted its target.
 use super::{DiagnosticOriginalCondition, DiagnosticSourceKind};
-use crate::{EngineId, facts::MssqlFact};
+use crate::facts::MssqlFact;
+use culprit_model::EngineId;
 
 impl DiagnosticSourceKind {
     pub(crate) fn mssql_resource_condition(

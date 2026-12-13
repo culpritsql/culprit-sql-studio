@@ -1,18 +1,19 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
-use culprit_core::{Result, telemetry::CollectionAdmissionRecord};
+use culprit_model::error::Result;
+use culprit_protocol::CollectionAdmissionRecord;
 use culprit_workspace::{CurrentRecoveryTarget, RecoveryLabel, RecoveryTransport, Workspace};
 use serde::Serialize;
 use serde_json::json;
 
 #[derive(Subcommand)]
 pub(crate) enum AdmissionCommand {
-    #[command(about=culprit_core::t!("collection.admission.status"))]
+    #[command(about=culprit_model::t!("collection.admission.status"))]
     Status,
-    #[command(about=culprit_core::t!("collection.admission.acknowledge"))]
+    #[command(about=culprit_model::t!("collection.admission.acknowledge"))]
     Acknowledge {
         observation: String,
-        #[arg(long,required=true,help=culprit_core::t!("outbox.cli.source_quiescent"))]
+        #[arg(long,required=true,help=culprit_model::t!("outbox.cli.source_quiescent"))]
         source_quiescent: bool,
     },
 }
@@ -25,7 +26,7 @@ pub(crate) async fn run(workspace: &Workspace, command: AdmissionCommand, out: &
             if out.format() == Format::Json {
                 out.value(&json!({ "pending": pending }));
             } else if pending.is_empty() {
-                out.done(&culprit_core::t!("collection.admission.quiet"));
+                out.done(&culprit_model::t!("collection.admission.quiet"));
             } else {
                 for record in pending {
                     record.write(out)?;
@@ -34,13 +35,13 @@ pub(crate) async fn run(workspace: &Workspace, command: AdmissionCommand, out: &
         }
         AdmissionCommand::Acknowledge { observation, source_quiescent } => {
             if !source_quiescent {
-                return Err(culprit_core::Error::invalid(culprit_core::t!("outbox.cli.source_quiescent")));
+                return Err(culprit_model::error::Error::invalid(culprit_model::t!("outbox.cli.source_quiescent")));
             }
             workspace.acknowledge_collection_quiescence(&observation).await?;
             if out.format() == Format::Json {
                 out.value(&json!({ "observation_id": observation, "acknowledged": true }));
             } else {
-                out.done(&culprit_core::t!("collection.admission.acknowledged", observation = observation));
+                out.done(&culprit_model::t!("collection.admission.acknowledged", observation = observation));
             }
         }
     }
@@ -64,9 +65,9 @@ impl<'a> PendingAdmission<'a> {
     fn write(&self, out: &Out) -> Result<()> {
         out.done(&status_message(&self.record.status)?.render());
         if let Some(target) = &self.record.original_target {
-            let unspecified = culprit_core::t!("collection.admission.unspecified");
+            let unspecified = culprit_model::t!("collection.admission.unspecified");
             let port = target.port.map(|port| port.to_string());
-            out.done(&culprit_core::t!(
+            out.done(&culprit_model::t!(
                 "collection.admission.original_target",
                 engine = target.engine.as_str(),
                 host = display_label(target.host.as_ref()),
@@ -76,27 +77,29 @@ impl<'a> PendingAdmission<'a> {
             match &target.transport {
                 RecoveryTransport::Ssh { draft, jump, port } => {
                     let port = port.map(|port| port.to_string());
-                    out.done(&culprit_core::t!(
+                    out.done(&culprit_model::t!(
                         "collection.admission.ssh_path",
                         jump = display_label(Some(jump)),
                         port = port.as_deref().unwrap_or(&unspecified)
                     ));
                     if *draft {
-                        out.done(&culprit_core::t!("collection.admission.ssh_draft"));
+                        out.done(&culprit_model::t!("collection.admission.ssh_draft"));
                     }
                 }
                 RecoveryTransport::Direct { draft: true } => {
-                    out.done(&culprit_core::t!("collection.admission.direct_draft"));
+                    out.done(&culprit_model::t!("collection.admission.direct_draft"));
                 }
                 RecoveryTransport::Direct { draft: false } => {}
             }
         }
         match &self.current_target {
             Some(CurrentRecoveryTarget::Known { matches_original: false, .. }) => {
-                out.done(&culprit_core::t!("collection.admission.route_changed"));
+                out.done(&culprit_model::t!("collection.admission.route_changed"));
             }
-            Some(CurrentRecoveryTarget::Absent) => out.done(&culprit_core::t!("collection.admission.current_absent")),
-            Some(CurrentRecoveryTarget::Unknown) => out.done(&culprit_core::t!("collection.admission.current_unknown")),
+            Some(CurrentRecoveryTarget::Absent) => out.done(&culprit_model::t!("collection.admission.current_absent")),
+            Some(CurrentRecoveryTarget::Unknown) => {
+                out.done(&culprit_model::t!("collection.admission.current_unknown"))
+            }
             Some(CurrentRecoveryTarget::Known { matches_original: true, .. }) | None => {}
         }
         Ok(())
@@ -106,15 +109,15 @@ impl<'a> PendingAdmission<'a> {
 fn display_label(label: Option<&RecoveryLabel>) -> String {
     match label {
         Some(RecoveryLabel::Named { label }) => label.clone(),
-        Some(RecoveryLabel::Masked) => culprit_core::t!("collection.admission.masked"),
-        None => culprit_core::t!("collection.admission.unspecified"),
+        Some(RecoveryLabel::Masked) => culprit_model::t!("collection.admission.masked"),
+        None => culprit_model::t!("collection.admission.unspecified"),
     }
 }
 
 fn status_message(
-    status: &culprit_core::telemetry::CollectionAdmissionStatus,
-) -> culprit_core::Result<culprit_core::i18n::Message> {
-    use culprit_core::telemetry::SourceAdmissionRoute;
+    status: &culprit_protocol::CollectionAdmissionStatus,
+) -> culprit_model::error::Result<culprit_model::i18n::Message> {
+    use culprit_protocol::SourceAdmissionRoute;
     if !status.source_quiescence_required {
         return Err(status_error());
     }
@@ -122,21 +125,24 @@ fn status_message(
     let route = status.route.as_ref().filter(|route| route.is_valid()).ok_or_else(status_error)?;
     match route {
         SourceAdmissionRoute::SavedConnection { name } | SourceAdmissionRoute::SavedConnectionTest { name, .. } => {
-            Ok(culprit_core::message!("collection.admission.pending", observation = observation, connection = name))
+            Ok(culprit_model::message!("collection.admission.pending", observation = observation, connection = name))
         }
         SourceAdmissionRoute::UnsavedConnectionTest { invocation_id } if invocation_id == observation => {
-            Ok(culprit_core::message!("collection.admission.pending_test", observation = observation))
+            Ok(culprit_model::message!("collection.admission.pending_test", observation = observation))
         }
         _ => Err(status_error()),
     }
 }
-fn status_error() -> culprit_core::Error {
-    culprit_core::Error::new(culprit_core::ErrorCode::QueryFailed, culprit_core::t!("collection.admission.storage"))
+fn status_error() -> culprit_model::error::Error {
+    culprit_model::error::Error::new(
+        culprit_model::error::ErrorCode::QueryFailed,
+        culprit_model::t!("collection.admission.storage"),
+    )
 }
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::telemetry::{CollectionAdmissionStatus, SourceAdmissionRoute};
+    use culprit_protocol::{CollectionAdmissionStatus, SourceAdmissionRoute};
     const ID: &str = "0123456789abcdef0123456789abcdef";
     #[test]
     fn unsaved_pending_work_has_its_own_route_message_without_a_fabricated_saved_name() {
@@ -147,7 +153,7 @@ mod tests {
         };
         assert_eq!(
             status_message(&status).unwrap().render(),
-            culprit_core::t!("collection.admission.pending_test", observation = ID)
+            culprit_model::t!("collection.admission.pending_test", observation = ID)
         );
         let saved = CollectionAdmissionStatus {
             route: Some(SourceAdmissionRoute::SavedConnection { name: "production".into() }),
@@ -155,7 +161,7 @@ mod tests {
         };
         assert_eq!(
             status_message(&saved).unwrap().render(),
-            culprit_core::t!("collection.admission.pending", observation = ID, connection = "production")
+            culprit_model::t!("collection.admission.pending", observation = ID, connection = "production")
         );
     }
     #[test]

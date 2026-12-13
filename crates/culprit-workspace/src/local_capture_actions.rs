@@ -1,10 +1,13 @@
 //! An explicitly installed local owner supplies originals without granting native collection rights.
 use crate::{LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, Workspace};
-#[cfg(feature = "collector")]
-use culprit_core::{Report, ResolvedEngine, SnapshotOptions};
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
 #[cfg(feature = "collector")]
 use std::path::Path;
+#[cfg(feature = "collector")]
+use {
+    culprit_core::Report,
+    culprit_model::{ResolvedEngine, snapshot_options::SnapshotOptions},
+};
 
 impl Workspace {
     /// A saved connection authorizes lookup, while the injected reader authenticates the capture's journal owner.
@@ -96,7 +99,7 @@ impl LocalCaptureScan<'_> {
     pub fn request<'a>(
         &'a self,
         observation_id: &'a str,
-        operation: culprit_core::limits::OperationHandle,
+        operation: culprit_model::limits::OperationHandle,
     ) -> crate::LocalCaptureByIdRequest<'a> {
         crate::LocalCaptureByIdRequest {
             connection: self.label(),

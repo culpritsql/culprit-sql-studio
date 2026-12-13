@@ -1,7 +1,9 @@
 use super::*;
 use crate::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 use crate::collector::outbox::CompletedCaptureLookup;
+use culprit_model::error_detail::OutboxProblem;
 use culprit_model::{ErrorDetail, limits::OperationGuard};
+use culprit_protocol::{CollectionBudget, CollectionSubject, OutboxCaptureState};
 use std::{
     sync::{
         Arc,

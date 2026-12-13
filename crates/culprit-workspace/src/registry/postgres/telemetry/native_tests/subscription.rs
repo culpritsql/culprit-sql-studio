@@ -1,6 +1,9 @@
 //! The original counters and their reset must survive the normal producer and signed row identity.
+
 use super::owned_fixture::{Captured, capture_parent, specification};
 use super::*;
+use culprit_model::native_counters::NativeCounterSet;
+use culprit_protocol::{CollectionBudget, CollectionSubject, connection::ConnectionSpec};
 
 #[tokio::test]
 #[ignore = "requires dev/smoke-providers.py postgres-subscription-errors"]
@@ -100,7 +103,7 @@ fn subscription<'a>(captured: &'a Captured, name: &str) -> &'a NativeCounterSet 
 // makes PostgreSQL produce another real failure between independently sealed collector reads.
 fn native_count(set: &NativeCounterSet, name: &str) -> u64 {
     let counter = set.counters.iter().find(|counter| counter.key == name).unwrap();
-    assert!(matches!(counter.reset, culprit_core::ResetMarker::At(_)));
+    assert!(matches!(counter.reset, culprit_model::time::ResetMarker::At(_)));
     counter.value.integer().unwrap()
 }
 
@@ -126,12 +129,12 @@ impl FixtureFailure {
     }
 }
 
-async fn retry_failure(spec: &culprit_core::ConnectionSpec, failure: FixtureFailure, baseline: u64) {
+async fn retry_failure(spec: &culprit_protocol::connection::ConnectionSpec, failure: FixtureFailure, baseline: u64) {
     let roster = culprit_postgres_provider::native_test_support::inspection::roster();
     use culprit_pgwire_host::connect::INTERACTIVE;
     use culprit_postgres_provider::native_test_support::{actor::Actor, owner};
     let connector = {
-        let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         culprit_postgres_provider::native_test_support::inspection::connector(spec, owner)
     }
     .unwrap();

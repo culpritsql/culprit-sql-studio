@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION};
 
 #[tokio::test]
 async fn cached_grant_facts_use_the_shared_payload_inventory_decoder_and_original_native_receipts() {

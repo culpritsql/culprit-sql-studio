@@ -3,13 +3,17 @@ use super::{
     CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, cached_statement_read_id,
     cached_statement_read_key, digest, valid_digest,
 };
-use crate::ErrorCode;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementIdentity,
-    CachedStatementRuntime, CounterUnit, NativeCounterSample, StatementOrigin, suspect_page_observation,
+    CachedStatementRuntime, suspect_page_observation,
 };
+use culprit_model::error::ErrorCode;
 use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_model::{
+    native_counters::{CounterUnit, NativeCounterSample},
+    workload::StatementOrigin,
+};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn read() -> CachedRuntimeRead {
@@ -48,7 +52,7 @@ fn read() -> CachedRuntimeRead {
             })
             .collect(),
         last_execution_without_offset: Some("2020-01-01T11:30:00.003".into()),
-        reset: crate::ResetMarker::Unknown,
+        reset: culprit_model::time::ResetMarker::Unknown,
     };
     context.database_writable = None;
     let description = CollectionDescription {
@@ -152,7 +156,7 @@ fn foreign_facts_undeclared_sources_and_impossible_rosters_are_rejected() {
                     "unrelated-native-counter",
                     1,
                     CounterUnit::Count,
-                    crate::MeasurementScope::Database,
+                    culprit_model::MeasurementScope::Database,
                     "unrelated_native_view",
                     "native_value",
                 ))
@@ -169,7 +173,7 @@ fn foreign_facts_undeclared_sources_and_impossible_rosters_are_rejected() {
             }
             "scope" => {
                 let CollectionTarget::Database(database) = &mut read.description.target else { panic!() };
-                database.engine = crate::engine_ids::POSTGRES;
+                database.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 read.description.partition = SourcePartition::Target;
                 assert!(
                     read.description.partition_is_consistent(),
@@ -235,7 +239,7 @@ fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempo
     let roster = culprit_portable_roster::builtin_roster();
     let mut read = read();
     let CollectionTarget::Database(database) = &mut read.description.target else { panic!() };
-    database.location = crate::DatabaseLocation::Server {
+    database.location = culprit_model::identity::DatabaseLocation::Server {
         host: "private-cache-route.invalid".into(),
         port: 1433,
         instance: Some("private-cache-instance".into()),
@@ -260,7 +264,7 @@ fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempo
     else {
         panic!()
     };
-    runtime.reset = crate::ResetMarker::Generation("private-cache-counter-generation".into());
+    runtime.reset = culprit_model::time::ResetMarker::Generation("private-cache-counter-generation".into());
     assert!(read.is_valid());
     let original = snapshot(read);
     let first = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
@@ -301,7 +305,7 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
                         retained_rows: culprit_model::Counter::new(1),
                         last_reported_time_without_offset: None,
                     },
-                    crate::UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(),
+                    culprit_model::UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(),
                 )
                 .unwrap(),
             )
@@ -311,14 +315,13 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         let original = snapshot(read);
         let first = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         assert!(crate::facts::mssql::cached_runtime(&first).is_none());
-        assert!(first.sources.iter().any(
-            |source| source.source == CACHED_RUNTIME_READ_SOURCE && source.state == crate::SourceState::Unavailable
-        ));
+        assert!(first.sources.iter().any(|source| source.source == CACHED_RUNTIME_READ_SOURCE
+            && source.state == culprit_model::coverage::SourceState::Unavailable));
         assert!(!serde_json::to_string(&first).unwrap().contains("private-foreign-cache-fact"));
         let second = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &first)).unwrap();
         let gap = second.sources.iter().find(|source| source.source == CACHED_RUNTIME_READ_SOURCE).unwrap();
-        assert_eq!(gap.state, crate::SourceState::Unavailable);
-        assert_eq!(gap.reason_text(), Some(crate::t!("view.completed_spills.invalid").as_str()));
+        assert_eq!(gap.state, culprit_model::coverage::SourceState::Unavailable);
+        assert_eq!(gap.reason_text(), Some(culprit_model::t!("view.completed_spills.invalid").as_str()));
         assert!(crate::facts::mssql::cached_runtime(&second).is_none());
     }
 }
@@ -351,11 +354,8 @@ fn private_source_label_masking_collisions_withhold_the_carrier_instead_of_overw
     ])));
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(crate::facts::mssql::cached_runtime(&shared).is_none());
-    assert!(
-        shared.sources.iter().any(
-            |source| source.source == CACHED_RUNTIME_READ_SOURCE && source.state == crate::SourceState::Unavailable
-        )
-    );
+    assert!(shared.sources.iter().any(|source| source.source == CACHED_RUNTIME_READ_SOURCE
+        && source.state == culprit_model::coverage::SourceState::Unavailable));
     assert!(!serde_json::to_string(&shared).unwrap().contains(original_label));
     assert!(!serde_json::to_string(&shared).unwrap().contains(colliding_label));
     assert_eq!(crate::facts::mssql::cached_runtime(&original).unwrap().observations.len(), 2);

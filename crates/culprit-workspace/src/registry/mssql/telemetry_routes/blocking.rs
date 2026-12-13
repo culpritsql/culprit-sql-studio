@@ -1,6 +1,15 @@
 //! Composed SQL Server focused blocking tests driven through the installed SQL Server binding.
+
 use super::*;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, MeasurementScope, error_detail::CollectionStop, identity::SessionLifecycle,
+    plan::digest,
+};
 use culprit_mssql::activity::blocking::SOURCE as BLOCKING_SOURCE;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    ActivityPopulation, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
+};
 
 fn waiter() -> NativeRow {
     replace(&activity_metadata_row(42), &[("edition", Val::Int(3)), ("replica_id", Val::Null)])

@@ -36,13 +36,17 @@ fn s2_always_masks_numbers_booleans_hex_uuids_and_typed_strings() {
         );
     }
 
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::CLICKHOUSE] {
+    for engine in [
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
+    ] {
         let out = assert_sql_clean(&engine, "SELECT $$secret_body$$, $tag$secret_body$tag$", &["secret_body"]);
         assert_eq!(out, "SELECT '?', '?'", "{engine:?}");
     }
 
     // ClickHouse native Unicode quotes: ‘...’ is always a string literal; “...” is an identifier in all modes.
-    let ch = crate::engine_ids::CLICKHOUSE;
+    let ch = culprit_portable_roster::engine_ids::CLICKHOUSE;
     let out = assert_sql_clean(
         &ch,
         "SELECT \u{2018}secret_unicode_str\u{2019}, \u{201c}col_name\u{201d} FROM t",
@@ -53,12 +57,12 @@ fn s2_always_masks_numbers_booleans_hex_uuids_and_typed_strings() {
 
 #[test]
 fn unicode_identifier_tokens_follow_the_owning_grammar_and_shared_content_bounds() {
-    let owner = crate::engine_ids::CLICKHOUSE;
+    let owner = culprit_portable_roster::engine_ids::CLICKHOUSE;
     let grammar = grammar_of(&owner);
     let query = "SELECT “orders”.“status” FROM “private_db”.“orders”";
     assert_eq!(assert_sql_clean(&owner, query, &["private_db"]), "SELECT “orders”.“status” FROM ….“orders”");
     assert!(grammar.is_valid_quoted_identifier_token("“col_name”"));
-    assert!(!grammar_of(&crate::engine_ids::POSTGRES).is_valid_quoted_identifier_token("“col_name”"));
+    assert!(!grammar_of(&culprit_portable_roster::engine_ids::POSTGRES).is_valid_quoted_identifier_token("“col_name”"));
     for token in ["‘private’", "“”", "“unterminated", "“a””tail”", "“a\u{202e}tail”", &format!("“{}”", "a".repeat(129))]
     {
         assert!(!grammar.is_valid_quoted_identifier_token(token), "{token:?}");
@@ -67,20 +71,32 @@ fn unicode_identifier_tokens_follow_the_owning_grammar_and_shared_content_bounds
 
 #[test]
 fn s2_multi_mode_double_quotes_and_native_identifiers() {
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::CLICKHOUSE] {
+    for engine in [
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
+    ] {
         let out = redact_sql_for_grammar(r#"SELECT "orders"."id" FROM "public"."orders""#, grammar_of(&engine));
         assert!(out.contains(r#""orders""#) && out.contains(r#""id""#), "{engine:?}: {out}");
     }
     // Policy S2: "x" is masked to "?" on MySQL, SQL Server, and SQLite.
-    for engine in [crate::engine_ids::MYSQL, crate::engine_ids::MSSQL, crate::engine_ids::SQLITE] {
+    for engine in [
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::SQLITE,
+    ] {
         let out = assert_sql_clean(&engine, r#"SELECT "secret_val" FROM t"#, &["secret_val"]);
         assert_eq!(out, r#"SELECT "?" FROM t"#, "{engine:?}");
     }
-    for engine in [crate::engine_ids::MYSQL, crate::engine_ids::SQLITE, crate::engine_ids::CLICKHOUSE] {
+    for engine in [
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::SQLITE,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
+    ] {
         let out = redact_sql_for_grammar("SELECT `orders`.`id` FROM `orders`", grammar_of(&engine));
         assert!(out.contains("`orders`") && out.contains("`id`"), "{engine:?}: {out}");
     }
-    for engine in [crate::engine_ids::MSSQL, crate::engine_ids::SQLITE] {
+    for engine in [culprit_portable_roster::engine_ids::MSSQL, culprit_portable_roster::engine_ids::SQLITE] {
         let out = redact_sql_for_grammar("SELECT [dbo].[orders].[id] FROM [dbo].[orders]", grammar_of(&engine));
         assert!(out.contains("[orders]") && out.contains("[id]"), "{engine:?}: {out}");
     }
@@ -118,9 +134,9 @@ fn s2_null_is_masked_except_immediately_after_is_or_not() {
             "{engine:?}"
         );
         assert_sql_clean(&engine, "SELECT * FROM t WHERE a IS 'NULL'", &["NULL"]);
-        if engine == crate::engine_ids::MYSQL
-            || engine == crate::engine_ids::MSSQL
-            || engine == crate::engine_ids::SQLITE
+        if engine == culprit_portable_roster::engine_ids::MYSQL
+            || engine == culprit_portable_roster::engine_ids::MSSQL
+            || engine == culprit_portable_roster::engine_ids::SQLITE
         {
             assert_sql_clean(&engine, r#"SELECT * FROM t WHERE a IS "NULL""#, &["NULL"]);
         }
@@ -140,7 +156,7 @@ fn s2_wildcard_shape_applies_only_directly_after_declared_pattern_operators() {
             "{engine:?}"
         );
     }
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let grammar = grammar_of(&engine);
         assert_eq!(
             redact_sql_for_grammar(

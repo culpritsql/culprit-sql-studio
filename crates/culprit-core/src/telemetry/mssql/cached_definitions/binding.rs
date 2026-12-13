@@ -17,18 +17,18 @@ pub(in crate::telemetry) fn definition_scope(source: &CollectionDescription, dom
             )
             .is_err()
         {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         &execution.partition
     } else {
         &source.partition
     };
-    if source.target.engine() != crate::engine_ids::MSSQL
+    if source.target.engine() != culprit_portable_roster::engine_ids::MSSQL
         || source.target.database().is_none()
         || !partition.is_qualified()
         || !matches!(partition, SourcePartition::InstanceLocal { .. })
     {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     source.scoped_id(domain, &())
 }

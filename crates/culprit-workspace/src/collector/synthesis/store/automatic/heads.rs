@@ -1,9 +1,12 @@
 //! One bounded retained-context metadata and pin owner. A hint never replaces canonical EOF verification.
+
 use super::*;
 use crate::collector::outbox::records::heads as stored;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_VERSIONS;
 use culprit_model::locate_error;
+use culprit_model::{time::ObservationBounds, valid_digest};
+use culprit_protocol::DiagnosticCaptureRef;
 
 pub(super) struct Hint {
     pub capture: DiagnosticCaptureRef,

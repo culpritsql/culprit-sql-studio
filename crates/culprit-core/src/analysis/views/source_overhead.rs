@@ -1,9 +1,8 @@
 //! One interpretation of the existing capture recorder; no database access or server-cost inference.
-use crate::{
-    SourceOverheadEvidence, SourceOverheadReport,
-    telemetry::{CollectionStatus, DeliveryProblem, ObservationBounds},
-};
+use crate::{SourceOverheadEvidence, SourceOverheadReport};
 use culprit_model::{Result, format, locate_error, t};
+use culprit_model::{error_detail::DeliveryProblem, time::ObservationBounds};
+use culprit_protocol::CollectionStatus;
 
 mod connections;
 mod history;
@@ -63,7 +62,7 @@ pub fn explain_summary(evidence: &crate::SourceOverheadCaptureSummary) -> Result
 pub(super) fn explain_work(
     metrics: Option<&crate::telemetry::ReadWorkSummary>,
     scope: WorkScope,
-) -> crate::ReadWorkExplanation {
+) -> culprit_model::reports::provider_acquisition::ReadWorkExplanation {
     let connection_work =
         metrics.and_then(|metrics| metrics.connection_work.as_deref()).map(|work| connections::explain(work, scope));
     let native_interval = metrics.and_then(|metrics| metrics.native_session_work.as_deref()).map(native::explain);
@@ -109,7 +108,13 @@ pub(super) fn explain_work(
             (order, summary)
         }
     };
-    crate::ReadWorkExplanation { summary, template_order, connection_work, native_interval, limitations }
+    culprit_model::reports::provider_acquisition::ReadWorkExplanation {
+        summary,
+        template_order,
+        connection_work,
+        native_interval,
+        limitations,
+    }
 }
 
 fn validate(evidence: &SourceOverheadEvidence) -> Result<()> {

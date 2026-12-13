@@ -3,12 +3,14 @@ use super::{
     DefinitionPayload, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode, Explanation, OriginalProjection,
     ResolvedEngine, Result, TelemetryRecord, invalid, resolve,
 };
+use crate::DerivedQueryIdentity;
 use crate::analysis::commit_pipeline::{Original, OriginalRow};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::queries;
-use crate::telemetry::{ActivityWaitClass, PayloadUnavailable};
-use crate::{DerivedQueryIdentity, EngineAccess};
+use culprit_model::engine_access::EngineAccess;
 use culprit_model::locate_error;
+use culprit_model::plan::PayloadUnavailable;
+use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::{DiagnosticCaptureRef, TelemetryStream};
 
 pub fn append_in(

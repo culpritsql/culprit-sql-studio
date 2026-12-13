@@ -1,5 +1,5 @@
 //! Desktop localization capability; each app instance owns its active [`LanguageContext`].
-use culprit_core::i18n::LanguageContext;
+use culprit_model::i18n::LanguageContext;
 use std::sync::{Arc, RwLock};
 use tauri::State;
 

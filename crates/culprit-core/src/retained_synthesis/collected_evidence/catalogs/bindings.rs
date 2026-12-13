@@ -1,12 +1,13 @@
 //! Bind admitted native records to the registered catalog interpreter. Only this
 //! layer sees both the concrete record union and the original receipt positions.
 use super::{
-    CatalogContext, CatalogProjection, ConstraintIssue, NativeCatalogCounters, NativeCatalogDefinition,
-    ObjectDefinitionFact, ObjectDefinitionRecord, OriginalProjection, Result, SnapshotDataset, SourceOutcome,
-    SourceState, StateSnapshotDescription, TelemetryRecord,
+    CatalogContext, CatalogProjection, ConstraintIssue, ObjectDefinitionFact, ObjectDefinitionRecord,
+    OriginalProjection, Result, SnapshotDataset, SourceOutcome, SourceState, StateSnapshotDescription, TelemetryRecord,
 };
-use crate::{DerivedContextIssue as Issue, LocalizedText, evidence::NativeProjection, source_id};
+use crate::{evidence::NativeProjection, source_id};
+use culprit_model::catalog::{NativeCatalogCounters, NativeCatalogDefinition};
 use culprit_model::native_counters::NativeCounterSet;
+use culprit_model::{LocalizedText, derived_diagnosis::DerivedContextIssue as Issue};
 use culprit_mysql_knowledge::catalog::{TableEngines, archive};
 use culprit_postgres_knowledge::{
     catalog_scan::{
@@ -159,13 +160,14 @@ impl CatalogContext {
         } else {
             SourceState::Collected
         };
-        let reason = partial.then(|| LocalizedText::new(crate::message!("view.synthesis.context.catalog_projection")));
+        let reason =
+            partial.then(|| LocalizedText::new(culprit_model::message!("view.synthesis.context.catalog_projection")));
         if let Some(existing) = self.upsert_sources.iter_mut().find(|entry| entry.source == source_name) {
             existing.state = state;
             existing.reason = reason;
         } else {
             self.upsert_sources.push(SourceOutcome {
-                source: crate::coverage::SourceId::parse(source_name).expect("a registered catalog source"),
+                source: culprit_model::SourceId::parse(source_name).expect("a registered catalog source"),
                 state,
                 reason,
             });
@@ -176,10 +178,10 @@ impl CatalogContext {
         let empty = projected.rows.is_empty();
         let complete = self.append_catalog(index, projected);
         let source = match ds {
-            SnapshotDataset::Tables => Some(source_id::TABLES),
-            SnapshotDataset::Indexes => Some(source_id::INDEXES),
-            SnapshotDataset::Columns => Some(source_id::COLUMNS),
-            SnapshotDataset::ForeignKeys => Some(source_id::FOREIGN_KEYS),
+            SnapshotDataset::Tables => Some(culprit_model::coverage::sources::TABLES),
+            SnapshotDataset::Indexes => Some(culprit_model::coverage::sources::INDEXES),
+            SnapshotDataset::Columns => Some(culprit_model::coverage::sources::COLUMNS),
+            SnapshotDataset::ForeignKeys => Some(culprit_model::coverage::sources::FOREIGN_KEYS),
             SnapshotDataset::CheckConstraints => Some(source_id::CHECK_CONSTRAINTS),
             SnapshotDataset::Sequences => Some(source_id::SEQUENCE_CAPACITY),
             _ => None,

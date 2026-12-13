@@ -4,11 +4,14 @@ use super::{
     Finding, FindingCause, PolicyRule, RefineFixture, Severity, SubjectKind, lifecycle, support, with_context,
 };
 use crate::SnapshotDraft as Snapshot;
-use crate::{NodeKind, PlanKind, PlanWarning, RefinementOutcome};
 use culprit_checks::refine::RefinePolicy;
 use culprit_checks::refine::coverage::Decision;
 pub(super) use culprit_checks::refine::coverage::Policy;
 use culprit_model::finding::{ElapsedTimeExplanation, FindingRole};
+use culprit_model::{
+    plan::{NodeKind, PlanKind, PlanWarning},
+    refinement::RefinementOutcome,
+};
 
 #[allow(non_snake_case)]
 pub(super) fn Rule(policy: Policy) -> PolicyRule {
@@ -18,7 +21,7 @@ pub(super) fn Rule(policy: Policy) -> PolicyRule {
 fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&s.server.engine).unwrap();
-    let access = crate::EngineAccess::admitted(owner);
+    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
     let plans = crate::CheckEngines::Admitted(&roster).plans();
     with_context(s, access.profile(), Some(access), Some(plans), |cx| {
         culprit_checks::refine::coverage::decide(policy, cx, findings)
@@ -159,7 +162,7 @@ mod tests {
         sort.queries[0].plan_node = Some(8);
         let heavy = finding("heavy-query", id, id);
         let mut observed = finding("temp-spill", id, id);
-        observed.actionability = crate::Actionability::Information;
+        observed.actionability = culprit_model::finding::Actionability::Information;
         observed.impact.db_time_share = None;
         observed.impact.time_ms_per_day = None;
         assert!(decide(Policy::SpillSort, &s, &[sort.clone(), observed.clone()]).is_empty());
@@ -262,7 +265,7 @@ mod tests {
                     "duplicate-node" => {
                         let mut invalid = plan.portable().clone();
                         invalid.root.children[0].id = 8;
-                        assert!(crate::Plan::new(invalid).is_err());
+                        assert!(culprit_portable_roster::BuiltinPlan::new(invalid).is_err());
                         continue;
                     }
                     _ => unreachable!(),

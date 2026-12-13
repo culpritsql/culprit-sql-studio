@@ -1,4 +1,8 @@
 use super::*;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    waits::{LogRateGovernanceReason, WaitMechanism},
+};
 use std::sync::atomic::Ordering;
 
 async fn collected(source: CollectionDescription, records: Vec<TelemetryRecord>, family: EvidenceFamily) -> Fixture {
@@ -115,7 +119,7 @@ async fn missing_output_counter_or_grant_holder_remains_an_original_counted_gap_
         assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
         assert_eq!(
             capture.source().observation.snapshot().unwrap().sources[0].state,
-            culprit_core::SourceState::Collected
+            culprit_model::coverage::SourceState::Collected
         );
         if family == EvidenceFamily::OperationalSamples {
             let surviving = &capture.records()[0];
@@ -161,7 +165,7 @@ async fn assert_projection_rejected(fixture: &Fixture, family: EvidenceFamily) {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
     assert_eq!(fixture.query.requests.lock().unwrap().len(), 3);
     assert!(fixture.query.replies.lock().unwrap().is_empty());

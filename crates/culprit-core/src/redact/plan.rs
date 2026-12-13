@@ -1,6 +1,7 @@
 //! Plan tree, `PlanFacts`, `PlanNodeFacts`, and native plan format redaction over `culprit_plans::redact`.
 
-use crate::{engines::PlanView, plan::Plan};
+use crate::engines::PlanView;
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 pub fn redact_plan_in(view: PlanView<'_>) -> Plan {
     let policy = view.policy();

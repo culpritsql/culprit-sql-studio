@@ -1,9 +1,23 @@
 //! Synthetic native rows pass through the real capture, Outbox, scan and report owners; no database is contacted.
+
 use super::*;
 use culprit_admission::SourceGate;
-use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{CompletedSpillState, DatabaseLocation, SourceState, telemetry::*};
+use culprit_core::{CompletedSpillState, telemetry::*};
+use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error::Result,
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::NativeIdentity,
+    plan::digest,
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, SourceShutdown,
+    TelemetryRange, TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::capture_fixtures::cached_runtime::cached_runtime_evidence_cases;
 use culprit_workspace::collector::capture;
@@ -51,13 +65,13 @@ async fn assert_mssql_capture_cannot_move(
     let other = "another-connection";
     workspace.connections().add(crate::observed::fixture_reader(other, &engine_ids::MSSQL)).unwrap();
     let error = attach(workspace, other, attachment, original).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     assert!(workspace.reports().history(other).unwrap().is_empty());
 }
 
 #[derive(Clone)]
 struct CapturedRows {
-    roster: Arc<culprit_core::Roster>,
+    roster: Arc<culprit_model::Roster>,
     source: CollectionDescription,
     records: Vec<TelemetryRecord>,
 }
@@ -102,7 +116,7 @@ struct Issuer {
 }
 
 impl Issuer {
-    fn new(connection: &str, engine: &culprit_core::EngineId) -> Arc<Self> {
+    fn new(connection: &str, engine: &culprit_model::EngineId) -> Arc<Self> {
         let home = tempfile::tempdir().unwrap();
         let roster = Arc::new(culprit_portable_roster::builtin_roster());
         let secrets = Arc::new(culprit_workspace::secrets::Memory::default());
@@ -115,7 +129,7 @@ impl Issuer {
 struct Captured {
     _home: tempfile::TempDir,
     issuer: Arc<Issuer>,
-    roster: Arc<culprit_core::Roster>,
+    roster: Arc<culprit_model::Roster>,
     connection: String,
     route: culprit_workspace::store::StoredConnection,
     outbox: Outbox,
@@ -251,7 +265,7 @@ impl Captured {
             self.roster.clone(),
         )
         .unwrap();
-        let guard = culprit_core::limits::OperationGuard::new(reader.timeout()).unwrap();
+        let guard = culprit_model::limits::OperationGuard::new(reader.timeout()).unwrap();
         reader.analyze(route.request(&self.manifest.capture.observation_id, guard.handle())).await.unwrap()
     }
 
@@ -262,7 +276,7 @@ impl Captured {
             self.roster.clone(),
         )
         .unwrap();
-        let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+        let guard = culprit_model::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
         self.issuer
             .workspace
             .analyze_local_capture(
@@ -468,13 +482,13 @@ async fn unknown_or_conflicting_native_database_authority_refuses_attachment_bef
         .await
         .unwrap_err();
         if matches!(change, "engine" | "identity-database") {
-            let expected = culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source"));
+            let expected = culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source"));
             assert_eq!(error.code, expected.code, "{change}");
             assert_eq!(error.message, expected.message, "{change}");
         } else {
             assert_eq!(
                 error.detail,
-                Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)),
+                Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)),
                 "{change}"
             );
         }
@@ -514,7 +528,7 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
     })
     .await
     .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
     assert!(workspace.reports().history("shop").unwrap().is_empty());
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
 }

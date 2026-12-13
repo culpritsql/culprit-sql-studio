@@ -1,9 +1,8 @@
 use super::super::{CacheEntryMemoryEvidence, compare};
-use super::{
-    CacheKeyAttribute, DefinitionPayload, NativeReadContext, PayloadUnavailable, SourceOutcome, SourcePartition,
-    SourceState, context, digest, native, observation, t,
-};
+use super::{CacheKeyAttribute, NativeReadContext, SourceOutcome, SourceState, context, native, observation, t};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_mssql::plan_cache::memory::CacheEntryMemoryReport;
+use culprit_protocol::SourcePartition;
 
 #[derive(Clone)]
 struct Frame {
@@ -29,7 +28,7 @@ impl Frame {
             context,
             rows,
             source: SourceOutcome {
-                source: crate::coverage::SourceId::parse("selected-cache-memory").expect("a valid source identifier"),
+                source: culprit_model::SourceId::parse("selected-cache-memory").expect("a valid source identifier"),
                 state: SourceState::Partial,
                 reason: None,
             },
@@ -207,10 +206,10 @@ fn healthy_same_context_native_variants_unsupported_flags_and_other_contexts_kee
             }
             "body" => {
                 row.statements[0].statement = {
-                    let engine_id = crate::engine_ids::MSSQL;
+                    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
                     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
-                    crate::telemetry::DefinitionPayload::sql_with_grammar("SELECT other", owner.grammar())
+                    culprit_model::plan::DefinitionPayload::sql_with_grammar("SELECT other", owner.grammar())
                 }
             }
             "missing-sql" => {
@@ -268,7 +267,7 @@ fn prepared_lookup_one_remains_an_unknown_execution_and_reuse_count_in_every_lan
     native(&mut before.rows[0]).lookup_count = "1".into();
     native(&mut after.rows[0]).lookup_count = "1".into();
     for language in ["en", "es", "fr", "de"] {
-        crate::i18n::scope(language, || {
+        culprit_model::i18n::scope(language, || {
             let report = after.run(&before);
             let comparison = report.comparison.unwrap();
             assert_eq!(comparison.retained_entries[0].metrics[1].text.as_deref(), Some("0"));

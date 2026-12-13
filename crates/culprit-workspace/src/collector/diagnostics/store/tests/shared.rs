@@ -4,6 +4,13 @@ use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::delivery::heads::{DiagnosticHead, DiagnosticHeadPage};
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::{
+    CaptureIdentity, coverage::StateSourceCoverage, error_detail::OutboxProblem, plan::digest, time::SourceContinuity,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, OutboxLimits, SourcePartition,
+    SourceWorkState, collector_fleet::ActivityPolicy,
+};
 
 const ANALYZED_AT: &str = "2020-01-01T12:00:01Z";
 

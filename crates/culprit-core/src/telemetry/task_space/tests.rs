@@ -2,8 +2,12 @@ use super::{
     TaskRequestCheck, TaskRequestContext, TaskRequestState, TaskSpaceIdentity, TaskSpaceObservation, TaskSpaceSnapshot,
 };
 use crate::telemetry::TelemetryRecord;
-use crate::telemetry::{ActivityScopeBasis, DefinitionPayload, NativeIdentity, PayloadUnavailable};
 use culprit_model::plan::{ActivityClient, REDACTION_VERSION};
+use culprit_model::{
+    ActivityScopeBasis,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
 
 fn observation() -> TaskSpaceObservation {
     TaskSpaceObservation {
@@ -32,15 +36,15 @@ fn snapshot() -> TaskSpaceSnapshot {
     }
 }
 fn checked() -> TaskSpaceObservation {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut row = observation();
     row.before_check =
         Some(TaskRequestCheck { observed_at: "2026-11-13T10:00:00.3Z".into(), state: TaskRequestState::SameStatement });
     row.after_check =
         Some(TaskRequestCheck { observed_at: "2026-11-13T10:00:00.7Z".into(), state: TaskRequestState::SameStatement });
-    row.request.as_mut().unwrap().statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+    row.request.as_mut().unwrap().statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
         "SELECT value FROM dbo.orders WHERE id=42",
-        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
     );
     row.statement_identity = Some(NativeIdentity::new("native-sql-handle"));
     row.plan_identity = Some(NativeIdentity::new("native-plan-handle"));
@@ -176,8 +180,9 @@ fn ordinary_task_redaction_preserves_native_client_context_and_redacts_only_qual
     let mut row = checked();
     row.request.as_mut().unwrap().client =
         Some(ActivityClient { application: Some("native-label".into()), user: None, host: None });
-    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    row.redact_for_grammar(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().grammar());
+    let redaction_roster =
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    row.redact_for_grammar(redaction_roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar());
     assert_eq!(row.request.as_ref().unwrap().client.as_ref().unwrap().application.as_deref(), Some("native-label"));
     assert!(
         matches!(&row.request.as_ref().unwrap().statement, DefinitionPayload::Available {text,..} if !text.contains("42"))
@@ -261,8 +266,8 @@ fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_cou
 
 #[test]
 fn empty_native_task_capture_still_claims_sql_server_after_round_trip() {
-    let owner = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let foreign = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let owner = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let foreign = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let mut value = snapshot();
     value.observations.clear();
     let bytes = serde_json::to_vec(&value).unwrap();

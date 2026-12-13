@@ -4,7 +4,10 @@ use crate::collected_resource_analysis::CollectedStatementWorkAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;
 
-pub fn statement_work_in(capture: &EvidenceCapture, roster: &crate::Roster) -> Result<CollectedStatementWorkAnalysis> {
+pub fn statement_work_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedStatementWorkAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::StatementCounters)?;
     input.database()?;
     let observations = input.rows()?;
@@ -18,11 +21,11 @@ pub fn statement_work_in(capture: &EvidenceCapture, roster: &crate::Roster) -> R
     let report = culprit_core::analysis::statement_work::explain_in(
         &snapshot,
         capture.is_read_complete(),
-        crate::EngineAccess::admitted(engine.owner()),
+        culprit_model::engine_access::EngineAccess::admitted(engine.owner()),
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedStatementWorkAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }

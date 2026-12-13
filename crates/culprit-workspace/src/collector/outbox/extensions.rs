@@ -1,8 +1,9 @@
 //! Dependency-inversion hooks so higher-layer domain stores participate in capture store transactions without cycles.
 use super::{CaptureStore, artifacts::ValidatedCapture, qualification_types::QualificationLeases, repository::Capture};
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
-use culprit_core::telemetry::{CollectionRequest, OutboxLimits};
+use culprit_core::telemetry::CollectionRequest;
 use culprit_model::Result;
+use culprit_protocol::OutboxLimits;
 
 pub(crate) trait OutboxExtensions: Send {
     fn check_host_ready(&self, conn: &JournalRead<'_>, request: &CollectionRequest) -> Result<()>;

@@ -1,5 +1,6 @@
 use super::{OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, native_work_summary, render_summary, statement};
-use culprit_core::{InstanceResourceReport, SchedulerFieldAvailability, SchedulerReport, format, t};
+use culprit_core::{InstanceResourceReport, SchedulerFieldAvailability, SchedulerReport};
+use culprit_model::{format, t};
 
 const NUMA_FIELD_LIMIT: usize = 13;
 const MAX_SCHEDULER_FIELDS: usize = culprit_core::telemetry::MSSQL_SCHEDULER_FIELDS.len() - 1;
@@ -100,9 +101,9 @@ pub fn instance_resources(report: &InstanceResourceReport) -> String {
                         summary: &interval.summary,
                         source: SourceQualification::Single {
                             state: Some(if interval.available {
-                                culprit_core::SourceState::Collected
+                                culprit_model::coverage::SourceState::Collected
                             } else {
-                                culprit_core::SourceState::Unavailable
+                                culprit_model::coverage::SourceState::Unavailable
                             }),
                             reason: None,
                         },
@@ -170,7 +171,7 @@ fn scheduler_text(report: &SchedulerReport) -> String {
                     if let Some(explanation) = &field.explanation {
                         line.push(' ');
                         line.push_str(
-                            &culprit_core::format::escaped_preview(explanation, OBSERVATION_DETAIL_CHARS).text,
+                            &culprit_model::format::escaped_preview(explanation, OBSERVATION_DETAIL_CHARS).text,
                         );
                     }
                     line
@@ -194,7 +195,7 @@ fn scheduler_text(report: &SchedulerReport) -> String {
     ));
     for limitation in report.limitations.iter().skip(1).take(MAX_SCHEDULER_LIMITATIONS - 1) {
         text.push('\n');
-        text.push_str(&culprit_core::format::escaped_preview(limitation, OBSERVATION_DETAIL_CHARS).text);
+        text.push_str(&culprit_model::format::escaped_preview(limitation, OBSERVATION_DETAIL_CHARS).text);
     }
     text
 }
@@ -205,7 +206,7 @@ const CPU_LIMITATION_LIMIT: usize = 3;
 fn append_cpu_qualifications(text: &mut String, limitations: &[String]) {
     for limitation in limitations.iter().skip(1).take(CPU_LIMITATION_LIMIT - 1) {
         text.push('\n');
-        text.push_str(&culprit_core::format::escaped_preview(limitation, OBSERVATION_DETAIL_CHARS).text);
+        text.push_str(&culprit_model::format::escaped_preview(limitation, OBSERVATION_DETAIL_CHARS).text);
     }
 }
 

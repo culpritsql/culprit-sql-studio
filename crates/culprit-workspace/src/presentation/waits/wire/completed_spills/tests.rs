@@ -1,7 +1,16 @@
 use super::*;
 use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{DatabaseIdentity, ErrorCode, SourceState};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::{SourceOutcome, StateSourceCoverage},
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+    time::SourceContinuity,
+    workload::StatementOrigin,
+};
+use culprit_model::{coverage::SourceState, error::ErrorCode, identity::DatabaseIdentity};
+use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
 
 const SOURCE: &str = "private-completed-spill-source-canary";
 const EXACT_COUNT: &str = "9007199254740993";
@@ -15,7 +24,7 @@ fn data(count: usize) -> Box<Report> {
     )))
     .unwrap();
     let mut database = DatabaseIdentity::server(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         "owned-spill-db",
         "private-spill-route.invalid",
         1433,
@@ -60,7 +69,7 @@ fn data(count: usize) -> Box<Report> {
                     })
                     .collect(),
                 last_execution_without_offset: Some("2026-11-13T09:59:00.003".into()),
-                reset: culprit_core::ResetMarker::Generation("private-spill-reset-canary".into()),
+                reset: culprit_model::time::ResetMarker::Generation("private-spill-reset-canary".into()),
             };
             culprit_core::Observation::sample(
                 SOURCE,
@@ -83,7 +92,7 @@ fn data(count: usize) -> Box<Report> {
             continuity: SourceContinuity::Unverified,
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: culprit_core::engine_ids::MSSQL,
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("private-spill-machine"),
                     native: NativeIdentity::new("private-spill-member"),
@@ -106,7 +115,8 @@ fn data(count: usize) -> Box<Report> {
 }
 
 fn redacted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
 
@@ -178,7 +188,7 @@ fn fully_read_partial_native_population_is_distinct_from_a_missing_warehouse_bod
         body["completed_spills"]["limitations"]
             .as_array()
             .unwrap()
-            .contains(&json!(culprit_core::t!("view.completed_spills.limit.partial")))
+            .contains(&json!(culprit_model::t!("view.completed_spills.limit.partial")))
     );
 }
 
@@ -250,7 +260,7 @@ fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_repo
     for input in [&foreign, &duplicate, &derived_only] {
         let value = compact(input);
         assert!(value.get("completed_spills").is_none());
-        assert_eq!(value["completed_spills_unavailable"]["reason"], culprit_core::t!("view.completed_spills.invalid"));
+        assert_eq!(value["completed_spills_unavailable"]["reason"], culprit_model::t!("view.completed_spills.invalid"));
         assert!(!serde_json::to_string(&value).unwrap().contains(EXACT_COUNT));
     }
 }
@@ -272,9 +282,9 @@ fn a_source_only_gap_is_explicit_and_does_not_render_private_reason_text() {
     let mut data = data(0);
     culprit_core::facts::mssql::set_cached_runtime(&mut data.snapshot, None);
     data.snapshot.sources = vec![SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(CACHED_RUNTIME_READ_SOURCE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(CACHED_RUNTIME_READ_SOURCE).expect("a valid source identifier"),
         state: SourceState::Unavailable,
-        reason: Some(culprit_core::LocalizedText::raw("private-permission-query-canary")),
+        reason: Some(culprit_model::LocalizedText::raw("private-permission-query-canary")),
     }];
     let value = compact(&data);
     assert_eq!(value["completed_spills_unavailable"]["sources"][0]["state"], "unavailable");

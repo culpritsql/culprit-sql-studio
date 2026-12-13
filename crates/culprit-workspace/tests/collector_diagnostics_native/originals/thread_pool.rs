@@ -1,8 +1,15 @@
 use super::*;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+    time::SourceContinuity,
+};
+use culprit_protocol::{CollectionTarget, DiagnosticLifecycle, SourcePartition};
 
 fn source(second: u32, count: u32, complete: bool) -> CollectionDescription {
     let identity = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MYSQL,
+        engine: culprit_portable_roster::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE),
         native: NativeIdentity::new("iFL88RG7XPipmQ5HOnA9iLqJw6w="),

@@ -1,5 +1,6 @@
 use super::admit_explanation;
-use crate::{EngineAccess, Result, SnapshotDraft as Snapshot};
+use crate::SnapshotDraft as Snapshot;
+use culprit_model::{engine_access::EngineAccess, error::Result};
 use culprit_mssql::catalog::database_properties::{
     DATABASE_PROPERTIES_SOURCE, DatabasePropertiesReport, missing_original,
 };
@@ -10,7 +11,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot, access: EngineAccess) -> Option<B
         Err(error) => admit_explanation(
             snapshot,
             DATABASE_PROPERTIES_SOURCE.into(),
-            crate::message!("view.database_properties.invalid"),
+            culprit_model::message!("view.database_properties.invalid"),
             Err(error),
         ),
     }

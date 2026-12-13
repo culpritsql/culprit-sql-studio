@@ -1,6 +1,21 @@
 use super::*;
 use culprit_core::collected_analysis::CollectedQueryAnalysis;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::{
+    check_evidence::CheckStatus,
+    derived_diagnosis::CollectedAnalysisLimit,
+    identity::NativePlanIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    runtime_measurement::{
+        MeasurementValue, NativeDefinitionReference, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
+        WaitMeasurement,
+    },
+    waits::WaitClass,
+};
+use culprit_protocol::{
+    CollectionTarget, TelemetryStream,
+    wait_semantics::{NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitDisposition},
+};
 
 fn history() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (_, mut source, mut records) = recorded();
@@ -161,7 +176,7 @@ async fn authenticated_dictionary_projects_every_class_and_keeps_native_names_an
 async fn dictionary_disposition_is_authoritative_over_engine_source_native_id_and_display_name() {
     let (mut source, mut records) = history();
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
-    database.engine = culprit_core::engine_ids::POSTGRES;
+    database.engine = culprit_portable_roster::engine_ids::POSTGRES;
     source.source = "arbitrary-native-query-history".into();
     dictionary(&mut source).categories = [(
         "3".into(),

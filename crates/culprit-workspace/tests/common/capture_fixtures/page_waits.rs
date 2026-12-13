@@ -1,22 +1,26 @@
+use super::{
+    ActivityRequestFocus, ActivityWait, ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription,
+    ExportedRecord, FocusSourceState, MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND,
+    MappedPageTarget, MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations, MssqlPageTaskWait, PageHeaderFacts,
+    PageIndexOperationRelation, PageIndexOperations, PageTargetIdentityBasis, PageTargetScope, PageWaitAddress,
+    PageWaitObject, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    PageWaitTargetKind, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    classify_sql_server_page_header,
+};
+use crate::capture_fixtures::{Recovery, activity::activity_evidence_cases, activity_sample, fixture};
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{ObservedWaitResource, WaitResourceKind};
-use {
-    super::{
-        ActivityRequestFocus, ActivityWait, ActivityWaitFocus, ActivityWaitFocusResult, ActivityWaitOwner,
-        CollectionDescription, CollectionTarget, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord,
-        FocusSourceState, MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, MappedPageTarget,
-        MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations, MssqlPageTaskWait, NativeIdentity,
-        NativeReadContext, PageHeaderFacts, PageIndexOperationRelation, PageIndexOperations, PageTargetIdentityBasis,
-        PageTargetScope, PageWaitAddress, PageWaitObject, PageWaitObservation, PageWaitRecheck, PageWaitRelation,
-        PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, SharedResourceIdentity, SharedResourceKind,
-        SnapshotDataset, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-        TelemetryRecord, UnknownWaitOwner, classify_sql_server_page_header, digest,
-    },
-    crate::capture_fixtures::{Recovery, activity::activity_evidence_cases, activity_sample, fixture},
+use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, digest},
+};
+use culprit_protocol::{
+    ActivityWaitOwner, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, SourcePartition, UnknownWaitOwner,
 };
 
 pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let (mut manifest, _) = fixture();
     let source_id = culprit_core::source_id::PAGE_WAIT_TARGETS;
     manifest.source.source = source_id.into();
@@ -25,7 +29,7 @@ pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRe
     io.request.command = Some("SELECT".into());
     io.request.statement = DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE customer_id=9264",
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
     io.after_check.as_mut().unwrap().wait = PageWaitRelation::NoLongerObserved;
     let full = vec![record(first), record(io)];
@@ -125,7 +129,7 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
     let roster = culprit_portable_roster::builtin_roster();
     let (manifest, _) = fixture();
     let resource = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-tempdb-machine-canary"),
         native: NativeIdentity::new("private-tempdb-instance-canary"),
@@ -501,7 +505,7 @@ pub fn page_wait_tamper_cases(original: &serde_json::Value) -> Vec<serde_json::V
 }
 
 fn observation(session: &str, address: &str, kind: WaitResourceKind, page: u32) -> PageWaitObservation {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let resource = ObservedWaitResource {
         kind,
         native: NativeIdentity::new(address).qualified("source", "sys.dm_exec_requests.wait_resource"),
@@ -512,7 +516,7 @@ fn observation(session: &str, address: &str, kind: WaitResourceKind, page: u32) 
     request.command = Some("INSERT".into());
     request.statement = DefinitionPayload::sql_with_grammar(
         "INSERT INTO dbo.orders(customer_id) VALUES (9264)",
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
     request.wait = Some(ActivityWait {
         class: None,

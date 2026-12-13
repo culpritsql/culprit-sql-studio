@@ -1,4 +1,12 @@
 use super::*;
+use culprit_model::{
+    coverage::{SourceState, StateSourceCoverage},
+    error_detail::DeliveryProblem,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, PlanKind, digest},
+    time::ObservationBounds,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 use culprit_workspace::capture_fixtures::object_definitions::parameters::ParameterEvidenceCase as Case;
 use culprit_workspace::capture_fixtures::object_definitions::parameters::parameter_evidence;
 
@@ -47,7 +55,7 @@ async fn original_scalar_access_and_independent_native_blocking_survive_recovery
     let graph = blocking(&activity).unwrap();
     assert_eq!(graph.chains.len(), 1);
     let head = &graph.chains[0];
-    assert_eq!(head.head_kind, culprit_core::HeadKind::IdleInTransaction);
+    assert_eq!(head.head_kind, culprit_protocol::blocking::HeadKind::IdleInTransaction);
     assert_eq!(head.tree.session, "62");
     assert!(
         head.tree.context.as_ref().unwrap().sql.is_none(),
@@ -77,10 +85,10 @@ async fn original_scalar_access_and_independent_native_blocking_survive_recovery
             .iter()
             .find(|insight| insight.rule.as_str() == "parameter-context")
             .unwrap();
-        assert_eq!(parameter.severity, culprit_core::Severity::Low);
+        assert_eq!(parameter.severity, culprit_model::Severity::Low);
         assert_eq!(parameter.impact, 0.0);
         assert!(parameter.fix_sql.is_none());
-        assert_eq!(parameter.fix, culprit_core::t!("insight.parameter_context.fix"));
+        assert_eq!(parameter.fix, culprit_model::t!("insight.parameter_context.fix"));
         assert!(plan.raw.is_none() && plan.statement.is_none());
     }
     actors.remove_first_row(TelemetryStream::ActivityObservations);
@@ -142,7 +150,7 @@ async fn original_optimizer_statistics_metadata_survives_recovery_without_curren
             .iter()
             .find(|insight| insight.rule.as_str() == "parameter-context")
             .unwrap();
-        assert_eq!(parameter.severity, culprit_core::Severity::Low);
+        assert_eq!(parameter.severity, culprit_model::Severity::Low);
         assert_eq!(parameter.impact, 0.0);
         assert!(parameter.fix_sql.is_none());
         assert!(plan.raw.is_none() && plan.statement.is_none());
@@ -271,10 +279,10 @@ fn verify_plan(
     );
     assert_eq!(insight.is_some(), generic, "{case:?}");
     if let Some(insight) = insight {
-        let access = culprit_core::t!(
+        let access = culprit_model::t!(
             "insight.parameter_context.access",
             node = "7",
-            parameter = culprit_core::t!(
+            parameter = culprit_model::t!(
                 "insight.parameter_context.named_type",
                 parameter = "@customer",
                 data_type = if case == Case::HealthyNativeVariant { "int" } else { "nvarchar(4000)" }
@@ -327,14 +335,18 @@ fn scalar_proof_cannot_move_to_another_scope_statement_node_or_native_body() {
             "node" => native.parameter_context_proof.as_mut().unwrap().context.uses[0].node_id += 1,
             "comparison" => {
                 native.parameter_context_proof.as_mut().unwrap().context.parameters[0].comparison =
-                    culprit_core::plan_facts::PlanParameterComparison::SameRepresentation
+                    culprit_model::plan::facts::PlanParameterComparison::SameRepresentation
             }
             "native-body" => native.batch_plan.native_sha256 = Some(digest(b"another-native-parameter-body")),
             _ => unreachable!(),
         }
         let error =
             culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&native, &source).unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{changed}");
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{changed}"
+        );
     }
 }
 
@@ -362,9 +374,9 @@ async fn original_grant_queue_and_completed_scalar_work_recover_independently_wi
             == Some(culprit_core::MemoryParticipantMechanism::ReservationDuringClientOutputWait))
     );
     for message in [
-        culprit_core::t!("view.request_memory.limit.ownership"),
-        culprit_core::t!("view.request_memory.limit.clock"),
-        culprit_core::t!("view.request_memory.limit.population"),
+        culprit_model::t!("view.request_memory.limit.ownership"),
+        culprit_model::t!("view.request_memory.limit.clock"),
+        culprit_model::t!("view.request_memory.limit.population"),
     ] {
         assert!(memory.report.limitations.iter().any(|text| text.as_str() == message));
     }
@@ -381,7 +393,7 @@ async fn original_grant_queue_and_completed_scalar_work_recover_independently_wi
             .iter()
             .find(|insight| insight.rule.as_str() == "parameter-context")
             .unwrap();
-        assert_eq!(insight.severity, culprit_core::Severity::Low);
+        assert_eq!(insight.severity, culprit_model::Severity::Low);
         assert_eq!(insight.impact, 0.0);
         assert!(insight.fix_sql.is_none());
         assert!(plan.raw.is_none() && plan.statement.is_none());
@@ -490,7 +502,7 @@ async fn original_grant_unknown_owner_and_unavailable_statement_do_not_borrow_la
                 report
                     .limitations
                     .iter()
-                    .any(|text| text.as_str() == culprit_core::t!("view.request_memory.limit.owner"))
+                    .any(|text| text.as_str() == culprit_model::t!("view.request_memory.limit.owner"))
             );
         }
         let waiter = original

@@ -1,11 +1,12 @@
 use super::snapshot_with;
-use crate::{SourceOutcome, SourceState, WaitStat, source_id};
+use crate::{WaitStat, source_id};
 use culprit_model::LocalizedText;
+use culprit_model::coverage::{SourceOutcome, SourceState};
 
 #[test]
 fn query_store_notes_use_the_first_saved_source_refusal_before_version_or_settings() {
-    crate::i18n::scope("en", || {
-        let mut snapshot = snapshot_with(crate::engine_ids::MSSQL);
+    culprit_model::i18n::scope("en", || {
+        let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         snapshot.server.version = "13.0.6300.2".into();
         snapshot.server.product = "SQL Server 2016".into();
         {
@@ -36,7 +37,10 @@ fn query_store_notes_use_the_first_saved_source_refusal_before_version_or_settin
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                crate::analysis::views::waits::explain_in(snapshot, crate::EngineAccess::admitted(owner))
+                crate::analysis::views::waits::explain_in(
+                    snapshot,
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
+                )
             }
             .unwrap()
             .notes

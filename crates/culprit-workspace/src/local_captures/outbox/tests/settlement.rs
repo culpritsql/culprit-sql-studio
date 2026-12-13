@@ -1,8 +1,15 @@
 //! A queued directory read is woken only after the previous real filesystem owner has been released.
+
 use super::*;
 use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
 use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
 use crate::capture_fixtures::memory_clerks::memory_clerk_evidence;
+use culprit_model::{
+    error::ErrorDetail,
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+    limits::OperationGuard,
+};
+use culprit_protocol::SourceShutdown;
 use std::{
     future::Future,
     sync::{

@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
-use super::{EngineId, EngineRefusal, Roster, ValueAdmissionError};
-use crate::{EngineOwners, OwnerVisitor, OwnerWalkResult};
+use culprit_model::{EngineId, EngineRefusal, Roster, ValueAdmissionError};
+use culprit_model::{EngineOwners, OwnerVisitor, OwnerWalkResult};
 
 fn sqlite_only() -> Roster {
-    culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap()
+    culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap()
 }
 
 fn refused(roster: &Roster, engine: EngineId) -> ValueAdmissionError {
@@ -23,36 +23,36 @@ fn the_id_leaf_preserves_the_public_refusal_for_each_id() {
 #[test]
 fn text_and_unrelated_enum_variants_are_not_engine_ids() {
     mod unrelated {
-        #[derive(crate::EngineOwners, serde::Serialize)]
+        #[derive(culprit_model::EngineOwners, serde::Serialize)]
         #[serde(rename_all = "lowercase")]
         pub enum Engine {
             Region,
         }
     }
-    #[derive(crate::EngineOwners, serde::Serialize)]
+    #[derive(culprit_model::EngineOwners, serde::Serialize)]
     struct Reply {
         engine: String,
         label: unrelated::Engine,
     }
     let roster = sqlite_only();
     assert_eq!(roster.admit_value("mysql"), Ok(()));
-    assert_eq!(roster.admit_value(&BTreeMap::from([("mysql", crate::engine_ids::SQLITE)])), Ok(()));
+    assert_eq!(roster.admit_value(&BTreeMap::from([("mysql", culprit_portable_roster::engine_ids::SQLITE)])), Ok(()));
     assert_eq!(roster.admit_value(&Reply { engine: "mysql".into(), label: unrelated::Engine::Region }), Ok(()));
 }
 
 #[test]
 fn compound_values_walk_in_field_order_including_map_keys_and_skipped_fields() {
-    #[derive(crate::EngineOwners, serde::Serialize)]
+    #[derive(culprit_model::EngineOwners, serde::Serialize)]
     struct Newtype(EngineId);
-    #[derive(crate::EngineOwners, serde::Serialize)]
+    #[derive(culprit_model::EngineOwners, serde::Serialize)]
     struct TupleStruct(EngineId, EngineId);
-    #[derive(crate::EngineOwners, serde::Serialize)]
+    #[derive(culprit_model::EngineOwners, serde::Serialize)]
     enum Child {
         Newtype(EngineId),
         Tuple(EngineId, EngineId),
         Struct { engine: EngineId },
     }
-    #[derive(crate::EngineOwners, serde::Serialize)]
+    #[derive(culprit_model::EngineOwners, serde::Serialize)]
     struct Flat {
         owner: Option<EngineId>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -60,13 +60,13 @@ fn compound_values_walk_in_field_order_including_map_keys_and_skipped_fields() {
         #[serde(skip)]
         _internal: EngineId,
     }
-    #[derive(crate::EngineOwners, serde::Serialize)]
+    #[derive(culprit_model::EngineOwners, serde::Serialize)]
     struct Reply {
         #[serde(flatten)]
         flat: Flat,
         owners: BTreeMap<EngineId, Vec<Child>>,
     }
-    use crate::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
+    use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
     let reply = Reply {
         flat: Flat { owner: Some(SQLITE), absent: None, _internal: MYSQL },
         owners: BTreeMap::from([(
@@ -93,23 +93,24 @@ fn a_manual_visitor_cannot_swallow_the_first_refusal() {
     struct Claims;
     impl EngineOwners<EngineId> for Claims {
         fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
-            let _ = visitor.claim(&crate::engine_ids::MYSQL);
-            let _ = visitor.claim(&crate::engine_ids::MSSQL);
+            let _ = visitor.claim(&culprit_portable_roster::engine_ids::MYSQL);
+            let _ = visitor.claim(&culprit_portable_roster::engine_ids::MSSQL);
             Ok(())
         }
     }
 
     let roster = sqlite_only();
-    assert_eq!(roster.admit_value(&Claims), Err(refused(&roster, crate::engine_ids::MYSQL)));
+    assert_eq!(roster.admit_value(&Claims), Err(refused(&roster, culprit_portable_roster::engine_ids::MYSQL)));
 }
 
 mod fixtures {
     use super::{
         EngineId, EngineOwners, EngineRefusal, OwnerVisitor, Roster, ValueAdmissionError, refused, sqlite_only,
     };
-    use crate::{
-        BaselinePurpose, BaselineReference, PlanHistory, PlanHistoryKind, Report, ResolvedSnapshot, ScanReference,
-        SnapshotDraft as Snapshot,
+    use crate::{PlanHistory, Report, ResolvedSnapshot, SnapshotDraft as Snapshot};
+    use culprit_model::{
+        identity::{BaselinePurpose, BaselineReference, ScanReference},
+        workload::PlanHistoryKind,
     };
     use serde::de::DeserializeOwned;
 
@@ -132,7 +133,7 @@ mod fixtures {
         println!("{name}: {ids}");
     }
 
-    fn set_plan_depth(plan: &mut crate::Plan, depth: usize) {
+    fn set_plan_depth(plan: &mut culprit_portable_roster::BuiltinPlan, depth: usize) {
         let mut leaf = plan.root.clone();
         leaf.children.clear();
         let mut node = leaf.clone();
@@ -146,7 +147,7 @@ mod fixtures {
         assert_eq!(plan.depth(), depth);
     }
 
-    fn fixture_plan(input: &str) -> crate::Plan {
+    fn fixture_plan(input: &str) -> culprit_portable_roster::BuiltinPlan {
         let snapshot: Snapshot = serde_json::from_str(input).unwrap();
         snapshot.workload.unwrap().queries.into_iter().find_map(|query| query.plan).unwrap()
     }
@@ -188,10 +189,12 @@ mod fixtures {
         let expected = ResolvedSnapshot::resolve(&snapshot, &roster).err().unwrap();
         let actual = roster.admit_value(&snapshot).unwrap_err();
         assert_eq!(actual, ValueAdmissionError::Refused(expected.clone()));
-        let existing = crate::Error::invalid(crate::message!("engine.connection.unknown_engine")).with_hint("mssql");
+        let existing =
+            culprit_model::error::Error::invalid(culprit_model::message!("engine.connection.unknown_engine"))
+                .with_hint("mssql");
         let rendered = |error| serde_json::to_value(error).unwrap();
-        assert_eq!(rendered(crate::Error::from(expected)), rendered(existing.clone()));
-        assert_eq!(rendered(crate::Error::from(actual)), rendered(existing));
+        assert_eq!(rendered(culprit_model::error::Error::from(expected)), rendered(existing.clone()));
+        assert_eq!(rendered(culprit_model::error::Error::from(actual)), rendered(existing));
     }
 
     #[test]
@@ -211,7 +214,7 @@ mod fixtures {
             }))),
         );
         let roster = sqlite_only();
-        let refusal = roster.resolve(&crate::engine_ids::POSTGRES).unwrap_err();
+        let refusal = roster.resolve(&culprit_portable_roster::engine_ids::POSTGRES).unwrap_err();
         assert_eq!(roster.admit_value(&observation), Err(ValueAdmissionError::Refused(refusal.clone())));
 
         let mut snapshot: Snapshot = serde_json::from_str(fixture!("sqlite-demo")).unwrap();
@@ -229,10 +232,12 @@ mod fixtures {
 
         let dataset = SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata);
         let roster = sqlite_only();
-        assert_eq!(roster.admit_value(&dataset), Err(refused(&roster, crate::engine_ids::POSTGRES)));
+        assert_eq!(roster.admit_value(&dataset), Err(refused(&roster, culprit_portable_roster::engine_ids::POSTGRES)));
         assert_eq!(roster.admit_value(&SnapshotDataset::Tables), Ok(()));
         assert_eq!(
-            culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap().admit_value(&dataset),
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES])
+                .unwrap()
+                .admit_value(&dataset),
             Ok(())
         );
     }
@@ -241,7 +246,7 @@ mod fixtures {
     fn postgres_session_format_requires_its_own_records_compatible_owner() {
         use crate::telemetry::{PostgresSessionContext, SessionNativeContext};
 
-        #[derive(crate::EngineOwners)]
+        #[derive(culprit_model::EngineOwners)]
         #[engine_owners(owner = Self::record_owner)]
         struct Record {
             owner: EngineId,
@@ -258,11 +263,12 @@ mod fixtures {
             database_name: Some("shop".into()),
             backend_type: Some("client backend".into()),
         });
-        let yugabyte = culprit_portable_roster::builtin_subset(&[crate::engine_ids::YUGABYTE]).unwrap();
+        let yugabyte =
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::YUGABYTE]).unwrap();
         assert_eq!(yugabyte.admit_value(&context), Err(ValueAdmissionError::InvalidValue));
-        let bound = Record { owner: crate::engine_ids::YUGABYTE, context: context.clone() };
+        let bound = Record { owner: culprit_portable_roster::engine_ids::YUGABYTE, context: context.clone() };
         assert_eq!(yugabyte.admit_value(&bound), Ok(()));
-        let bound = Record { owner: crate::engine_ids::SQLITE, context };
+        let bound = Record { owner: culprit_portable_roster::engine_ids::SQLITE, context };
         assert_eq!(
             culprit_portable_roster::builtin_roster().admit_value(&bound),
             Err(ValueAdmissionError::InvalidValue)
@@ -287,7 +293,7 @@ mod fixtures {
 
         let mut report: Report = serde_json::from_str(fixture!("sqlite-demo.report")).unwrap();
         let mut at_limit = report.snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap();
-        set_plan_depth(&mut at_limit, crate::plan::MAX_PLAN_DEPTH);
+        set_plan_depth(&mut at_limit, culprit_model::plan::MAX_PLAN_DEPTH);
         let mut too_deep = at_limit.clone();
         set_plan_depth(&mut too_deep, usize::from(culprit_model::engine_owners::MAX_OWNER_DEPTH) + 32);
         let mut input = report.snapshot.clone();
@@ -316,17 +322,20 @@ mod fixtures {
         assert_eq!(roster.admit_value(&report), Err(ValueAdmissionError::DepthLimit));
         assert_eq!(ResolvedSnapshot::resolve(&report.snapshot, &roster).err(), Some(EngineRefusal::DepthLimit));
         assert_eq!(crate::ResolvedReport::resolve(&report, &roster).err(), Some(EngineRefusal::DepthLimit));
-        let open_error =
-            ResolvedSnapshot::open(&report.snapshot, &roster, roster.require(&crate::engine_ids::SQLITE).unwrap())
-                .err()
-                .unwrap();
+        let open_error = ResolvedSnapshot::open(
+            &report.snapshot,
+            &roster,
+            roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap(),
+        )
+        .err()
+        .unwrap();
         assert_eq!(
             serde_json::to_value(open_error).unwrap(),
-            serde_json::to_value(crate::Error::from(EngineRefusal::InvalidSource)).unwrap()
+            serde_json::to_value(culprit_model::error::Error::from(EngineRefusal::InvalidSource)).unwrap()
         );
 
-        report.snapshot.server.engine = crate::engine_ids::MYSQL;
-        report.snapshot.identity.as_mut().unwrap().engine = crate::engine_ids::MYSQL;
+        report.snapshot.server.engine = culprit_portable_roster::engine_ids::MYSQL;
+        report.snapshot.identity.as_mut().unwrap().engine = culprit_portable_roster::engine_ids::MYSQL;
         assert_eq!(ResolvedSnapshot::resolve(&report.snapshot, &roster).err(), Some(EngineRefusal::DepthLimit));
         assert_eq!(crate::ResolvedReport::resolve(&report, &roster).err(), Some(EngineRefusal::DepthLimit));
     }
@@ -337,18 +346,18 @@ mod fixtures {
 
         let full = culprit_portable_roster::builtin_roster();
         let narrow = sqlite_only();
-        let other = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-        let handle = full.require(&crate::engine_ids::SQLITE).unwrap();
+        let other = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+        let handle = full.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
         let mut snapshot: Snapshot = serde_json::from_str(fixture!("sqlite-demo")).unwrap();
         let queries = &mut snapshot.workload.as_mut().unwrap().queries;
         queries[0].plan = Some(fixture_plan(fixture!("mysql-demo")));
         queries[1].plan = Some(fixture_plan(fixture!("sqlite-demo")));
-        assert_eq!(snapshot.queries()[0].plan.as_ref().unwrap().engine, crate::engine_ids::MYSQL);
-        assert_eq!(snapshot.queries()[1].plan.as_ref().unwrap().engine, crate::engine_ids::SQLITE);
-        assert_eq!(narrow.admit_value(&snapshot), Err(refused(&narrow, crate::engine_ids::MYSQL)));
+        assert_eq!(snapshot.queries()[0].plan.as_ref().unwrap().engine, culprit_portable_roster::engine_ids::MYSQL);
+        assert_eq!(snapshot.queries()[1].plan.as_ref().unwrap().engine, culprit_portable_roster::engine_ids::SQLITE);
+        assert_eq!(narrow.admit_value(&snapshot), Err(refused(&narrow, culprit_portable_roster::engine_ids::MYSQL)));
         assert_eq!(ResolvedSnapshot::resolve(&snapshot, &other).err(), other.resolve(&handle.id()).err());
         assert!(ResolvedSnapshot::open(&snapshot, &full, handle).is_ok());
-        let public_error = serde_json::to_value(crate::Error::from(EngineRefusal::DepthLimit)).unwrap();
+        let public_error = serde_json::to_value(culprit_model::error::Error::from(EngineRefusal::DepthLimit)).unwrap();
 
         for index in 0..=1 {
             let mut deep = snapshot.clone();
@@ -378,8 +387,8 @@ mod fixtures {
         let full = culprit_portable_roster::builtin_roster();
         let narrow = sqlite_only();
         let mut plan = fixture_plan(fixture!("postgres-demo"));
-        let postgres = full.require(&crate::engine_ids::POSTGRES).unwrap();
-        let sqlite = narrow.require(&crate::engine_ids::SQLITE).unwrap();
+        let postgres = full.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+        let sqlite = narrow.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
         assert_eq!(plan.engine, postgres.id());
         for depth in [56, 57] {
             set_plan_depth(&mut plan, depth);
@@ -390,7 +399,7 @@ mod fixtures {
 
         set_plan_depth(&mut plan, 160);
         assert_eq!(full.admit_value(&plan), Err(ValueAdmissionError::DepthLimit));
-        let public_error = serde_json::to_value(crate::Error::from(EngineRefusal::DepthLimit)).unwrap();
+        let public_error = serde_json::to_value(culprit_model::error::Error::from(EngineRefusal::DepthLimit)).unwrap();
         for roster in [&full, &narrow] {
             assert_eq!(
                 observe_policy(|| PlanView::resolve(&plan, roster).err()),
@@ -413,11 +422,11 @@ mod fixtures {
         let mut portable = fixture_plan(fixture!("sqlite-demo")).portable().clone();
         let sqlite = sqlite_only();
         let policy = sqlite.require(&portable.engine).unwrap().plan_policy();
-        let mut plan = crate::Plan::new(portable.clone()).unwrap();
+        let mut plan = culprit_portable_roster::BuiltinPlan::new(portable.clone()).unwrap();
         assert!(PlanView::open(&plan, policy).is_ok());
 
         let bytes = plan.encode_wire().unwrap();
-        let warning = crate::PlanWarning::MemoryGrant;
+        let warning = culprit_model::plan::PlanWarning::MemoryGrant;
         assert!(
             plan.edit_portable(|plan| {
                 plan.warnings.push(warning);
@@ -428,18 +437,18 @@ mod fixtures {
         assert_eq!(plan.encode_wire().unwrap(), bytes);
 
         portable.warnings.push(warning);
-        assert!(crate::Plan::new(portable).is_err());
+        assert!(culprit_portable_roster::BuiltinPlan::new(portable).is_err());
         let mut wire = serde_json::to_value(&plan).unwrap();
         wire["warnings"] = serde_json::to_value([warning]).unwrap();
         let bytes = serde_json::to_vec(&wire).unwrap();
         for roster in [&sqlite, &culprit_portable_roster::builtin_roster()] {
-            assert!(crate::Plan::decode_wire(&bytes, roster, None).is_err());
+            assert!(culprit_portable_roster::BuiltinPlan::decode_wire(&bytes, roster, None).is_err());
         }
 
-        let mssql = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-        let mut portable = crate::plan::plan_fixture(crate::engine_ids::MSSQL);
+        let mssql = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+        let mut portable = crate::plan::plan_fixture(culprit_portable_roster::engine_ids::MSSQL);
         portable.warnings.push(warning);
-        let plan = crate::Plan::new(portable).unwrap();
+        let plan = culprit_portable_roster::BuiltinPlan::new(portable).unwrap();
         assert!(PlanView::resolve(&plan, &mssql).is_ok());
     }
 
@@ -447,29 +456,33 @@ mod fixtures {
     fn plan_admission_checks_a_fixed_native_payload_independently_of_the_plan() {
         use crate::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
 
-        let attachment = crate::AnyNativePlan::Mssql(Box::new(crate::MssqlPlanFacts {
-            current_type_schema: Some(Box::new(MssqlCurrentTypeSchema::unavailable(
-                "2026-11-19T12:00:00Z".into(),
-                MssqlCurrentTypeSchemaStatus::Restricted,
-            ))),
-            ..Default::default()
-        }));
-        let portable = crate::plan::plan_fixture(crate::engine_ids::MSSQL);
-        let plan = crate::Plan::from_parts(portable, Some(attachment.clone())).unwrap();
+        let attachment =
+            culprit_portable_roster::AnyNativePlan::Mssql(Box::new(culprit_mssql_portable::plan::MssqlPlanFacts {
+                current_type_schema: Some(Box::new(MssqlCurrentTypeSchema::unavailable(
+                    "2026-11-19T12:00:00Z".into(),
+                    MssqlCurrentTypeSchemaStatus::Restricted,
+                ))),
+                ..Default::default()
+            }));
+        let portable = crate::plan::plan_fixture(culprit_portable_roster::engine_ids::MSSQL);
+        let plan = culprit_portable_roster::BuiltinPlan::from_parts(portable, Some(attachment.clone())).unwrap();
         let roster = sqlite_only();
-        assert_eq!(roster.admit_value(&attachment), Err(refused(&roster, crate::engine_ids::MSSQL)));
-        assert_eq!(roster.admit_value(&plan), Err(refused(&roster, crate::engine_ids::MSSQL)));
+        assert_eq!(roster.admit_value(&attachment), Err(refused(&roster, culprit_portable_roster::engine_ids::MSSQL)));
+        assert_eq!(roster.admit_value(&plan), Err(refused(&roster, culprit_portable_roster::engine_ids::MSSQL)));
         assert_eq!(culprit_portable_roster::builtin_roster().admit_value(&plan), Ok(()));
-        let foreign = crate::plan::plan_fixture(crate::engine_ids::SQLITE);
-        assert!(crate::Plan::from_parts(foreign, Some(attachment)).is_err());
+        let foreign = crate::plan::plan_fixture(culprit_portable_roster::engine_ids::SQLITE);
+        assert!(culprit_portable_roster::BuiltinPlan::from_parts(foreign, Some(attachment)).is_err());
     }
 
     #[test]
     fn current_type_schema_cannot_be_attached_to_a_postgres_plan() {
-        use crate::BuiltinPlanExt;
         use crate::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
+        use culprit_portable_roster::BuiltinPlanExt;
 
-        let mut plan = crate::Plan::new(crate::plan::plan_fixture(crate::engine_ids::POSTGRES)).unwrap();
+        let mut plan = culprit_portable_roster::BuiltinPlan::new(crate::plan::plan_fixture(
+            culprit_portable_roster::engine_ids::POSTGRES,
+        ))
+        .unwrap();
         let original = plan.encode_wire().unwrap();
         let catalog = Box::new(MssqlCurrentTypeSchema::unavailable(
             "2026-01-01T12:00:01Z".into(),
@@ -479,22 +492,21 @@ mod fixtures {
         assert_eq!(plan.encode_wire().unwrap(), original);
 
         let mut wire = serde_json::to_value(&plan).unwrap();
-        wire["native"] = serde_json::to_value(crate::AnyNativePlan::Mssql(Box::new(crate::MssqlPlanFacts {
-            current_type_schema: Some(catalog),
-            ..Default::default()
-        })))
+        wire["native"] = serde_json::to_value(culprit_portable_roster::AnyNativePlan::Mssql(Box::new(
+            culprit_mssql_portable::plan::MssqlPlanFacts { current_type_schema: Some(catalog), ..Default::default() },
+        )))
         .unwrap();
         let bytes = serde_json::to_vec(&wire).unwrap();
-        let narrow = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         for roster in [&narrow, &culprit_portable_roster::builtin_roster()] {
-            assert!(crate::Plan::decode_wire(&bytes, roster, None).is_err());
+            assert!(culprit_portable_roster::BuiltinPlan::decode_wire(&bytes, roster, None).is_err());
         }
     }
 
     #[test]
     fn sqlite_values_refuse_each_independent_mysql_child() {
         let roster = sqlite_only();
-        let expected = Err(refused(&roster, crate::engine_ids::MYSQL));
+        let expected = Err(refused(&roster, culprit_portable_roster::engine_ids::MYSQL));
         let sqlite: Snapshot = serde_json::from_str(fixture!("sqlite-demo")).unwrap();
         let mysql: Snapshot = serde_json::from_str(fixture!("mysql-demo")).unwrap();
         let mysql_plan = mysql.workload.as_ref().unwrap().queries[0].plan.as_ref().unwrap();

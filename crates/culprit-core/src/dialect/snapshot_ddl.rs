@@ -5,9 +5,13 @@ use culprit_model::{
     dialect::{TableDdlHooks, TableDdlIndex, TableDdlTarget, table_ddl_for},
 };
 
-use crate::model::{ColumnInfo, ForeignKey, IndexStat, SnapshotDraft as Snapshot, TableStat};
+use crate::model::{IndexStat, SnapshotDraft as Snapshot, TableStat};
+use culprit_model::catalog::{ColumnInfo, ForeignKey};
 
-pub fn snapshot_table_ddls_for(snapshot: &Snapshot, engine: crate::EngineAccess) -> Vec<TableDdl> {
+pub fn snapshot_table_ddls_for(
+    snapshot: &Snapshot,
+    engine: culprit_model::engine_access::EngineAccess,
+) -> Vec<TableDdl> {
     snapshot
         .tables
         .iter()
@@ -42,7 +46,7 @@ struct NativeTableDdlHooks<'a> {
 }
 
 impl TableDdlHooks for NativeTableDdlHooks<'_> {
-    fn captured_only(&self) -> Option<crate::i18n::Message> {
+    fn captured_only(&self) -> Option<culprit_model::i18n::Message> {
         self.native.table_ddl_captured_only()
     }
 
@@ -59,7 +63,7 @@ impl TableDdlHooks for NativeTableDdlHooks<'_> {
         self.native.table_ddl_table_suffix(self.table, out)
     }
 
-    fn leading_note(&self) -> Option<crate::i18n::Message> {
+    fn leading_note(&self) -> Option<culprit_model::i18n::Message> {
         self.native.table_ddl_leading_note(self.table)
     }
 
@@ -69,7 +73,7 @@ impl TableDdlHooks for NativeTableDdlHooks<'_> {
 }
 
 fn table_ddl_refs(
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
     table: &TableStat,
     columns: &[&ColumnInfo],
     indexes: &[&IndexStat],

@@ -1,18 +1,29 @@
 use super::{
-    ActivityBlockingFocusResult, ActivityCaptureHeader, ActivityFrameRow, ActivityObservation, ActivityPopulation,
-    ActivityRequestFocus, ActivityScopeBasis, ActivitySnapshotDescription, ActivityWaitOwner,
-    BlockingClosureDescription, BlockingClosureStatus, BlockingReport, BlockingRequestState, CaptureIdentity,
-    CaptureRevision, CollectionDescription, CollectionStop, DiagnosticEvidenceRef, EngineAccess, FocusedRequestBinding,
-    FocusedRequestMembership, MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, NativeIdentity,
-    SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, SourceState, StateSourceCoverage,
-    TransactionWaitOwner, digest, explain_in, explain_in_roster, explain_with, t,
+    ActivityBlockingFocusResult, ActivityCaptureHeader, ActivityFrameRow, ActivityObservation, ActivityRequestFocus,
+    BlockingReport, CollectionDescription, EngineAccess, SourceObservation, SourceState, explain_in, explain_in_roster,
+    explain_with, t,
 };
 use crate::MaintenanceDirection;
 use crate::analysis::views::maintenance::tests as native;
 use culprit_model::MeasurementScope;
+use culprit_model::{
+    ActivityScopeBasis, CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{
+        BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity,
+        SharedResourceKind,
+    },
+    plan::digest,
+};
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef, MAX_BLOCKING_LOOKUPS,
+    MAX_BLOCKING_PARTICIPANTS, SourcePartition, TransactionWaitOwner,
+    activity::{BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH},
+};
 
 pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<ActivityObservation>) {
-    let pg_id = crate::engine_ids::POSTGRES;
+    let pg_id = culprit_portable_roster::engine_ids::POSTGRES;
     let pg_roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&pg_id)).unwrap();
     let pg_grammar = pg_roster.require(&pg_id).unwrap().grammar();
     let mut owner = native::current_for_grammar("43", "VACUUM orders", pg_grammar);
@@ -24,11 +35,17 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
         row.scope = ActivityScopeBasis::SessionDatabase;
     }
     let mut source = native::frame(1);
-    source.target =
-        crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None).into();
+    source.target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "db",
+        "fixture.invalid",
+        5432,
+        None,
+    )
+    .into();
     let partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::engine_ids::POSTGRES,
+            engine: culprit_portable_roster::engine_ids::POSTGRES,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("observed-instance-lineage"),
             native: NativeIdentity::new("observed-native-member"),
@@ -274,8 +291,8 @@ fn a_reported_same_session_owner_stays_a_positive_relationship_with_an_explicit_
 fn a_wrong_owner_refuses_before_relationship_projection() {
     let (source, rows) = evidence(true);
     let rows = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
-    let wrong = roster.require(&crate::engine_ids::SQLITE).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let wrong = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
     let result = explain_with(
         &source,
         &rows,
@@ -286,7 +303,7 @@ fn a_wrong_owner_refuses_before_relationship_projection() {
         },
         |_| panic!("relationship projection ran before owner admission"),
     );
-    let expected = crate::Error::from(crate::EngineRefusal::InvalidSource);
+    let expected = culprit_model::error::Error::from(culprit_model::EngineRefusal::InvalidSource);
     assert_eq!(serde_json::to_value(result.unwrap_err()).unwrap(), serde_json::to_value(expected).unwrap());
     assert!(explain_in(&source, &rows, true, wrong).is_err());
 }
@@ -294,12 +311,12 @@ fn a_wrong_owner_refuses_before_relationship_projection() {
 #[test]
 fn malformed_focused_membership_refuses_before_an_excluded_owner() {
     let (source, mut rows) = evidence(true);
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let valid = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
     let excluded = explain_in_roster(&source, &valid, true, &roster).unwrap_err();
     assert_eq!(
         serde_json::to_value(excluded).unwrap(),
-        serde_json::to_value(roster.require(&crate::engine_ids::POSTGRES).unwrap_err()).unwrap()
+        serde_json::to_value(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap_err()).unwrap()
     );
 
     rows[0].statement_identity = Some(NativeIdentity::new("different-statement"));

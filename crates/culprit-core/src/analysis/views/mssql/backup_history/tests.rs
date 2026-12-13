@@ -1,17 +1,24 @@
 use super::{
     BackupHistoryEvidence, BackupHistoryReport, CollectionDescription, MssqlAzureSqlBackup,
     MssqlBackupHistoryObservation, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord,
-    MssqlBackupType, NativeIdentity, NativeReadContext, Result, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, explain,
+    MssqlBackupType, Result, SnapshotDataset, SourceObservation, StateSnapshotDescription, explain,
 };
 use crate::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode, SourceState, t};
+use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, time::SourceContinuity};
 use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
+use culprit_protocol::{NativeReadContext, SourcePartition};
 fn original() -> (CollectionDescription, Vec<crate::Observation>) {
     let native = NativeIdentity::new("10000000-0000-0000-0000-000000000001")
         .qualified("kind", "azure-sql-logical-database")
         .qualified("physical_database_guid", "physical-guid");
-    let mut database = DatabaseIdentity::server(crate::engine_ids::MSSQL, "original", "original.invalid", 1433, None);
+    let mut database = DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "original",
+        "original.invalid",
+        1433,
+        None,
+    );
     database.incarnation = Some(native.id.clone());
     let context = NativeReadContext {
         target: database.into(),

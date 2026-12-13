@@ -1,6 +1,8 @@
 //! Actual CLI intake -> sealed local original -> normal scan -> source-free saved replay for both families.
+
 use super::*;
 use culprit_core::telemetry::MssqlChangeCaptureFamily;
+use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_workspace::capture_fixtures::cdc::CdcCase;
 use culprit_workspace::capture_fixtures::cdc::cdc_evidence;
 use culprit_workspace::capture_fixtures::change_feed::ChangeFeedCase;
@@ -67,9 +69,9 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
             std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .with_provider(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             ProviderRegistration::new(
-                culprit_core::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 Arc::new(|_, _context| panic!("saved replay opens no native provider")),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                 vec![],
@@ -87,7 +89,7 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         let mut compact = serde_json::json!({});
         let policy = culprit_model::disclosure::SqlDisclosure::redacted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         );
         culprit_workspace::presentation::waits::wire::write_prepared(&mut compact, &report.sections, policy);
         let key = if flag == "--cdc-capture" { "cdc" } else { "change_feed" };

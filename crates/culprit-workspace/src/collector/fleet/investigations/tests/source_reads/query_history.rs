@@ -1,4 +1,5 @@
 //! Automatic question planning/capture/CAS over controlled originals; no cost/native qualification.
+
 use super::*;
 use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase;
 use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
@@ -8,6 +9,11 @@ use crate::collector::fleet::investigations::tests::support::capture_frame;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
+use culprit_model::plan::digest;
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, OutboxLimits, SourcePartition,
+    TelemetryStream,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 

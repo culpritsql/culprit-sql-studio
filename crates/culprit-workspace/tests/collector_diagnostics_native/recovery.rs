@@ -2,11 +2,20 @@ use super::*;
 use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::evidence::{CommittedRange, RecoveryPage};
-use culprit_core::telemetry::protocol::ArchiveOutbox;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::{DeliveryProblem, OutboxProblem},
+    plan::digest,
+};
 use culprit_model::{ErrorCode, ErrorDetail};
+use culprit_protocol::ArchiveOutbox;
+use culprit_protocol::{
+    CapturedRange, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_input;

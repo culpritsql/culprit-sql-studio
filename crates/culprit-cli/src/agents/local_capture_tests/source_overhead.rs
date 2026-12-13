@@ -1,4 +1,5 @@
 use super::*;
+use culprit_protocol::CollectionSubject;
 use culprit_workspace::collector::analytical::test_support::SourceAcquisitionCase;
 #[tokio::test]
 async fn real_local_metadata_tool_inspects_success_failed_no_source_and_pending_allocation_without_native_authentication()

@@ -1,10 +1,12 @@
 //! Controlled native-shaped corpus through the actual pure view, not a live measurement or source approval.
+
 use culprit_core::telemetry::*;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_workspace::capture_fixtures::storage::StorageCase;
 use culprit_workspace::capture_fixtures::storage::storage_evidence;
 use std::{collections::BTreeMap, path::PathBuf};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    culprit_core::i18n::scope("en", generate)
+    culprit_model::i18n::scope("en", generate)
 }
 fn generate() -> Result<(), Box<dyn std::error::Error>> {
     let mut reports = BTreeMap::new();
@@ -29,7 +31,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 let TelemetryRecord::Operational(row) = row else { return Err(DeliveryProblem::Integrity.error()) };
                 Ok(row)
             })
-            .collect::<culprit_core::Result<Vec<_>>>()?;
+            .collect::<culprit_model::error::Result<Vec<_>>>()?;
         reports
             .insert(name, culprit_core::analysis::storage::explain(&StorageRead::from_source(&source, rows, true)?)?);
     }

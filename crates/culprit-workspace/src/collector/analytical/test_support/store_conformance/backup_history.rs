@@ -1,6 +1,9 @@
 //! Both destinations replay the same original native backup corpus without recovery or source work.
+
 use super::*;
 use crate::capture_fixtures::backup_history::BackupHistoryCase;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn backup_metadata_preserves_native_profiles_exact_numbers_and_unavailable_empty_distinctions<
     H: StoreEvidenceHarness,

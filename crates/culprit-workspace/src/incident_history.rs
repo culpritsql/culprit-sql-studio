@@ -1,6 +1,14 @@
 //! Source-free revision intake. Authentication belongs to the original archive/Outbox reader; JSONL is unverified.
+
 use culprit_core::analysis::incident_history::{HistoryRevision, explain};
-use culprit_core::{IncidentHistoryProvenance, IncidentHistoryReport, Result, limits::OperationHandle, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{error::Result, limits::OperationHandle};
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem},
+    valid_digest,
+};
+use culprit_protocol::reports::incident_history_report::{IncidentHistoryProvenance, IncidentHistoryReport};
+use culprit_protocol::{TelemetryStream, batch_id};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
@@ -15,13 +23,13 @@ pub async fn open_selected_file(
     blocking: &crate::BlockingPool,
     path: std::path::PathBuf,
 ) -> Result<IncidentHistoryReport> {
-    let guard = culprit_core::limits::OperationGuard::new(HISTORY_IMPORT_TIMEOUT)?;
+    let guard = culprit_model::limits::OperationGuard::new(HISTORY_IMPORT_TIMEOUT)?;
     let operation = guard.handle();
     let remaining = operation.remaining();
-    let language = culprit_core::i18n::current();
+    let language = culprit_model::i18n::current();
     tokio::time::timeout(
         remaining,
-        blocking.run(move || culprit_core::i18n::scope(&language.code, || import_file(&path, &operation))),
+        blocking.run(move || culprit_model::i18n::scope(&language.code, || import_file(&path, &operation))),
     )
     .await
     .map_err(|_| CollectionStop::TimedOut.error())?
@@ -120,13 +128,13 @@ fn check(operation: &OperationHandle) -> Result<()> {
     }
     Ok(())
 }
-fn unreadable() -> culprit_core::Error {
-    culprit_core::Error::invalid(culprit_core::t!("view.incident_history.import.unreadable"))
+fn unreadable() -> culprit_model::error::Error {
+    culprit_model::error::Error::invalid(culprit_model::t!("view.incident_history.import.unreadable"))
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }
-fn capacity() -> culprit_core::Error {
+fn capacity() -> culprit_model::error::Error {
     DeliveryProblem::Capacity.error()
 }
 

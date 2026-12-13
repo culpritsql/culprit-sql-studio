@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::error::Result;
 
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
 #[derive(Debug)]
@@ -23,8 +24,8 @@ impl MssqlCapturedAnalysis {
     }
 
     /// Every variant is SQL Server's own; a carried original read must name the same owner.
-    pub(super) fn captured_engine(&self) -> Result<culprit_core::EngineId> {
-        let owner = culprit_core::engine_ids::MSSQL;
+    pub(super) fn captured_engine(&self) -> Result<culprit_model::EngineId> {
+        let owner = culprit_portable_roster::engine_ids::MSSQL;
         let carried = match self {
             Self::ManagedInstanceResources(resources) => Some(resources.read().description.target.engine()),
             Self::MemoryClerks(clerks) => Some(clerks.original().read().description.target.engine()),
@@ -33,7 +34,7 @@ impl MssqlCapturedAnalysis {
             Self::PageServerReads(_) | Self::WaitCounters(_) => None,
         };
         if carried.is_some_and(|engine| engine != owner) {
-            return Err(culprit_core::telemetry::DeliveryProblem::InvalidContract.error());
+            return Err(culprit_model::error_detail::DeliveryProblem::InvalidContract.error());
         }
         Ok(owner)
     }

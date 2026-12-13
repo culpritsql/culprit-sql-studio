@@ -1,10 +1,9 @@
 //! One shared controlled corpus exercises repeated originals and canonical readback, never native wait/cost acceptance.
 use super::{
-    ActivityPolicy, CaptureIdentity, CaptureRevision, CollectionDescription, DiagnosticActivityRow,
-    DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, SourceContinuity,
-    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord,
-    TransactionMetadataCase, TransactionMetadataWait, actor, digest, observe_diagnostic_activity,
-    transaction_metadata_original, transaction_metadata_original_at, transaction_metadata_result_at,
+    CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode, ExportedRecord, SourceObservation,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, TransactionMetadataCase,
+    TransactionMetadataWait, actor, observe_diagnostic_activity, transaction_metadata_original,
+    transaction_metadata_original_at, transaction_metadata_result_at,
 };
 use culprit_core::telemetry::DiagnosticCheckpointPart;
 use culprit_core::telemetry::PostgresQuestion;
@@ -12,6 +11,8 @@ use culprit_core::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpoint,
     DiagnosticRevision, DiagnosticSignal, PostgresAnswer, SourceReadAnswer, SourceReadStageState,
 };
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::SourceContinuity};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition, collector_fleet::ActivityPolicy};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransactionMetadataContinuationCase {

@@ -1,10 +1,13 @@
 //! Bind a logical database stream to its originally admitted dataset or source question.
+
 use super::{EngineFact, MssqlFact, bind_query_compilation};
 use crate::{
-    Observation, Result,
+    Observation,
     read_adapter::{BoundPagedReader, PageBinding, SnapshotRecord, SnapshotSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::{
     row::invalid_data,
     source_read::logical::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow},

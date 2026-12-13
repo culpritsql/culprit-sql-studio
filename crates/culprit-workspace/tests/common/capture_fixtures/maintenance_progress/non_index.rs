@@ -1,26 +1,31 @@
 //! Real native field layouts with controlled exact integer boundary values; no live database or inferred owner.
-#[cfg(test)]
-use super::SourcePartition;
 use super::{
-    ActivityRequestFocus, ActivityScopeBasis, CollectionBudget, CollectionDescription, CollectionRequest,
-    CollectionSelection, CollectionSubject, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord,
-    FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MaintenanceCommand, NativeIdentity,
-    PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, SnapshotDataset, SourceContinuity,
-    SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, activity_observation,
-    bind_postgres_maintenance, digest, fixture, original_source,
+    ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
+    FocusedRequestResult, MaintenanceCommand, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, activity_observation,
+    bind_postgres_maintenance, fixture, original_source,
 };
 use crate::capture_fixtures::Recovery;
 #[cfg(test)]
 use culprit_core::telemetry::FocusedSnapshotHeader;
 #[cfg(test)]
 use culprit_core::telemetry::SnapshotCaptureHeader;
-use culprit_core::telemetry::{
-    ActivityCounters, PostgresAnalyzeProgress, PostgresClusterProgress, PostgresVacuumProgress,
-};
+use culprit_core::telemetry::{PostgresAnalyzeProgress, PostgresClusterProgress, PostgresVacuumProgress};
 use culprit_model::{ActivityKey, NativeActivityIdentity};
+use culprit_model::{
+    ActivityScopeBasis,
+    coverage::StateSourceCoverage,
+    identity::{FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
+    plan::{DefinitionPayload, digest},
+    time::SourceContinuity,
+};
 use culprit_protocol::CollectionStop;
 #[cfg(test)]
 use culprit_protocol::CollectionTarget;
+#[cfg(test)]
+use culprit_protocol::SourcePartition;
+use culprit_protocol::activity::ActivityCounters;
+use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};
 
 const ORIGINAL_AT: &str = "2020-01-01T12:00:00Z";
 const POINT_AT: &str = "2020-01-01T12:00:01Z";
@@ -115,7 +120,7 @@ fn evidence(
     partial: bool,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();
-    let original = original_source(culprit_core::engine_ids::POSTGRES);
+    let original = original_source(culprit_portable_roster::engine_ids::POSTGRES);
     let focus = original_focus(&original, name, command);
     let native_source = match command {
         MaintenanceCommand::Vacuum => "pg_stat_progress_vacuum",
@@ -184,7 +189,7 @@ fn evidence(
 
 fn original_focus(source: &CollectionDescription, name: &str, command: MaintenanceCommand) -> ActivityRequestFocus {
     let roster = culprit_portable_roster::builtin_roster();
-    let grammar = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar();
+    let grammar = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar();
     let sql = format!("{} private_maintenance_table", command.as_native());
     let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(&sql, grammar));
     actor.statement_maintenance = Some(culprit_model::StatementMaintenance::classify_for_grammar(&sql, grammar));
@@ -237,9 +242,11 @@ fn original_focus(source: &CollectionDescription, name: &str, command: Maintenan
 #[cfg(test)]
 mod tests {
     use super::{
-        CollectionTarget, ExportedRecord, FocusedSnapshotHeader, MaintenanceCommand, NativeIdentity,
-        SnapshotCaptureHeader, SourceObservation, SourcePartition, TelemetryRecord, evidence_cases, fixture,
+        CollectionTarget, ExportedRecord, FocusedSnapshotHeader, MaintenanceCommand, SnapshotCaptureHeader,
+        SourceObservation, TelemetryRecord, evidence_cases, fixture,
     };
+    use culprit_model::identity::NativeIdentity;
+    use culprit_protocol::SourcePartition;
 
     #[test]
     fn original_scope_header_and_command_work_contradictions_cannot_be_exported_as_valid_points() {

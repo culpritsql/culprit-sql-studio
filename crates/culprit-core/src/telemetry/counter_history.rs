@@ -1,11 +1,12 @@
 //! Adjacent scheduled captures support exact native counter intervals. Each provider owns its counter semantics.
 use super::{
-    CollectionDescription, CollectionStop, DiagnosticEvidenceRef, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
-    DiagnosticSourceKind, PostgresErrorFrame, PostgresErrorInterval, ProviderIncident, ProviderIncidentSource,
-    ReplicationMemberInterval, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryRecord,
-    diagnostic_original_source_kind, digest,
+    CollectionDescription, DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticSourceKind, PostgresErrorFrame,
+    PostgresErrorInterval, ProviderIncident, ProviderIncidentSource, ReplicationMemberInterval, Result,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryRecord, diagnostic_original_source_kind,
 };
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
+use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_protocol::DiagnosticEvidenceRef;
 mod history;
 mod mysql;
 use culprit_mysql_knowledge::admission_history::MysqlConnectionRefusalInterval;
@@ -92,10 +93,10 @@ pub fn counter_history_series_key(source: &CollectionDescription, scope_id: &str
         serde_json::to_vec(&(family.namespace(), &source.target))
     } else {
         let family = counter_history_namespace(source)
-            .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
         serde_json::to_vec(&(family, scope_id))
     };
-    key.map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
+    key.map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
 pub fn counter_history_source(source: &CollectionDescription) -> bool {

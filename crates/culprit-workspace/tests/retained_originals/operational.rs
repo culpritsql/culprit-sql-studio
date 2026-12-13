@@ -1,11 +1,14 @@
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::{EngineId, Roster, SourceState, source_id, telemetry::*};
+use culprit_core::{source_id, telemetry::*};
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::{EngineId, Roster, coverage::SourceState};
+use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 use culprit_workspace::capture_fixtures::ReadOnlyFixture;
 
-fn assert_owner_refusal(error: culprit_core::Error, roster: &Roster, engine: EngineId) {
+fn assert_owner_refusal(error: culprit_model::error::Error, roster: &Roster, engine: EngineId) {
     let expected = roster.require(&engine).unwrap_err();
     assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
 }
@@ -51,7 +54,7 @@ async fn captured_property_reports_keep_their_words_and_require_the_original_own
     let full = culprit_portable_roster::builtin_roster();
     let legacy = culprit_core::retained_synthesis::collected_resources::database_properties_in(
         &archive,
-        &culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap(),
+        &culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap(),
     )
     .unwrap();
     let scoped =
@@ -61,7 +64,7 @@ async fn captured_property_reports_keep_their_words_and_require_the_original_own
     let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
     let error =
         culprit_core::retained_synthesis::collected_resources::database_properties_in(&archive, &excluded).unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     assert_eq!(error.message, "Can't tell which database engine this is");
     assert_eq!(error.hint.as_deref(), Some("mssql"));
 }
@@ -75,12 +78,16 @@ async fn original_observation_checks_native_dataset_and_siblings_before_admissio
     assert_eq!(cleanup.observation.snapshot().unwrap().dataset, SnapshotDataset::Cleanup);
     let (_, memory_rows) = culprit_workspace::capture_fixtures::observations::memory_failure_evidence();
     let failures = culprit_workspace::capture_fixtures::native_failures::native_failure_evidence_cases();
-    let (mysql, mysql_rows) =
-        failures.iter().find(|(source, _)| source.target.engine() == culprit_core::engine_ids::MYSQL).unwrap();
-    let (_, mssql_rows) =
-        failures.iter().find(|(source, _)| source.target.engine() == culprit_core::engine_ids::MSSQL).unwrap();
+    let (mysql, mysql_rows) = failures
+        .iter()
+        .find(|(source, _)| source.target.engine() == culprit_portable_roster::engine_ids::MYSQL)
+        .unwrap();
+    let (_, mssql_rows) = failures
+        .iter()
+        .find(|(source, _)| source.target.engine() == culprit_portable_roster::engine_ids::MSSQL)
+        .unwrap();
     let full = culprit_portable_roster::builtin_roster();
-    let excluding = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
 
     for (seq, source, rows, foreign, replace_selected) in
         [(401, &cleanup, &cleanup_rows, &memory_rows[0], true), (403, mysql, mysql_rows, &mssql_rows[0], false)]
@@ -204,7 +211,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
     };
 
     let full = culprit_portable_roster::builtin_roster();
-    let excluding = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let (source, rows) = culprit_workspace::capture_fixtures::request_memory::request_memory_evidence_cases()
         .into_iter()
         .find(|(source, rows)| {
@@ -227,7 +234,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
     assert_owner_refusal(
         request_memory_in(&empty, &excluding).unwrap_err(),
         &excluding,
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
     );
 
     let kind = culprit_core::LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::RequestMemory);
@@ -248,11 +255,11 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
         &Default::default(),
     )
     .unwrap_err();
-    assert_owner_refusal(refused, &excluding, culprit_core::engine_ids::MSSQL);
+    assert_owner_refusal(refused, &excluding, culprit_portable_roster::engine_ids::MSSQL);
     let CollectionTarget::Database(target) = &mut local.description.target else { panic!("database read") };
-    target.engine = culprit_core::engine_ids::POSTGRES;
+    target.engine = culprit_portable_roster::engine_ids::POSTGRES;
     if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut local.description.partition {
-        member.engine = culprit_core::engine_ids::POSTGRES;
+        member.engine = culprit_portable_roster::engine_ids::POSTGRES;
     }
     let foreign = ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(
         local.description,
@@ -281,7 +288,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
     let (memory, _) = culprit_workspace::capture_fixtures::observations::memory_failure_evidence();
     let (failure, _) = culprit_workspace::capture_fixtures::native_failures::native_failure_evidence_cases()
         .into_iter()
-        .find(|(source, _)| source.target.engine() == culprit_core::engine_ids::MSSQL)
+        .find(|(source, _)| source.target.engine() == culprit_portable_roster::engine_ids::MSSQL)
         .unwrap();
     for (mut source, analyze) in
         [(memory, memory_failures_in as fn(&EvidenceCapture, &Roster) -> _), (failure, native_failures_in)]
@@ -290,14 +297,18 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
         snapshot.records = 0;
         snapshot.sources[0] = StateSourceCoverage::unavailable(
             snapshot.sources[0].source.clone(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::error::ErrorCode::PermissionDenied,
             None,
         );
         let empty = archive(source.clone(), vec![]).await;
         let report = analyze(&empty, &full).unwrap();
         assert!(report.report.entries.is_empty());
         assert_eq!(report.context.source, source);
-        assert_owner_refusal(analyze(&empty, &excluding).unwrap_err(), &excluding, culprit_core::engine_ids::MSSQL);
+        assert_owner_refusal(
+            analyze(&empty, &excluding).unwrap_err(),
+            &excluding,
+            culprit_portable_roster::engine_ids::MSSQL,
+        );
     }
 }
 
@@ -339,7 +350,7 @@ async fn scoped_blocking_and_cached_plans_bind_the_original_before_interpretatio
     let admitted = cached_plans_in(&cached, &full).unwrap();
     assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&admitted).unwrap());
 
-    let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     assert_owner_refusal(blocking_in(&activity, &excluded).unwrap_err(), &excluded, activity.source().target.engine());
     assert_owner_refusal(cached_plans_in(&cached, &excluded).unwrap_err(), &excluded, cached.source().target.engine());
 }
@@ -360,12 +371,18 @@ async fn empty_excluded_cached_plan_capture_does_not_return_an_empty_typed_repor
     )
     .await;
     use culprit_core::retained_synthesis::collected_resources::cached_plans_in;
-    let admitted =
-        cached_plans_in(&empty, &culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap())
-            .unwrap();
+    let admitted = cached_plans_in(
+        &empty,
+        &culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap(),
+    )
+    .unwrap();
     assert!(admitted.report.entries.is_empty());
-    let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
-    assert_owner_refusal(cached_plans_in(&empty, &excluded).unwrap_err(), &excluded, culprit_core::engine_ids::MSSQL);
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    assert_owner_refusal(
+        cached_plans_in(&empty, &excluded).unwrap_err(),
+        &excluded,
+        culprit_portable_roster::engine_ids::MSSQL,
+    );
 }
 
 #[tokio::test]
@@ -413,18 +430,18 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
     episode.report = None;
     let originals: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];
     let explanations = IncidentExplanations::new(&originals);
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     assert!(explanations.for_episode_in(&episode, &roster).unwrap().mechanism.is_some());
-    let excluding = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let Err(error) = explanations.for_episode_in(&episode, &excluding) else {
         panic!("excluded execution profile was interpreted");
     };
-    assert_owner_refusal(error, &excluding, culprit_core::engine_ids::MSSQL);
+    assert_owner_refusal(error, &excluding, culprit_portable_roster::engine_ids::MSSQL);
 
     let Err(error) = original_observation_in(&original, original.records().len(), &excluding) else {
         panic!("invalid row position was accepted");
     };
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 #[tokio::test]
@@ -468,7 +485,7 @@ async fn selected_suspect_pages_keep_their_original_context_and_read_coverage() 
         assert_eq!(&selected.context.capture, archive.capture());
         assert_eq!(selected.context.records.len(), rows.len());
         let provenance = &selected.report.header.provenance;
-        assert_eq!(provenance.engine, culprit_core::engine_ids::MSSQL);
+        assert_eq!(provenance.engine, culprit_portable_roster::engine_ids::MSSQL);
         assert!(provenance.scan_id.is_none());
         let native = source.observation.snapshot().unwrap();
         assert_eq!(provenance.taken_at, culprit_model::UtcInstant::parse(&native.observed_until).unwrap());

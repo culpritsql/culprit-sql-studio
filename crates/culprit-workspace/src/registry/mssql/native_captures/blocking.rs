@@ -1,9 +1,17 @@
 //! Retire the native blocking actors and reopen the same sealed Activity rows through Workspace.
+
 use super::{Captured, OwnedCaptures};
-use culprit_core::{Error, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::{Error, Result};
+use culprit_model::{
+    ActivityScopeBasis,
+    error_detail::CollectionStop,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+};
 use culprit_mssql_provider::native_test_support::{
     PageFixture, WRITER_APPLICATIONS, finish_case, receipt_directory, require_active, run_page_case, save_cost_receipt,
 };
+use culprit_protocol::{CollectionStatus, activity::BlockingClosureStatus};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, time::Duration};

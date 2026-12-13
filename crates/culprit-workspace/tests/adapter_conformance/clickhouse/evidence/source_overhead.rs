@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::TelemetryStream;
 
 async fn fixture(metrics: Option<ReadWorkMetrics>) -> Fixture {
     let (source, records) = culprit_workspace::capture_fixtures::observations::memory_failure_evidence();
@@ -87,7 +89,7 @@ async fn altered_source_query_total_or_read_metrics_cannot_be_substituted_by_the
         let error = fixture.reader.read_metadata(&fixture.range, EvidenceReadBudget::default()).await.unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{field}: {error:?}"
         );
         assert_eq!(fixture.query.requests.lock().unwrap().len(), 1);
@@ -137,7 +139,7 @@ async fn numeric_native_summary_or_opaque_proof_tampering_is_not_authenticated_a
         let error = fixture.reader.read_metadata(&fixture.range, EvidenceReadBudget::default()).await.unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{field}: {error:?}"
         );
         assert_eq!(fixture.query.requests.lock().unwrap().len(), 1);
@@ -164,7 +166,7 @@ async fn original_acquisition_codes_cannot_be_changed_into_a_successful_login_by
         .read_metadata(&fixture.range, EvidenceReadBudget { max_queries: 1, ..Default::default() })
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(fixture.query.requests.lock().unwrap().len(), 1);
     assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
 }

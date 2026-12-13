@@ -1,16 +1,20 @@
 use super::{
     ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus, ActivitySessionContext, ActivityWait,
-    ActivityWaitFocus, ActivityWaitFocusResult, ActivityWaitOwner, CollectionDescription, CollectionTarget,
-    DefinitionPayload, DiagnosticEvidenceRef, FocusSourceState, MAX_PAGE_WAIT_BLOCKING_CONTEXTS, MssqlPageTaskWait,
-    NativeIdentity, PageWaitActivityEvidence, PageWaitBlockingIssue, PageWaitBlockingParticipation,
-    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution, PayloadUnavailable, Result,
-    SessionLifecycle, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, UnknownWaitOwner, digest,
-    page_wait_blocking_participation,
+    ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription, FocusSourceState,
+    MAX_PAGE_WAIT_BLOCKING_CONTEXTS, MssqlPageTaskWait, PageWaitActivityEvidence, PageWaitBlockingIssue,
+    PageWaitBlockingParticipation, PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    Result, SnapshotDataset, SourceObservation, StateSnapshotDescription, page_wait_blocking_participation,
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::activity_frame::tests::{borrowed, references, request, source};
-use crate::{ObservedWaitResource, WaitResourceKind};
+use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SessionLifecycle, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{ActivityWaitOwner, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, UnknownWaitOwner};
 
 struct Fixture {
     source: CollectionDescription,
@@ -22,7 +26,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(owner_contexts: usize) -> Self {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let mut waiter = request("42");
         let resource = ObservedWaitResource {
             kind: WaitResourceKind::MemoryPage,
@@ -46,16 +50,16 @@ impl Fixture {
             owner.key.request.as_mut().unwrap().id = request_index.to_string();
             owner.statement_identity = Some(NativeIdentity::new(format!("owner-statement-{request_index}")));
             owner.command = Some(if request_index == 0 { "INSERT" } else { "SELECT" }.into());
-            owner.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+            owner.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
                 "private owner SQL 9264",
-                crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+                crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
             );
             rows.push(owner);
         }
         let mut source = source(rows.len());
         source.partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("original-machine"),
                 native: NativeIdentity::new("original-member"),
@@ -198,9 +202,14 @@ fn later_frame_same_ids_or_changed_member_role_epoch_cannot_replace_original_par
             }
             "role" => native.database_writable = Some(false),
             "target" => {
-                changed.target =
-                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "another.invalid", 1433, None)
-                        .into()
+                changed.target = culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    "sample",
+                    "another.invalid",
+                    1433,
+                    None,
+                )
+                .into()
             }
             _ => {
                 changed.source = "later-source".into();
@@ -239,9 +248,14 @@ fn matching_numeric_actors_on_another_page_source_member_epoch_database_or_windo
                 *epoch = Some("another-native-process".into());
             }
             "database" => {
-                source.target =
-                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None)
-                        .into()
+                source.target = culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    "other",
+                    "fixture.invalid",
+                    1433,
+                    None,
+                )
+                .into()
             }
             _ => {
                 let SourceObservation::Snapshot {

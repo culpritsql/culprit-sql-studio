@@ -1,5 +1,6 @@
 //! One bounded public wait view for saved scans and authenticated local originals.
-use culprit_core::{Report, WaitCounterReport};
+use culprit_core::Report;
+use culprit_protocol::reports::wait_counter_report::WaitCounterReport;
 use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
 pub(super) fn attach(response: &mut Value, report: &Report) {
@@ -29,13 +30,14 @@ pub fn value(report: &WaitCounterReport) -> Value {
 #[cfg(test)]
 mod tests;
 
-pub fn captured(analysis: &crate::LocalWaitCounters) -> culprit_core::Result<Value> {
+pub fn captured(analysis: &crate::LocalWaitCounters) -> culprit_model::error::Result<Value> {
     let mut report = value(analysis.report());
     for entry in report["entries"].as_array_mut().into_iter().flatten() {
         let source =
-            entry["source"].as_str().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
-        let wait_type =
-            entry["wait_type"].as_str().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
+            entry["source"].as_str().ok_or_else(|| culprit_model::error_detail::DeliveryProblem::Integrity.error())?;
+        let wait_type = entry["wait_type"]
+            .as_str()
+            .ok_or_else(|| culprit_model::error_detail::DeliveryProblem::Integrity.error())?;
         let reference = analysis.reference(source, wait_type)?.key()?;
         entry["reference"] = json!(reference);
     }

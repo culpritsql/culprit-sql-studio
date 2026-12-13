@@ -6,26 +6,28 @@ use culprit_model::disclosure::QueryAccess;
 
 struct GrantedAccess;
 impl QueryAccess for GrantedAccess {
-    fn allows_original_sql(&self, _: &culprit_core::EngineId) -> bool {
+    fn allows_original_sql(&self, _: &culprit_model::EngineId) -> bool {
         true
     }
 }
 
 fn redacted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
 
 fn granted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::at_publication(engine, &GrantedAccess)
 }
 
 fn report() -> IndexConfigurationReport {
     let (description, records) = index_configuration_evidence(IndexConfigurationCase::Partial);
     let coverage = &description.observation.snapshot().unwrap().sources[0];
-    let source = culprit_core::SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+    let source = culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     };

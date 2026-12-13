@@ -1,4 +1,4 @@
-use super::{creates_index_for_grammar, creates_unfiltered_index_for_grammar};
+use culprit_model::sql::{creates_index_for_grammar, creates_unfiltered_index_for_grammar};
 
 #[test]
 fn creates_index_matches_legacy_entry() {

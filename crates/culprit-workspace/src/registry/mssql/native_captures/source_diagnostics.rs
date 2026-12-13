@@ -1,7 +1,11 @@
 //! Owned-fixture observation only: delegates the same source and structurally checks rows with its real lease.
+
 use crate::collector::analytical::test_support::native_capture;
-use culprit_core::engine_ids;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::DefinitionPayload};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{NativeRecordIdentity, SourceShutdown, TelemetryStream};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 

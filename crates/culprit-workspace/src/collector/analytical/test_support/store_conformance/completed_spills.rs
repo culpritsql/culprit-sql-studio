@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
 pub async fn completed_spill_and_definition_rows_keep_original_proofs_without_implicit_recovery<

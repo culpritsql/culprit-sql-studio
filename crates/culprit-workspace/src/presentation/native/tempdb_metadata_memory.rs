@@ -1,6 +1,7 @@
 //! The archive text renderer uses the same canonical native points and words as the SDK and local MCP action.
 use super::{SourceQualification, Summary, render_summary};
-use culprit_core::{TempdbMetadataMemoryEntry, TempdbMetadataMemoryReport, format, t};
+use culprit_core::{TempdbMetadataMemoryEntry, TempdbMetadataMemoryReport};
+use culprit_model::{format, t};
 
 pub fn tempdb_metadata_memory(report: &TempdbMetadataMemoryReport) -> String {
     let mut rendered = render_summary(

@@ -1,8 +1,6 @@
 use super::{
-    CachedRuntimeMetric, CachedRuntimeReadOrigin, CaptureIdentity, CollectionDescription, CompletedSpillEvidence,
-    CompletedSpillRecord, DefinitionPayload, MssqlCachedDefinition, MssqlCachedPayload, NativeIdentity,
-    PayloadUnavailable, SourceObservation, SourcePartition, StateSourceCoverage, StatementOrigin, TelemetryRecord,
-    cached_statement_read_id, digest, explain,
+    CachedRuntimeMetric, CachedRuntimeReadOrigin, CollectionDescription, CompletedSpillEvidence, CompletedSpillRecord,
+    MssqlCachedDefinition, MssqlCachedPayload, SourceObservation, TelemetryRecord, cached_statement_read_id, explain,
 };
 use crate::CompletedSpillReport;
 use crate::telemetry::MssqlDataset;
@@ -12,10 +10,18 @@ use crate::telemetry::{
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::identity::{CaptureRevision, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::time::SourceContinuity;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    workload::StatementOrigin,
+};
 use culprit_mssql::plan_cache::runtime::{
     CachedCounterDistribution, CachedStatementContext, CachedStatementIdentity, CachedStatementRuntime,
 };
 use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::SourcePartition;
 use std::collections::BTreeMap;
 
 pub(crate) struct Evidence {
@@ -42,7 +48,7 @@ impl Evidence {
             executions: Some("17".into()),
             counters,
             last_execution_without_offset: Some("1900-01-01T00:00:00.003".into()),
-            reset: crate::ResetMarker::Unknown,
+            reset: culprit_model::time::ResetMarker::Unknown,
         };
         let row = TelemetryRecord::Operational(crate::Observation::sample(
             "native-cache",
@@ -62,10 +68,10 @@ impl Evidence {
                 source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
                 native_sha256: Some(digest(raw.as_bytes())),
                 payload: {
-                    let engine_id = crate::engine_ids::MSSQL;
+                    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
                     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
-                    crate::telemetry::DefinitionPayload::sql_with_grammar(raw, owner.grammar())
+                    culprit_model::plan::DefinitionPayload::sql_with_grammar(raw, owner.grammar())
                 },
             },
             estimated_plan: MssqlCachedPayload {
@@ -91,8 +97,13 @@ impl Evidence {
         )
     }
     fn new(dataset: SnapshotDataset, records: Vec<TelemetryRecord>) -> Self {
-        let mut database =
-            crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "fixture.invalid", 1433, None);
+        let mut database = culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "db",
+            "fixture.invalid",
+            1433,
+            None,
+        );
         database.incarnation = Some("native-database-incarnation".into());
         let source = CollectionDescription {
             target: database.into(),
@@ -100,7 +111,7 @@ impl Evidence {
             continuity: SourceContinuity::Unverified,
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: crate::engine_ids::MSSQL,
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-namespace"),
                     native: NativeIdentity::new("native-member"),

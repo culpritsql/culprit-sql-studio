@@ -1,10 +1,14 @@
 //! Shared owned-loopback admission and actual collector receipts; fixture-specific writers live elsewhere.
+
 use super::Factory;
 use crate::collector::capture::collect;
 use crate::collector::capture::collect_once;
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
-use culprit_core::{ConnectionSpec, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::plan::digest;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{CollectionStatus, DiagnosticEvidenceRef, OutboxLimits, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(super) use culprit_postgres_provider::native_test_support::{owner, specification};
@@ -116,7 +120,7 @@ impl Captured {
         DiagnosticOriginalEvidence::new(self.source(), &references[0].capture_ref(), &rows).unwrap()
     }
 
-    pub(super) fn census(&self) -> culprit_core::SessionCensusReport {
+    pub(super) fn census(&self) -> culprit_protocol::reports::session_census_report::SessionCensusReport {
         let original = self
             .records
             .iter()

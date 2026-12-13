@@ -1,5 +1,10 @@
 use super::*;
+use culprit_model::{error_detail::CollectionStop, identity::NativeIdentity, runtime_measurement::RuntimeMetricKey};
 use culprit_mssql::query_store::waits::semantics as wait_semantics;
+use culprit_protocol::{
+    QueryExecutionPopulation, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, SourcePartition,
+    SourceShutdown, TelemetryStream, wait_semantics::WaitCaptureState,
+};
 
 #[tokio::test]
 async fn readable_secondary_exports_exact_native_history_without_claiming_local_capture_when_read_only() {

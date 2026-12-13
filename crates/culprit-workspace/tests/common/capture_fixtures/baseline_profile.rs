@@ -1,11 +1,10 @@
 //! A structural expectation for guard tests. It authenticates no cost, source or built-in approval.
-use {
-    super::{
-        CollectionRequest, LocalResourceReadScope, NativeReadContext, RecipeCostScope, RecipePurpose, RecipeSelector,
-        SourceProfileAdmission, SourceReadExecutionScope, digest,
-    },
-    crate::capture_fixtures::investigations::investigation_fixture,
+use super::{
+    CollectionRequest, RecipeCostScope, RecipePurpose, RecipeSelector, SourceProfileAdmission, SourceReadExecutionScope,
 };
+use crate::capture_fixtures::investigations::investigation_fixture;
+use culprit_model::plan::digest;
+use culprit_protocol::{LocalResourceReadScope, NativeReadContext};
 pub fn baseline_profile_expectation(
     request: &CollectionRequest,
     context: &NativeReadContext,

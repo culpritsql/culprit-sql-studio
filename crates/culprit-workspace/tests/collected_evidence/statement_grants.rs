@@ -1,8 +1,16 @@
 use super::*;
+use culprit_model::{
+    CaptureIdentity,
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::SharedResourceKind,
+    native_counters::{CounterUnit, NativeCounterSample},
+};
+use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 
-use culprit_core::{SourceState, collected_resource_analysis::CollectedStatementGrantAnalysis};
+use culprit_core::collected_resource_analysis::CollectedStatementGrantAnalysis;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::coverage::SourceState;
 use culprit_workspace::capture_fixtures::statement_grants::StatementGrantCase;
 use culprit_workspace::collected_resources;
 
@@ -142,7 +150,7 @@ async fn wrong_dataset_family_subject_partition_or_native_fact_is_not_cached_gra
     let wrong = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
     assert_eq!(
         collected_resources::statement_grants(&wrong).unwrap_err().detail,
-        Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)),
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)),
     );
     for change in 0..4 {
         let (mut source, mut records) = culprit_workspace::capture_fixtures::statement_grants::statement_grant_evidence(
@@ -175,7 +183,7 @@ async fn wrong_dataset_family_subject_partition_or_native_fact_is_not_cached_gra
                     "unrelated-native-counter",
                     1,
                     CounterUnit::Count,
-                    culprit_core::MeasurementScope::Database,
+                    culprit_model::MeasurementScope::Database,
                     "unrelated_native_view",
                     "native_value",
                 ));
@@ -186,7 +194,7 @@ async fn wrong_dataset_family_subject_partition_or_native_fact_is_not_cached_gra
         let expected = if change <= 1 { DeliveryProblem::UnsupportedSchema } else { DeliveryProblem::Integrity };
         assert_eq!(
             collected_resources::statement_grants(&wrong).unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Delivery(expected)),
+            Some(culprit_model::error::ErrorDetail::Delivery(expected)),
             "case {change}",
         );
     }
@@ -203,5 +211,5 @@ fn a_foreign_engine_target_cannot_be_exported_under_the_original_native_cache_me
     source.target = shared.target;
     assert!(!source.partition_is_consistent());
     let error = ExportedRecord::new(&source, &capture, records[0].clone()).unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
 }

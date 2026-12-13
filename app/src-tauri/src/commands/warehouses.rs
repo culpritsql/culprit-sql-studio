@@ -1,9 +1,15 @@
 //! Archive capability: typed metadata plus source-free evidence reads, one existing request owner per window.
+
 use super::localization::AppLang;
 use super::presentation::granted;
 use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
 use crate::requests;
 use culprit_core::*;
+use culprit_model::error::Result;
+use culprit_protocol::{
+    PublishedResourceRequest, PublishedResourceSelector, WarehouseArtifactQuery, WarehouseFleetReport,
+    WarehouseFleetRequest, WarehouseWindowQuery,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use tauri::State;
 pub(crate) struct WarehouseRequests(requests::WindowRequests);

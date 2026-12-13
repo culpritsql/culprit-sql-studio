@@ -1,6 +1,5 @@
 //! Pure projection of non-query window telemetry captures (resources, waits, activity, deadlocks, replication,
 //! storage, memory clerks, memory grants, spills, scheduled jobs, and schema catalogs).
-use crate::WindowNativeClock;
 use crate::evidence::EvidenceCapture;
 use crate::retained_synthesis::collected_evidence::native_operations::{NativeMeaning, QualifiedWindowProjection};
 use crate::telemetry::TelemetryRecord;
@@ -8,14 +7,17 @@ use crate::warehouse_projection::BuiltinWarehouseProjection;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::original_projection::{admit_captures_in, references::from_capture};
 use culprit_model::Result;
+use culprit_protocol::WindowNativeClock;
 use culprit_protocol::{DiagnosticCaptureRef, WarehouseProjection};
 
 use crate::{
-    MeasurementScope, ResetMarker, ResourceSample, WindowActivityPoint, WindowJobsPoint, WindowMemoryClerkPoint,
-    WindowReplicationPoint, WindowResourceCapture, WindowSchemaCatalog, WindowStoragePoint, WindowTelemetry,
-    WindowWaitDelta, WindowWaitInterval,
-    telemetry::{ActivityWaitOwner, SnapshotDataset, TelemetryCollection, WaitCounterObservation},
+    ResourceSample, WindowActivityPoint, WindowJobsPoint, WindowMemoryClerkPoint, WindowReplicationPoint,
+    WindowResourceCapture, WindowSchemaCatalog, WindowStoragePoint, WindowTelemetry, WindowWaitDelta,
+    WindowWaitInterval,
+    telemetry::{SnapshotDataset, TelemetryCollection},
 };
+use culprit_model::{MeasurementScope, time::ResetMarker};
+use culprit_protocol::{ActivityWaitOwner, wait_semantics::WaitCounterObservation};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_WAIT_DELTAS_PER_INTERVAL: usize = 32;
@@ -254,7 +256,7 @@ pub(super) fn project(
             && source
                 .observation
                 .snapshot()
-                .is_some_and(|snap| snap.dataset.stream() == crate::telemetry::TelemetryStream::WaitCounterSamples)
+                .is_some_and(|snap| snap.dataset.stream() == culprit_protocol::TelemetryStream::WaitCounterSamples)
             && let WindowNativeClock::Observation { from, until } | WindowNativeClock::Interval { from, until } =
                 &native_clock
         {

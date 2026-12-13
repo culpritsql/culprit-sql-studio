@@ -1,9 +1,7 @@
 //! MariaDB rides on the MySQL engine: the same checks, in MariaDB's words and syntax, on the MariaDB demo scan.
 
-use culprit_core::{
-    Capability, DeadlockReport, Finding, MeasurementScope, Report, Setting, Severity, SnapshotDraft as Snapshot,
-    WaitStat,
-};
+use culprit_core::{Finding, Report, SnapshotDraft as Snapshot, WaitStat};
+use culprit_model::{Capability, MeasurementScope, Severity, catalog::Setting, deadlock::DeadlockReport};
 
 fn snapshot() -> Snapshot {
     let path = format!("{}/../../fixtures/mariadb-demo.report.json", env!("CARGO_MANIFEST_DIR"));
@@ -68,7 +66,7 @@ fn findings_use_mariadb_words_and_syntax() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -144,7 +142,7 @@ fn without_performance_schema_the_slow_log_is_offered_first() {
     logged.server.capabilities.retain(|c| *c != Capability::PerformanceSchema);
     if let Some(w) = logged.workload.as_mut() {
         w.source = "slow query log".into();
-        w.kind = Some(culprit_core::WorkloadKind::SlowLog);
+        w.kind = Some(culprit_model::WorkloadKind::SlowLog);
         w.windowed = true;
     }
     // Neither a nonzero threshold nor its current zero value establishes complete historical capture.

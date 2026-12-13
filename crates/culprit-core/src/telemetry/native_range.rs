@@ -1,8 +1,7 @@
 //! Native source qualification for the protocol's range framework.
-use super::{
-    CollectionDescription, CollectionTarget, DiagnosticInvestigationLineage, ReadWorkMetrics, Result, TelemetryStream,
-};
+use super::{CollectionDescription, DiagnosticInvestigationLineage, ReadWorkMetrics, Result};
 use culprit_protocol::StreamAdvance;
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NativeRange;

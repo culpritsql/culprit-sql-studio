@@ -1,15 +1,19 @@
 use super::admit_explanation;
 use crate::SnapshotDraft as Snapshot;
 
-pub(crate) fn explain(snapshot: &mut Snapshot, engine: crate::EngineAccess) -> Option<crate::CompilationReport> {
+pub(crate) fn explain(
+    snapshot: &mut Snapshot,
+    engine: culprit_model::engine_access::EngineAccess,
+) -> Option<crate::CompilationReport> {
     let captured = crate::facts::mssql::query_compilation(snapshot)?;
     let mut source = snapshot.sources.iter().find(|source| *source.source == *captured.source).cloned();
     // The source can also expose database-wide totals. The validated point independently establishes its own
     // selected row set, including an empty one; a failed or partial read is never upgraded by that projection.
     if captured.observations.is_empty()
-        && let Some(source) = source.as_mut().filter(|source| source.state == crate::SourceState::Collected)
+        && let Some(source) =
+            source.as_mut().filter(|source| source.state == culprit_model::coverage::SourceState::Collected)
     {
-        source.state = crate::SourceState::Empty;
+        source.state = culprit_model::coverage::SourceState::Empty;
     }
     let result = if captured.is_valid() && captured.fits_database(&snapshot.database_identity()) {
         let rows: Vec<_> = captured.observations.iter().collect();
@@ -27,8 +31,8 @@ pub(crate) fn explain(snapshot: &mut Snapshot, engine: crate::EngineAccess) -> O
             Ok(report)
         })
     } else {
-        Err(crate::Error::invalid(crate::t!("view.compilation.invalid")))
+        Err(culprit_model::error::Error::invalid(culprit_model::t!("view.compilation.invalid")))
     };
     let source_id = captured.source.clone();
-    admit_explanation(snapshot, source_id, crate::message!("view.compilation.invalid"), result)
+    admit_explanation(snapshot, source_id, culprit_model::message!("view.compilation.invalid"), result)
 }

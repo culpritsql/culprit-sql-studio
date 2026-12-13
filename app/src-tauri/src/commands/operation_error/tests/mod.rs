@@ -1,7 +1,9 @@
 use super::*;
 use crate::commands::{activity::read_live, editor::run_read_or_statement, reports::scan_report};
-use culprit_core::error::{DatabaseCode, DatabaseFailure};
-use culprit_core::{AuthKind, ErrorCode, ProviderAcquisitionReport};
+use culprit_core::ProviderAcquisitionReport;
+use culprit_model::error::{DatabaseCode, DatabaseFailure};
+use culprit_model::{AuthKind, error::ErrorCode};
+use culprit_model::{error::Error, reports::provider_acquisition::ProbeOutcome};
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use serde_json::Value;
 use std::{path::Path, sync::Arc};
@@ -41,9 +43,9 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
     std::fs::create_dir(&directory).unwrap();
     let workspace = Workspace::open_in(&directory, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             ProviderRegistration::new(
-                culprit_core::engine_ids::POSTGRES,
+                culprit_portable_roster::engine_ids::POSTGRES,
                 Arc::new(|_, _| Err(database_failure())),
                 ProviderConstructionPolicy::DeferredNativeWork,
                 Vec::new(),
@@ -97,7 +99,7 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
 
 #[tokio::test]
 async fn desktop_fenced_rescan_explains_the_original_target_after_an_in_place_edit() {
-    use culprit_core::telemetry::CollectionStop;
+    use culprit_model::error_detail::CollectionStop;
     use culprit_workspace::{CurrentRecoveryTarget, RecoveryLabel, ScanRecoveryRoute, store::Store};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -114,9 +116,9 @@ async fn desktop_fenced_rescan_explains_the_original_target_after_an_in_place_ed
     let calls = factories.clone();
     let ws = Workspace::open_in(&directory, Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             ProviderRegistration::new(
-                culprit_core::engine_ids::POSTGRES,
+                culprit_portable_roster::engine_ids::POSTGRES,
                 Arc::new(move |_, _| {
                     if calls.fetch_add(1, Ordering::SeqCst) == 0 {
                         return Err(CollectionStop::CancellationUnconfirmed.error());

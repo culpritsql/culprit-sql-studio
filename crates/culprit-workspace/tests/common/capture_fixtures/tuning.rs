@@ -1,12 +1,17 @@
 //! Synthetic native tuning facts for physical schema and receipt conformance, without an SDK decoder or native work.
 use super::{
-    CollectionDescription, DefinitionPayload, ExportedRecord, NativeForcedPlan, NativeQueryHint,
-    NativeTuningRecommendation, PayloadUnavailable, RowReceipt, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TuningFact, TuningObservation,
-    TuningPlanStatistics, digest,
+    CollectionDescription, ExportedRecord, NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, RowReceipt,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, TuningFact, TuningObservation,
+    TuningPlanStatistics,
 };
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{QueryStoreScope, source_id};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::SourcePartition;
 use serde_json::{Map, Value};
 
 pub fn tuning_scope_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -76,7 +81,7 @@ pub fn tuning_scope_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) 
     let source = CollectionDescription {
         partition: SourcePartition::Target,
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "fixture",
             "fixture.invalid",
             1433,
@@ -168,7 +173,7 @@ pub fn tuning_evidence_cases() -> Vec<(TuningCase, CollectionDescription, Vec<Te
 }
 
 pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     if matches!(case, TuningCase::LocalForcedPlan | TuningCase::LocalForcedRecovery) {
         let (_, mut records) = tuning_evidence(if case == TuningCase::LocalForcedRecovery {
             TuningCase::LargeDefinition
@@ -251,7 +256,7 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
     value.recommended.aborted = Some("9007199254740992".into());
     value.script = DefinitionPayload::sql_with_grammar(
         "EXEC sys.sp_query_store_force_plan @query_id=3, @plan_id=8",
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
     records.push(TelemetryRecord::Tuning(TuningObservation {
         source: source_id::TUNING_OPTIONS.into(),
@@ -273,7 +278,7 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
                 scope: QueryStoreScope::ReplicaGroup { id: "7".into() },
                 hint: DefinitionPayload::sql_with_grammar(
                     "OPTION(MAXDOP 1)",
-                    roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+                    roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
                 ),
                 failures: "0".into(),
                 last_failure_reason: None,
@@ -313,7 +318,7 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
             );
             value.script = DefinitionPayload::sql_with_grammar(
                 &script,
-                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+                roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
             );
         }
         TuningCase::Empty | TuningCase::UnavailableSource => records.clear(),

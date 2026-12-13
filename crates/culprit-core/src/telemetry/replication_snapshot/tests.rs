@@ -2,13 +2,15 @@ use super::{
     CollectionDescription, ObservationReadContext, ReplicationObservation, ReplicationSnapshot, SnapshotDataset,
     SourceObservation, StateSourceCoverage,
 };
-use crate::telemetry::{
-    CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet, NativeReplicationSample, ReplicationFact,
-    StateSnapshotDescription,
-};
-use crate::{DatabaseIdentity, ErrorCode};
-use crate::{MeasurementScope, SourceState};
+use crate::telemetry::{ReplicationFact, StateSnapshotDescription};
+use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_model::{NativeIdentity, SourceContinuity};
+use culprit_model::{error::ErrorCode, identity::DatabaseIdentity};
+use culprit_model::{
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    replication::NativeReplicationSample,
+    runtime_measurement::MeasurementValue,
+};
 use culprit_protocol::SourcePartition;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -54,7 +56,14 @@ fn snapshot() -> ReplicationSnapshot {
 
 fn source() -> CollectionDescription {
     CollectionDescription {
-        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "db", "owned.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "db",
+            "owned.invalid",
+            5432,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         source: "replication-state".into(),
         continuity: SourceContinuity::Unverified,

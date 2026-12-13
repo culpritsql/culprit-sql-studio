@@ -1,7 +1,18 @@
 use super::inspection;
-use culprit_core::{engine_ids, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::SourceContinuity,
+    workload::StatementOrigin,
+};
 use culprit_pgwire::rows::Row;
+use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::native_test_support::statement_rows::{metadata, row};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 use inspection::statements::{definition, validate_guarded_definition};
 #[test]
 fn builtin_statement_definition_decoder_keeps_its_source_id_for_partial_missing_and_oversized_payloads() {

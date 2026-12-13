@@ -2,10 +2,15 @@ use super::*;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_evidence;
 use culprit_core::{
-    PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitTaskReference, SourceState,
-    telemetry::*,
+    PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitTaskReference, telemetry::*,
 };
+use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
+use culprit_model::{
+    identity::NativeIdentity,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    t,
+};
 
 fn report(sql: DefinitionPayload) -> PageWaitReport {
     let (source, _) = page_writer_evidence(PageWriterCase::TargetWriter);
@@ -52,8 +57,8 @@ fn task_report(sql: DefinitionPayload) -> PageWaitReport {
         observation_key: "private-later-task-reference".into(),
         request_key: original.request.clone(),
         task: Some(PageWaitTaskReference { task_address: "0000000000000001".into(), execution_context_id: 1 }),
-        resource: culprit_core::ObservedWaitResource {
-            kind: culprit_core::WaitResourceKind::MemoryPage,
+        resource: culprit_model::wait_resources::ObservedWaitResource {
+            kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
             native: NativeIdentity::new("5:1:84"),
         },
         recorded_request: Some(PageWaitRecordedRequest {
@@ -76,7 +81,10 @@ fn task_report(sql: DefinitionPayload) -> PageWaitReport {
 fn an_empty_current_capture_keeps_recorded_sql_client_and_time_without_native_proof_details() {
     let report = report(DefinitionPayload::sql_with_grammar(
         "SELECT * FROM dbo.recorded_waiter WHERE id = 8765",
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     ));
     let incident = report.recorded_incident.as_ref().unwrap();
     let output = page_waits(&report);
@@ -114,7 +122,10 @@ fn every_recorded_sql_unavailability_stays_explicit_without_a_fallback_statement
 fn absent_authenticated_originals_do_not_create_recorded_context_or_sql() {
     let mut report = report(DefinitionPayload::sql_with_grammar(
         "SELECT * FROM dbo.recorded_waiter",
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     ));
     report.recorded_incident = None;
     let output = page_waits(&report);
@@ -127,7 +138,10 @@ fn absent_authenticated_originals_do_not_create_recorded_context_or_sql() {
 fn recorded_excerpt_and_client_values_are_bounded_and_terminal_control_text_is_escaped() {
     let mut report = report(DefinitionPayload::sql_with_grammar(
         &format!("SELECT {}[最終列] FROM dbo.hidden_tail", "[列], ".repeat(200)),
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     ));
     report.recorded_incident.as_mut().unwrap().client.as_mut().unwrap().application =
         Some(format!("label\n\x1b[31m{}", "x".repeat(500)));
@@ -144,7 +158,10 @@ fn recorded_excerpt_and_client_values_are_bounded_and_terminal_control_text_is_e
 fn task_sql_uses_its_earlier_context_without_borrowing_a_resource_or_exposing_private_receipts() {
     let report = task_report(DefinitionPayload::sql_with_grammar(
         "SELECT earlier_marker FROM dbo.orders WHERE customer = 8821",
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     ));
     let context = report.entries[0].recorded_request.as_ref().unwrap();
     let output = page_waits(&report);
@@ -185,7 +202,10 @@ fn earlier_task_unavailability_is_preserved_without_a_fallback_statement() {
 fn task_request_output_preserves_common_count_and_unicode_detail_limits() {
     let mut report = task_report(DefinitionPayload::sql_with_grammar(
         &format!("SELECT {}[最終列] FROM hidden_sql_tail", "[列], ".repeat(200)),
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     ));
     let mut entry = report.entries.remove(0);
     let request = entry.recorded_request.as_mut().unwrap();

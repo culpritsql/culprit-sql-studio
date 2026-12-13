@@ -1,7 +1,9 @@
 //! Exercise the actual finite roster with a genuine existing question and its original receipts.
+
 use super::*;
 use crate::capture_fixtures::current_execution_profile::ExecutionProfileCase;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_fixture;
+use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 
 #[test]
 fn declared_child_refusals_never_remove_the_existing_primary_roster() {

@@ -1,11 +1,15 @@
 //! A plan's structural observations, checked against the scan's catalog and measured workload. The shape remains
 //! visible when cheap or historical; urgency and executable changes require current supporting evidence.
 
+use culprit_check_kit::predicate_columns::predicate_columns;
+
 use crate::analysis::plan_presentation::PlanInput;
-use crate::{CheckPlans, EngineAccess, Plan, QueryStat, SnapshotDraft as Snapshot};
+use crate::{QueryStat, SnapshotDraft as Snapshot};
+use culprit_model::engine_access::{CheckPlans, EngineAccess};
 use culprit_model::{Severity, t};
 use culprit_model::{i18n::ReportText, message};
 use culprit_plans::insights::{PlanInsight, PlanInsights};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 use crate::analysis::{indexes::*, support::*};
 
@@ -13,7 +17,7 @@ pub fn annotate_admitted_plans(
     snapshot: &mut Snapshot,
     engine: EngineAccess,
     plans: CheckPlans<'_>,
-) -> crate::Result<()> {
+) -> culprit_model::error::Result<()> {
     annotate_admitted_plans_with_policies(snapshot, engine, plans, crate::engines::builtin_analysis_policies())
 }
 
@@ -22,22 +26,25 @@ pub fn annotate_admitted_plans_with_policies(
     engine: EngineAccess,
     plans: CheckPlans<'_>,
     policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
-) -> crate::Result<()> {
+) -> culprit_model::error::Result<()> {
     annotate(snapshot, Some((engine, plans)), policies)
 }
 
-pub(crate) fn plan_input<'a>(plan: &'a Plan, plans: Option<CheckPlans<'_>>) -> crate::Result<PlanInput<'a>> {
+pub(crate) fn plan_input<'a>(
+    plan: &'a Plan,
+    plans: Option<CheckPlans<'_>>,
+) -> culprit_model::error::Result<PlanInput<'a>> {
     if let Some(view) = plans.map(|plans| plans.plan_view(plan)).transpose()?.flatten() {
         return Ok(PlanInput::from_view(view));
     }
-    Err(crate::EngineRefusal::InvalidSource.into())
+    Err(culprit_model::EngineRefusal::InvalidSource.into())
 }
 
 fn annotate(
     snapshot: &mut Snapshot,
     admitted: Option<(EngineAccess, CheckPlans<'_>)>,
     policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
-) -> crate::Result<()> {
+) -> culprit_model::error::Result<()> {
     let plans = admitted.map(|(_, plans)| plans);
     let engine = admitted.map(|(engine, _)| engine);
     let readings: Vec<_> = snapshot
@@ -53,11 +60,11 @@ fn annotate(
                         reads.map(|reads| (q, reads)),
                         Some(&insights),
                     )?;
-                    Ok::<_, crate::Error>((insights, view))
+                    Ok::<_, culprit_model::error::Error>((insights, view))
                 })
                 .transpose()
         })
-        .collect::<crate::Result<_>>()?;
+        .collect::<culprit_model::error::Result<_>>()?;
     if let Some(w) = &mut snapshot.workload {
         for (q, reading) in w.queries.iter_mut().zip(readings) {
             if let (Some(p), Some((insights, view))) = (&mut q.plan, reading) {
@@ -76,14 +83,22 @@ fn annotate(
     Ok(())
 }
 
-pub fn present_retained_plan_in(plan: &mut Plan, note: &str, policy: crate::PlanPolicy) -> crate::Result<()> {
+pub fn present_retained_plan_in(
+    plan: &mut Plan,
+    note: &str,
+    policy: culprit_model::PlanPolicy,
+) -> culprit_model::error::Result<()> {
     let input = PlanInput::from_view(crate::engines::PlanView::open(plan, policy)?);
     let insights = retained_insights(input, note);
     let view = crate::analysis::plan_presentation::project_in(input, None, Some(&insights))?;
     store_presentation(plan, insights, view)
 }
 
-fn store_presentation(plan: &mut Plan, insights: PlanInsights, view: crate::plan_view::PlanView) -> crate::Result<()> {
+fn store_presentation(
+    plan: &mut Plan,
+    insights: PlanInsights,
+    view: culprit_model::plan::view::PlanView,
+) -> culprit_model::error::Result<()> {
     culprit_checks::plan_advice::store_presentation(plan, insights, view)
 }
 
@@ -204,10 +219,11 @@ fn qualify_catalog_insight(
     let request = match &i.rule {
         rule if plan_policy.missing_index_hint_rule.as_ref() == Some(rule) => i.index_hint.as_ref().and_then(|hint| {
             let (schema, table) = crate::analysis::indexes::relation_target(snapshot, hint.target.as_ref()?)?;
-            let columns = |items: &[crate::SqlIdent]| items.iter().map(|column| column.as_str().to_owned()).collect();
+            let columns =
+                |items: &[culprit_model::SqlIdent]| items.iter().map(|column| column.as_str().to_owned()).collect();
             Some((schema, table, columns(&hint.equality), columns(&hint.inequality), columns(&hint.include)))
         }),
-        rule if *rule == crate::PortablePlanRule::ScanFilter.id() => {
+        rule if *rule == culprit_model::PortablePlanRule::ScanFilter.id() => {
             i.nodes.first().and_then(|id| plan.nodes().into_iter().find(|n| n.id == *id)).and_then(|n| {
                 let (s, t) = plan_target(snapshot, input.policy().plan, n)?;
                 let combined = culprit_checks::plan_advice::scan_filter_predicate(n)?;
@@ -262,7 +278,7 @@ fn qualify_catalog_insight(
     if fixed.fix.sql.is_none() && fixed.widens.is_some() {
         i.severity = Severity::Low;
         let object = format!("{schema}.{table}");
-        i.title = if i.rule == crate::plan::PortablePlanRule::ScanFilter.id() {
+        i.title = if i.rule == culprit_model::PortablePlanRule::ScanFilter.id() {
             t!("view.plan_advice.index.matched_scan", table = object)
         } else {
             t!("view.plan_advice.index.matched_request", table = object)
@@ -286,7 +302,7 @@ fn lookup_advice(
     plan: &Plan,
     i: &mut PlanInsight,
     engine: Option<EngineAccess>,
-    policy: crate::PlanPolicy,
+    policy: culprit_model::PlanPolicy,
 ) {
     let nodes = plan.nodes();
     let Some(lookup) = i.nodes.first().and_then(|id| nodes.iter().find(|n| n.id == *id)) else { return };
@@ -326,7 +342,7 @@ fn lookup_advice(
             .iter()
             .skip(1)
             .filter_map(|id| nodes.iter().find(|n| n.id == *id))
-            .filter_map(|n| n.names.index.as_ref().map(crate::SqlIdent::as_str))
+            .filter_map(|n| n.names.index.as_ref().map(culprit_model::SqlIdent::as_str))
             .find_map(|name| {
                 snapshot.indexes.iter().find(|ix| {
                     ix.schema.eq_ignore_ascii_case(&schema)
@@ -351,8 +367,8 @@ fn lookup_advice(
 #[cfg(test)]
 mod tests {
     use super::{PlanInsights, Severity, Snapshot, lookup_advice};
-    use crate::{NodeKind, PlanIndexHint};
     use culprit_model::EngineId;
+    use culprit_model::plan::{NodeKind, PlanIndexHint};
 
     fn workload(engine: EngineId, hours: f64, mean: f64) -> Snapshot {
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
@@ -406,14 +422,18 @@ mod tests {
 
     #[test]
     fn cheap_plans_keep_the_scaling_concern_without_current_incident_urgency() {
-        for engine in [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL] {
+        for engine in [
+            culprit_portable_roster::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::MYSQL,
+        ] {
             for hours in [1.0, 24.0, 168.0, 720.0] {
                 let s = workload(engine.clone(), hours, 0.1);
                 let q = &s.queries()[0];
                 let p = q.plan.as_ref().unwrap();
                 assert!(
                     !{
-                        let plan: &crate::Plan = p;
+                        let plan: &culprit_portable_roster::BuiltinPlan = p;
                         let roster =
                             culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                         let view = crate::engines::PlanView::resolve(plan, &roster).unwrap();
@@ -428,7 +448,7 @@ mod tests {
                 );
                 let reading = {
                     let snapshot: &crate::SnapshotDraft = &s;
-                    let plan: &crate::Plan = p;
+                    let plan: &culprit_portable_roster::BuiltinPlan = p;
                     assert_eq!(snapshot.server.engine, plan.engine);
                     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -437,7 +457,7 @@ mod tests {
                         snapshot,
                         q,
                         crate::analysis::plan_presentation::PlanInput::from_view(view),
-                        Some(crate::EngineAccess::admitted(owner)),
+                        Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
                     )
                 };
                 assert!(!reading.items.is_empty(), "a structural warning must remain visible");
@@ -450,12 +470,12 @@ mod tests {
 
     #[test]
     fn current_cost_can_justify_advice_and_once_only_work_remains_history() {
-        let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
+        let mut s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
         let read = |s: &Snapshot| {
             let q = &s.queries()[0];
             {
                 let snapshot: &crate::SnapshotDraft = s;
-                let plan: &crate::Plan = q.plan.as_ref().unwrap();
+                let plan: &culprit_portable_roster::BuiltinPlan = q.plan.as_ref().unwrap();
                 assert_eq!(snapshot.server.engine, plan.engine);
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -464,7 +484,7 @@ mod tests {
                     snapshot,
                     q,
                     crate::analysis::plan_presentation::PlanInput::from_view(view),
-                    Some(crate::EngineAccess::admitted(owner)),
+                    Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
                 )
             }
         };
@@ -477,7 +497,7 @@ mod tests {
 
     #[test]
     fn a_small_table_scan_keeps_growth_guidance_before_it_becomes_expensive() {
-        let mut s = workload(crate::engine_ids::MSSQL, 24.0, 0.1);
+        let mut s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 0.1);
         crate::analysis::plan_fixture::edit(
             s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap(),
             |fixture| {
@@ -490,7 +510,7 @@ mod tests {
         let q = &s.queries()[0];
         let reading = {
             let snapshot: &crate::SnapshotDraft = &s;
-            let plan: &crate::Plan = q.plan.as_ref().unwrap();
+            let plan: &culprit_portable_roster::BuiltinPlan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -499,7 +519,7 @@ mod tests {
                 snapshot,
                 q,
                 crate::analysis::plan_presentation::PlanInput::from_view(view),
-                Some(crate::EngineAccess::admitted(owner)),
+                Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
             )
         };
         assert!(
@@ -522,7 +542,7 @@ mod tests {
         assert!(
             {
                 let snapshot: &crate::SnapshotDraft = &s;
-                let plan: &crate::Plan = q.plan.as_ref().unwrap();
+                let plan: &culprit_portable_roster::BuiltinPlan = q.plan.as_ref().unwrap();
                 assert_eq!(snapshot.server.engine, plan.engine);
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -531,7 +551,7 @@ mod tests {
                     snapshot,
                     q,
                     crate::analysis::plan_presentation::PlanInput::from_view(view),
-                    Some(crate::EngineAccess::admitted(owner)),
+                    Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
                 )
             }
             .items
@@ -542,7 +562,7 @@ mod tests {
 
     #[test]
     fn current_index_coverage_and_large_payloads_override_an_old_hint() {
-        let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
+        let mut s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
         let fixture: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut index = fixture.indexes[0].clone();
         index.schema = "shop".into();
@@ -563,16 +583,16 @@ mod tests {
         crate::analysis::plan_fixture::edit(p, |plan| {
             plan.index_hints.push(PlanIndexHint {
                 target: crate::analysis::plan_fixture::relation("shop.orders"),
-                equality: vec![crate::SqlIdent::new("status").unwrap()],
+                equality: vec![culprit_model::SqlIdent::new("status").unwrap()],
                 inequality: vec![],
-                include: vec![crate::SqlIdent::new("payload").unwrap()],
+                include: vec![culprit_model::SqlIdent::new("payload").unwrap()],
                 impact_pct: 99.0,
             })
         });
         let q = &s.queries()[0];
         let reading = {
             let snapshot: &crate::SnapshotDraft = &s;
-            let plan: &crate::Plan = q.plan.as_ref().unwrap();
+            let plan: &culprit_portable_roster::BuiltinPlan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -581,7 +601,7 @@ mod tests {
                 snapshot,
                 q,
                 crate::analysis::plan_presentation::PlanInput::from_view(view),
-                Some(crate::EngineAccess::admitted(owner)),
+                Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
             )
         };
         let i = reading
@@ -596,7 +616,7 @@ mod tests {
         let q = &s.queries()[0];
         let reading = {
             let snapshot: &crate::SnapshotDraft = &s;
-            let plan: &crate::Plan = q.plan.as_ref().unwrap();
+            let plan: &culprit_portable_roster::BuiltinPlan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -605,7 +625,7 @@ mod tests {
                 snapshot,
                 q,
                 crate::analysis::plan_presentation::PlanInput::from_view(view),
-                Some(crate::EngineAccess::admitted(owner)),
+                Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
             )
         };
         let i = reading
@@ -630,13 +650,13 @@ mod tests {
 
     #[test]
     fn multiple_requests_for_one_operator_keep_the_selected_requests_keys() {
-        let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
+        let mut s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
         let p = s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
         for (key, impact_pct) in [("customer_id", 55.0), ("status", 95.0)] {
             crate::analysis::plan_fixture::edit(p, |plan| {
                 plan.index_hints.push(PlanIndexHint {
                     target: crate::analysis::plan_fixture::relation("shop.orders"),
-                    equality: vec![crate::SqlIdent::new(key).unwrap()],
+                    equality: vec![culprit_model::SqlIdent::new(key).unwrap()],
                     inequality: vec![],
                     include: vec![],
                     impact_pct,
@@ -646,7 +666,7 @@ mod tests {
         let q = &s.queries()[0];
         let found = {
             let snapshot: &crate::SnapshotDraft = &s;
-            let plan: &crate::Plan = q.plan.as_ref().unwrap();
+            let plan: &culprit_portable_roster::BuiltinPlan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -655,7 +675,7 @@ mod tests {
                 snapshot,
                 q,
                 crate::analysis::plan_presentation::PlanInput::from_view(view),
-                Some(crate::EngineAccess::admitted(owner)),
+                Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
             )
         };
         let hints: Vec<_> = found
@@ -687,12 +707,12 @@ mod tests {
 
     #[test]
     fn redaction_preserves_workload_priority_and_withheld_index_sql() {
-        let s = workload(crate::engine_ids::MSSQL, 24.0, 0.1);
+        let s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 0.1);
         let q = &s.queries()[0];
         let mut p = q.plan.clone().unwrap();
         let insights = {
             let snapshot: &crate::SnapshotDraft = &s;
-            let plan: &crate::Plan = &p;
+            let plan: &culprit_portable_roster::BuiltinPlan = &p;
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -701,12 +721,12 @@ mod tests {
                 snapshot,
                 q,
                 crate::analysis::plan_presentation::PlanInput::from_view(view),
-                Some(crate::EngineAccess::admitted(owner)),
+                Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
             )
         };
         crate::analysis::plan_fixture::edit(&mut p, |plan| plan.insights = Some(insights));
         let redacted = {
-            let plan: &crate::Plan = &p;
+            let plan: &culprit_portable_roster::BuiltinPlan = &p;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = crate::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::analysis::plan_presentation::redact_plan_in(view).unwrap()
@@ -719,18 +739,18 @@ mod tests {
 
     #[test]
     fn a_failed_index_source_is_unknown_not_evidence_that_no_index_exists() {
-        let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
-        s.server.capabilities.retain(|c| *c != crate::Capability::IndexUsage);
+        let mut s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
+        s.server.capabilities.retain(|c| *c != culprit_model::Capability::IndexUsage);
         s.sources.retain(|o| o.source != "indexes");
-        s.sources.push(crate::SourceOutcome {
-            source: crate::coverage::SourceId::parse("indexes").expect("a valid source identifier"),
-            state: crate::SourceState::Unavailable,
-            reason: Some(crate::LocalizedText::raw("Index definitions unavailable")),
+        s.sources.push(culprit_model::coverage::SourceOutcome {
+            source: culprit_model::SourceId::parse("indexes").expect("a valid source identifier"),
+            state: culprit_model::coverage::SourceState::Unavailable,
+            reason: Some(culprit_model::LocalizedText::raw("Index definitions unavailable")),
         });
         let q = &s.queries()[0];
         let found = {
             let snapshot: &crate::SnapshotDraft = &s;
-            let plan: &crate::Plan = q.plan.as_ref().unwrap();
+            let plan: &culprit_portable_roster::BuiltinPlan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -739,7 +759,7 @@ mod tests {
                 snapshot,
                 q,
                 crate::analysis::plan_presentation::PlanInput::from_view(view),
-                Some(crate::EngineAccess::admitted(owner)),
+                Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
             )
         };
         assert!(!found.items.is_empty());
@@ -749,7 +769,7 @@ mod tests {
 
     #[test]
     fn advisor_catalog_rows_are_distinct_from_captured_cardinality() {
-        let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
+        let mut s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
         let t = s.tables.iter_mut().find(|t| t.schema == "shop" && t.name == "orders").unwrap();
         t.rows = Some(2_000_000.0);
         let report = {
@@ -766,7 +786,7 @@ mod tests {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::analysis::index_advice_in(
                 report,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -780,7 +800,7 @@ mod tests {
     #[test]
     fn lookup_projection_uses_typed_columns_never_the_display_list() {
         let original: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
+        let mut s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
         let mut index = original.indexes.iter().find(|i| i.table == "orders" && !i.is_clustered).unwrap().clone();
         index.columns = vec!["status".into()];
         index.include.clear();
@@ -793,7 +813,7 @@ mod tests {
         let mut plan = q.plan.clone().unwrap();
         let mut insight = {
             let snapshot: &crate::SnapshotDraft = &s;
-            let plan: &crate::Plan = &plan;
+            let plan: &culprit_portable_roster::BuiltinPlan = &plan;
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -802,7 +822,7 @@ mod tests {
                 snapshot,
                 q,
                 crate::analysis::plan_presentation::PlanInput::from_view(view),
-                Some(crate::EngineAccess::admitted(owner)),
+                Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
             )
         }
         .items[0]
@@ -871,7 +891,7 @@ mod tests {
         let q = &s.queries()[0];
         {
             let snapshot: &crate::SnapshotDraft = s;
-            let plan: &crate::Plan = q.plan.as_ref().unwrap();
+            let plan: &culprit_portable_roster::BuiltinPlan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -880,7 +900,7 @@ mod tests {
                 snapshot,
                 q,
                 crate::analysis::plan_presentation::PlanInput::from_view(view),
-                Some(crate::EngineAccess::admitted(owner)),
+                Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
             )
         }
     }
@@ -890,22 +910,22 @@ mod tests {
         crate::analysis::plan_fixture::edit(p, |plan| {
             plan.index_hints.push(PlanIndexHint {
                 target: crate::analysis::plan_fixture::relation(table),
-                equality: equality.iter().map(|c| crate::SqlIdent::new(*c).unwrap()).collect(),
+                equality: equality.iter().map(|c| culprit_model::SqlIdent::new(*c).unwrap()).collect(),
                 inequality: vec![],
-                include: include.iter().map(|c| crate::SqlIdent::new(*c).unwrap()).collect(),
+                include: include.iter().map(|c| culprit_model::SqlIdent::new(*c).unwrap()).collect(),
                 impact_pct: 90.0,
             })
         });
     }
 
-    fn edit_root(s: &mut Snapshot, edit: impl FnOnce(&mut crate::PlanNode)) {
+    fn edit_root(s: &mut Snapshot, edit: impl FnOnce(&mut culprit_model::plan::PlanNode)) {
         let plan = s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
         crate::analysis::plan_fixture::edit(plan, |plan| edit(&mut plan.root));
     }
 
     /// `shop.orders` with an index on `status` and a `payload` column too large to copy into one.
     fn indexed_with_payload() -> Snapshot {
-        let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
+        let mut s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
         let fixture: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut index = fixture.indexes.iter().find(|i| i.table == "orders" && !i.is_clustered).unwrap().clone();
         index.name = "ix_orders_status".into();
@@ -924,11 +944,11 @@ mod tests {
     // What a plan reading says of a cheap statement, one that ran once, and a scan of a small table, word for word.
     #[test]
     fn plan_readings_say_what_the_workload_establishes_in_english() {
-        let mut out = vec![said(&read(&workload(crate::engine_ids::MSSQL, 24.0, 0.1)))];
-        let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
+        let mut out = vec![said(&read(&workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 0.1)))];
+        let mut s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
         s.workload.as_mut().unwrap().queries[0].executions = 1.0;
         out.push(said(&read(&s)));
-        let mut s = workload(crate::engine_ids::MSSQL, 24.0, 0.1);
+        let mut s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 0.1);
         edit_root(&mut s, |n| {
             (n.table_rows, n.rows_read, n.est_rows) = (Some(200.0), Some(200.0), 1.0);
         });
@@ -955,17 +975,17 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
     #[test]
     fn plan_index_advice_says_what_the_catalog_allows_in_english() {
         let mut out = Vec::new();
-        let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
-        s.server.capabilities.retain(|c| *c != crate::Capability::IndexUsage);
+        let mut s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
+        s.server.capabilities.retain(|c| *c != culprit_model::Capability::IndexUsage);
         s.sources.retain(|o| o.source != "indexes");
-        s.sources.push(crate::SourceOutcome {
-            source: crate::coverage::SourceId::parse("indexes").expect("a valid source identifier"),
-            state: crate::SourceState::Unavailable,
-            reason: Some(crate::LocalizedText::raw("Index definitions unavailable")),
+        s.sources.push(culprit_model::coverage::SourceOutcome {
+            source: culprit_model::SourceId::parse("indexes").expect("a valid source identifier"),
+            state: culprit_model::coverage::SourceState::Unavailable,
+            reason: Some(culprit_model::LocalizedText::raw("Index definitions unavailable")),
         });
         out.push(said(&read(&s)));
         // MySQL's filter above the scan: the scan itself carries no predicate to take keys from.
-        let mut s = workload(crate::engine_ids::MYSQL, 24.0, 500.0);
+        let mut s = workload(culprit_portable_roster::engine_ids::MYSQL, 24.0, 500.0);
         edit_root(&mut s, |n| {
             let mut scan = n.clone();
             (scan.id, scan.predicate) = (2, None);
@@ -973,10 +993,10 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
             n.children.push(scan);
         });
         out.push(said(&read(&s)));
-        let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
+        let mut s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
         hint(&mut s, "shop.orders", &[], &[]);
         out.push(said(&read(&s)));
-        let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
+        let mut s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
         s.workload.as_mut().unwrap().queries[0].executions = 1.0;
         hint(&mut s, "shop.gone_table", &["status"], &[]);
         out.push(said(&read(&s)));
@@ -984,7 +1004,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
         hint(&mut s, "shop.orders", &["status"], &["payload"]);
         out.push(said(&read(&s)));
         out.push(said(&read(&indexed_with_payload())));
-        let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
+        let mut s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
         hint(&mut s, "shop.orders", &["customer_id"], &["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"]);
         out.push(said(&read(&s)));
         same(
@@ -1047,7 +1067,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
         let mut plan = q.plan.clone().unwrap();
         let mut insight = {
             let snapshot: &crate::SnapshotDraft = &s;
-            let plan: &crate::Plan = &plan;
+            let plan: &culprit_portable_roster::BuiltinPlan = &plan;
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1056,7 +1076,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
                 snapshot,
                 q,
                 crate::analysis::plan_presentation::PlanInput::from_view(view),
-                Some(crate::EngineAccess::admitted(owner)),
+                Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
             )
         }
         .items[0]
@@ -1105,10 +1125,10 @@ verify: Compare a newly compiled plan, lookup counts, reads and time under equiv
     // An actual plan with untimed steps says their share isn't measured, word for word.
     #[test]
     fn untimed_steps_are_said_to_have_no_measured_share() {
-        let s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
+        let s = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
         let mut plan = s.queries()[0].plan.clone().unwrap();
         crate::analysis::plan_fixture::edit(&mut plan, |plan| {
-            plan.kind = crate::PlanKind::Actual;
+            plan.kind = culprit_model::plan::PlanKind::Actual;
             plan.root.act_time_ms = Some(10.0);
         });
         let mut leaf = plan.root.clone();
@@ -1120,7 +1140,7 @@ verify: Compare a newly compiled plan, lookup counts, reads and time under equiv
         }
         same(
             {
-                let plan: &crate::Plan = &plan;
+                let plan: &culprit_portable_roster::BuiltinPlan = &plan;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                 let view = crate::engines::PlanView::resolve(plan, &roster).unwrap();
                 crate::analysis::plan_presentation::plan_view_resolved(view).unwrap()

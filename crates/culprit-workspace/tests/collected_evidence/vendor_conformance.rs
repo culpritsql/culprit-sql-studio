@@ -1,8 +1,10 @@
 //! Private conformance export from the existing typed corpus through original recovery and shared projection.
 //! No provider opens, SQL, source qualification, replacement model definitions or runtime registry.
-use culprit_core::engine_ids;
+
 use culprit_core::evidence::Envelope;
 use culprit_core::evidence::RecoveryRecords;
+use culprit_model::plan::digest;
+use culprit_portable_roster::engine_ids;
 
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::catalog::LogicalCatalog;
@@ -90,7 +92,7 @@ async fn export_vendor_field_conformance_from_canonical_original_evidence() {
         "source_catalog_sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/provider/src/sources.rs"))),
         "recipe_catalog_sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/src/registry/mssql/recipes.rs"))),
         "schema_digest":catalog.digest(), "schemas":schemas, "sources":sources,
-        "recipes":culprit_workspace::registry::registration(culprit_core::engine_ids::MSSQL).unwrap().telemetry_recipes().to_vec(),
+        "recipes":culprit_workspace::registry::registration(culprit_portable_roster::engine_ids::MSSQL).unwrap().telemetry_recipes().to_vec(),
         "performance_counter_profile":{"native_object":profile.native_object, "selection":profile.selection, "fields":counters,"database_field_ids":profile.database_field_ids},
         "field_context_export_version":1,"field_context_contracts":field_context_contracts(),
         "database_property_contract_export_version":1,"database_property_contracts":database_property_contracts(),
@@ -355,8 +357,10 @@ fn field_context(family: &str, source: &CollectionDescription, records: &[Teleme
                 coverage,
                 &rows,
                 true,
-                culprit_core::EngineAccess::admitted(
-                    culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+                culprit_model::engine_access::EngineAccess::admitted(
+                    culprit_portable_roster::builtin_roster()
+                        .require(&culprit_portable_roster::engine_ids::MSSQL)
+                        .unwrap(),
                 ),
             )
             .unwrap();

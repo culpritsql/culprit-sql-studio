@@ -1,18 +1,26 @@
 //! All native owner edges feed the existing graph, without a first-request/session representative.
+
 use super::{BTreeMap, BTreeSet, BlockNode, Blocking, LockWait, Session, chain_in, format, graph_in, t};
-use crate::{Result, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{
+    NativeActivityIdentity,
+    error_detail::CollectionStop,
+    plan::{DefinitionPayload, digest},
+};
+use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner};
 
 pub fn analyze_activity_in(
     frame: &ActivityFrameEvidence<'_>,
-    engine: crate::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
 ) -> Result<Option<Blocking>> {
-    crate::EngineAccess::admitted(engine).require_owner(frame.source().target.engine())?;
+    culprit_model::engine_access::EngineAccess::admitted(engine).require_owner(frame.source().target.engine())?;
     analyze_activity_with_profile(frame, engine.spec())
 }
 
 fn analyze_activity_with_profile(
     frame: &ActivityFrameEvidence<'_>,
-    profile: &crate::Profile,
+    profile: &culprit_model::Profile,
 ) -> Result<Option<Blocking>> {
     let edges = ActivityEvidence::blocking_for_frame(frame);
     let mut owners = BTreeMap::<String, ActivityWaitOwner>::new();
@@ -116,7 +124,7 @@ fn session(row: &ActivityObservation) -> Session {
         resource_usage: None,
         progress_eligible: None,
         sql_context: (row.key.request.is_some() && matches!(&row.statement, DefinitionPayload::Available { .. }))
-            .then_some(crate::SessionStatementContext::CurrentRequest),
+            .then_some(culprit_protocol::SessionStatementContext::CurrentRequest),
         activity_key: Some(row.key.clone()),
         id: row.key.session.id.clone(),
         action_target: None,
@@ -151,17 +159,17 @@ fn session(row: &ActivityObservation) -> Session {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ActivityFrameEvidence, ActivityScopeBasis, ActivityWait, ActivityWaitOwner, analyze_activity_in,
-        analyze_activity_with_profile,
-    };
-    use crate::{EngineAccess, telemetry::activity_frame::tests as frames};
+    use super::{ActivityFrameEvidence, ActivityWait, analyze_activity_in, analyze_activity_with_profile};
+    use crate::telemetry::activity_frame::tests as frames;
+    use culprit_model::ActivityScopeBasis;
+    use culprit_model::engine_access::EngineAccess;
+    use culprit_protocol::ActivityWaitOwner;
 
     #[test]
     fn scoped_activity_uses_admitted_wait_wording_for_a_qualified_instance() {
         let roster = culprit_portable_roster::builtin_roster();
-        let reporting = roster.require(&crate::engine_ids::MSSQL).unwrap();
-        let declining = roster.require(&crate::engine_ids::MYSQL).unwrap();
+        let reporting = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let declining = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
         let mut head = frames::request("42");
         let mut waiter = frames::request("43");
         head.scope = ActivityScopeBasis::InstanceMember;
@@ -186,7 +194,7 @@ mod tests {
 
         let scoped = analyze_activity_in(&frame, reporting).unwrap().unwrap();
         assert_eq!(
-            crate::telemetry::digest(&serde_json::to_vec(&scoped).unwrap()),
+            culprit_model::plan::digest(&serde_json::to_vec(&scoped).unwrap()),
             "38282cce3ed7e723c50381653c76b7681bc946d0bce111b92d324d0b7181c0a2"
         );
         assert_eq!(scoped.chains[0].wait_type.as_deref(), Some("LCK_M_X"));

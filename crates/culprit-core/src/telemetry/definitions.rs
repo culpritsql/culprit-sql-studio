@@ -1,8 +1,8 @@
 //! Source identity is separate from payload availability and redacted representation.
-use super::valid_digest;
-use super::{CollectionDescription, CollectionStop};
-use crate::Result;
-pub use culprit_protocol::{DefinitionCoverage, ReferenceCoverage};
+use super::CollectionDescription;
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::valid_digest;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -17,7 +17,7 @@ pub use culprit_mssql::query_store::identity::{
     query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
 
-pub use culprit_model::identity::{NativePlanIdentity, NativeQueryIdentity};
+use culprit_model::identity::{NativePlanIdentity, NativeQueryIdentity};
 
 pub trait NativeQueryIdentityExt {
     fn definition_id(&self, source: &CollectionDescription) -> Result<String>;
@@ -26,7 +26,7 @@ pub trait NativeQueryIdentityExt {
 impl NativeQueryIdentityExt for NativeQueryIdentity {
     fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
         if !source.is_partition_qualified() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         source.scoped_id("query-definition-v2", self)
     }
@@ -39,28 +39,28 @@ pub trait NativePlanIdentityExt {
 impl NativePlanIdentityExt for NativePlanIdentity {
     fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
         if !source.is_partition_qualified() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         source.scoped_id("plan-definition-v2", self)
     }
 }
 
-pub use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION};
+use culprit_model::plan::DefinitionPayload;
 
 /// Redact original native plan text using a policy from the same checked view.
-pub fn plan_in(raw: &str, policy: crate::PlanPolicy) -> DefinitionPayload {
+pub fn plan_in(raw: &str, policy: culprit_model::PlanPolicy) -> DefinitionPayload {
     culprit_plans::redact::redact_native_definition(raw, policy.plan_profile(), policy.grammar())
 }
 
-pub(crate) fn plan_for_profile(raw: &str, profile: &crate::Profile) -> DefinitionPayload {
+pub(crate) fn plan_for_profile(raw: &str, profile: &culprit_model::Profile) -> DefinitionPayload {
     culprit_plans::redact::redact_native_definition(raw, profile.plan, profile.grammar())
 }
 
-pub use culprit_model::workload::StatementOrigin;
+use culprit_model::workload::StatementOrigin;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct QueryDefinition {
     pub id: String,
     pub origin: StatementOrigin,
@@ -69,7 +69,7 @@ pub struct QueryDefinition {
     /// Native child/dispatcher relationship observed with this exact query definition. No parent runtime is implied.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub variant_family: Option<crate::QueryVariantFamily>,
+    pub variant_family: Option<culprit_model::workload::QueryVariantFamily>,
     /// Native context settings are opaque source facts, independent of localized labels.
     pub context: std::collections::BTreeMap<String, String>,
     pub context_available: bool,
@@ -84,7 +84,7 @@ impl QueryDefinition {
         native: culprit_postgres_knowledge::family::statements::StatementDefinition,
         source: &CollectionDescription,
         max_sql_bytes: usize,
-        grammar: &crate::dialect::GrammarProfile,
+        grammar: &culprit_model::dialect::grammar::GrammarProfile,
     ) -> Result<Self> {
         let source_text_bytes = native.text_bytes.map(String::from);
         let text = native.bounded_text(max_sql_bytes)?;
@@ -121,7 +121,7 @@ impl QueryDefinition {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct PlanDefinition {
     pub id: String,
     pub identity: NativePlanIdentity,
@@ -146,7 +146,7 @@ impl PlanDefinition {
 
 #[cfg(test)]
 mod coverage_tests {
-    use super::{DefinitionCoverage, ReferenceCoverage};
+    use culprit_protocol::{DefinitionCoverage, ReferenceCoverage};
 
     #[test]
     fn informational_integrity_cannot_be_promoted_to_resolved_coverage() {
@@ -161,7 +161,7 @@ mod coverage_tests {
         assert!(!coverage.is_valid());
         coverage.queries = DefinitionCoverage { required: 1, resolved: 1, unresolved: 0 };
         assert!(coverage.is_valid());
-        coverage.activity = Some(super::super::ActivityReferenceCoverage { observations: 1, complete: false });
+        coverage.activity = Some(culprit_protocol::ActivityReferenceCoverage { observations: 1, complete: false });
         assert!(!coverage.is_valid(), "informational reference handling never bypasses the native Activity roster");
     }
 
@@ -179,7 +179,7 @@ mod coverage_tests {
 
 #[cfg(test)]
 mod grammar_payload_tests {
-    use super::DefinitionPayload;
+    use culprit_model::plan::DefinitionPayload;
 
     #[test]
     fn scoped_statement_payload_matches_saved_for_each_engine() {
@@ -208,7 +208,7 @@ mod grammar_payload_tests {
                 DefinitionPayload::Available {
                     text: redacted.to_owned(),
                     sha256: culprit_model::Digest::parse(digest).unwrap(),
-                    redaction_version: super::REDACTION_VERSION,
+                    redaction_version: culprit_model::plan::REDACTION_VERSION,
                     recompile_on_execution,
                 },
                 "{owner:?}"

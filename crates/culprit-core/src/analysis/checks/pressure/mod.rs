@@ -2,14 +2,19 @@
 //! back, results the application reads slowly, cloud tier limits, forced checkpoints and row-lock waits. Pure functions
 //! of the snapshot's waits, pressure signals and resource samples.
 
-pub(crate) use crate::analysis::support::{app_queries_in, parse_epoch_seconds};
-#[cfg(test)]
-pub(crate) use crate::waits::WaitClass;
-pub(crate) use crate::{EngineAccess, Finding, Pressure, SignalStatus, SignalUnit, SnapshotDraft as Snapshot};
+pub(crate) use crate::analysis::support::app_queries_in;
+pub(crate) use crate::{Finding, Pressure, SnapshotDraft as Snapshot};
+pub(crate) use culprit_check_kit::settings::parse_epoch_seconds;
 #[cfg(test)]
 pub(crate) use culprit_model::finding::Confidence;
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
-pub(crate) use culprit_model::{format, key, t};
+#[cfg(test)]
+pub(crate) use culprit_model::waits::WaitClass;
+pub(crate) use culprit_model::{
+    engine_access::EngineAccess,
+    resources::{SignalStatus, SignalUnit},
+};
+pub(crate) use culprit_model::{format, t};
 
 pub(crate) mod health;
 pub(crate) mod held_cleanup;
@@ -105,5 +110,5 @@ pub(crate) fn waits_window(snapshot: &Snapshot, access: EngineAccess) -> (Option
     } else {
         pressure(snapshot).and_then(|p| p.uptime_hours)
     };
-    (hours.filter(|h| *h >= crate::RATE_MIN_HOURS), windowed)
+    (hours.filter(|h| *h >= culprit_model::workload::RATE_MIN_HOURS), windowed)
 }

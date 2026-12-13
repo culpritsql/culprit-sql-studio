@@ -1,6 +1,9 @@
 //! The generic Operational codec retains original property points; no destination-specific interpretation.
+
 use super::*;
 use crate::capture_fixtures::database_properties::DatabasePropertiesCase;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::{SourcePartition, TelemetryStream};
 use std::sync::atomic::Ordering;
 async fn collected<H: StoreEvidenceHarness>(
     case: DatabasePropertiesCase,

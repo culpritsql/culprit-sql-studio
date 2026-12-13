@@ -6,10 +6,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
-use culprit_core::{
-    AuthKind, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot,
-    SnapshotOptions,
+use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_model::{
+    AuthKind, ServerInfo,
+    error::{Error, Result},
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{NewConnection, Workspace};
 
 const MB: f64 = 1024.0 * 1024.0;
@@ -31,8 +35,8 @@ struct Replay(Arc<AtomicU64>);
 
 #[async_trait]
 impl Provider for Replay {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -77,9 +81,9 @@ async fn each_scan_keeps_the_sizes_a_scan_a_day_before_read() {
     )
     .unwrap()
     .with_provider(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             Arc::new(move |_, _context| Ok(Box::new(Replay(replay.clone())) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),

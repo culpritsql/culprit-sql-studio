@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 

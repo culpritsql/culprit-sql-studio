@@ -1,5 +1,6 @@
 use super::{SourceQualification, Summary, render_summary};
-use culprit_core::{StorageReport, format, t};
+use culprit_core::StorageReport;
+use culprit_model::{format, t};
 pub fn storage(report: &StorageReport) -> String {
     render_summary(
         Summary {
@@ -32,7 +33,7 @@ pub fn storage(report: &StorageReport) -> String {
                     let value = field
                         .value
                         .as_deref()
-                        .map(|value| culprit_core::format::escaped_preview(value, 1024).text)
+                        .map(|value| culprit_model::format::escaped_preview(value, 1024).text)
                         .unwrap_or_else(|| t!("ui.memory_failures.not_reported"));
                     text.push_str(&t!("view.counter_ratios.cli.metric", label = &field.label, value = value));
                 }

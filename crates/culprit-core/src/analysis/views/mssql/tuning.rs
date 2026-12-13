@@ -1,9 +1,10 @@
 //! Bind retained native tuning observations to the owner's pure tuning interpreter.
 use crate::{
-    SourceOutcome, TuningReport,
+    TuningReport,
     facts::{EngineFact, MssqlFact},
     telemetry::{TuningFact, TuningObservation},
 };
+use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::workload_advice::tuning::report::{self as owner, TuningDetail, TuningRow};
 

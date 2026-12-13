@@ -73,15 +73,15 @@ fn foreign_engine_unavailable_source_changed_index_or_malformed_metadata_cannot_
     for case in ["engine", "unavailable", "name", "owner", "ordinal"] {
         let mut report = fixture();
         match case {
-            "engine" => report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES,
+            "engine" => report.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES,
             "unavailable" => {
                 report
                     .snapshot
                     .sources
                     .iter_mut()
-                    .find(|source| source.source == culprit_core::source_id::INDEXES)
+                    .find(|source| source.source == culprit_model::coverage::sources::INDEXES)
                     .unwrap()
-                    .state = culprit_core::SourceState::Unavailable
+                    .state = culprit_model::coverage::SourceState::Unavailable
             }
             "name" => report.snapshot.indexes[0].name = "other-index".into(),
             "owner" => report.snapshot.indexes[0].mssql_mut().columnstore.as_mut().unwrap().table.object_id = 0,
@@ -99,7 +99,7 @@ fn foreign_engine_unavailable_source_changed_index_or_malformed_metadata_cannot_
 fn a_foreign_publication_owner_refuses_the_original_catalog() {
     let report = fixture();
     let roster = culprit_portable_roster::builtin_roster();
-    let foreign = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+    let foreign = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     let index = &report.snapshot.indexes[0];
     let name = format!("{}.{}", index.schema, index.table);
     let policy = test_policy(foreign, AgentAccess::Query);

@@ -284,6 +284,8 @@ fn roster_local_codec_and_companion_flow_through_insights_compare_and_exports() 
 }
 
 mod evidence {
+    use culprit_model::{EngineOwners, Severity, catalog_key};
+
     use culprit_check_kit::{
         Check, CheckDecl, Contributions, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
         Verdict, Wording, Words, check,

@@ -3,10 +3,11 @@
 use super::compilation_policy::{CapturedCompilations, captured_compilations, workload_query};
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::is_monitoring_query_for_check;
-use crate::{Finding, ResolvedSnapshot, SourceState, signal_id, t};
+use crate::{Finding, ResolvedSnapshot};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_model::SnapshotBase;
 use culprit_model::finding::{Category, CheckInfo};
+use culprit_model::{coverage::SourceState, resources::signal_id, t};
 pub(crate) use culprit_mssql::pressure_checks::compilation_queue::DECLARATION;
 use culprit_mssql::pressure_checks::compilation_queue::{CompilationQueueDiagnosis, CompilationReading, Compilers};
 
@@ -17,7 +18,7 @@ pub fn compile_queue_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.compile_queue.info.title"),
         category: Category::Queries,
-        engines: vec![crate::engine_ids::MSSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.compile_queue.info.description"),
     })
@@ -67,7 +68,7 @@ fn compilation_evidence(source: ResolvedSnapshot<'_>) -> Option<Compilers> {
     Some(Compilers { observed_until: context.observed_until.clone(), readings })
 }
 
-fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 

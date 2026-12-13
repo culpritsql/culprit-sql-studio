@@ -1,7 +1,10 @@
 //! Bind the selected PostgreSQL capture to a host request.
+
 use super::recipes;
 use culprit_core::read_adapter::{BoundPagedReader, PostgresPageBinding, SnapshotSource};
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::{Error, ErrorCode, Result};
+use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind};
 
 use culprit_postgres_provider::{
     PostgresProvider,
@@ -24,7 +27,7 @@ pub(crate) async fn resources(
 ) -> Result<Vec<CollectionResource>> {
     request.budget.validate()?;
     if request.kind != SharedResourceKind::Instance {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     let instance = provider.discover_instance(&request.budget).await?;
     let collections = recipes::collections_for(&instance.identity);

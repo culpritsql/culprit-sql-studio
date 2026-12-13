@@ -3,12 +3,12 @@
 use std::sync::Arc;
 
 use crate::collector::capture::CaptureAdmission;
-use culprit_core::telemetry::protocol::CaptureFileAdmission;
 use culprit_core::{
-    Engine, EngineId, Result, Roster,
     retained_synthesis::collected_evidence::native_operations::DeclaredCapture,
     telemetry::{CollectionDescription, TelemetryRecord},
 };
+use culprit_model::{Engine, EngineId, Roster, error::Result};
+use culprit_protocol::CaptureFileAdmission;
 
 use crate::Workspace;
 
@@ -52,10 +52,13 @@ impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for DeclaredCa
 
 #[cfg(feature = "analytical-delivery")]
 mod publication {
+    use culprit_model::{Roster, error::Result};
+
     use super::*;
     use culprit_core::evidence::{NativePublication, NativePublicationDomain};
-    use culprit_core::telemetry::{DeliveryProblem, ExportedRecord};
+    use culprit_core::telemetry::ExportedRecord;
     use culprit_evidence::analytical::publication::{PublicationDomain, PublicationRow, PublicationSource};
+    use culprit_model::error_detail::DeliveryProblem;
     use serde_json::Value;
 
     pub(crate) fn publication_domain(roster: Arc<Roster>) -> Arc<NativePublicationDomain> {
@@ -78,7 +81,7 @@ mod publication {
         }
     }
 
-    fn integrity(cause: culprit_core::Error) -> culprit_core::Error {
+    fn integrity(cause: culprit_model::error::Error) -> culprit_model::error::Error {
         DeliveryProblem::Integrity.error().with_diagnostic_from(&cause)
     }
 }
@@ -92,14 +95,15 @@ mod tests {
     use crate::capture_fixtures::clickhouse::clickhouse_failure;
     use crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
     use crate::capture_fixtures::suspect_pages::suspect_page_history_evidence;
-    use culprit_core::engine_ids;
+    use culprit_portable_roster::engine_ids;
 
     #[test]
     fn a_reserved_file_source_is_checked_even_before_paging() {
-        use culprit_core::telemetry::{PagedSnapshotDescription, SnapshotDataset, SourceObservation, SourcePartition};
+        use culprit_core::telemetry::{PagedSnapshotDescription, SnapshotDataset, SourceObservation};
+        use culprit_protocol::SourcePartition;
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE, engine_ids::POSTGRES]).unwrap();
         let host = DeclaredCaptures::new(Arc::new(roster));
-        let mut file = culprit_core::DatabaseIdentity::file(engine_ids::SQLITE, "demo", "/demo.db".into());
+        let mut file = culprit_model::identity::DatabaseIdentity::file(engine_ids::SQLITE, "demo", "/demo.db".into());
         file.incarnation = Some("file-id-v1-0123456789abcdef".into());
         let mut description = CollectionDescription {
             target: file.clone().into(),
@@ -110,7 +114,7 @@ mod tests {
                 observed_from: "2026-01-01T00:00:00Z".into(),
                 sources: vec!["sqlite-file-metadata".into()],
             }),
-            continuity: culprit_core::telemetry::SourceContinuity::Unverified,
+            continuity: culprit_model::time::SourceContinuity::Unverified,
         };
         host.check_description(&description).unwrap();
         file.engine = engine_ids::POSTGRES;
@@ -130,14 +134,14 @@ mod tests {
         assert!(host.check_description(&wrong_family).is_err());
         assert!(host.check_record(&wrong_family, &row).is_err());
         let mut foreign_owner = clickhouse.clone();
-        let culprit_core::telemetry::CollectionTarget::Database(target) = &mut foreign_owner.target else {
+        let culprit_protocol::CollectionTarget::Database(target) = &mut foreign_owner.target else {
             panic!("expected database target");
         };
         target.engine = engine_ids::MSSQL;
         let error = host.check_description(&foreign_owner).unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(culprit_core::telemetry::DeliveryProblem::Integrity))
+            Some(culprit_model::error::ErrorDetail::Delivery(culprit_model::error_detail::DeliveryProblem::Integrity))
         );
         let (suspect_pages, rows) = suspect_page_history_evidence(SuspectPageHistoryCase::Active);
         host.check_description(&suspect_pages).unwrap();
@@ -147,7 +151,7 @@ mod tests {
         assert!(host.check_description(&wrong_source).is_err());
         assert!(host.check_record(&wrong_source, &rows[0]).is_err());
         let mut foreign = suspect_pages.clone();
-        let culprit_core::telemetry::CollectionTarget::Database(target) = &mut foreign.target else {
+        let culprit_protocol::CollectionTarget::Database(target) = &mut foreign.target else {
             panic!("expected database target")
         };
         target.engine = engine_ids::CLICKHOUSE;

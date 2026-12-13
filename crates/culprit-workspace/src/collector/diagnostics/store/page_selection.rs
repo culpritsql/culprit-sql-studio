@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::error_detail::OutboxProblem;
 use culprit_model::locate_error;
 use culprit_protocol::PagePrerequisite;
 

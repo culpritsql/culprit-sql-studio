@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use culprit_core::{Environment, SnapshotOptions, WorkloadKind};
+use culprit_model::{Environment, WorkloadKind, snapshot_options::SnapshotOptions};
 use culprit_workspace::{NewConnection, Workspace};
 
 /// A fresh folder with a small application database and the Rails log beside it.
@@ -38,11 +38,15 @@ fn app_folder(name: &str) -> PathBuf {
 
 fn database_file_input(path: &Path) -> String {
     let roster = culprit_portable_roster::builtin_roster();
-    let engine = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
+    let engine = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
     engine.spec().connection.connect.file.unwrap().input(&path.to_string_lossy())
 }
 
-fn add_file(ws: &Workspace, name: &str, path: &Path) -> culprit_core::Result<culprit_workspace::ConnectionInfo> {
+fn add_file(
+    ws: &Workspace,
+    name: &str,
+    path: &Path,
+) -> culprit_model::error::Result<culprit_workspace::ConnectionInfo> {
     ws.connections().add(NewConnection {
         security: None,
         name: name.into(),
@@ -78,11 +82,14 @@ async fn table_previews_filter_and_order_a_million_rows_without_loading_the_tabl
     )
     .unwrap();
     add_file(&ws, "large", &dir.join("app.db")).unwrap();
-    let options = culprit_core::TablePreviewOptions {
+    let options = culprit_model::sql::TablePreviewOptions {
         schema: "main".into(),
         table: "large".into(),
         filter: Some("bucket = 7".into()),
-        order: Some(culprit_core::ColumnSort { column: "id".into(), direction: culprit_core::SortDirection::Desc }),
+        order: Some(culprit_model::sql::ColumnSort {
+            column: "id".into(),
+            direction: culprit_model::sql::SortDirection::Desc,
+        }),
         limit: 100,
     };
     for _ in 0..3 {
@@ -161,7 +168,7 @@ fn a_chosen_database_file_is_a_sqlite_connection_whatever_its_name() {
     .unwrap();
     for (name, file) in [("app", "app.db"), ("renamed", "data.bin")] {
         let info = add_file(&ws, name, &dir.join(file)).expect("added");
-        assert_eq!(info.engine, culprit_core::engine_ids::SQLITE, "{name}");
+        assert_eq!(info.engine, culprit_portable_roster::engine_ids::SQLITE, "{name}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

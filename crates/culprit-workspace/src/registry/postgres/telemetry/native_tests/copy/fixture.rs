@@ -1,10 +1,12 @@
 //! A finite COPY writer belongs only to the existing nonce-admitted disposable PostgreSQL fixture.
+
 use super::*;
-use culprit_core::ConnectionSpec;
 use culprit_pgwire::rows::tagged;
 use culprit_pgwire_host::Connector;
 use culprit_postgres_provider::native_test_support::case;
 use culprit_postgres_provider::native_test_support::inspection::quote_ident;
+use culprit_protocol::CollectionBudget;
+use culprit_protocol::connection::ConnectionSpec;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, SinkExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
@@ -58,7 +60,7 @@ impl Fixture {
         let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
         let specification = owned_fixture::specification(&database, CollectionBudget::default()).await;
         let connector = {
-            let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+            let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
             culprit_postgres_provider::native_test_support::inspection::connector(&specification, owner)
         }
         .unwrap();

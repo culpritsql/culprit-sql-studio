@@ -6,13 +6,14 @@ use culprit_checks::views::dashboard::{
 };
 use culprit_model::{Capability, Profile, WaitScope, format, t};
 
-use super::{Snapshot, Tile, TileKey, TileStatus, family_in, map_tile, missing_reason, setting};
+use super::{Snapshot, Tile, TileKey, TileStatus, map_tile, missing_reason, setting};
+use culprit_checks::views::dashboard::family_in;
 
-pub(super) fn waits(s: &Snapshot, owner: crate::ResolvedEngine, profile: &Profile) -> Tile {
+pub(super) fn waits(s: &Snapshot, owner: culprit_model::ResolvedEngine, profile: &Profile) -> Tile {
     let report = crate::analysis::waits::explain_with(s, owner, profile);
     let slow_log_lock_takeaway = report.as_ref().and_then(|r| {
         (r.scope == WaitScope::Statements
-            && s.workload.as_ref().and_then(|w| w.kind()) == Some(crate::WorkloadKind::SlowLog))
+            && s.workload.as_ref().and_then(|w| w.kind()) == Some(culprit_model::WorkloadKind::SlowLog))
         .then(|| {
             t!(
                 "view.dashboard.waits.mysql_lock_time",
@@ -38,19 +39,19 @@ pub(super) fn waits(s: &Snapshot, owner: crate::ResolvedEngine, profile: &Profil
     }
 }
 
-pub(super) fn waits_missing(s: &Snapshot, owner: crate::ResolvedEngine, profile: &Profile) -> Tile {
+pub(super) fn waits_missing(s: &Snapshot, owner: culprit_model::ResolvedEngine, profile: &Profile) -> Tile {
     let family = family_in(&s.server, profile);
     use crate::engines::MissingWaitEvidence;
     let mut tile = match crate::native_spec(owner).missing_wait_evidence() {
         MissingWaitEvidence::Unavailable { explanation, source } => {
-            let mut tile = Tile::new(TileKey::Waits, TileStatus::Unavailable, crate::i18n::t(explanation, &[]));
+            let mut tile = Tile::new(TileKey::Waits, TileStatus::Unavailable, culprit_model::i18n::t(explanation, &[]));
             tile.detail = source.and_then(|name| s.source_problem(&[name]));
             tile
         }
         MissingWaitEvidence::SampledSessions => {
             let mut tile = Tile::new(TileKey::Waits, TileStatus::Unavailable, t!("view.dashboard.waits.postgres"));
             if is_off(setting(s, "track_io_timing")) {
-                let change = crate::analysis::support::setting_change_in(
+                let change = culprit_check_kit::settings::setting_change(
                     &s.server,
                     "track_io_timing",
                     &profile.setting_on(),
@@ -107,11 +108,11 @@ mod tests {
     #[test]
     fn slow_log_native_lock_totals_do_not_become_elapsed_shares_or_pressure_grades() {
         for product in ["MySQL 8.0.28", "MariaDB 11.8.9"] {
-            let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MYSQL);
+            let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
             snapshot.server.product = product.into();
             snapshot.server.capabilities.retain(|capability| *capability != Capability::PerformanceSchema);
             let workload = snapshot.workload.as_mut().unwrap();
-            workload.kind = Some(crate::WorkloadKind::SlowLog);
+            workload.kind = Some(culprit_model::WorkloadKind::SlowLog);
             workload.total_time_ms = 1_000.0;
             snapshot.waits = vec![crate::WaitStat {
                 mechanism: None,
@@ -136,7 +137,7 @@ mod tests {
     #[test]
     fn native_category_totals_never_become_statement_elapsed_or_cpu_time() {
         for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
-            let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+            let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
             snapshot.server.engine = engine.clone();
             snapshot.waits = vec![crate::WaitStat {
                 mechanism: None,

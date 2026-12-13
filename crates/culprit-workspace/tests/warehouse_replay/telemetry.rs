@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::{MeasurementScope, coverage::StateSourceCoverage, time::ResetMarker};
+use culprit_protocol::wait_semantics::WaitCounterObservation;
 
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
@@ -48,7 +50,7 @@ async fn window_blocking_refuses_an_excluded_capture_before_projecting_activity(
     let projected = EvidenceService::project_telemetry_for_test(&[&capture], &full).unwrap().unwrap();
     let blocking = projected.activity[0].blocking.as_ref().unwrap();
     assert_eq!(blocking.context.target.engine(), id);
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let expected = roster.require(&id).unwrap_err();
     let error = EvidenceService::project_telemetry_for_test(&[&capture], &roster).unwrap_err();
     assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
@@ -56,7 +58,8 @@ async fn window_blocking_refuses_an_excluded_capture_before_projecting_activity(
 
 #[tokio::test]
 async fn sql_server_wait_deltas_keep_the_scan_categories() {
-    use culprit_core::telemetry::{SourceObservation, StateSourceCoverage};
+    use culprit_core::telemetry::SourceObservation;
+    use culprit_model::coverage::StateSourceCoverage;
 
     let expected = BTreeMap::from([
         ("ASYNC_NETWORK_IO", "Network"),
@@ -99,7 +102,9 @@ async fn sql_server_wait_deltas_keep_the_scan_categories() {
                     scope: MeasurementScope::Database,
                     wait_type: name.into(),
                     mechanism: culprit_core::native_spec(
-                        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+                        culprit_portable_roster::builtin_roster()
+                            .require(&culprit_portable_roster::engine_ids::MSSQL)
+                            .unwrap(),
                     )
                     .native_wait_mechanism(name),
                     reset: ResetMarker::Generation("shared-generation".into()),

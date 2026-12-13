@@ -22,8 +22,8 @@ pub(crate) mod tuning_advice;
 
 pub(crate) fn optimizer_checks<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    base: &'a crate::SnapshotBase,
-) -> crate::Result<[Box<dyn culprit_check_kit::Check + 'a>; 3]> {
+    base: &'a culprit_model::SnapshotBase,
+) -> culprit_model::error::Result<[Box<dyn culprit_check_kit::Check + 'a>; 3]> {
     Ok([
         Box::new(missing_index::bind(source, base)),
         Box::new(plan_regression::bind(source, base)),

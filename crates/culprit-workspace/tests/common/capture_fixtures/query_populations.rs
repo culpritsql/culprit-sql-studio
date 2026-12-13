@@ -1,10 +1,15 @@
 //! Synthetic source declarations exercise archive membership without claiming a shipped PostgreSQL history reader.
-use super::{
-    CollectionDescription, MeasurementValue, NativeIdentity, NativeMeasurementKey, QueryHistoryPopulationBinding,
-    QueryHistoryPopulationBindingEntry, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
-    SourceObservation, TelemetryRecord, WaitCaptureState, WaitMeasurement,
-};
+use super::{CollectionDescription, RuntimeMeasurement, SourceObservation, TelemetryRecord};
 use culprit_core::evidence::EvidenceCapture;
+use culprit_model::{
+    identity::NativeIdentity,
+    runtime_measurement::{
+        MeasurementValue, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, WaitMeasurement,
+    },
+};
+use culprit_protocol::{
+    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, wait_semantics::WaitCaptureState,
+};
 
 const POPULATION_DIMENSION: &str = "native-routing-class";
 const FIRST_VALUE: &str = "native-value-west";
@@ -19,14 +24,14 @@ pub fn query_population_evidence() -> (CollectionDescription, Vec<TelemetryRecor
         (NativeIdentity::new("history-group-a").qualified("native-generation", "9"), SECOND_VALUE),
     ];
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!("history fixture") };
-    history.population_catalog = Some(culprit_core::NativeRuntimePopulationCatalog {
-        membership: culprit_core::RuntimePopulationMembership::NativeCatalog,
+    history.population_catalog = Some(culprit_protocol::runtime_population::NativeRuntimePopulationCatalog {
+        membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
         source: source.source.clone(),
         partitioned: true,
         requires_selection: true,
         populations: populations
             .iter()
-            .map(|(identity, value)| culprit_core::NativeRuntimePopulation {
+            .map(|(identity, value)| culprit_protocol::runtime_population::NativeRuntimePopulation {
                 identity: identity.clone(),
                 native_properties: [("native-routing-value".into(), (*value).into())].into(),
             })
@@ -113,8 +118,8 @@ pub fn query_population_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
 
     let (mut source, mut records) = empty_group.clone();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!("history fixture") };
-    history.population_catalog = Some(culprit_core::NativeRuntimePopulationCatalog {
-        membership: culprit_core::RuntimePopulationMembership::NativeCatalog,
+    history.population_catalog = Some(culprit_protocol::runtime_population::NativeRuntimePopulationCatalog {
+        membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
         source: source.source.clone(),
         partitioned: false,
         requires_selection: false,

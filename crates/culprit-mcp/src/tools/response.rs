@@ -1,9 +1,9 @@
 //! Shared MCP response admission. This bounds presentation, independently of original-read limits.
 pub(super) use super::registry::OUTPUT_LIMIT as MAX_OUTPUT_BYTES;
-use culprit_core::{
-    Result,
-    serialization::{JsonSizeError, json_size},
-    telemetry::DeliveryProblem,
+use culprit_model::{
+    error::Result,
+    error_detail::DeliveryProblem,
+    plan::{JsonSizeError, json_size},
 };
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Serialize;
@@ -15,7 +15,7 @@ fn fits(value: &impl Serialize) -> Result<bool> {
         Err(JsonSizeError::Serialization) => Err(DeliveryProblem::Integrity.error()),
     }
 }
-pub(super) fn presentation_error(problem: DeliveryProblem) -> culprit_core::Error {
+pub(super) fn presentation_error(problem: DeliveryProblem) -> culprit_model::error::Error {
     culprit_workspace::RequestOperation::presentation_failed();
     problem.error()
 }

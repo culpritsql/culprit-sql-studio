@@ -1,10 +1,12 @@
 use super::{
     BTreeMap, BTreeSet, CachedRuntimeRead, CompletedSpillEvidence, CompletedSpillRecord, CompletedSpillReference,
-    NativeReadContext, ObjectDefinitionFact, Result, SnapshotDataset, SourceObservation, SourceState,
-    cached_statement_read_id, cached_statement_read_key, invalid, valid_digest,
+    ObjectDefinitionFact, Result, SnapshotDataset, SourceObservation, SourceState, cached_statement_read_id,
+    cached_statement_read_key, invalid,
 };
 use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
+use culprit_model::valid_digest;
+use culprit_protocol::NativeReadContext;
 
 pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDataset) -> Result<NativeReadContext> {
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &input.source.observation else {
@@ -13,7 +15,7 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
     let context = input.source.snapshot_read_context().map_err(|_| locate_error!(invalid()))?;
     if !valid_digest(input.read_id)
         || snapshot.dataset != dataset
-        || input.source.target.engine() != crate::engine_ids::MSSQL
+        || input.source.target.engine() != culprit_portable_roster::engine_ids::MSSQL
         || input.source.target.database().is_none()
         || input.rows.len() > snapshot.records as usize
         || input.sources.len() != snapshot.sources.len()

@@ -11,7 +11,7 @@ pub mod catalog;
 pub mod changes;
 pub mod cloud;
 #[cfg(all(test, feature = "evidence"))]
-pub(crate) use culprit_core::retained_synthesis::collected_context;
+pub(crate) use culprit_evidence::original_projection::context as collected_context;
 #[cfg(feature = "evidence")]
 pub mod collected_evidence;
 #[cfg(feature = "evidence")]
@@ -124,16 +124,20 @@ pub mod window;
 
 use std::sync::Arc;
 
-use culprit_core::{
-    Check, CheckInfo, ConnectionSpec, Drift, EngineId, Error, LockedCheck, Provider, Report, Result, ServerInfo,
-    SnapshotOptions,
+use culprit_core::{Check, Drift, Provider, Report};
+use culprit_model::{
+    EngineId, ServerInfo,
+    error::{Error, Result},
+    finding::{CheckInfo, LockedCheck},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_protocol::connection::ConnectionSpec;
 
 pub use agent::{AgentAccess, ApprovalOutcome, ApprovalRequest, AuditEntry, AuditOutcome};
 /// The extensions a SQLite database file usually has (the app's file picker filters on them).
 pub use connection::ConnectionRemoval;
-pub use culprit_core::SshConfig;
 pub use culprit_core::analysis::{query_runtime_fragments, query_wait_fragments, source_overhead};
+pub use culprit_protocol::connection::SshConfig;
 
 pub use discover::{Cloud, DiscoveredDatabase, DiscoveryResult};
 pub use import::{
@@ -184,7 +188,7 @@ struct LintSnapshot {
 }
 
 pub(crate) struct RegisteredTokenProvider {
-    auth_kind: culprit_core::AuthKind,
+    auth_kind: culprit_model::AuthKind,
     provider: Arc<dyn culprit_auth::DatabaseTokenProvider>,
 }
 
@@ -192,12 +196,12 @@ impl RegisteredTokenProvider {
     fn new(provider: Arc<dyn culprit_auth::DatabaseTokenProvider>) -> Result<Self> {
         let auth_kind = provider.auth_kind();
         if !auth_kind.uses_token_provider() {
-            return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
+            return Err(Error::invalid(culprit_model::t!("engine.credentials.invalid_profile")));
         }
         Ok(Self { auth_kind, provider })
     }
 
-    pub(crate) fn auth_kind(&self) -> culprit_core::AuthKind {
+    pub(crate) fn auth_kind(&self) -> culprit_model::AuthKind {
         self.auth_kind.clone()
     }
 
@@ -217,7 +221,7 @@ enum SecretBinding {
 
 pub struct Workspace {
     blocking: BlockingPool,
-    roster: Arc<culprit_core::Roster>,
+    roster: Arc<culprit_model::Roster>,
     #[cfg(feature = "evidence")]
     warehouse: warehouse_connections::WarehouseConnections,
     paths: Paths,
@@ -246,7 +250,7 @@ pub struct Workspace {
 impl Workspace {
     /// The person's workspace: `CULPRIT_HOME` or the usual config/data directories, secrets in the OS keychain (unless
     /// `CULPRIT_KEYCHAIN=off`).
-    pub fn open(roster: Arc<culprit_core::Roster>) -> Result<Workspace> {
+    pub fn open(roster: Arc<culprit_model::Roster>) -> Result<Workspace> {
         let paths = Paths::resolve()?;
         let keychain = secrets::keychain_enabled();
         let secrets = secrets::store_for(keychain);
@@ -262,12 +266,12 @@ impl Workspace {
         Ok(workspace)
     }
 
-    fn open_existing(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_core::Roster>) -> Result<Self> {
+    fn open_existing(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_model::Roster>) -> Result<Self> {
         // Folders older versions created with the default permissions. Only Culprit's own: the reports folder, and the
         // data and config folders when they are the default `…/culprit` ones (never a CULPRIT_HOME someone pointed
         // at a folder of their own).
         let reports_dir = paths.data.join("reports");
-        let unreadable = || culprit_core::Error::invalid(culprit_core::t!("engine.workspace.unreadable"));
+        let unreadable = || culprit_model::error::Error::invalid(culprit_model::t!("engine.workspace.unreadable"));
         private_fs::tighten_checked(&reports_dir).map_err(|_| unreadable())?;
         for dir in [&paths.data, &paths.config] {
             if dir.file_name().is_some_and(|n| n == "culprit") {
@@ -279,7 +283,7 @@ impl Workspace {
 
     /// A workspace whose connections and reports live in `dir`, without reading `CULPRIT_HOME`. Secrets stay in memory
     /// (never the OS keychain) unless `with_secrets` says otherwise.
-    pub fn open_in(dir: impl Into<std::path::PathBuf>, roster: Arc<culprit_core::Roster>) -> Workspace {
+    pub fn open_in(dir: impl Into<std::path::PathBuf>, roster: Arc<culprit_model::Roster>) -> Workspace {
         let dir = dir.into();
         let paths = Paths { config: dir.clone(), data: dir };
         let mut workspace = Workspace::with_paths(paths, Arc::new(secrets::Memory::default()), roster);
@@ -291,7 +295,7 @@ impl Workspace {
     /// Create a new workspace whose secret store can retain its redaction key.
     pub fn create_in(
         dir: impl Into<std::path::PathBuf>,
-        roster: Arc<culprit_core::Roster>,
+        roster: Arc<culprit_model::Roster>,
         secrets: Arc<dyn SecretStore>,
     ) -> Result<Workspace> {
         let config = dir.into();
@@ -300,7 +304,7 @@ impl Workspace {
         Ok(Workspace::with_paths(paths, secrets, roster))
     }
 
-    fn with_paths(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_core::Roster>) -> Workspace {
+    fn with_paths(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_model::Roster>) -> Workspace {
         let store = Store::new(&paths);
         let saved = saved::SavedQueries::new(&paths.config);
         #[cfg(feature = "evidence")]
@@ -335,7 +339,7 @@ impl Workspace {
     }
 
     #[cfg(test)]
-    pub(crate) fn open_empty_in(dir: impl Into<std::path::PathBuf>, roster: Arc<culprit_core::Roster>) -> Workspace {
+    pub(crate) fn open_empty_in(dir: impl Into<std::path::PathBuf>, roster: Arc<culprit_model::Roster>) -> Workspace {
         let mut workspace = Self::open_in(dir, roster);
         workspace.authentication = credentials::AuthenticationRegistry::default();
         workspace
@@ -437,7 +441,7 @@ impl Workspace {
         provider: Arc<dyn culprit_auth::DatabaseTokenProvider>,
     ) -> Result<Workspace> {
         if self.connection_tokens.contains_key(connection) {
-            return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
+            return Err(Error::invalid(culprit_model::t!("engine.credentials.invalid_profile")));
         }
         let registered = RegisteredTokenProvider::new(provider)?;
         self.connection_tokens.insert(connection.into(), registered);
@@ -452,7 +456,7 @@ impl Workspace {
     /// Only the placeholder from [`Self::open_in`] may be replaced, once.
     pub fn with_secrets(mut self, secrets: Arc<dyn SecretStore>) -> Result<Workspace> {
         if self.secret_binding != SecretBinding::Placeholder {
-            return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
+            return Err(Error::invalid(culprit_model::t!("engine.credentials.invalid_profile")));
         }
         self.secrets = secrets;
         self.secret_binding = SecretBinding::Bound;
@@ -468,27 +472,28 @@ impl Workspace {
         credential: Arc<dyn culprit_auth::DatabaseTokenProvider>,
     ) -> Result<Workspace> {
         if self.database_tokens.is_some() {
-            return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
+            return Err(Error::invalid(culprit_model::t!("engine.credentials.invalid_profile")));
         }
         let registered = RegisteredTokenProvider::new(credential)?;
         self.database_tokens = Some(registered);
         Ok(self)
     }
 
-    pub fn roster(&self) -> &culprit_core::Roster {
+    pub fn roster(&self) -> &culprit_model::Roster {
         &self.roster
     }
 
     /// Share the same roster with another runtime composed by this host.
-    pub fn shared_roster(&self) -> Arc<culprit_core::Roster> {
+    pub fn shared_roster(&self) -> Arc<culprit_model::Roster> {
         self.roster.clone()
     }
 
     /// Resolve engine metadata before selecting a driver. A registration failure retains its original error.
     pub fn resolve_driver(
         &self,
-        id: &culprit_core::EngineId,
-    ) -> std::result::Result<(culprit_core::ResolvedEngine, ProviderRegistration), registry::DriverAdmissionError> {
+        id: &culprit_model::EngineId,
+    ) -> std::result::Result<(culprit_model::ResolvedEngine, ProviderRegistration), registry::DriverAdmissionError>
+    {
         let engine = self.roster.resolve(id).map_err(registry::DriverAdmissionError::Refused)?;
         let registration = self.connections().selected_driver_registration(&engine.id())?;
         Ok((engine, registration))
@@ -499,10 +504,10 @@ impl Workspace {
     pub fn with_provider(mut self, engine: EngineId, registration: ProviderRegistration) -> Result<Workspace> {
         let admitted = self.roster.require(&engine)?;
         if registration.engine() != &admitted.id() {
-            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
         if self.providers.iter().any(|(selected, _)| *selected == engine) {
-            return Err(culprit_core::Error::invalid(culprit_core::t!("engine.registry.duplicate_provider")));
+            return Err(culprit_model::error::Error::invalid(culprit_model::t!("engine.registry.duplicate_provider")));
         }
         self.providers.push((engine, registration));
         Ok(self)
@@ -532,7 +537,7 @@ impl Workspace {
         &self,
         name: &str,
         sql: &str,
-    ) -> Result<Option<(culprit_core::ResolvedEngine, Vec<culprit_core::Finding>)>> {
+    ) -> Result<Option<(culprit_model::ResolvedEngine, Vec<culprit_core::Finding>)>> {
         let connections = self.connections();
         let Some(route) = connections.optional_saved_route(name)? else {
             let reports = self.reports();
@@ -700,8 +705,7 @@ impl Workspace {
             let provider = match opened {
                 Ok(provider) => provider,
                 Err(error) => {
-                    let settled =
-                        operation.finish_call(Err(error), culprit_core::telemetry::SourceShutdown::Quiescent).await;
+                    let settled = operation.finish_call(Err(error), culprit_protocol::SourceShutdown::Quiescent).await;
                     connections.require_current_route(route)?;
                     return Ok(settled);
                 }
@@ -728,7 +732,7 @@ impl Workspace {
             drop(provider);
             connections.require_current_route(route)?;
             let (result, finalization, acquisition) = call.into_parts();
-            let result = result.ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
+            let result = result.ok_or_else(|| culprit_model::error_detail::DeliveryProblem::Integrity.error())?;
             let mut collected = match result {
                 Ok(collected) => collected,
                 Err(error) => {
@@ -750,7 +754,7 @@ impl Workspace {
             let connection = cloud::metadata(engine, name, &stored.host, stored.database.as_deref());
             if self.cloud.recognizes_posture(&connection) {
                 let posture =
-                    crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, self.cloud.posture(&connection))
+                    crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, self.cloud.posture(&connection))
                         .await;
                 collected.attach_cloud_posture(posture);
             }
@@ -767,7 +771,7 @@ impl Workspace {
 }
 
 /// Compare two reports with each side interpreted under its admitted owner.
-pub fn drift_reports_in(a: &Report, b: &Report, roster: &culprit_core::Roster) -> Result<Drift> {
+pub fn drift_reports_in(a: &Report, b: &Report, roster: &culprit_model::Roster) -> Result<Drift> {
     let a_scope = resolve_report(a, roster)?;
     let b_scope = resolve_report(b, roster)?;
     reporting::drift_reports_in(&a_scope, &b_scope)
@@ -807,16 +811,16 @@ pub mod capture_fixtures;
 pub mod fixture_admission;
 
 #[cfg(all(test, feature = "evidence"))]
-pub(crate) fn capture_fixture_roster() -> std::sync::Arc<culprit_core::Roster> {
+pub(crate) fn capture_fixture_roster() -> std::sync::Arc<culprit_model::Roster> {
     std::sync::Arc::new(culprit_portable_roster::builtin_roster())
 }
 
 #[cfg(test)]
 mod tests;
 
-fn ensure_source_quiet(provider: &dyn culprit_core::Provider) -> culprit_core::Result<()> {
-    if provider.source_shutdown() == culprit_core::telemetry::SourceShutdown::Unconfirmed {
-        return Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
+fn ensure_source_quiet(provider: &dyn culprit_core::Provider) -> culprit_model::error::Result<()> {
+    if provider.source_shutdown() == culprit_protocol::SourceShutdown::Unconfirmed {
+        return Err(culprit_model::error_detail::CollectionStop::CancellationUnconfirmed.error());
     }
     Ok(())
 }

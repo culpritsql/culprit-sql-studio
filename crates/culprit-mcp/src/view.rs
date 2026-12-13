@@ -4,14 +4,21 @@
 use std::collections::BTreeMap;
 
 use culprit_core::engines::PlanView;
-use culprit_core::{
-    BlockNode, Category, Changes, Error, Finding, LiveState, Plan, PlanNode, QueryStat, Report, Result, ResultSet,
-    Session, Severity, Workload, format,
-};
+use culprit_core::{BlockNode, Changes, Finding, LiveState, QueryStat, Report, Workload};
 use culprit_model::{
     SensitiveKind,
     disclosure::{SqlDisclosure, SqlFragment},
 };
+use culprit_model::{
+    Severity,
+    error::{Error, Result},
+    finding::Category,
+    format,
+    interactive::ResultSet,
+    plan::PlanNode,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::Session;
 #[cfg(test)]
 use culprit_workspace::AgentAccess;
 use culprit_workspace::presentation::{
@@ -23,7 +30,7 @@ use culprit_workspace::presentation::{
 use serde_json::{Value, json};
 
 use crate::disclosure::unproven_fix_sql;
-use culprit_core::analysis::QueryOrder;
+use culprit_checks::query_ranking::QueryOrder;
 #[cfg(test)]
 mod columnstore_tests;
 #[cfg(test)]
@@ -55,7 +62,7 @@ fn window(w: &Workload) -> Value {
 
 fn scan_header(
     report: &Report,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Value {
@@ -79,7 +86,7 @@ fn scan_header(
 
 pub fn findings(
     report: &Report,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
     category: Option<Category>,
     min: Severity,
     limit: usize,
@@ -212,7 +219,7 @@ fn query_row(w: &Workload, q: &QueryStat, policy: SqlDisclosure) -> Value {
 
 pub fn top_queries(
     report: &Report,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
     by: QueryOrder,
     limit: usize,
     policy: SqlDisclosure,
@@ -234,12 +241,12 @@ pub fn top_queries(
 }
 
 pub(super) fn no_query_history() -> Error {
-    Error::not_found(culprit_core::t!("mcp.error.no_query_history"))
+    Error::not_found(culprit_model::t!("mcp.error.no_query_history"))
 }
 
 pub(super) fn missing_query(id: &str) -> Error {
-    Error::not_found(culprit_core::t!("mcp.error.no_query", id = id))
-        .with_hint(culprit_core::t!("mcp.error.no_query_hint"))
+    Error::not_found(culprit_model::t!("mcp.error.no_query", id = id))
+        .with_hint(culprit_model::t!("mcp.error.no_query_hint"))
 }
 
 fn select_query<'a>(report: &'a Report, id: &str, public_id: &str) -> Result<(&'a Workload, &'a QueryStat)> {
@@ -252,7 +259,7 @@ pub fn query_at_publication(
     report: &Report,
     id: &str,
     policy: SqlDisclosure,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
     masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     let (w, q) = select_query(report, id, policy.opaque(id))?;
@@ -376,7 +383,7 @@ fn plan_tree_in(view: PlanView<'_>, policy: SqlDisclosure) -> String {
     }
 }
 
-pub fn plan_insights_in(view: PlanView<'_>, policy: SqlDisclosure) -> culprit_core::Result<Value> {
+pub fn plan_insights_in(view: PlanView<'_>, policy: SqlDisclosure) -> culprit_model::error::Result<Value> {
     let admitted = culprit_core::analysis::plan_presentation::insight_set_in(view)?;
     plan_insights_with(view, admitted.insights(), policy, |insight| admitted.stated_share(insight))
 }
@@ -384,16 +391,16 @@ pub fn plan_insights_in(view: PlanView<'_>, policy: SqlDisclosure) -> culprit_co
 pub fn prepared_plan_insights(
     plan: &culprit_workspace::PreparedPlan,
     policy: SqlDisclosure,
-) -> culprit_core::Result<Value> {
+) -> culprit_model::error::Result<Value> {
     plan_insights_with(plan.view(), plan.insights(), policy, |insight| plan.stated_share(insight))
 }
 
 fn plan_insights_with(
     view: PlanView<'_>,
-    found: &culprit_core::PlanInsights,
+    found: &culprit_model::plan::PlanInsights,
     policy: SqlDisclosure,
-    stated_share: impl Fn(&culprit_core::PlanInsight) -> Option<f64>,
-) -> culprit_core::Result<Value> {
+    stated_share: impl Fn(&culprit_model::plan::PlanInsight) -> Option<f64>,
+) -> culprit_model::error::Result<Value> {
     let policy = plan_disclosure(view, policy);
     let plan = view.wire();
     let insights = found
@@ -414,7 +421,7 @@ fn plan_insights_with(
                 "verify": policy.opaque(&item.verify),
             }))
         })
-        .collect::<culprit_core::Result<Vec<_>>>()?;
+        .collect::<culprit_model::error::Result<Vec<_>>>()?;
     Ok(json!({
         "engine": plan.engine,
         "kind": plan.kind,
@@ -424,7 +431,7 @@ fn plan_insights_with(
     }))
 }
 
-pub fn plan_in(view: PlanView<'_>, policy: SqlDisclosure) -> culprit_core::Result<Value> {
+pub fn plan_in(view: PlanView<'_>, policy: SqlDisclosure) -> culprit_model::error::Result<Value> {
     let admitted = culprit_core::analysis::plan_presentation::insight_set_in(view)?;
     Ok(plan_with_insights(view, admitted.insights(), policy))
 }
@@ -438,7 +445,7 @@ pub fn prepared_plan(plan: &culprit_workspace::PreparedPlan, policy: SqlDisclosu
     value
 }
 
-fn plan_with_insights(view: PlanView<'_>, found: &culprit_core::PlanInsights, policy: SqlDisclosure) -> Value {
+fn plan_with_insights(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, policy: SqlDisclosure) -> Value {
     let plan = view.wire();
     let mut value = plan_value(view, found, policy);
     if let Some(summary) = culprit_core::actual::actual_summary_in(view) {
@@ -455,7 +462,7 @@ fn plan_with_insights(view: PlanView<'_>, found: &culprit_core::PlanInsights, po
             "slowest_operator_ms": summary.slowest_ms.map(|v| round(v, 1)),
             "worst_estimate_operator": summary.worst_estimate_node,
             "worst_estimate_factor": summary.worst_estimate.map(|v| round(v, 1)),
-            "shares": if culprit_core::self_times(plan).is_some() { "share of the time" } else { "share of the estimated cost" },
+            "shares": if culprit_model::plan::actual::self_times(plan).is_some() { "share of the time" } else { "share of the estimated cost" },
             "last_ran": plan.facts().last_run_at,
         });
     }
@@ -467,7 +474,7 @@ pub fn progress_at_publication(
     plan: Option<PlanView<'_>>,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<Value> {
     let tree = plan.map(|view| plan_tree_in(view, policy));
     let label = |id: u32| {
@@ -519,7 +526,7 @@ pub fn progress_at_publication(
     }))
 }
 
-fn plan_value(view: PlanView<'_>, found: &culprit_core::PlanInsights, policy: SqlDisclosure) -> Value {
+fn plan_value(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, policy: SqlDisclosure) -> Value {
     let policy = plan_disclosure(view, policy);
     let plan = view.wire();
     json!({
@@ -612,7 +619,7 @@ fn bare(name: &str) -> String {
 
 pub fn tables(
     report: &Report,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Value {
@@ -638,12 +645,12 @@ pub fn tables(
 pub fn table_at_publication(
     report: &Report,
     wanted: &str,
-    owner: culprit_core::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     let s = &report.snapshot;
-    culprit_core::ResolvedServer::open(&s.server, owner)?;
+    culprit_model::ResolvedServer::open(&s.server, owner)?;
     let policy = policy.for_owner(owner);
     let native_catalog = NativeCatalog::from_snapshot(s, owner);
     let wanted = bare(wanted);
@@ -655,12 +662,12 @@ pub fn table_at_publication(
     let t = match matches.as_slice() {
         [one] => *one,
         [] => {
-            return Err(Error::not_found(culprit_core::t!("mcp.error.no_table", wanted = policy.opaque(&wanted)))
-                .with_hint(culprit_core::t!("mcp.error.no_table_hint")));
+            return Err(Error::not_found(culprit_model::t!("mcp.error.no_table", wanted = policy.opaque(&wanted)))
+                .with_hint(culprit_model::t!("mcp.error.no_table_hint")));
         }
         many => {
             let names: Vec<String> = many.iter().map(|t| format!("{}.{}", t.schema, t.name)).collect();
-            return Err(Error::invalid(culprit_core::t!(
+            return Err(Error::invalid(culprit_model::t!(
                 "mcp.error.ambiguous_table",
                 wanted = &wanted,
                 tables = names.join(", ")
@@ -753,7 +760,7 @@ pub fn table_at_publication(
         "columns": columns,
         "indexes": indexes,
         "foreign_keys": foreign_keys,
-        "note": culprit_core::t!("mcp.table.captured_plans_note", planned = planned.to_string()),
+        "note": culprit_model::t!("mcp.table.captured_plans_note", planned = planned.to_string()),
     });
     if let Some(configuration) = native_catalog.as_ref().and_then(|catalog| catalog.table_configuration(t)) {
         out["storage_configuration"] = configuration;
@@ -842,11 +849,11 @@ pub fn changes(
     c: &Changes,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<Value> {
     let mut disclosed = c.clone();
     culprit_workspace::presentation::disclosure::changes(&mut disclosed, policy, masker, roster)?;
-    let side = |s: &Option<culprit_core::PeriodStats>| {
+    let side = |s: &Option<culprit_model::changes::PeriodStats>| {
         s.as_ref().map(|s| {
             json!({
                 "runs": s.executions,
@@ -949,7 +956,7 @@ pub fn events(log: &culprit_workspace::EventLog, policy: SqlDisclosure, masker: 
 }
 
 /// Each metric as average, worst and limit rather than every point; the episodes carry the times.
-pub fn cloud(s: &culprit_core::CloudSignals, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
+pub fn cloud(s: &culprit_model::cloud::CloudSignals, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
     let metrics: Vec<Value> = s
         .series
         .iter()
@@ -1005,17 +1012,17 @@ pub fn cloud(s: &culprit_core::CloudSignals, policy: SqlDisclosure, masker: &Ide
 }
 
 #[cfg(test)]
-fn query_in(report: &Report, id: &str, access: AgentAccess, roster: &culprit_core::Roster) -> Result<Value> {
+fn query_in(report: &Report, id: &str, access: AgentAccess, roster: &culprit_model::Roster) -> Result<Value> {
     select_query(report, id, access.selector_for_error(id))?;
     let engine = roster.require(&report.snapshot.server.engine)?;
     query_at_publication(report, id, test_policy(engine, access), roster, &IdentityMasker::unstamped())
 }
 
 #[cfg(test)]
-fn test_policy(engine: culprit_core::ResolvedEngine, access: AgentAccess) -> SqlDisclosure {
+fn test_policy(engine: culprit_model::ResolvedEngine, access: AgentAccess) -> SqlDisclosure {
     struct TestGrant(AgentAccess);
     impl culprit_model::disclosure::QueryAccess for TestGrant {
-        fn allows_original_sql(&self, _: &culprit_core::EngineId) -> bool {
+        fn allows_original_sql(&self, _: &culprit_model::EngineId) -> bool {
             self.0 == AgentAccess::Query
         }
     }
@@ -1030,6 +1037,8 @@ pub(crate) fn table(report: &Report, wanted: &str) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    use culprit_portable_roster::BuiltinPlan as Plan;
+
     use super::*;
 
     #[test]
@@ -1047,7 +1056,7 @@ mod tests {
         let scoped_missing = query_in(&report, "absent", AgentAccess::Stats, &excluded).unwrap_err();
         assert_eq!((missing.code, missing.message), (scoped_missing.code, scoped_missing.message));
         let error = query_in(&report, id, AgentAccess::Stats, &excluded).unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("mssql"));
     }
@@ -1056,7 +1065,7 @@ mod tests {
     fn request_page_server_transport_keeps_exact_native_text_and_omits_numeric_placeholders() {
         let mut observed = culprit_core::QueryProgress::unobserved(
             "42",
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "2020-01-01T12:00:00Z".into(),
         );
         let roster = culprit_portable_roster::builtin_roster();
@@ -1068,7 +1077,7 @@ mod tests {
                 availability: culprit_core::telemetry::PageServerReadAvailability::Available,
                 title: "Native request evidence".into(),
                 summary: "One original request lifetime".into(),
-                metrics: vec![culprit_core::Metric::said_text(
+                metrics: vec![culprit_model::Metric::said_text(
                     "view.page_server_reads.request.count",
                     "9007199254740993",
                 )],
@@ -1101,7 +1110,7 @@ mod tests {
     fn mcp_query_progress_follows_the_shared_page_server_read_rule() {
         let mut observed = culprit_core::QueryProgress::unobserved(
             "42",
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "2020-01-01T12:00:00Z".into(),
         );
         observed.page_server_reads = Some("12 pages".into());
@@ -1123,7 +1132,7 @@ mod tests {
     #[test]
     fn progress_masks_the_statement_for_stats_without_changing_the_observation() {
         let roster = culprit_portable_roster::builtin_roster();
-        let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let mut progress = culprit_core::QueryProgress::unobserved("42", engine.id(), "2020-01-01T12:00:00Z".into());
         progress.statement = Some("SELECT 'fixture-value'".into());
         progress.elapsed_ms = Some(42.0);
@@ -1174,18 +1183,18 @@ mod tests {
 
     #[test]
     fn timeline_event_projection_reads_explicit_words_without_exposing_saved_catalog_authority() {
-        let recorded = culprit_core::i18n::scope("fr", || {
+        let recorded = culprit_model::i18n::scope("fr", || {
             culprit_core::ChangeEvent::new(
-                culprit_core::EventKind::Restart,
-                culprit_core::EventSource::Database,
+                culprit_model::events::EventKind::Restart,
+                culprit_model::events::EventSource::Database,
                 "native-instance",
                 "2026-11-21T10:00:00Z",
-                culprit_core::message!("engine.history.restarted"),
+                culprit_model::message!("engine.history.restarted"),
             )
             .detail("native <detail>")
         });
         let roster = culprit_portable_roster::builtin_roster();
-        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let value = event(&recorded, test_policy(engine, AgentAccess::Query), &IdentityMasker::unstamped());
         assert_eq!(value["id"], recorded.id);
         assert_eq!(value["at"], recorded.at);
@@ -1343,9 +1352,9 @@ mod tests {
 
     #[test]
     fn cloud_view_masks_resource_summary_episodes_and_notes_on_stats() {
-        use culprit_core::cloud::{CloudProvider, CloudSignals, ThrottleEpisode, ThrottleKind};
+        use culprit_model::cloud::{CloudProvider, CloudSignals, ThrottleEpisode, ThrottleKind};
         let roster = culprit_portable_roster::builtin_roster();
-        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let signals = CloudSignals {
             provider: CloudProvider::Aws,
             service: "Amazon RDS for PostgreSQL".into(),
@@ -1365,7 +1374,7 @@ mod tests {
                 said: "CPU credits".into(),
                 detail: "Host prod-billing-canary was throttled".into(),
                 ongoing: false,
-                status: culprit_core::SignalStatus::Bad,
+                status: culprit_model::resources::SignalStatus::Bad,
             }],
             summary: "prod-billing-canary ran out of CPU credits".into(),
             notes: vec!["Read from prod-billing-canary".into()],

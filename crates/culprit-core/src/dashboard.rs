@@ -6,12 +6,12 @@ use culprit_checks::views::dashboard::{MetricDefinition, TileMetricOutput};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::model::{EngineId, Environment};
+use culprit_model::{EngineId, Environment};
 
 /// One database at a glance.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct Dashboard {
     pub connection: String,
     pub engine: EngineId,
@@ -40,17 +40,17 @@ impl Dashboard {
 /// A live refresh of an existing dashboard. The scan's identity, window and other tiles stay together.
 #[derive(Serialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DashboardLive {
     pub dashboard: Dashboard,
     pub live: Option<crate::LiveState>,
-    pub error: Option<crate::Error>,
+    pub error: Option<culprit_model::error::Error>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum TileKey {
     /// Database time across the window, its trend and the plan changes in it.
     DbTime,
@@ -86,20 +86,20 @@ impl TileKey {
     /// The tile's title, in the current language.
     pub fn label(self) -> String {
         match self {
-            TileKey::DbTime => crate::t!("core.dashboard.tile.db_time"),
-            TileKey::Findings => crate::t!("core.dashboard.tile.findings"),
-            TileKey::TopQueries => crate::t!("core.dashboard.tile.top_queries"),
-            TileKey::Waits => crate::t!("core.dashboard.tile.waits"),
-            TileKey::Now => crate::t!("core.dashboard.tile.now"),
-            TileKey::Health => crate::t!("core.dashboard.tile.health"),
-            TileKey::Deadlocks => crate::t!("core.dashboard.tile.deadlocks"),
-            TileKey::Indexes => crate::t!("core.dashboard.tile.indexes"),
-            TileKey::Plans => crate::t!("core.dashboard.tile.plans"),
-            TileKey::Statistics => crate::t!("core.dashboard.tile.statistics"),
-            TileKey::Storage => crate::t!("core.dashboard.tile.storage"),
-            TileKey::Connections => crate::t!("core.dashboard.tile.connections"),
-            TileKey::Replication => crate::t!("core.dashboard.tile.replication"),
-            TileKey::Failures => crate::t!("core.dashboard.tile.failures"),
+            TileKey::DbTime => culprit_model::t!("core.dashboard.tile.db_time"),
+            TileKey::Findings => culprit_model::t!("core.dashboard.tile.findings"),
+            TileKey::TopQueries => culprit_model::t!("core.dashboard.tile.top_queries"),
+            TileKey::Waits => culprit_model::t!("core.dashboard.tile.waits"),
+            TileKey::Now => culprit_model::t!("core.dashboard.tile.now"),
+            TileKey::Health => culprit_model::t!("core.dashboard.tile.health"),
+            TileKey::Deadlocks => culprit_model::t!("core.dashboard.tile.deadlocks"),
+            TileKey::Indexes => culprit_model::t!("core.dashboard.tile.indexes"),
+            TileKey::Plans => culprit_model::t!("core.dashboard.tile.plans"),
+            TileKey::Statistics => culprit_model::t!("core.dashboard.tile.statistics"),
+            TileKey::Storage => culprit_model::t!("core.dashboard.tile.storage"),
+            TileKey::Connections => culprit_model::t!("core.dashboard.tile.connections"),
+            TileKey::Replication => culprit_model::t!("core.dashboard.tile.replication"),
+            TileKey::Failures => culprit_model::t!("core.dashboard.tile.failures"),
         }
     }
 }
@@ -108,7 +108,7 @@ impl TileKey {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum TileStatus {
     Good,
     Info,
@@ -119,7 +119,7 @@ pub enum TileStatus {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct Tile {
     pub key: TileKey,
     pub title: String,
@@ -154,7 +154,7 @@ pub enum TileAction<'a> {
 }
 
 impl Tile {
-    pub fn next_action(&self, profile: &crate::Profile) -> Option<TileAction<'_>> {
+    pub fn next_action(&self, profile: &culprit_model::Profile) -> Option<TileAction<'_>> {
         let abilities = profile.abilities();
         if self.key == TileKey::Deadlocks && !abilities.deadlocks {
             return None;
@@ -206,7 +206,7 @@ impl Tile {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct TileMetric {
     /// Stable key, e.g. `per-day`, `blocked`, `high`.
     pub key: String,
@@ -248,7 +248,7 @@ impl From<TileMetricOutput> for TileMetric {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ItemKind {
     Query,
     Finding,
@@ -267,7 +267,7 @@ pub enum ItemKind {
 /// and `finding_id` say where it leads.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct TileItem {
     pub kind: ItemKind,
     pub id: String,

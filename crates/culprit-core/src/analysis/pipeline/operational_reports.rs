@@ -1,7 +1,8 @@
 //! Assemble concrete sections in admitted evidence order, before checks read the snapshot.
 
-use crate::{EngineAccess, ReportSection, SectionSet, SharedDetail, SnapshotDraft as Snapshot};
+use crate::{ReportSection, SectionSet, SharedDetail, SnapshotDraft as Snapshot};
 use culprit_check_kit::preparation::{PreparationStep, prepare};
+use culprit_model::engine_access::EngineAccess;
 use culprit_model::{EngineId, EngineOwners};
 use culprit_model::{Result, SectionProvenance};
 
@@ -141,8 +142,9 @@ pub(super) fn explain(snapshot: &mut Snapshot, access: EngineAccess) -> Result<S
 mod tests {
     use super::super::mssql::{database_properties, instance_resources, memory_clerks, performance_counters};
     use super::Snapshot;
-    use crate::{SourceOutcome, SourceState, source_id, telemetry};
+    use crate::{source_id, telemetry};
     use culprit_model::EngineId;
+    use culprit_model::coverage::{SourceOutcome, SourceState};
 
     fn snapshot_with_placeholders(engine: EngineId) -> Snapshot {
         let mut snapshot = crate::analysis::waits::snapshot_with(engine);
@@ -167,11 +169,11 @@ mod tests {
     #[test]
     fn foreign_source_placeholders_do_not_compose_owned_reports() {
         let full = culprit_portable_roster::builtin_roster();
-        let owner = full.require(&crate::engine_ids::POSTGRES).unwrap();
+        let owner = full.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let narrow = culprit_portable_roster::builtin_subset(&[owner.id()]).unwrap();
-        let snapshot = snapshot_with_placeholders(crate::engine_ids::POSTGRES);
+        let snapshot = snapshot_with_placeholders(culprit_portable_roster::engine_ids::POSTGRES);
         for roster in [&full, &narrow] {
-            let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+            let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
             let report = super::super::Pipeline::builtin().run_admitted(snapshot.clone(), roster, owner).unwrap();
             let reports = report.sections;
             assert!(reports.instance_resources().is_none());
@@ -186,38 +188,47 @@ mod tests {
     fn independent_replication_originals_use_their_own_owner() {
         use telemetry::RecordedOperationalRead;
 
-        let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         crate::facts::mysql::set_galera(
             &mut snapshot,
-            vec![RecordedOperationalRead::Unavailable { reason: crate::message!("view.galera.sharing_withheld") }],
+            vec![RecordedOperationalRead::Unavailable {
+                reason: culprit_model::message!("view.galera.sharing_withheld"),
+            }],
         );
         crate::facts::mysql::set_group_replication(
             &mut snapshot,
             vec![RecordedOperationalRead::Unavailable {
-                reason: crate::message!("view.group_replication.sharing_withheld"),
+                reason: culprit_model::message!("view.group_replication.sharing_withheld"),
             }],
         );
-        let both =
-            culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL]).unwrap();
+        let both = culprit_portable_roster::builtin_subset(&[
+            culprit_portable_roster::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::MYSQL,
+        ])
+        .unwrap();
         let pipeline = super::super::Pipeline::builtin();
         let report = pipeline
-            .run_admitted(snapshot.clone(), &both, both.require(&crate::engine_ids::POSTGRES).unwrap())
+            .run_admitted(
+                snapshot.clone(),
+                &both,
+                both.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
+            )
             .unwrap();
         assert_eq!(report.sections.galera().unwrap()[0].sources[0].state, SourceState::Unavailable);
         assert_eq!(report.sections.group_replication().unwrap()[0].sources[0].state, SourceState::Unavailable);
 
-        let narrow = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let error = pipeline
-            .run_admitted(snapshot, &narrow, narrow.require(&crate::engine_ids::POSTGRES).unwrap())
+            .run_admitted(snapshot, &narrow, narrow.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap())
             .unwrap_err();
-        let excluded = narrow.require(&crate::engine_ids::MYSQL).unwrap_err();
+        let excluded = narrow.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap_err();
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(excluded).unwrap());
     }
 
     #[test]
     fn saved_sections_bind_identity_coverage_and_cardinality_before_admission() {
         let roster = &culprit_portable_roster::builtin_roster();
-        let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let snapshot = snapshot_with_placeholders(owner.id());
         let report = super::super::Pipeline::builtin().run_admitted(snapshot, roster, owner).unwrap();
         let wire = serde_json::to_value(report).unwrap();
@@ -252,12 +263,12 @@ mod tests {
     #[test]
     fn owned_source_placeholders_keep_their_unavailable_reports_byte_for_byte() {
         let full = culprit_portable_roster::builtin_roster();
-        let owner = full.require(&crate::engine_ids::MSSQL).unwrap();
+        let owner = full.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let narrow = culprit_portable_roster::builtin_subset(&[owner.id()]).unwrap();
         let engine = owner.id();
         let snapshot = snapshot_with_placeholders(engine.clone());
         let mut raw = snapshot.clone();
-        let access = crate::EngineAccess::admitted(owner);
+        let access = culprit_model::engine_access::EngineAccess::admitted(owner);
         let unavailable = (
             instance_resources::explain(&mut raw).unwrap(),
             performance_counters::explain(&mut raw, access),

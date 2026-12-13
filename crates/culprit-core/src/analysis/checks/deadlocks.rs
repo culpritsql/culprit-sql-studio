@@ -36,7 +36,7 @@ pub fn deadlocks_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 
 check!(DeadlocksCheck: deadlocks_info, kit = run, evidence = &[Evidence::Deadlocks]);
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     Ok(culprit_checks::analyze(scan, source.roster(), &[&bind()])?.into_iter().map(Finding::from).collect())
 }
 
@@ -56,7 +56,8 @@ fn deadlocks(snapshot: &Snapshot) -> Vec<Finding> {
 mod tests {
     use super::{Snapshot, deadlocks};
 
-    use crate::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, TileKey, TileStatus};
+    use crate::{TileKey, TileStatus};
+    use culprit_model::deadlock::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder};
     use culprit_model::{MeasurementScope, Severity};
 
     fn deadlock_for(engine_id: &culprit_model::EngineId, at: &str) -> Deadlock {
@@ -89,7 +90,7 @@ mod tests {
         {
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(engine_id)).unwrap();
             let owner = roster.require(engine_id).unwrap();
-            crate::deadlock::classify_in(owner.spec(), &mut d)
+            culprit_model::deadlock::classify_in(owner.spec(), &mut d)
         };
         d
     }
@@ -128,7 +129,7 @@ mod tests {
     /// the capital of the noun it starts with.
     #[test]
     fn the_alternative_fix_is_named_in_the_languages_words() {
-        crate::i18n::scope("de", || {
+        culprit_model::i18n::scope("de", || {
             let mut snapshot: Snapshot =
                 serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
             snapshot.deadlocks = Some(DeadlockReport {
@@ -146,7 +147,11 @@ mod tests {
 
     #[test]
     fn shared_or_unknown_deadlocks_keep_history_without_database_findings_or_counts() {
-        for engine in [crate::engine_ids::MSSQL, crate::engine_ids::MYSQL, crate::engine_ids::POSTGRES] {
+        for engine in [
+            culprit_portable_roster::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::POSTGRES,
+        ] {
             for scope in [None, Some(MeasurementScope::Server), Some(MeasurementScope::Unknown)] {
                 for database_label in [None, Some("culprit_demo"), Some("billing")] {
                     let mut snapshot = crate::analysis::waits::snapshot_with(engine.clone());
@@ -177,7 +182,7 @@ mod tests {
                     assert_eq!(retained.counted, Some(400.0));
                     let assessment =
                         report.assessments.iter().find(|assessment| assessment.check == "deadlocks").unwrap();
-                    assert_eq!(assessment.status, crate::CheckStatus::InsufficientEvidence);
+                    assert_eq!(assessment.status, culprit_model::check_evidence::CheckStatus::InsufficientEvidence);
                     let dashboard = {
                         let report: &crate::Report = &report;
                         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(
@@ -187,7 +192,7 @@ mod tests {
                         let owner = roster.require(&report.snapshot.server.engine).unwrap();
                         crate::analysis::dashboard_in(
                             report,
-                            crate::EngineAccess::admitted(owner),
+                            culprit_model::engine_access::EngineAccess::admitted(owner),
                             crate::CheckEngines::Admitted(&roster).plans(),
                         )
                         .unwrap()
@@ -208,7 +213,7 @@ mod tests {
                             None,
                             5,
                             5,
-                            crate::EngineAccess::admitted(owner),
+                            culprit_model::engine_access::EngineAccess::admitted(owner),
                             crate::CheckEngines::Admitted(&roster).plans(),
                         )
                         .unwrap()
@@ -258,7 +263,7 @@ mod tests {
                         None,
                         5,
                         5,
-                        crate::EngineAccess::admitted(owner),
+                        culprit_model::engine_access::EngineAccess::admitted(owner),
                         crate::CheckEngines::Admitted(&roster).plans(),
                     )
                     .unwrap()
@@ -276,7 +281,7 @@ mod tests {
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::analysis::dashboard_in(
                     report,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -307,7 +312,7 @@ mod tests {
                     let owner = roster.require(&report.snapshot.server.engine).unwrap();
                     crate::analysis::dashboard_in(
                         report,
-                        crate::EngineAccess::admitted(owner),
+                        culprit_model::engine_access::EngineAccess::admitted(owner),
                         crate::CheckEngines::Admitted(&roster).plans(),
                     )
                     .unwrap()
@@ -326,7 +331,7 @@ mod tests {
                         None,
                         5,
                         5,
-                        crate::EngineAccess::admitted(owner),
+                        culprit_model::engine_access::EngineAccess::admitted(owner),
                         crate::CheckEngines::Admitted(&roster).plans(),
                     )
                     .unwrap()
@@ -353,7 +358,7 @@ mod tests {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::analysis::dashboard_in(
                 report,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -373,7 +378,7 @@ mod tests {
                     None,
                     5,
                     5,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()

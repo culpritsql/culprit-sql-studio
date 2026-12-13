@@ -1,9 +1,12 @@
 use crate::AwsCloud;
-use culprit_core::cloud::{
+use culprit_model::cloud::{
     CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit, Rule, ThrottleEpisode, ThrottleKind, episodes,
     gp2_baseline_iops, rds_cpu_baseline, rds_vcpus, sum_series,
 };
-use culprit_core::{Error, ErrorCode, Result, format, key, t};
+use culprit_model::{
+    error::{Error, ErrorCode, Result},
+    format, key, t,
+};
 use serde_json::Value;
 
 use super::{CloudAssessment, Resource, finish, iso, normalize_time, period_for};
@@ -296,7 +299,7 @@ pub(crate) fn rds_judge(
         let class_words = class.clone();
         let detail =
             move |_: f64, lasted: &str| t!("engine.cloud.rds.detail.ebs_burst", class = &class_words, lasted = lasted);
-        let s = CloudSeries::new(metric, &culprit_core::i18n::t(label, &[]), CloudUnit::Percent, points).floor();
+        let s = CloudSeries::new(metric, &culprit_model::i18n::t(label, &[]), CloudUnit::Percent, points).floor();
         let title = t!("engine.cloud.rds.episode.ebs_burst");
         let said = t!("engine.cloud.rds.episode_said.ebs_burst");
         found.extend(episodes(

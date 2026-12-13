@@ -1,10 +1,11 @@
 //! Controlled original native scalar evidence shared by SDK and both warehouse adapters. No SQL is executed.
 use super::{
-    CollectionDescription, MssqlRetainedPlanDefinition, ObjectDefinitionFact, ObjectDefinitionRecord,
-    PayloadUnavailable, SnapshotDataset, SourceState, TelemetryRecord, cached_definition, cached_payload_plan,
-    cached_payload_sql, missing_payload, qualified_source,
+    CollectionDescription, MssqlRetainedPlanDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset,
+    SourceState, TelemetryRecord, cached_definition, cached_payload_plan, cached_payload_sql, missing_payload,
+    qualified_source,
 };
-use culprit_core::plan_facts::{
+use culprit_model::plan::PayloadUnavailable;
+use culprit_model::plan::facts::{
     PlanParameter, PlanParameterComparison as Comparison, PlanParameterContext, PlanParameterIssue as Issue,
     PlanParameterUse, PlanParameterUseKind, PlanParameterValueState as State,
 };
@@ -206,8 +207,9 @@ fn statement(case: ParameterEvidenceCase, sql: &str, hash: &str) -> String {
         String::new()
     };
     let operators = if case == ParameterEvidenceCase::UseLimit {
-        let children =
-            (0..=culprit_core::plan_facts::MAX_PLAN_PARAMETER_USES).map(|id| seek(case, id as u32)).collect::<String>();
+        let children = (0..=culprit_model::plan::facts::MAX_PLAN_PARAMETER_USES)
+            .map(|id| seek(case, id as u32))
+            .collect::<String>();
         format!(
             r#"<RelOp NodeId="4294967295" PhysicalOp="Concatenation" LogicalOp="Concatenation" EstimateRows="650000"><Concat>{children}</Concat></RelOp>"#
         )

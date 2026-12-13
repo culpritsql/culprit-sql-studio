@@ -2,9 +2,14 @@ use super::*;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::telemetry::original_revision;
-use culprit_core::telemetry::protocol::ArchiveOutbox;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::ArchiveOutbox;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
+    TelemetryStream, collector_fleet::ActivityPolicy,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::delivery::diagnostic_recovery::authenticate_original_history;
 use culprit_workspace::collector::delivery::file_store::FileOwnership;

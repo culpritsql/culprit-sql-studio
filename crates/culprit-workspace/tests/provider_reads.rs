@@ -1,13 +1,16 @@
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
 
-use culprit_core::{
-    ConnectionEndpoint, ConnectionSpec, ConnectionTransport, EngineId, Error, ErrorCode, ErrorDetail, Result, t,
-};
 use culprit_model::error_detail::StatementProblem;
+use culprit_model::{
+    EngineId,
+    error::{Error, ErrorCode, ErrorDetail, Result},
+    t,
+};
+use culprit_protocol::connection::{ConnectionEndpoint, ConnectionSpec, ConnectionTransport};
 
 #[derive(Default)]
 struct UnavailableRoute(AtomicUsize);

@@ -20,11 +20,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use culprit_core::error::AdmittedAgentRoute;
-#[doc(hidden)]
-pub use culprit_core::error::AgentReadFailure;
-use culprit_core::{EngineId, Environment, Error, ErrorCode, LiveState, Report, Result, t};
+use culprit_core::{LiveState, Report};
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::error::AdmittedAgentRoute;
+#[doc(hidden)]
+pub use culprit_model::error::AgentReadFailure;
+use culprit_model::{
+    EngineId, Environment,
+    error::{Error, ErrorCode, Result},
+    t,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -505,7 +510,7 @@ impl AgentRead<'_> {
         &self,
         observation_id: &'a str,
         analysis: crate::LocalCaptureAnalysisKind,
-        operation: culprit_core::limits::OperationHandle,
+        operation: culprit_model::limits::OperationHandle,
     ) -> crate::AuthorizedLocalCaptureRequest<'a> {
         crate::AuthorizedLocalCaptureRequest {
             authority: self.capture_read_authority(),
@@ -517,7 +522,7 @@ impl AgentRead<'_> {
 
     pub fn local_capture_scope_request(
         &self,
-        operation: culprit_core::limits::OperationHandle,
+        operation: culprit_model::limits::OperationHandle,
     ) -> crate::AuthorizedLocalCaptureScope {
         crate::AuthorizedLocalCaptureScope { authority: self.capture_read_authority(), operation }
     }
@@ -728,9 +733,9 @@ impl AgentRead<'_> {
     pub fn export_finding(
         &self,
         id: &str,
-        format: culprit_core::export::ExportFormat,
-        options: &culprit_core::export::ExportOptions,
-    ) -> Result<culprit_core::export::ExportFile> {
+        format: culprit_model::plan::export::ExportFormat,
+        options: &culprit_model::plan::export::ExportOptions,
+    ) -> Result<culprit_model::plan::export::ExportFile> {
         if !options.redact {
             self.require_query_grant()?;
         }
@@ -748,7 +753,7 @@ impl AgentRead<'_> {
     /// Scan only the database that supplied the agent grant. Its own query-log write can advance the grant.
     pub async fn scan(
         &self,
-        options: &culprit_core::SnapshotOptions,
+        options: &culprit_model::snapshot_options::SnapshotOptions,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<(Result<culprit_core::ProviderCall<Box<Report>>>, AgentRead<'_>)> {
         self.require_visible_grant()?;
@@ -788,7 +793,7 @@ impl AgentRead<'_> {
         self.finish_visible_read(result)
     }
 
-    pub async fn cloud_metrics(&self, request: &crate::EventsRequest) -> Result<culprit_core::CloudSignals> {
+    pub async fn cloud_metrics(&self, request: &crate::EventsRequest) -> Result<culprit_model::cloud::CloudSignals> {
         self.require_visible_grant()?;
         let result = self.workspace.timeline().cloud_on(self.admission.route(), request).await;
         self.finish_visible_read(result)
@@ -821,7 +826,7 @@ impl AgentRead<'_> {
         self.finish_visible_read(result)
     }
 
-    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
+    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::deadlock::DeadlockReport> {
         self.require_visible_grant()?;
         let result = self.workspace.execution().deadlocks_on(self.admission.route(), since_hours).await;
         self.finish_visible_read(result)
@@ -847,13 +852,19 @@ impl AgentRead<'_> {
         &self,
         sql: &str,
         indexes: &[String],
-    ) -> Result<culprit_core::Plan, AgentReadFailure> {
+    ) -> Result<culprit_portable_roster::BuiltinPlan, AgentReadFailure> {
         let execution = self.workspace.execution();
         self.admission
             .run_agent_error_route(async |route| {
                 if indexes.is_empty() {
                     execution
-                        .explain_on(&route.name, Some(route), sql, culprit_core::ExplainMode::Estimated, false)
+                        .explain_on(
+                            &route.name,
+                            Some(route),
+                            sql,
+                            culprit_model::interactive::ExplainMode::Estimated,
+                            false,
+                        )
                         .await
                 } else {
                     execution.explain_hypothetical_on(&route.name, Some(route), sql, indexes).await
@@ -894,7 +905,7 @@ impl AgentRead<'_> {
         sql: &str,
         limit: usize,
         token: &str,
-    ) -> Result<culprit_core::ResultSet, AgentReadFailure> {
+    ) -> Result<culprit_model::interactive::ResultSet, AgentReadFailure> {
         let execution = self.workspace.execution();
         self.admission
             .run_agent_error_route(async |route| {
@@ -968,7 +979,7 @@ impl Workspace {
 
     fn bind_agent_route(&self, route: crate::connection::SavedRoute) -> AgentRead<'_> {
         let query_granted = route.stored.agent == Some(AgentAccess::Query);
-        AgentRead { workspace: self, admission: culprit_core::error::bind_agent_error_route(route, query_granted) }
+        AgentRead { workspace: self, admission: culprit_model::error::bind_agent_error_route(route, query_granted) }
     }
 
     /// Read saved agent metadata without selecting a profile or opening a provider.
@@ -1077,7 +1088,7 @@ impl Workspace {
             tokio::select! { biased;
                 _ = crate::RequestOperation::current_cancelled() => {
                     published.remove()?;
-                    return Err(culprit_core::telemetry::CollectionStop::Cancelled.error());
+                    return Err(culprit_model::error_detail::CollectionStop::Cancelled.error());
                 }
                 _ = tokio::time::sleep(POLL) => (),
             }
@@ -1180,7 +1191,7 @@ impl Workspace {
             || entry.ts.len() > MAX_AUDIT_TIMESTAMP_BYTES
             || chrono::DateTime::parse_from_rfc3339(&entry.ts).is_err()
         {
-            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
         let policy = statement.policy;
         let client = sanitize_audit_text(&entry.client, MAX_AUDIT_LABEL_CHARS, false);
@@ -1240,7 +1251,7 @@ impl Workspace {
             line = encode(&sanitized)?;
         }
         if line.len() > MAX_AUDIT_ENTRY_BYTES {
-            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
         Ok(line)
     }
@@ -1407,6 +1418,11 @@ fn truncate_audit_chars(raw: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        Environment,
+        error::{Error, ErrorCode},
+    };
+
     use super::*;
     use crate::NewConnection;
 
@@ -1473,7 +1489,7 @@ mod tests {
         }
         assert_eq!(
             connections.require_current_route(&native).unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::SessionActionChanged)
+            Some(culprit_model::error::ErrorDetail::SessionActionChanged)
         );
         let _ = fs::remove_dir_all(dir);
     }
@@ -1625,7 +1641,7 @@ mod tests {
                         ws.audit(&entry).unwrap_or_else(|error| {
                             panic!(
                                 "audit {round}/{id}: {error:?}; {:?}",
-                                culprit_core::error::local_operation_error_detail(&error)
+                                culprit_model::error::local_operation_error_detail(&error)
                             );
                         });
                     });

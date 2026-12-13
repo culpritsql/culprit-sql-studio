@@ -31,7 +31,7 @@ impl<'a> QueryStoreDefinitionCapture<'a> {
 fn rows(capture: &EvidenceCapture) -> Result<Vec<QueryStoreDefinitionRecord<'_>>> {
     if capture.families() != [EvidenceFamily::QueryDefinitions]
         || capture.source().query_history().is_none()
-        || capture.source().target.engine() != crate::engine_ids::MSSQL
+        || capture.source().target.engine() != culprit_portable_roster::engine_ids::MSSQL
     {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
@@ -42,7 +42,10 @@ fn rows(capture: &EvidenceCapture) -> Result<Vec<QueryStoreDefinitionRecord<'_>>
             let TelemetryRecord::QueryDefinition(definition) = &record.row().record else {
                 return Err(locate_error!(invalid()));
             };
-            Ok(QueryStoreDefinitionRecord { reference: references::from_record(capture, record)?, definition })
+            Ok(QueryStoreDefinitionRecord {
+                reference: culprit_evidence::original_projection::references::from_record(capture, record)?,
+                definition,
+            })
         })
         .collect()
 }

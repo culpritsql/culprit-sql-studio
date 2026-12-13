@@ -1,4 +1,6 @@
-use crate::{ConnectionSpec, EngineId, ResolvedConnection, ResolvedEngine, Roster};
+use crate::ResolvedConnection;
+use culprit_model::{EngineId, ResolvedEngine, Roster};
+use culprit_protocol::connection::ConnectionSpec;
 
 pub(crate) mod captures;
 
@@ -15,7 +17,10 @@ pub(crate) fn snapshot<'a>(roster: &'a Roster, wire: &'a crate::SnapshotDraft) -
     crate::ResolvedSnapshot::resolve(wire, roster).expect("fixture snapshot engines must be admitted by its roster")
 }
 
-pub(crate) fn plan<'a>(roster: &Roster, wire: &'a crate::Plan) -> crate::engines::PlanView<'a> {
+pub(crate) fn plan<'a>(
+    roster: &Roster,
+    wire: &'a culprit_portable_roster::BuiltinPlan,
+) -> crate::engines::PlanView<'a> {
     crate::engines::PlanView::resolve(wire, roster).expect("fixture plan owner must be admitted by its roster")
 }
 
@@ -49,7 +54,7 @@ pub(crate) fn granted_suggested(
     })
 }
 
-pub(crate) fn granted_fix(snapshot: &crate::SnapshotDraft, fix: &crate::Fix) -> Option<String> {
+pub(crate) fn granted_fix(snapshot: &crate::SnapshotDraft, fix: &culprit_model::Fix) -> Option<String> {
     let owner = engine(&culprit_portable_roster::builtin_roster(), &snapshot.server.engine);
     granted_suggested(owner.spec(), fix.sql.as_ref())
 }

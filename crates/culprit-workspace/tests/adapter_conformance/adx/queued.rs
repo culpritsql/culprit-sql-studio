@@ -27,7 +27,7 @@ use std::{
 struct Tokens(StdMutex<Vec<String>>);
 #[async_trait]
 impl TokenProvider for Tokens {
-    async fn bearer_token(&self, resource: &str) -> Result<culprit_core::Secret> {
+    async fn bearer_token(&self, resource: &str) -> Result<culprit_model::Secret> {
         self.0.lock().unwrap().push(resource.into());
         Ok("synthetic-bearer-canary".into())
     }
@@ -256,7 +256,7 @@ fn http_failures() -> [(u16, HttpFailure); 4] {
     ]
 }
 
-fn assert_http_failure(error: &culprit_core::Error, failure: HttpFailure) {
+fn assert_http_failure(error: &culprit_model::error::Error, failure: HttpFailure) {
     assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
     assert!(!format!("{error:?}").contains("synthetic-sas-canary"));
 }

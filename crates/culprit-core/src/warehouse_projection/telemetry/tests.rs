@@ -1,11 +1,9 @@
 #[test]
 fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
-    use crate::{
-        WindowTelemetry,
-        deadlock::{DeadlockFixKind, DeadlockPattern, DeadlockProcess, DeadlockResource, LockHolder},
-        engine_ids::{MSSQL, MYSQL},
-    };
+    use crate::WindowTelemetry;
     use culprit_model::AdviceDisclosure;
+    use culprit_model::deadlock::{DeadlockFixKind, DeadlockPattern, DeadlockProcess, DeadlockResource, LockHolder};
+    use culprit_portable_roster::engine_ids::{MSSQL, MYSQL};
 
     let roster = culprit_portable_roster::builtin_roster();
     let mssql = roster.require(&MSSQL).unwrap();

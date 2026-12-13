@@ -18,15 +18,15 @@ macro_rules! check {
         pub(crate) struct $ty;
 
         impl crate::analysis::checks::KitCheck for $ty {
-            fn info_in(&self, engines: crate::CheckEngines<'_>) -> crate::CheckInfo {
+            fn info_in(&self, engines: crate::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
                 engines.restrict($info(engines))
             }
 
             fn evidence_in(
                 &self,
                 snapshot: &crate::SnapshotDraft,
-                engine: crate::EngineAccess,
-            ) -> crate::CheckEvidence {
+                engine: culprit_model::engine_access::EngineAccess,
+            ) -> culprit_model::check_evidence::CheckEvidence {
                 crate::analysis::evidence::assess_in($requirements, snapshot, engine)
             }
 
@@ -34,7 +34,7 @@ macro_rules! check {
                 &self,
                 source: crate::ResolvedSnapshot<'_>,
                 scan: &culprit_check_kit::Scan<'_>,
-            ) -> crate::Result<Vec<crate::Finding>> {
+            ) -> culprit_model::error::Result<Vec<crate::Finding>> {
                 $run(source, scan)
             }
         }
@@ -58,20 +58,24 @@ pub mod tuning;
 pub(crate) mod yugabyte;
 
 pub(crate) trait KitCheck: Send + Sync {
-    fn info_in(&self, engines: crate::CheckEngines<'_>) -> crate::CheckInfo;
-    fn evidence_in(&self, snapshot: &crate::SnapshotDraft, engine: crate::EngineAccess) -> crate::CheckEvidence;
+    fn info_in(&self, engines: crate::CheckEngines<'_>) -> culprit_model::finding::CheckInfo;
+    fn evidence_in(
+        &self,
+        snapshot: &crate::SnapshotDraft,
+        engine: culprit_model::engine_access::EngineAccess,
+    ) -> culprit_model::check_evidence::CheckEvidence;
     fn run(
         &self,
         source: crate::ResolvedSnapshot<'_>,
         scan: &culprit_check_kit::Scan<'_>,
-    ) -> crate::Result<Vec<crate::Finding>>;
+    ) -> culprit_model::error::Result<Vec<crate::Finding>>;
 }
 
 pub(crate) fn findings_from_diagnosis(
     source: crate::ResolvedSnapshot<'_>,
     scan: &culprit_check_kit::Scan<'_>,
     check: &dyn culprit_check_kit::Check,
-) -> crate::Result<Vec<crate::Finding>> {
+) -> culprit_model::error::Result<Vec<crate::Finding>> {
     Ok(culprit_checks::analyze(scan, source.roster(), &[check])?.into_iter().map(crate::Finding::from).collect())
 }
 
@@ -107,7 +111,7 @@ pub(crate) fn builtins() -> Vec<BuiltinCheck> {
 
 /// Reuse the shipped ordering for portable diagnoses. Plug-ins with new IDs follow the built-ins.
 pub(crate) fn ordered_portable<'a>(
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
     candidates: impl IntoIterator<Item = &'a dyn culprit_check_kit::Check>,
 ) -> Vec<&'a dyn culprit_check_kit::Check> {
     let engines = crate::CheckEngines::Admitted(roster);

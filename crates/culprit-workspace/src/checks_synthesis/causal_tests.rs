@@ -1,5 +1,7 @@
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
+use culprit_model::derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind};
+use culprit_protocol::ActivityWaitOwner;
 
 use crate::capture_fixtures::blocking::BlockingCase;
 use crate::capture_fixtures::grant_output::GrantOutputCase;
@@ -105,7 +107,7 @@ async fn canonical_same_resource_reservation_is_an_explicit_contributor_and_unre
         let explanation = explanations::mssql::request_memory(
             &original,
             waiter,
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             &roster,
         )
         .unwrap();

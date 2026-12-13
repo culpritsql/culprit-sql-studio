@@ -1,7 +1,8 @@
 //! Project an admitted scan for publication without rerunning its checks.
 
-use culprit_core::{Report, ResolvedReport, Result};
+use culprit_core::{Report, ResolvedReport};
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::error::Result;
 
 pub(super) fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     culprit_workspace::presentation::disclosure::report(source)
@@ -43,7 +44,7 @@ pub(super) fn query_progress(source: &culprit_core::QueryProgress) -> Result<cul
 pub(super) fn index_advice(source: &culprit_core::IndexAdvice) -> Result<culprit_core::IndexAdvice> {
     let roster = culprit_portable_roster::builtin_roster();
     let engine =
-        source.engine.as_ref().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
+        source.engine.as_ref().ok_or_else(|| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;
     let policy = SqlDisclosure::redacted(roster.require(engine)?);
     let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
     let mut projected = source.clone();

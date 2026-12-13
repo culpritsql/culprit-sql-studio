@@ -1,8 +1,7 @@
 //! Synthetic native Query Store reads share one logical namespace and retain independent immutable receipts.
-use {
-    super::{CollectionDescription, CollectionTarget, SourceObservation, TelemetryRecord},
-    crate::capture_fixtures::query_compilation_evidence,
-};
+use super::{CollectionDescription, SourceObservation, TelemetryRecord};
+use crate::capture_fixtures::query_compilation_evidence;
+use culprit_protocol::CollectionTarget;
 
 pub fn compilation_interval_evidence() -> [(CollectionDescription, Vec<TelemetryRecord>); 2] {
     [

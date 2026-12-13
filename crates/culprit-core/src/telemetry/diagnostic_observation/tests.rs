@@ -6,20 +6,20 @@ use super::{
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    ActivityCounters, ActivityPopulation, ActivitySnapshotDescription, ActivityWait, DIAGNOSTICS_SOURCE,
-    DefinitionPayload, DiagnosticCaptureDescription, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticPopulation,
-    DiagnosticSourceKind, ExportedRecord, FocusSourceState, PageWaitObservation, PageWaitRelation,
-    PageWaitRequestState, PageWaitResolution, PayloadUnavailable, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, analyze_diagnostic_focus, digest,
+    ActivityWait, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpoint, DiagnosticFocus,
+    DiagnosticPopulation, DiagnosticSourceKind, ExportedRecord, FocusSourceState, PageWaitObservation,
+    PageWaitRelation, PageWaitRequestState, PageWaitResolution, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, analyze_diagnostic_focus,
 };
-use crate::telemetry::{
-    ActivityWaitFocus, ActivityWaitFocusResult, ActivityWaitOwner, DiagnosticCheckpointPart, DiagnosticFocusRow,
-};
-use crate::{DatabaseIdentity, EngineId, MeasurementScope, ObservedWaitResource};
+use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult, DiagnosticCheckpointPart, DiagnosticFocusRow};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_model::{
     ActivityKey, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity, SourceContinuity,
     StateSourceCoverage,
 };
+use culprit_model::{EngineId, MeasurementScope, identity::DatabaseIdentity, wait_resources::ObservedWaitResource};
+use culprit_protocol::ActivityWaitOwner;
+use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, activity::ActivityCounters};
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, TelemetryRange};
 
 mod canonical_positions;
@@ -77,7 +77,7 @@ fn frame(
     rows: Vec<ActivityObservation>,
     complete: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
-    frame_for(sequence, rows, complete, crate::engine_ids::MSSQL, 1433)
+    frame_for(sequence, rows, complete, culprit_portable_roster::engine_ids::MSSQL, 1433)
 }
 
 fn frame_for(
@@ -91,7 +91,7 @@ fn frame_for(
     let owner = crate::test_support::engine(&roster, &engine);
     let at = format!("2020-01-01T00:{:02}:00Z", sequence);
     let source = CollectionDescription {
-        partition: crate::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: DatabaseIdentity::server(engine.clone(), "app", "fixture.invalid", port, Some("native-db".into()))
             .into(),
         source: "native-activity".into(),
@@ -151,12 +151,12 @@ fn observe(
 
 #[test]
 fn client_output_episode_uses_the_producer_source_owner() {
-    use crate::engines::ValueAdmissionError;
+    use culprit_model::ValueAdmissionError;
     use culprit_model::lookup_observer::observe_policy as observe_lookups;
 
     for (engine, port, native_wait) in [
-        (crate::engine_ids::POSTGRES, 5432, "Client: ClientWrite"),
-        (crate::engine_ids::MSSQL, 1433, "ASYNC_NETWORK_IO"),
+        (culprit_portable_roster::engine_ids::POSTGRES, 5432, "Client: ClientWrite"),
+        (culprit_portable_roster::engine_ids::MSSQL, 1433, "ASYNC_NETWORK_IO"),
     ] {
         let episode = client_output_episode(engine.clone(), port, native_wait);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
@@ -164,7 +164,8 @@ fn client_output_episode_uses_the_producer_source_owner() {
         assert_eq!(observe_lookups(|| roster.admit_value(&episode)), (Ok(()), 1, 1, 0));
         assert_eq!(roster.admit_value(&episode.signal), Err(ValueAdmissionError::InvalidValue));
 
-        let excluding = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+        let excluding =
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
         let refused = ValueAdmissionError::Refused(excluding.resolve(&engine).unwrap_err());
         assert_eq!(observe_lookups(|| excluding.admit_value(&episode)), (Err(refused), 1, 0, 0));
     }
@@ -172,7 +173,7 @@ fn client_output_episode_uses_the_producer_source_owner() {
 
 fn client_output_episode(engine: EngineId, port: u16, native_wait: &str) -> DiagnosticEpisode {
     let mut row = actor();
-    if engine == crate::engine_ids::POSTGRES {
+    if engine == culprit_portable_roster::engine_ids::POSTGRES {
         row.key.session.generation = "2020-01-01T11:50:00.000001Z".into();
     }
     let wait = row.wait.as_mut().unwrap();
@@ -188,19 +189,19 @@ fn client_output_episode(engine: EngineId, port: u16, native_wait: &str) -> Diag
 
 #[test]
 fn client_output_malformed_revision_never_resolves_or_selects_native_policy() {
-    use crate::engines::ValueAdmissionError;
+    use culprit_model::ValueAdmissionError;
     use culprit_model::lookup_observer::observe_policy as observe_lookups;
 
-    let mut episode = client_output_episode(crate::engine_ids::POSTGRES, 5432, "Client: ClientWrite");
+    let mut episode = client_output_episode(culprit_portable_roster::engine_ids::POSTGRES, 5432, "Client: ClientWrite");
     episode.revision = "0".into();
     assert_eq!(observe_lookups(|| episode.is_valid()), (false, 0, 0, 0));
     for roster in [
         culprit_portable_roster::builtin_roster(),
-        culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap(),
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
     ] {
         // A well-formed first foreign claim cannot affect the last child's structural refusal.
         assert_eq!(
-            observe_lookups(|| roster.admit_value(&(&crate::engine_ids::MYSQL, &episode))),
+            observe_lookups(|| roster.admit_value(&(&culprit_portable_roster::engine_ids::MYSQL, &episode))),
             (Err(ValueAdmissionError::InvalidValue), 0, 0, 0)
         );
     }
@@ -208,10 +209,10 @@ fn client_output_malformed_revision_never_resolves_or_selects_native_policy() {
 
 #[test]
 fn client_output_requires_the_activity_population_and_its_receipt_scope() {
-    use crate::engines::ValueAdmissionError;
+    use culprit_model::ValueAdmissionError;
     use culprit_model::lookup_observer::observe_policy as observe_lookups;
 
-    let original = client_output_episode(crate::engine_ids::MSSQL, 1433, "ASYNC_NETWORK_IO");
+    let original = client_output_episode(culprit_portable_roster::engine_ids::MSSQL, 1433, "ASYNC_NETWORK_IO");
     let mut cleanup = original.clone();
     cleanup.scope.population =
         DiagnosticPopulation::Source { source: DiagnosticSourceKind::Cleanup, range: TelemetryRange::Current };
@@ -225,7 +226,7 @@ fn client_output_requires_the_activity_population_and_its_receipt_scope() {
         assert_eq!(observe_lookups(|| candidate.is_valid()), (false, 0, 0, 0));
         for roster in [
             culprit_portable_roster::builtin_roster(),
-            culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap(),
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
         ] {
             assert_eq!(
                 observe_lookups(|| roster.admit_value(&candidate)),
@@ -237,11 +238,12 @@ fn client_output_requires_the_activity_population_and_its_receipt_scope() {
 
 #[test]
 fn client_output_requires_a_producer_even_for_a_well_formed_activity_envelope() {
-    use crate::engines::ValueAdmissionError;
+    use culprit_model::ValueAdmissionError;
     use culprit_model::lookup_observer::observe_policy as observe_lookups;
 
-    let mut episode = client_output_episode(crate::engine_ids::POSTGRES, 5432, "Client: ClientWrite");
-    episode.scope.target = DatabaseIdentity::file(crate::engine_ids::SQLITE, "app", "/sample/app.db".into()).into();
+    let mut episode = client_output_episode(culprit_portable_roster::engine_ids::POSTGRES, 5432, "Client: ClientWrite");
+    episode.scope.target =
+        DatabaseIdentity::file(culprit_portable_roster::engine_ids::SQLITE, "app", "/sample/app.db".into()).into();
     let scope_id = crate::telemetry::identity::activity_receipt_scope_id(&episode.scope).unwrap();
     episode.first.source_scope_id = scope_id.clone();
     episode.latest.source_scope_id = scope_id;
@@ -716,7 +718,14 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
     let altered =
         |header| CollectionDescription { observation: SourceObservation::Diagnostics(header), ..source.clone() };
     let foreign_target = CollectionDescription {
-        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "foreign", "fixture.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "foreign",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         ..source.clone()
     };
     let mut foreign_parent = header.clone();

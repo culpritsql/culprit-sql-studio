@@ -1,5 +1,8 @@
 //! Match one native plan incarnation and refuse any substitute payload or runtime evidence.
+
 use super::*;
+use culprit_model::Severity;
+use culprit_portable_roster::BuiltinPlan as Plan;
 mod source_parameters;
 
 pub(super) struct Original {
@@ -7,7 +10,7 @@ pub(super) struct Original {
     pub(super) capture: Captured,
     pub(super) position: usize,
     statement: CachedStatementIdentity,
-    original_parameter_context: Box<culprit_core::plan_facts::PlanParameterContext>,
+    original_parameter_context: Box<culprit_model::plan::facts::PlanParameterContext>,
     original_lookup_insights: Vec<culprit_plans::insights::PlanInsight>,
     cancellation: CollectionCancellation,
 }

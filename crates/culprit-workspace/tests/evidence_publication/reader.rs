@@ -1,7 +1,8 @@
 use culprit_evidence::analytical::evidence::*;
+use culprit_model::plan::DefinitionPayload;
 mod decode {
-    pub use culprit_core::telemetry::protocol::DecodedProjection as Decoded;
     pub use culprit_evidence::analytical::evidence::decode_fixture_record as record;
+    pub use culprit_protocol::DecodedProjection as Decoded;
 }
 
 use culprit_core::evidence::Envelope;
@@ -74,7 +75,7 @@ async fn inline_grant_payloads_follow_the_typed_inventory_and_conflicting_copied
     let (source, records) = culprit_workspace::capture_fixtures::observations::request_memory_evidence(
         DefinitionPayload::sql_with_grammar(
             "SELECT payload FROM dbo.orders WHERE customer_id=9264",
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         ),
         true,
     );

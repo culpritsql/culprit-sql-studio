@@ -1,14 +1,18 @@
 //! This is a local ownership/integration proof over controlled native-shaped facts, not native cost qualification.
+
+use culprit_model::{error::Result, error_detail::DeliveryProblem, limits::OperationGuard};
 mod change_capture;
 mod hyperscale_log_components;
 mod numa_nodes;
 mod tempdb_metadata_memory;
 use super::*;
 use clap::Parser;
-use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions,
-    telemetry::{CollectionStop, SourceShutdown},
+use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_model::{
+    AuthKind, ServerInfo, error_detail::CollectionStop, interactive::ExplainMode, snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::SourceShutdown;
 use culprit_workspace::capture_fixtures::memory_clerks::MemoryClerkCase;
 use culprit_workspace::capture_fixtures::memory_clerks::memory_clerk_evidence;
 use culprit_workspace::collector::analytical::test_support::LocalCaptureFixture;
@@ -77,8 +81,8 @@ impl Drop for PendingSnapshot {
 struct ScanProvider(Arc<AtomicUsize>, Option<Arc<PendingScan>>, Option<&'static str>);
 #[async_trait::async_trait]
 impl Provider for ScanProvider {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
     fn source_shutdown(&self) -> SourceShutdown {
         SourceShutdown::Quiescent
@@ -110,7 +114,7 @@ impl Provider for ScanProvider {
     async fn live(&self) -> Result<LiveState> {
         panic!("no activity acquisition")
     }
-    async fn run(&self, _: &str, _: usize) -> Result<culprit_core::ResultSet> {
+    async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
         panic!("no application execution")
     }
 }
@@ -140,9 +144,9 @@ fn workspace_with_incarnation(
     )
     .unwrap()
     .with_provider(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         ProviderRegistration::new(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             Arc::new(move |_, _context| {
                 if let Some(pending) = &pending {
                     pending.factories.fetch_add(1, Ordering::SeqCst);
@@ -160,7 +164,7 @@ fn workspace_with_incarnation(
         .add(NewConnection {
             name: "local-evidence".into(),
             input: "Server=fixture.invalid;Database=fixture".into(),
-            engine: Some(culprit_core::engine_ids::MSSQL),
+            engine: Some(culprit_portable_roster::engine_ids::MSSQL),
             auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
@@ -211,9 +215,9 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .with_provider(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         ProviderRegistration::new(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             Arc::new(|_, _context| panic!("saved report reanalysis must not construct a provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             vec![],
@@ -468,7 +472,7 @@ async fn a_signal_delivery_error_does_not_replace_the_original_unconfirmed_reade
             cancellation.cancelled().await;
             Err::<(), _>(CollectionStop::CancellationUnconfirmed.error())
         },
-        async { Err(culprit_core::Error::internal("controlled signal delivery failure")) },
+        async { Err(culprit_model::error::Error::internal("controlled signal delivery failure")) },
     )
     .await
     .unwrap_err();
@@ -517,7 +521,7 @@ async fn attaching_a_local_original_never_scans_a_replacement_alias() {
                 self.workspace.connections().replace(NewConnection {
                     name: "local-evidence".into(),
                     input: "mssql://reader@replacement.example.test/orders".into(),
-                    engine: Some(culprit_core::engine_ids::MSSQL),
+                    engine: Some(culprit_portable_roster::engine_ids::MSSQL),
                     auth: Some(AuthKind::PASSWORD),
                     ..Default::default()
                 })?;
@@ -582,7 +586,7 @@ async fn a_renamed_saved_id_keeps_historical_access_but_requires_a_new_capture_f
     let error = observe(&workspace, async |operation| route.attach(&options, None, historical, operation).await)
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
 
     let result = observed_captured_scan(
         &workspace,
@@ -609,7 +613,7 @@ async fn a_local_original_cannot_be_attached_under_another_saved_id() {
         .add(NewConnection {
             name: "other".into(),
             input: "Server=fixture.invalid;Database=fixture".into(),
-            engine: Some(culprit_core::engine_ids::MSSQL),
+            engine: Some(culprit_portable_roster::engine_ids::MSSQL),
             auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
@@ -623,7 +627,7 @@ async fn a_local_original_cannot_be_attached_under_another_saved_id() {
         _ = pending.started.notified() => panic!("a foreign original reached a native scan"),
         result = tokio::time::timeout(std::time::Duration::from_secs(60), attached) => result.unwrap().unwrap_err(),
     };
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     assert_eq!(starts.load(Ordering::SeqCst), 0);
     assert_eq!(pending.factories.load(Ordering::SeqCst), 0);
 }
@@ -644,7 +648,7 @@ async fn an_original_for_another_section_cannot_reach_the_same_saved_routes_scan
         _ = pending.started.notified() => panic!("a different attachment reached the scan"),
         result = attached => result.unwrap_err(),
     };
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     assert_eq!(starts.load(Ordering::SeqCst), 0);
     assert_eq!(pending.factories.load(Ordering::SeqCst), 0);
 }

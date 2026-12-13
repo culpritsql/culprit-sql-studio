@@ -1,23 +1,22 @@
 //! One controlled native corpus feeds the actual controller and source-free consumer controls.
-#[cfg(test)]
-use super::DiagnosticAnalysisIssue;
-#[cfg(test)]
-use super::DiagnosticAnalysisStatus;
-use culprit_core::telemetry::MssqlQuestion;
-use {
-    super::{
-        CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription,
-        DiagnosticCaptureRef, DiagnosticCheckpointPart, DiagnosticEvidenceRef, DiagnosticOriginalRow,
-        DiagnosticRevision, ExportedRecord, MssqlAnswer, NativeReadContext, SourceContinuity, SourceObservation,
-        SourcePartition, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
-        SourceReadStageState, TelemetryRecord, digest, observe_diagnostic_original,
-    },
-    crate::capture_fixtures::{
-        cleanup::{CleanupCase, cleanup_evidence},
-        fixture,
-        task_space::task_space_evidence_cases,
-    },
+use super::{
+    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription,
+    DiagnosticCheckpointPart, DiagnosticOriginalRow, DiagnosticRevision, ExportedRecord, MssqlAnswer,
+    SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    SourceReadStageState, TelemetryRecord, observe_diagnostic_original,
 };
+use crate::capture_fixtures::{
+    cleanup::{CleanupCase, cleanup_evidence},
+    fixture,
+    task_space::task_space_evidence_cases,
+};
+use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::{plan::digest, time::SourceContinuity};
+#[cfg(test)]
+use culprit_protocol::DiagnosticAnalysisStatus;
+#[cfg(test)]
+use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition};
 
 pub fn temporary_resource_basis() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, records) = cleanup_evidence(CleanupCase::LocalSnapshotProtector);
@@ -220,14 +219,12 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
 
 #[cfg(test)]
 mod tests {
-    use culprit_core::telemetry::original_revision;
-    use {
-        super::{
-            DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, ExportedRecord, MssqlAnswer, MssqlQuestion,
-            SourceReadAnswer, SourceReadQuestion, SourceReadStageState,
-        },
-        crate::capture_fixtures::{fixture, temporary_resources::temporary_resource_history},
+    use super::{
+        ExportedRecord, MssqlAnswer, MssqlQuestion, SourceReadAnswer, SourceReadQuestion, SourceReadStageState,
     };
+    use crate::capture_fixtures::{fixture, temporary_resources::temporary_resource_history};
+    use culprit_core::telemetry::original_revision;
+    use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 
     #[test]
     fn full_and_partial_final_canonical_revisions_preserve_settled_original_analysis_and_typed_answer_on_replay() {

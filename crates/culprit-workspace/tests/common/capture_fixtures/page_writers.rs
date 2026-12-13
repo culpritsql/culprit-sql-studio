@@ -1,21 +1,25 @@
 //! Source-owned selected writer facts built from canonical original Activity and mapped-page receipts.
-use {
-    super::{
-        ActivityObservation, ActivityRequestFocus, ActivityWaitFocus, ActivityWaitOwner, CollectionDescription,
-        CollectionStop, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord, MappedPageTarget,
-        MssqlPageWriteAccess, MssqlPageWritePlanProof, NativeActivityIdentity, NativeIdentity,
-        PageIndexOperationRelation, PageIndexOperations, PageWaitObservation, PageWaitRequestState,
-        PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest,
-        PageWriteOperation, PageWriterRelation, PageWriterTargetState, PayloadUnavailable, SharedResourceIdentity,
-        SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-        StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
-    },
-    crate::capture_fixtures::{
-        Recovery,
-        activity::{activity_evidence_cases, activity_observation},
-        page_waits::page_wait_evidence_cases,
-    },
+use super::{
+    ActivityObservation, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, ExportedRecord,
+    MappedPageTarget, MssqlPageWriteAccess, MssqlPageWritePlanProof, PageIndexOperationRelation, PageIndexOperations,
+    PageWaitObservation, PageWaitRequestState, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
+    PageWaitWriterRequest, PageWriteOperation, PageWriterRelation, PageWriterTargetState, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
+use crate::capture_fixtures::{
+    Recovery,
+    activity::{activity_evidence_cases, activity_observation},
+    page_waits::page_wait_evidence_cases,
+};
+use culprit_model::{
+    NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, SourcePartition};
 
 use culprit_core::telemetry::MssqlDataset;
 
@@ -245,12 +249,12 @@ fn original_activity(
     page: &PageWaitObservation,
     case: PageWriterCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let (mut source, _) = activity_evidence_cases().remove(0);
     source.target = page_source.target.clone();
     source.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("private-writer-machine-canary"),
             native: NativeIdentity::new("private-writer-instance-canary"),
@@ -259,7 +263,7 @@ fn original_activity(
     };
     let candidates = (0..2).map(|index| {
         let sql = original_sql(case, index);
-        let grammar = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar();
+        let grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
         let mut row = activity_observation(DefinitionPayload::sql_with_grammar(sql, grammar));
         row.statement_maintenance = Some(culprit_model::StatementMaintenance::classify_for_grammar(sql, grammar));
         row.key.session = NativeActivityIdentity { id: "73".into(), generation: "2020-01-01T07:00:13.1533333".into() };
@@ -310,7 +314,7 @@ fn candidate(
     selected: &PageWaitWriterRequest,
     target: &MappedPageTarget,
 ) -> PageWaitWriterCandidate {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let missing = match case {
         PageWriterCase::MissingRequest => Some((PageWaitRequestState::Missing, PayloadUnavailable::Missing)),
         PageWriterCase::ChangedRequest => Some((PageWaitRequestState::Changed, PayloadUnavailable::Missing)),
@@ -344,7 +348,7 @@ fn candidate(
     } else {
         let payload = culprit_core::telemetry::plan_in(
             &native_plan,
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().plan_policy(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().plan_policy(),
         );
         let DefinitionPayload::Available { text, .. } = &payload else { panic!("valid selected native XML") };
         assert!(text.len() > 1024, "the native body requires explicit recovery hydration");

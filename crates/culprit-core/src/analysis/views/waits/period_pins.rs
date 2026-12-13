@@ -4,10 +4,10 @@ use culprit_model::{Capability, Platform, WaitScope};
 
 #[test]
 fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
-    crate::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
             let fixture = match engine.as_str() {
-                "sqlite" | "clickhouse" => crate::engine_ids::MSSQL,
+                "sqlite" | "clickhouse" => culprit_portable_roster::engine_ids::MSSQL,
                 _ => engine.clone(),
             };
             let mut snapshot = snapshot_with(fixture);
@@ -30,7 +30,10 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
-                    crate::analysis::views::waits::explain_in(snapshot, crate::EngineAccess::admitted(owner))
+                    crate::analysis::views::waits::explain_in(
+                        snapshot,
+                        culprit_model::engine_access::EngineAccess::admitted(owner),
+                    )
                 }
                 .unwrap();
                 assert_eq!((report.scope, report.source.as_str()), (scope, source), "{engine:?}");

@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::evidence::NativeCaptureRows;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 const GOLD: [EvidenceFamily; 3] =
     [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges];
 
@@ -72,7 +73,13 @@ pub async fn declared_empty_gold_families_preserve_unavailable_output_coverage_a
         assert_eq!(captured.metrics().queries, 2);
         assert_eq!(captured.metrics().pages, 0);
         let header = captured.derived_description().unwrap();
-        assert_eq!(header.output_coverage.findings == culprit_core::DerivedOutputCoverage::Evaluated, !unavailable);
-        assert_eq!(header.output_coverage.changes == culprit_core::DerivedOutputCoverage::Evaluated, !unavailable);
+        assert_eq!(
+            header.output_coverage.findings == culprit_model::derived_diagnosis::DerivedOutputCoverage::Evaluated,
+            !unavailable
+        );
+        assert_eq!(
+            header.output_coverage.changes == culprit_model::derived_diagnosis::DerivedOutputCoverage::Evaluated,
+            !unavailable
+        );
     }
 }

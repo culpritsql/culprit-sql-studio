@@ -30,7 +30,7 @@ pub fn current_request_work(capture: &EvidenceCapture) -> Result<CollectedCurren
     report.source_state = outcome.state;
     report.source_reason = outcome.reason_text().map(str::to_owned);
     Ok(CollectedCurrentRequestWorkAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }

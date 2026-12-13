@@ -1,14 +1,15 @@
 use super::{
-    CompilationAdmissionMembership, DeliveryProblem, DiagnosticCaptureRef, DiagnosticEvidenceRef, FocusSourceState,
-    LocalPointContext, MssqlAgentJobsMetadata, MssqlBackupHistoryScope, MssqlFullTextPopulationMetadata,
-    MssqlManagedInstanceResourceLayout, MssqlReadableResourceLimitation, MssqlResourceReplicaRole,
-    MssqlTableMemoryMetadata, NativeIdentity, PageWaitRelation, PageWaitRequestState, RequestMemoryMembership, Result,
-    SampleHistoryDescription, SampleHistoryHeader, Serialize, SourceObservation, StateSnapshotDescription,
-    StateSourceCoverage, Value, serialize,
+    CompilationAdmissionMembership, DeliveryProblem, FocusSourceState, LocalPointContext, MssqlAgentJobsMetadata,
+    MssqlBackupHistoryScope, MssqlFullTextPopulationMetadata, MssqlManagedInstanceResourceLayout,
+    MssqlReadableResourceLimitation, MssqlResourceReplicaRole, MssqlTableMemoryMetadata, PageWaitRelation,
+    PageWaitRequestState, RequestMemoryMembership, Result, Serialize, SourceObservation, StateSnapshotDescription,
+    Value, serialize,
 };
-use crate::ObservedWaitResource;
 use crate::facts::MssqlFact;
 use culprit_model::locate_error;
+use culprit_model::wait_resources::ObservedWaitResource;
+use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, SampleHistoryDescription, SampleHistoryHeader};
 
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]

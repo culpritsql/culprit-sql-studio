@@ -1,5 +1,6 @@
 use crate::*;
-use culprit_core::Secret;
+use culprit_model::Secret;
+use culprit_model::error::Result;
 struct NoIo;
 #[async_trait]
 impl culprit_auth::CommandRunner for NoIo {
@@ -32,12 +33,12 @@ pub fn azure() -> AzureCloud {
     AzureCloud::new(Arc::new(NoIo), Arc::new(NoIo), Arc::new(NoIo))
 }
 
-pub fn connection(name: &str, engine: culprit_core::EngineId, host: &str, database: Option<&str>) -> CloudConnection {
+pub fn connection(name: &str, engine: culprit_model::EngineId, host: &str, database: Option<&str>) -> CloudConnection {
     let engine = culprit_portable_roster::builtin_roster().resolve(&engine).unwrap();
     let profile = engine.spec();
     CloudConnection {
         name: name.into(),
-        engine_tag: culprit_core::wire_name(&engine.id()),
+        engine_tag: culprit_model::wire_name(&engine.id()),
         cache_engine_label: engine.label(),
         host_policy: CloudHostPolicy {
             entra_suffixes: profile.entra_allowed_host_suffixes(),

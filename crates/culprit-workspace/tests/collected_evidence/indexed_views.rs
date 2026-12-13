@@ -1,6 +1,9 @@
 use super::fixture::Fixture;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::coverage::SourceState;
+use culprit_model::plan::digest;
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::capture_fixtures::indexed_views::IndexedViewsCase;
 use culprit_workspace::capture_fixtures::indexed_views::indexed_views_evidence;
 use culprit_workspace::capture_fixtures::table_full_text::assert_table_metadata_capture;
@@ -76,7 +79,7 @@ async fn indexed_view_canonical_receipts_and_payload_bytes_survive_a_different_r
     let (source, records) = indexed_views_evidence(IndexedViewsCase::Present);
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let opened = fixture.recovery_object_reads();
-    let original = culprit_core::i18n::scope_async("en", fixture.read_families(FAMILY)).await;
+    let original = culprit_model::i18n::scope_async("en", fixture.read_families(FAMILY)).await;
     assert_table_metadata_capture(&original, &source, &records);
     let original_rows = original
         .records()
@@ -85,7 +88,7 @@ async fn indexed_view_canonical_receipts_and_payload_bytes_survive_a_different_r
             (serde_json::to_vec(record.row()).unwrap(), record.native_payload_sha256().to_owned(), record.row_ordinal())
         })
         .collect::<Vec<_>>();
-    let restored = culprit_core::i18n::scope_async("fr", fixture.read_families(FAMILY)).await;
+    let restored = culprit_model::i18n::scope_async("fr", fixture.read_families(FAMILY)).await;
     assert_table_metadata_capture(&restored, &source, &records);
     for (record, (bytes, digest, ordinal)) in restored.records().iter().zip(original_rows) {
         assert_eq!(serde_json::to_vec(record.row()).unwrap(), bytes);
@@ -93,12 +96,12 @@ async fn indexed_view_canonical_receipts_and_payload_bytes_survive_a_different_r
         assert_eq!(record.row().payload_sha256().unwrap(), digest);
         assert_eq!(record.row_ordinal(), ordinal);
         let encoded = serde_json::to_vec(record.row()).unwrap();
-        let decoded: ExportedRecord = culprit_core::i18n::scope("de", || serde_json::from_slice(&encoded).unwrap());
+        let decoded: ExportedRecord = culprit_model::i18n::scope("de", || serde_json::from_slice(&encoded).unwrap());
         assert_eq!(&decoded, record.row());
         assert_eq!(decoded.payload_sha256().unwrap(), digest);
     }
     let report =
-        culprit_core::i18n::scope("fr", || culprit_workspace::collected_resources::indexed_views(&restored)).unwrap();
+        culprit_model::i18n::scope("fr", || culprit_workspace::collected_resources::indexed_views(&restored)).unwrap();
     assert_eq!(report.report.entries.len(), 2);
     assert_eq!(original.metrics().recovery_objects, 0);
     assert_eq!(restored.metrics().recovery_objects, 0);

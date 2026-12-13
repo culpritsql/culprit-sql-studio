@@ -1,6 +1,9 @@
 //! Compare the original operating records with their independent native file oracle.
+
 use super::*;
 use culprit_core::source_id;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::{CollectionStatus, SourceShutdown};
 
 #[tokio::test]
 #[ignore = "requires positively nonce-owned loopback SQL Server2022/16 and private receipt directory; no MI or old-version native qualification"]
@@ -72,7 +75,7 @@ async fn capture_native_file_census() {
         )) = &row.body
         {
             assert_eq!(file.native_database_id, expected.database_id);
-            assert_eq!(file.scope, culprit_core::FileScope::Database);
+            assert_eq!(file.scope, culprit_model::resources::FileScope::Database);
             assert_eq!(file.database.as_deref(), Some(fixture.database()));
         }
         rows.push(row.clone());

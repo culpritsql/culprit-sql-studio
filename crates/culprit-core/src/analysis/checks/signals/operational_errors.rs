@@ -1,7 +1,8 @@
 //! Bind the admitted counter population to the portable operational-error diagnosis.
 
 use crate::Finding;
-use crate::analysis::evidence::{Observation, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::evidence::requirements::Observation;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::operational_errors::OperationalErrorsDiagnosis;
 use culprit_model::finding::{Category, CheckInfo};
@@ -42,6 +43,6 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }

@@ -1,4 +1,16 @@
 //! Explicit external sources reuse ordinary fleet admission, immutable capture files and delivery.
+
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, FileFeedRange, SourcePartition, SourceWorkState,
+    collector_fleet::MonitoringPolicy,
+};
 mod postgres;
 mod segments;
 #[cfg(all(test, feature = "postgres"))]
@@ -12,7 +24,8 @@ use crate::collector::{
     outbox::Outbox,
 };
 use culprit_core::telemetry::BuiltinCaptureFiles;
-use culprit_core::{EngineId, NativeLogLimits, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{EngineId, error::Result, plan::NativeLogLimits};
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,7 +140,7 @@ fn label(value: &str) -> bool {
         && value.len() <= 128
         && value.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

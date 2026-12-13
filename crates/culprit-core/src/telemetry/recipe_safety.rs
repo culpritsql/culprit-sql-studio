@@ -1,22 +1,19 @@
 //! Source-owned safety admission is not a claim of measured database work or portable cost.
 use super::{
-    CollectionBudget, CollectionDescription, CollectionStop, CollectionTarget, Deserialize, DiagnosticEvidenceRef,
-    DiagnosticScope, FocusedRecipeKind, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
-    RecipePurpose, RecipeSelector, Result, Serialize, SourceReadExecutionScope, SourceReadQuestion, TS, digest,
-    valid_digest,
+    CollectionDescription, Deserialize, DiagnosticScope, FocusedRecipeKind, RecipeAdmission, RecipeCostReceipt,
+    RecipeCostScope, RecipeDescriptor, RecipePurpose, RecipeSelector, Result, Serialize, SourceReadExecutionScope,
+    SourceReadQuestion, TS,
 };
 use crate::telemetry::valid_key;
-
-/// Bind the compiled statements, resolved drivers and fixed server settings to a recipe. Group lengths and field lengths
-/// are encoded independently, so changing a boundary between two inputs changes the fingerprint.
-pub use culprit_protocol::declared_read_fingerprint;
+use culprit_model::{error_detail::CollectionStop, plan::digest, valid_digest};
+use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticEvidenceRef};
 
 /// Structural policy identity only. The selected trusted registration must compare the exact source policy;
 /// deserializing these fields, choosing a small budget or recognizing a provider name grants no admission.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct BuiltinRecipeSafety {
     pub id: String,
     pub version: u32,
@@ -24,14 +21,14 @@ pub struct BuiltinRecipeSafety {
     pub recipe_version: u32,
     pub purpose: RecipePurpose,
     pub selector: RecipeSelector,
-    pub component: crate::ComponentVersion,
+    pub component: culprit_model::ComponentVersion,
     pub templates_sha256: String,
     pub budget: CollectionBudget,
 }
 impl BuiltinRecipeSafety {
     /// The exact compiled template fingerprint binds a built-in reader even when its build has no Git revision.
     /// Target-bound measured receipts retain their separate, stricter component requirement.
-    pub fn component_is_valid(component: &crate::ComponentVersion) -> bool {
+    pub fn component_is_valid(component: &culprit_model::ComponentVersion) -> bool {
         valid_key(&component.component)
             && component.version.as_deref().is_some_and(valid_key)
             && component.revision.as_deref().is_none_or(valid_key)
@@ -88,17 +85,17 @@ impl BuiltinRecipeSafety {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         serde_json::to_vec(&("builtin-recipe-safety-v1", self))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::declared_read_fingerprint;
+    use culprit_protocol::declared_read_fingerprint;
 
     #[test]
     fn declared_fingerprint_binds_driver_versions_settings_and_statement_boundaries() {
@@ -120,7 +117,7 @@ mod tests {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum RecipeExecutionAdmission {
     Measured { receipt: Box<RecipeCostReceipt> },
     BuiltinSafety { policy: Box<BuiltinRecipeSafety>, scope: Box<RecipeCostScope>, budget: CollectionBudget },
@@ -156,7 +153,7 @@ impl RecipeExecutionAdmission {
         caller: &CollectionBudget,
     ) -> Result<Self> {
         let CollectionTarget::Shared(target) = &owner.target else {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         };
         let scope = RecipeCostScope::SharedResource {
             target: target.clone(),
@@ -177,10 +174,10 @@ impl RecipeExecutionAdmission {
                     budget: policy.budget.intersection(caller),
                 }
             }
-            _ => return Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
+            _ => return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
         };
         if !value.is_valid() || value.budget().intersection(caller) != *value.budget() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(value)
     }
@@ -225,7 +222,7 @@ impl RecipeExecutionAdmission {
             Self::BuiltinSafety { scope, .. } => scope,
         }
     }
-    pub fn component(&self) -> &crate::ComponentVersion {
+    pub fn component(&self) -> &culprit_model::ComponentVersion {
         match self {
             Self::Measured { receipt } => &receipt.component,
             Self::BuiltinSafety { policy, .. } => &policy.component,
@@ -266,13 +263,13 @@ impl RecipeExecutionAdmission {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         match self {
             Self::Measured { receipt } => receipt.key(),
             Self::BuiltinSafety { .. } => serde_json::to_vec(&("builtin-execution-admission-v1", self))
                 .map(|bytes| digest(&bytes))
-                .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error())),
+                .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
 }

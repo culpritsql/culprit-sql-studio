@@ -6,7 +6,6 @@ use crate::collector::delivery::recovery::RecoveryStore;
 use crate::evidence::EvidenceRecoveryProvider;
 use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
-use culprit_core::PublishedResourcePosition;
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::publication;
@@ -20,6 +19,9 @@ use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_evidence::delivery::{mutations::RecoveryWrite as _, recovery::RecoveryRead as _};
+use culprit_model::error::Result;
+use culprit_protocol::PublishedResourcePosition;
+use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -264,7 +266,10 @@ impl AnalyticalReadStore for Store {
     async fn publication_rows(&self, range: &dyn RangeProof, _: usize) -> Result<AnalyticalReadPage> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         if self.denied.load(Ordering::SeqCst) {
-            return Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "owned fixture denied"));
+            return Err(culprit_model::error::Error::new(
+                culprit_model::error::ErrorCode::PermissionDenied,
+                "owned fixture denied",
+            ));
         }
         let rows = self
             .additional_publications

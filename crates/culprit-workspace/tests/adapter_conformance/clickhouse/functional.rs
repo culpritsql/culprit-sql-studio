@@ -1,4 +1,6 @@
 //! Native correctness against the owned loopback container created by dev/smoke-clickhouse.py.
+
+use culprit_model::{identity::SharedResourceKind, plan::digest};
 mod query_helpers;
 use culprit_core::evidence::CommittedRange;
 
@@ -42,7 +44,7 @@ impl Server {
         let ingestion = Arc::new(
             ClickHouseIngestor::new(
                 ClickHouseConfig { endpoint: origin.clone(), database: "culprit_fixture".into() },
-                Credentials::new(USER.into(), culprit_core::Secret::new(PASSWORD.into())).unwrap(),
+                Credentials::new(USER.into(), culprit_model::Secret::new(PASSWORD.into())).unwrap(),
                 WritePolicy::default(),
             )
             .unwrap(),
@@ -556,7 +558,7 @@ async fn unexpected_members_and_missing_rows(server: &Server, catalog: &SchemaCa
 }
 
 async fn observed_wait_resources(server: &Server, catalog: &SchemaCatalog) {
-    use culprit_core::WaitResourceKind;
+    use culprit_model::wait_resources::WaitResourceKind;
     for (offset, kind) in
         [WaitResourceKind::MemoryPage, WaitResourceKind::PageIo, WaitResourceKind::DataLock].into_iter().enumerate()
     {

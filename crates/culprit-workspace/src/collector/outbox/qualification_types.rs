@@ -1,9 +1,12 @@
 //! Pure qualification contract types and in-memory approval lease fencing.
+
 use super::{CaptureRoute, CompletedQualificationOriginal, problem};
 use crate::collector::capture::SourceFactory;
-use culprit_core::{RecipeQualificationGap, RecipeQualificationState, RecipeQualificationSummary, telemetry::*};
+use culprit_core::{RecipeQualificationState, RecipeQualificationSummary, telemetry::*};
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest, valid_digest};
+use culprit_protocol::RecipeQualificationGap;
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::{

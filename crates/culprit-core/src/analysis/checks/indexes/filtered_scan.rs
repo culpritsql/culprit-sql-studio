@@ -33,7 +33,7 @@ pub fn filtered_scan_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 check!(
     FilteredScanCheck: filtered_scan_info,
     kit = run,
-    evidence = &[Evidence::IndexCatalog, Evidence::Query(crate::analysis::evidence::QueryMeasure::Plans)],
+    evidence = &[Evidence::IndexCatalog, Evidence::Query(culprit_check_kit::evidence::requirements::QueryMeasure::Plans)],
 );
 
 pub(crate) type ScanGroup<'a> = culprit_checks::indexes::filter_groups::ScanGroup<'a, QueryStat>;
@@ -48,7 +48,7 @@ pub(crate) fn filtered_scan(snapshot: &Snapshot) -> Vec<Finding> {
         super::diagnosis::run_registered(
             ID,
             snapshot,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
     }
@@ -58,23 +58,23 @@ pub(crate) fn filtered_scan(snapshot: &Snapshot) -> Vec<Finding> {
 #[cfg(test)]
 pub(crate) fn scan_groups(snapshot: &Snapshot) -> Vec<ScanGroup<'_>> {
     let roster = culprit_portable_roster::builtin_roster();
-    let access = crate::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    let access = culprit_model::engine_access::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
     scan_groups_in(snapshot, access, Some(crate::CheckEngines::Admitted(&roster).plans()))
 }
 
 pub(crate) fn scan_groups_in<'s>(
     snapshot: &'s Snapshot,
-    access: crate::EngineAccess,
-    plans: Option<crate::CheckPlans<'_>>,
+    access: culprit_model::engine_access::EngineAccess,
+    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<ScanGroup<'s>> {
     scan_groups_for(snapshot, access, app_queries_in(snapshot, access), plans)
 }
 
 fn scan_groups_for<'s>(
     snapshot: &'s Snapshot,
-    access: crate::EngineAccess,
+    access: culprit_model::engine_access::EngineAccess,
     queries: impl Iterator<Item = &'s QueryStat>,
-    plans: Option<crate::CheckPlans<'_>>,
+    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<ScanGroup<'s>> {
     use culprit_checks::indexes::filter_groups::{self, PlanReading};
     let reading = queries.filter_map(|query| {
@@ -85,30 +85,30 @@ fn scan_groups_for<'s>(
     let profile = access.profile();
     filter_groups::select(
         reading,
-        profile.statement_metrics().reads == crate::ReadUnit::RowsExamined,
+        profile.statement_metrics().reads == culprit_model::ReadUnit::RowsExamined,
         &FilterMeasurements { snapshot, access },
     )
 }
 
 struct FilterMeasurements<'a> {
     snapshot: &'a Snapshot,
-    access: crate::EngineAccess,
+    access: culprit_model::engine_access::EngineAccess,
 }
 
 impl culprit_checks::indexes::filter_groups::Measurements<QueryStat> for FilterMeasurements<'_> {
     fn query_id<'a>(&self, query: &'a QueryStat) -> &'a str {
         &query.id
     }
-    fn original_indexed_view_input(&self, node: &crate::PlanNode) -> bool {
+    fn original_indexed_view_input(&self, node: &culprit_model::plan::PlanNode) -> bool {
         culprit_plans::insights::original_indexed_view_input(self.access.profile().plan, node)
     }
-    fn scan_target(&self, node: &crate::PlanNode) -> Option<(String, String)> {
+    fn scan_target(&self, node: &culprit_model::plan::PlanNode) -> Option<(String, String)> {
         plan_target(self.snapshot, self.access.profile().plan, node)
     }
     fn permits_table(&self, schema: &str, table: &str) -> bool {
         crate::native_spec(self.access.resolved()).permits_table_index_advice(self.snapshot, schema, table)
     }
-    fn scan_rows(&self, node: &crate::PlanNode, schema: &str, table: &str) -> Option<f64> {
+    fn scan_rows(&self, node: &culprit_model::plan::PlanNode, schema: &str, table: &str) -> Option<f64> {
         scan_rows(self.snapshot, node, schema, table)
     }
     fn measured_keeps_few(&self, query: &QueryStat, rows: f64) -> Option<bool> {
@@ -126,7 +126,12 @@ impl culprit_checks::indexes::filter_groups::Measurements<QueryStat> for FilterM
 /// rows read gives; its table cardinality is the whole table's, and would make a scan of an empty filtered index (a
 /// queue's "pending" rows, say) look like a read of every row. Any other scan is taken at the table's size: under a
 /// TOP, the estimate of rows read assumes matches come early, which is exactly when a costly scan would hide.
-pub(crate) fn scan_rows(snapshot: &Snapshot, node: &crate::PlanNode, schema: &str, table: &str) -> Option<f64> {
+pub(crate) fn scan_rows(
+    snapshot: &Snapshot,
+    node: &culprit_model::plan::PlanNode,
+    schema: &str,
+    table: &str,
+) -> Option<f64> {
     portable::scan_rows_in(
         node,
         |name| {
@@ -141,13 +146,13 @@ pub(crate) fn scan_rows(snapshot: &Snapshot, node: &crate::PlanNode, schema: &st
     )
 }
 
-fn measured_keeps_few(profile: &crate::Profile, q: &QueryStat, table_rows: f64) -> Option<bool> {
+fn measured_keeps_few(profile: &culprit_model::Profile, q: &QueryStat, table_rows: f64) -> Option<bool> {
     portable::measured_keeps_few_in(profile, q, table_rows)
 }
 
 /// Put what the runs measured of each scan's filter on the scan itself ([`culprit_core::plan::MEASURED_KEPT`]), where
 /// they can say ([`measured_keeps_few`]): the share of the rows examined that the runs returned.
-pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: crate::EngineAccess) {
+pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: culprit_model::engine_access::EngineAccess) {
     let database = snapshot.server.database.clone();
     let tables = snapshot.tables.clone();
     let indexes = snapshot.indexes.clone();
@@ -176,12 +181,12 @@ pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: crate::EngineAccess) 
 pub(crate) fn plan_target(
     snapshot: &Snapshot,
     policy: &culprit_model::PlanProfile,
-    node: &crate::PlanNode,
+    node: &culprit_model::plan::PlanNode,
 ) -> Option<(String, String)> {
     portable::plan_target_in(&snapshot.server.database, policy, node)
 }
 
-pub(crate) fn relation_target(snapshot: &Snapshot, name: &crate::PlanRelationName) -> Option<(String, String)> {
+pub(crate) fn relation_target(snapshot: &Snapshot, name: &culprit_model::PlanRelationName) -> Option<(String, String)> {
     portable::relation_target_in(&snapshot.server.database, name)
 }
 
@@ -243,21 +248,24 @@ pub(crate) fn leading_index<'a>(
     })
 }
 
-pub(crate) fn filtered_scan_finding_id(group: &ScanGroup<'_>) -> Option<crate::FindingId> {
+pub(crate) fn filtered_scan_finding_id(group: &ScanGroup<'_>) -> Option<culprit_model::FindingId> {
     portable::filtered_scan_finding_id(&declared_id(), group)
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &culprit_check_kit::Scan<'_>,
+) -> culprit_model::error::Result<Vec<Finding>> {
     let check = bind_filtered(source, scan.base());
     Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
 }
 
 pub(crate) fn bind_filtered<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    base: &'a crate::SnapshotBase,
+    base: &'a culprit_model::SnapshotBase,
 ) -> portable::FilteredCheck<'a, impl portable::Measurements<'a>> {
     let snapshot = source.wire();
-    let access = crate::EngineAccess::admitted(source.engine());
+    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     portable::FilteredCheck::bind(base, PreparedFilter { snapshot, access, plans, base }, declared_id())
 }
@@ -266,9 +274,9 @@ type PortableGroup<'a> = culprit_checks::indexes::filter_groups::ScanGroup<'a, P
 
 struct PreparedFilter<'a> {
     snapshot: &'a Snapshot,
-    access: crate::EngineAccess,
-    plans: crate::CheckPlans<'a>,
-    base: &'a crate::SnapshotBase,
+    access: culprit_model::engine_access::EngineAccess,
+    plans: culprit_model::engine_access::CheckPlans<'a>,
+    base: &'a culprit_model::SnapshotBase,
 }
 
 impl<'a> PreparedFilter<'a> {
@@ -331,7 +339,7 @@ impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
         self.base.fields().indexes.get(position)
     }
 
-    fn relation_target(&self, relation: &crate::PlanRelationName) -> Option<(String, String)> {
+    fn relation_target(&self, relation: &culprit_model::PlanRelationName) -> Option<(String, String)> {
         relation_target(self.snapshot, relation)
     }
 
@@ -349,8 +357,11 @@ impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
     ) -> Option<culprit_model::AdviceSql> {
         let profile = self.access.profile();
         let target = IndexCatalogRows::from_snapshot(self.snapshot).target(schema, table);
-        let online =
-            if supports_online_index_in(self.snapshot, profile) { crate::Online::Yes } else { crate::Online::No };
+        let online = if supports_online_index_in(self.snapshot, profile) {
+            culprit_model::dialect::grammar::Online::Yes
+        } else {
+            culprit_model::dialect::grammar::Online::No
+        };
         target.create_index(profile, online, keys, include, None)
     }
 
@@ -376,6 +387,6 @@ impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
         self.access
             .profile()
             .requires_sharding_for_index_catalog()
-            .then(|| crate::message!("common.new_index.ysql_cost"))
+            .then(|| culprit_model::message!("common.new_index.ysql_cost"))
     }
 }

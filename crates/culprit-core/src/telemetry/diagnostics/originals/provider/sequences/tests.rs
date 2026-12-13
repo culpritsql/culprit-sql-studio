@@ -1,10 +1,14 @@
 use super::{MeasurementScope, NativeCatalogCounters};
-use crate::EngineId;
 use crate::telemetry::{
-    CollectionDescription, CounterUnit, DiagnosticOriginalCondition, NativeCatalogDefinition, NativeCounterSample,
-    NativeCounterSet, ProviderIncident, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, DiagnosticOriginalCondition, ProviderIncident, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
+use culprit_model::EngineId;
 use culprit_model::{NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_model::{
+    catalog::NativeCatalogDefinition,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+};
 use culprit_protocol::SourcePartition;
 use std::collections::BTreeMap;
 
@@ -17,13 +21,13 @@ fn capture(
     cycle: Option<&str>,
 ) -> (CollectionDescription, TelemetryRecord) {
     let (source, physical, object, identity) = match engine {
-        ref owner if *owner == crate::engine_ids::POSTGRES => (
+        ref owner if *owner == culprit_portable_roster::engine_ids::POSTGRES => (
             "postgres-sequences",
             "pg_sequences",
             "sequence",
             NativeIdentity::new("16442").qualified("database_oid", "16384"),
         ),
-        ref owner if *owner == crate::engine_ids::MYSQL => (
+        ref owner if *owner == culprit_portable_roster::engine_ids::MYSQL => (
             "mysql-information_schema.tables",
             "information_schema.tables",
             "auto-increment",
@@ -32,7 +36,8 @@ fn capture(
         _ => unreachable!(),
     };
     let source = CollectionDescription {
-        target: crate::DatabaseIdentity::server(engine.clone(), "app", "fixture.invalid", 5432, None).into(),
+        target: culprit_model::identity::DatabaseIdentity::server(engine.clone(), "app", "fixture.invalid", 5432, None)
+            .into(),
         partition: SourcePartition::Target,
         source: source.into(),
         continuity: SourceContinuity::Unverified,
@@ -57,7 +62,7 @@ fn capture(
     if let Some(cycle) = cycle {
         properties.insert("cycle".into(), cycle.into());
     }
-    let counters = if engine == crate::engine_ids::MYSQL {
+    let counters = if engine == culprit_portable_roster::engine_ids::MYSQL {
         vec![NativeCounterSample::gauge(
             "next_value",
             value.parse().unwrap(),
@@ -105,10 +110,10 @@ fn assert_capacity(source: &CollectionDescription, row: &TelemetryRecord, expect
     let Some(DiagnosticOriginalCondition::Provider { incident }) = found else { panic!("missing capacity incident") };
     let wire = serde_json::to_value(&incident).unwrap();
     let mut expected_wire = match source.target.engine() {
-        ref owner if *owner == crate::engine_ids::POSTGRES => {
+        ref owner if *owner == culprit_portable_roster::engine_ids::POSTGRES => {
             serde_json::json!({"kind": "sequence-boundary", "sequence": "public.invoice_id"})
         }
-        ref owner if *owner == crate::engine_ids::MYSQL => {
+        ref owner if *owner == culprit_portable_roster::engine_ids::MYSQL => {
             serde_json::json!({"kind": "auto-increment-boundary", "column": "app.invoice.id"})
         }
         _ => unreachable!(),
@@ -135,7 +140,8 @@ fn postgres_capacity_uses_the_effective_bound_and_direction_of_a_noncycling_sequ
         ("100", "1", None, None),
         ("99", "0", Some("false"), None),
     ] {
-        let (source, row) = capture(crate::engine_ids::POSTGRES, "app", "public.invoice_id", value, step, cycle);
+        let (source, row) =
+            capture(culprit_portable_roster::engine_ids::POSTGRES, "app", "public.invoice_id", value, step, cycle);
         assert_capacity(&source, &row, expected);
     }
 }
@@ -150,14 +156,22 @@ fn allocator_incidents_require_few_remaining_native_steps_and_the_selected_schem
         ("app", u64::MAX, "0", None),
         ("other", u64::MAX, "1", None),
     ] {
-        let (source, row) = capture(crate::engine_ids::MYSQL, schema, "app.invoice.id", &value.to_string(), step, None);
+        let (source, row) = capture(
+            culprit_portable_roster::engine_ids::MYSQL,
+            schema,
+            "app.invoice.id",
+            &value.to_string(),
+            step,
+            None,
+        );
         assert_capacity(&source, &row, expected);
     }
 }
 
 #[test]
 fn a_reopened_warning_must_match_the_step_count_in_its_original_evidence() {
-    let (source, row) = capture(crate::engine_ids::POSTGRES, "app", "public.invoice_id", "99", "1", Some("f"));
+    let (source, row) =
+        capture(culprit_portable_roster::engine_ids::POSTGRES, "app", "public.invoice_id", "99", "1", Some("f"));
     let Some(DiagnosticOriginalCondition::Provider { incident }) =
         DiagnosticOriginalCondition::from_record(&source, &row)
     else {
@@ -167,10 +181,17 @@ fn a_reopened_warning_must_match_the_step_count_in_its_original_evidence() {
         incident.title().render(),
         "From the allocation high-water mark for public.invoice_id, only 1 step remains before the effective sequence limit."
     );
-    let (_, other_row) = capture(crate::engine_ids::POSTGRES, "app", "public.invoice_id", "98", "1", Some("f"));
+    let (_, other_row) =
+        capture(culprit_portable_roster::engine_ids::POSTGRES, "app", "public.invoice_id", "98", "1", Some("f"));
     assert!(!incident.matches_point(&source, &other_row));
-    let (source, row) =
-        capture(crate::engine_ids::MYSQL, "app", "app.invoice.id", &(u64::MAX - 27).to_string(), "3", None);
+    let (source, row) = capture(
+        culprit_portable_roster::engine_ids::MYSQL,
+        "app",
+        "app.invoice.id",
+        &(u64::MAX - 27).to_string(),
+        "3",
+        None,
+    );
     let Some(DiagnosticOriginalCondition::Provider { incident }) =
         DiagnosticOriginalCondition::from_record(&source, &row)
     else {

@@ -2,6 +2,12 @@ use super::*;
 use crate::capture_fixtures::cleanup::CleanupCase;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::source_id;
+use culprit_model::{
+    coverage::{SourceState, StateSourceCoverage},
+    derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue},
+    t,
+};
+use culprit_protocol::DiagnosticLifecycle;
 
 fn local_resource(
     (mut source, records): (CollectionDescription, Vec<TelemetryRecord>),

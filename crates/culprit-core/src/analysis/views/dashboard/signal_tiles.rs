@@ -16,11 +16,15 @@ use culprit_model::{Capability, Profile, format, t};
 use super::severity_status;
 use super::{
     ItemKind, Report, Snapshot, Tile, TileItem, TileKey, TileStatus, app_queries_with_profile, check_query_plan,
-    family_in, map_tile, setting, status_to_output,
+    map_tile, setting, status_to_output,
 };
 use crate::Finding;
+use culprit_checks::views::dashboard::family_in;
 #[cfg(test)]
-use crate::{FileIo, FileKind, IoAccounting, Severity};
+use culprit_model::{
+    FileKind, Severity,
+    resources::{FileIo, IoAccounting},
+};
 
 #[cfg(test)]
 mod io_tests;
@@ -40,7 +44,7 @@ pub(super) fn collector_note(s: &Snapshot, names: &[&str]) -> Option<String> {
     s.source_problem(names).or_else(|| {
         s.notes
             .iter()
-            .find(|n| names.iter().any(|name| crate::same_source(name, &n.collector)))
+            .find(|n| names.iter().any(|name| culprit_model::coverage::same_source(name, &n.collector)))
             .map(|n| n.message.to_string())
     })
 }
@@ -86,9 +90,9 @@ pub(super) fn storage(report: &Report, profile: &Profile) -> Tile {
 
 pub(super) fn connections(
     report: &Report,
-    owner: crate::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
     profile: &Profile,
-    policies: &crate::AnalysisPolicies,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> Tile {
     let s = &report.snapshot;
     let detail_signal_keys = policies.connection_detail_signals_for(owner);
@@ -202,7 +206,11 @@ pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
     }))
 }
 
-pub(super) fn statistics(report: &Report, profile: &Profile, plans: Option<crate::CheckPlans<'_>>) -> Tile {
+pub(super) fn statistics(
+    report: &Report,
+    profile: &Profile,
+    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
+) -> Tile {
     let s = &report.snapshot;
     let planned_count = if s.workload.is_some() {
         app_queries_with_profile(s, profile).filter(|q| check_query_plan(q, plans).is_some()).count()
@@ -212,7 +220,7 @@ pub(super) fn statistics(report: &Report, profile: &Profile, plans: Option<crate
     let stats_findings: Vec<TileFindingRef<'_>> = report
         .findings
         .iter()
-        .filter(|f| f.facts.cause == Some(crate::FindingCause::StatisticsCapture))
+        .filter(|f| f.facts.cause == Some(culprit_model::finding::FindingCause::StatisticsCapture))
         .map(finding_ref)
         .collect();
     let locked: Vec<LockedCheckSummary<'_>> =
@@ -239,6 +247,6 @@ pub(super) fn statistics(report: &Report, profile: &Profile, plans: Option<crate
         stats_findings: &stats_findings,
         locked: &locked,
         storage_full_warning,
-        slow_log_note: collector_note(s, &[crate::source_id::WORKLOAD]),
+        slow_log_note: collector_note(s, &[culprit_model::coverage::sources::WORKLOAD]),
     }))
 }

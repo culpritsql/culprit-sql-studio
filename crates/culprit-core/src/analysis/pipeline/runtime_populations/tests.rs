@@ -1,7 +1,9 @@
 use super::{SourceOutcome, SourceState, qualify};
 use crate::SnapshotDraft as Snapshot;
-use crate::{
-    RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership, i18n::Message, telemetry::NativeIdentity,
+use culprit_model::{
+    i18n::Message,
+    identity::NativeIdentity,
+    workload::{RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership},
 };
 
 fn snapshot() -> Snapshot {
@@ -21,7 +23,7 @@ fn snapshot() -> Snapshot {
     });
     snapshot.sources.retain(|source| source.source != crate::source_id::QUERY_STORE);
     snapshot.sources.push(SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::QUERY_STORE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(crate::source_id::QUERY_STORE).expect("a valid source identifier"),
         state: SourceState::Empty,
         reason: None,
     });

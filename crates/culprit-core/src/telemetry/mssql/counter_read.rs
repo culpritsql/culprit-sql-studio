@@ -1,9 +1,10 @@
 //! Bind source-native counter families to the original collection envelope.
 use crate::telemetry::{
-    CollectionDescription, NativeCounterSet, database_performance_sample_fits_source, numa_node_header_is_valid,
+    CollectionDescription, database_performance_sample_fits_source, numa_node_header_is_valid,
     resource_governor_fits_source,
 };
 use culprit_model::Result;
+use culprit_model::native_counters::NativeCounterSet;
 use culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS;
 use culprit_mssql::resources::{
     counter_samples::{CounterReadBinding, counter_read_binding},

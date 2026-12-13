@@ -1,5 +1,7 @@
 use super::*;
 mod tests {
+    use culprit_model::ActivityScopeBasis;
+
     use super::*;
     use crate::collected_evidence::RetainedEvidenceFixture;
 
@@ -18,7 +20,7 @@ mod tests {
                 .await;
             assert!(capture.is_read_complete(), "{:?}", capture.gaps());
             let analysis = session_census(&capture).unwrap();
-            assert_eq!(analysis.report.scope, culprit_core::MeasurementScope::Server);
+            assert_eq!(analysis.report.scope, culprit_model::MeasurementScope::Server);
             assert_eq!(analysis.report.context.target, source.target);
             assert_eq!(analysis.report.context.partition, source.partition);
             assert_eq!(analysis.report.context.database_writable, None);

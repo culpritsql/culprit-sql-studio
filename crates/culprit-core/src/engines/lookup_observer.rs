@@ -3,7 +3,7 @@ use culprit_model::lookup_observer::observe_policy;
 #[test]
 fn observation_covers_roster_and_admitted_profile_access() {
     let roster = culprit_portable_roster::builtin_roster();
-    let id = crate::engine_ids::POSTGRES;
+    let id = culprit_portable_roster::engine_ids::POSTGRES;
     let owner = roster.require(&id).unwrap();
     assert_eq!(
         observe_policy(|| {

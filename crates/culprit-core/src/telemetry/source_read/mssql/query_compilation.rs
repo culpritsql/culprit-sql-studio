@@ -1,19 +1,20 @@
 //! Authenticate the historical runtime receipt and the selected compilation capture before
 //! binding their retained native query candidates.
 use super::{MssqlAnswer, MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord};
-use crate::Result;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
     DiagnosticOriginalCondition, ExportedRecord, MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlDataset, MssqlQuestion,
     SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
-    compilation_counter_point, query_store_database_namespace,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, compilation_counter_point,
+    query_store_database_namespace,
 };
+use culprit_model::error::Result;
 use culprit_model::{NativePlanIdentity, ObservationBounds};
 pub use culprit_mssql::source_read::query_compilation::{
     QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
 };
+use culprit_protocol::SourceReadHeader;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 impl SourceReadFocus {
@@ -36,27 +37,27 @@ impl SourceReadFocus {
             scope: Some(_),
         } = &source.observation
         else {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         };
         if source.observation.source_read_question()
             != Some(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory))
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let execution = SourceReadExecutionScope::from_context(self.question, result_context)?;
         let Some(DiagnosticOriginalCondition::MssqlQueryHistory { execution_type, query, plan, cohort }) =
             DiagnosticOriginalCondition::from_record(original_source, &original.record)
         else {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         };
         let TelemetryRecord::QueryRuntime(original_runtime) = &original.record else {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         };
         let query = NativeQueryIdentity { query_id: query.id, qualifiers: query.qualifiers };
         let plan = NativePlanIdentity { plan_id: plan.id, query: query.clone(), qualifiers: plan.qualifiers };
         let namespace = query_store_database_namespace(&original_source.target, &original_source.partition)
-            .ok_or_else(|| crate::locate_error!(invalid()))?;
-        let history = original_source.query_history().ok_or_else(|| crate::locate_error!(invalid()))?;
+            .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        let history = original_source.query_history().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         if self.question != SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)
             || !matches!(
                 self.prerequisite,
@@ -65,7 +66,7 @@ impl SourceReadFocus {
             || !self.matches_basis(original_source, original, &execution)
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
-            || source.target.engine() != crate::engine_ids::MSSQL
+            || source.target.engine() != culprit_portable_roster::engine_ids::MSSQL
             || self.key()? != *focus_key
             || !capture.is_valid()
             || capture.capture == self.basis.capture
@@ -77,7 +78,7 @@ impl SourceReadFocus {
             || query_store_database_namespace(&source.target, &source.partition) != Some(namespace)
             || ObservationBounds::new(&basis_context.observed_until, &result_context.observed_from).is_none()
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let candidates = rows.iter().map(|(receipt, row)| {
             let point = super::original_point(source, receipt, row)?;
@@ -100,7 +101,7 @@ impl SourceReadFocus {
             unresolved: QueryCompilationGap::ALL.to_vec(),
         };
         if !answer.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(answer)
     }
@@ -118,9 +119,11 @@ impl DiagnosticEpisode {
     ) -> Result<Self> {
         if !intent.matches_episode(self) || !intent.matches_result_source(source) || !self.needs_question(&intent.focus)
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
+            return Err(culprit_model::locate_error!(invalid()));
+        };
         let answer = focus.query_compilation_answer(original_source, original, source, capture, rows)?;
         self.transition_source_read(
             focus,

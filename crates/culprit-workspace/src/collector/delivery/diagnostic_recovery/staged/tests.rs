@@ -1,5 +1,7 @@
 use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::MAX_DIAGNOSTIC_EPISODES;
 
 #[test]
 fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules() {

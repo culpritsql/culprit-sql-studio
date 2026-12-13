@@ -2,19 +2,27 @@ use super::{
     ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState,
     GrantStatementRelationship, NativeReadContext, RequestGrantAssociation, RequestMemorySnapshot,
 };
-use crate::DatabaseIdentity;
-use crate::MeasurementScope;
-use crate::telemetry::{ActivityClient, DefinitionPayload, REDACTION_VERSION, TelemetryRecord};
+use crate::telemetry::TelemetryRecord;
+use culprit_model::MeasurementScope;
 use culprit_model::SharedResourceKind;
+use culprit_model::identity::DatabaseIdentity;
+use culprit_model::plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION};
 use culprit_model::{ActivityScopeBasis, NativeIdentity, SharedResourceIdentity};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(super) fn context(at: &str) -> NativeReadContext {
     NativeReadContext {
-        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "sample",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Node,
                 namespace: NativeIdentity::new("fixture-logical-database"),
                 native: NativeIdentity::new("fixture-native-member"),
@@ -153,8 +161,14 @@ fn request_memory_capture_binds_associated_database_context_without_assigning_un
         observations: vec![row],
     };
     assert!(captured.is_valid());
-    captured.context.target =
-        DatabaseIdentity::server(crate::engine_ids::MSSQL, "other-database", "fixture.invalid", 1433, None).into();
+    captured.context.target = DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "other-database",
+        "fixture.invalid",
+        1433,
+        None,
+    )
+    .into();
     assert!(captured.context.is_valid());
     assert!(!captured.is_valid(), "a valid native read cannot relabel a request from another database");
 
@@ -197,8 +211,9 @@ fn resource_ids_remain_native_and_export_payloads_and_redaction_use_the_existing
     assert_eq!(fields.len(), 1);
     let json = serde_json::json!({"record": &record});
     assert_eq!(json.pointer(fields[0].pointer.as_ref()).unwrap(), &serde_json::to_value(fields[0].payload).unwrap());
-    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    value.redact_for_grammar(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().grammar());
+    let redaction_roster =
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    value.redact_for_grammar(redaction_roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar());
     assert_eq!(
         value.request.as_ref().unwrap().client.as_ref().unwrap().application.as_deref(),
         Some("application-name")
@@ -232,8 +247,8 @@ fn detached_request_sharing_cannot_borrow_a_database_from_a_collapsed_label() {
     assert!(shared.pressure.as_ref().unwrap().native.request_memory.is_none());
     assert!(!serde_json::to_string(&shared).unwrap().contains("-canary"));
     let gap = shared.sources.iter().find(|source| source.source == crate::source_id::CURRENT_REQUEST_MEMORY).unwrap();
-    assert_eq!(gap.state, crate::SourceState::Unavailable);
-    assert_eq!(gap.reason_text(), Some(crate::t!("view.request_memory.invalid_capture").as_str()));
+    assert_eq!(gap.state, culprit_model::coverage::SourceState::Unavailable);
+    assert_eq!(gap.reason_text(), Some(culprit_model::t!("view.request_memory.invalid_capture").as_str()));
     assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(share(&shared)).unwrap());
 
     let request = &mut snapshot.pressure.as_mut().unwrap().native.request_memory.as_mut().unwrap().observations[0];

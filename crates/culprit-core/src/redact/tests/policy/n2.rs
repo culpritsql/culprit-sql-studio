@@ -5,7 +5,11 @@ use culprit_model::sql::redact_sql_for_grammar;
 
 #[test]
 fn n2_database_leading_two_part_qualifiers_require_corroboration_elsewhere_in_statement() {
-    for engine in [crate::engine_ids::MYSQL, crate::engine_ids::CLICKHOUSE, crate::engine_ids::SQLITE] {
+    for engine in [
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
+        culprit_portable_roster::engine_ids::SQLITE,
+    ] {
         let grammar = grammar_of(&engine);
         // Uncorroborated leading qualifier (`prod_db`) is masked to `…`.
         assert_eq!(
@@ -35,16 +39,20 @@ fn n2_database_leading_two_part_qualifiers_require_corroboration_elsewhere_in_st
     }
 
     // SQLite built-in `main` and `temp` qualifiers are always kept under N2.
-    let sqlite = grammar_of(&crate::engine_ids::SQLITE);
+    let sqlite = grammar_of(&culprit_portable_roster::engine_ids::SQLITE);
     assert_eq!(redact_sql_for_grammar("SELECT * FROM main.orders", sqlite), "SELECT * FROM main.orders");
     assert_eq!(redact_sql_for_grammar("SELECT * FROM temp.orders", sqlite), "SELECT * FROM temp.orders");
     assert_eq!(
-        assert_sql_clean(&crate::engine_ids::SQLITE, "SELECT * FROM attached_vault.orders", &["attached_vault"]),
+        assert_sql_clean(
+            &culprit_portable_roster::engine_ids::SQLITE,
+            "SELECT * FROM attached_vault.orders",
+            &["attached_vault"]
+        ),
         "SELECT * FROM ….orders"
     );
 
     // N3: PostgreSQL, YugabyteDB, and SQL Server two-part schema.object names are kept.
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         assert_eq!(
             redact_sql_for_grammar("SELECT * FROM public.orders", grammar_of(&engine)),
             "SELECT * FROM public.orders",
@@ -52,7 +60,7 @@ fn n2_database_leading_two_part_qualifiers_require_corroboration_elsewhere_in_st
         );
     }
     assert_eq!(
-        redact_sql_for_grammar("SELECT * FROM dbo.orders", grammar_of(&crate::engine_ids::MSSQL)),
+        redact_sql_for_grammar("SELECT * FROM dbo.orders", grammar_of(&culprit_portable_roster::engine_ids::MSSQL)),
         "SELECT * FROM dbo.orders"
     );
 }

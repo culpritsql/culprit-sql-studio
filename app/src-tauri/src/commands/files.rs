@@ -2,7 +2,7 @@
 use super::localization::AppLang;
 use super::workspace::{Ws, blocking_workspace};
 use crate::screenshot;
-use culprit_core::{Error, Result};
+use culprit_model::error::{Error, Result};
 use culprit_workspace::ConnectionInfo;
 use tauri::AppHandle;
 
@@ -28,7 +28,7 @@ pub(crate) async fn choose_database_file(
     app: AppHandle,
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    engine: culprit_core::EngineId,
+    engine: culprit_model::EngineId,
 ) -> Result<Option<String>> {
     use tauri_plugin_dialog::DialogExt;
     lang.current()
@@ -36,14 +36,14 @@ pub(crate) async fn choose_database_file(
             let owner = ws.roster().require(&engine)?;
             let connection = &owner.spec().connection.connect;
             let file = connection.file.ok_or_else(|| {
-                Error::invalid(culprit_core::message!("desktop.files.no_database_file", engine = connection.choice))
+                Error::invalid(culprit_model::message!("desktop.files.no_database_file", engine = connection.choice))
             })?;
             let (sender, receiver) = tokio::sync::oneshot::channel();
             app.dialog()
                 .file()
-                .set_title(culprit_core::t!("desktop.files.choose_database", engine = connection.choice))
+                .set_title(culprit_model::t!("desktop.files.choose_database", engine = connection.choice))
                 .add_filter(
-                    culprit_core::t!("desktop.files.database_filter", engine = connection.choice),
+                    culprit_model::t!("desktop.files.database_filter", engine = connection.choice),
                     file.extensions,
                 )
                 .pick_file(move |picked| {
@@ -52,7 +52,7 @@ pub(crate) async fn choose_database_file(
             let Some(picked) = receiver.await.ok().flatten() else { return Ok(None) };
             let path = picked
                 .into_path()
-                .map_err(|e| Error::invalid(culprit_core::t!("desktop.files.unreadable", error = e.to_string())))?;
+                .map_err(|e| Error::invalid(culprit_model::t!("desktop.files.unreadable", error = e.to_string())))?;
             Ok(Some(file.input(&path.to_string_lossy())))
         })
         .await
@@ -65,15 +65,15 @@ pub(crate) async fn choose_ca_certificate(app: AppHandle, lang: AppLang<'_>) -> 
             let (sender, receiver) = tokio::sync::oneshot::channel();
             app.dialog()
                 .file()
-                .set_title(culprit_core::t!("ui.connection_security.choose_ca"))
-                .add_filter(culprit_core::t!("ui.connection_security.certificate_files"), &["pem", "crt", "cer"])
+                .set_title(culprit_model::t!("ui.connection_security.choose_ca"))
+                .add_filter(culprit_model::t!("ui.connection_security.certificate_files"), &["pem", "crt", "cer"])
                 .pick_file(move |picked| {
                     let _ = sender.send(picked);
                 });
             let Some(picked) = receiver.await.ok().flatten() else { return Ok(None) };
             let path = picked
                 .into_path()
-                .map_err(|_| Error::invalid(culprit_core::t!("ui.connection_security.unreadable_ca")))?;
+                .map_err(|_| Error::invalid(culprit_model::t!("ui.connection_security.unreadable_ca")))?;
             Ok(Some(path.to_string_lossy().into_owned()))
         })
         .await
@@ -84,7 +84,7 @@ pub(crate) async fn choose_ssh_identity(app: AppHandle, lang: AppLang<'_>) -> Re
     lang.current()
         .run_async(async {
             let (sender, receiver) = tokio::sync::oneshot::channel();
-            app.dialog().file().set_title(culprit_core::t!("desktop.files.choose_ssh_identity")).pick_file(
+            app.dialog().file().set_title(culprit_model::t!("desktop.files.choose_ssh_identity")).pick_file(
                 move |picked| {
                     let _ = sender.send(picked);
                 },
@@ -92,7 +92,7 @@ pub(crate) async fn choose_ssh_identity(app: AppHandle, lang: AppLang<'_>) -> Re
             let Some(picked) = receiver.await.ok().flatten() else { return Ok(None) };
             let path = picked
                 .into_path()
-                .map_err(|_| Error::invalid(culprit_core::message!("ui.ssh_fields.identity_unreadable")))?;
+                .map_err(|_| Error::invalid(culprit_model::message!("ui.ssh_fields.identity_unreadable")))?;
             Ok(Some(path.to_string_lossy().into_owned()))
         })
         .await
@@ -117,8 +117,8 @@ pub(crate) async fn choose_query_log(
             let mut dialog = app
                 .dialog()
                 .file()
-                .set_title(culprit_core::t!("desktop.files.choose_query_log"))
-                .add_filter(culprit_core::t!("desktop.files.logs_filter"), &["log", "jsonl", "ndjson", "txt"]);
+                .set_title(culprit_model::t!("desktop.files.choose_query_log"))
+                .add_filter(culprit_model::t!("desktop.files.logs_filter"), &["log", "jsonl", "ndjson", "txt"]);
             if let Some(dir) = start {
                 dialog = dialog.set_directory(dir);
             }
@@ -128,7 +128,7 @@ pub(crate) async fn choose_query_log(
             let Some(picked) = receiver.await.ok().flatten() else { return Ok(None) };
             let path = picked
                 .into_path()
-                .map_err(|e| Error::invalid(culprit_core::t!("desktop.files.unreadable", error = e.to_string())))?;
+                .map_err(|e| Error::invalid(culprit_model::t!("desktop.files.unreadable", error = e.to_string())))?;
             blocking_workspace(ws.inner().clone(), language.clone(), move |ws| {
                 ws.connections().set_query_log(&name, Some(&path)).map(Some)
             })

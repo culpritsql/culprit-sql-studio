@@ -122,7 +122,7 @@ mod tests {
         let qualified = format!("{db_prefix}[dbo].[orders]");
         let fix_msg = culprit_model::i18n::Message::from(format!("Inspect {qualified} before deploying."));
         let verify_msg = culprit_model::i18n::Message::from(format!("Re-check {qualified} after deploying."));
-        f.fix = Some(crate::Fix { summary: fix_msg.render(), sql: None, cost: None });
+        f.fix = Some(culprit_model::Fix { summary: fix_msg.render(), sql: None, cost: None });
         f.verify = vec![verify_msg.render()];
         f.facts.base.messages.fix_summary = Some(fix_msg);
         f.facts.base.messages.verify = vec![verify_msg];

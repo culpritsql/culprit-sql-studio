@@ -1,11 +1,12 @@
 use super::*;
 use crate::collector::outbox::{CompletedActivity, CompletedBlocking};
 use crate::local_captures::blocking::LocalActivityRow;
+use culprit_model::error::Result;
 
 pub(super) fn explain(
     capture: CompletedBlocking,
-    owner: Option<culprit_core::ResolvedEngine>,
-    roster: &culprit_core::Roster,
+    owner: Option<culprit_model::ResolvedEngine>,
+    roster: &culprit_model::Roster,
 ) -> Result<LocalBlockingAnalysis> {
     let report = {
         let frame = capture.followup().frame()?;

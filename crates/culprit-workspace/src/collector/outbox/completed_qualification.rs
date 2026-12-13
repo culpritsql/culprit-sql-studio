@@ -1,11 +1,14 @@
 //! Qualification reads the actual closed collection through the existing canonical file verifier, never a new decoder.
+
 use super::{
     OutboxDelivery,
     completed_capture::{CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
 };
 use culprit_core::telemetry::*;
 use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, collector_fleet::DiagnosticAttemptReceipt};
 use culprit_read::cancellation::CollectionCancellation;
 
 /// Private-construction authenticated originals for native qualification policy, regardless of source family.

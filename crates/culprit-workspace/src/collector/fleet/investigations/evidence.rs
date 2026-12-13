@@ -1,9 +1,12 @@
 //! Optional native questions wait for absent sealed evidence; they never repair corrupt evidence or acknowledge it.
+
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::diagnostics::resolve_evidence;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
+use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
 use culprit_model::{Error, ErrorDetail, Result};
+use culprit_protocol::{DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(super) async fn resolve_optional_evidence(
@@ -80,6 +83,9 @@ pub(super) async fn verify_execution_admission(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::plan::digest;
+    use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
+
     use super::*;
     use crate::collector::fleet::investigations::tests::support::Harness;
     use std::sync::atomic::Ordering;

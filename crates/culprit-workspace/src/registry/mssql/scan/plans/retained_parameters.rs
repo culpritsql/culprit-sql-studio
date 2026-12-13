@@ -1,15 +1,19 @@
 use super::{bind_retained_row, insights_for, mssql_owner, retained_base_row, roster};
 use culprit_core::{
-    ErrorDetail,
     analysis::mssql_plan_capture::{
         CachedInputContext, PlanInputOrigin, original_statement_evidence, parse_cached_statement,
         parse_retained_definition,
     },
-    plan_facts::{PlanParameterComparison as Comparison, PlanParameterIssue as Issue},
     telemetry::*,
+};
+use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
+use culprit_model::{
+    error::ErrorDetail,
+    plan::facts::{PlanParameterComparison as Comparison, PlanParameterIssue as Issue},
 };
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::replace;
+use culprit_protocol::{CollectionBudget, SourcePartition};
 
 const SQL: &str = "SELECT customer FROM dbo.orders WHERE customer=@customer";
 const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT customer FROM dbo.orders WHERE customer=@customer" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="1"><QueryPlan>

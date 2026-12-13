@@ -1,9 +1,10 @@
 //! Identity text uses the typed native relationship; a display PID is never a deduplication or ownership key.
+
 use super::*;
-use culprit_core::{
-    BlockingReport,
-    telemetry::{ActivityKey, ActivityWaitOwner, TransactionWaitOwner},
-};
+use culprit_core::BlockingReport;
+use culprit_model::ActivityKey;
+use culprit_model::{format, t};
+use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner};
 
 const RELATIONSHIP_DETAIL_CHARS: usize = 2048;
 

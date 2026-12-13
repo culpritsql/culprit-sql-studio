@@ -1,5 +1,7 @@
 //! Compare the actual published/nonempty boundary through the unchanged public proof graph.
+
 use super::*;
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
 
 struct Case {
     label: &'static str,

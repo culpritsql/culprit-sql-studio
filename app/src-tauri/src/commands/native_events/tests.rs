@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::error_detail::CollectionStop;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{Semaphore, oneshot};
 
@@ -118,7 +119,7 @@ async fn selected_path_uses_the_canonical_engine_reader_and_bounds_without_retur
     })
     .await
     .unwrap_err();
-    assert_eq!(result.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
+    assert_eq!(result.detail, Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
 }
 
 #[tokio::test]

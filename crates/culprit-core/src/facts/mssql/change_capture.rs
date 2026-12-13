@@ -1,9 +1,12 @@
 //! Attach the selected SQL log capture family to the confirmed original database epoch.
+
 use crate::{
-    Observation, Result,
+    Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::time::SourceContinuity;
 use culprit_mssql::{
     operations::change_capture::{ChangeCaptureFrame, ChangeCaptureRecord, MssqlChangeCaptureFamily},
     row::invalid_data,

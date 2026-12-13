@@ -1,4 +1,5 @@
-use culprit_core::{DatabaseProduct, PlanSample};
+use culprit_core::PlanSample;
+use culprit_model::DatabaseProduct;
 
 use serde::Deserialize;
 

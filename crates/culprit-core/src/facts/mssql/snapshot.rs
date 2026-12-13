@@ -4,7 +4,8 @@ use super::MssqlFact;
 use crate::facts::EngineFact;
 use crate::operations::MemoryFailureSnapshot;
 use crate::telemetry::*;
-use crate::{MeasurementScope, Observation, ObservationBody, Result, SnapshotDraft as Snapshot, source_id};
+use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
+use culprit_model::{MeasurementScope, error::Result};
 
 fn mssql_facts(snapshot: &Snapshot) -> impl Iterator<Item = &MssqlFact> {
     snapshot.observations.iter().filter_map(|obs| match &obs.body {
@@ -67,7 +68,7 @@ pub fn indexed_views_mut(snapshot: &mut Snapshot) -> Option<&mut MssqlIndexedVie
 pub fn set_indexed_views(snapshot: &mut Snapshot, value: Option<Box<MssqlIndexedViewCatalog>>) {
     set_singleton(
         snapshot,
-        source_id::INDEXES,
+        culprit_model::coverage::sources::INDEXES,
         MeasurementScope::Database,
         |f| matches!(f, MssqlFact::IndexedViews(_)),
         value.map(MssqlFact::IndexedViews),
@@ -85,7 +86,7 @@ pub fn indexed_view_originals(snapshot: &Snapshot) -> Vec<RecordedOperationalRea
 
 pub fn push_indexed_view_original(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
     snapshot.observations.push(Observation::database(
-        source_id::INDEXES,
+        culprit_model::coverage::sources::INDEXES,
         ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexedViewOriginal(read))),
     ));
 }
@@ -117,7 +118,7 @@ pub fn index_configurations(snapshot: &Snapshot) -> Vec<RecordedOperationalRead>
 
 pub fn push_index_configuration(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
     snapshot.observations.push(Observation::database(
-        source_id::INDEXES,
+        culprit_model::coverage::sources::INDEXES,
         ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexConfiguration(read))),
     ));
 }
@@ -772,7 +773,7 @@ pub fn query_wait_fragments(snapshot: &Snapshot) -> Option<&RecordedQueryHistory
 pub fn set_query_wait_fragments(snapshot: &mut Snapshot, value: Option<Box<RecordedQueryHistoryRead>>) {
     set_singleton(
         snapshot,
-        source_id::QUERY_WAITS,
+        culprit_model::coverage::sources::QUERY_WAITS,
         MeasurementScope::Database,
         |f| matches!(f, MssqlFact::QueryWaitFragments(_)),
         value.map(MssqlFact::QueryWaitFragments),

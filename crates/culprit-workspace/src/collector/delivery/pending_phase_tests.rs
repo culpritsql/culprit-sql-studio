@@ -6,7 +6,7 @@ fn publication_and_initial_analysis_have_distinct_views_of_one_atomic_index() {
     let root = tempfile::tempdir().unwrap();
     let native = crate::collector::delivery::batch_tests::quiet_activity(root.path());
     let derived = crate::collector::delivery::batch_tests::empty_diagnostics(root.path(), native.manifest(), 2);
-    let store = culprit_core::telemetry::digest(b"store");
+    let store = culprit_model::plan::digest(b"store");
     let mut pending = PendingRanges::default();
     pending
         .observe(
@@ -46,7 +46,8 @@ fn publication_and_initial_analysis_have_distinct_views_of_one_atomic_index() {
 
 #[test]
 fn another_controller_version_cannot_acknowledge_the_current_native_obligation() {
-    use culprit_core::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, digest};
+    use culprit_core::telemetry::DIAGNOSTIC_CONTROLLER_VERSION;
+    use culprit_model::plan::digest;
     let root = tempfile::tempdir().unwrap();
     let native = crate::collector::delivery::batch_tests::quiet_activity(root.path());
     let other_version = crate::collector::delivery::batch_tests::empty_diagnostics_for_version(

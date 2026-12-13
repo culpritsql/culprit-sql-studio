@@ -7,6 +7,8 @@ use crate::collector::diagnostics::store::{RestoredInput, retirement};
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::capture_reference;
+use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
+use culprit_protocol::{CollectionBudget, CollectionSubject, OutboxLimits, SourceWorkState};
 
 struct ArchivedFocus {
     root: tempfile::TempDir,

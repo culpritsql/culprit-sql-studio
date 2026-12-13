@@ -1,10 +1,12 @@
 //! One persisted index-configuration corpus for SDK and both offline destinations, with no native reads.
 use super::{
-    CollectionDescription, MssqlCatalogAvailability, MssqlCatalogIndexColumn, MssqlColumnstoreColumn,
-    MssqlColumnstoreConfiguration, MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage, MssqlObjectIdentity,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord,
+    CollectionDescription, MssqlCatalogAvailability, MssqlColumnstoreColumn, MssqlColumnstoreConfiguration,
+    MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
+use culprit_protocol::SourcePartition;
 
 pub fn columnstore_configuration_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     [
@@ -78,7 +80,7 @@ pub fn columnstore_configuration_evidence_cases() -> Vec<(CollectionDescription,
         };
         assert!(index.is_valid());
         let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
-            culprit_core::source_id::INDEXES,
+            culprit_model::coverage::sources::INDEXES,
             index.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlIndex(Box::new(index)),
@@ -87,7 +89,7 @@ pub fn columnstore_configuration_evidence_cases() -> Vec<(CollectionDescription,
         let source = CollectionDescription {
             partition: SourcePartition::Target,
             target: culprit_model::DatabaseIdentity::server(
-                culprit_core::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 "db",
                 "fixture.invalid",
                 1433,
@@ -101,7 +103,7 @@ pub fn columnstore_configuration_evidence_cases() -> Vec<(CollectionDescription,
                 observed_from: "2026-11-20T12:00:00Z".into(),
                 observed_until: "2026-11-20T12:00:01Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected(culprit_core::source_id::INDEXES.into(), 1)],
+                sources: vec![StateSourceCoverage::collected(culprit_model::coverage::sources::INDEXES.into(), 1)],
             }),
         };
         (source, vec![record])

@@ -1,16 +1,21 @@
 //! SQL Server counts lock escalations over metadata-cache lifetime and keeps no time for each. Scans compare
 //! observed increases require earlier per-index native ownership/reset proof. Digests retain raw context, not that proof.
 
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use async_trait::async_trait;
-use culprit_core::{
-    AuthKind, DatabaseIdentity, DatabaseLocation, Digest, Error, ExplainMode, IndexContention, LiveState, Plan,
-    Provider, Report, Result, ResultSet, ServerInfo, Severity, SnapshotDraft as Snapshot, SnapshotOptions,
+use culprit_core::{Digest, IndexContention, LiveState, Provider, Report, SnapshotDraft as Snapshot};
+use culprit_model::{
+    AuthKind, ServerInfo, Severity,
+    error::{Error, Result},
+    identity::{DatabaseIdentity, DatabaseLocation},
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{NewConnection, Workspace};
 
 const ID: &str = "lock-escalations:shop.orders";
@@ -21,13 +26,13 @@ fn temp_home(tag: &str) -> PathBuf {
     dir
 }
 
-fn provisioned_workspace(dir: PathBuf, roster: Arc<culprit_core::Roster>) -> Workspace {
+fn provisioned_workspace(dir: PathBuf, roster: Arc<culprit_model::Roster>) -> Workspace {
     Workspace::create_in(dir, roster, Arc::new(culprit_workspace::secrets::Memory::default())).unwrap()
 }
 
 /// A controlled single-index native population built on the demo; ordinary native fixture points stay unchanged.
 fn demo(escalations: u32) -> Snapshot {
-    use culprit_core::telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.json");
     let mut s: Snapshot = serde_json::from_slice(&std::fs::read(path).expect("fixture")).expect("snapshot");
     let mut orders =
@@ -39,7 +44,7 @@ fn demo(escalations: u32) -> Snapshot {
             namespace: NativeIdentity::new("controlled-native-cluster"),
             native: NativeIdentity::new("controlled-native-member"),
         }),
-        reset: culprit_core::ResetMarker::Generation("controlled-native-index-generation".into()),
+        reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
         lock_escalations: f64::from(escalations),
         ..Default::default()
     });
@@ -55,7 +60,7 @@ struct Replay(Arc<AtomicU32>);
 
 #[async_trait]
 impl Provider for Replay {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
 
@@ -107,7 +112,7 @@ fn assert_raw_escalation_context(digest: &Digest, count: u32) {
     assert_eq!(finding.count, Some(f64::from(count)));
     assert_eq!(finding.count_since, None);
     assert_eq!(finding.severity, Severity::Low);
-    assert_eq!(finding.actionability, culprit_core::Actionability::Information);
+    assert_eq!(finding.actionability, culprit_model::finding::Actionability::Information);
     assert!(digest.top.iter().all(|row| row.id != finding.id));
     assert!(digest.since.as_ref().is_none_or(|since| since.again.iter().all(|row| row.id != finding.id)));
 }
@@ -149,7 +154,7 @@ async fn each_scan_compares_escalations_with_the_scan_before() {
     let first = scan().await;
     assert!(first.snapshot.escalations_before.is_none());
     assert_eq!(escalation(&first).severity, Severity::Low);
-    assert_eq!(escalation(&first).actionability, culprit_core::Actionability::Information);
+    assert_eq!(escalation(&first).actionability, culprit_model::finding::Actionability::Information);
     assert!(escalation(&first).title.contains("2 times since its indexes were loaded"), "{}", escalation(&first).title);
 
     // A second scan 5ms later does not cover the 7d window, so zero delta over 5ms does not silence the finding.
@@ -157,7 +162,7 @@ async fn each_scan_compares_escalations_with_the_scan_before() {
     let second = scan().await;
     assert_eq!(second.snapshot.escalations_before.as_ref().map(|b| &b.taken_at), Some(&first.snapshot.taken_at));
     assert_eq!(escalation(&second).severity, Severity::Low);
-    assert_eq!(escalation(&second).actionability, culprit_core::Actionability::Information);
+    assert_eq!(escalation(&second).actionability, culprit_model::finding::Actionability::Information);
     assert!(!escalation(&second).title.contains(", no observed increase since "), "{}", escalation(&second).title);
 
     // One more since the earlier scan.
@@ -218,7 +223,7 @@ fn a_scheduled_digest_keeps_raw_escalations_without_reconstructing_native_counte
         assert_eq!(context.id, digest_escalation(&first).id, "{name}");
         assert_eq!(context.count, Some(f64::from(count)), "{name}");
         assert_eq!(context.severity, Severity::Low, "{name}");
-        assert_eq!(context.actionability, culprit_core::Actionability::Information, "{name}");
+        assert_eq!(context.actionability, culprit_model::finding::Actionability::Information, "{name}");
         assert!(!context.title.contains("no observed increase"), "{name}");
         assert!(!context.title.contains("since Oct 12"), "{name}");
         assert!(current.since.as_ref().unwrap().again.iter().all(|row| row.id != context.id), "{name}");
@@ -260,7 +265,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
         let loaded = ws.reports().analyze_file(&path).unwrap();
         let f = escalation(&loaded);
         assert_eq!(f.severity, Severity::Low, "window {window_minutes}m");
-        assert_eq!(f.actionability, culprit_core::Actionability::Information, "window {window_minutes}m");
+        assert_eq!(f.actionability, culprit_model::finding::Actionability::Information, "window {window_minutes}m");
         assert!(!f.title.contains(", no observed increase since "), "window {window_minutes}m: {}", f.title);
         let _ = std::fs::remove_file(&path);
     }
@@ -288,9 +293,9 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
         let loaded = ws.reports().analyze_file(&path).unwrap();
         let f = escalation(&loaded);
         let expected = if window_minutes <= 360 {
-            culprit_core::Actionability::History
+            culprit_model::finding::Actionability::History
         } else {
-            culprit_core::Actionability::Information
+            culprit_model::finding::Actionability::Information
         };
         assert_eq!(f.actionability, expected, "window {window_minutes}m: {}", f.title);
         let _ = std::fs::remove_file(&path);
@@ -318,7 +323,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
         let loaded = ws.reports().analyze_file(&path).unwrap();
         let f = escalation(&loaded);
         assert_eq!(f.severity, Severity::High, "window {window_minutes}m");
-        assert_eq!(f.actionability, culprit_core::Actionability::NeedsAttention, "window {window_minutes}m");
+        assert_eq!(f.actionability, culprit_model::finding::Actionability::NeedsAttention, "window {window_minutes}m");
         assert!(f.title.contains("6 times since Oct 22, 18:00 UTC"), "window {window_minutes}m: {}", f.title);
         let _ = std::fs::remove_file(&path);
     }

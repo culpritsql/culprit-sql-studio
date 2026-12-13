@@ -63,7 +63,7 @@ fn compact_catalog_output_retains_canonical_unknowns_and_caps_entries_without_pr
             .as_array()
             .unwrap()
             .iter()
-            .all(|metric| metric["text"] == culprit_core::t!("view.database_properties.unknown"))
+            .all(|metric| metric["text"] == culprit_model::t!("view.database_properties.unknown"))
     );
     assert!(output["entries"][0]["qualification"].as_str().is_some_and(|text| !text.is_empty()));
 }

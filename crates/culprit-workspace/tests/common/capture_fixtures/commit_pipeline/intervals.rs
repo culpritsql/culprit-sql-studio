@@ -1,13 +1,19 @@
 //! One sealed-input corpus for pure Gold and both physical proof readers. These are controlled originals, not native acceptance.
 use super::{
-    CollectionTarget, CommitPipelineCase, CommitPipelineFixture, CommitPipelineOriginalFixture, CounterNature,
-    CounterUnit, MeasurementScope, NativeCounterSample, NativeCounterSet, NativeIdentity, ResetMarker,
-    SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, commit_pipeline_fixture, other_provider,
+    CommitPipelineCase, CommitPipelineFixture, CommitPipelineOriginalFixture, MeasurementScope, ResetMarker,
+    SourceObservation, TelemetryRecord, commit_pipeline_fixture, other_provider,
 };
 use crate::capture_fixtures::performance_counters::database::{
     DatabasePerformanceCounterCase, database_performance_counter_evidence,
 };
-use culprit_core::telemetry::{MeasurementValue, PERFORMANCE_COUNTER_CLOCK_PROPERTY};
+use culprit_core::telemetry::PERFORMANCE_COUNTER_CLOCK_PROPERTY;
+use culprit_model::runtime_measurement::MeasurementValue;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 mod replacements;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommitPipelineIntervalCase {

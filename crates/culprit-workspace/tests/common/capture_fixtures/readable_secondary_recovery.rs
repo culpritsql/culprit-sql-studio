@@ -1,26 +1,34 @@
 //! Controlled native facts for the one canonical EOF/receipt reader; these are not live native qualification.
-use culprit_model::{EngineId, MeasurementScope, ResetMarker};
-use std::collections::BTreeMap;
-use {
-    super::{
-        ActivityBlockingStatus, ActivityCondition, ActivityPolicy, ActivityPopulation, ActivityRequestFocus,
-        ActivitySnapshotDescription, BlockingRequestState, CaptureIdentity, CaptureRevision, CollectionDescription,
-        CounterNature, CounterUnit, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticScope,
-        DiagnosticSignal, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, MeasurementValue,
-        MssqlReadableSecondaryRecoveryPoint, MssqlRecoveryEndpoint, MssqlRedoRequest, NativeCounterSample,
-        NativeCounterSet, NativeIdentity, NativeReadContext, NativeReplicationSample,
-        PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryConflictKind, PostgresRecoveryEndpoint,
-        PostgresRecoveryProcess, PostgresRecoveryRelationEdge, ReadableSecondaryRecoveryAnswer, ReplicationFact,
-        ReplicationObservation, SnapshotCaptureHeader, SourceContinuity, SourceObservation, SourcePartition,
-        SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSourceCoverage, TelemetryRecord,
-        TransactionMetadataWait, canonical_time, digest, postgres_activity_epoch, postgres_recovery_source_read,
-    },
-    crate::capture_fixtures::{
-        current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence},
-        replication::{ReplicationCase, replication_evidence},
-        transaction_metadata::transaction_metadata_original,
-    },
+use super::{
+    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticScope, DiagnosticSignal, ExportedRecord,
+    MssqlReadableSecondaryRecoveryPoint, MssqlRecoveryEndpoint, MssqlRedoRequest,
+    PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryConflictKind, PostgresRecoveryEndpoint,
+    PostgresRecoveryProcess, PostgresRecoveryRelationEdge, ReadableSecondaryRecoveryAnswer, ReplicationFact,
+    ReplicationObservation, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadQuestion, TelemetryRecord, TransactionMetadataWait, postgres_activity_epoch,
+    postgres_recovery_source_read,
 };
+use crate::capture_fixtures::{
+    current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence},
+    replication::{ReplicationCase, replication_evidence},
+    transaction_metadata::transaction_metadata_original,
+};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    replication::NativeReplicationSample,
+    runtime_measurement::MeasurementValue,
+    time::{SourceContinuity, canonical_time},
+};
+use culprit_model::{EngineId, MeasurementScope, ResetMarker};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticCaptureRef,
+    DiagnosticEvidenceRef, NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy,
+};
+use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadableSecondaryCase {
     PostgresRelation,
@@ -75,9 +83,9 @@ impl ReadableSecondaryCase {
                 | Self::MssqlLimited
                 | Self::MssqlNoRedo
         ) {
-            culprit_core::engine_ids::MSSQL
+            culprit_portable_roster::engine_ids::MSSQL
         } else {
-            culprit_core::engine_ids::POSTGRES
+            culprit_portable_roster::engine_ids::POSTGRES
         }
     }
 }
@@ -95,7 +103,7 @@ pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOrigina
         matches!(engine.as_str(), "postgres" | "mssql"),
         "this controlled corpus declares exactly two native source profiles"
     );
-    let (mut source, mut actor) = if engine == culprit_core::engine_ids::POSTGRES {
+    let (mut source, mut actor) = if engine == culprit_portable_roster::engine_ids::POSTGRES {
         let old = transaction_metadata_original(TransactionMetadataWait::Subtransaction);
         let TelemetryRecord::Activity(actor) = old.original.record else { panic!() };
         (old.source, *actor)
@@ -125,7 +133,7 @@ pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOrigina
     };
     let SourceObservation::Activity { snapshot: native, .. } = &mut source.observation else { panic!() };
     native.database_writable = Some(false);
-    if engine == culprit_core::engine_ids::POSTGRES {
+    if engine == culprit_portable_roster::engine_ids::POSTGRES {
         let epoch = postgres_activity_epoch("16384", STARTED, 180000);
         native.epoch = Some(epoch.clone());
         let SourcePartition::InstanceLocal { epoch: actual, .. } = &mut source.partition else { panic!() };
@@ -349,7 +357,7 @@ pub fn readable_secondary_result(
     } else {
         BlockingRequestState::SameStatement
     };
-    let (mut source, record) = if case.engine() == culprit_core::engine_ids::POSTGRES {
+    let (mut source, record) = if case.engine() == culprit_portable_roster::engine_ids::POSTGRES {
         postgres_recovery_source_read(
             PostgresReadableSecondaryRecoveryPoint {
                 context,
@@ -391,7 +399,7 @@ pub fn readable_secondary_result(
         };
         snapshot.records = 0;
         snapshot.sources = vec![StateSourceCoverage::unavailable(
-            culprit_core::source_id::READABLE_SECONDARY_RECOVERY.into(),
+            culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE.into(),
             culprit_model::ErrorCode::PermissionDenied,
             None,
         )];

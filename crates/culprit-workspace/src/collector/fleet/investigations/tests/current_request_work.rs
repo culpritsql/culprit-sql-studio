@@ -1,4 +1,5 @@
 //! The actual adaptive owner runs on sealed synthetic native events, never on qualified production cost.
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness},
@@ -12,6 +13,20 @@ use crate::collector::outbox::DiagnosticUpdate;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
 use culprit_model::DatabaseIdentity;
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::OutboxProblem,
+    identity::{
+        FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    },
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityCondition, CollectionStatus, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    SourcePartition, collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 

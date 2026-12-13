@@ -1,14 +1,17 @@
 //! Manufactured original native points for canonical replay; these are not native runtime or cost qualification.
-use culprit_core::{LockWait, blocking::*};
-use culprit_postgres_knowledge::relation_locks::{PostgresLockBlocker, PostgresLockPoint};
-use {
-    super::{
-        ActivityCaptureHeader, ActivityClient, ActivityFrameEvidence, ActivityFrameRow, ActivityKey,
-        ActivityObservation, ActivityWait, ActivityWaitOwner, BlockingRequestState, CollectionDescription,
-        DefinitionPayload, NativeIdentity, PayloadUnavailable, SourceObservation, TelemetryRecord,
-    },
-    crate::capture_fixtures::blocking::{BlockingCase, blocking_evidence},
+use super::{
+    ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityWait,
+    CollectionDescription, SourceObservation, TelemetryRecord,
 };
+use crate::capture_fixtures::blocking::{BlockingCase, blocking_evidence};
+use culprit_core::{LockWait, blocking::*};
+use culprit_model::{
+    ActivityKey,
+    identity::{BlockingRequestState, NativeIdentity},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+};
+use culprit_postgres_knowledge::relation_locks::{PostgresLockBlocker, PostgresLockPoint};
+use culprit_protocol::ActivityWaitOwner;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetadataQueueCase {
@@ -54,7 +57,7 @@ pub fn metadata_queue_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     .collect()
 }
 pub fn metadata_queue_evidence(case: MetadataQueueCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let base = if case == MetadataQueueCase::UnverifiedOriginal {
         BlockingCase::UnverifiedOriginal
     } else {
@@ -73,7 +76,7 @@ pub fn metadata_queue_evidence(case: MetadataQueueCase) -> (CollectionDescriptio
     holder.key.session.generation = "2020-01-01T11:00:44.000000Z".into();
     holder.statement = DefinitionPayload::sql_with_grammar(
         "SELECT id FROM unrelated_current_work WHERE tenant_id=9264",
-        roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar(),
     );
     holder.statement_identity = Some(NativeIdentity::new("unrelated-current-holder-statement"));
     holder.client = Some(ActivityClient { application: Some("native-holder-client".into()), user: None, host: None });
@@ -88,7 +91,7 @@ pub fn metadata_queue_evidence(case: MetadataQueueCase) -> (CollectionDescriptio
     }
     rows[1].statement = DefinitionPayload::sql_with_grammar(
         "LOCK TABLE public.orders IN ACCESS EXCLUSIVE MODE",
-        roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar(),
     );
     rows[1].statement_identity = Some(NativeIdentity::new("pending-lock-request"));
     rows[1].client = Some(ActivityClient { application: Some("native-gate-client".into()), user: None, host: None });

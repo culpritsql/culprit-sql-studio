@@ -5,13 +5,17 @@ use culprit_model::message;
 
 use crate::telemetry::PostgresQuestion;
 use crate::telemetry::{
-    BlockingRequestState, DefinitionPayload, PayloadUnavailable, PostgresPrerequisite, PostgresSlruChange,
-    SourceReadAnswer, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState,
-    TransactionMetadataAnswer,
+    PostgresPrerequisite, PostgresSlruChange, SourceReadAnswer, SourceReadPrerequisite, SourceReadQuestion,
+    SourceReadStage, SourceReadStageState, TransactionMetadataAnswer,
 };
-use crate::{DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity, IncidentHistoryEvidence};
+use crate::{DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::ActivityKey;
 use culprit_model::locate_error;
+use culprit_model::{
+    identity::BlockingRequestState,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
 mod postgres;
 use super::{DiagnosticEpisode, Explanation, OriginalProjection, PostgresAnswer, Result};
 use postgres::{resolved_point, slru_inputs};
@@ -28,7 +32,7 @@ pub fn append(
     if continuation_answer(originals, episode)?.is_some()
         && let Some(point) = point
     {
-        explanation.add_limitation(crate::message!(
+        explanation.add_limitation(culprit_model::message!(
             "view.transaction_metadata.continuation.original",
             at = culprit_model::i18n::MessageValue::Timestamp(point.observed_at.as_str().to_string())
         ));
@@ -173,19 +177,19 @@ fn append_continuation_context(
     let Some(later) = continuation_answer(originals, episode)? else {
         return Ok(());
     };
-    explanation.add_limitation(crate::message!(
+    explanation.add_limitation(culprit_model::message!(
         "view.transaction_metadata.continuation.recorded",
         from = culprit_model::i18n::MessageValue::Timestamp(later.result_context.observed_from.as_str().to_string()),
         until = culprit_model::i18n::MessageValue::Timestamp(later.result_context.observed_until.as_str().to_string()),
         state = culprit_model::i18n::MessageValue::keyword(match later.source_state {
-            crate::SourceState::Collected => "collected",
-            crate::SourceState::Partial => "partial",
-            crate::SourceState::Empty => "empty",
-            crate::SourceState::Unavailable => "unavailable",
-            crate::SourceState::NotApplicable => "not-applicable",
+            culprit_model::coverage::SourceState::Collected => "collected",
+            culprit_model::coverage::SourceState::Partial => "partial",
+            culprit_model::coverage::SourceState::Empty => "empty",
+            culprit_model::coverage::SourceState::Unavailable => "unavailable",
+            culprit_model::coverage::SourceState::NotApplicable => "not-applicable",
         })
     ));
-    explanation.add_limitation(crate::message!(
+    explanation.add_limitation(culprit_model::message!(
         "view.transaction_metadata.continuation.request",
         end = culprit_model::i18n::MessageValue::keyword(match later.request_end {
             Some(BlockingRequestState::SameStatement) => "same",
@@ -195,7 +199,7 @@ fn append_continuation_context(
         })
     ));
     if resolved_point(originals, later)?.is_none() {
-        explanation.add_limitation(crate::message!("view.transaction_metadata.continuation.unavailable"));
+        explanation.add_limitation(culprit_model::message!("view.transaction_metadata.continuation.unavailable"));
     }
     Ok(())
 }

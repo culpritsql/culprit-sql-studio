@@ -1,5 +1,13 @@
 //! Read-only witnesses for a planner refusal, never a second planner or native owner lookup.
+
 use culprit_core::telemetry::*;
+use culprit_model::{
+    ActivityScopeBasis,
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{SourcePartition, collector_fleet::DiagnosticAnalysisIssue};
 use serde::Serialize;
 use std::collections::BTreeMap;
 

@@ -1,5 +1,8 @@
 //! Bind the selected original to the PostgreSQL closure and authenticate the full published frame.
-use crate::{Result, read_adapter::FrozenObservation, telemetry::*};
+
+use crate::{read_adapter::FrozenObservation, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_postgres_knowledge::backend_activity::{BLOCKING_SOURCE as SOURCE, BlockingRead};
 pub fn bind_postgres_blocking(read: BlockingRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {

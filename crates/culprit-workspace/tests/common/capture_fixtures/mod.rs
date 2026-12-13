@@ -1,8 +1,19 @@
 //! Offline captures exercised by Workspace unit tests, integration tests and sample exporters.
+
 use culprit_core::evidence::RangeManifest;
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::{BatchManifest, RowReceipt};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::{NativeQueryIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    resources::{ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit},
+    time::SourceContinuity,
+    workload::StatementOrigin,
+};
+use culprit_protocol::{CollectionTarget, ReferenceCoverage, SampleHistoryDescription, activity::ActivityCounters};
 
 pub mod activity;
 pub mod backup_history;
@@ -209,9 +220,9 @@ fn assert_redacted_definition_payloads(record: &TelemetryRecord) {
 pub fn fixture() -> (RangeManifest, ExportedRecord) {
     let roster = culprit_portable_roster::builtin_roster();
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "db",
             "fixture.invalid",
             1433,
@@ -236,7 +247,7 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
     };
     let record = TelemetryRecord::from(ResourceMeasurement {
         replica_role: None,
-        data_io_accounting: culprit_core::telemetry::DataIoAccounting::Unknown,
+        data_io_accounting: culprit_model::resources::DataIoAccounting::Unknown,
         at: "2020-01-01T06:00:15Z".into(),
         replica_id: Some("primary".into()),
         metrics: vec![ResourceMetricSample {
@@ -326,7 +337,7 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
                 last_cpu_us: Some("900".into()),
             },
         },
-        memory: Some(culprit_core::CompilationMemory {
+        memory: Some(culprit_model::resources::CompilationMemory {
             average_kb: Some(32768.5),
             last_kb: Some(16384.0),
             maximum_kb: Some(65536.0),
@@ -346,7 +357,7 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
 
 /// Models a scan retaining its already-acquired exact definition, not a standalone counter reader fetching SQL.
 pub fn query_compilation_policy_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let (source, mut records) = query_compilation_evidence();
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -363,7 +374,7 @@ pub fn query_compilation_policy_evidence() -> (CollectionDescription, Vec<Teleme
             "SELECT {} FROM dbo.orders WHERE token='private-compilation-value' OPTION (RECOMPILE)",
             vec!["[field]"; 300].join(", ")
         ),
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
     native.origin = StatementOrigin::Application;
     native.compilations = "12".into();
@@ -374,7 +385,7 @@ pub fn query_compilation_policy_evidence() -> (CollectionDescription, Vec<Teleme
 pub fn activity_sample() -> ActivityObservation {
     ActivityObservation {
         session_context: None,
-        blocking_status: culprit_core::telemetry::ActivityBlockingStatus::Known,
+        blocking_status: culprit_protocol::ActivityBlockingStatus::Known,
         waiting_on_lock: None,
         key: ActivityKey {
             session: NativeActivityIdentity { id: "61".into(), generation: "2020-01-01T07:00:00.1533333".into() },

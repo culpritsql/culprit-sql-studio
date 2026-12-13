@@ -75,7 +75,7 @@ fn assert_original_cache(
                 ..
             }) => {
                 assert_eq!(runtime.executions.as_deref(), Some("1"));
-                assert_eq!(runtime.reset, culprit_core::ResetMarker::Unknown);
+                assert_eq!(runtime.reset, culprit_model::time::ResetMarker::Unknown);
                 assert!(runtime.measured());
             }
             TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
@@ -149,8 +149,8 @@ async fn owned_readable_ag_workload_uses_real_factory_and_isolates_original_memb
     }).await.unwrap();
 }
 
-fn assert_recipe(capture: &Captured, builtin: bool) -> culprit_core::Result<()> {
-    let recipe = crate::registry::registration(culprit_core::engine_ids::MSSQL)
+fn assert_recipe(capture: &Captured, builtin: bool) -> culprit_model::error::Result<()> {
+    let recipe = crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL)
         .unwrap()
         .telemetry_recipes()
         .to_vec()

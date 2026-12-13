@@ -2,9 +2,10 @@ use super::*;
 use crate::capture_fixtures::cdc::{CdcCase, cdc_evidence};
 use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::{
-    Report, SourceState,
+    Report,
     reports::mssql::{CdcReport, ChangeFeedReport},
 };
+use culprit_model::coverage::SourceState;
 use culprit_model::sections::change_capture::{ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField};
 
 fn scan() -> Report {
@@ -58,15 +59,15 @@ fn compact_fields_remain_nullable_bounded_and_independent_of_private_observation
         context: Some(source.snapshot_read_context().unwrap()),
         limitations: vec![],
         entries: vec![entry; 7],
-        sources: vec![culprit_core::telemetry::StateSourceCoverage::unavailable(
+        sources: vec![culprit_model::coverage::StateSourceCoverage::unavailable(
             "Native errors".into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::error::ErrorCode::PermissionDenied,
             None,
         )],
     }]));
     let response = crate::presentation::waits::wire::render_granted_fixture_report(&scan).unwrap();
     let value = &response["change_capture"]["cdc"][0];
-    assert_eq!(value["sources"][0]["error_code"], json!(culprit_core::ErrorCode::PermissionDenied));
+    assert_eq!(value["sources"][0]["error_code"], json!(culprit_model::error::ErrorCode::PermissionDenied));
     assert_eq!(value["entries_available"], 7);
     assert_eq!(value["entries_presented"], 5);
     assert_eq!(value["entries_omitted"], 2);
@@ -100,7 +101,7 @@ fn the_explicit_family_group_preserves_absent_and_empty_children_without_legacy_
     report.put_native_fixture(culprit_core::NativeDetail::Cdc(vec![]));
     set_section!(report, Native::ChangeFeed, None);
     let mut response = json!({});
-    let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     super::super::write_prepared(&mut response, &report.sections, SqlDisclosure::redacted(engine));
     assert_eq!(response, json!({"change_capture":{"cdc":[]}}));
     assert!(response.get("cdc").is_none() && response.get("change_feed").is_none());
@@ -134,15 +135,15 @@ fn redacted_change_capture_masks_identities_and_withholds_free_text_while_keepin
         context: Some(source.snapshot_read_context().unwrap()),
         limitations: vec![],
         entries: vec![entry],
-        sources: vec![culprit_core::telemetry::StateSourceCoverage::unavailable(
+        sources: vec![culprit_model::coverage::StateSourceCoverage::unavailable(
             "Native errors".into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::error::ErrorCode::PermissionDenied,
             None,
         )],
     }]));
     let response = crate::presentation::waits::wire::render_redacted_fixture_report(&scan).unwrap();
     let value = &response["change_capture"]["cdc"][0];
-    assert_eq!(value["sources"][0]["error_code"], json!(culprit_core::ErrorCode::PermissionDenied));
+    assert_eq!(value["sources"][0]["error_code"], json!(culprit_model::error::ErrorCode::PermissionDenied));
     assert_eq!(value["entries"][0]["observed_at"], "2020-01-01T00:00:00Z");
     assert_eq!(value["entries"][0]["fields"][1]["value"], "42");
     let encoded = value.to_string();

@@ -1,8 +1,8 @@
 //! Selected current catalog rows. Rowgroup numbers and HoBTs establish neither continuity nor reclaimable bytes.
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
-use crate::Error;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
+use culprit_model::error::Error;
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_protocol::CollectionStop;
 
@@ -42,7 +42,7 @@ pub(crate) fn qualified_columnstore_original(
             })),
     } = &source.observation
     else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     let context = NativeReadContext {
         target: source.target.clone(),
@@ -58,9 +58,9 @@ pub(crate) fn qualified_columnstore_original(
         || !columnstore_rowgroup_header_is_valid(snapshot)
         || !culprit_mssql::columnstore_rowgroups::rowgroup_owner_is_qualified(&context)
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
-    let [coverage] = snapshot.sources.as_slice() else { return Err(crate::locate_error!(invalid())) };
+    let [coverage] = snapshot.sources.as_slice() else { return Err(culprit_model::locate_error!(invalid())) };
     Ok((context, target, *index_type, coverage))
 }
 fn invalid() -> Error {

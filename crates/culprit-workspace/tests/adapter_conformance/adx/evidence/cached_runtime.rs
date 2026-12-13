@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
 
 #[tokio::test]
 async fn completed_native_spill_pages_keep_exact_cache_identity_zero_and_unknown_without_recovery_reads() {
@@ -35,5 +37,5 @@ async fn a_changed_spill_page_distribution_cannot_pass_the_committed_native_proj
         .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }

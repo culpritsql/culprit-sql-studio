@@ -4,7 +4,8 @@ use culprit_postgres_provider::sources;
 #[ignore = "requires dev/timescale and CULPRIT_TIMESCALE_TEST_PORT"]
 async fn live_disappeared_relations_leave_measurements_unknown_and_collection_succeeds() {
     let roster = inspection::roster();
-    use culprit_core::{ConnectionSpec, SnapshotOptions};
+    use culprit_model::snapshot_options::SnapshotOptions;
+    use culprit_protocol::connection::ConnectionSpec;
     let spec = ConnectionSpec {
         engine: Some(culprit_postgres_portable::ID),
         host: "127.0.0.1".into(),

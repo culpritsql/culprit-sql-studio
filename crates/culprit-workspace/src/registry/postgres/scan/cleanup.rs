@@ -1,12 +1,16 @@
 use super::*;
-use culprit_core::{TransactionActivity, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::plan::PayloadUnavailable;
+use culprit_model::resources::TransactionActivity;
 use culprit_pgwire_host::{NativeRead, QueryRead};
 use culprit_postgres_knowledge::retention::read::{Kind, acquire};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
-    use culprit_core::{ConnectionSpec, SnapshotOptions};
+    use culprit_model::snapshot_options::SnapshotOptions;
     use culprit_pgwire_host::connect::{COLLECTOR, INTERACTIVE};
+    use culprit_protocol::connection::ConnectionSpec;
     let specification = ConnectionSpec {
         engine: Some(culprit_postgres_portable::ID),
         host: "127.0.0.1".into(),

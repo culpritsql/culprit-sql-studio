@@ -1,4 +1,5 @@
 //! Revalidate one admitted question before delegating to the shared native capture lifecycle.
+
 use super::evidence::resolve_optional_evidence;
 use super::*;
 use crate::collector::diagnostics::record_investigation;
@@ -11,6 +12,14 @@ use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::fleet::storage::CaptureStorage;
 use crate::collector::fleet::work;
 use culprit_model::locate_error;
+use culprit_model::{
+    CaptureIdentity,
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+};
+use culprit_protocol::{
+    CollectionStatus, DiagnosticAnalysisStatus, DiagnosticCaptureRef, FleetWork, SourceWorkState,
+    collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 struct ReadyInvestigation {

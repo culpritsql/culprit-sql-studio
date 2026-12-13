@@ -1,5 +1,8 @@
 //! Request-scoped cancellation, worker admission and receipts from the owners of observable effects.
-use culprit_core::{Error, Result, telemetry::CollectionStop};
+use culprit_model::{
+    error::{Error, Result},
+    error_detail::CollectionStop,
+};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;

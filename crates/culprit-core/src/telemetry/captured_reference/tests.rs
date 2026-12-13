@@ -1,11 +1,22 @@
 use super::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
-use crate::Result;
 use crate::telemetry::{
-    CaptureIdentity, CaptureRevision, CapturedPosition, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef,
-    ExportedRecord, MeasurementValue, NativeDefinitionReference, NativeIdentity, NativeMeasurementKey,
-    NativeQueryIdentity, NativeQueryIdentityExt, QueryHistoryDescription, QueryHistoryPopulationBinding,
-    RuntimeMeasurement, RuntimeMetricUnit, SourceContinuity, SourceObservation, SourcePartition, StatementReferences,
-    TelemetryInterval, TelemetryRecord, TelemetryStream, WaitMeasurement, digest,
+    CapturedPosition, CollectionDescription, ExportedRecord, NativeQueryIdentityExt, RuntimeMeasurement,
+    SourceObservation, TelemetryRecord,
+};
+use culprit_model::error::Result;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    identity::{NativeIdentity, NativeQueryIdentity},
+    plan::digest,
+    runtime_measurement::{
+        MeasurementValue, NativeDefinitionReference, NativeMeasurementKey, RuntimeMetricUnit, StatementReferences,
+        WaitMeasurement,
+    },
+    time::{SourceContinuity, TelemetryInterval},
+};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticEvidenceRef, QueryHistoryDescription, QueryHistoryPopulationBinding, SourcePartition,
+    TelemetryStream,
 };
 
 struct Original {
@@ -17,8 +28,14 @@ impl Original {
     fn runtime(resolved: bool, rows: u32) -> Self {
         let roster = culprit_portable_roster::builtin_roster();
         let source = CollectionDescription {
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None)
-                .into(),
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "app",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             partition: SourcePartition::Target,
             source: "original-query-history".into(),
             continuity: SourceContinuity::Unverified,

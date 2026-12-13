@@ -1,7 +1,7 @@
 //! Word the shared native evidence; no source access, runtime substitution or harmful-reuse verdict.
 use super::{CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionInputRowsUnavailable, digits};
-use crate::i18n::Message;
-use crate::plan_facts::RelationalInputKind;
+use culprit_model::i18n::Message;
+use culprit_model::plan::facts::RelationalInputKind;
 use culprit_model::{i18n::MessageValue, message};
 
 pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> Vec<Message> {
@@ -14,13 +14,13 @@ pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> 
                 RelationalInputKind::LocalTableVariable => "local",
                 _ => "other",
             };
-            lines.push(crate::message!(
+            lines.push(culprit_model::message!(
                 "view.execution_profile.input.kind",
                 node = digits(node.node_id),
                 kind = MessageValue::keyword(kind)
             ));
             if let ExecutionInputRows::SerialScan { returned, estimated } = comparison {
-                lines.push(crate::message!(
+                lines.push(culprit_model::message!(
                     "view.execution_profile.input.output",
                     node = digits(node.node_id),
                     rows = digits(returned),
@@ -29,7 +29,7 @@ pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> 
                 ));
             }
             if let Some(output) = &node.output_so_far {
-                lines.push(crate::message!(
+                lines.push(culprit_model::message!(
                     "view.execution_profile.input.output_so_far",
                     node = digits(node.node_id),
                     rows = digits(&output.returned),
@@ -44,7 +44,7 @@ pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> 
             .and_then(|value| value.parse::<i64>().ok())
             .is_some_and(|value| value > 0)
         {
-            lines.push(crate::message!(
+            lines.push(culprit_model::message!(
                 "view.execution_profile.input.spill",
                 node = digits(node.node_id),
                 threads = digits(node.spill_write_pages.interpreted),

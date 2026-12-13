@@ -1,8 +1,10 @@
 use super::fixture::Fixture;
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
 use culprit_workspace::capture_fixtures::storage::StorageCase;
 #[tokio::test]
 async fn original_shared_tempdb_log_replay_preserves_data_separation_exact_free_bytes_and_independent_missingness() {
@@ -18,7 +20,7 @@ async fn original_shared_tempdb_log_replay_preserves_data_separation_exact_free_
         let analysis = culprit_workspace::collected_resources::storage(&capture).unwrap();
         assert_eq!(analysis.context.source, source);
         assert!(matches!(analysis.report.target, CollectionTarget::Shared(_)));
-        assert!(analysis.report.entries.iter().all(|entry| entry.scope == culprit_core::FileScope::Server));
+        assert!(analysis.report.entries.iter().all(|entry| entry.scope == culprit_model::resources::FileScope::Server));
         let data = analysis
             .report
             .entries
@@ -46,9 +48,9 @@ async fn original_shared_tempdb_log_replay_preserves_data_separation_exact_free_
             assert_eq!(log.observation_key, "shared-tempdb-log");
             let free = log.fields.iter().find(|field| field.key == "allocated_free_bytes").unwrap().value.as_deref();
             assert_eq!(free, (case != StorageCase::SharedTempdbLogUnknown).then_some("9007199254740992"));
-            assert!(log.explanation.contains(&culprit_core::t!("view.storage.temp_log.limit")));
+            assert!(log.explanation.contains(&culprit_model::t!("view.storage.temp_log.limit")));
             if case != StorageCase::SharedTempdbLogUnknown {
-                assert!(log.explanation.contains(&culprit_core::t!("view.storage.temp_log.active")));
+                assert!(log.explanation.contains(&culprit_model::t!("view.storage.temp_log.active")));
             }
             if case == StorageCase::SharedTempdbLogPartial {
                 assert_eq!(analysis.report.source_state, SourceState::Partial);
@@ -103,8 +105,8 @@ async fn missing_file_body_preserves_original_count_with_no_recovery_hydration_o
 
 #[tokio::test]
 async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_indivisibly_for_sharing() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let (source, rows) = culprit_workspace::capture_fixtures::storage::storage_evidence(StorageCase::FileCensus);
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -135,7 +137,7 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
     restored.server.database = "later-scan-database".into();
     assert_eq!(
         culprit_core::ResolvedSnapshot::resolve(&restored, &roster).err(),
-        Some(culprit_core::EngineRefusal::InvalidSource),
+        Some(culprit_model::EngineRefusal::InvalidSource),
     );
     restored.identity.as_mut().unwrap().database = "later-scan-database".into();
     let report = culprit_core::analysis::analyze_admitted(restored.clone(), &[], &roster, owner)

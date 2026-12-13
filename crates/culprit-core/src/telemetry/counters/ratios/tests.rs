@@ -1,15 +1,18 @@
-use crate::telemetry::{
-    CounterNature, CounterRatioGap, CounterRatioIssue, CounterRatioKind, CounterRatioSupport, CounterUnit,
-    MeasurementValue, NativeCounterRatio, NativeCounterSample, NativeCounterSet,
-};
 use culprit_model::NativeIdentity;
+use culprit_model::{
+    native_counters::{
+        CounterNature, CounterRatioGap, CounterRatioIssue, CounterRatioKind, CounterRatioSupport, CounterUnit,
+        NativeCounterRatio, NativeCounterSample, NativeCounterSet,
+    },
+    runtime_measurement::MeasurementValue,
+};
 
 fn sample() -> NativeCounterSet {
     let mut numerator = NativeCounterSample::gauge(
         "hits",
         9_007_199_254_740_993,
         CounterUnit::Count,
-        crate::MeasurementScope::Server,
+        culprit_model::MeasurementScope::Server,
         "native-cache-object",
         "native-hits",
     );
@@ -23,7 +26,7 @@ fn sample() -> NativeCounterSet {
     base.value = MeasurementValue::Integer("9007199254740994".into());
     NativeCounterSet {
         identity: NativeIdentity::new("native-counter-read"),
-        scope: crate::MeasurementScope::Server,
+        scope: culprit_model::MeasurementScope::Server,
         counters: vec![numerator, base],
         ratio_gaps: vec![],
         properties: Default::default(),
@@ -74,9 +77,9 @@ fn missing_zero_impossible_mismatched_or_unqualified_inputs_never_become_a_cooke
             "outside" => point.counters[1].value = MeasurementValue::Integer("1".into()),
             "object" => point.counters[1].native_object = "another-cache".into(),
             "instance" => point.counters[1].native_instance = Some("another-database".into()),
-            "reset" => point.counters[1].reset = crate::ResetMarker::Generation("other".into()),
+            "reset" => point.counters[1].reset = culprit_model::time::ResetMarker::Generation("other".into()),
             "scope" => {
-                point.scope = crate::MeasurementScope::Database;
+                point.scope = culprit_model::MeasurementScope::Database;
                 for row in &mut point.counters {
                     row.scope = point.scope;
                 }

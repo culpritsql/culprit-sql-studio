@@ -1,17 +1,21 @@
 //! Bind client-output-wait retention answers to the owner's pure interpreter.
+
 use crate::{
-    MemoryParticipantMechanism, SourceOutcome,
+    MemoryParticipantMechanism,
     facts::{EngineFact, MssqlFact},
     telemetry::*,
 };
+use culprit_model::coverage::SourceOutcome;
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::request_work::memory::output_retention::{self as owner, RetentionOutcome};
+use culprit_protocol::NativeRecordIdentity;
 
 pub fn explain(
     answer: &OutputGrantRetentionAnswer,
     read: &CapturedOperationalRead,
     source: Option<&SourceOutcome>,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<OutputGrantRetentionReport> {
     if !answer.is_valid()
         || !read.is_valid()
@@ -39,7 +43,8 @@ pub fn explain(
             Ok(grant.as_ref())
         })
         .collect::<Result<Vec<_>>>()?;
-    let expected_state = if read.read_complete { answer.source_state } else { crate::SourceState::Partial };
+    let expected_state =
+        if read.read_complete { answer.source_state } else { culprit_model::coverage::SourceState::Partial };
     let fallback = SourceOutcome {
         source: culprit_model::SourceId::parse(&read.description.source)?,
         state: expected_state,
@@ -110,6 +115,6 @@ pub fn explain(
     })
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }

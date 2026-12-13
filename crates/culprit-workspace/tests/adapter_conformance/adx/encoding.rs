@@ -19,7 +19,7 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
     async fn get(
         &self,
         _: &str,
-    ) -> culprit_core::Result<Option<culprit_evidence::delivery::object_store::transport::ObjectRead>> {
+    ) -> culprit_model::error::Result<Option<culprit_evidence::delivery::object_store::transport::ObjectRead>> {
         unreachable!()
     }
 }
@@ -30,7 +30,7 @@ impl culprit_evidence::delivery::object_store::transport::ObjectTransport for He
         _: &str,
         _: Vec<u8>,
         _: culprit_evidence::delivery::object_store::transport::WriteCondition<'_>,
-    ) -> culprit_core::Result<culprit_evidence::delivery::object_store::transport::ObjectWrite> {
+    ) -> culprit_model::error::Result<culprit_evidence::delivery::object_store::transport::ObjectWrite> {
         unreachable!()
     }
     async fn put_file(
@@ -38,7 +38,7 @@ impl culprit_evidence::delivery::object_store::transport::ObjectTransport for He
         _: &str,
         path: &Path,
         bytes: u64,
-    ) -> culprit_core::Result<culprit_evidence::delivery::object_store::transport::ObjectWrite> {
+    ) -> culprit_model::error::Result<culprit_evidence::delivery::object_store::transport::ObjectWrite> {
         self.started.notify_one();
         self.release.notified().await;
         assert_eq!(std::fs::read(path).unwrap().len() as u64, bytes);

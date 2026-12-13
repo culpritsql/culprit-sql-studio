@@ -1,4 +1,5 @@
 use super::*;
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::WaitCounterSamples];
 pub async fn pool_wait_current_authority_exact_integer_reset_and_partial_coverage_roundtrip_without_recovery<

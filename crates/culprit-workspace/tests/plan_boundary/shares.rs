@@ -1,12 +1,10 @@
 //! Exact inherited English and native-branch controls. These are pure presentation fixtures, not native admission.
 
-use culprit_core::{
-    EngineId, NodeKind, Plan,
-    engines::{ReadUnit, ids},
-};
+use culprit_model::{EngineId, ReadUnit, plan::NodeKind};
 use culprit_plans::export::shares::{cheap_plan_reason, whole_read_reason};
 use culprit_plans::export::{no_share_reason_in as no_share_reason_for, shares_note_in as shares_note_for};
 use culprit_plans::insights::{PlanRunContext, PlanRunTimes};
+use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids as ids};
 
 fn plan(engine: EngineId, cost: f64) -> Plan {
     let mut plan = crate::fixture_admission::parse_plan_fixture(
@@ -61,7 +59,7 @@ fn slow_query(runs_count: f64, total: f64, mean: f64, maximum: Option<f64>) -> P
 
 #[test]
 fn uncosted_native_steps_keep_singular_plural_and_detail_wording() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let mut plan = plan(ids::MYSQL, 2000.0);
         let mut sort = plan.root.clone();
         sort.id = 1;
@@ -90,7 +88,7 @@ fn uncosted_native_steps_keep_singular_plural_and_detail_wording() {
 
 #[test]
 fn native_guess_rows_and_repeated_inner_runs_keep_distinct_explanations() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let mut plan = plan(ids::MSSQL, 1.0);
         super::edit(&mut plan, |plan| {
             plan.root.facts_mut().selectivity_guess = Some("captured default estimate".into())
@@ -127,7 +125,7 @@ fn native_guess_rows_and_repeated_inner_runs_keep_distinct_explanations() {
 
 #[test]
 fn whole_read_grammar_uses_native_count_without_turning_rounded_decimals_or_compact_counts_into_one_row() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let mut plan = plan(ids::POSTGRES, 1.0);
         super::edit(&mut plan, |plan| {
             plan.root.op = "Seq Scan".into();
@@ -165,7 +163,7 @@ fn whole_read_grammar_uses_native_count_without_turning_rounded_decimals_or_comp
 
 #[test]
 fn row_misestimates_keep_returned_and_changed_rows_distinct_including_fractional_estimates() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let mut plan = plan(ids::MSSQL, 0.01);
         let mut query = runs();
         query.rows_handled_per_execution = Some(50000.0);
@@ -184,7 +182,7 @@ fn row_misestimates_keep_returned_and_changed_rows_distinct_including_fractional
 
 #[test]
 fn slow_completed_runs_keep_one_two_outlier_and_average_sentences_and_native_maximum_clamp() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let plan = plan(ids::MSSQL, 0.01);
         for (query, timing) in [
             (slow_query(1.0, 1500.0, 1500.0, None), "its one run took 1.5 s"),
@@ -209,7 +207,7 @@ fn slow_completed_runs_keep_one_two_outlier_and_average_sentences_and_native_max
 
 #[test]
 fn unknown_calibration_no_own_cost_and_missing_counts_never_create_a_cost_share() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let unknown = plan(ids::YUGABYTE, 1.0);
         assert_eq!(
             shares_note_for(super::portable_input(&unknown), None).unwrap(),

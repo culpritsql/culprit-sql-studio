@@ -14,7 +14,7 @@ pub fn install_scan(ws: &Workspace, root: &Path) -> String {
         .add(NewConnection {
             name: "local".into(),
             input: format!("sqlite://{}", database.display()).into(),
-            auth: Some(culprit_core::AuthKind::NONE),
+            auth: Some(culprit_model::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

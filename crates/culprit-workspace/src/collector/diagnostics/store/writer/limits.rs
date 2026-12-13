@@ -1,5 +1,10 @@
 use super::*;
 use crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture;
+use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::digest, time::SourceContinuity};
+use culprit_protocol::{
+    CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, SourcePartition, SourceWorkState,
+    collector_fleet::DiagnosticAnalysisIssue,
+};
 
 fn revisions() -> [DiagnosticRevision; 2] {
     let fixture = request_memory_investigation_fixture();

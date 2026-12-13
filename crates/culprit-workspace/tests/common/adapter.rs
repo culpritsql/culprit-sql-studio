@@ -1,5 +1,8 @@
 //! Warehouse adapter conformance inputs and assertions.
+
 use culprit_core::telemetry::*;
+use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, valid_digest};
+use culprit_protocol::CollectionTarget;
 use culprit_workspace::capture_fixtures::{
     Recovery, activity::activity_evidence_cases, activity_sample, assert_operational_capture,
 };
@@ -62,7 +65,7 @@ pub(crate) fn activity_with_wait_resource(
     destination: &str,
     schema: &str,
     sequence: u64,
-    kind: culprit_core::WaitResourceKind,
+    kind: culprit_model::wait_resources::WaitResourceKind,
 ) -> Recovery {
     let (mut source, _) = activity_evidence_cases().remove(0);
     let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { unreachable!() };
@@ -75,16 +78,16 @@ pub(crate) fn activity_with_wait_resource(
         class: None,
         native_type: Some(
             match kind {
-                culprit_core::WaitResourceKind::MemoryPage => "PAGELATCH_EX",
-                culprit_core::WaitResourceKind::PageIo => "PAGEIOLATCH_SH",
-                culprit_core::WaitResourceKind::DataLock => "native-data-lock",
+                culprit_model::wait_resources::WaitResourceKind::MemoryPage => "PAGELATCH_EX",
+                culprit_model::wait_resources::WaitResourceKind::PageIo => "PAGEIOLATCH_SH",
+                culprit_model::wait_resources::WaitResourceKind::DataLock => "native-data-lock",
             }
             .into(),
         ),
         elapsed_ms: Some("40000".into()),
         owners: vec![],
         resources: None,
-        identified_resources: vec![culprit_core::ObservedWaitResource {
+        identified_resources: vec![culprit_model::wait_resources::ObservedWaitResource {
             kind,
             native: NativeIdentity::new("native-wait-resource").qualified("namespace", "native-local"),
         }],

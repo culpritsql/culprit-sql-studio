@@ -1,10 +1,16 @@
 //! Public coverage is an explicit projection, not a partially serialized private native source description.
+
 use crate::telemetry::*;
 use culprit_model::CaptureIdentity;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
+use culprit_protocol::{
+    ActivitySnapshotDescription, EventHistoryDescription, QueryHistoryDescription, SampleHistoryDescription,
+    SampleHistoryHeader, activity::BlockingClosureDescription,
+};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -61,7 +67,7 @@ enum PublicObservation<'a> {
         context: FocusedRequestContext<'a>,
     },
     DiagnosticContext(Value),
-    DerivedDiagnosis(&'a crate::DerivedDiagnosisDescription),
+    DerivedDiagnosis(&'a culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription),
 }
 
 #[derive(Serialize)]

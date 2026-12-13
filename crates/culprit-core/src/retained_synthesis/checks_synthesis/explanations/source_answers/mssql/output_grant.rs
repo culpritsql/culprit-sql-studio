@@ -1,11 +1,11 @@
 //! A held reservation is explained once by the memory interpreter; it does not establish a client/network culprit.
 use super::super::{Explanation, OriginalProjection, Result, Roster, TelemetryRecord, invalid};
-use crate::EngineAccess;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::source;
 use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::OutputGrantRetentionAnswer;
 use crate::telemetry::{ExecutionGrantState, OutputGrantRetentionStatus};
+use culprit_model::engine_access::EngineAccess;
 use culprit_model::locate_error;
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],
@@ -15,7 +15,7 @@ pub fn append(
 ) -> Result<()> {
     let mut matching = originals.iter().copied().filter(|original| original.original() == &answer.result);
     let Some(original) = matching.next() else {
-        explanation.limitations.push(crate::message!("view.output_grant_retention.limit.read"));
+        explanation.limitations.push(culprit_model::message!("view.output_grant_retention.limit.read"));
         return Ok(());
     };
     if matching.next().is_some() {

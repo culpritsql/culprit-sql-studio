@@ -6,6 +6,8 @@ pub(super) mod history;
 pub(super) mod synthesis;
 
 mod case {
+    use culprit_model::{error::Result, error_detail::CollectionStop};
+
     use super::*;
     pub fn require_active(cancellation: &CollectionCancellation) -> Result<()> {
         if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }

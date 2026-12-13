@@ -1,13 +1,14 @@
 //! An existing incident can justify one bounded native task population from its exact earlier Activity frame.
 //! The incident request is a trigger, not a claim that every observed task belongs to that request.
-use crate::Result;
 use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::{
-    ActivityCondition, ActivityFrameEvidence, ActivityRequestFocus, DiagnosticAnalysisIssue, DiagnosticEpisode,
-    DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal,
+    ActivityFrameEvidence, ActivityRequestFocus, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
+    DiagnosticSignal,
 };
+use culprit_model::error::Result;
 use culprit_model::{ActivityScopeBasis, ObservationBounds};
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_protocol::{ActivityCondition, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
 impl ActivityFrameEvidence<'_> {
@@ -15,7 +16,7 @@ impl ActivityFrameEvidence<'_> {
     /// may refuse the resulting request, but cannot silently replace the roster with a prefix or one trigger.
     pub fn page_wait_task_requests(&self) -> Result<Vec<ActivityRequestSelector>> {
         if !self.read_complete() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut requests = Vec::new();
         for row in self.rows() {
@@ -28,7 +29,7 @@ impl ActivityFrameEvidence<'_> {
             }
             let Some(statement_identity) = &observation.statement_identity else { continue };
             if row.reference.is_none() {
-                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
             }
             requests.push(ActivityRequestSelector {
                 key: observation.key.clone(),
@@ -66,7 +67,7 @@ impl DiagnosticEpisode {
     /// question exists. This pure relationship cannot grant native work or infer a coordinator's wait type.
     pub fn plan_page_wait_tasks_focus(&self, frame: &ActivityFrameEvidence<'_>) -> Result<DiagnosticFocusPlan> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         if !self.owes_primary_analysis()
             || !matches!(self.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
@@ -83,7 +84,7 @@ impl DiagnosticEpisode {
             return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
         };
         if *reference != self.first {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let Some(focus) = self.original_request_focus(frame.source(), original.observation, reference)? else {
             return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
@@ -93,7 +94,7 @@ impl DiagnosticEpisode {
             return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
         }
         if !self.matches_page_wait_tasks_focus(&focus, &context) {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let original_requests = frame.page_wait_task_requests()?;
         Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {

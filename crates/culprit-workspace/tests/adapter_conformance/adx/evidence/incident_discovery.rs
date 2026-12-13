@@ -1,6 +1,7 @@
 use super::*;
-use culprit_core::IncidentDatabaseSelector;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_model::plan::digest;
+use culprit_protocol::IncidentDatabaseSelector;
 
 fn request() -> IncidentDiscoveryRequest {
     IncidentDiscoveryRequest {

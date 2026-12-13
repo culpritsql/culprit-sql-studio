@@ -1,4 +1,5 @@
 //! One real capture owner for local-original consumer conformance. It does not contact a database.
+
 use crate::capture_fixtures::{
     activity::activity_evidence_cases,
     backup_history::{BackupHistoryCase, backup_history_evidence},
@@ -39,6 +40,12 @@ use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
+use culprit_model::{coverage::StateSourceCoverage, plan::digest, time::SourceContinuity};
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionStatus, CollectionSubject,
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, OutboxLimits, QueryHistoryPopulationBinding,
+    SourceShutdown, TelemetryStream,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
     path::PathBuf,

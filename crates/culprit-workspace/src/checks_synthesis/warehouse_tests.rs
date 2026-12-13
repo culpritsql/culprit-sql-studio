@@ -1,6 +1,21 @@
 //! Real canonical warehouse originals enter the same pure analyzer with the Collector feature disabled.
+
 use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::delivery::recovery::RangeProof;
+use culprit_model::{
+    MeasurementScope,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue, DerivedDisplayContext, DerivedOutputCoverage},
+    error::{ErrorDetail, Result},
+    error_detail::DeliveryProblem,
+    events::EventSource,
+    key,
+    time::canonical_time,
+};
+use culprit_protocol::{
+    CollectionTarget, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, SourcePartition, TelemetryStream,
+    derived_diagnosis::DerivedChangeEvaluation,
+};
 mod agent_steps;
 mod digest_regression;
 mod ownership;
@@ -205,10 +220,10 @@ async fn authenticated_query_original_uses_same_gold_rules_english_and_display_w
     let before = warehouse.work();
     let metrics = serde_json::to_value(capture.metrics()).unwrap();
     let policy = policy(false);
-    let output = culprit_core::i18n::scope("ro", || {
-        let before_language = culprit_core::i18n::current().code.clone();
+    let output = culprit_model::i18n::scope("ro", || {
+        let before_language = culprit_model::i18n::current().code.clone();
         let output = policy.synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
-        assert_eq!(culprit_core::i18n::current().code, before_language);
+        assert_eq!(culprit_model::i18n::current().code, before_language);
         output
     });
     // Equality with the existing private pure entry keeps adapter conversion, output cap and catalog policy singular.
@@ -235,9 +250,7 @@ async fn missing_verified_rows_remain_partial_and_do_not_read_native_recovery_as
     let warehouse = Warehouse::open(ReadOnlyFixture::capture(source, rows).await, true).await;
     let capture = warehouse.read(QUERY_FAMILIES).await;
     assert!(!capture.is_read_complete());
-    assert!(
-        capture.gaps().iter().any(|gap| gap.reason == culprit_core::collected_analysis::EvidenceGapReason::MissingRows)
-    );
+    assert!(capture.gaps().iter().any(|gap| gap.reason == culprit_protocol::EvidenceGapReason::MissingRows));
     let before = warehouse.work();
     let output = policy(false).synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
     assert!(!output.description.input_read_complete);
@@ -339,10 +352,10 @@ fn settings_source(
         observed_from: at.into(),
         observed_until: at.into(),
         records: 1,
-        sources: vec![StateSourceCoverage::observed(source_id::SETTINGS.into(), 1, true)],
+        sources: vec![StateSourceCoverage::observed(culprit_model::coverage::sources::SETTINGS.into(), 1, true)],
     });
     let rows = vec![TelemetryRecord::Setting(SettingObservation {
-        source: source_id::SETTINGS.into(),
+        source: culprit_model::coverage::sources::SETTINGS.into(),
         namespace: "sys.database_scoped_configurations".into(),
         name: "MAXDOP".into(),
         scope: MeasurementScope::Database,

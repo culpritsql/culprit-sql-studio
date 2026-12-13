@@ -1,10 +1,10 @@
 use super::{SourceOutcome, SourceState, explain, primary_source, t};
 use crate::facts::{EngineFact, MssqlFact, MysqlFact, PostgresFact};
 use crate::telemetry::{
-    DefinitionPayload, MssqlExtendedEventKind, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot,
-    MysqlErrorLogObservation, MysqlErrorLogSnapshot, PayloadUnavailable, PostgresLogFailureObservation,
-    PostgresLogFailuresSnapshot,
+    MssqlExtendedEventKind, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot, MysqlErrorLogObservation,
+    MysqlErrorLogSnapshot, PostgresLogFailureObservation, PostgresLogFailuresSnapshot,
 };
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 
 fn row(position: u32, code: Option<&str>) -> MysqlErrorLogObservation {
     MysqlErrorLogObservation {
@@ -118,7 +118,7 @@ fn duplicate_positions_or_contradictory_source_cannot_become_an_explanation() {
         assert!(explain(&evidence, Some(&source(&evidence, state))).is_err());
     }
     let mismatch = SourceOutcome {
-        source: crate::coverage::SourceId::parse("different-source").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("different-source").expect("a valid source identifier"),
         ..source(&evidence, SourceState::Collected)
     };
     assert!(explain(&evidence, Some(&mismatch)).is_err());
@@ -218,10 +218,10 @@ fn native_attention_and_intercepted_informational_errors_never_turn_into_timeout
         database: None,
         client: None,
         statement: {
-            let engine_id = crate::engine_ids::MSSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
-            crate::telemetry::DefinitionPayload::sql_with_grammar("SELECT 'message-says-timeout'", owner.grammar())
+            culprit_model::plan::DefinitionPayload::sql_with_grammar("SELECT 'message-says-timeout'", owner.grammar())
         },
     };
     let first = row.clone();

@@ -1,9 +1,7 @@
 //! Project the original storage file rows for the owner's census.
 use super::{StorageFileSizeBasis, StoragePopulation, StorageRead};
-use crate::{
-    StorageFileSummary,
-    facts::{EngineFact, MssqlFact},
-};
+use crate::facts::{EngineFact, MssqlFact};
+use culprit_model::storage_summary::StorageFileSummary;
 use culprit_mssql::storage_file_census::{self as owner, File, Read, Row};
 
 impl StorageRead {

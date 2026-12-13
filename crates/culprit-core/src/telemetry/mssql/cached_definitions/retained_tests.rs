@@ -1,7 +1,10 @@
 use super::{MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition};
 use crate::telemetry::{
-    CachedStatementContext, CachedStatementIdentity, DefinitionPayload, ObjectDefinitionFact, ObjectDefinitionRecord,
-    PayloadUnavailable, REDACTION_VERSION, StatementOrigin, TelemetryRecord, digest,
+    CachedStatementContext, CachedStatementIdentity, ObjectDefinitionFact, ObjectDefinitionRecord, TelemetryRecord,
+};
+use culprit_model::{
+    plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest},
+    workload::StatementOrigin,
 };
 
 fn payload(text: &str) -> MssqlCachedPayload {

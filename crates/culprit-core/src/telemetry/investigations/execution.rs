@@ -12,7 +12,7 @@ use culprit_protocol::{CollectionSubject, NativeRecordIdentity, SourcePartition,
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum DiagnosticExecutionBinding {
     Database,
     NativeRead { execution: Box<SourceReadExecutionScope> },
@@ -71,11 +71,11 @@ impl DiagnosticInvestigationIntent {
         Ok(match (&self.focus, &self.execution) {
             (DiagnosticFocus::Mssql(focus), DiagnosticExecutionBinding::Shared { .. }) => focus
                 .shared_selection(self.qualification.scope().partition())
-                .ok_or_else(|| crate::locate_error!(invalid()))?,
+                .ok_or_else(|| culprit_model::locate_error!(invalid()))?,
             (DiagnosticFocus::SourceRead { focus }, DiagnosticExecutionBinding::NativeRead { execution }) => {
                 CollectionSelection::SourceRead { focus: focus.clone(), execution: execution.clone() }
             }
-            _ => self.focus.activity_selection().ok_or_else(|| crate::locate_error!(invalid()))?,
+            _ => self.focus.activity_selection().ok_or_else(|| culprit_model::locate_error!(invalid()))?,
         })
     }
 
@@ -115,7 +115,10 @@ impl DiagnosticInvestigationIntent {
             && snapshot.sources.iter().any(|coverage| {
                 coverage.source == observation.source
                     && coverage.records > 0
-                    && matches!(coverage.state, crate::SourceState::Collected | crate::SourceState::Partial)
+                    && matches!(
+                        coverage.state,
+                        culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
+                    )
             })
             && DiagnosticEvidenceRef::from_export(source, &owner.manifest_sha256, row, owner.row_ordinal)
                 .is_ok_and(|reference| reference == **owner)
@@ -163,7 +166,7 @@ impl DiagnosticInvestigationIntent {
 
     pub(super) fn validate_result_source(&self, source: &CollectionDescription) -> Result<()> {
         if !self.is_valid() || !self.matches_result_owner(source) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         source.matches_request(&CollectionRequest {
             subject: self.subject(),

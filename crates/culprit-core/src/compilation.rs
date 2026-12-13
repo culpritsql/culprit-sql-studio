@@ -1,8 +1,6 @@
-pub use culprit_model::resources::CompilationMemory;
-
 #[cfg(test)]
 mod tests {
-    use super::CompilationMemory;
+    use culprit_model::resources::CompilationMemory;
 
     #[test]
     fn unknown_memory_is_distinct_from_zero_and_invalid_native_values_are_rejected() {

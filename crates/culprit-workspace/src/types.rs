@@ -1,10 +1,14 @@
 //! The plain data the workspace takes and returns: connections as the app lists them, a new connection, a pasted
 //! connection string read back, and the request and answer for a period's events.
 
-use culprit_core::Secret;
-use culprit_core::{
-    AuthKind, ConnectionSecurity, ConnectionSecurityInfo, EngineId, Environment, Error, Result, SshConfig, t,
+use culprit_core::{ConnectionSecurity, ConnectionSecurityInfo};
+use culprit_model::Secret;
+use culprit_model::{
+    AuthKind, EngineId, Environment,
+    error::{Error, Result},
+    t,
 };
+use culprit_protocol::connection::SshConfig;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -71,7 +75,7 @@ impl EventsRequest {
             value
                 .as_deref()
                 .map(|v| {
-                    culprit_core::changes::epoch(v).ok_or_else(|| {
+                    culprit_model::changes::epoch(v).ok_or_else(|| {
                         Error::invalid(t!("engine.types.bad_timestamp", field = field, value = v))
                             .with_hint(t!("engine.types.timestamp_hint"))
                     })
@@ -93,7 +97,7 @@ impl EventsRequest {
 }
 
 /// What changed around a connection over a period.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_core::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 pub struct EventLog {
     pub connection: String,
     pub start: String,

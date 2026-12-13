@@ -1,7 +1,17 @@
+use culprit_model::{
+    error_detail::CollectionStop,
+    interactive::ExplainMode,
+    plan::{DefinitionPayload, digest},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan};
+use culprit_protocol::{CollectionSubject, SourceShutdown, TelemetryStream, connection::ConnectionSpec};
 use std::collections::BTreeSet;
 
 use super::*;
-use culprit_core::{Capability, SnapshotDraft as Snapshot, WorkloadKind, engine_ids, telemetry::*};
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::{Capability, WorkloadKind};
+use culprit_portable_roster::engine_ids;
 
 #[test]
 fn collector_declares_valid_database_recipes() {
@@ -20,7 +30,7 @@ async fn disposable_http_source() {
         user: Some("source_reader".into()),
         database: Some("orders".into()),
         password: Some(env::var("CULPRIT_TEST_CLICKHOUSE_PASSWORD").unwrap().into()),
-        auth: culprit_core::AuthKind::PASSWORD,
+        auth: culprit_model::AuthKind::PASSWORD,
         options: [("sslmode".into(), "disable".into())].into(),
         ..Default::default()
     };
@@ -34,7 +44,10 @@ async fn disposable_http_source() {
         .unwrap();
     assert!(catalog_only.tables.iter().any(|t| t.name == "events"), "{:?}", catalog_only.notes);
     assert!(catalog_only.workload.is_none(), "{:?}", catalog_only.workload.as_ref().map(|w| w.query_count));
-    assert_eq!(catalog_only.source_outcome("workload").unwrap().state, culprit_core::SourceState::Unavailable);
+    assert_eq!(
+        catalog_only.source_outcome("workload").unwrap().state,
+        culprit_model::coverage::SourceState::Unavailable
+    );
     assert!(catalog_only.server.missing.iter().any(|entry| entry.capability == Capability::TerminalQueryLog));
     assert!(!catalog_only.server.missing.iter().any(|entry| entry.capability == Capability::QueryLog));
     assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);
@@ -100,7 +113,7 @@ async fn disposable_http_source() {
         );
     }
     let workload = snapshot.workload.as_ref().unwrap();
-    let period = culprit_core::changes::Period {
+    let period = culprit_model::changes::Period {
         start: workload.window_start.clone().unwrap(),
         end: workload.window_end.clone().unwrap(),
     };
@@ -344,7 +357,7 @@ async fn verify_sampled_plans(provider: &ClickHouseBinding, restricted: &ClickHo
     let plan = provider.sampled_execution_plan(target, query).await.unwrap();
     assert_eq!(plan.is_some(), expected);
     if let Some(plan) = plan {
-        assert_eq!(plan.kind, culprit_core::PlanKind::Actual);
+        assert_eq!(plan.kind, culprit_model::plan::PlanKind::Actual);
         assert!(plan.nodes().iter().any(|node| node.act_rows.is_some_and(|n| n > 0.)));
         let period = plan.facts().recorded_execution.as_ref().unwrap();
         let examples = &resources.examples;

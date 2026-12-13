@@ -1,5 +1,7 @@
-use culprit_core::{ResolvedSnapshot, SnapshotAcquisition, SnapshotOptions, engine_ids, redact};
+use culprit_core::{ResolvedSnapshot, SnapshotAcquisition, redact};
+use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_mysql_provider::native_test_support::acquire_scan_fixture;
+use culprit_portable_roster::engine_ids;
 use culprit_protocol::SourceShutdown;
 
 #[tokio::test]
@@ -18,7 +20,7 @@ async fn installed_scan_rejects_a_foreign_owner_and_redacts_a_native_original_wi
     let connections = pressure.native.connection_outcomes.as_ref().unwrap();
     assert!(connections.is_valid());
     assert_eq!(connections.observations[0].counters.counters[0].value.integer(), Some(0));
-    use culprit_core::ConnectionOutcomeMetricKind::{
+    use culprit_model::resources::ConnectionOutcomeMetricKind::{
         AbortedClientConnections, ConnectionAttempts, ConnectionErrorsSelect, FailedConnectionAttempts,
     };
     for metric in [FailedConnectionAttempts, ConnectionAttempts, AbortedClientConnections, ConnectionErrorsSelect] {

@@ -34,7 +34,7 @@ pub(super) fn with_point(kind: WaitResourceKind) -> PageWaitObservation {
                 (MssqlIndexCounter::PageIoLatchWaitMs, Some("12".into())),
             ]
             .into(),
-            reset: crate::ResetMarker::Unknown,
+            reset: culprit_model::time::ResetMarker::Unknown,
         }),
     });
     assert!(row.is_valid());
@@ -52,10 +52,11 @@ fn separate_native_memory_and_io_counters_keep_exact_totals_without_an_elapsed_s
             &[&row],
             Some(&source(SourceState::Partial)),
             None,
-            crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         )
         .unwrap();
-        let expected = crate::i18n::t(message, &[("waits", waits.into()), ("milliseconds", milliseconds.into())]);
+        let expected =
+            culprit_model::i18n::t(message, &[("waits", waits.into()), ("milliseconds", milliseconds.into())]);
         assert!(report.entries[0].explanation.contains(&expected));
         assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.index_counters")));
         assert_eq!(row.request.wait.as_ref().unwrap().elapsed_ms.as_deref(), Some("1"));
@@ -69,12 +70,16 @@ fn unknown_counter_components_are_never_inserted_as_measured_zero() {
     let mut row = with_point(WaitResourceKind::MemoryPage);
     let Some(PageIndexOperations::Observed { counters, .. }) = &mut row.index_operations else { panic!() };
     assert!(counters.counters.insert(MssqlIndexCounter::PageLatchWaits, None).is_some());
-    let report = explain(&[&row], None, None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+    let report =
+        explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+            .unwrap();
     assert!(report.entries[0].explanation.contains(&t!("view.page_waits.index.memory_unknown")));
     let Some(PageIndexOperations::Observed { counters, .. }) = &mut row.index_operations else { panic!() };
     assert!(counters.counters.insert(MssqlIndexCounter::PageLatchWaits, Some("0".into())).is_some());
     assert!(counters.counters.insert(MssqlIndexCounter::PageLatchWaitMs, Some("0".into())).is_some());
-    let report = explain(&[&row], None, None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+    let report =
+        explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+            .unwrap();
     assert!(report.entries[0].explanation.contains(&t!(
         "view.page_waits.index.memory",
         waits = "0",
@@ -95,9 +100,11 @@ fn changed_or_unqualified_mapping_keeps_positive_points_with_an_explicit_unlinke
             panic!()
         };
         *native_relation = relation;
-        let report = explain(&[&row], None, None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+        let report =
+            explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+                .unwrap();
         assert!(report.entries[0].explanation.contains("9007199254740993"));
-        assert!(report.entries[0].explanation.contains(&crate::i18n::t(message, &[])));
+        assert!(report.entries[0].explanation.contains(&culprit_model::i18n::t(message, &[])));
         assert!(!report.entries[0].explanation.contains("app.orders"));
     }
 }
@@ -111,8 +118,10 @@ fn missing_or_denied_points_have_explicit_unknowns_without_erasing_current_page_
     ] {
         let mut row = observation("61", WaitResourceKind::MemoryPage);
         row.index_operations = Some(point);
-        let report = explain(&[&row], None, None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
-        assert!(report.entries[0].explanation.contains(&crate::i18n::t(message, &[])));
+        let report =
+            explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+                .unwrap();
+        assert!(report.entries[0].explanation.contains(&culprit_model::i18n::t(message, &[])));
         assert!(report.entries[0].explanation.contains("app.orders"));
     }
 }

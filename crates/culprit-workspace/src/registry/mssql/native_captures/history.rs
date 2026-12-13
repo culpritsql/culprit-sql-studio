@@ -1,10 +1,19 @@
 //! Replay the installed Query Store history reader from its sealed original.
+
 use super::{OwnedCaptures, shutdown_state};
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{
+    error_detail::CollectionStop,
+    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
+    time::ObservationBounds,
+    workload::StatementOrigin,
+};
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt, seed_closed_interval,
 };
+use culprit_protocol::{CollectionStatus, NativeSourceReadScope, SourcePartition, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;

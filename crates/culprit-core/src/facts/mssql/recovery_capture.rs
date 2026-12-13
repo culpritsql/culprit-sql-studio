@@ -1,13 +1,16 @@
 //! Keep the admitted readable-secondary question and original activity receipt at the host.
+
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::replication::recovery::{RecoveryRead, validate_recovery_execution, validate_recovery_focus};
+use culprit_protocol::LocalResourceReadScope;
 use culprit_protocol::request_work::NativeRequestOrigin;
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

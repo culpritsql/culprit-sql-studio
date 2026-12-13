@@ -2,7 +2,10 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use culprit_core::{Error, Result, format, t};
+use culprit_model::{
+    error::{Error, Result},
+    format, t,
+};
 
 /// The largest file an export writes to Downloads.
 pub const MAX_EXPORT_BYTES: usize = 64 * 1024 * 1024;

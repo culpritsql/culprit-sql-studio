@@ -27,7 +27,7 @@ impl<'a> PolicyCatalog<'a> {
             if !original.is_read_complete()
                 || !snapshot.sources.iter().any(|coverage| {
                     coverage.source == TIMESCALE_JOBS_SOURCE
-                        && coverage.state == crate::SourceState::Collected
+                        && coverage.state == culprit_model::coverage::SourceState::Collected
                         && coverage.complete_scope
                 })
             {

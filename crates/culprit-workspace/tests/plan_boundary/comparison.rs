@@ -1,6 +1,10 @@
-use culprit_core::{AnyNativePlan, NodeKind, Plan, PlanNode, PlanWarning, engines::ids, t};
+use culprit_model::{
+    plan::{NodeKind, PlanNode, PlanWarning},
+    t,
+};
 use culprit_plans::verify_hypothetical_index_in;
 use culprit_plans::{ChangeKind, HypotheticalIndexVerification, PlanDiff, plan_diff::plan_cost_basis};
+use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan, engine_ids as ids};
 
 fn fixture_diff(a: &Plan, b: &Plan) -> PlanDiff {
     crate::fixture_admission::fixture_plan_diff(
@@ -13,6 +17,9 @@ fn fixture_diff(a: &Plan, b: &Plan) -> PlanDiff {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::plan::{NodeKind, PlanNode, PlanWarning};
+    use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids as ids};
+
     use super::*;
     use culprit_model::plan::PlanKind;
     use culprit_model::{EngineId, Properties};
@@ -60,7 +67,7 @@ mod tests {
         }
         number(&mut root, &mut 0);
         crate::plan_boundary::fixture::set_names(&mut root);
-        let mut plan = Plan::new(culprit_core::PortablePlan {
+        let mut plan = Plan::new(culprit_model::plan::PortablePlan {
             facts: Default::default(),
             view: None,
             engine,
@@ -578,6 +585,9 @@ plan B has no Compute Scalar (plan A has)."#
 
 #[cfg(test)]
 mod reply_admission_tests {
+    use culprit_model::t;
+    use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan, engine_ids as ids};
+
     use super::*;
     use culprit_portable_roster::builtin_roster;
 

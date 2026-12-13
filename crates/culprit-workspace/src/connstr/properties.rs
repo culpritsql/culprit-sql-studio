@@ -1,5 +1,8 @@
 //! Complete property values retain their native separator, quoting and escaping grammar.
-use culprit_core::{Error, Result, t};
+use culprit_model::{
+    error::{Error, Result},
+    t,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum Grammar {

@@ -1,7 +1,9 @@
-use crate::{
-    Capability, Finding, Severity, SnapshotDraft, SourceOutcome, SourceState, operations::LoggedFailure, source_id,
-};
+use crate::{Finding, SnapshotDraft, operations::LoggedFailure, source_id};
 use culprit_model::finding::Actionability;
+use culprit_model::{
+    Capability, Severity,
+    coverage::{SourceOutcome, SourceState},
+};
 
 fn snapshot(code: &str, last_at: Option<&str>) -> SnapshotDraft {
     let mut snapshot: SnapshotDraft =
@@ -13,7 +15,7 @@ fn snapshot(code: &str, last_at: Option<&str>) -> SnapshotDraft {
     }
     snapshot.sources.retain(|source| source.source != source_id::QUERY_LOG);
     snapshot.sources.push(SourceOutcome {
-        source: crate::coverage::SourceId::parse(source_id::QUERY_LOG).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(source_id::QUERY_LOG).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });

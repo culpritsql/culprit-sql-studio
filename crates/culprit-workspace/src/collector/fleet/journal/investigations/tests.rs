@@ -9,6 +9,14 @@ use crate::collector::fleet::scheduler::Work;
 use crate::collector::fleet::scheduler::WorkKey;
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_core::telemetry::*;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    plan::{DefinitionPayload, REDACTION_VERSION, digest},
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticCaptureRef, SourceWorkState,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 use std::time::Duration;
 
 mod stages;

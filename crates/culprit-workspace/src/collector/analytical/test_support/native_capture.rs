@@ -1,5 +1,6 @@
 //! The existing native-fixture capture implementation, shared without provider or Engine dependencies.
 //! Actual source, final witness, lease, canonical bytes and close ownership remain with production collection.
+
 use crate::collector::{
     capture::{SourceFactory, collect},
     outbox::{CaptureRoute, Outbox},
@@ -7,6 +8,14 @@ use crate::collector::{
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;
 use culprit_model::Result;
+use culprit_model::{
+    CaptureIdentity,
+    error_detail::CollectionStop,
+    plan::{DefinitionPayload, digest},
+};
+use culprit_protocol::{
+    CollectionStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, OutboxLimits,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
     io::Read,

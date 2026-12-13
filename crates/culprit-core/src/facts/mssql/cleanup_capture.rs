@@ -45,10 +45,10 @@ pub fn bind_cleanup_row(row: culprit_mssql::cleanup::capture::CleanupRow) -> Obs
 }
 
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::{CollectionRequest, CollectionSelection, ReadWorkMetrics, SnapshotDataset},
 };
+use culprit_model::error::Result;
 use culprit_mssql::cleanup::capture::CleanupRead;
 
 pub fn require_cleanup_selection(request: &CollectionRequest) -> Result<()> {
@@ -69,6 +69,8 @@ pub fn bind_cleanup_capture<W: Send + 'static>(
 }
 fn bind_cleanup(read: CleanupRead) -> Result<FrozenObservation> {
     use crate::telemetry::*;
+    use culprit_model::time::SourceContinuity;
+    use culprit_protocol::SourcePartition;
     let context = read.context;
     let snapshot = StateSnapshotDescription {
         dataset: SnapshotDataset::Cleanup,

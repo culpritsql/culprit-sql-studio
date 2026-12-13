@@ -11,9 +11,13 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
-use culprit_core::{
-    ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, EngineId, Error, ErrorCode, Result,
-    SshConfig, t,
+use culprit_model::{
+    EngineId,
+    error::{Error, ErrorCode, Result},
+    t,
+};
+use culprit_protocol::connection::{
+    ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, SshConfig,
 };
 use culprit_protocol::{RecoveryLabel, RecoveryTransport};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -70,12 +74,12 @@ impl Drop for Attempt {
 
 pub(crate) fn validate_spec_in(
     spec: &mut ConnectionSpec,
-    admitted: Option<culprit_core::ResolvedEngine>,
+    admitted: Option<culprit_model::ResolvedEngine>,
 ) -> Result<()> {
     if let Some(ssh) = spec.ssh.take() {
         let engine = spec.engine.as_ref().ok_or_else(|| Error::invalid(t!("engine.ssh.no_engine")))?;
         let admitted =
-            admitted.filter(|owner| &owner.id() == engine).ok_or(culprit_core::EngineRefusal::InvalidSource)?;
+            admitted.filter(|owner| &owner.id() == engine).ok_or(culprit_model::EngineRefusal::InvalidSource)?;
         let ssh = normalize_in(ssh, admitted.spec())?;
         spec.host = Target::new(&spec.host, spec.port.unwrap_or(1))?.host;
         spec.ssh = Some(ssh);
@@ -109,12 +113,12 @@ impl Default for Manager {
 }
 
 impl Manager {
-    pub fn attach_in(&self, spec: &mut ConnectionSpec, engine: Option<culprit_core::ResolvedEngine>) -> Result<()> {
+    pub fn attach_in(&self, spec: &mut ConnectionSpec, engine: Option<culprit_model::ResolvedEngine>) -> Result<()> {
         validate_spec_in(spec, engine)?;
         let Some(ssh) = spec.ssh.clone() else { return Ok(()) };
         let admitted = engine
             .filter(|owner| spec.engine.as_ref().is_some_and(|id| id == &owner.id()))
-            .ok_or(culprit_core::EngineRefusal::InvalidSource)?;
+            .ok_or(culprit_model::EngineRefusal::InvalidSource)?;
         let configured_port = spec
             .port
             .or_else(|| admitted.spec().default_port())
@@ -160,7 +164,7 @@ impl Manager {
 struct Route {
     ssh: SshConfig,
     configured: Target,
-    engine_profile: &'static culprit_core::Profile,
+    engine_profile: &'static culprit_model::Profile,
     options: Vec<(String, String)>,
     state: tokio::sync::Mutex<Vec<Forwarder>>,
     sessions: Arc<Semaphore>,

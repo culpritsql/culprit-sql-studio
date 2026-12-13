@@ -1,9 +1,12 @@
 //! What the config check says, word for word, per engine and per setting: its messages come from locales/en.json.
 
 use crate::check_analysis::pins::{fixture, info, pin, pin_text, run, set};
-use culprit_core::{
-    Deadlock, DeadlockFix, DeadlockReport, Platform, Pressure, Signal, SignalScope, SignalUnit,
-    SnapshotDraft as Snapshot, WaitStat,
+use culprit_core::{Pressure, SnapshotDraft as Snapshot, WaitStat};
+use culprit_model::{
+    deadlock::{Deadlock, DeadlockFix, DeadlockReport},
+    platform::Platform,
+    resources::{Signal, SignalUnit},
+    waits::SignalScope,
 };
 
 fn config(s: &Snapshot) -> Vec<culprit_core::Finding> {
@@ -28,7 +31,7 @@ description: Database and server settings that commonly hurt performance or hide
     // The demo as it is: capture mode ALL, the 1990s cost threshold, read committed snapshot off.
     pin(
         "config_mssql_demo",
-        &culprit_core::engine_ids::MSSQL,
+        &culprit_portable_roster::engine_ids::MSSQL,
         &config(&fixture("mssql-demo.json")),
         r#"id: config:read-committed-snapshot · Low · Medium · score 6.4 · share None
 title: READ_COMMITTED_SNAPSHOT is off; review row versioning for ordinary reads
@@ -341,7 +344,7 @@ fn a_read_only_query_store_says_why() {
     }
     pin(
         "config_mssql_query_store_read_only",
-        &culprit_core::engine_ids::MSSQL,
+        &culprit_portable_roster::engine_ids::MSSQL,
         &all,
         r#"id: config:query-store · Medium · Medium · score 17.6 · share None
 title: Query Store stopped recording
@@ -602,7 +605,7 @@ fn read_committed_snapshot_separates_aggregate_wait_candidates_from_advice_links
     assert_eq!(all.len(), 3);
     assert_lock_investigation(&all[0]);
     assert_lock_investigation(&all[1]);
-    assert_eq!(all[2].severity, culprit_core::Severity::Low, "an advice link does not establish the lock cause");
+    assert_eq!(all[2].severity, culprit_model::Severity::Low, "an advice link does not establish the lock cause");
     assert!(all[2].metrics.is_empty(), "no lock duration is established by the deadlock advice link");
     assert!(all[2].summary.contains("does not establish how long reads waited for locks"));
     pin(
@@ -735,7 +738,7 @@ fn autovacuum_scale_names_the_biggest_table() {
     }
     pin(
         "config_postgres_autovacuum_scale",
-        &culprit_core::engine_ids::POSTGRES,
+        &culprit_portable_roster::engine_ids::POSTGRES,
         &all,
         r#"id: config:autovacuum-scale · Low · Medium · score 6.4 · share None
 title: Autovacuum waits for 20% of orders to change before cleaning it
@@ -854,7 +857,7 @@ fn evicting(dealloc: &str, max: Option<(&str, Option<&str>)>, statements: f64) -
     set(&mut s, "pg_stat_statements.dealloc", dealloc);
     s.settings.retain(|x| x.name != "pg_stat_statements.max");
     if let Some((value, default)) = max {
-        s.settings.push(culprit_core::Setting {
+        s.settings.push(culprit_model::catalog::Setting {
             name: "pg_stat_statements.max".into(),
             value: value.into(),
             default_value: default.map(str::to_string),
@@ -1138,7 +1141,7 @@ fn buffer_pool(hit: f64, reads: Option<f64>, platform: Option<Platform>) -> Snap
 fn mysql_settings_say_what_they_cost() {
     pin(
         "config_mysql_demo",
-        &culprit_core::engine_ids::MYSQL,
+        &culprit_portable_roster::engine_ids::MYSQL,
         &config(&fixture("mysql-demo.json")),
         r#"id: config:slow_query_log · Low · Medium · score 4 · share None
 title: The slow query log is off
@@ -1250,10 +1253,10 @@ fn mysql_performance_schema_says_what_is_missing() {
     set(&mut s, "long_query_time", "0.1");
     s.settings.retain(|x| x.name != "userstat");
     all.extend(only(&s, "config:performance_schema"));
-    s.workload.as_mut().unwrap().kind = Some(culprit_core::WorkloadKind::SlowLog);
+    s.workload.as_mut().unwrap().kind = Some(culprit_model::WorkloadKind::SlowLog);
     all.extend(only(&s, "config:performance_schema"));
     let retained = all.last().expect("retained log coverage remains available");
-    assert_eq!(retained.severity, culprit_core::Severity::Medium);
+    assert_eq!(retained.severity, culprit_model::Severity::Medium);
     assert!(retained.summary.contains("using retained slow-log runs"));
     assert!(retained.summary.contains("does not establish complete statement or wait statistics"));
     pin(
@@ -1423,7 +1426,7 @@ verify: Re-scan after the server has restarted with the change and the statement
 fn sqlite_files_say_what_they_hold() {
     pin(
         "config_sqlite_demo",
-        &culprit_core::engine_ids::SQLITE,
+        &culprit_portable_roster::engine_ids::SQLITE,
         &config(&fixture("sqlite-demo.json")),
         r#"id: config:sqlite-statistics · Low · High · score 8 · share None
 title: SQLite has no statistics to choose between this file's indexes
@@ -1517,7 +1520,7 @@ verify: Scan again: free pages are a small part of the file."#,
 #[test]
 fn sqlite_tables_say_which_indexes_lack_statistics() {
     let mut s = fixture("sqlite-demo.json");
-    s.server.capabilities.push(culprit_core::Capability::Statistics);
+    s.server.capabilities.push(culprit_model::Capability::Statistics);
     for i in &mut s.indexes {
         i.has_statistics = Some(false);
     }

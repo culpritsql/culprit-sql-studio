@@ -2,12 +2,27 @@ use super::*;
 use crate::collector::{capture::CollectionAdmissionWindow, fleet::FleetSourceAdmission};
 use crate::{NewConnection, ProviderRegistration};
 use culprit_auth::{AuthenticationInput, DatabaseAuthentication, DatabaseCredential};
-use culprit_core::Secret;
-use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{
-    AuthKind, ConnectionSpec, EngineId, Environment, Error, ExplainMode, LiveState, Plan, Provider, ResultSet,
-    ServerInfo, SnapshotOptions, SshConfig,
+use culprit_core::{LiveState, Provider};
+use culprit_model::Secret;
+use culprit_model::{
+    AuthKind, EngineId, Environment, ServerInfo,
+    error::Error,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_model::{
+    error::{ErrorCode, ErrorDetail, Result},
+    error_detail::{CollectionStop, OutboxProblem},
+    plan::digest,
+    valid_digest,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::connection::{ConnectionSpec, SshConfig};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, SourceWorkState,
+    TelemetryStream, collector_fleet::IntervalDiscoveryRequest,
 };
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 use tokio::{sync::Notify, time::Instant};
@@ -151,7 +166,7 @@ impl Provider for ProviderProbe {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {

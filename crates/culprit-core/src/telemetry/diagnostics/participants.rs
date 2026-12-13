@@ -1,8 +1,8 @@
 //! A report authenticates its complete row population before the caller resolves any earlier captures.
-use super::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticReport, Result, TelemetryRecord,
-};
-use crate::telemetry::{DeliveryProblem, DiagnosticOriginalRow};
+use super::{CollectionDescription, DiagnosticEpisode, DiagnosticReport, Result, TelemetryRecord};
+use crate::telemetry::DiagnosticOriginalRow;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::DiagnosticEvidenceRef;
 
 impl DiagnosticReport {
     pub fn verify_focused_rows(

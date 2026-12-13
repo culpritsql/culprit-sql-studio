@@ -1,21 +1,14 @@
 //! Connection inputs and routing shared with the native drivers.
-pub use culprit_model::AuthKind;
-pub use culprit_model::authentication_endpoint::{
-    aws_iam_host_allowed, aws_region_valid, entra_host_allowed_for_suffixes,
-};
-pub use culprit_protocol::connection::{
-    ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, SshConfig, expand_home,
-    expand_home_with, is_local_host, transport_error,
-};
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, SshConfig, aws_iam_host_allowed,
-        entra_host_allowed_for_suffixes, expand_home, expand_home_with, is_local_host, transport_error,
+    use culprit_model::authentication_endpoint::{aws_iam_host_allowed, entra_host_allowed_for_suffixes};
+    use culprit_protocol::connection::{
+        ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, SshConfig, expand_home,
+        expand_home_with, is_local_host, transport_error,
     };
 
-    use crate::{Error, ErrorCode, Result};
+    use culprit_model::error::{Error, ErrorCode, Result};
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -103,16 +96,16 @@ mod tests {
             let suffixes = roster.require(&engine).unwrap().spec().entra_allowed_host_suffixes();
             entra_host_allowed_for_suffixes(host, suffixes)
         };
-        assert!(allowed(crate::engine_ids::MSSQL, "shop.database.windows.net"));
-        assert!(allowed(crate::engine_ids::MSSQL, "tr5.westeurope1-a.worker.database.windows.net."));
-        assert!(!allowed(crate::engine_ids::MSSQL, "database.windows.net"));
-        assert!(!allowed(crate::engine_ids::MSSQL, "shop.database.windows.net.attacker.example"));
-        assert!(!allowed(crate::engine_ids::MSSQL, "evil-database.windows.net.example.com"));
-        assert!(!allowed(crate::engine_ids::MSSQL, "127.0.0.1"));
-        assert!(allowed(crate::engine_ids::POSTGRES, "shop.postgres.database.azure.com"));
-        assert!(!allowed(crate::engine_ids::POSTGRES, "shop.database.windows.net"));
-        assert!(allowed(crate::engine_ids::MYSQL, "shop.mysql.database.azure.com"));
-        assert!(!allowed(crate::engine_ids::MYSQL, "shop.postgres.database.azure.com"));
+        assert!(allowed(culprit_portable_roster::engine_ids::MSSQL, "shop.database.windows.net"));
+        assert!(allowed(culprit_portable_roster::engine_ids::MSSQL, "tr5.westeurope1-a.worker.database.windows.net."));
+        assert!(!allowed(culprit_portable_roster::engine_ids::MSSQL, "database.windows.net"));
+        assert!(!allowed(culprit_portable_roster::engine_ids::MSSQL, "shop.database.windows.net.attacker.example"));
+        assert!(!allowed(culprit_portable_roster::engine_ids::MSSQL, "evil-database.windows.net.example.com"));
+        assert!(!allowed(culprit_portable_roster::engine_ids::MSSQL, "127.0.0.1"));
+        assert!(allowed(culprit_portable_roster::engine_ids::POSTGRES, "shop.postgres.database.azure.com"));
+        assert!(!allowed(culprit_portable_roster::engine_ids::POSTGRES, "shop.database.windows.net"));
+        assert!(allowed(culprit_portable_roster::engine_ids::MYSQL, "shop.mysql.database.azure.com"));
+        assert!(!allowed(culprit_portable_roster::engine_ids::MYSQL, "shop.postgres.database.azure.com"));
     }
 
     #[test]

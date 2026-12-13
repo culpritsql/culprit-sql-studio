@@ -1,11 +1,12 @@
 //! Compare a scan with the independently captured collection target.
-use crate::telemetry::{CollectionTarget, DatabaseIdentityExt};
+use crate::telemetry::DatabaseIdentityExt;
+use culprit_protocol::CollectionTarget;
 
 impl crate::SnapshotDraft {
     /// Compare one declared database namespace with its enclosing scan. Unknown identity establishes neither
     /// attribution nor source continuity; independent archive analysis does not require an enclosing scan.
-    pub fn compare_target_namespace(&self, target: &CollectionTarget) -> crate::Comparison {
-        use crate::{Comparison, ComparisonReason};
+    pub fn compare_target_namespace(&self, target: &CollectionTarget) -> culprit_model::time::Comparison {
+        use culprit_model::time::{Comparison, ComparisonReason};
         if target.engine() != self.server.engine {
             return Comparison::Incompatible(ComparisonReason::DifferentEngine);
         }

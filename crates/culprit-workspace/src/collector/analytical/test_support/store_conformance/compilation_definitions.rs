@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
 pub async fn compiler_and_original_definition_corpora_preserve_each_source_native_row_and_exact_receipt<

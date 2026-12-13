@@ -1,4 +1,5 @@
 //! Automatic work remains local and serialized by the existing Files owner. Native authority is unchanged.
+
 use super::capture::SynthesisCapture;
 use crate::collector::outbox::{
     CAPTURE_ALLOWANCE, CompletedCaptureBudget, Files, MAX_REQUEST_BYTES, Outbox, OutboxDelivery,
@@ -7,8 +8,10 @@ use crate::collector::outbox::{
     problem, repository as capture_journal, storage,
 };
 use crate::collector::synthesis::*;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
+use culprit_protocol::MAX_DERIVED_OUTPUT_BYTES;
 use tokio::time::Instant;
 mod catalog;
 mod context;

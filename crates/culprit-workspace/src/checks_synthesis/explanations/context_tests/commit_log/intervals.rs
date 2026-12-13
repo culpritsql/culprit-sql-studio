@@ -1,4 +1,5 @@
 //! Real canonical originals -> one interval view -> unchanged common Gold producer, with no native reread.
+
 use super::*;
 use crate::capture_fixtures::commit_pipeline::intervals::{
     CommitPipelineIntervalCase as Case, commit_pipeline_interval_fixture,
@@ -7,8 +8,10 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::{
     CommitPipelineIntervalIssue as Issue, CommitPipelineIntervalMechanism as Mechanism, CommitPipelineIntervalScope,
-    MeasurementScope,
 };
+use culprit_model::MeasurementScope;
+use culprit_model::{derived_diagnosis::DerivedAttributionStatus, key};
+use culprit_protocol::{CollectionTarget, DiagnosticLifecycle};
 
 async fn originals(case: Case, sequence: u64) -> Vec<EvidenceCapture> {
     let mut captures = Vec::new();
@@ -80,16 +83,16 @@ async fn shared_pg17_and_pg18_native_epochs_explain_sync_work_without_database_c
                 .mechanism
                 .as_deref()
                 .unwrap()
-                .contains(&culprit_core::t!("view.commit_pipeline.interval.mechanism"))
+                .contains(&culprit_model::t!("view.commit_pipeline.interval.mechanism"))
         );
-        assert!(incident.developer_action.contains(&culprit_core::t!("view.commit_pipeline.interval.action.sync")));
-        assert!(incident.verification.contains(&culprit_core::t!("view.commit_pipeline.interval.verify")));
+        assert!(incident.developer_action.contains(&culprit_model::t!("view.commit_pipeline.interval.action.sync")));
+        assert!(incident.verification.contains(&culprit_model::t!("view.commit_pipeline.interval.verify")));
         assert!(
             incident
                 .entry
                 .reasons
                 .iter()
-                .any(|text| text.as_str() == culprit_core::t!("view.commit_pipeline.interval.limit.shared"))
+                .any(|text| text.as_str() == culprit_model::t!("view.commit_pipeline.interval.limit.shared"))
         );
         assert_ne!(incident.entry.lifecycle, DiagnosticLifecycle::Resolved);
     }
@@ -141,7 +144,7 @@ async fn zero_or_missing_timing_and_no_recorded_work_never_prove_fast_storage_or
             report
                 .limitations
                 .iter()
-                .any(|text| text.as_str() == culprit_core::t!("view.commit_pipeline.interval.limit.timing"))
+                .any(|text| text.as_str() == culprit_model::t!("view.commit_pipeline.interval.limit.timing"))
         );
         let interval = &report.intervals[0];
         if case == Case::TimingZero {
@@ -184,7 +187,7 @@ async fn incomplete_eof_or_changed_original_counter_receipt_cannot_supply_an_int
     input[2].rows.clear();
     input[2].read_complete = false;
     let owner = crate::fixture_admission::fixture_engine(original[0].source().target.engine());
-    let access = culprit_core::EngineAccess::admitted(owner);
+    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
     let report = culprit_core::analysis::commit_pipeline::explain_in(&input, &reference, access).unwrap();
     assert!(report.intervals.is_empty());
     assert!(report.interval_gaps.iter().any(|gap| gap.reason == Issue::IncompleteRead));
@@ -206,8 +209,8 @@ async fn exact_native_write_and_remote_acknowledgement_keep_distinct_actions_des
         assert!(report.intervals[0].mechanisms.contains(&Mechanism::LocalWriteWork));
         if case == Case::NativeWrite {
             assert_eq!(report.stage, Some(CommitPipelineStage::LocalLogWrite));
-            assert!(report.investigation.contains(&culprit_core::t!("view.commit_pipeline.interval.action.write")));
-            assert!(report.investigation.contains(&culprit_core::t!("view.commit_pipeline.interval.action.buffer")));
+            assert!(report.investigation.contains(&culprit_model::t!("view.commit_pipeline.interval.action.write")));
+            assert!(report.investigation.contains(&culprit_model::t!("view.commit_pipeline.interval.action.buffer")));
         } else {
             assert_eq!(report.stage, Some(CommitPipelineStage::SynchronousAcknowledgement));
             assert!(
@@ -215,14 +218,14 @@ async fn exact_native_write_and_remote_acknowledgement_keep_distinct_actions_des
                     .mechanism
                     .as_deref()
                     .unwrap()
-                    .contains(&culprit_core::t!("view.commit_pipeline.interval.mechanism"))
+                    .contains(&culprit_model::t!("view.commit_pipeline.interval.mechanism"))
             );
             for key in [
                 "view.commit_pipeline.interval.action.write",
                 "view.commit_pipeline.interval.action.sync",
                 "view.commit_pipeline.interval.action.buffer",
             ] {
-                assert!(!report.investigation.contains(&culprit_core::i18n::t(key, &[])));
+                assert!(!report.investigation.contains(&culprit_model::i18n::t(key, &[])));
             }
         }
     }

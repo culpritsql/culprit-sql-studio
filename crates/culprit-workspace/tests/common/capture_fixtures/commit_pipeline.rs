@@ -1,17 +1,23 @@
 //! Shared controlled canonical facts. No source/native workload or cost qualification is manufactured.
-use {
-    super::{
-        ActivityBlockingStatus, ActivityClient, ActivityPopulation, ActivityScopeBasis, ActivitySnapshotDescription,
-        ActivityWait, CollectionDescription, CollectionTarget, CounterNature, CounterUnit, DefinitionPayload,
-        MssqlCleanupHorizon, MssqlCleanupTransaction, NativeActivityIdentity, NativeCounterSample, NativeCounterSet,
-        NativeIdentity, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-        StateSnapshotDescription, StateSourceCoverage, StoragePopulation, TelemetryRecord,
-    },
-    crate::capture_fixtures::{
-        blocking::{BlockingCase, blocking_evidence},
-        investigations::memory::request_memory_investigation_fixture,
-        storage::{StorageCase, storage_evidence},
-    },
+use super::{
+    ActivityWait, CollectionDescription, MssqlCleanupHorizon, MssqlCleanupTransaction, SnapshotCaptureHeader,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, StoragePopulation, TelemetryRecord,
+};
+use crate::capture_fixtures::{
+    blocking::{BlockingCase, blocking_evidence},
+    investigations::memory::request_memory_investigation_fixture,
+    storage::{StorageCase, storage_evidence},
+};
+use culprit_model::{
+    ActivityScopeBasis, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::{ActivityClient, DefinitionPayload},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, CollectionTarget, SourcePartition,
 };
 pub mod intervals;
 use culprit_model::FileKind;
@@ -53,7 +59,7 @@ pub struct CommitPipelineFixture {
 }
 
 pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixture {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     if matches!(case, CommitPipelineCase::Postgres17 | CommitPipelineCase::Postgres18 | CommitPipelineCase::MysqlTotals)
     {
         return other_provider(case);
@@ -113,7 +119,7 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
     // Deliberately readable prior text is not proof of a log-generating/acquiring statement.
     producer.statement = DefinitionPayload::sql_with_grammar(
         "UPDATE previous_operation SET value='commit-private-canary'",
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
     let transaction = MssqlCleanupTransaction {
         session: producer.key.session.clone(),
@@ -364,7 +370,7 @@ fn other_provider(case: CommitPipelineCase) -> CommitPipelineFixture {
     if case == CommitPipelineCase::MysqlTotals {
         let database = source.target.database().unwrap();
         source.target = culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             &database.database,
             "fixture.invalid",
             3306,
@@ -372,7 +378,7 @@ fn other_provider(case: CommitPipelineCase) -> CommitPipelineFixture {
         )
         .into();
         if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition {
-            member.engine = culprit_core::engine_ids::MYSQL;
+            member.engine = culprit_portable_roster::engine_ids::MYSQL;
         }
         actor.wait.as_mut().unwrap().native_type = Some("Waiting for handler commit".into());
         actor.session_context = None;

@@ -3,9 +3,9 @@ use culprit_clickhouse_knowledge::evidence::ClickHouseAcquisition;
 use culprit_model::snapshot::SnapshotBase;
 
 impl TryFrom<ClickHouseAcquisition> for crate::Snapshot {
-    type Error = crate::Error;
+    type Error = culprit_model::error::Error;
 
-    fn try_from(input: ClickHouseAcquisition) -> crate::Result<Self> {
+    fn try_from(input: ClickHouseAcquisition) -> culprit_model::error::Result<Self> {
         let (base, workload, observations) = input.into_parts();
         let (workload, workload_native) = split_workload(workload)?;
         let mut fields = base.into_fields();

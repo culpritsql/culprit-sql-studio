@@ -1,6 +1,9 @@
 use super::{DefinitionPayload, StatementOrigin, repeated_recompile};
 use crate::analysis::views::compilation::tests::{explain_native as explain, native, observation};
-use crate::{SourceOutcome, SourceState, telemetry::PayloadUnavailable};
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    plan::PayloadUnavailable,
+};
 
 pub(crate) fn measured_recompile() -> crate::Observation {
     let mut row = observation("12");
@@ -8,10 +11,10 @@ pub(crate) fn measured_recompile() -> crate::Observation {
     fact.average_duration_us = 1_000_000.0;
     fact.origin = StatementOrigin::Application;
     fact.statement = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT id FROM dbo.orders WHERE customer_id = 91234 OPTION (RECOMPILE)",
             owner.grammar(),
         )
@@ -37,18 +40,23 @@ fn expensive_explicit_statement_policy_uses_its_own_lifetime_and_keeps_cause_lim
     let report = explain(&[&row], Some(&source)).unwrap();
     assert_eq!(
         report.entries[0].title,
-        crate::t!(
+        culprit_model::t!(
             "view.compilation.entry.recompile_title",
             statement = "SELECT id FROM dbo.orders WHERE customer_id = ? …"
         )
     );
     assert!(!report.entries[0].title.contains("OPTION"));
-    assert!(report.entries[0].explanation.contains(&crate::format::duration(12_000.0)));
+    assert!(report.entries[0].explanation.contains(&culprit_model::format::duration(12_000.0)));
     assert!(report.entries[0].investigation.contains("keep the hint if"));
-    assert!(report.limitations.iter().any(|text| text.as_str() == crate::t!("view.compilation.limit.policy")));
-    assert!(report.limitations.iter().any(|text| text.as_str() == crate::t!("view.compilation.limit.source_partial")));
-    assert!(!report.limitations.iter().any(|text| text.as_str() == crate::t!("view.compilation.limit.causes")));
-    assert!(report.entries[0].metrics.iter().all(|metric| metric.unit != crate::Unit::Ratio));
+    assert!(report.limitations.iter().any(|text| text.as_str() == culprit_model::t!("view.compilation.limit.policy")));
+    assert!(
+        report
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == culprit_model::t!("view.compilation.limit.source_partial"))
+    );
+    assert!(!report.limitations.iter().any(|text| text.as_str() == culprit_model::t!("view.compilation.limit.causes")));
+    assert!(report.entries[0].metrics.iter().all(|metric| metric.unit != culprit_model::Unit::Ratio));
 }
 
 #[test]
@@ -80,10 +88,10 @@ fn comments_literals_another_statement_and_module_directives_cannot_supply_this_
     ] {
         let mut row = measured_recompile();
         native(&mut row).statement = {
-            let engine_id = crate::engine_ids::MSSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
-            crate::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
+            culprit_model::plan::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
         };
         assert_eq!(native(&mut row).statement.recompile_on_execution(), Some(false), "{sql}");
         assert!(repeated_recompile(native(&mut row)).is_none(), "{sql}");
@@ -122,7 +130,7 @@ fn missing_protected_or_non_application_sql_preserves_measurements_without_polic
 #[test]
 fn typed_recompile_fact_survives_re_redaction_and_is_absent_on_other_engines() {
     let mut row = measured_recompile();
-    let engine_id = crate::engine_ids::MSSQL;
+    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
     let roster = culprit_portable_roster::builtin_roster();
     let mssql = roster.require(&engine_id).unwrap();
     assert_eq!(native(&mut row).statement.recompile_on_execution(), Some(true));
@@ -136,7 +144,7 @@ fn typed_recompile_fact_survives_re_redaction_and_is_absent_on_other_engines() {
     plain_again.redact_for_grammar(mssql.grammar());
     assert_eq!(plain_again.recompile_on_execution(), Some(false));
 
-    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     let pg_payload = DefinitionPayload::sql_with_grammar("SELECT id FROM orders WHERE id = 42", pg.grammar());
     assert_eq!(pg_payload.recompile_on_execution(), None);
     assert!(serde_json::to_value(&pg_payload).unwrap().get("recompile_on_execution").is_none());
@@ -147,7 +155,7 @@ fn typed_recompile_fact_survives_re_redaction_and_is_absent_on_other_engines() {
 #[test]
 fn re_redaction_keeps_an_unknown_recompile_fact_unknown_r49b_m7() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mssql = roster.require(&crate::engine_ids::MSSQL).unwrap();
+    let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     for text in ["SELECT id FROM dbo.orders WHERE id = ?", "SELECT id FROM dbo.orders OPTION (RECOMPILE)"] {
         let mut unknown = DefinitionPayload::from_redacted_text(text.into());
         assert_eq!(unknown.recompile_on_execution(), None, "{text}");

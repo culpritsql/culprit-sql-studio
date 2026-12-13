@@ -1,8 +1,11 @@
 use super::*;
 use crate::{NewConnection, Workspace};
+use culprit_core::telemetry::*;
+use culprit_model::error::{Error, Result};
+use culprit_model::{AuthKind, EngineId, error::ErrorCode};
 #[cfg(test)]
-use culprit_core::engine_ids;
-use culprit_core::{AuthKind, EngineId, ErrorCode, telemetry::*};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::CollectionBudget;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -124,7 +127,7 @@ fn invalid_catalogs_and_missing_routes_fail_without_native_factory_calls() {
     for recipes in [vec![invalid], vec![recipe("external.duplicate"), recipe("external.duplicate")]] {
         let error = registration(engine_ids::POSTGRES, calls.clone(), recipes).err().unwrap();
         assert_eq!(error.code, ErrorCode::InvalidInput);
-        assert_eq!(error.message, culprit_core::t!("engine.registry.invalid_recipes"));
+        assert_eq!(error.message, culprit_model::t!("engine.registry.invalid_recipes"));
     }
     let directory = tempfile::tempdir().unwrap();
     let workspace =
@@ -137,30 +140,34 @@ fn invalid_catalogs_and_missing_routes_fail_without_native_factory_calls() {
 
 #[tokio::test]
 async fn a_registration_cannot_open_another_owner_in_its_slot() {
-    struct WrongOwner(culprit_core::Engine);
+    struct WrongOwner(culprit_model::Engine);
 
     #[async_trait::async_trait]
     impl Provider for WrongOwner {
-        fn engine(&self) -> culprit_core::Engine {
+        fn engine(&self) -> culprit_model::Engine {
             self.0
         }
-        async fn probe(&self) -> Result<culprit_core::ServerInfo> {
+        async fn probe(&self) -> Result<culprit_model::ServerInfo> {
             panic!("foreign provider was opened")
         }
         async fn acquire(
             &self,
             _: &str,
-            _: &culprit_core::SnapshotOptions,
+            _: &culprit_model::snapshot_options::SnapshotOptions,
         ) -> Result<culprit_core::SnapshotAcquisition> {
             panic!("foreign provider was opened")
         }
-        async fn explain(&self, _: &str, _: culprit_core::ExplainMode) -> Result<culprit_core::Plan> {
+        async fn explain(
+            &self,
+            _: &str,
+            _: culprit_model::interactive::ExplainMode,
+        ) -> Result<culprit_portable_roster::BuiltinPlan> {
             panic!("foreign provider was opened")
         }
         async fn live(&self) -> Result<culprit_core::LiveState> {
             panic!("foreign provider was opened")
         }
-        async fn run(&self, _: &str, _: usize) -> Result<culprit_core::ResultSet> {
+        async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
             panic!("foreign provider was opened")
         }
     }
@@ -183,6 +190,6 @@ async fn a_registration_cannot_open_another_owner_in_its_slot() {
         .await
         .err()
         .expect("owner mismatch");
-    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
 }

@@ -9,19 +9,15 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::Plan;
 use crate::SnapshotDraft as Snapshot;
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 /// Estimated bytes per row a plan returns: SQL Server's AvgRowSize or PostgreSQL's width on the top operator.
 pub fn plan_row_bytes(plan: &Plan) -> Option<f64> {
     plan.output_row_bytes()
 }
 
-pub use culprit_yugabyte_portable::plan::DocdbMetrics;
-
 pub use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
-
-pub use culprit_model::FileKind;
 
 mod telemetry_signals {
     use super::{BTreeMap, Deserialize, DocdbTable, Serialize, Snapshot, TS};
@@ -31,7 +27,7 @@ mod telemetry_signals {
     /// Previous adjacent interval for the same native statement generation, with two measured endpoints.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
+    #[derive(culprit_model::EngineOwners)]
     pub struct StatementWorkBaseline {
         pub from: String,
         pub until: String,
@@ -47,7 +43,7 @@ mod telemetry_signals {
     /// workload's window (or since its statistics began, for sources that keep running totals).
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
+    #[derive(culprit_model::EngineOwners)]
     pub struct QueryCosts {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -105,12 +101,6 @@ mod telemetry_signals {
         }
     }
 
-    pub use culprit_model::resources::{FileIo, FileReference, FileScope, FileWriteOperation, merged_from};
-    // bridge(core-cut): removed by the Core re-export sweep
-    pub use culprit_model::signals::{file_reference_key, merge_logs};
-
-    pub use culprit_model::resources::{Replica, ReplicaCondition, ReplicaRole};
-
     pub use culprit_mssql::catalog::index_operations::contention::{
         IndexContention, IndexEscalationCounts, IndexLockCounts,
     };
@@ -132,13 +122,13 @@ mod telemetry_signals {
     /// zero activity. A provider without per-index lock counters supplies no baseline.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
+    #[derive(culprit_model::EngineOwners)]
     pub struct ContentionBaseline {
         pub taken_at: String,
         pub indexes: BTreeMap<String, IndexLockCounts>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub reference: Option<crate::ScanReference>,
+        pub reference: Option<culprit_model::identity::ScanReference>,
     }
 
     impl ContentionBaseline {
@@ -147,7 +137,8 @@ mod telemetry_signals {
         }
 
         pub fn from_scan(previous: &Snapshot, current: &Snapshot) -> Option<Self> {
-            if crate::format::epoch_seconds(&previous.taken_at)? > crate::format::epoch_seconds(&current.taken_at)?
+            if culprit_model::format::epoch_seconds(&previous.taken_at)?
+                > culprit_model::format::epoch_seconds(&current.taken_at)?
                 || !previous.same_database(current)
             {
                 return None;
@@ -181,7 +172,7 @@ mod telemetry_signals {
             (!indexes.is_empty()).then(|| Self {
                 taken_at: previous.taken_at.clone(),
                 indexes,
-                reference: Some(crate::ScanReference::from(previous)),
+                reference: Some(culprit_model::identity::ScanReference::from(previous)),
             })
         }
 
@@ -210,7 +201,7 @@ mod telemetry_signals {
     /// The lock escalations an earlier scan counted, separately from timed lock waits.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
+    #[derive(culprit_model::EngineOwners)]
     pub struct EscalationBaseline {
         /// When the earlier scan was taken (UTC, ISO 8601).
         pub taken_at: String,
@@ -219,13 +210,13 @@ mod telemetry_signals {
         pub tables: BTreeMap<String, BTreeMap<String, IndexEscalationCounts>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub reference: Option<crate::ScanReference>,
+        pub reference: Option<culprit_model::identity::ScanReference>,
     }
 
     /// How big each table's data was at an earlier scan, to tell how fast it grows.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
+    #[derive(culprit_model::EngineOwners)]
     pub struct SizeBaseline {
         /// When the earlier scan was taken (UTC, ISO 8601).
         pub taken_at: String,
@@ -233,7 +224,7 @@ mod telemetry_signals {
         pub tables: BTreeMap<String, f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub reference: Option<crate::ScanReference>,
+        pub reference: Option<culprit_model::identity::ScanReference>,
     }
 
     /// A table's own rows in bytes, large values included, measured the one way growth compares: the in-row part plus the
@@ -257,7 +248,7 @@ mod telemetry_signals {
             (!tables.is_empty()).then(|| SizeBaseline {
                 taken_at: previous.taken_at.clone(),
                 tables,
-                reference: Some(crate::ScanReference::from(previous)),
+                reference: Some(culprit_model::identity::ScanReference::from(previous)),
             })
         }
 
@@ -271,7 +262,7 @@ mod telemetry_signals {
     /// from what was counted before.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
+    #[derive(culprit_model::EngineOwners)]
     pub struct CountBaseline {
         /// When the earlier scan was taken (UTC, ISO 8601).
         pub taken_at: String,
@@ -281,10 +272,10 @@ mod telemetry_signals {
         pub restarted: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub reference: Option<crate::ScanReference>,
+        pub reference: Option<culprit_model::identity::ScanReference>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub measurement: Option<crate::MeasurementContext>,
+        pub measurement: Option<culprit_model::time::MeasurementContext>,
     }
 
     impl CountBaseline {
@@ -293,14 +284,15 @@ mod telemetry_signals {
         /// workload's counting started again after `previous` (the statistics that keep it were reset).
         pub fn from_setting(previous: &Snapshot, current: &Snapshot, name: &str) -> Option<CountBaseline> {
             if !previous.same_database(current)
-                || crate::format::epoch_seconds(&previous.taken_at)? > crate::format::epoch_seconds(&current.taken_at)?
+                || culprit_model::format::epoch_seconds(&previous.taken_at)?
+                    > culprit_model::format::epoch_seconds(&current.taken_at)?
             {
                 return None;
             }
             let read = |s: &Snapshot| s.setting(name).and_then(|s| s.value.trim().parse::<f64>().ok());
             let (then, now) = (read(previous)?, read(current)?);
             let referenced = |mut baseline: Self| {
-                baseline.reference = Some(crate::ScanReference::from(previous));
+                baseline.reference = Some(culprit_model::identity::ScanReference::from(previous));
                 baseline
             };
             match (previous.identified_measurement(), current.identified_measurement()) {
@@ -323,15 +315,20 @@ mod telemetry_signals {
             taken_at: &str,
             then: f64,
             now: f64,
-            before: &crate::MeasurementContext,
-            after: &crate::MeasurementContext,
+            before: &culprit_model::time::MeasurementContext,
+            after: &culprit_model::time::MeasurementContext,
         ) -> Option<Self> {
             if !then.is_finite() || !now.is_finite() || then < 0.0 || now < 0.0 {
                 return None;
             }
             let restarted = match before.counter_transition(after) {
-                crate::CounterTransition::Reset => true,
-                crate::CounterTransition::Continued | crate::CounterTransition::Unmarked if now >= then => false,
+                culprit_model::time::CounterTransition::Reset => true,
+                culprit_model::time::CounterTransition::Continued
+                | culprit_model::time::CounterTransition::Unmarked
+                    if now >= then =>
+                {
+                    false
+                }
                 _ => return None,
             };
             Some(Self {
@@ -373,7 +370,8 @@ mod telemetry_signals {
         /// A separately observed server start or a digest's table sum cannot establish these native counter lifetimes.
         pub fn from_scan(previous: &Snapshot, current: &Snapshot) -> Option<EscalationBaseline> {
             if !previous.same_database(current)
-                || crate::format::epoch_seconds(&previous.taken_at)? > crate::format::epoch_seconds(&current.taken_at)?
+                || culprit_model::format::epoch_seconds(&previous.taken_at)?
+                    > culprit_model::format::epoch_seconds(&current.taken_at)?
             {
                 return None;
             }
@@ -385,7 +383,7 @@ mod telemetry_signals {
                 })
                 .collect::<BTreeMap<_, _>>();
             (!tables.is_empty()).then(|| EscalationBaseline {
-                reference: Some(crate::ScanReference::from(previous)),
+                reference: Some(culprit_model::identity::ScanReference::from(previous)),
                 taken_at: previous.taken_at.clone(),
                 tables,
             })
@@ -394,7 +392,9 @@ mod telemetry_signals {
         /// Revalidate every current index point before summing its observed increase. Missing counters, an index added
         /// or removed, a changed member/reset, or shrinking counters leave the table delta unknown.
         pub fn since(&self, current: &Snapshot, schema: &str, table: &str) -> Option<f64> {
-            if crate::format::epoch_seconds(&self.taken_at)? > crate::format::epoch_seconds(&current.taken_at)? {
+            if culprit_model::format::epoch_seconds(&self.taken_at)?
+                > culprit_model::format::epoch_seconds(&current.taken_at)?
+            {
                 return None;
             }
             let key = escalation_table_key(schema, table);
@@ -432,7 +432,7 @@ mod telemetry_signals {
     }
 
     fn escalation_points<'a>(
-        engine: crate::EngineId,
+        engine: culprit_model::EngineId,
         observed_at: &str,
         indexes: impl Iterator<Item = &'a crate::IndexStat>,
     ) -> Option<BTreeMap<String, IndexEscalationCounts>> {
@@ -488,7 +488,8 @@ mod telemetry_signals {
 
     /// Whether the server started again between two readings of its start time; `None` when either doesn't parse.
     fn restarted(before: &str, after: &str) -> Option<bool> {
-        let (before, after) = (crate::format::epoch_seconds(before)?, crate::format::epoch_seconds(after)?);
+        let (before, after) =
+            (culprit_model::format::epoch_seconds(before)?, culprit_model::format::epoch_seconds(after)?);
         Some((after - before).abs() > SAME_START_SECONDS)
     }
 
@@ -503,18 +504,12 @@ mod telemetry_signals {
         out
     }
 
-    pub use culprit_model::catalog::ConstraintKind;
-
-    pub use culprit_model::catalog::ConstraintIssue;
-
-    pub use culprit_model::catalog::ColumnHistogram;
-
     pub use culprit_postgres_knowledge::timescale::{HypertableChunk, HypertableStorage};
 
     /// Physical table storage, including PostgreSQL page counters and TimescaleDB's managed hypertable metadata.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
+    #[derive(culprit_model::EngineOwners)]
     pub struct TableStorage {
         /// Updates that stayed on the same page and wrote no index entries (n_tup_hot_upd).
         pub hot_updates: Option<f64>,
@@ -606,7 +601,7 @@ mod telemetry_signals {
                 let mut s = demo.clone();
                 s.taken_at = taken_at.into();
                 s.settings.retain(|x| x.name != "pg_stat_statements.dealloc");
-                s.settings.push(crate::Setting {
+                s.settings.push(culprit_model::catalog::Setting {
                     name: "pg_stat_statements.dealloc".into(),
                     value: dealloc.into(),
                     default_value: None,
@@ -625,7 +620,7 @@ mod telemetry_signals {
                     taken_at: before.taken_at.clone(),
                     count: 40.0,
                     restarted: false,
-                    reference: Some(crate::ScanReference::from(&before)),
+                    reference: Some(culprit_model::identity::ScanReference::from(&before)),
                     // The earlier scan's context: both scans know which database they read.
                     measurement: before.identified_measurement(),
                 })
@@ -645,11 +640,9 @@ mod telemetry_signals {
 }
 
 pub use telemetry_signals::{
-    ColumnHistogram, CompileHistory, ConstraintIssue, ConstraintKind, ContentionBaseline, CountBaseline,
-    DocdbStatementMetrics, EscalationBaseline, FileIo, FileReference, FileScope, FileWriteOperation, HypertableChunk,
-    HypertableStorage, IndexContention, IndexEscalationCounts, IndexLockCounts, QueryCosts, Replica, ReplicaCondition,
-    ReplicaRole, SizeBaseline, StatementWorkBaseline, TableStorage, escalations_by_table, file_reference_key,
-    merge_logs, merged_from, rows_bytes,
+    CompileHistory, ContentionBaseline, CountBaseline, DocdbStatementMetrics, EscalationBaseline, HypertableChunk,
+    HypertableStorage, IndexContention, IndexEscalationCounts, IndexLockCounts, QueryCosts, SizeBaseline,
+    StatementWorkBaseline, TableStorage, escalations_by_table, rows_bytes,
 };
 
 #[cfg(test)]

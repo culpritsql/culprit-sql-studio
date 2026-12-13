@@ -2,8 +2,13 @@ use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
 };
-use culprit_core::{ConnectionSpec, Provider, Result, engine_ids, telemetry::*};
+use culprit_core::{Provider, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
 use culprit_mysql_provider::native_test_support as support;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{CollectionStatus, CollectionSubject};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
 

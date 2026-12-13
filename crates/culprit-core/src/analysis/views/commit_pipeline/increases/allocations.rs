@@ -122,7 +122,7 @@ mod tests {
     #[test]
     fn endpoint_owner_policy_preserves_unknown_or_changed_role_without_granting_native_admission() {
         let mut identity = DatabaseIdentity::server(
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "sample",
             "fixture.invalid",
             1433,
@@ -130,7 +130,7 @@ mod tests {
         );
         identity.incarnation = Some("controlled-original-database-generation".into());
         let member = SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("original-machine"),
             native: NativeIdentity::new("original-instance"),

@@ -1,6 +1,9 @@
 //! Per-saved-connection installed authority; only the authenticated restoration service can populate it.
+
 use crate::collector::outbox::IssuedQualification;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::plan::digest;
 use std::sync::{RwLock, RwLockReadGuard};
 
 #[derive(Default)]
@@ -85,8 +88,8 @@ impl QualificationFence<'_> {
             .map_err(|_| invalid())
     }
 }
-fn invalid() -> culprit_core::Error {
-    culprit_core::Error::invalid(culprit_core::t!("engine.registry.invalid_qualification"))
+fn invalid() -> culprit_model::error::Error {
+    culprit_model::error::Error::invalid(culprit_model::t!("engine.registry.invalid_qualification"))
 }
 
 #[cfg(test)]
@@ -103,7 +106,7 @@ mod tests {
             .add(crate::NewConnection {
                 name: "shop".into(),
                 input: "postgres://reader@fixture.invalid/shop".into(),
-                auth: Some(culprit_core::AuthKind::NONE),
+                auth: Some(culprit_model::AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
@@ -133,7 +136,7 @@ mod tests {
             .add(crate::NewConnection {
                 name: "shop".into(),
                 input: "postgres://reader@fixture.invalid/shop".into(),
-                auth: Some(culprit_core::AuthKind::NONE),
+                auth: Some(culprit_model::AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();

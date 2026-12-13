@@ -2,7 +2,10 @@
 
 use crate::output::{Format, Out};
 use clap::Subcommand;
-use culprit_core::{Error, Result, format, t};
+use culprit_model::{
+    error::{Error, Result},
+    format, t,
+};
 use culprit_notify::AlertBatchInput;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::notify::{NotifierConfig, NotifyRunOptions};
@@ -15,18 +18,18 @@ const MAX_BATCH_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Subcommand)]
 pub(crate) enum NotifyCommand {
-    #[command(about = culprit_core::t!("notify.cli.validate"))]
+    #[command(about = culprit_model::t!("notify.cli.validate"))]
     Validate {
-        #[arg(long, value_name = "FILE", help = culprit_core::t!("notify.cli.config"))]
+        #[arg(long, value_name = "FILE", help = culprit_model::t!("notify.cli.config"))]
         config: PathBuf,
     },
-    #[command(about = culprit_core::t!("notify.cli.evaluate"))]
+    #[command(about = culprit_model::t!("notify.cli.evaluate"))]
     Evaluate {
-        #[arg(long, value_name = "FILE", help = culprit_core::t!("notify.cli.config"))]
+        #[arg(long, value_name = "FILE", help = culprit_model::t!("notify.cli.config"))]
         config: PathBuf,
-        #[arg(long, value_name = "FILE", help = culprit_core::t!("notify.cli.input"))]
+        #[arg(long, value_name = "FILE", help = culprit_model::t!("notify.cli.input"))]
         input: PathBuf,
-        #[arg(long, help = culprit_core::t!("notify.cli.dry_run"))]
+        #[arg(long, help = culprit_model::t!("notify.cli.dry_run"))]
         dry_run: bool,
     },
 }
@@ -87,6 +90,11 @@ fn read_batch(path: &Path) -> Result<AlertBatchInput> {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        error::{Error, Result},
+        t,
+    };
+
     use super::*;
     use clap::Parser;
     use culprit_notify::{IncidentAlertInput, RecordedTransport};
@@ -136,7 +144,7 @@ mod tests {
         let batch = AlertBatchInput {
             evaluated_at: "2026-11-25T12:00:00Z".into(),
             incidents: vec![IncidentAlertInput {
-                engine: Some(culprit_core::engine_ids::POSTGRES),
+                engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
                 target_id: "db:postgres:shop".into(),
                 original_scope_id: "s1".into(),
                 original_source: "postgres.activity".into(),
@@ -254,7 +262,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(std::fs::read(&journal).unwrap(), pending);
         assert_eq!(transport.calls().len(), 1);
         let retry = evaluate(false).await.unwrap();

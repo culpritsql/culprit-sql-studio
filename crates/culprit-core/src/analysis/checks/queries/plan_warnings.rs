@@ -1,7 +1,8 @@
 //! Bind admitted plans and their native warning evidence to the portable warning diagnosis.
 
 use super::{Capability, Category, CheckInfo, Finding, PlanWarning, check_query_plan, query_handle_of, t};
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan, plan_warnings::NativeNotice};
 use culprit_checks::plan_warnings::{PlanWarningsDiagnosis, WarningEvidence, WarningRead};
 
@@ -9,7 +10,7 @@ const ID: &str = "plan-warnings";
 
 pub fn plan_warnings_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: crate::CheckId::parse(ID).expect("declared check ID"),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.plan_warnings.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.query_plans_or_regression),
@@ -24,7 +25,7 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::CapturedPlans)],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBase) -> PlanWarningsDiagnosis {
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> PlanWarningsDiagnosis {
     let mut readings = Vec::new();
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     let snapshot = source.wire();
@@ -68,7 +69,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
                         insights
                             .iter()
                             .find(|insight| {
-                                insight.rule == crate::plan::PortablePlanRule::Spill.id()
+                                insight.rule == culprit_model::PortablePlanRule::Spill.id()
                                     && insight.nodes.contains(&step)
                             })
                             .cloned()
@@ -95,7 +96,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 

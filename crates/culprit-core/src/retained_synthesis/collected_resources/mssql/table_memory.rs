@@ -8,7 +8,7 @@ pub fn table_memory(capture: &EvidenceCapture) -> Result<CollectedTableMemoryAna
     let report =
         culprit_core::telemetry::table_memory_from_original(capture.source(), &rows, capture.is_read_complete())?;
     Ok(CollectedTableMemoryAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

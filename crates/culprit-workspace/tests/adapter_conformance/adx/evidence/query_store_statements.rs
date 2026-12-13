@@ -1,6 +1,8 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
+use culprit_model::{error_detail::DeliveryProblem, plan::DefinitionPayload};
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
 const RUNTIME: EvidenceFamily = EvidenceFamily::QueryRuntime;
@@ -24,7 +26,7 @@ async fn try_read(
     fixture: &Fixture,
     families: &[EvidenceFamily],
     recovery: Option<RecoveryPayloadBudget>,
-) -> culprit_core::Result<EvidenceCapture> {
+) -> culprit_model::error::Result<EvidenceCapture> {
     reply(fixture, families);
     let options = EvidenceReadBudget { recovery_payloads: recovery, timeout_ms: 1000, ..Default::default() };
     fixture
@@ -136,7 +138,11 @@ async fn changed_native_query_incarnation_cannot_borrow_the_original_runtime_rec
             )
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{field}"
+        );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
     }
 }
@@ -167,7 +173,7 @@ async fn short_unicode_sql_keeps_an_explicit_gap_until_the_exact_original_object
         try_read(&fixture, &[DEFINITIONS], Some(RecoveryPayloadBudget { max_objects: 1, max_bytes: bytes - 1 }))
             .await
             .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert_eq!(
         fixture.recovery.object_reads.load(Ordering::SeqCst),
         opens,

@@ -1,17 +1,18 @@
 //! Original retained table rows enter the same catalog explanation as a scan, without a current database join.
 use super::super::{
-    CapturedOperationalRead, CapturedState, CollectionDescription, EvidenceCapture, Result, SnapshotDataset,
-    StateSourceCoverage, invalid, read_outcome,
+    CapturedOperationalRead, CapturedState, CollectionDescription, EvidenceCapture, Result, SnapshotDataset, invalid,
 };
 use crate::retained_synthesis::remap_integrity;
-use crate::{TableFullTextReport, collected_resource_analysis::CollectedTableFullTextAnalysis, locate_error};
+use crate::{TableFullTextReport, collected_resource_analysis::CollectedTableFullTextAnalysis};
+use culprit_model::coverage::{StateSourceCoverage, read_outcome};
+use culprit_model::locate_error;
 
 pub fn table_full_text(capture: &EvidenceCapture) -> Result<CollectedTableFullTextAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Tables)?;
     let rows = input.rows()?;
     let report = explain(capture.source(), input.coverage, &rows, capture.is_read_complete())?;
     Ok(CollectedTableFullTextAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

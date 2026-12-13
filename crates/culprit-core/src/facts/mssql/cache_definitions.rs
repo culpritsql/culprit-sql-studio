@@ -1,5 +1,6 @@
 //! Authenticate original cache plan evidence against the selected local capture.
-use crate::{Result, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::error::Result;
 use culprit_mssql::{
     plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition},
     plan_capture::{DefinitionRead, PlanInputOrigin},

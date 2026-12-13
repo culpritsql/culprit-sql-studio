@@ -1,15 +1,19 @@
 //! One saved incident has one shared detail budget across affected, causal and candidate query roles.
 //! Omitting presentation detail never changes the original capture, native evidence or established role.
-#[cfg(test)]
-use super::{
-    ActivityWaitOwner, DefinitionPayload, DerivedCausalRole, DerivedCausalRoleKind, LocalizedText, PayloadUnavailable,
-};
-use super::{
-    DerivedIncidentQuery, DerivedQueryIdentity, DiagnosticEvidenceRef, MAX_DERIVED_QUERIES, Result, incidents, invalid,
-};
+use super::{DerivedIncidentQuery, DerivedQueryIdentity, Result, incidents, invalid};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
+};
+use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::MAX_DERIVED_QUERIES};
+#[cfg(test)]
+use {
+    super::LocalizedText,
+    culprit_model::{
+        derived_diagnosis::{DerivedCausalRole, DerivedCausalRoleKind},
+        plan::{DefinitionPayload, PayloadUnavailable},
+    },
+    culprit_protocol::ActivityWaitOwner,
 };
 
 use culprit_model::locate_error;

@@ -1,15 +1,17 @@
-use culprit_core::telemetry::MssqlDataset;
-use {
-    super::{
-        ActivityClient, CleanupHorizon, CollectionDescription, CollectionTarget, DefinitionPayload,
-        ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantState, GrantStatementRelationship,
-        MemoryFailureJsonDocument, MssqlOutOfMemoryObservation, NativeIdentity, PayloadUnavailable,
-        RequestGrantAssociation, RetentionCoverage, RetentionHorizon, RetentionObservation, SharedResourceIdentity,
-        SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition, StateSnapshotDescription,
-        StateSourceCoverage, TelemetryRecord,
-    },
-    crate::capture_fixtures::{activity_sample, fixture},
+use super::{
+    CleanupHorizon, CollectionDescription, ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantState,
+    GrantStatementRelationship, MemoryFailureJsonDocument, MssqlOutOfMemoryObservation, RequestGrantAssociation,
+    RetentionCoverage, RetentionHorizon, RetentionObservation, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
+use crate::capture_fixtures::{activity_sample, fixture};
+use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 /// Native retained rows deliberately carry no occurrence, database, session or query identity.
 pub fn memory_failure_observation(position: u32) -> MssqlOutOfMemoryObservation {
@@ -48,7 +50,7 @@ pub fn memory_failure_evidence() -> (CollectionDescription, Vec<TelemetryRecord>
     let (mut manifest, _) = fixture();
     let source = culprit_core::source_id::MEMORY_FAILURES;
     manifest.source.target = CollectionTarget::Shared(SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Pool,
         namespace: NativeIdentity::new("fixture-native-server"),
         native: NativeIdentity::new("fixture-native-pool"),
@@ -184,7 +186,7 @@ pub fn retention_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
         identity: NativeIdentity::new("replication-slot").qualified("slot_type", "logical"),
         observed_at: "2020-01-01T12:00:00.123456Z".into(),
         scope: culprit_model::MeasurementScope::Server,
-        holder: culprit_core::CleanupHolder::ReplicationSlot,
+        holder: culprit_model::resources::CleanupHolder::ReplicationSlot,
         name: "replication-slot".into(),
         horizons: vec![
             RetentionHorizon {
@@ -205,7 +207,7 @@ pub fn retention_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
         transaction: None,
         query: None,
         client: Some(ActivityClient { application: Some("replication-worker".into()), user: None, host: None }),
-        activity: culprit_core::TransactionActivity::SlotInactive,
+        activity: culprit_model::resources::TransactionActivity::SlotInactive,
         native_state: Some("inactive".into()),
         age_seconds: None,
         database: None,
@@ -228,7 +230,7 @@ fn retention_capture(
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut manifest, _) = fixture();
     let CollectionTarget::Database(database) = &mut manifest.source.target else { panic!() };
-    database.engine = culprit_core::engine_ids::POSTGRES;
+    database.engine = culprit_portable_roster::engine_ids::POSTGRES;
     let source = "pg_replication_slots";
     let coverage = RetentionCoverage { native_sources: vec![source.into()], qualified_horizons };
     assert!(coverage.is_valid());

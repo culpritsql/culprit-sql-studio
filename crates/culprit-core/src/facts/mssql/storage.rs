@@ -1,11 +1,12 @@
 //! Bind captured SQL Server storage rows to the native observation union.
 use crate::{
-    Observation, ObservationBody, Result,
+    Observation, ObservationBody,
     facts::MssqlFact,
     operations::{SpacePart, SpaceUsage},
-    telemetry::{CollectionStop, StorageRead},
+    telemetry::StorageRead,
 };
 use culprit_model::{Coverage, MeasurementScope, StateSourceCoverage};
+use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_mssql::{
     operations::storage::{FILE_CAPACITY, OperationalRows, OperationalScan},
     resources::space::{ProjectedSpace, SpaceReading},
@@ -151,12 +152,13 @@ pub fn bind_operational_scan(database: &str, scan: OperationalScan) -> BoundOper
 mod tests {
     use super::bind_operational_scan;
     use crate::{
-        DatabaseIdentity, ObservationBody, SourceState, engine_ids,
+        ObservationBody,
         facts::{EngineFact, MssqlFact},
-        telemetry::CollectionStop,
     };
     use culprit_model::Coverage;
+    use culprit_model::{coverage::SourceState, error_detail::CollectionStop, identity::DatabaseIdentity};
     use culprit_mssql::operations::storage::{FILE_CAPACITY, LOG_CAPACITY, OperationalScan, SettledOperation};
+    use culprit_portable_roster::engine_ids;
     use culprit_protocol::ObservationReadContext;
     use std::time::SystemTime;
 

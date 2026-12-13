@@ -1,4 +1,11 @@
 use super::*;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+    workload::StatementOrigin,
+};
+use culprit_protocol::TelemetryStream;
 
 const FAMILIES: &[EvidenceFamily] = &[
     EvidenceFamily::QueryDefinitions,
@@ -40,7 +47,7 @@ async fn changing_or_removing_a_native_cohort_cannot_pass_the_original_row_recei
             rows[0][column] = changed;
             fixture.replies(vec![rows]);
             let error = fixture.reader().read_capture(&fixture.range, &[family], budget(), None).await.unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         }
     }
 }
@@ -91,7 +98,7 @@ async fn changed_variant_parent_dispatcher_or_incarnation_fails_the_original_pro
             .read_capture(&fixture.range, &[EvidenceFamily::QueryDefinitions], budget(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
@@ -112,7 +119,7 @@ async fn temporary_space_average_or_page_unit_tampering_fails_the_original_commi
             .read_capture(&fixture.range, &[EvidenceFamily::QueryRuntime], budget(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
@@ -213,7 +220,7 @@ async fn changed_plan_parent_identity_or_source_scope_fails_against_the_committe
         };
         fixture.replies(vec![fixture.rows_for(EvidenceFamily::QueryDefinitions), plans]);
         let error = fixture.reader().read_capture(&fixture.range, FAMILIES, budget(), None).await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
@@ -233,7 +240,7 @@ async fn conflicting_sql_with_the_same_definition_id_and_native_hash_is_rejected
     queries.push(conflict);
     fixture.replies(vec![queries]);
     let error = fixture.reader().read_capture(&fixture.range, FAMILIES, budget(), None).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 #[tokio::test]
@@ -357,7 +364,11 @@ async fn changed_wait_last_deviation_or_native_descriptions_cannot_pass_the_orig
             .read_capture(&fixture.range, &[EvidenceFamily::QueryWaits], budget(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{name}");
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{name}"
+        );
     }
 }
 
@@ -401,6 +412,6 @@ async fn nullable_runtime_means_keep_exact_bigint_endpoints_counts_and_native_re
             .read_capture(&fixture.range, &[EvidenceFamily::QueryRuntime], EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }

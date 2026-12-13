@@ -1,5 +1,10 @@
 //! Authenticated ReplicationSamples remain in their native family; local analysis opens no provider.
-use culprit_core::{ReplicationReference, ReplicationReport, Result, telemetry::*};
+
+use culprit_check_kit::replication::ReplicationReference;
+use culprit_core::{ReplicationReport, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::DiagnosticEvidenceRef;
 #[derive(Debug)]
 pub struct LocalReplication {
     pub(super) source: CollectionDescription,

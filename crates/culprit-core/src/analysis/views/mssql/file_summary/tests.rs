@@ -1,5 +1,5 @@
 use super::{StorageFileSizeBasis, StorageRead, explain};
-use crate::SourceState;
+use culprit_model::coverage::SourceState;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::t;
@@ -132,7 +132,7 @@ fn partial_missing_denied_or_stopped_file_sources_do_not_promote_a_retained_pref
                 read.observations.clear();
                 read.sources[0] = StateSourceCoverage::unavailable(
                     crate::source_id::FILE_CAPACITY.into(),
-                    crate::ErrorCode::PermissionDenied,
+                    culprit_model::error::ErrorCode::PermissionDenied,
                     None,
                 );
             }

@@ -1,11 +1,11 @@
 use super::{MAX_PAGE_WAIT_WRITER_CANDIDATES, PageWaitWriterObservation, PageWriterTargetState, hash, invalid};
-use crate::Result;
-use crate::WaitResourceKind;
 use crate::telemetry::{ActivityFrameEvidence, ActivityWaitFocus};
 use crate::telemetry::{
     CollectionDescription, MappedPageTarget, PageWaitAddress, PageWaitObservation, PageWaitRelation,
     PageWaitRequestState, PageWaitResolution,
 };
+use culprit_model::error::Result;
+use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, ObservationBounds};
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream};
@@ -16,7 +16,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct PageWaitWriterRequest {
     pub parent: DiagnosticEvidenceRef,
     pub key: ActivityKey,
@@ -26,7 +26,7 @@ pub struct PageWaitWriterRequest {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct PageWaitWriterFocus {
     pub waiter: ActivityWaitFocus,
     pub page: DiagnosticEvidenceRef,
@@ -42,7 +42,7 @@ impl PageWaitWriterFocus {
         let participant = waiter.participant();
         waiter.is_valid()
             && waiter.resource.kind == WaitResourceKind::MemoryPage
-            && participant.target.engine() == crate::engine_ids::MSSQL
+            && participant.target.engine() == culprit_portable_roster::engine_ids::MSSQL
             && matches!(participant.partition, SourcePartition::InstanceLocal { .. })
             && participant.partition.is_qualified()
             && participant.database_writable.is_some()
@@ -73,7 +73,7 @@ impl PageWaitWriterFocus {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         hash(&("page-wait-writer-focus-v1", self))
     }

@@ -1,6 +1,9 @@
 //! Shared store-agnostic `EvidenceReader` conformance suite executed against every analytical warehouse backend.
+
 use crate::collector::analytical::encoding::BatchEncoder;
 use culprit_core::evidence::CommittedRange;
+use culprit_model::plan::digest;
+use culprit_protocol::TelemetryStream;
 
 use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;

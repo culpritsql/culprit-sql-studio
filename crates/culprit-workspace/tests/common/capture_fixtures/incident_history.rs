@@ -1,11 +1,12 @@
 //! Controlled immutable revision history; no native collection, chronology or cost qualification is claimed.
-use {
-    super::{
-        CaptureIdentity, CaptureRevision, CollectionDescription, DIAGNOSTICS_SOURCE, DiagnosticAnalysisIssue,
-        DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle, DiagnosticRecoveryProof,
-        DiagnosticRevision, SourceObservation, TelemetryRecord, digest,
-    },
-    crate::capture_fixtures::diagnostics::diagnostic_evidence_cases,
+use super::{
+    CollectionDescription, DIAGNOSTICS_SOURCE, DiagnosticRecoveryProof, DiagnosticRevision, SourceObservation,
+    TelemetryRecord,
+};
+use crate::capture_fixtures::diagnostics::diagnostic_evidence_cases;
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
 };
 
 #[derive(Clone, Copy, Debug)]

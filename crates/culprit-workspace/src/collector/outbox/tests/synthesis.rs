@@ -1,8 +1,21 @@
 use super::*;
 use crate::collector::synthesis::{SynthesisInput, SynthesisRequest, Synthesizer};
-use culprit_core::AnalysisOrigin;
+use culprit_model::analysis_provenance::AnalysisOrigin;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{CheckId, ComponentVersion, FindingId};
+use culprit_model::{
+    derived_diagnosis::{
+        DerivedDiagnosisCounts, DerivedGuidance, DerivedInputRole, DerivedOutputCoverage, DerivedOutputCoverageSet,
+        DerivedOutputGap,
+    },
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+    plan::digest,
+};
+use culprit_protocol::{
+    CollectionStatus, DiagnosticCaptureRef, IncidentDatabaseSelector, OutboxCaptureState, SourceShutdown,
+    SourceWorkState, TelemetryStream,
+    derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference},
+};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -75,14 +88,14 @@ impl Synthesizer for ControlledAnalysis {
         let finding = culprit_model::finding::Finding {
             id: FindingId::new(&check, "retained")?,
             check,
-            category: culprit_core::Category::Queries,
-            severity: culprit_core::Severity::Low,
-            actionability: culprit_core::Actionability::Information,
-            confidence: culprit_core::Confidence::High,
+            category: culprit_model::finding::Category::Queries,
+            severity: culprit_model::Severity::Low,
+            actionability: culprit_model::finding::Actionability::Information,
+            confidence: culprit_model::finding::Confidence::High,
             title: "Captured evidence is available".into(),
             summary: "The selected capture was read completely".into(),
-            subject: culprit_core::Subject {
-                kind: culprit_core::SubjectKind::Database,
+            subject: culprit_model::finding::Subject {
+                kind: culprit_model::finding::SubjectKind::Database,
                 name: "Selected database".into(),
             },
             impact: Default::default(),
@@ -90,7 +103,7 @@ impl Synthesizer for ControlledAnalysis {
             queries: vec![],
             fix: None,
             verify: vec!["Inspect the retained capture".into()],
-            verification_basis: culprit_core::VerificationBasis::Rescan,
+            verification_basis: culprit_model::finding::VerificationBasis::Rescan,
             caveats: vec![],
             last_seen: None,
             inactive: false,

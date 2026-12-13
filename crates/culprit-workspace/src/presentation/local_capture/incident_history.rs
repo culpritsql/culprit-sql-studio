@@ -1,7 +1,7 @@
 //! A bounded historical projection only; raw endpoints, native actor keys and live actions are withheld.
 use super::ENTRY_LIMIT;
 use crate::LocalIncidentHistory;
-use culprit_core::Result;
+use culprit_model::error::Result;
 use serde_json::{Value, json};
 pub(super) fn captured(analysis: &LocalIncidentHistory) -> Result<Value> {
     let mut result = value(analysis.report(), analysis.bytes_read())?;
@@ -9,7 +9,10 @@ pub(super) fn captured(analysis: &LocalIncidentHistory) -> Result<Value> {
     result["collected_until"] = json!(analysis.collected_until());
     Ok(result)
 }
-pub(super) fn value(report: &culprit_core::IncidentHistoryReport, bytes_read: u64) -> Result<Value> {
+pub(super) fn value(
+    report: &culprit_protocol::reports::incident_history_report::IncidentHistoryReport,
+    bytes_read: u64,
+) -> Result<Value> {
     let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
         let evidence = entry.evidence.iter().map(|evidence| Ok(json!({
             "label":evidence.label, "availability":evidence.availability, "capture_reference":evidence.capture.key()?,

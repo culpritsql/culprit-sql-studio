@@ -1,14 +1,17 @@
 //! One canonical corpus for existing native xmin-retainer fields. These are controlled facts, not native acceptance.
-use culprit_core::{CleanupHolder, TransactionActivity};
+use super::{
+    CleanupHorizon, CollectionDescription, RetentionQueryContext, RetentionQueryRelationship,
+    RetentionTransactionContext, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
+    TelemetryRecord,
+};
+use crate::capture_fixtures::transaction_metadata::{TransactionMetadataCase, transaction_metadata_result};
+use culprit_model::resources::{CleanupHolder, TransactionActivity};
 use culprit_model::{MeasurementScope, SourceState};
-use {
-    super::{
-        ActivityClient, CleanupHorizon, CollectionDescription, NativeActivityIdentity, NativeIdentity,
-        NativeQueryIdentity, RetentionQueryContext, RetentionQueryRelationship, RetentionTransactionContext,
-        SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadFocus, StateSourceCoverage,
-        TelemetryRecord,
-    },
-    crate::capture_fixtures::transaction_metadata::{TransactionMetadataCase, transaction_metadata_result},
+use culprit_model::{
+    NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, NativeQueryIdentity},
+    plan::ActivityClient,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

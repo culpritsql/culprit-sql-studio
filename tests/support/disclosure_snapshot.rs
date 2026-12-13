@@ -1,9 +1,12 @@
 //! One set of populated, engine-owned snapshots for both library and process boundary checks.
 use super::disclosure_probe::*;
-use culprit_core::{
-    DatabaseIdentity, EngineId, LocalizedText, Observation, ObservationBody, RecordedSourceAcquisition, SnapshotDraft,
-    SourceOutcome, SourceState, engine_ids,
+use culprit_core::{Observation, ObservationBody, RecordedSourceAcquisition, SnapshotDraft};
+use culprit_model::{
+    EngineId, LocalizedText,
+    coverage::{SourceOutcome, SourceState},
+    identity::DatabaseIdentity,
 };
+use culprit_portable_roster::engine_ids;
 
 pub fn engines() -> [EngineId; 6] {
     [
@@ -67,7 +70,7 @@ pub fn marked_snapshot_with_sql(engine: &EngineId, sql: String) -> SnapshotDraft
     if let Some(family) = snapshot.query_families.first_mut() {
         family.sample = sql;
     }
-    snapshot.notes.push(culprit_core::CollectorNote {
+    snapshot.notes.push(culprit_model::CollectorNote {
         collector: COLLECTOR.into(),
         message: LocalizedText::raw(markup_probe()),
         table: Some(qualified),
@@ -79,7 +82,7 @@ pub fn marked_snapshot_with_sql(engine: &EngineId, sql: String) -> SnapshotDraft
 // A plugin can describe one read both on the snapshot and inside the observation it supplied.
 fn plant_source_coverage(snapshot: &mut SnapshotDraft) {
     let outcome = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(SOURCE).unwrap(),
+        source: culprit_model::SourceId::parse(SOURCE).unwrap(),
         state: SourceState::Partial,
         reason: Some(LocalizedText::raw(markup_probe())),
     };
@@ -89,7 +92,7 @@ fn plant_source_coverage(snapshot: &mut SnapshotDraft) {
     );
     // A saved envelope may carry untrusted sample fields even when this body has no sample identity.
     observation.key = LOGIN.into();
-    observation.identity = Some(culprit_core::telemetry::NativeIdentity::new(TENANT).qualified(LEAD, HOST));
+    observation.identity = Some(culprit_model::identity::NativeIdentity::new(TENANT).qualified(LEAD, HOST));
     observation.coverage = Some(outcome.clone());
     snapshot.sources.push(outcome);
     snapshot.observations.push(observation);

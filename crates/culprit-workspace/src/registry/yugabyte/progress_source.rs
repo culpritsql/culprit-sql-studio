@@ -4,7 +4,9 @@ use culprit_core::{
     read_adapter::{BoundFrozenReader, FrozenSource, bind_yugabyte_progress},
     telemetry::*,
 };
+use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::request_work::FocusedRequestRead;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::ClientReadMetrics;
 use culprit_yugabyte_provider::{ProgressReader, progress_budget as bounded_budget};
 fn frozen(

@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceState;
 use culprit_workspace::capture_fixtures::index_configuration::IndexConfigurationCase;
 use culprit_workspace::capture_fixtures::index_configuration::index_configuration_evidence;
 use culprit_workspace::reports::fixtures::ReportFixture;
@@ -89,11 +90,11 @@ fn selected_configuration_cannot_promote_unavailable_foreign_or_changed_native_p
                     .snapshot
                     .sources
                     .iter_mut()
-                    .find(|source| source.source == culprit_core::source_id::INDEXES)
+                    .find(|source| source.source == culprit_model::coverage::sources::INDEXES)
                     .unwrap()
                     .state = SourceState::Unavailable
             }
-            "engine" => report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES,
+            "engine" => report.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES,
             _ => {
                 report.snapshot.indexes[0].mssql_mut().configuration.as_mut().unwrap().parent_name = "Different".into()
             }

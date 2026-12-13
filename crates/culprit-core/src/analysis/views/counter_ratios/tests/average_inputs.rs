@@ -1,6 +1,10 @@
 use super::{
-    CounterNature, CounterRatioIssue, CounterRatioKind, CounterUnit, MeasurementScope, MeasurementValue,
-    NativeCounterSet, SourceOutcome, SourceState, explain, sample, t,
+    CounterRatioIssue, CounterRatioKind, MeasurementScope, NativeCounterSet, SourceOutcome, SourceState, explain,
+    sample, t,
+};
+use culprit_model::{
+    native_counters::{CounterNature, CounterUnit},
+    runtime_measurement::MeasurementValue,
 };
 fn point() -> NativeCounterSet {
     let mut point = sample();
@@ -44,7 +48,7 @@ fn absent_average_base_is_unknown_in_a_partial_original_and_zero_is_not_absence(
     point.counters.pop();
     point.ratios[0].base = None;
     let source = SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS)
+        source: culprit_model::SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS)
             .expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: None,

@@ -27,7 +27,7 @@ pub use gtids::mysql_purged_gtids_from_observation;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum ReplicationIncident {
     SlotLost { slot: String, reason: Option<String> },
@@ -36,7 +36,7 @@ pub enum ReplicationIncident {
 }
 
 impl ReplicationIncident {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::SlotLost { .. } => Some(crate::engines::admission_ids::POSTGRES),
             Self::ChannelStopped { .. } => Some(crate::engines::admission_ids::MYSQL),
@@ -162,11 +162,17 @@ mod tests {
     fn availability_incidents_and_recovery_use_the_same_local_movement_verdict() {
         let scope = ProviderIncidentSource::AvailabilityGroups;
         let source = CollectionDescription {
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None)
-                .into(),
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "app",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: crate::engine_ids::MSSQL,
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("instance"),
                     native: NativeIdentity::new("member"),

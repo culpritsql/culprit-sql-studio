@@ -1,8 +1,9 @@
 //! Sharing keeps native counter schemas and meanings while removing physical source identifiers.
-use crate::{ConnectionOutcomeSnapshot, Result};
-#[cfg(test)]
-use crate::{ResetMarker, telemetry::*};
+use crate::ConnectionOutcomeSnapshot;
 use culprit_model::StampLookup;
+use culprit_model::error::Result;
+#[cfg(test)]
+use culprit_model::time::ResetMarker;
 
 pub(super) fn redact(
     mut read: Box<ConnectionOutcomeSnapshot>,

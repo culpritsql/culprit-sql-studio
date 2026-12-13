@@ -1,3 +1,4 @@
+use culprit_protocol::TelemetryStream;
 mod interpretation;
 use super::fixture::Fixture;
 use super::*;
@@ -44,7 +45,7 @@ async fn missing_interval_body_preserves_original_native_population_without_reco
     let report = culprit_workspace::collected_resources::managed_instance_resources(&capture).unwrap().report;
     assert_eq!(report.recorded_rows, Some(1));
     assert_eq!(report.observed_rows, 0);
-    assert_eq!(report.source_state, culprit_core::SourceState::Partial);
+    assert_eq!(report.source_state, culprit_model::coverage::SourceState::Partial);
     assert!(!report.read_complete);
     assert!(report.intervals.is_empty());
     assert_eq!(capture.source(), &source);

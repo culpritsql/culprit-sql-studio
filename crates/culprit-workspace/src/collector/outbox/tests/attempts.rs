@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::{error_detail::OutboxProblem, plan::digest};
+use culprit_protocol::{CollectionStatus, OutboxCaptureState, OutboxLimits, SourceShutdown, SourceWorkState};
 
 #[tokio::test]
 async fn allocated_attempt_without_a_manifest_keeps_identity_without_inventing_a_digest_or_acknowledgement() {

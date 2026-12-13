@@ -1,4 +1,5 @@
 //! Only the native composition selects catalog and point context for the queue.
+
 use super::*;
 pub(super) use crate::collector::outbox::records::queue::{
     backfill, backlog, complete, enforce_metadata_bound, failed, install, next, registration, store_plan,
@@ -6,6 +7,8 @@ pub(super) use crate::collector::outbox::records::queue::{
 pub(crate) use crate::collector::outbox::records::queue::{before_remove, pending, reserve_allowance};
 use crate::collector::outbox::records::queue::{eligible, enroll};
 use crate::collector::outbox::repository::CaptureTx;
+use culprit_model::locate_error;
+use culprit_protocol::DiagnosticCaptureRef;
 pub(crate) fn committed(
     tx: &CaptureTx<'_>,
     capture: &capture_journal::Capture,

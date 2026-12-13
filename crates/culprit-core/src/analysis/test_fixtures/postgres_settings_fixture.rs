@@ -4,10 +4,12 @@ use crate::SnapshotDraft as Snapshot;
 /// These are explicit controlled native facts for the existing pure rule tests, never provider admission.
 pub(crate) fn record_settings_acquisition(snapshot: &mut Snapshot, writable: bool) {
     use crate::telemetry::*;
+    use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
     use culprit_model::{DatabaseIdentity, MeasurementScope};
-    assert_eq!(snapshot.server.engine, crate::engine_ids::POSTGRES);
+    use culprit_protocol::{NativeReadContext, SourcePartition};
+    assert_eq!(snapshot.server.engine, culprit_portable_roster::engine_ids::POSTGRES);
     let database = DatabaseIdentity::server(
-        crate::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::POSTGRES,
         &snapshot.server.database,
         "settings-fixture.invalid",
         5432,
@@ -17,7 +19,7 @@ pub(crate) fn record_settings_acquisition(snapshot: &mut Snapshot, writable: boo
         target: database.clone().into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::POSTGRES,
+                engine: culprit_portable_roster::engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("config-settings-system"),
                 native: NativeIdentity::new("config-settings-member"),

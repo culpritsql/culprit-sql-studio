@@ -1,10 +1,10 @@
 //! A source-owned proof may honestly lack runtime values. Its canonical XML preserves attribute presence
 //! after value redaction; STATISTICS XML from another acquisition never fills those absent attributes.
-use culprit_core::{
-    Plan,
-    plan_facts::{PlanParameterComparison, PlanParameterValueState},
-    telemetry::*,
-};
+
+use culprit_core::telemetry::*;
+use culprit_model::plan::DefinitionPayload;
+use culprit_model::plan::facts::{PlanParameterComparison, PlanParameterValueState};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 pub(super) fn assert_own_metadata(definition: &MssqlRetainedPlanDefinition, plan: &Plan) {
     let roster = culprit_portable_roster::builtin_roster();
@@ -16,12 +16,10 @@ pub(super) fn assert_own_metadata(definition: &MssqlRetainedPlanDefinition, plan
     };
     culprit_mssql_portable::plan::xml::read(xml, |document| {
         let document = document.unwrap();
-        let statement = culprit_core::analysis::mssql_plan_capture::select_native_statement(
-            &document,
-            definition.context.query_hash.as_deref(),
-        )
-        .unwrap();
-        let query_plan = culprit_core::analysis::mssql_plan_capture::query_plan_of(statement).unwrap();
+        let statement =
+            culprit_mssql_portable::plan::select_native_statement(&document, definition.context.query_hash.as_deref())
+                .unwrap();
+        let query_plan = culprit_mssql_portable::plan::query_plan_of(statement).unwrap();
         let lists = query_plan
             .children()
             .filter(|node| node.is_element() && node.tag_name().name() == "ParameterList")

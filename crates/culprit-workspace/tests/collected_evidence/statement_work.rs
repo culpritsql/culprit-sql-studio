@@ -1,9 +1,20 @@
 use super::fixture::Fixture;
-use culprit_core::engine_ids;
 use culprit_core::telemetry::StatementCounterEvidence as _;
-use culprit_core::{EngineAccess, ErrorDetail, MeasurementScope, ResetMarker, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+};
+use culprit_model::{
+    MeasurementScope, coverage::SourceState, engine_access::EngineAccess, error::ErrorDetail, time::ResetMarker,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionTarget, SourcePartition, StatementCounter, TelemetryStream};
 use culprit_workspace::capture_fixtures::statement_work::node_statement_work_evidence_cases;
 use culprit_workspace::capture_fixtures::statement_work::statement_outcome_evidence_cases;
 use culprit_workspace::capture_fixtures::statement_work::statement_work_evidence_cases;
@@ -345,7 +356,7 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
         (Some("1352"), Some("1220"), Some("132"))
     );
     assert_eq!(entry.outcome_metrics.len(), 3);
-    assert!(report.limitations.contains(&culprit_core::t!("view.statement_work.limit.retries")));
+    assert!(report.limitations.contains(&culprit_model::t!("view.statement_work.limit.retries")));
     assert!(
         report.entries.iter().filter(|entry| entry.identity != query).all(|entry| entry.outcomes.retries.is_none())
     );

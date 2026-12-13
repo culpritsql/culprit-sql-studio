@@ -1,7 +1,12 @@
 use crate::outbox_cmd::{capture_quarantine_line, omitted_quarantine_line, quarantine_counts_lines, rule_text};
 use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
-use culprit_core::{Error, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::{Error, Result};
+use culprit_protocol::{
+    DeliveryBacklog, DeliveryEntry, DeliveryPhase, FleetCollectionEvent, FleetSummary, MonitoringEnrollmentSummary,
+    MonitoringGap, MonitoringGapReason, QuarantineCounts, RecoveredQuarantine,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::service::{DeliveryJournalRole, ServiceReporter};
 use culprit_workspace::collector_service::config::CollectorConfig;
@@ -15,43 +20,43 @@ use std::{
 
 #[derive(Subcommand)]
 pub(crate) enum ServiceCommand {
-    #[command(about=culprit_core::t!("service.cli.validate"))]
+    #[command(about=culprit_model::t!("service.cli.validate"))]
     Validate {
-        #[arg(long,help=culprit_core::t!("service.cli.config"))]
+        #[arg(long,help=culprit_model::t!("service.cli.config"))]
         config: PathBuf,
     },
-    #[command(about=culprit_core::t!("service.cli.init"))]
+    #[command(about=culprit_model::t!("service.cli.init"))]
     Init {
-        #[arg(long,help=culprit_core::t!("service.cli.config"))]
+        #[arg(long,help=culprit_model::t!("service.cli.config"))]
         config: PathBuf,
     },
-    #[command(about=culprit_core::t!("service.cli.run"))]
+    #[command(about=culprit_model::t!("service.cli.run"))]
     Run {
-        #[arg(long,help=culprit_core::t!("service.cli.config"))]
+        #[arg(long,help=culprit_model::t!("service.cli.config"))]
         config: PathBuf,
-        #[arg(long,required_unless_present="delivery_only",conflicts_with="delivery_only",help=culprit_core::t!("service.cli.quiescent"))]
+        #[arg(long,required_unless_present="delivery_only",conflicts_with="delivery_only",help=culprit_model::t!("service.cli.quiescent"))]
         source_quiescent: bool,
-        #[arg(long,conflicts_with="max_work",help=culprit_core::t!("service.cli.delivery_only"))]
+        #[arg(long,conflicts_with="max_work",help=culprit_model::t!("service.cli.delivery_only"))]
         delivery_only: bool,
-        #[arg(long,value_parser=clap::value_parser!(u32).range(1..),help=culprit_core::t!("fleet.cli.limit"))]
+        #[arg(long,value_parser=clap::value_parser!(u32).range(1..),help=culprit_model::t!("fleet.cli.limit"))]
         max_work: Option<u32>,
     },
 }
 pub(crate) async fn run(
     command: ServiceCommand,
     out: &Out,
-    roster: std::sync::Arc<culprit_core::Roster>,
+    roster: std::sync::Arc<culprit_model::Roster>,
 ) -> Result<u8> {
     let runtime = CollectorRuntime::new(roster);
     match command {
         ServiceCommand::Validate { config } => {
             runtime.validate(&CollectorConfig::from_file(&config)?)?;
-            out.done(&culprit_core::t!("service.cli.valid"));
+            out.done(&culprit_model::t!("service.cli.valid"));
             Ok(0)
         }
         ServiceCommand::Init { config } => {
             runtime.initialize(&CollectorConfig::from_file(&config)?).await?;
-            out.done(&culprit_core::t!("service.cli.initialized"));
+            out.done(&culprit_model::t!("service.cli.initialized"));
             Ok(0)
         }
         ServiceCommand::Run { config, max_work, delivery_only, .. } => {
@@ -103,11 +108,11 @@ struct DeliveryChanges {
 
 #[derive(PartialEq, Eq)]
 struct DeliveryDiagnosis {
-    code: culprit_core::ErrorCode,
-    detail: Option<culprit_core::ErrorDetail>,
+    code: culprit_model::error::ErrorCode,
+    detail: Option<culprit_model::error::ErrorDetail>,
     locator: Option<String>,
     class: Option<&'static str>,
-    storage_code: Option<culprit_core::error::StorageCode>,
+    storage_code: Option<culprit_model::error::StorageCode>,
 }
 
 impl DeliveryChanges {
@@ -131,7 +136,7 @@ impl DeliveryChanges {
                 let Some(diagnostic) = error.diagnostic() else {
                     return self.diagnosed.remove(&key).is_some()
                         || !previous.is_some_and(|before| {
-                            matches!(error.detail, Some(culprit_core::ErrorDetail::Delivery(problem))
+                            matches!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(problem))
                                 if before.problem == Some(problem))
                         });
                 };
@@ -140,7 +145,7 @@ impl DeliveryChanges {
                     detail: error.detail,
                     locator: diagnostic.locator().map(str::to_owned),
                     class: diagnostic.class.map(|class| class.label()),
-                    storage_code: diagnostic.class.and_then(culprit_core::error::FailureClass::storage_code),
+                    storage_code: diagnostic.class.and_then(culprit_model::error::FailureClass::storage_code),
                 };
                 if self.diagnosed.get(&key) == Some(&diagnosis) {
                     return false;
@@ -169,7 +174,7 @@ impl ServiceReporter for Reporter<'_> {
                 "quarantine_rules":rules, "omitted":omitted, "totals_include_omitted":true,
             }));
         }
-        self.out.warning(&culprit_core::t!("collector.quarantine.outbox"));
+        self.out.warning(&culprit_model::t!("collector.quarantine.outbox"));
         for line in entries
             .iter()
             .map(|entry| capture_quarantine_line(&entry.observation_id, entry.rule.as_ref()))
@@ -195,8 +200,8 @@ impl ServiceReporter for Reporter<'_> {
             }));
         }
         let title = match journal {
-            DeliveryJournalRole::Archive => culprit_core::t!("collector.quarantine.archive"),
-            DeliveryJournalRole::Delivery => culprit_core::t!("collector.quarantine.delivery"),
+            DeliveryJournalRole::Archive => culprit_model::t!("collector.quarantine.archive"),
+            DeliveryJournalRole::Delivery => culprit_model::t!("collector.quarantine.delivery"),
         };
         self.out.warning(&title);
         for line in entries
@@ -232,14 +237,15 @@ impl ServiceReporter for Reporter<'_> {
                         &serde_json::json!({"kind": "synthesis-error", "primary": primary, "code": code}),
                     )
                 } else {
-                    self.out.error(&culprit_core::Error::new(*code, culprit_core::t!("service.synthesis.failed")));
+                    self.out
+                        .error(&culprit_model::error::Error::new(*code, culprit_model::t!("service.synthesis.failed")));
                     Ok(())
                 }
             }
             _ => Ok(()),
         }
     }
-    fn source_paused(&self, error: &culprit_core::Error) -> Result<()> {
+    fn source_paused(&self, error: &culprit_model::error::Error) -> Result<()> {
         if self.out.format() == Format::Json {
             (self.write_event)(&error_fields(
                 serde_json::json!({"kind":"source-paused","code":error.code,"detail":error.detail}),
@@ -278,7 +284,7 @@ impl ServiceReporter for Reporter<'_> {
                     (self.write_event)(&delivery_error(range_id, &error))
                 } else {
                     if let Some(range) = range_id {
-                        eprintln!("{}", culprit_core::t!("service.cli.failed_range", range = range));
+                        eprintln!("{}", culprit_model::t!("service.cli.failed_range", range = range));
                     }
                     self.out.error(&error);
                     Ok(())
@@ -288,7 +294,7 @@ impl ServiceReporter for Reporter<'_> {
     }
 }
 fn range_quarantine_line(entry: &DeliveryEntry) -> String {
-    culprit_core::t!(
+    culprit_model::t!(
         "collector.quarantine.range",
         range = entry.range_id.as_str(),
         rule = rule_text(entry.quarantine_rule.as_ref())
@@ -299,11 +305,11 @@ const MAX_ENROLLMENT_GAPS_SHOWN: usize = 8;
 fn print_enrollment(summary: &MonitoringEnrollmentSummary) {
     eprintln!(
         "{}",
-        culprit_core::t!(
+        culprit_model::t!(
             "service.monitoring.summary",
-            automatic = culprit_core::format::count(summary.automatic.len() as f64),
-            explicit = culprit_core::format::count(summary.explicit_schedules as f64),
-            gaps = culprit_core::format::count((summary.gaps.len() as u32 + summary.omitted_gaps) as f64)
+            automatic = culprit_model::format::count(summary.automatic.len() as f64),
+            explicit = culprit_model::format::count(summary.explicit_schedules as f64),
+            gaps = culprit_model::format::count((summary.gaps.len() as u32 + summary.omitted_gaps) as f64)
         )
     );
     for gap in summary.gaps.iter().take(MAX_ENROLLMENT_GAPS_SHOWN) {
@@ -313,54 +319,54 @@ fn print_enrollment(summary: &MonitoringEnrollmentSummary) {
     if omitted > 0 {
         eprintln!(
             "{}",
-            culprit_core::t!("service.monitoring.more_gaps", count = culprit_core::format::count(omitted as f64))
+            culprit_model::t!("service.monitoring.more_gaps", count = culprit_model::format::count(omitted as f64))
         );
     }
 }
-fn enrollment_gap(gap: &MonitoringGap) -> culprit_core::i18n::Message {
+fn enrollment_gap(gap: &MonitoringGap) -> culprit_model::i18n::Message {
     let target = &gap.target;
     let recipe = gap.recipe_id.as_deref().unwrap_or("");
     match gap.reason {
         MonitoringGapReason::Undeclared => {
-            culprit_core::message!("service.monitoring.undeclared", target = target)
+            culprit_model::message!("service.monitoring.undeclared", target = target)
         }
         MonitoringGapReason::Unqualified => {
-            culprit_core::message!("service.monitoring.unqualified", target = target, recipe = recipe)
+            culprit_model::message!("service.monitoring.unqualified", target = target, recipe = recipe)
         }
         MonitoringGapReason::MissingApproval => {
-            culprit_core::message!("service.monitoring.missing_approval", target = target, recipe = recipe)
+            culprit_model::message!("service.monitoring.missing_approval", target = target, recipe = recipe)
         }
         MonitoringGapReason::AdmissionUnsupported => {
-            culprit_core::message!("service.monitoring.admission_unsupported", target = target, recipe = recipe)
+            culprit_model::message!("service.monitoring.admission_unsupported", target = target, recipe = recipe)
         }
         MonitoringGapReason::RequiresSelectedTarget => {
-            culprit_core::message!("service.monitoring.selected_target", target = target, recipe = recipe)
+            culprit_model::message!("service.monitoring.selected_target", target = target, recipe = recipe)
         }
         MonitoringGapReason::AdditionalWorkUnqualified => {
-            culprit_core::message!("service.monitoring.additional_work", target = target, recipe = recipe)
+            culprit_model::message!("service.monitoring.additional_work", target = target, recipe = recipe)
         }
         MonitoringGapReason::InfeasibleCadence => {
-            culprit_core::message!("service.monitoring.cadence", target = target, recipe = recipe)
+            culprit_model::message!("service.monitoring.cadence", target = target, recipe = recipe)
         }
         MonitoringGapReason::ScheduleCapacity => {
-            culprit_core::message!("service.monitoring.schedule_capacity", target = target, recipe = recipe)
+            culprit_model::message!("service.monitoring.schedule_capacity", target = target, recipe = recipe)
         }
         MonitoringGapReason::ConflictingSchedule => {
-            culprit_core::message!("service.monitoring.conflicting_schedule", target = target, recipe = recipe)
+            culprit_model::message!("service.monitoring.conflicting_schedule", target = target, recipe = recipe)
         }
         MonitoringGapReason::SharedOwnerAlreadyScheduled => {
-            culprit_core::message!("service.monitoring.shared_route", target = target, recipe = recipe)
+            culprit_model::message!("service.monitoring.shared_route", target = target, recipe = recipe)
         }
         MonitoringGapReason::SharedAdmissionConflict => {
-            culprit_core::message!("service.monitoring.shared_budget", target = target, recipe = recipe)
+            culprit_model::message!("service.monitoring.shared_budget", target = target, recipe = recipe)
         }
         MonitoringGapReason::Capacity => {
-            culprit_core::message!("service.monitoring.capacity", target = target, recipe = recipe)
+            culprit_model::message!("service.monitoring.capacity", target = target, recipe = recipe)
         }
     }
 }
 
-fn delivery_error(range_id: Option<&str>, error: &culprit_core::Error) -> serde_json::Value {
+fn delivery_error(range_id: Option<&str>, error: &culprit_model::error::Error) -> serde_json::Value {
     error_fields(
         serde_json::json!({"kind":"delivery-error","range_id":range_id,"code":error.code,"detail":error.detail}),
         error,
@@ -372,8 +378,8 @@ fn write(value: &impl serde::Serialize) -> Result<()> {
     serde_json::to_writer(&mut stdout, value).map_err(|_| output_failed())?;
     writeln!(stdout).map_err(|_| output_failed())
 }
-fn output_failed() -> culprit_core::Error {
-    culprit_core::Error::internal(culprit_core::t!("activity.cli.output_failed"))
+fn output_failed() -> culprit_model::error::Error {
+    culprit_model::error::Error::internal(culprit_model::t!("activity.cli.output_failed"))
 }
 
 #[cfg(test)]
@@ -398,7 +404,7 @@ mod tests {
             )
             .err()
             .unwrap();
-            let local = culprit_core::error::local_operation_error_detail(&error).unwrap();
+            let local = culprit_model::error::local_operation_error_detail(&error).unwrap();
             assert!(local.contains(MARKER));
             assert!(local.contains(&native.to_string()));
             let error = finish_service_run(Err(error)).unwrap_err();
@@ -453,21 +459,21 @@ mod tests {
         assert!(changes.changed(Some(&previous), &Err(DeliveryProblem::Transport.error())));
         previous.problem = Some(DeliveryProblem::Transport);
         assert!(!changes.changed(Some(&previous), &Err(DeliveryProblem::Transport.error())));
-        let diagnosed = culprit_core::locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.deadline");
+        let diagnosed = culprit_model::locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.deadline");
         assert!(changes.changed(Some(&previous), &Err(diagnosed.clone())));
         assert!(!changes.changed(Some(&previous), &Err(diagnosed)));
-        let changed = culprit_core::locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.other");
+        let changed = culprit_model::locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.other");
         assert!(changes.changed(Some(&previous), &Err(changed.clone())));
         let classified = |code| {
-            use culprit_core::error::{FailureClass, IoFailure, StorageCode};
+            use culprit_model::error::{FailureClass, IoFailure, StorageCode};
             changed.clone().with_class(FailureClass::Io { kind: IoFailure::Other, code: Some(StorageCode::Os(code)) })
         };
         assert!(changes.changed(Some(&previous), &Err(classified(24))));
         assert!(!changes.changed(Some(&previous), &Err(classified(24))));
         assert!(changes.changed(Some(&previous), &Err(classified(23))));
         let throttled = |seconds| {
-            DeliveryProblem::Transport.error().with_class(culprit_core::error::FailureClass::Http(
-                culprit_core::error::HttpFailure::Throttled { retry_after_seconds: Some(seconds) },
+            DeliveryProblem::Transport.error().with_class(culprit_model::error::FailureClass::Http(
+                culprit_model::error::HttpFailure::Throttled { retry_after_seconds: Some(seconds) },
             ))
         };
         assert!(changes.changed(Some(&previous), &Err(throttled(23))));
@@ -486,16 +492,16 @@ mod tests {
         use super::*;
         for (error, rule) in [
             (
-                culprit_core::locate_error!(DeliveryProblem::Integrity.error(), "delivery.receipt.matches_manifest"),
+                culprit_model::locate_error!(DeliveryProblem::Integrity.error(), "delivery.receipt.matches_manifest"),
                 "delivery.receipt.matches_manifest",
             ),
             (
-                culprit_core::locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.deadline"),
+                culprit_model::locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.deadline"),
                 "delivery.operation.deadline",
             ),
         ] {
             let problem = match error.detail {
-                Some(culprit_core::ErrorDetail::Delivery(problem)) => problem,
+                Some(culprit_model::error::ErrorDetail::Delivery(problem)) => problem,
                 detail => panic!("missing delivery detail: {detail:?}"),
             };
             let mut record = delivery_error(Some("range"), &error);
@@ -606,7 +612,7 @@ mod tests {
         };
         assert_eq!(
             enrollment_gap(&gap),
-            culprit_core::message!(
+            culprit_model::message!(
                 "service.monitoring.unqualified",
                 target = "configured-target",
                 recipe = "native.baseline"
@@ -620,14 +626,14 @@ mod tests {
         let no_catalog = MonitoringGap { recipe_id: None, reason: MonitoringGapReason::Undeclared, ..gap };
         assert_eq!(
             enrollment_gap(&no_catalog),
-            culprit_core::message!("service.monitoring.undeclared", target = "configured-target")
+            culprit_model::message!("service.monitoring.undeclared", target = "configured-target")
         );
     }
     #[test]
     fn standard_monitoring_count_messages_cover_zero_one_and_many_through_the_actual_catalog() {
-        let singular = culprit_core::t!("service.monitoring.summary", automatic = "1", explicit = "1", gaps = "1");
+        let singular = culprit_model::t!("service.monitoring.summary", automatic = "1", explicit = "1", gaps = "1");
         assert_eq!(singular, "Standard monitoring: 1 enrolled source, 1 explicit schedule, 1 coverage gap.");
-        let plural = culprit_core::t!("service.monitoring.summary", automatic = "0", explicit = "2", gaps = "3");
+        let plural = culprit_model::t!("service.monitoring.summary", automatic = "0", explicit = "2", gaps = "3");
         assert_eq!(plural, "Standard monitoring: 0 enrolled sources, 2 explicit schedules, 3 coverage gaps.");
     }
 }

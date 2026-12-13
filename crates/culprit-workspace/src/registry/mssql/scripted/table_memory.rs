@@ -2,6 +2,8 @@ use super::*;
 use capture_budgets::table_memory as bounded_budget;
 use culprit_model::ErrorCode;
 use culprit_model::SourceState;
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use scripted::table_memory as rows;
 fn request() -> CollectionRequest {
     CollectionRequest {

@@ -46,7 +46,7 @@ pub(super) fn redact_namespaces(snapshot: &mut Snapshot, grammar: &GrammarProfil
 /// Setting values can contain arbitrary operator input. Keep measurements and
 /// known states. An unsupported value is missing evidence, never a new state
 /// for a check to interpret on replay.
-pub(super) fn redact_settings(snapshot: &mut Snapshot, profile: &crate::Profile) {
+pub(super) fn redact_settings(snapshot: &mut Snapshot, profile: &culprit_model::Profile) {
     if snapshot.settings.is_empty() {
         return;
     }

@@ -3,8 +3,14 @@ use std::sync::Arc;
 use culprit_check_kit::{Contributions, Scan};
 
 use super::{checks::BuiltinCheck, portable::ScanInputs};
-use crate::{Check, CheckEngines, CheckEvidence, CheckInfo, CheckPlans, EngineAccess, Finding, ResolvedSnapshot};
-use crate::{Result, SnapshotDraft as Snapshot};
+use crate::SnapshotDraft as Snapshot;
+use crate::{Check, CheckEngines, Finding, ResolvedSnapshot};
+use culprit_model::error::Result;
+use culprit_model::{
+    check_evidence::CheckEvidence,
+    engine_access::{CheckPlans, EngineAccess},
+    finding::CheckInfo,
+};
 
 /// One ordered registration for a Kit diagnosis or an embedding application’s extension.
 #[derive(Clone)]

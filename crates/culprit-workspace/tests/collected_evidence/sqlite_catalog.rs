@@ -1,10 +1,18 @@
 use super::Fixture;
 use culprit_core::{
-    CatalogObjectRef, DerivedContextIssue,
     retained_synthesis::collected_evidence::{analyze_catalog_originals_in, catalogs::CatalogContext},
     telemetry::*,
 };
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::{derived_diagnosis::DerivedContextIssue, finding::CatalogObjectRef};
+use culprit_model::{
+    derived_diagnosis::{DerivedCatalogTime, DerivedDisplayContext, DerivedInputRole},
+    error_detail::CollectionStop,
+    time::canonical_time,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream, derived_diagnosis::DerivedFindingScope,
+};
 use culprit_workspace::registry;
 use std::sync::Arc;
 
@@ -27,16 +35,16 @@ async fn selected_file_catalog_reopens_with_only_observed_structure() {
         .unwrap();
     drop(writer);
 
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
-    let owner = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
-    let provider = registry::provider(&culprit_core::ConnectionSpec {
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
+    let provider = registry::provider(&culprit_protocol::connection::ConnectionSpec {
         engine: Some(owner.id()),
         database: Some(path.to_string_lossy().into()),
         ..Default::default()
     })
     .unwrap();
     let scan = provider
-        .acquire("fixture", &culprit_core::SnapshotOptions::default())
+        .acquire("fixture", &culprit_model::snapshot_options::SnapshotOptions::default())
         .await
         .unwrap()
         .compose(owner, &roster)
@@ -145,9 +153,10 @@ async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
         .unwrap();
     drop(writer);
 
-    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
-    let provider = registry::provider(&culprit_core::ConnectionSpec {
-        engine: Some(culprit_core::engine_ids::SQLITE),
+    let roster =
+        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap());
+    let provider = registry::provider(&culprit_protocol::connection::ConnectionSpec {
+        engine: Some(culprit_portable_roster::engine_ids::SQLITE),
         database: Some(path.to_string_lossy().into()),
         ..Default::default()
     })
@@ -196,7 +205,7 @@ async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
 
     for (kind, archive, fixture) in archives {
         let section = culprit_workspace::collected_resources::catalog_section_in(&archive, &roster).unwrap();
-        assert_eq!(section.header.status, culprit_core::SectionStatus::Collected);
+        assert_eq!(section.header.status, culprit_model::SectionStatus::Collected);
         assert!(section.header.observed_rows.unwrap() > 0);
         let wire = serde_json::to_string(&culprit_model::presentation::section::public_generic(&section)).unwrap();
         for secret in ["private-body", "private-default", "details.sqlite", "CREATE TRIGGER"] {
@@ -221,7 +230,7 @@ async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
                 fixture.remove_first_row(TelemetryStream::OperationalSamples);
                 let read = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
                 let missing = culprit_workspace::collected_resources::catalog_section_in(&read, &roster).unwrap();
-                assert_eq!(missing.header.status, culprit_core::SectionStatus::Partial);
+                assert_eq!(missing.header.status, culprit_model::SectionStatus::Partial);
                 assert!(missing.body.entries.is_empty());
             }
             _ => unreachable!(),
@@ -229,7 +238,7 @@ async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
     }
 }
 
-fn assert_sequence_replay(archive: &culprit_core::evidence::EvidenceCapture, roster: Arc<culprit_core::Roster>) {
+fn assert_sequence_replay(archive: &culprit_core::evidence::EvidenceCapture, roster: Arc<culprit_model::Roster>) {
     use culprit_evidence::original_projection::OriginalProjection;
 
     let analyzer = culprit_workspace::ChecksSynthesizer::new_in(
@@ -259,9 +268,9 @@ async fn assert_local_catalog_matches_archive(
     kind: SnapshotDataset,
     fixture: &culprit_workspace::collector::analytical::test_support::LocalCaptureFixture,
     archive: &culprit_core::evidence::EvidenceCapture,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
 ) {
-    use culprit_core::limits::OperationGuard;
+    use culprit_model::limits::OperationGuard;
     use culprit_workspace::collector::{
         analytical::test_support::FIXTURE_ROUTE_GENERATION, outbox::CompletedCaptureBudget,
     };
@@ -272,7 +281,9 @@ async fn assert_local_catalog_matches_archive(
     let reader = OutboxCaptureReader::delivery(
         fixture.outbox.as_ref().unwrap().delivery(),
         CompletedCaptureBudget::default(),
-        std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap()),
+        std::sync::Arc::new(
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
+        ),
     )
     .unwrap();
     let analysis = if matches!(kind, SnapshotDataset::Objects | SnapshotDataset::Triggers) {

@@ -1,4 +1,5 @@
 use crate::telemetry::*;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
 fn view() -> MssqlIndexSnapshot {
     MssqlIndexSnapshot {
         parent_kind: MssqlIndexParentKind::IndexedView,
@@ -80,31 +81,32 @@ fn mixed_index_prefix_rejects_duplicate_keys_and_changed_native_parent_even_with
 }
 #[test]
 fn empty_partial_denied_and_combined_parent_prefix_counts_remain_distinct() {
-    let source = |state| crate::SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::INDEXES).expect("a valid source identifier"),
+    let source = |state| culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(culprit_model::coverage::sources::INDEXES)
+            .expect("a valid source identifier"),
         state,
         reason: None,
     };
     let catalog = MssqlIndexedViewCatalog {
-        source: source(crate::SourceState::Collected),
+        source: source(culprit_model::coverage::SourceState::Collected),
         retained_index_rows: Some(3),
         parent_prefix_complete: true,
         indexes: vec![view()],
     };
     assert!(catalog.is_valid());
     let mut partial = catalog.clone();
-    partial.source.state = crate::SourceState::Partial;
+    partial.source.state = culprit_model::coverage::SourceState::Partial;
     partial.parent_prefix_complete = false;
     assert!(partial.is_valid());
     let mut empty = partial.clone();
     empty.indexes.clear();
     empty.retained_index_rows = Some(0);
-    empty.source.state = crate::SourceState::Empty;
+    empty.source.state = culprit_model::coverage::SourceState::Empty;
     assert!(!empty.is_valid());
     empty.parent_prefix_complete = true;
     assert!(empty.is_valid());
     let mut denied = empty;
-    denied.source.state = crate::SourceState::Unavailable;
+    denied.source.state = culprit_model::coverage::SourceState::Unavailable;
     denied.parent_prefix_complete = false;
     denied.retained_index_rows = None;
     assert!(denied.is_valid());
@@ -115,11 +117,12 @@ fn empty_partial_denied_and_combined_parent_prefix_counts_remain_distinct() {
 
 #[test]
 fn saved_catalog_reason_preserves_original_bytes_until_explicit_reader_localization() {
-    let message = crate::message!("view.indexed_views.sharing_withheld");
-    let original = crate::i18n::scope("en", || MssqlIndexedViewCatalog {
-        source: crate::SourceOutcome {
-            source: crate::coverage::SourceId::parse(crate::source_id::INDEXES).expect("a valid source identifier"),
-            state: crate::SourceState::Partial,
+    let message = culprit_model::message!("view.indexed_views.sharing_withheld");
+    let original = culprit_model::i18n::scope("en", || MssqlIndexedViewCatalog {
+        source: culprit_model::coverage::SourceOutcome {
+            source: culprit_model::SourceId::parse(culprit_model::coverage::sources::INDEXES)
+                .expect("a valid source identifier"),
+            state: culprit_model::coverage::SourceState::Partial,
             reason: Some(message.clone().into()),
         },
         retained_index_rows: Some(1),
@@ -128,12 +131,13 @@ fn saved_catalog_reason_preserves_original_bytes_until_explicit_reader_localizat
     });
     assert!(original.is_valid());
     let bytes = serde_json::to_vec(&original).unwrap();
-    let digest_before = crate::telemetry::digest(&bytes);
-    let mut restored: MssqlIndexedViewCatalog = crate::i18n::scope("fr", || serde_json::from_slice(&bytes).unwrap());
+    let digest_before = culprit_model::plan::digest(&bytes);
+    let mut restored: MssqlIndexedViewCatalog =
+        culprit_model::i18n::scope("fr", || serde_json::from_slice(&bytes).unwrap());
     assert_eq!(restored, original);
     assert_eq!(serde_json::to_vec(&restored).unwrap(), bytes);
-    assert_eq!(crate::telemetry::digest(&serde_json::to_vec(&restored).unwrap()), digest_before);
-    crate::i18n::scope("fr", || restored.source.refresh_language());
+    assert_eq!(culprit_model::plan::digest(&serde_json::to_vec(&restored).unwrap()), digest_before);
+    culprit_model::i18n::scope("fr", || restored.source.refresh_language());
     assert_ne!(restored.source.reason_text(), original.source.reason_text());
     assert_eq!(restored.source.reason.as_ref().unwrap().source(), Some(&message));
     assert_eq!(restored.indexes, original.indexes);
@@ -145,6 +149,6 @@ fn saved_catalog_reason_preserves_original_bytes_until_explicit_reader_localizat
     assert_eq!(crate::facts::mssql::indexed_views(&snap).unwrap().source.reason_text(), Some(""));
     let stored = serde_json::to_vec(&snap).unwrap();
     let mut loaded: crate::SnapshotDraft = serde_json::from_slice(&stored).unwrap();
-    crate::i18n::scope("fr", || loaded.render_recorded_messages());
+    culprit_model::i18n::scope("fr", || loaded.render_recorded_messages());
     assert_eq!(crate::facts::mssql::indexed_views(&loaded).unwrap(), &restored);
 }

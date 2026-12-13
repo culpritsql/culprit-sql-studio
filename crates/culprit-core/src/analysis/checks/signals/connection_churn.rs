@@ -32,35 +32,42 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     ConnectionChurnDiagnosis::bind(CheckId::parse(ID).expect("declared check ID"), period)
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 
-fn connection_period(snapshot: &crate::SnapshotDraft, engine: Engine) -> Option<Option<crate::ConnectionOutcomeRate>> {
+fn connection_period(
+    snapshot: &crate::SnapshotDraft,
+    engine: Engine,
+) -> Option<Option<culprit_model::resources::ConnectionOutcomeRate>> {
     snapshot.pressure.as_ref()?.native.connection_outcomes.as_ref().map(|read| {
         if !snapshot.compare_target_namespace(&read.target).allows_comparison() {
             return None;
         }
-        read.rate_in(crate::ConnectionOutcomeMetricKind::SessionsEstablished, engine)
+        read.rate_in(culprit_model::resources::ConnectionOutcomeMetricKind::SessionsEstablished, engine)
     })
 }
 
 #[cfg(test)]
 mod native_period_tests {
     use super::{ConnectionChurnCheck, connection_period, t};
-    use crate::{Pressure, Severity, Signal, SignalUnit, SnapshotDraft as Snapshot};
+    use crate::{Pressure, SnapshotDraft as Snapshot};
     use culprit_model::SignalScope;
+    use culprit_model::{
+        Severity,
+        resources::{Signal, SignalUnit},
+    };
 
     fn snapshot() -> Snapshot {
         let read = crate::analysis::connection_outcomes::tests::snapshot(180000);
-        let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         snapshot.server.database = "fixture".into();
         snapshot.bind_identity(read.target.database().unwrap().clone());
         snapshot.pressure = Some(Pressure {
             base: culprit_model::resources::Pressure {
                 uptime_hours: Some(10000.0),
                 signals: vec![Signal::new(
-                    crate::signal_id::NEW_CONNECTIONS,
+                    culprit_model::resources::signal_id::NEW_CONNECTIONS,
                     "controlled-legacy-rate",
                     999.0,
                     SignalUnit::PerSecond,
@@ -77,7 +84,7 @@ mod native_period_tests {
     fn a_native_reset_period_controls_churn_without_a_server_age_or_completed_session_latency() {
         let mut snapshot = snapshot();
         snapshot.pressure.as_mut().unwrap().signals.push(Signal::new(
-            crate::signal_id::SESSION_LENGTH,
+            culprit_model::resources::signal_id::SESSION_LENGTH,
             "controlled-other-mean",
             60000.0,
             SignalUnit::Seconds,
@@ -103,7 +110,7 @@ mod native_period_tests {
             match change {
                 "reset" => {
                     for counter in &mut read.observations[0].counters.counters {
-                        counter.reset = crate::ResetMarker::Unknown;
+                        counter.reset = culprit_model::time::ResetMarker::Unknown;
                     }
                 }
                 "clock" => {
@@ -112,9 +119,9 @@ mod native_period_tests {
                 "header" => read.sources[0].records = 0,
                 "identity" => snapshot.identity = None,
                 "database" => snapshot.server.database = "other".into(),
-                "engine" => snapshot.server.engine = crate::engine_ids::MYSQL,
+                "engine" => snapshot.server.engine = culprit_portable_roster::engine_ids::MYSQL,
                 "incarnation" => {
-                    let crate::telemetry::CollectionTarget::Database(database) = &mut read.target else {
+                    let culprit_protocol::CollectionTarget::Database(database) = &mut read.target else {
                         unreachable!()
                     };
                     database.incarnation = Some("replacement-native-db".into());

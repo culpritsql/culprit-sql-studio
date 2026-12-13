@@ -1,9 +1,10 @@
 //! Explicit local originals enter the existing scan owner; ordinary scans never open an Outbox.
 use clap::Args;
-use culprit_core::{
-    Report, Result,
+use culprit_core::Report;
+use culprit_model::{
+    error::Result,
+    error_detail::{CollectionStop, DeliveryProblem},
     limits::OperationGuard,
-    telemetry::{CollectionStop, DeliveryProblem},
 };
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::outbox::CompletedCaptureBudget;
@@ -20,25 +21,25 @@ type ScanTask<'a> = Pin<Box<dyn Future<Output = Result<culprit_core::ProviderCal
 #[derive(Args, Default)]
 #[command(group(clap::ArgGroup::new("captured_original").multiple(false)))]
 pub(crate) struct CapturedScanArgs {
-    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_core::t!("view.source_overhead.intake"))]
+    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.source_overhead.intake"))]
     source_overhead_capture: Option<String>,
-    #[arg(long, value_name = "DIRECTORY", requires = "captured_original", help = culprit_core::t!("view.hyperscale_log_components.intake.outbox"))]
+    #[arg(long, value_name = "DIRECTORY", requires = "captured_original", help = culprit_model::t!("view.hyperscale_log_components.intake.outbox"))]
     evidence_outbox: Option<PathBuf>,
-    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_core::t!("view.numa_nodes.intake"))]
+    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.numa_nodes.intake"))]
     numa_nodes_capture: Option<String>,
-    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_core::t!("view.change_capture.history.intake"))]
+    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.change_capture.history.intake"))]
     cdc_capture: Option<String>,
-    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_core::t!("view.change_capture.history.intake"))]
+    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.change_capture.history.intake"))]
     change_feed_capture: Option<String>,
-    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_core::t!("cli.scan.captured_clerks.observation"))]
+    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_model::t!("cli.scan.captured_clerks.observation"))]
     memory_clerks_capture: Option<String>,
-    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_core::t!("view.hyperscale_log_components.intake.observation"))]
+    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_model::t!("view.hyperscale_log_components.intake.observation"))]
     hyperscale_log_components_capture: Option<String>,
-    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_core::t!("view.tempdb_metadata_memory.intake.observation"))]
+    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_model::t!("view.tempdb_metadata_memory.intake.observation"))]
     tempdb_metadata_memory_capture: Option<String>,
-    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_core::t!("view.pool_settings.intake.observation"))]
+    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.pool_settings.intake.observation"))]
     pool_settings_capture: Option<String>,
-    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_core::t!("view.mi_resources.intake"))]
+    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.mi_resources.intake"))]
     managed_instance_resources_capture: Option<String>,
 }
 

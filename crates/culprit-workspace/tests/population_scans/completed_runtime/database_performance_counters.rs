@@ -1,7 +1,15 @@
 //! Original database counter populations attach after the one native scan owner settles; no counter query is added.
+
 use super::*;
-use culprit_core::engine_ids;
 use culprit_core::{PerformanceCounterPopulation as Population, PerformanceCounterReport, Report};
+use culprit_model::{
+    coverage::SourceState,
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::{DatabaseIdentity, DatabaseLocation},
+    plan::digest,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_workspace::capture_fixtures::performance_counters::PerformanceCounterCase;
 use culprit_workspace::capture_fixtures::performance_counters::database::DatabasePerformanceCounterCase as Case;
 use culprit_workspace::capture_fixtures::performance_counters::database::database_performance_counter_evidence;
@@ -23,8 +31,8 @@ fn with_shared_counters() -> PopulationSnapshots {
         .collect();
     batch.requested.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(sets);
     batch.requested.sources.retain(|source| source.source != culprit_core::source_id::PERFORMANCE_COUNTERS);
-    batch.requested.sources.push(culprit_core::SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::PERFORMANCE_COUNTERS)
+    batch.requested.sources.push(culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(culprit_core::source_id::PERFORMANCE_COUNTERS)
             .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
@@ -61,7 +69,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(context.database_writable, Some(true));
     assert!(source.target.database().unwrap().incarnation.is_none(), "no global namespace is invented");
     assert_ne!(context.observed_from, report.snapshot.taken_at);
-    assert!(selected(report).limitations.contains(&culprit_core::t!("view.performance_counters.limit.historical")));
+    assert!(selected(report).limitations.contains(&culprit_model::t!("view.performance_counters.limit.historical")));
     assert_eq!(
         culprit_core::facts::mssql::database_performance_counters(
             report.evidence.as_ref().unwrap().collected.as_ref().unwrap()
@@ -230,7 +238,7 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
             culprit_core::facts::mssql::set_database_performance_counters(
                 &mut batch.requested,
                 Some(RecordedPerformanceCounters::Unavailable {
-                    reason: culprit_core::message!("view.performance_counters.invalid"),
+                    reason: culprit_model::message!("view.performance_counters.invalid"),
                 }),
             );
         }
@@ -240,7 +248,7 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
         let error =
             attach(&workspace, "shop", ScanAttachment::DATABASE_PERFORMANCE_COUNTERS, analysis).await.unwrap_err();
         if conflict {
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
         } else {
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
         }

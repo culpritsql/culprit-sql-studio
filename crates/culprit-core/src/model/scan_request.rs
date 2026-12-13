@@ -7,7 +7,7 @@ use culprit_model::{
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use ts_rs::TS;
 
-use crate::provider::SnapshotOptions;
+use culprit_model::snapshot_options::SnapshotOptions;
 
 #[derive(Serialize, Deserialize, TS)]
 pub(super) struct RecordedScanRequest {

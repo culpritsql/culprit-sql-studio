@@ -1,5 +1,5 @@
 //! Complete bounded serialization precedes stdout writes, so an output-limit failure never emits partial JSON.
-use culprit_core::{Result, t};
+use culprit_model::{error::Result, t};
 use serde::Serialize;
 use std::io::{self, Write};
 
@@ -23,7 +23,7 @@ pub(crate) fn presented_json(
 }
 
 /// Plans and window entries each select a registered owner during serialization.
-pub(crate) fn warehouse_json(value: &impl Serialize, limit: usize, roster: &culprit_core::Roster) -> Result<Vec<u8>> {
+pub(crate) fn warehouse_json(value: &impl Serialize, limit: usize, roster: &culprit_model::Roster) -> Result<Vec<u8>> {
     culprit_model::advice_sql::with_roster_presentation(roster, culprit_model::AdviceDisclosure::Redacted, || {
         json(value, limit)
     })
@@ -57,8 +57,8 @@ pub(crate) fn json(value: &impl Serialize, limit: usize) -> Result<Vec<u8>> {
     buffer.write_all(b"\n").map_err(|_| output_limit())?;
     Ok(buffer.bytes)
 }
-fn output_limit() -> culprit_core::Error {
-    culprit_core::Error::invalid(t!("evidence.cli.output_limit"))
+fn output_limit() -> culprit_model::error::Error {
+    culprit_model::error::Error::invalid(t!("evidence.cli.output_limit"))
 }
 
 #[cfg(test)]

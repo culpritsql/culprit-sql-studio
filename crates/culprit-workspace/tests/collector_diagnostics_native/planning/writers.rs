@@ -1,5 +1,10 @@
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{coverage::StateSourceCoverage, wait_resources::WaitResourceKind};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 use culprit_workspace::capture_fixtures::investigations::investigation_fixture;
 use culprit_workspace::capture_fixtures::page_writers::PageWriterCase;
 use culprit_workspace::capture_fixtures::page_writers::page_writer_fixture;

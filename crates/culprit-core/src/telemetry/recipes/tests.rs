@@ -35,7 +35,7 @@ fn registration_describes_actual_selection_scope_and_unqualified_cost_independen
     request.selection = CollectionSelection::plain_activity();
     request.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native"),
             native: NativeIdentity::new("instance"),
@@ -197,7 +197,7 @@ fn resource_pool_settings_do_not_overlap_ordinary_database_settings_or_accept_in
     request.selection = crate::facts::mssql::resource_pool_settings_selection();
     request.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("server"),
             native: NativeIdentity::new("process"),

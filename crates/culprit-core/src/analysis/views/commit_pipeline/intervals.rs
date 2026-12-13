@@ -1,9 +1,12 @@
 //! One bounded companion compares retained native counter epochs; no source work or query attribution.
 use super::{
     CommitPipelineCounter, CommitPipelineCounterKind, CommitPipelineIntervalGap, CommitPipelineIntervalIssue,
-    CommitPipelineReport, DiagnosticEvidenceRef, MAX_COMMIT_PIPELINE_FACTS, NativeCounterSet, NativeReadContext,
-    Original, Result, StateSourceCoverage, canonical_time,
+    CommitPipelineReport, MAX_COMMIT_PIPELINE_FACTS, Original,
 };
+use culprit_model::{
+    coverage::StateSourceCoverage, error::Result, native_counters::NativeCounterSet, time::canonical_time,
+};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext};
 use std::collections::BTreeMap;
 mod compare;
 mod points;
@@ -30,7 +33,7 @@ struct Frame<'a> {
 pub(super) fn append<'a>(
     originals: &'a [Original<'a>],
     report: &mut CommitPipelineReport,
-    owner: crate::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
 ) -> Result<()> {
     if report.stage.is_none() {
         return Ok(());

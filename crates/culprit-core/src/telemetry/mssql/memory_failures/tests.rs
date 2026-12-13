@@ -2,9 +2,9 @@ use super::super::{
     CollectionDescription, MAX_MEMORY_FAILURE_JSON_UTF16, MAX_MEMORY_FAILURE_OBSERVATIONS, MemoryFailureJsonDocument,
     MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation, SnapshotDataset,
 };
-use crate::MeasurementScope;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use culprit_model::MeasurementScope;
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
@@ -42,7 +42,7 @@ fn observation() -> MssqlOutOfMemoryObservation {
 
 fn resource(kind: SharedResourceKind) -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind,
         namespace: NativeIdentity::new("native-resource-namespace"),
         native: NativeIdentity::new("native-resource"),
@@ -62,7 +62,7 @@ fn snapshot(observations: Vec<MssqlOutOfMemoryObservation>) -> MemoryFailureSnap
 
 fn source(records: u32) -> CollectionDescription {
     CollectionDescription {
-        partition: crate::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: CollectionTarget::Shared(resource(SharedResourceKind::Instance)),
         source: crate::source_id::MEMORY_FAILURES.into(),
         continuity: SourceContinuity::Unverified,
@@ -313,7 +313,7 @@ fn hosting_scope_never_falls_back_to_the_selected_database() {
     assert!(!captured.is_valid());
     captured.scope = MeasurementScope::Pool;
     assert!(captured.is_valid());
-    captured.resource.as_mut().unwrap().engine = crate::engine_ids::POSTGRES;
+    captured.resource.as_mut().unwrap().engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(!captured.is_valid());
 }
 

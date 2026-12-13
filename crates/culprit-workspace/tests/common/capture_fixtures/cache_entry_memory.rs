@@ -1,15 +1,18 @@
 //! Synthetic, exactly selected native cache objects; no live ownership or cost qualification is claimed.
+use super::{
+    CacheEntryMemoryFocus, CacheEntryStatement, CacheKeyAttribute, CachedStatementContext, CollectionDescription,
+    MAX_CACHE_ENTRY_STATEMENTS, MssqlCacheEntryMemory, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
+};
+use crate::capture_fixtures::statement_grants::{StatementGrantCase, statement_grant_evidence};
 use culprit_core::source_id;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::ErrorCode;
-use {
-    super::{
-        CacheEntryMemoryFocus, CacheEntryStatement, CacheKeyAttribute, CachedStatementContext, CollectionDescription,
-        DefinitionPayload, MAX_CACHE_ENTRY_STATEMENTS, MssqlCacheEntryMemory, PayloadUnavailable, SnapshotDataset,
-        SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRange, TelemetryRecord,
-    },
-    crate::capture_fixtures::statement_grants::{StatementGrantCase, statement_grant_evidence},
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_protocol::TelemetryRange;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CacheEntryMemoryCase {
@@ -251,7 +254,7 @@ fn user_key(value: &str) -> CacheKeyAttribute {
 }
 
 fn statements(original: &CachedStatementContext, case: CacheEntryMemoryCase) -> Vec<CacheEntryStatement> {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let count = if case == CacheEntryMemoryCase::EightStatements { MAX_CACHE_ENTRY_STATEMENTS } else { 2 };
     let texts = (0..count)
         .map(|statement| {
@@ -285,7 +288,7 @@ fn statements(original: &CachedStatementContext, case: CacheEntryMemoryCase) -> 
             } else {
                 DefinitionPayload::sql_with_grammar(
                     &text,
-                    roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+                    roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
                 )
             };
             CacheEntryStatement { context, statement }

@@ -2,8 +2,14 @@
 
 use std::time::Duration;
 
-use culprit_core::analysis::QueryOrder;
-use culprit_core::{Category, Error, ErrorCode, Report, Result, Severity, SnapshotOptions, sql};
+use culprit_checks::query_ranking::QueryOrder;
+use culprit_core::{Report, sql};
+use culprit_model::{
+    Severity,
+    error::{Error, ErrorCode, Result},
+    finding::Category,
+    snapshot_options::SnapshotOptions,
+};
 use culprit_workspace::{
     AgentAccess, ApprovalOutcome,
     agent::{AgentConnections, AgentRead, AgentReadFailure, AgentRouteReadError},
@@ -55,7 +61,7 @@ const DATA_NOTE: &str =
 const RUN_ROWS: usize = 200;
 const RUN_TIMEOUT: Duration = Duration::from_secs(30);
 
-fn next_tool(tile: &culprit_core::Tile, profile: &culprit_core::Profile) -> Option<ToolId> {
+fn next_tool(tile: &culprit_core::Tile, profile: &culprit_model::Profile) -> Option<ToolId> {
     use culprit_core::dashboard::TileAction;
     Some(match tile.next_action(profile)? {
         TileAction::Compare => ToolId::WhatChanged,
@@ -201,10 +207,10 @@ fn window_minutes(window: Option<&str>, window_days: Option<u32>) -> ToolResult<
         .map(|resolved| resolved.map(WindowMinutes::minutes))
         .map_err(|error| match error {
             WindowResolutionError::Conflict => {
-                ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!("mcp.error.window_conflict")))
+                ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!("mcp.error.window_conflict")))
             }
             WindowResolutionError::Invalid(_) => {
-                ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!("mcp.error.invalid_arguments")))
+                ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!("mcp.error.invalid_arguments")))
             }
         })
 }
@@ -462,7 +468,7 @@ pub fn definitions(
     mode: crate::ToolMode,
     local_captures: bool,
     warehouse: bool,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
 ) -> Vec<Tool> {
     let mut tools = if mode == crate::ToolMode::Standard { native_definitions() } else { vec![] };
     tools.push(native_events::definition());
@@ -768,7 +774,7 @@ impl CulpritMcp {
         client: &'a str,
         tool: &'a str,
         call: ToolCall,
-        operation: Option<culprit_core::limits::OperationHandle>,
+        operation: Option<culprit_model::limits::OperationHandle>,
         provider_observation: Option<culprit_core::ProviderOperationObservation>,
         warehouse_cancellation: Option<culprit_read::cancellation::CollectionCancellation>,
     ) -> ToolTask<'a> {
@@ -802,8 +808,8 @@ impl CulpritMcp {
                 scan_route_tests::after_grant();
                 let defaults = SnapshotOptions::default();
                 let options = defaults.clone().with_window_minutes(window.unwrap_or(defaults.window_in_minutes()))?;
-                let observation =
-                    provider_observation.ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
+                let observation = provider_observation
+                    .ok_or_else(|| culprit_model::error_detail::DeliveryProblem::Integrity.error())?;
                 let (call, successor) = match source.scan(&options, observation).await {
                     Ok(result) => result,
                     Err(error) => {
@@ -870,8 +876,8 @@ impl CulpritMcp {
                         (None, None, Some(sql)) => PlanSelector::Sql(sql),
                         _ => {
                             return Err(ToolFailure::InvalidArguments(
-                                Error::invalid(culprit_core::t!("mcp.error.plan_insights_args"))
-                                    .with_hint(culprit_core::t!("mcp.error.plan_insights_args_hint")),
+                                Error::invalid(culprit_model::t!("mcp.error.plan_insights_args"))
+                                    .with_hint(culprit_model::t!("mcp.error.plan_insights_args_hint")),
                             ));
                         }
                     };
@@ -949,7 +955,7 @@ impl CulpritMcp {
             Some(ToolId::WhatChanged) => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: WhatChangedArgs| {
                     let request = culprit_workspace::changes::ChangeRequest {
-                        workload_population: a.workload_population.map(culprit_core::telemetry::NativeIdentity::new),
+                        workload_population: a.workload_population.map(culprit_model::identity::NativeIdentity::new),
                         since: a.since,
                         recent_hours: a.recent_hours,
                         min_executions: a.min_runs,
@@ -962,9 +968,9 @@ impl CulpritMcp {
                 let source = self.start_agent_read(&connections, &connection)?;
                 let policy = self.publication_sql(&source, &connection)?;
                 if !policy.allows_original() && request.workload_population.is_some() {
-                    return Err(culprit_core::Error::new(
-                        culprit_core::ErrorCode::PermissionDenied,
-                        culprit_core::message!("mcp.error.population_requires_query"),
+                    return Err(culprit_model::error::Error::new(
+                        culprit_model::error::ErrorCode::PermissionDenied,
+                        culprit_model::message!("mcp.error.population_requires_query"),
                     )
                     .into());
                 }
@@ -972,9 +978,9 @@ impl CulpritMcp {
                 let result = self.authorized_result(&source, &connection, result)?;
                 let policy = self.publication_sql(&source, &connection)?;
                 if !policy.allows_original() && request.workload_population.is_some() {
-                    return Err(culprit_core::Error::new(
-                        culprit_core::ErrorCode::PermissionDenied,
-                        culprit_core::message!("mcp.error.population_requires_query"),
+                    return Err(culprit_model::error::Error::new(
+                        culprit_model::error::ErrorCode::PermissionDenied,
+                        culprit_model::message!("mcp.error.population_requires_query"),
                     )
                     .into());
                 }
@@ -1193,7 +1199,7 @@ impl CulpritMcp {
                 let (a, window) = input.checked(with_window!(FindingArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let missing = missing_finding(&source, &a.connection, &a.id)
-                    .with_hint(culprit_core::t!("mcp.error.no_finding_hint"));
+                    .with_hint(culprit_model::t!("mcp.error.no_finding_hint"));
                 let result = source.select_report_finding(window, a.report_id.as_deref(), &a.id, missing);
                 self.publication_connection(&source, &a.connection)?;
                 let (mut report, index) = result
@@ -1594,15 +1600,15 @@ impl CulpritMcp {
                 self.roster().require(&source.engine())?,
                 text,
                 &[],
-                sql::reads_only_for_grammar,
+                culprit_model::sql::reads_only_for_grammar,
             )
         })();
         self.publication_connection(&source, name)?;
         let (statement, read_only) = statement?;
         require_query_grant(name, access)?;
         if !read_only {
-            return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("mcp.error.read_only"))
-                .with_hint(culprit_core::t!("mcp.error.read_only_hint"))
+            return Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("mcp.error.read_only"))
+                .with_hint(culprit_model::t!("mcp.error.read_only_hint"))
                 .into());
         }
         let approval =
@@ -1629,8 +1635,8 @@ impl CulpritMcp {
             return Err(error.into());
         }
         let result = result.map_err(|_| {
-            Error::new(ErrorCode::Timeout, culprit_core::t!("mcp.error.timeout"))
-                .with_hint(culprit_core::t!("mcp.error.timeout_hint"))
+            Error::new(ErrorCode::Timeout, culprit_model::t!("mcp.error.timeout"))
+                .with_hint(culprit_model::t!("mcp.error.timeout_hint"))
         })?;
         Ok(view::result_set(&result?))
     }
@@ -1648,8 +1654,8 @@ fn require_query_grant(name: &str, access: AgentAccess) -> Result<()> {
     if access == AgentAccess::Query {
         return Ok(());
     }
-    Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("mcp.error.agent_access_denied", name = name))
-        .with_hint(culprit_core::t!("mcp.error.agent_access_hint", access = access.label(), name = name)))
+    Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("mcp.error.agent_access_denied", name = name))
+        .with_hint(culprit_model::t!("mcp.error.agent_access_hint", access = access.label(), name = name)))
 }
 
 fn saved_report_error(name: &str, error: Error) -> Error {
@@ -1657,7 +1663,7 @@ fn saved_report_error(name: &str, error: Error) -> Error {
 }
 
 fn missing_finding(source: &AgentRead<'_>, connection: &str, id: &str) -> Error {
-    Error::not_found(culprit_core::t!(
+    Error::not_found(culprit_model::t!(
         "mcp.error.no_finding",
         id = source.access().selector_for_error(id),
         connection = connection
@@ -1665,22 +1671,22 @@ fn missing_finding(source: &AgentRead<'_>, connection: &str, id: &str) -> Error 
 }
 
 fn session_not_found(connection: &str) -> Error {
-    Error::not_found(culprit_core::message!("mcp.error.no_session", connection = connection))
+    Error::not_found(culprit_model::message!("mcp.error.no_session", connection = connection))
 }
 
 fn hidden_connection(name: &str) -> Error {
-    Error::not_found(culprit_core::t!("mcp.error.no_connection", name = name))
-        .with_hint(culprit_core::t!("mcp.error.no_connection_hint"))
+    Error::not_found(culprit_model::t!("mcp.error.no_connection", name = name))
+        .with_hint(culprit_model::t!("mcp.error.no_connection_hint"))
 }
 
 fn not_scanned(name: &str) -> Error {
-    Error::not_found(culprit_core::t!("mcp.error.not_scanned", name = name))
-        .with_hint(culprit_core::t!("mcp.error.not_scanned_hint"))
+    Error::not_found(culprit_model::t!("mcp.error.not_scanned", name = name))
+        .with_hint(culprit_model::t!("mcp.error.not_scanned_hint"))
 }
 
 fn unknown_tool(name: &str) -> Error {
-    Error::not_found(culprit_core::t!("mcp.error.unknown_tool", name = name))
-        .with_hint(culprit_core::t!("mcp.error.unknown_tool_hint"))
+    Error::not_found(culprit_model::t!("mcp.error.unknown_tool", name = name))
+        .with_hint(culprit_model::t!("mcp.error.unknown_tool_hint"))
 }
 
 #[cfg(test)]
@@ -1724,12 +1730,12 @@ mod tests {
     fn deadlocks_tile_next_tool_respects_engine_abilities() {
         let roster = culprit_portable_roster::builtin_roster();
         for (engine, expected) in [
-            (culprit_core::engine_ids::POSTGRES, Some("deadlocks")),
-            (culprit_core::engine_ids::MSSQL, Some("deadlocks")),
-            (culprit_core::engine_ids::MYSQL, Some("deadlocks")),
-            (culprit_core::engine_ids::CLICKHOUSE, None),
-            (culprit_core::engine_ids::YUGABYTE, None),
-            (culprit_core::engine_ids::SQLITE, None),
+            (culprit_portable_roster::engine_ids::POSTGRES, Some("deadlocks")),
+            (culprit_portable_roster::engine_ids::MSSQL, Some("deadlocks")),
+            (culprit_portable_roster::engine_ids::MYSQL, Some("deadlocks")),
+            (culprit_portable_roster::engine_ids::CLICKHOUSE, None),
+            (culprit_portable_roster::engine_ids::YUGABYTE, None),
+            (culprit_portable_roster::engine_ids::SQLITE, None),
         ] {
             let engine = roster.require(&engine).unwrap();
             let tile = culprit_core::Tile::new(TileKey::Deadlocks, culprit_core::TileStatus::Unavailable, "");
@@ -1740,18 +1746,20 @@ mod tests {
     #[test]
     fn a_window_reads_hours_or_days_but_not_both() {
         assert_eq!(window_minutes(Some("6h"), None).expect("hours"), Some(360));
-        assert_eq!(window_minutes(None, Some(2)).expect("days"), Some(2 * culprit_core::MINUTES_PER_DAY));
+        assert_eq!(window_minutes(None, Some(2)).expect("days"), Some(2 * culprit_model::window::MINUTES_PER_DAY));
         assert!(window_minutes(None, Some(400)).is_err(), "numeric window_days above 90d must be rejected");
         assert_eq!(window_minutes(None, None).expect("none"), None);
         assert!(window_minutes(Some("6h"), Some(2)).is_err());
         assert!(window_minutes(Some("six hours"), None).is_err());
-        for (days, expected) in [(1, culprit_core::MINUTES_PER_DAY), (90, culprit_core::MAX_WINDOW_MINUTES)] {
+        for (days, expected) in
+            [(1, culprit_model::window::MINUTES_PER_DAY), (90, culprit_model::window::MAX_WINDOW_MINUTES)]
+        {
             assert_eq!(window_minutes(None, Some(days)).expect("days"), Some(expected), "days={days}");
         }
         for rejected in [0, 91, u32::MAX] {
             assert!(window_minutes(None, Some(rejected)).is_err(), "days={rejected}");
         }
-        assert_eq!(window_minutes(Some("90d"), None).expect("90d"), Some(culprit_core::MAX_WINDOW_MINUTES));
+        assert_eq!(window_minutes(Some("90d"), None).expect("90d"), Some(culprit_model::window::MAX_WINDOW_MINUTES));
         for rejected in ["0m", "90d1m", "999999d"] {
             assert!(window_minutes(Some(rejected), None).is_err(), "window={rejected}");
         }
@@ -1809,8 +1817,8 @@ mod tests {
     #[test]
     fn engine_spec_declares_server_read_statement_allowlists() {
         let roster = culprit_portable_roster::builtin_roster();
-        let mssql = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().spec();
-        let postgres = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().spec();
+        let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().spec();
+        let postgres = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().spec();
         assert!(mssql.validates_statements_on_server());
         assert!(mssql.is_server_read_statement("XML SELECT"));
         assert!(!mssql.is_server_read_statement("SELECT INTO"));

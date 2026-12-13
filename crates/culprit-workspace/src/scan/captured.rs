@@ -3,11 +3,10 @@ mod mssql;
 mod mysql;
 
 use culprit_core::{
-    Result, SnapshotDraft as Snapshot,
-    telemetry::{
-        CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedOperationalRead, DeliveryProblem, memory_clerk_candidate,
-    },
+    SnapshotDraft as Snapshot,
+    telemetry::{CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedOperationalRead, memory_clerk_candidate},
 };
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
 
 pub(crate) enum CapturedScanEvidence {
     Multiple(Vec<Self>),
@@ -99,11 +98,11 @@ impl CapturedScanEvidence {
     }
     pub(crate) fn database_performance_counters(
         read: Box<CapturedOperationalRead>,
-        owner: culprit_core::ResolvedEngine,
+        owner: culprit_model::ResolvedEngine,
     ) -> Result<Self> {
         culprit_core::analysis::performance_counters::explain_database_captured(
             &read,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
         )?;
         Ok(Self::DatabasePerformanceCounters(read))
     }

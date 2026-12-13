@@ -1,11 +1,12 @@
 //! PostgreSQL reports which holders constrain tuple visibility and how far their XIDs trail the current one.
-use crate::CleanupHolder;
 use crate::telemetry::{
-    CLEANUP_ATTENTION_AGE_SECONDS, CLEANUP_SLOT_ATTENTION_XIDS, CleanupHorizon, CollectionDescription,
-    DiagnosticOriginalCondition, DiagnosticOriginalRow, MAX_RETENTION_HOLDERS, ProviderIncident, RetentionCoverage,
-    RetentionObservation, StateSnapshotDescription, TelemetryRecord,
+    CLEANUP_SLOT_ATTENTION_XIDS, CleanupHorizon, CollectionDescription, DiagnosticOriginalCondition,
+    DiagnosticOriginalRow, MAX_RETENTION_HOLDERS, ProviderIncident, RetentionCoverage, RetentionObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::ObservationBounds;
+use culprit_model::resources::CLEANUP_ATTENTION_AGE_SECONDS;
+use culprit_model::resources::CleanupHolder;
 use culprit_model::{i18n::Message, message};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,7 +15,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct PostgresCleanupPin {
     pub holder: CleanupHolder,
     pub name: String,

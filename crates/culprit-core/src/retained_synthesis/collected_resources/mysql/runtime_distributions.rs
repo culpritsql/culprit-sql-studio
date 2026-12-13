@@ -25,7 +25,7 @@ pub fn runtime_distributions(capture: &EvidenceCapture) -> Result<CollectedRunti
     let report = culprit_core::analysis::runtime_distributions::explain(&observations, &sources)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedRuntimeDistributionAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }

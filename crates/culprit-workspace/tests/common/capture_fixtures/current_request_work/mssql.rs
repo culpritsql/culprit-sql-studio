@@ -1,18 +1,25 @@
 //! Same canonical current-request family, native SQL Server counters and independent cache context.
 use super::{
-    ActivityScopeBasis, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection,
-    CollectionSubject, CurrentRequestWorkProfile, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord, FROM,
-    FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, NativeActivityIdentity, NativeIdentity,
-    PARENT_AT, SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord, UNTIL, digest,
+    CollectionDescription, CollectionRequest, CollectionSelection, CurrentRequestWorkProfile, ExportedRecord, FROM,
+    FocusedRequestResult, PARENT_AT, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    UNTIL,
 };
 use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
 use culprit_core::telemetry::MssqlCurrentRequestWorkObservation;
 use culprit_core::telemetry::{
     CachedStatementContext, CachedStatementIdentity, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan,
-    MssqlCurrentRequestWork, StatementOrigin, mssql_request_statement_identity,
+    MssqlCurrentRequestWork, mssql_request_statement_identity,
 };
 use culprit_model::CaptureIdentity;
+use culprit_model::workload::StatementOrigin;
+use culprit_model::{
+    ActivityScopeBasis, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::{FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
+    plan::{DefinitionPayload, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};
 #[derive(Clone, Copy)]
 pub enum MssqlWorkCase {
     Observed,
@@ -39,7 +46,7 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
     focus.original.statement_identity = Some(focus.statement_identity.clone());
     focus.original.statement = DefinitionPayload::sql_with_grammar(
         "SELECT id FROM dbo.items WHERE secret='private-current-request-secret'",
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
     focus.original.database = Some(focus.target.database().unwrap().database.clone());
     focus.original.scope = ActivityScopeBasis::RequestDatabase;
@@ -97,7 +104,7 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
             context: Box::new(cache),
             plan: culprit_core::telemetry::plan_in(
                 r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-current-request-secret'" /></Statements></Batch></BatchSequence></ShowPlanXML>"#,
-                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().plan_policy(),
+                roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().plan_policy(),
             ),
         },
     };

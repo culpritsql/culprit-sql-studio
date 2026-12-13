@@ -1,11 +1,9 @@
-use crate::finding::{CheckInfo, Finding};
-use crate::{EngineAccess, EngineId, Roster, engines::CheckSupport, model::SnapshotDraft as Snapshot};
+use crate::finding::Finding;
+use crate::model::SnapshotDraft as Snapshot;
+use culprit_model::finding::CheckInfo;
+use culprit_model::{CheckSupport, EngineId, Roster, engine_access::EngineAccess};
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::{
-    check_evidence::{CheckAssessment, CheckEvidence, CheckStatus},
-    engine_access::CheckPlans,
-};
+use culprit_model::{check_evidence::CheckEvidence, engine_access::CheckPlans};
 
 /// The check catalog for the caller's admitted engines.
 #[derive(Clone, Copy)]
@@ -47,7 +45,7 @@ pub trait Check: Send + Sync {
     }
     /// Embedders can declare positive evidence too. Existing plugins still run, without claiming a negative result.
     fn evidence_in(&self, _snapshot: &Snapshot, _engine: EngineAccess) -> CheckEvidence {
-        CheckEvidence::Insufficient(crate::t!("evidence.undeclared"))
+        CheckEvidence::Insufficient(culprit_model::t!("evidence.undeclared"))
     }
 }
 
@@ -72,7 +70,7 @@ pub trait Diagnosis: Send + Sync {
     }
     /// See [`Check::evidence_in`].
     fn evidence_in(&self, _snapshot: &Snapshot, _engine: EngineAccess) -> CheckEvidence {
-        CheckEvidence::Insufficient(crate::t!("evidence.undeclared"))
+        CheckEvidence::Insufficient(culprit_model::t!("evidence.undeclared"))
     }
 }
 

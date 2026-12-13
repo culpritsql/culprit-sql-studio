@@ -1,11 +1,13 @@
 //! Shared controlled original corpus; every consumer still commits/reads canonical receipts and EOF itself.
 use super::{
-    ActivityCensusRead, ActivityObservation, ActivityPopulation, CollectionDescription, CollectionStop,
-    MssqlIdleSessionConnection, SessionCensusCase, SessionNativeContext, SourceObservation, StateSourceCoverage,
-    TelemetryRecord, current_request, session_census_evidence,
+    ActivityCensusRead, ActivityObservation, CollectionDescription, MssqlIdleSessionConnection, SessionCensusCase,
+    SessionNativeContext, SourceObservation, TelemetryRecord, current_request, session_census_evidence,
 };
-use culprit_core::telemetry::{MssqlSessionContext, digest};
+use culprit_core::telemetry::MssqlSessionContext;
+use culprit_model::plan::digest;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
+use culprit_protocol::ActivityPopulation;
 use culprit_protocol::SourcePartition;
 
 #[derive(Clone, Copy, Debug)]
@@ -54,7 +56,7 @@ pub fn recent_client_evidence(case: RecentClientCase) -> (CollectionDescription,
     let epoch = digest(b"controlled-recent-client-native-process-and-database-epoch");
     source.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("controlled-recent-client-native-machine"),
             native: NativeIdentity::new("controlled-recent-client-native-instance"),

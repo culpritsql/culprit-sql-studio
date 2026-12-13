@@ -1,20 +1,23 @@
 //! Controlled original MI history; this corpus executes no SQL and claims no live platform or cost proof.
-use {
-    super::{
-        CollectionDescription, CollectionStop, CollectionTarget, ExportedRecord,
-        MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MssqlCatalogAvailability, MssqlManagedInstanceResourceHistory,
-        MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample, NativeIdentity, NativeReadContext,
-        ResourceSampleRecord, SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourceObservation,
-        SourcePartition, StateSourceCoverage, TelemetryRecord,
-    },
-    crate::capture_fixtures::fixture,
+use super::{
+    CollectionDescription, ExportedRecord, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MssqlCatalogAvailability,
+    MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
+    ResourceSampleRecord, SourceObservation, TelemetryRecord,
 };
+use crate::capture_fixtures::fixture;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::SourceContinuity,
+};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();
     let available = MssqlCatalogAvailability::Available;
     let owner = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-current-machine"),
         native: NativeIdentity::new("private-current-instance"),

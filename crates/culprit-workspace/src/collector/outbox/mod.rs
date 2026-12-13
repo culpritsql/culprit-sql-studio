@@ -1,4 +1,14 @@
 //! One local owner, immutable capture artifacts and a transactional commit boundary.
+
+use culprit_model::{
+    CaptureIdentity,
+    error_detail::{DeliveryProblem, OutboxProblem},
+    plan::digest,
+};
+use culprit_protocol::{
+    CapturedRange, CollectionStatus, OutboxCaptureState, OutboxLimits, OutboxRecovery, OutboxReplay,
+    RecoveredQuarantine, SourceWorkState, TelemetryStream,
+};
 mod archive;
 mod completed_blocking;
 pub use completed_blocking::{CompletedActivity, CompletedBlocking};

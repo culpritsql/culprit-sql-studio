@@ -1,6 +1,9 @@
-use culprit_core::actual::page_server_io::{PlanPageServerIoBuilder, PlanPageServerThread};
-use culprit_core::{AnyNativePlan, MssqlPlanFacts, Plan, PlanKind, Unit};
-use culprit_core::{PlanPageServerIo, t};
+use culprit_model::t;
+use culprit_model::{Unit, plan::PlanKind};
+use culprit_mssql_portable::plan::MssqlPlanFacts;
+use culprit_mssql_portable::plan::page_server_io::PlanPageServerIo;
+use culprit_mssql_portable::plan::page_server_io::{PlanPageServerIoBuilder, PlanPageServerThread};
+use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan};
 
 fn plan() -> Plan {
     let fixture = super::fixture_plan();

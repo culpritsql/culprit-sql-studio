@@ -1,16 +1,15 @@
 //! Own independent recorded families and their existing append/sharing policy without combining native evidence.
 use super::{MssqlChangeCaptureFamily, valid_change_capture_header};
-use crate::Result;
-use crate::telemetry::{
-    CapturedOperationalRead, DeliveryProblem, RecordedOperationalRead, append_recorded_operational_read,
-};
+use crate::telemetry::{CapturedOperationalRead, RecordedOperationalRead, append_recorded_operational_read};
+use culprit_model::error::Result;
+use culprit_model::error_detail::DeliveryProblem;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct RecordedChangeCaptureHistories {
     cdc: Vec<RecordedOperationalRead>,
     change_feed: Vec<RecordedOperationalRead>,
@@ -38,7 +37,7 @@ impl RecordedChangeCaptureHistories {
     pub(crate) fn withdraw_for_sharing(&mut self) {
         for recorded in self.cdc.iter_mut().chain(&mut self.change_feed) {
             *recorded = RecordedOperationalRead::Unavailable {
-                reason: crate::message!("view.change_capture.history.sharing_withheld"),
+                reason: culprit_model::message!("view.change_capture.history.sharing_withheld"),
             };
         }
     }

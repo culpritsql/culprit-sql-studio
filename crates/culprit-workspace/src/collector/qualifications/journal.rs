@@ -1,10 +1,13 @@
 //! Issuance association and its independent artifact pin commit atomically in the existing private journal.
+
 use super::*;
 use crate::collector::outbox::{
     Files, RevisionAuthority, records::qualifications as bindings, repository as capture_journal,
 };
 use bindings::MAX_BINDING_BYTES;
+use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
+use culprit_protocol::{OutboxCaptureState, SourceWorkState};
 
 impl Files {
     pub(super) fn install_qualification(

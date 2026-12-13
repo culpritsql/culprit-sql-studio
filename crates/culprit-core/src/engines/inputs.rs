@@ -2,13 +2,16 @@
 use culprit_model::roster::{admit_claims, collect_claims};
 use std::borrow::Borrow;
 
-use crate::{ConnectionSpec, EngineId, Error, ResolveResult, ResolvedEngine, Result, Roster, t};
-use crate::{Report, ResolvedServer, SnapshotDraft as Snapshot};
+use crate::{Report, SnapshotDraft as Snapshot};
+use culprit_model::ResolvedServer;
+use culprit_model::{
+    EngineId, ResolveResult, ResolvedEngine, Roster,
+    error::{Error, Result},
+    t,
+};
+use culprit_protocol::connection::ConnectionSpec;
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::engine_access::EngineAccess;
-
-pub type PlanView<'a> = culprit_model::engine_access::PlanView<'a, crate::AnyNativePlan>;
+pub type PlanView<'a> = culprit_model::engine_access::PlanView<'a, culprit_portable_roster::AnyNativePlan>;
 
 pub struct ResolvedConnection<'a> {
     wire: &'a ConnectionSpec,
@@ -132,7 +135,7 @@ impl<'a> ResolvedReport<'a> {
         let engine = roster.resolve(&wire.snapshot.server.engine)?;
         admit_children(claims, engine.id(), roster)?;
         if wire.findings.iter().any(|finding| finding.validate_messages().is_err()) {
-            return Err(crate::EngineRefusal::InvalidSource);
+            return Err(culprit_model::EngineRefusal::InvalidSource);
         }
         Ok(Self {
             wire,
@@ -185,17 +188,22 @@ pub(super) fn invalid_source() -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{EngineAccess, Report, ResolvedReport, ResolvedServer, ResolvedSnapshot, Snapshot};
-    use crate::{BaselinePurpose, BaselineReference, EngineRefusal, ReportEvidence, ScanReference};
+    use super::{Report, ResolvedReport, ResolvedServer, ResolvedSnapshot, Snapshot};
+    use crate::ReportEvidence;
+    use culprit_model::engine_access::EngineAccess;
+    use culprit_model::{
+        EngineRefusal,
+        identity::{BaselinePurpose, BaselineReference, ScanReference},
+    };
 
     #[test]
     fn admitted_access_keeps_its_owner_and_profile_after_prepare() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
-        let engine = roster.resolve(&crate::engine_ids::SQLITE).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+        let engine = roster.resolve(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
         let mut access = EngineAccess::admitted(engine);
-        assert!(access.after_prepare(crate::engine_ids::POSTGRES).is_err());
-        assert_eq!(access.id(), crate::engine_ids::SQLITE);
-        access.after_prepare(crate::engine_ids::SQLITE).unwrap();
+        assert!(access.after_prepare(culprit_portable_roster::engine_ids::POSTGRES).is_err());
+        assert_eq!(access.id(), culprit_portable_roster::engine_ids::SQLITE);
+        access.after_prepare(culprit_portable_roster::engine_ids::SQLITE).unwrap();
         assert!(std::ptr::eq(access.resolved().spec(), engine.spec()));
     }
 
@@ -203,8 +211,8 @@ mod tests {
     fn report_pair_checks_the_wire_identity_and_uses_its_roster() {
         let report: Report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
         let full = culprit_portable_roster::builtin_roster();
-        let pg = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-        let sqlite = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+        let pg = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+        let sqlite = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
         let view = ResolvedReport::resolve(&report, &full).unwrap();
         assert_eq!(view.snapshot().server().engine().id(), report.snapshot.server.engine);
         assert!(std::ptr::eq(view.wire(), &report));
@@ -216,7 +224,7 @@ mod tests {
             ResolvedReport::resolve(&report, &sqlite).err(),
             Some(EngineRefusal::UnknownEngine { tag: "postgres".into() })
         );
-        let other = sqlite.resolve(&crate::engine_ids::SQLITE).unwrap();
+        let other = sqlite.resolve(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
         assert!(ResolvedSnapshot::open(&report.snapshot, &pg, other).is_err());
         assert!(ResolvedServer::open(&report.snapshot.server, other).is_err());
     }
@@ -226,8 +234,8 @@ mod tests {
         let mut report: Report =
             serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
         let mysql: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
-        let refusal = roster.resolve(&crate::engine_ids::MYSQL).unwrap_err();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+        let refusal = roster.resolve(&culprit_portable_roster::engine_ids::MYSQL).unwrap_err();
         report.evidence = Some(ReportEvidence {
             input: Box::new(report.snapshot.clone()),
             collected: None,
@@ -237,7 +245,10 @@ mod tests {
 
         let mut prepared = report.clone();
         prepared.snapshot.identity = Some(mysql.database_identity());
-        assert_eq!(ResolvedReport::resolve(&prepared, &roster).err(), Some(crate::EngineRefusal::InvalidSource));
+        assert_eq!(
+            ResolvedReport::resolve(&prepared, &roster).err(),
+            Some(culprit_model::EngineRefusal::InvalidSource)
+        );
         let mut retained = report.clone();
         *retained.evidence.as_mut().unwrap().input = mysql.clone();
         let mut collected = report.clone();

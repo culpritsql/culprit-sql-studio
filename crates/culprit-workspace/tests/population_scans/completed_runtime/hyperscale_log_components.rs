@@ -1,6 +1,13 @@
 //! Original component captures use the existing verified local reader and one normal scan owner.
+
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::DatabaseLocation,
+    plan::digest,
+};
+use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourceShutdown};
 use culprit_workspace::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
 
 async fn capture(case: usize) -> Captured {
@@ -124,7 +131,9 @@ async fn unproven_or_contradictory_current_database_cannot_receive_historical_co
             "unknown" => batch.requested.identity.as_mut().unwrap().incarnation = None,
             "foreign" => batch.requested.identity.as_mut().unwrap().incarnation = Some("replacement-database".into()),
             "missing" => batch.requested.identity = None,
-            "engine" => batch.requested.identity.as_mut().unwrap().engine = culprit_core::engine_ids::POSTGRES,
+            "engine" => {
+                batch.requested.identity.as_mut().unwrap().engine = culprit_portable_roster::engine_ids::POSTGRES
+            }
             "identity-label" => batch.requested.identity.as_mut().unwrap().database = "wrong-database".into(),
             _ => unreachable!(),
         }
@@ -178,7 +187,7 @@ async fn an_existing_requested_component_population_is_never_overwritten() {
     })
     .await
     .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
 }

@@ -3,7 +3,7 @@ use crate::telemetry::*;
 use culprit_evidence::reader_contract::archive::{ArchiveDomain, ArchiveSource, ArchivedRow};
 
 pub trait NativeCaptureRows {
-    fn derived_description(&self) -> Option<&crate::DerivedDiagnosisDescription>;
+    fn derived_description(&self) -> Option<&culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription>;
     fn derived_incidents(&self) -> impl Iterator<Item = &crate::DerivedIncident>;
     fn derived_findings(&self) -> impl Iterator<Item = &crate::DerivedFinding>;
     fn collector_connections(&self) -> impl Iterator<Item = &CollectorConnectionObservation>;
@@ -13,7 +13,7 @@ pub trait NativeCaptureRows {
 impl NativeCaptureRows for EvidenceCapture {
     /// The authenticated original synthesis header, including declared counts, independent clocks and output
     /// coverage. It describes the source capture, not which families this caller selected or completely read.
-    fn derived_description(&self) -> Option<&crate::DerivedDiagnosisDescription> {
+    fn derived_description(&self) -> Option<&culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription> {
         self.source().diagnosis()
     }
     /// Successfully verified selected rows only. Empty iteration does not establish evaluated-empty output;

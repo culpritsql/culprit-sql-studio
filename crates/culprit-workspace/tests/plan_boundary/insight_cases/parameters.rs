@@ -1,7 +1,13 @@
-use culprit_core::engines::ids;
+use culprit_model::{
+    PortablePlanRule, Severity, format,
+    plan::{NodeKind, PlanKind},
+    t,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
-use culprit_core::plan_facts::{
+use culprit_model::plan::facts::{
     PlanParameter, PlanParameterComparison as Comparison, PlanParameterContext, PlanParameterIssue,
     PlanParameterValueState as State,
 };
@@ -160,7 +166,7 @@ fn duplicate_names_cannot_gain_comparison_authority_from_an_in_memory_or_saved_p
     let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(
         culprit_core::engines::PlanView::resolve(&plan, &roster).err(),
-        Some(culprit_core::EngineRefusal::InvalidSource),
+        Some(culprit_model::EngineRefusal::InvalidSource),
         "duplicate names with comparison claims are refused before advice"
     );
     let saved: Plan = serde_json::from_value(serde_json::to_value(&plan).unwrap()).unwrap();
@@ -206,7 +212,7 @@ fn redaction_that_withholds_an_invalid_parameter_name_also_withholds_its_compari
     let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(
         culprit_core::engines::PlanView::resolve(&plan, &roster).err(),
-        Some(culprit_core::EngineRefusal::InvalidSource),
+        Some(culprit_model::EngineRefusal::InvalidSource),
     );
     let mut redacted = plan.clone();
     let policy = roster.require(&plan.engine).unwrap().plan_policy();
@@ -220,7 +226,7 @@ fn redaction_that_withholds_an_invalid_parameter_name_also_withholds_its_compari
 }
 
 fn parameterized_seek() -> Plan {
-    use culprit_core::plan_facts::{PlanAccessRows, PlanParameterUse, PlanParameterUseKind};
+    use culprit_model::plan::facts::{PlanAccessRows, PlanParameterUse, PlanParameterUseKind};
     let mut plan = recorded_plan();
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.kind = NodeKind::Seek;
@@ -322,9 +328,9 @@ fn healthy_unbound_ambiguous_parallel_or_incomplete_access_never_acquires_parame
                 context.issues.push(PlanParameterIssue::UseLimit);
             }
             "relational-input" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
-                plan.root.facts_mut().relational_input = Some(culprit_core::plan_facts::RelationalInput {
-                    kind: culprit_core::plan_facts::RelationalInputKind::Unknown,
-                    provenance: culprit_core::plan_facts::RelationalInputProvenance::Unresolved,
+                plan.root.facts_mut().relational_input = Some(culprit_model::plan::facts::RelationalInput {
+                    kind: culprit_model::plan::facts::RelationalInputKind::Unknown,
+                    provenance: culprit_model::plan::facts::RelationalInputProvenance::Unresolved,
                 })
             }),
             _ => unreachable!(),

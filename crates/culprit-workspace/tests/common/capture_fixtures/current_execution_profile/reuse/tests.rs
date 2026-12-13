@@ -1,14 +1,15 @@
 use super::{
-    DiagnosticAnalysisIssue, ExecutionProfileCase, ExportedRecord, SourceReadExecutionScope, SourceReadQuestion,
-    SourceReadStageState, TelemetryRecord, current_execution_profile_context_reuse_fixture,
-    current_execution_profile_fixture, finish,
+    ExecutionProfileCase, ExportedRecord, SourceReadExecutionScope, SourceReadQuestion, SourceReadStageState,
+    TelemetryRecord, current_execution_profile_context_reuse_fixture, current_execution_profile_fixture, finish,
 };
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::telemetry::{
-    DefinitionPayload, DiagnosticEpisode, DiagnosticFocus, ExecutionProfileAvailability, MssqlCurrentRequestPlan,
-    MssqlExecutionOperators, MssqlExecutionProfiles, PayloadUnavailable, SourceReadStage,
+    DiagnosticEpisode, DiagnosticFocus, ExecutionProfileAvailability, MssqlCurrentRequestPlan, MssqlExecutionOperators,
+    MssqlExecutionProfiles, SourceReadStage,
 };
 use culprit_core::telemetry::{DiagnosticFocusPlan, SourceReadStages};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 
 fn retained(episode: &DiagnosticEpisode) -> &SourceReadStage {
     episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).unwrap()

@@ -1,13 +1,18 @@
 //! One original MariaDB node corpus for all offline consumers, without a provider/native qualification claim.
 use super::{
-    CaptureIdentity, CollectionDescription, CollectionTarget, ExportedRecord, MARIADB_GALERA_FIELDS,
-    MariadbGaleraMetadata, MariadbGaleraPoint, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, galera_context,
+    CollectionDescription, ExportedRecord, MARIADB_GALERA_FIELDS, MariadbGaleraMetadata, MariadbGaleraPoint,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, galera_context,
 };
 use culprit_core::telemetry::MARIADB_GALERA_SOURCE;
 use culprit_core::telemetry::MysqlDataset;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::SourceContinuity,
+};
 use culprit_model::{ErrorCode, SourceState};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GaleraCase {
     Queued,
@@ -40,7 +45,7 @@ impl GaleraCase {
 pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();
     let instance = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MYSQL,
+        engine: culprit_portable_roster::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("mariadb-server-uid"),
         native: NativeIdentity::new("iFL88RG7XPipmQ5HOnA9iLqJw6w="),

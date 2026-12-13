@@ -3,9 +3,11 @@
 use std::{collections::BTreeMap, fmt::Write};
 
 use culprit_core::{
-    NodeResource, NodeResources, QueryTermination, ResolvedSnapshot, SnapshotDraft, TerminationHistory, engine_ids,
-    facts::yugabyte, format, source_id, t, wire_name,
+    NodeResource, NodeResources, QueryTermination, ResolvedSnapshot, SnapshotDraft, TerminationHistory,
+    facts::yugabyte, source_id,
 };
+use culprit_model::{format, t, wire_name};
+use culprit_portable_roster::engine_ids;
 use serde_json::{Value, json};
 
 const DISPLAY_ROWS: usize = 12;

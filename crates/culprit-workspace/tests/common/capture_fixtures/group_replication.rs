@@ -1,15 +1,22 @@
 //! One exact original group/member corpus drives SDK, stores and local consumers without a provider.
 use super::{
-    CaptureIdentity, CollectionDescription, CollectionStop, CollectionTarget, ExportedRecord, MysqlGroupMember,
-    MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics, NativeIdentity,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, group_replication_context,
+    CollectionDescription, ExportedRecord, MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
+    MysqlGroupStatistics, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    group_replication_context,
 };
 use culprit_core::telemetry::MysqlDataset;
 use culprit_core::telemetry::{
     MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE,
 };
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::SourceContinuity,
+};
 use culprit_model::{ErrorCode, SourceState};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroupReplicationCase {
     Queued,
@@ -46,7 +53,7 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
     let group = "aaaaaaaa-0000-4000-8000-000000000001";
     let member = "bbbbbbbb-0000-4000-8000-000000000002";
     let instance = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MYSQL,
+        engine: culprit_portable_roster::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("mysql-server").qualified("server_uuid", member),
         native: NativeIdentity::new(member),

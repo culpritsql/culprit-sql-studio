@@ -1,11 +1,13 @@
+use super::{
+    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TaskRequestCheck,
+    TaskRequestState, TaskSpaceIdentity, TaskSpaceObservation, TelemetryRecord,
+};
+use crate::capture_fixtures::{activity_sample, assert_operational_capture, fixture};
 use culprit_core::telemetry::MssqlDataset;
-use {
-    super::{
-        CollectionDescription, DefinitionPayload, NativeIdentity, PayloadUnavailable, SnapshotDataset,
-        SourceObservation, StateSnapshotDescription, StateSourceCoverage, TaskRequestCheck, TaskRequestState,
-        TaskSpaceIdentity, TaskSpaceObservation, TelemetryRecord,
-    },
-    crate::capture_fixtures::{activity_sample, assert_operational_capture, fixture},
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
 };
 
 /// One native task point per execution context. Counter sizes, SQL and later check outcomes never form identity.
@@ -84,11 +86,11 @@ fn unassigned_observation(execution: &str) -> TaskSpaceObservation {
 }
 
 fn observation(execution: &str) -> TaskSpaceObservation {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut request = activity_sample();
     request.statement = DefinitionPayload::sql_with_grammar(
         "SELECT note FROM dbo.orders WHERE id=9264",
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
     request.statement_identity = Some(NativeIdentity::new("native-task-sql-handle"));
     TaskSpaceObservation {

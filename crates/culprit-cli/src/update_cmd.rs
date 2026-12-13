@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::Args;
-use culprit_core::{Error, ErrorCode, Result, t};
+use culprit_model::{
+    error::{Error, ErrorCode, Result},
+    t,
+};
 use serde_json::{Value, json};
 
 use crate::output::{Format, Out};
@@ -336,7 +339,7 @@ fn version_of(text: &str) -> Result<Version> {
 
 pub async fn run(args: UpdateArgs, out: &Out) -> Result<u8> {
     let json = out.format() == Format::Json;
-    let language = culprit_core::i18n::LanguageContext::current();
+    let language = culprit_model::i18n::LanguageContext::current();
     let outcome = tokio::task::spawn_blocking(move || language.run(|| update(args.check)))
         .await
         .map_err(|e| Error::internal(e.to_string()))??;
@@ -472,6 +475,11 @@ fn download_verified_binary(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        error::{Error, ErrorCode},
+        t,
+    };
+
     use super::*;
 
     // Signed with a throwaway key using the pinned `tauri signer sign --app-version 1.2.3`.

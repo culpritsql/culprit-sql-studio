@@ -1,12 +1,11 @@
 //! Capture and presentation adapters for the built-in plan roster.
 
-use crate::Plan;
 use crate::engines::PlanView;
 use culprit_model::{Result, Roster};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 
 pub type PlanScope<'a> = culprit_plans::PlanScope<'a, AnyNativePlan, ExtendedEventsBatch>;
-// bridge(core-cut): removed by the Core re-export sweep
 pub type PlanInput<'a> = culprit_checks::plan_presentation::PlanInput<'a, AnyNativePlan>;
 
 pub fn scope(roster: &Roster) -> PlanScope<'_> {
@@ -19,10 +18,10 @@ pub fn insights_in(input: PlanInput<'_>) -> Result<culprit_plans::insights::Plan
 
 pub fn project_in(
     input: PlanInput<'_>,
-    measured: Option<(&crate::QueryStat, crate::engines::ReadUnit)>,
+    measured: Option<(&crate::QueryStat, culprit_model::ReadUnit)>,
     insights: Option<&culprit_plans::insights::PlanInsights>,
-) -> Result<crate::plan_view::PlanView> {
-    let measurement = measured.map(|(query, _)| crate::plan_view::PlanMeasurementRef {
+) -> Result<culprit_model::plan::view::PlanView> {
+    let measurement = measured.map(|(query, _)| culprit_model::plan::view::PlanMeasurementRef {
         query_id: query.id.clone(),
         plan_id: query.plan_id.clone(),
     });
@@ -30,7 +29,7 @@ pub fn project_in(
     culprit_checks::plan_presentation::project_in(input, measurement, runs.as_ref(), insights, PLAN_REGISTRATIONS)
 }
 
-pub fn plan_view_resolved(view: PlanView<'_>) -> Result<crate::plan_view::PlanView> {
+pub fn plan_view_resolved(view: PlanView<'_>) -> Result<culprit_model::plan::view::PlanView> {
     culprit_checks::plan_presentation::plan_view_resolved(view, PLAN_REGISTRATIONS)
 }
 
@@ -45,6 +44,6 @@ pub fn redact_plan_in(view: PlanView<'_>) -> Result<Plan> {
 pub fn with_insights_in(
     view: PlanView<'_>,
     workload: &crate::analysis::plan_runs::WorkloadPlan<'_>,
-) -> Result<Option<crate::plan_view::PlanView>> {
+) -> Result<Option<culprit_model::plan::view::PlanView>> {
     culprit_checks::plan_presentation::with_insights_in(view, workload.inner(), PLAN_REGISTRATIONS)
 }

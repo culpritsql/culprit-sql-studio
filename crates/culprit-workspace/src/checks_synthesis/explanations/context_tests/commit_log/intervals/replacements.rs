@@ -1,6 +1,10 @@
 //! The existing canonical assembler supplies both the older agreeable pair and its nearer replacement.
+
 use super::*;
-use culprit_core::{MAX_COMMIT_PIPELINE_FACTS, MAX_DERIVED_CAPTURES};
+use culprit_core::MAX_COMMIT_PIPELINE_FACTS;
+use culprit_model::derived_diagnosis::DerivedAttributionStatus;
+use culprit_protocol::DiagnosticLifecycle;
+use culprit_protocol::MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES;
 
 #[tokio::test]
 async fn nearer_changed_process_or_acquisition_member_withholds_the_older_agreeable_interval_and_gold_claim() {
@@ -40,7 +44,7 @@ async fn nearer_changed_process_or_acquisition_member_withholds_the_older_agreea
                 .mechanism
                 .as_deref()
                 .unwrap()
-                .contains(&culprit_core::t!("view.commit_pipeline.interval.mechanism"))
+                .contains(&culprit_model::t!("view.commit_pipeline.interval.mechanism"))
         );
         assert_ne!(incident.entry.lifecycle, DiagnosticLifecycle::Resolved);
     }

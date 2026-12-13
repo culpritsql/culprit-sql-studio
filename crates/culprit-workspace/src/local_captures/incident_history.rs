@@ -1,9 +1,9 @@
 //! Read-only history of explicitly selected immutable local revisions; it is never a controller restoration.
-use culprit_core::{IncidentHistoryReport, telemetry::DiagnosticCaptureRef};
+use culprit_protocol::{DiagnosticCaptureRef, reports::incident_history_report::IncidentHistoryReport};
 #[derive(Debug)]
 pub struct LocalIncidentHistory {
     pub(super) connection: String,
-    pub(super) engine: culprit_core::EngineId,
+    pub(super) engine: culprit_model::EngineId,
     pub(super) original: DiagnosticCaptureRef,
     pub(super) report: Box<IncidentHistoryReport>,
     pub(super) collected_from: String,

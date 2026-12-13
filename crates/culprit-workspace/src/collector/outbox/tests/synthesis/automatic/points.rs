@@ -1,9 +1,21 @@
 //! Real canonical capture/Ready/queue paths; controlled native bodies are not source-cost qualification.
+
 use super::*;
 use crate::capture_fixtures::commit_pipeline::CommitPipelineCase as Case;
 use crate::capture_fixtures::commit_pipeline::commit_pipeline_fixture;
-use culprit_core::engine_ids;
 use culprit_core::telemetry::PostgresQuestion;
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem},
+    limits::OperationGuard,
+    plan::digest,
+    time::{SourceContinuity, canonical_time},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    ActivityCondition, CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef,
+    DiagnosticEvidenceRef, OutboxCaptureState, SourcePartition, SourceReadHeader, SourceShutdown,
+    collector_fleet::ActivityPolicy,
+};
 
 async fn originals(outbox: &mut Outbox, case: Case) -> Vec<CollectionManifest> {
     let mut manifests = Vec::new();

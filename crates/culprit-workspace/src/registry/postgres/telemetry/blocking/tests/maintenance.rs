@@ -1,10 +1,21 @@
 //! A historical maintenance phase and a later blocking closure keep distinct receipts and owner authority.
+
 use super::*;
 use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect;
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
-use culprit_core::telemetry::ActivityPolicy;
+use culprit_model::{
+    error::{Error, ErrorCode, Result},
+    error_detail::CollectionStop,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    plan::{DefinitionPayload, digest},
+};
+use culprit_protocol::collector_fleet::ActivityPolicy;
+use culprit_protocol::{
+    ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticEvidenceRef, OutboxLimits,
+    SourcePartition, SourceShutdown, activity::BlockingClosureStatus,
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 const INDEX_SQL: &str = "CREATE INDEX CONCURRENTLY ix_orders ON orders(id)";
@@ -348,8 +359,11 @@ async fn a_fresh_native_blocker_different_from_the_historical_locker_does_not_re
     assert_eq!(report.native_rows, current.rows.len() as u32);
     assert!(report.blocking.as_ref().is_some_and(|graph| graph.chains.iter().any(|chain| chain.head == "44")));
     let current_rows = rows.iter().map(|row| row.observation.clone()).collect::<Vec<_>>();
-    let edges =
-        ActivityEvidence::blocking_observations_for_engine(&current_rows, &culprit_core::engine_ids::POSTGRES).unwrap();
+    let edges = ActivityEvidence::blocking_observations_for_engine(
+        &current_rows,
+        &culprit_portable_roster::engine_ids::POSTGRES,
+    )
+    .unwrap();
     assert_eq!(edges.len(), 1);
     assert!(
         matches!(&edges[0].owner, ActivityWaitOwner::Session { id, generation: Some(generation) } if id == "44" && generation == NEW_OWNER_BACKEND)
@@ -392,12 +406,15 @@ async fn a_sealed_original_with_denied_member_identity_cannot_borrow_the_later_c
     let original = original_with_identity(
         &mut outbox,
         true,
-        Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source"))),
+        Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source"))),
     )
     .await;
     let focus = participant_candidate(&original);
     assert!(matches!(focus.partition, SourcePartition::InstanceLocal { member: None, epoch: Some(_) }));
-    assert_eq!(original.source.observation.activity().unwrap().coverage.state, culprit_core::SourceState::Partial);
+    assert_eq!(
+        original.source.observation.activity().unwrap().coverage.state,
+        culprit_model::coverage::SourceState::Partial
+    );
     assert!(!focus.is_valid());
     let error = outbox.reserve("maintenance", &request(focus)).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
@@ -564,7 +581,7 @@ async fn absent_or_denied_progress_and_a_tight_budget_preserve_the_observed_bloc
     let focus = participant(&original);
     for (budget, response) in [
         (11, Some(Ok(vec![]))),
-        (11, Some(Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source"))))),
+        (11, Some(Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source"))))),
         (10, None),
     ] {
         let mut request = request(focus.clone());

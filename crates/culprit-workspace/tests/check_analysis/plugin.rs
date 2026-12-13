@@ -2,9 +2,10 @@
 
 use std::sync::Arc;
 
-use culprit_core::{
-    Capability, Category, Check, CheckInfo, Confidence, Finding, Fix, Impact, Metric, Severity,
-    SnapshotDraft as Snapshot, Subject, SubjectKind, Unit,
+use culprit_core::{Check, Finding, SnapshotDraft as Snapshot};
+use culprit_model::{
+    Capability, Fix, Metric, Severity, Unit,
+    finding::{Category, CheckInfo, Confidence, Impact, Subject, SubjectKind},
 };
 
 struct BigTables;
@@ -12,10 +13,10 @@ struct BigTables;
 impl Check for BigTables {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: culprit_core::CheckId::parse("acme.big-table").expect("declared check ID"),
+            id: culprit_model::CheckId::parse("acme.big-table").expect("declared check ID"),
             title: "Tables over a million rows".into(),
             category: Category::Maintenance,
-            engines: vec![culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MSSQL],
+            engines: vec![culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::MSSQL],
             requires: vec![Capability::TableStats],
             description: "Team policy: tables this big need a retention plan.".into(),
         }
@@ -24,8 +25,8 @@ impl Check for BigTables {
     fn run_in(
         &self,
         snapshot: &Snapshot,
-        _engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        _engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
         snapshot
             .tables
@@ -64,10 +65,10 @@ struct NeedsQueryStore;
 impl Check for NeedsQueryStore {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: culprit_core::CheckId::parse("acme.qs-only").expect("declared check ID"),
+            id: culprit_model::CheckId::parse("acme.qs-only").expect("declared check ID"),
             title: "Something only Query Store can answer".into(),
             category: Category::Queries,
-            engines: vec![culprit_core::engine_ids::POSTGRES],
+            engines: vec![culprit_portable_roster::engine_ids::POSTGRES],
             requires: vec![Capability::IntervalHistory],
             description: String::new(),
         }
@@ -76,8 +77,8 @@ impl Check for NeedsQueryStore {
     fn run_in(
         &self,
         _: &Snapshot,
-        _engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        _engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
         panic!("a locked check must never run");
     }
@@ -114,10 +115,10 @@ fn a_plugged_in_check_cannot_replace_a_built_in_id() {
     impl Check for Impostor {
         fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
             CheckInfo {
-                id: culprit_core::CheckId::parse("unused-index").expect("declared check ID"),
+                id: culprit_model::CheckId::parse("unused-index").expect("declared check ID"),
                 title: "Impostor".into(),
                 category: Category::Indexes,
-                engines: vec![culprit_core::engine_ids::POSTGRES],
+                engines: vec![culprit_portable_roster::engine_ids::POSTGRES],
                 requires: Vec::new(),
                 description: String::new(),
             }
@@ -125,8 +126,8 @@ fn a_plugged_in_check_cannot_replace_a_built_in_id() {
         fn run_in(
             &self,
             _: &Snapshot,
-            _engine: culprit_core::EngineAccess,
-            _plans: culprit_core::CheckPlans<'_>,
+            _engine: culprit_model::engine_access::EngineAccess,
+            _plans: culprit_model::engine_access::CheckPlans<'_>,
         ) -> Vec<Finding> {
             panic!("an impostor must never run");
         }
@@ -158,17 +159,17 @@ fn existing_refinement_extensions_keep_their_behavior_and_record_their_boundary(
             &self,
             _: &Snapshot,
             findings: &mut Vec<Finding>,
-            _: culprit_core::EngineAccess,
+            _: culprit_model::engine_access::EngineAccess,
             _: culprit_core::CheckEngines<'_>,
-        ) -> Vec<culprit_core::RefinementDecision> {
+        ) -> Vec<culprit_model::refinement::RefinementDecision> {
             self.0.fetch_add(1, Ordering::SeqCst);
             for finding in findings {
                 finding.caveats.push("Team policy was applied.".into());
             }
-            vec![culprit_core::RefinementDecision {
+            vec![culprit_model::refinement::RefinementDecision {
                 rule: self.name().into(),
                 finding: None,
-                outcome: culprit_core::RefinementOutcome::RuleApplied,
+                outcome: culprit_model::refinement::RefinementOutcome::RuleApplied,
                 queries: vec![],
                 tables: vec![],
             }]
@@ -187,7 +188,7 @@ fn existing_refinement_extensions_keep_their_behavior_and_record_their_boundary(
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(report.findings.iter().all(|f| f.caveats.last().map(String::as_str) == Some("Team policy was applied.")));
     let entry = report.refinement.iter().find(|d| d.rule == "acme.team-policy").unwrap();
-    assert!(matches!(entry.outcome, culprit_core::RefinementOutcome::RuleApplied));
+    assert!(matches!(entry.outcome, culprit_model::refinement::RefinementOutcome::RuleApplied));
     assert!(entry.finding.is_none(), "an uninstrumented extension must not acquire an invented policy explanation");
 
     let mut saved = serde_json::to_value(&report).unwrap();
@@ -203,10 +204,10 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
     impl Check for ObservationalQueryPolicy {
         fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
             CheckInfo {
-                id: culprit_core::CheckId::parse("acme.query-tag-audit").expect("declared check ID"),
+                id: culprit_model::CheckId::parse("acme.query-tag-audit").expect("declared check ID"),
                 title: "Queries missing caller tags".into(),
                 category: Category::Queries,
-                engines: vec![culprit_core::engine_ids::POSTGRES],
+                engines: vec![culprit_portable_roster::engine_ids::POSTGRES],
                 requires: vec![Capability::TableStats],
                 description: "Flags queries lacking caller metadata.".into(),
             }
@@ -217,8 +218,8 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
         fn run_in(
             &self,
             snapshot: &Snapshot,
-            _engine: culprit_core::EngineAccess,
-            _plans: culprit_core::CheckPlans<'_>,
+            _engine: culprit_model::engine_access::EngineAccess,
+            _plans: culprit_model::engine_access::CheckPlans<'_>,
         ) -> Vec<Finding> {
             snapshot
                 .queries()
@@ -241,7 +242,11 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
                             ..Default::default()
                         },
                         metrics: Vec::new(),
-                        queries: vec![culprit_core::QueryRef { id: q.id.clone(), plan_node: None, note: None }],
+                        queries: vec![culprit_model::finding::QueryRef {
+                            id: q.id.clone(),
+                            plan_node: None,
+                            note: None,
+                        }],
                         fix: None,
                         verify: Vec::new(),
                         verification_basis: Default::default(),

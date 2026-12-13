@@ -1,6 +1,9 @@
 use culprit_core::analysis::transaction_metadata::{SlruOriginal, explain};
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::ObservationBounds};
+use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
-use culprit_core::{MeasurementScope, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_workspace::capture_fixtures::transaction_metadata::TransactionMetadataSlruCase as Case;
 struct Original {
     source: CollectionDescription,

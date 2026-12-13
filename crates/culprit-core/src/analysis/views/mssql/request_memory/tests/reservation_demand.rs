@@ -1,7 +1,10 @@
 use super::{associated, context, observation};
 use crate::analysis::views::request_memory::{RequestMemoryEvidence, explain_in};
-use crate::{MemoryParticipantsReport, SourceOutcome, SourceState, telemetry::*};
+use crate::{MemoryParticipantsReport, telemetry::*};
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::identity::{NativeIdentity, SessionLifecycle, SharedResourceKind};
 use culprit_model::t;
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn native_context() -> NativeReadContext {
     let mut context = context();
@@ -40,7 +43,7 @@ fn rows(amounts: &[u64], total: u64, grantees: u64) -> Vec<ExecutionGrantObserva
 
 fn outcome(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: crate::coverage::SourceId::parse("current request memory").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("current request memory").expect("a valid source identifier"),
         state,
         reason: None,
     }
@@ -50,7 +53,7 @@ fn report(rows: &[ExecutionGrantObservation], state: SourceState) -> MemoryParti
     explain_in(
         RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
         Some(&outcome(state)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
     .unwrap()
 }
@@ -218,7 +221,7 @@ fn unknown_owner_other_resource_or_unqualified_request_cannot_supply_size_contex
         let report = explain_in(
             RequestMemoryEvidence { context: &native, observations: &rows.iter().collect::<Vec<_>>() },
             Some(&outcome(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         )
         .unwrap();
         assert!(!has_demand(&report), "{missing}");
@@ -245,7 +248,7 @@ fn foreign_source_database_and_native_point_cannot_be_borrowed_for_a_reservation
             explain_in(
                 RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
                 Some(&source),
-                crate::analysis::test_access(&crate::engine_ids::MSSQL)
+                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
             )
             .is_err(),
             "{changed}"
@@ -259,7 +262,7 @@ fn unreported_population_and_no_waiter_do_not_create_a_healthy_or_complete_resou
     let report = explain_in(
         RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
         None,
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
     .unwrap();
     assert!(!has_demand(&report));

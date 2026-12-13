@@ -1,12 +1,14 @@
 use super::progress::focus_from_frame;
 use culprit_core::{
-    blocking::{MetadataQueueIssue, MetadataQueueStatus, metadata_queue},
+    blocking::metadata_queue,
     read_adapter::{FrozenObservation, bind_mysql_frozen},
     telemetry::*,
 };
+use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
 use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
 use culprit_mysql_provider::native_test_support::acquire_blocking_fixture;
 use culprit_protocol::NativeReadContext;
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 
 async fn retained_blocking(version: &str, defect: Option<&str>) -> FrozenObservation {
     let (frame, held) = acquire_blocking_fixture(version, defect).await.unwrap();

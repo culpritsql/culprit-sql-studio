@@ -1,8 +1,12 @@
 //! Borrowed views used to verify a focused capture against its original evidence.
+
 use super::MssqlFact;
+use crate::ObservationBody;
 use crate::facts::EngineFact;
 use crate::telemetry::*;
-use crate::{ObservationBody, Result};
+use culprit_model::error::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 pub struct PageWaitTargetCapture<'a> {
     pub original_activity: Option<&'a DiagnosticCaptureRef>,

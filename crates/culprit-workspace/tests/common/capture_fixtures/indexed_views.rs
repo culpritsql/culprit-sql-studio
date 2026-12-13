@@ -1,11 +1,7 @@
 //! Manufactured original mixed catalog states use the existing authenticated Indexes codec and source.
-use {
-    super::{
-        CollectionDescription, MssqlIndexParentKind, MssqlIndexUsage, SourceObservation, StateSourceCoverage,
-        TelemetryRecord,
-    },
-    crate::capture_fixtures::index_configuration::{IndexConfigurationCase, index_configuration_evidence},
-};
+use super::{CollectionDescription, MssqlIndexParentKind, MssqlIndexUsage, SourceObservation, TelemetryRecord};
+use crate::capture_fixtures::index_configuration::{IndexConfigurationCase, index_configuration_evidence};
+use culprit_model::coverage::StateSourceCoverage;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndexedViewsCase {
     Present,
@@ -69,7 +65,7 @@ pub fn indexed_views_evidence(case: IndexedViewsCase) -> (CollectionDescription,
                         .to_string();
             }
             let observation = culprit_core::Observation::sample(
-                culprit_core::source_id::INDEXES,
+                culprit_model::coverage::sources::INDEXES,
                 index.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                     culprit_core::facts::MssqlFact::MssqlIndex(Box::new(index)),
@@ -86,13 +82,13 @@ pub fn indexed_views_evidence(case: IndexedViewsCase) -> (CollectionDescription,
     header.records = rows.len() as u32;
     header.sources = vec![if case == IndexedViewsCase::Denied {
         StateSourceCoverage::unavailable(
-            culprit_core::source_id::INDEXES.into(),
+            culprit_model::coverage::sources::INDEXES.into(),
             culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {
         StateSourceCoverage::observed(
-            culprit_core::source_id::INDEXES.into(),
+            culprit_model::coverage::sources::INDEXES.into(),
             rows.len() as u32,
             case != IndexedViewsCase::Partial,
         )

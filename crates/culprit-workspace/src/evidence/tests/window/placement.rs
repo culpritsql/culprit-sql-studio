@@ -1,5 +1,15 @@
 //! Canonical archived rows retain per-row original/native clocks, independently from the synthesis envelope.
+
 use super::*;
+use culprit_model::{
+    derived_diagnosis::{DerivedDiagnosisCounts, DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage},
+    events::{EventKind, EventSource},
+    time::{SourceContinuity, canonical_time},
+};
+use culprit_protocol::{
+    PublishedResourceWindow, WarehouseWindowQuery, WarehouseWindowView, WindowNativeClock, WindowRowTime,
+    derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE,
+};
 use std::sync::Arc;
 
 async fn two_original_diagnosis() -> (Fixture, WarehouseWindowQuery, DerivedDiagnosis) {

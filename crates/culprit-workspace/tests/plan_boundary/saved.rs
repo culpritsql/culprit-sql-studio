@@ -1,9 +1,10 @@
-use culprit_core::engines::ids;
+use culprit_portable_roster::engine_ids as ids;
 
 use crate::fixture_admission::parse_plan_fixture;
-use culprit_core::{EngineId, EngineRefusal, MAX_PLAN_DEPTH, Plan, t};
 use culprit_model::plan::{CodecRegistration, PlanRegistration};
+use culprit_model::{EngineId, EngineRefusal, plan::MAX_PLAN_DEPTH, t};
 use culprit_plans::{PlanReadError, PlanReadStep, PlanSource, read_plan_in};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use std::sync::OnceLock;
 
@@ -49,7 +50,7 @@ fn a_saved_plan_reopens_at_the_depth_limit_on_a_worker_stack() {
             let saved = serde_json::to_string(&unary_plan(MAX_PLAN_DEPTH)).unwrap();
             assert_eq!(parse_plan_fixture(&saved).unwrap().depth(), MAX_PLAN_DEPTH);
 
-            let depth_error = culprit_core::plan::too_deep().message;
+            let depth_error = culprit_model::plan::too_deep().message;
             for depth in MAX_PLAN_DEPTH + 1..=70 {
                 let input = unary_plan(depth).encode_wire_pretty().unwrap();
                 let error = parse_plan_fixture(&input).unwrap_err();
@@ -130,7 +131,7 @@ fn scoped_ingress_checks_operator_depth_before_owner_or_codec() {
     assert!(serde_json::from_str::<serde_json::Value>(&native).is_ok(), "below JSON's preceding container limit");
     let saved = make_saved(MAX_PLAN_DEPTH + 1);
     let plan: Plan = serde_json::from_str(&saved).unwrap();
-    let too_deep = unary_plan(usize::from(culprit_core::MAX_OWNER_DEPTH) + 1);
+    let too_deep = unary_plan(usize::from(culprit_model::engine_owners::MAX_OWNER_DEPTH) + 1);
     let expected = [&native, &saved]
         .map(|input| serde_json::to_value(crate::fixture_admission::parse_plan_fixture(input).unwrap_err()).unwrap());
     for (roster, codecs) in

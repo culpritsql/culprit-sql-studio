@@ -1,9 +1,16 @@
 //! Validate the additional copies of connection evidence carried by a blocking reply.
 use culprit_core::{
-    DatabaseIdentity, EngineAccess, Error, LockWait, OwnerVisitor, Result, Session,
+    LockWait,
     blocking::{BlockNode, Blocking, NativeLockEvidence},
+};
+use culprit_model::{
+    OwnerVisitor,
+    engine_access::EngineAccess,
+    error::{Error, Result},
+    identity::DatabaseIdentity,
     t,
 };
+use culprit_protocol::Session;
 
 pub(super) fn require_session_owner(session: &Session, owner: EngineAccess) -> Result<()> {
     if let Some(target) = &session.action_target {
@@ -64,9 +71,9 @@ pub(super) fn require_census_route(
     read: &culprit_core::telemetry::ActivityCensusRead,
     database: Option<&DatabaseIdentity>,
     route: &super::SavedRoute,
-    engine: culprit_core::ResolvedEngine,
-) -> culprit_core::Result<()> {
-    let invalid = || culprit_core::Error::from(culprit_core::EngineRefusal::InvalidSource);
+    engine: culprit_model::ResolvedEngine,
+) -> culprit_model::error::Result<()> {
+    let invalid = || culprit_model::error::Error::from(culprit_model::EngineRefusal::InvalidSource);
     let census = read.source.target.database().ok_or_else(invalid)?;
     if let Some(database) = database
         && !census.comparison(database).allows_comparison()

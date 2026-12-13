@@ -1,12 +1,19 @@
 //! Native operation progress remains separate from incident causality, completion and resource ownership.
-use crate::{Metric, SourceState, telemetry::*};
+
+use crate::telemetry::*;
 use culprit_model::i18n::ReportText;
+use culprit_model::{
+    ActivityKey,
+    identity::{FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
+};
+use culprit_model::{Metric, coverage::SourceState};
+use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct MaintenanceProgressEntry {
     pub observation_key: String,
     pub actor: ActivityKey,
@@ -25,7 +32,7 @@ pub struct MaintenanceProgressEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct MaintenanceProgressReport {
     pub source: String,
     pub context: NativeReadContext,

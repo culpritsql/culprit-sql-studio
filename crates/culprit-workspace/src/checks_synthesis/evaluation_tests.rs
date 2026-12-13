@@ -1,10 +1,11 @@
 //! The saved check inventory is a replay input even in a reader-only build.
-use culprit_core::{DerivedFindingScope, MAX_DERIVED_EVALUATION_BYTES, engine_ids};
 use culprit_model::{
     CheckAssessment, CheckStatus, NativeIdentity,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedQueryPopulation},
     finding::LockedCheck,
 };
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::derived_diagnosis::{DerivedFindingScope, MAX_DERIVED_EVALUATION_BYTES};
 use culprit_synthesis::evaluation::{AssessedChecks, EvaluationSink, Evaluations};
 
 fn query_population<'a>(

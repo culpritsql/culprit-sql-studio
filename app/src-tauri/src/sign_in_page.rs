@@ -1,6 +1,9 @@
 //! Fixed native browser openers receive only the pending identity-provider page, never a webview command.
 use culprit_auth::DeviceCodePrompt;
-use culprit_core::{Error, Result, format, message};
+use culprit_model::{
+    error::{Error, Result},
+    format, message,
+};
 #[allow(clippy::disallowed_types, reason = "synchronous desktop browser launcher for Microsoft device login")]
 use std::process::Command;
 use std::{

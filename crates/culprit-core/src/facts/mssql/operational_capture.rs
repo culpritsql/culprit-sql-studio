@@ -1,9 +1,11 @@
 //! Compose one native operational capture and validate the pool's original rows against its membership.
+
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::time::SourceContinuity;
 use culprit_mssql::operations::current::OperationalFrame;
 
 pub fn bind_operational_capture<W: Send + 'static>(

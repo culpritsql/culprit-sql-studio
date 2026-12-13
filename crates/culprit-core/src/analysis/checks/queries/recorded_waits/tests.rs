@@ -1,5 +1,6 @@
 use super::{LockTotal, WaitSource, read_locks, wait_source};
-use crate::{QueryWaitCoverage, WaitStat};
+use crate::WaitStat;
+use culprit_model::waits::QueryWaitCoverage;
 use culprit_model::{WorkloadKind, waits::WaitClass};
 
 fn wait(class: WaitClass, ms: f64) -> WaitStat {
@@ -8,7 +9,7 @@ fn wait(class: WaitClass, ms: f64) -> WaitStat {
 
 #[test]
 fn qualified_zero_depends_on_the_declared_class_instead_of_engine_identity() {
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
         snapshot.server.engine = engine.clone();
         let mut query = crate::analysis::support::tests::sample();
@@ -25,7 +26,7 @@ fn qualified_zero_depends_on_the_declared_class_instead_of_engine_identity() {
 
 #[test]
 fn partial_or_malformed_coverage_keeps_observed_positive_lock_subtotals() {
-    let snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+    let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     for coverage in [
         None,
         Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: false }),
@@ -41,9 +42,9 @@ fn partial_or_malformed_coverage_keeps_observed_positive_lock_subtotals() {
 
 #[test]
 fn a_native_timer_does_not_establish_whole_class_absence_without_qualification() {
-    let snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MYSQL);
+    let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     let mut query = crate::analysis::support::tests::sample();
-    query.spread = Some(crate::Spread { lock_ms: Some(0.0), ..Default::default() });
+    query.spread = Some(culprit_model::workload::Spread { lock_ms: Some(0.0), ..Default::default() });
     assert_eq!(read_locks(&snapshot, &query), None);
     query.spread.as_mut().unwrap().lock_ms = Some(15.0);
     assert_eq!(read_locks(&snapshot, &query).unwrap().total, LockTotal::Observed(15.0));
@@ -60,11 +61,11 @@ fn a_native_timer_does_not_establish_whole_class_absence_without_qualification()
 
 #[test]
 fn source_wording_requires_the_declared_workload_kind() {
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     snapshot.workload.as_mut().unwrap().kind = None;
     assert_eq!(wait_source(&snapshot), WaitSource::Engine);
     snapshot.workload.as_mut().unwrap().kind = Some(WorkloadKind::IntervalHistory);
     assert_eq!(wait_source(&snapshot), WaitSource::IntervalHistory);
-    snapshot.server.engine = crate::engine_ids::POSTGRES;
+    snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert_eq!(wait_source(&snapshot), WaitSource::IntervalHistory);
 }

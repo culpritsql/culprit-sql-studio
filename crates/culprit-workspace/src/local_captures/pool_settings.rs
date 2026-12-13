@@ -1,5 +1,9 @@
 //! A local Settings original retains its stream, native membership and common immutable row receipts.
-use culprit_core::{PoolSettingsReport, Result, telemetry::*};
+
+use culprit_core::{PoolSettingsReport, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::DiagnosticEvidenceRef;
 #[derive(Debug)]
 pub struct LocalPoolSettings {
     pub(super) connection: String,

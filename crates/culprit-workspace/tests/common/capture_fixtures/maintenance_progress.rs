@@ -1,22 +1,29 @@
 //! Controlled native maintenance points exercise archive semantics, never production work authority.
-use culprit_model::{EngineId, MeasurementScope};
-use {
-    super::{
-        ActivityPopulation, ActivityRequestFocus, ActivityScopeBasis, ActivitySnapshotDescription, CollectionBudget,
-        CollectionDescription, CollectionRequest, CollectionSelection, CollectionSubject, DefinitionPayload,
-        DiagnosticEvidenceRef, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult,
-        MaintenanceCommand, NativeIdentity, PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation,
-        PostgresMaintenanceWork, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
-        SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
-        YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation, bind_postgres_maintenance,
-        bind_yugabyte_maintenance, digest,
+use super::{
+    ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
+    FocusedRequestResult, MaintenanceCommand, PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation,
+    PostgresMaintenanceWork, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation, bind_postgres_maintenance, bind_yugabyte_maintenance,
+};
+use crate::capture_fixtures::{activity::activity_observation, fixture};
+use culprit_model::{
+    ActivityScopeBasis,
+    coverage::StateSourceCoverage,
+    identity::{
+        FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     },
-    crate::capture_fixtures::{activity::activity_observation, fixture},
+    plan::{DefinitionPayload, digest},
+    time::SourceContinuity,
+};
+use culprit_model::{EngineId, MeasurementScope};
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef,
+    SourcePartition,
 };
 mod non_index;
 
 pub fn maintenance_progress_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    let mut cases = [culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::YUGABYTE]
+    let mut cases = [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE]
         .into_iter()
         .flat_map(|engine| {
             [
@@ -145,7 +152,7 @@ fn original_source(engine: EngineId) -> CollectionDescription {
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
                 engine: engine.clone(),
-                kind: if engine == culprit_core::engine_ids::POSTGRES {
+                kind: if engine == culprit_portable_roster::engine_ids::POSTGRES {
                     SharedResourceKind::Instance
                 } else {
                     SharedResourceKind::Node

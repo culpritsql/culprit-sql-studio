@@ -1,6 +1,12 @@
 use culprit_evidence::analytical::RowProjection;
 use culprit_evidence::analytical::indexes::{ProjectionIndexWriter, ProjectionIndexes};
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    identity::SharedResourceKind,
+    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
+};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_store_clickhouse::evidence::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -17,13 +23,14 @@ mod statement_work;
 mod suspect_pages;
 use async_trait::async_trait;
 
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::projection::ScalarType;
 use culprit_evidence::analytical::publication;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_model::error::Result;
 use culprit_store_clickhouse::{
     catalog::SchemaCatalog,
     client::{QueryRequest, QueryTransport},
@@ -200,7 +207,7 @@ async fn changed_spill_pages_fail_the_original_native_projection_digest() {
         .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 #[tokio::test]
@@ -252,7 +259,7 @@ async fn changed_native_variant_relationships_cannot_pass_the_committed_projecti
             .read_capture(&fixture.range, &[EvidenceFamily::QueryDefinitions], EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
@@ -300,7 +307,7 @@ async fn query_runtime_keeps_typed_temporary_space_units_averages_and_exact_nati
             .read_capture(&fixture.range, &[EvidenceFamily::QueryRuntime], EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
@@ -344,7 +351,7 @@ async fn runtime_distributions_preserve_native_bounds_independent_clocks_and_per
                     )
                     .await
                     .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
                 assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
             }
         }
@@ -391,7 +398,7 @@ async fn task_space_reads_preserve_exact_counters_context_checks_and_empty_sourc
                     )
                     .await
                     .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
                 assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
             }
         }
@@ -434,7 +441,7 @@ async fn statement_work_points_preserve_typed_native_counts_zeros_and_read_cover
                 )
                 .await
                 .unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         }
     }
 }
@@ -480,7 +487,7 @@ async fn page_wait_reads_preserve_original_requests_mapping_failures_and_exact_n
                     )
                     .await
                     .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
             }
         }
     }
@@ -524,7 +531,7 @@ async fn memory_participants_preserve_scope_exact_values_unknowns_and_zero_row_c
                 )
                 .await
                 .unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         }
     }
 }
@@ -570,7 +577,7 @@ async fn native_failure_formats_keep_exact_context_partial_coverage_and_proof_me
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
@@ -630,7 +637,7 @@ async fn retained_memory_failures_use_exact_operational_readback_without_inventi
     tampered[details_column] = json!(serde_json::to_string(&details).unwrap());
     query.replies.lock().unwrap().extend([vec![publication], vec![vec![json!(0)]], vec![tampered]]);
     let error = reader.read_capture(&range, &[EvidenceFamily::OperationalSamples], budget, None).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 mod boxed_query_history;

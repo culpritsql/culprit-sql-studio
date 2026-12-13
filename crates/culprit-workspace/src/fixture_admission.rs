@@ -2,10 +2,9 @@
 use culprit_plans::PlanReadError;
 use std::sync::OnceLock;
 
-use culprit_core::{
-    EngineId, Plan, Report, ResolvedEngine, ResolvedReport, ResolvedSnapshot, Roster, SnapshotDraft as Snapshot,
-    engines::PlanView,
-};
+use culprit_core::{Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot, engines::PlanView};
+use culprit_model::{EngineId, ResolvedEngine, Roster};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 pub fn fixture_roster() -> &'static Roster {
     static ROSTER: OnceLock<Roster> = OnceLock::new();
@@ -71,10 +70,10 @@ pub fn fixture_plan_diff(before: &Plan, before_name: &str, after: &Plan, after_n
 pub fn fixture_plan_file(
     plan: &Plan,
     title: &str,
-    format: culprit_core::export::ExportFormat,
-    options: &culprit_core::export::ExportOptions,
+    format: culprit_model::plan::export::ExportFormat,
+    options: &culprit_model::plan::export::ExportOptions,
     exported_at: &str,
-) -> culprit_core::Result<culprit_core::export::ExportFile> {
+) -> culprit_model::error::Result<culprit_model::plan::export::ExportFile> {
     culprit_plans::export_plan_in(
         admit_plan(plan).wire(),
         title,
@@ -88,10 +87,10 @@ pub fn fixture_plan_file(
 pub fn fixture_diff_file(
     (before, before_name): (&Plan, &str),
     (after, after_name): (&Plan, &str),
-    format: culprit_core::export::ExportFormat,
-    options: &culprit_core::export::ExportOptions,
+    format: culprit_model::plan::export::ExportFormat,
+    options: &culprit_model::plan::export::ExportOptions,
     exported_at: &str,
-) -> culprit_core::Result<culprit_core::export::ExportFile> {
+) -> culprit_model::error::Result<culprit_model::plan::export::ExportFile> {
     culprit_plans::export::export_diff_in(
         (before, before_name),
         (after, after_name),
@@ -103,11 +102,11 @@ pub fn fixture_diff_file(
     )
 }
 
-pub fn parse_plan_fixture(text: &str) -> culprit_core::Result<Plan> {
+pub fn parse_plan_fixture(text: &str) -> culprit_model::error::Result<Plan> {
     crate::plan_io::read(text, fixture_roster()).map_err(PlanReadError::into_error)
 }
 
-pub fn parse_native_plan_fixture(text: &str, engine: EngineId) -> culprit_core::Result<Plan> {
+pub fn parse_native_plan_fixture(text: &str, engine: EngineId) -> culprit_model::error::Result<Plan> {
     culprit_plans::read_plan_in(
         text,
         culprit_plans::PlanSource::Retained(&(fixture_engine(engine)).id()),
@@ -125,7 +124,7 @@ pub fn plan_with_owner(plan: &Plan, engine: EngineId) -> Plan {
     Plan::new(portable).unwrap()
 }
 
-pub fn unary_plan_fields(plan: &Plan, depth: usize) -> culprit_core::PortablePlan {
+pub fn unary_plan_fields(plan: &Plan, depth: usize) -> culprit_model::plan::PortablePlan {
     assert!(depth > 0);
     let mut leaf = plan.root.clone();
     leaf.children.clear();

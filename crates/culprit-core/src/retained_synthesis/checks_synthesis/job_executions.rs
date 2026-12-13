@@ -1,11 +1,15 @@
 //! Native job records enter Gold through the existing pure jobs interpreter and canonical original row references.
 use super::{
-    DerivedChange, DerivedChangeEvaluation, DerivedDiagnosisDescription, IncidentDatabaseSelector,
-    JobExecutionProjection, OutputBudget, Result, RetainedAccess, SourceObservation, TelemetryRecord, invalid,
+    DerivedChange, JobExecutionProjection, OutputBudget, Result, RetainedAccess, SourceObservation, TelemetryRecord,
+    invalid,
 };
 use crate::evidence::NativeProjection;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::locate_error;
+use culprit_protocol::{
+    IncidentDatabaseSelector,
+    derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription},
+};
 pub(super) struct JobExecutionPlan<'a> {
     original: &'a dyn OriginalProjection<NativeProjection>,
     projection: JobExecutionProjection,

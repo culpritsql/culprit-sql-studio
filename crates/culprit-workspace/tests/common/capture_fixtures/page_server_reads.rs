@@ -1,14 +1,22 @@
 //! Controlled Query Store fragments exercise the production codecs; they are not native cost qualification.
 use super::{
-    CollectionDescription, CollectionTarget, DefinitionPayload, NativeDefinitionReference, NativeIdentity,
-    NativeMeasurementKey, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity, NativeQueryIdentityExt,
-    PageServerReadAvailability, PageServerReadStatistics, PayloadUnavailable, PlanDefinition, QueryDefinition,
-    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, RuntimeMeasurement, RuntimeMetric,
-    RuntimeMetricKey, RuntimeMetricUnit, SourceObservation, StatementOrigin, StatementReferences, TelemetryRecord,
-    TelemetryStream,
+    CollectionDescription, NativePlanIdentityExt, NativeQueryIdentityExt, PageServerReadAvailability,
+    PageServerReadStatistics, PlanDefinition, QueryDefinition, RuntimeMeasurement, SourceObservation, TelemetryRecord,
 };
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::RuntimeMeasurementExt;
+use culprit_model::{
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
+    plan::{DefinitionPayload, PayloadUnavailable},
+    runtime_measurement::{
+        NativeDefinitionReference, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
+        StatementReferences,
+    },
+    workload::StatementOrigin,
+};
+use culprit_protocol::{
+    CollectionTarget, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, TelemetryStream,
+};
 
 pub struct PageServerReadCase {
     pub name: &'static str,
@@ -98,7 +106,7 @@ pub fn page_server_read_evidence_cases() -> Vec<PageServerReadCase> {
 fn source(availability: PageServerReadAvailability) -> CollectionDescription {
     let mut source = crate::capture_fixtures::queries::source();
     let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-    database.engine = culprit_core::engine_ids::MSSQL;
+    database.engine = culprit_portable_roster::engine_ids::MSSQL;
     database.incarnation = Some("query-store-logical-database".into());
     source.source = "mssql-query-history-fixture".into();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { unreachable!() };
@@ -106,14 +114,14 @@ fn source(availability: PageServerReadAvailability) -> CollectionDescription {
     history
         .native_properties
         .insert(PageServerReadAvailability::PROPERTY.into(), availability.native_property().into());
-    history.population_catalog = Some(culprit_core::NativeRuntimePopulationCatalog {
-        membership: culprit_core::RuntimePopulationMembership::NativeCatalog,
+    history.population_catalog = Some(culprit_protocol::runtime_population::NativeRuntimePopulationCatalog {
+        membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
         source: source.source.clone(),
         partitioned: true,
         requires_selection: true,
         populations: ["1", "2"]
             .into_iter()
-            .map(|group| culprit_core::NativeRuntimePopulation {
+            .map(|group| culprit_protocol::runtime_population::NativeRuntimePopulation {
                 identity: NativeIdentity::new(group),
                 native_properties: Default::default(),
             })
@@ -160,7 +168,7 @@ fn native_plan(plan: &str) -> NativePlanIdentity {
     }
 }
 fn definitions(source: &CollectionDescription) -> Vec<TelemetryRecord> {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let query = native_query();
     let query_id = query.definition_id(source).unwrap();
     let plan = native_plan("4");
@@ -176,7 +184,7 @@ fn definitions(source: &CollectionDescription) -> Vec<TelemetryRecord> {
             source_text_bytes: None,
             sql: DefinitionPayload::sql_with_grammar(
                 "SELECT 1 AS fixture_value",
-                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+                roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
             ),
         }),
         TelemetryRecord::PlanDefinition(PlanDefinition {

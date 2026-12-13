@@ -6,11 +6,18 @@ use crate::capture_fixtures::request_memory::reservation_demand_evidence_cases;
 use crate::capture_fixtures::session_memory::session_memory_evidence_cases;
 use culprit_core::telemetry::*;
 use culprit_model::i18n::ReportText;
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    identity::{NativeIdentity, SharedResourceKind},
+    plan::DefinitionPayload,
+    t,
+};
+use culprit_protocol::SourcePartition;
 
 fn source_outcome(source: &CollectionDescription) -> SourceOutcome {
     let coverage = &source.observation.snapshot().unwrap().sources[0];
     SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     }
@@ -39,8 +46,8 @@ fn request_report(source: &CollectionDescription, rows: &[TelemetryRecord]) -> M
             observations: &observations,
         },
         Some(&source_outcome(source)),
-        culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        culprit_model::engine_access::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         ),
     )
     .unwrap()
@@ -50,7 +57,10 @@ fn group_report() -> MemoryParticipantsReport {
     let (mut source, mut rows) = request_memory_evidence(
         DefinitionPayload::sql_with_grammar(
             "SELECT payload FROM dbo.private_request_input WHERE id=9264",
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_portable_roster::engine_ids::MSSQL)
+                .unwrap()
+                .grammar(),
         ),
         true,
     );

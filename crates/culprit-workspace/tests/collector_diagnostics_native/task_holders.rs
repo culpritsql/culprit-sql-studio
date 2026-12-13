@@ -1,6 +1,11 @@
 use super::*;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::plan::digest;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use culprit_workspace::capture_fixtures::page_task_holders::PageTaskHolderFixture;

@@ -1,11 +1,14 @@
 //! Maintenance checks: statistics gone stale, heaps, dead rows autovacuum hasn't reached, and transaction ID age.
 //! What they share (autovacuum's thresholds for a table) is here; each check is a file of its own.
 
-pub(crate) use crate::analysis::support::{
-    amount_severity_of, app_queries_in, first_verb, main_statement, names_table, predicate_columns, query_impact,
-};
+pub(crate) use crate::analysis::support::{amount_severity_of, app_queries_in, query_impact};
 pub(crate) use crate::{Finding, SnapshotDraft as Snapshot};
+pub(crate) use culprit_check_kit::{
+    predicate_columns::predicate_columns,
+    statement_handle::{first_verb, names_table},
+};
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
+pub(crate) use culprit_model::sql::main_statement;
 pub(crate) use culprit_model::{Capability, Severity, t};
 
 pub(crate) mod stale_stats;
@@ -32,7 +35,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
 ];
 
 /// Native data horizons only. A larger catalog horizon cannot hide a smaller application-data hold.
-pub(crate) fn data_cleanup_holders(snapshot: &Snapshot) -> Vec<crate::OpenTransaction> {
+pub(crate) fn data_cleanup_holders(snapshot: &Snapshot) -> Vec<culprit_model::resources::OpenTransaction> {
     snapshot
         .pressure
         .as_ref()

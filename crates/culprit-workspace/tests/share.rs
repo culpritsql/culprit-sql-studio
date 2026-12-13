@@ -2,11 +2,13 @@
 //! MySQL demo databases: every engine gets the same treatment.
 
 use crate::fixture_admission::parse_plan_fixture as parse_plan;
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use std::collections::HashSet;
 
-use culprit_core::{EngineId, Plan, Report, VerifyStatus, compare_reports};
+use culprit_core::{Report, VerifyStatus, compare_reports};
+use culprit_model::EngineId;
 use culprit_plans::{ChangeKind, ScenarioKind};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::export::{self, ExportFormat, ExportNote, ExportOptions};
 
 fn fixture(name: &str) -> String {
@@ -19,7 +21,8 @@ fn plan(name: &str) -> Plan {
 
 #[tokio::test]
 async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
-    use culprit_core::{LocalizedText, PlanHistory, PlanHistoryKind, SnapshotDraft as Snapshot};
+    use culprit_core::{PlanHistory, SnapshotDraft as Snapshot};
+    use culprit_model::{LocalizedText, workload::PlanHistoryKind};
     use culprit_workspace::{NewConnection, Workspace, reports};
     use std::sync::Arc;
 
@@ -110,7 +113,7 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     else {
         panic!("an admitted plan must still belong to the saved route");
     };
-    assert_eq!(mismatch.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(mismatch.message, culprit_model::t!("collection.invalid_source"));
 
     let excluded = Workspace::open_in(
         home.path(),
@@ -504,10 +507,10 @@ fn verification_reads_fixed_still_present_and_new_for_every_engine() {
         after.snapshot.taken_at = at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let gone = after.findings.remove(0);
         let assessed = after.assessments.iter_mut().find(|a| a.check == gone.check.as_str()).unwrap();
-        assessed.status = culprit_core::CheckStatus::Assessed;
+        assessed.status = culprit_model::check_evidence::CheckStatus::Assessed;
         assessed.reason = None;
         let mut added = after.findings[0].clone();
-        added.id = culprit_core::FindingId::parse("missing-index:shop.brand_new(col)").expect("fixture finding ID");
+        added.id = culprit_model::FindingId::parse("missing-index:shop.brand_new(col)").expect("fixture finding ID");
         added.title = "A new finding".into();
         after.findings.push(added);
         let v = compare_reports(&before, &after, &[]);
@@ -749,8 +752,12 @@ fn demo_findings_redacted_recorded_messages_match_granted_sentences_and_ids() {
 
 #[test]
 fn workspace_finding_export_notes_quote_and_escape_hostile_plan_names_across_all_six_engines() {
-    use culprit_core::{
-        NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PlanRelationName, PortablePlan, SqlIdent,
+    use culprit_model::{
+        PlanNodeNames, PlanRelationName, SqlIdent,
+        plan::{
+            NodeKind, PlanKind, PlanNode, PortablePlan,
+            facts::{PlanFacts, PlanNodeFacts},
+        },
     };
 
     let roster = culprit_portable_roster::builtin_roster();
@@ -851,7 +858,8 @@ fn workspace_finding_export_notes_quote_and_escape_hostile_plan_names_across_all
             }
 
             let mut finding = base_finding.clone();
-            finding.queries = vec![culprit_core::QueryRef { id: "q-hostile".into(), note: None, plan_node: Some(1) }];
+            finding.queries =
+                vec![culprit_model::finding::QueryRef { id: "q-hostile".into(), note: None, plan_node: Some(1) }];
             r.findings = vec![finding.clone()];
             let resolved = crate::fixture_admission::admit_report(&r);
             let options = ExportOptions {
@@ -903,8 +911,12 @@ fn workspace_finding_export_notes_quote_and_escape_hostile_plan_names_across_all
 
 #[test]
 fn workspace_finding_markdown_step_escapes_table_name_not_structural_bold() {
-    use culprit_core::{
-        NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PlanRelationName, PortablePlan, SqlIdent,
+    use culprit_model::{
+        PlanNodeNames, PlanRelationName, SqlIdent,
+        plan::{
+            NodeKind, PlanKind, PlanNode, PortablePlan,
+            facts::{PlanFacts, PlanNodeFacts},
+        },
     };
 
     let base_report = report("pg-demo.report.json");
@@ -994,7 +1006,8 @@ fn workspace_finding_markdown_step_escapes_table_name_not_structural_bold() {
             w.queries = vec![query];
         }
         let mut finding = base_finding.clone();
-        finding.queries = vec![culprit_core::QueryRef { id: "q-step".into(), note: None, plan_node: Some(1) }];
+        finding.queries =
+            vec![culprit_model::finding::QueryRef { id: "q-step".into(), note: None, plan_node: Some(1) }];
         r.findings = vec![finding.clone()];
 
         let resolved = crate::fixture_admission::admit_report(&r);

@@ -1,12 +1,10 @@
 //! Structural consistency of one original Activity frame. Storage/recovery authenticates its receipts separately.
-use super::{
-    ActivityKey, ActivityObservation, ActivitySnapshotDescription, CollectionDescription, CollectionStop,
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, Error, NativeActivityIdentity, NativeReadContext, Result,
-    TelemetryRecord, activity::ActivityIndex,
-};
+use super::{ActivityObservation, CollectionDescription, Error, Result, TelemetryRecord, activity::ActivityIndex};
+use culprit_model::{ActivityKey, NativeActivityIdentity, error_detail::CollectionStop};
+use culprit_protocol::{ActivitySnapshotDescription, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use culprit_protocol::activity::MAX_ACTIVITY_FRAME_OBSERVATIONS;
+use culprit_protocol::activity::MAX_ACTIVITY_FRAME_OBSERVATIONS;
 
 #[derive(Clone, Copy)]
 pub struct ActivityFrameRow<'a> {
@@ -42,14 +40,14 @@ impl<'a> ActivityFrameEvidence<'a> {
         })?;
         let references = validate_reference_shape(native, rows)?;
 
-        let context = source.activity_read_context().map_err(|_| crate::locate_error!(context_error()))?;
-        let scope = source.captured_range().map_err(|_| crate::locate_error!(context_error()))?.scope_id;
+        let context = source.activity_read_context().map_err(|_| culprit_model::locate_error!(context_error()))?;
+        let scope = source.captured_range().map_err(|_| culprit_model::locate_error!(context_error()))?.scope_id;
         for row in rows {
             if !row.observation.native_locks_fit_source(source)
                 || !row.observation.fits_source_scope(source)
                 || row.reference.is_some_and(|reference| reference.source_scope_id != scope)
             {
-                return Err(crate::locate_error!(context_error()));
+                return Err(culprit_model::locate_error!(context_error()));
             }
             if let Some(reference) = row.reference {
                 reference.validate_canonical_record(source, &TelemetryRecord::from(row.observation.clone()))?;
@@ -119,7 +117,7 @@ fn validate_header(
     rows: usize,
     read_complete: bool,
 ) -> Result<&ActivitySnapshotDescription> {
-    let native = source.observation.activity().ok_or_else(|| crate::locate_error!(invalid()))?;
+    let native = source.observation.activity().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     if !native.is_valid()
         || !source.target.is_valid()
         || !source.partition.has_valid_shape()
@@ -127,7 +125,7 @@ fn validate_header(
         || rows > native.observations as usize
         || read_complete && rows != native.observations as usize
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(native)
 }
@@ -146,13 +144,13 @@ fn validate_reference_shape<'a>(
             || capture.as_ref().is_some_and(|expected| *expected != reference.capture_ref())
             || !positions.insert((&reference.batch_id, reference.row_ordinal))
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         capture = Some(reference.capture_ref());
         references.insert(row.observation.key.clone(), reference);
     }
     if !references.is_empty() && references.len() != rows.len() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(references)
 }

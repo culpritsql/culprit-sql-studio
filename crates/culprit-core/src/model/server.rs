@@ -1,8 +1,6 @@
-pub use culprit_model::{ServerInfo, version_at_least};
-
 #[cfg(test)]
 mod tests {
-    use super::ServerInfo;
+    use culprit_model::ServerInfo;
 
     #[test]
     fn core_review_platform_refuses_a_foreign_owner_without_mutation() {
@@ -10,10 +8,11 @@ mod tests {
             serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
         let mut server: ServerInfo = serde_json::from_value(wire["server"].clone()).unwrap();
         let roster = culprit_portable_roster::builtin_roster();
-        let foreign = roster.require(&crate::engine_ids::MYSQL).unwrap();
+        let foreign = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
         let before = serde_json::to_vec(&server).unwrap();
-        let expected = crate::ResolvedServer::open(&server, foreign).err().unwrap();
-        let error = server.set_platform_in(Some(crate::Platform::AzureDatabase), foreign).unwrap_err();
+        let expected = culprit_model::ResolvedServer::open(&server, foreign).err().unwrap();
+        let error =
+            server.set_platform_in(Some(culprit_model::platform::Platform::AzureDatabase), foreign).unwrap_err();
         assert_eq!(serde_json::to_vec(&error).unwrap(), serde_json::to_vec(&expected).unwrap());
         assert_eq!(serde_json::to_vec(&server).unwrap(), before);
     }
@@ -47,10 +46,14 @@ mod tests {
         for owner in culprit_portable_roster::builtin_roster().engines() {
             let mut scoped = server.clone();
             scoped.engine = owner.id();
-            for platform in [Some(crate::Platform::AzureDatabase), Some(crate::Platform::AmazonRds), None] {
+            for platform in [
+                Some(culprit_model::platform::Platform::AzureDatabase),
+                Some(culprit_model::platform::Platform::AmazonRds),
+                None,
+            ] {
                 scoped.set_platform_in(platform, owner).unwrap();
                 assert_eq!(
-                    crate::telemetry::digest(&serde_json::to_vec(&serde_json::to_value(&scoped).unwrap()).unwrap()),
+                    culprit_model::plan::digest(&serde_json::to_vec(&serde_json::to_value(&scoped).unwrap()).unwrap()),
                     expected.next().unwrap()
                 );
             }

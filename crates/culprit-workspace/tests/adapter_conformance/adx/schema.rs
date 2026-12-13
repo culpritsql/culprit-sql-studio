@@ -1,6 +1,9 @@
-use culprit_core::telemetry::{
-    MeasurementValue, NativeDefinitionReference, NativeIdentity, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
-    StatementReferences,
+use culprit_model::{
+    identity::NativeIdentity,
+    runtime_measurement::{
+        MeasurementValue, NativeDefinitionReference, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
+        StatementReferences,
+    },
 };
 use culprit_store_adx::projection::{self, ScalarType};
 use culprit_store_adx::schema::*;
@@ -86,7 +89,8 @@ fn structured_json_is_stored_as_text_without_promoting_native_strings_or_losing_
 
 #[test]
 fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_nulls() {
-    use culprit_core::telemetry::{NativeMeasurementKey, RuntimeMeasurement};
+    use culprit_core::telemetry::RuntimeMeasurement;
+    use culprit_model::runtime_measurement::NativeMeasurementKey;
     let native = RuntimeMeasurement {
         key: NativeMeasurementKey {
             cohort: None,
@@ -174,7 +178,7 @@ fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_
 
 #[test]
 fn wait_totals_keep_exact_milliseconds_and_are_not_confused_with_average_waits() {
-    use culprit_core::telemetry::{NativeMeasurementKey, WaitMeasurement};
+    use culprit_model::runtime_measurement::{NativeMeasurementKey, WaitMeasurement};
     let native = WaitMeasurement {
         key: NativeMeasurementKey {
             cohort: None,
@@ -226,6 +230,11 @@ fn wire(schema: &Schema, data: impl serde::Serialize) -> Value {
 #[test]
 fn definitions_keep_native_provenance_and_payload_references_without_copying_large_sql_into_adx() {
     use culprit_core::telemetry::*;
+    use culprit_model::{
+        identity::{NativePlanIdentity, NativeQueryIdentity},
+        plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest},
+        workload::StatementOrigin,
+    };
     let text = "SELECT variable_name; ".repeat(20_000);
     let sql_sha = digest(text.as_bytes());
     let identity = NativeQueryIdentity {
@@ -294,10 +303,11 @@ fn definitions_keep_native_provenance_and_payload_references_without_copying_lar
 #[test]
 fn resource_metrics_preserve_scope_units_aggregation_and_unknown_values() {
     use culprit_core::telemetry::*;
+    use culprit_model::resources::{ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit};
     let metric = ResourceMetricSample {
         key: "cpu".into(),
         unit: ResourceUnit::Percent,
-        scope: culprit_core::MeasurementScope::Database,
+        scope: culprit_model::MeasurementScope::Database,
         statistic: ResourceStatistic::Maximum,
         period_ms: Some(15000),
         limit_basis: ResourceLimitBasis::DatabaseLimit,
@@ -305,7 +315,7 @@ fn resource_metrics_preserve_scope_units_aggregation_and_unknown_values() {
     };
     let native = ResourceMeasurement {
         replica_role: None,
-        data_io_accounting: culprit_core::telemetry::DataIoAccounting::Unknown,
+        data_io_accounting: culprit_model::resources::DataIoAccounting::Unknown,
         at: "2026-11-11T06:00:00Z".into(),
         replica_id: Some("primary".into()),
         metrics: vec![metric],
@@ -362,12 +372,13 @@ fn pool_history_keeps_absent_replica_storage_units_and_broader_host_context_in_e
 #[test]
 fn wait_counter_projection_preserves_unknown_reset_and_exact_cumulative_totals() {
     use culprit_core::telemetry::*;
+    use culprit_protocol::wait_semantics::WaitCounterObservation;
     let native = WaitCounterObservation {
         mechanism: None,
         source: "database_waits".into(),
         wait_type: "LCK_M_X".into(),
-        scope: culprit_core::MeasurementScope::Database,
-        reset: culprit_core::ResetMarker::Unknown,
+        scope: culprit_model::MeasurementScope::Database,
+        reset: culprit_model::time::ResetMarker::Unknown,
         waiting_tasks_count: "9007199254740993".into(),
         wait_time_ms: "101".into(),
         signal_wait_time_ms: "7".into(),
@@ -393,7 +404,7 @@ fn settings_keep_configured_active_and_absent_default_values_separate() {
         source: "configuration".into(),
         namespace: "database".into(),
         name: "MAXDOP".into(),
-        scope: culprit_core::MeasurementScope::Database,
+        scope: culprit_model::MeasurementScope::Database,
         nature: SettingNature::Configuration,
         value: Some("0".into()),
         value_in_use: Some("2".into()),
@@ -423,8 +434,10 @@ fn settings_keep_configured_active_and_absent_default_values_separate() {
 async fn raw_tuning_plan_scopes_roundtrip_and_cannot_change_under_existing_receipts() {
     use culprit_core::evidence::Envelope;
 
-    use culprit_core::telemetry::{DeliveryProblem, ExportedRecord, TelemetryStream};
+    use culprit_core::telemetry::ExportedRecord;
     use culprit_evidence::delivery::recovery::reopen;
+    use culprit_model::error_detail::DeliveryProblem;
+    use culprit_protocol::TelemetryStream;
     let catalog = culprit_store_adx::catalog::SchemaCatalog::new().unwrap();
     let schema = catalog.get(TelemetryStream::TuningObservations).unwrap();
     let (source, records) = culprit_workspace::capture_fixtures::tuning::tuning_scope_evidence();
@@ -462,7 +475,7 @@ async fn raw_tuning_plan_scopes_roundtrip_and_cannot_change_under_existing_recei
         culprit_workspace::capture_fixtures::tuning::change_tuning_plan_scope(&mut forged);
         assert_eq!(
             envelope.input(index + 1, &forged).unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
         );
     }
 }

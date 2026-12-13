@@ -10,7 +10,7 @@ use crate::program::{self, Cli};
 #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
 use culprit_auth::CommandRunner;
 #[cfg(feature = "auth-aws")]
-use culprit_core::Result;
+use culprit_model::error::Result;
 #[cfg(feature = "analytical-delivery")]
 pub(crate) use profiles::collector_profile_registry;
 #[cfg(any(feature = "evidence", feature = "notify"))]
@@ -53,7 +53,7 @@ mod tests;
 #[cfg(feature = "auth-azure")]
 impl crate::Workspace {
     /// Resolve a supplied identity file through the installed database authentication adapter.
-    pub fn with_azure_identity_file(self, path: &std::path::Path) -> culprit_core::Result<Self> {
+    pub fn with_azure_identity_file(self, path: &std::path::Path) -> culprit_model::error::Result<Self> {
         let credential = culprit_auth_azure::AzureCredential::from_file(path)?;
         self.with_database_tokens(std::sync::Arc::new(credential))
     }

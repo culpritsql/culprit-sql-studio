@@ -1,5 +1,6 @@
 use super::*;
 use crate::collector::fleet::investigations::tests::page_task_holders::{paired_harness, task_episode};
+use culprit_protocol::batch_id;
 use culprit_read::cancellation::CollectionCancellation;
 
 #[tokio::test]

@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
 fn request() -> CollectionRequest {
     CollectionRequest {

@@ -1,9 +1,10 @@
 //! ClickHouse describes logged executions and MergeTree parts. Conventional B-tree index advice does not apply.
-use super::{ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, Profile};
+use super::{ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec};
 use crate::analysis::DeclaredScanCheck;
 use crate::facts::clickhouse::{retained::Projection, validation};
 use crate::retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection};
 use culprit_clickhouse_knowledge::{guidance, health, reads};
+use culprit_model::Profile;
 
 pub(super) struct ClickHouse;
 
@@ -46,11 +47,11 @@ impl NativeEngineSpec for ClickHouse {
     fn bind_scan_checks<'a>(
         &self,
         snapshot: &'a crate::SnapshotDraft,
-    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         Ok(vec![COLUMNAR_HEALTH_CHECK.for_snapshot(snapshot)?])
     }
 
-    fn record_profile(&self) -> Option<&'static super::Profile> {
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_clickhouse_portable::PROFILE)
     }
 
@@ -70,8 +71,10 @@ impl NativeEngineSpec for ClickHouse {
         report: &crate::Report,
         profile: &Profile,
     ) -> Option<(crate::Tile, crate::Tile)> {
-        use crate::analysis::views::dashboard::{family_in, worst_finding};
-        use crate::{DashboardSignalSlot, TileKey};
+        use crate::TileKey;
+        use crate::analysis::views::dashboard::worst_finding;
+        use culprit_checks::views::dashboard::family_in;
+        use culprit_model::finding::DashboardSignalSlot;
 
         let snapshot = &report.snapshot;
         let finding = worst_finding(report, DashboardSignalSlot::ColumnarHealth)
@@ -94,11 +97,11 @@ impl NativeEngineSpec for ClickHouse {
     }
 
     fn modify_existing_index(&self, _change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        ExistingIndexAdvice::Refused(crate::i18n::t(guidance::EXISTING_INDEX_ADVICE, &[]))
+        ExistingIndexAdvice::Refused(culprit_model::i18n::t(guidance::EXISTING_INDEX_ADVICE, &[]))
     }
 
-    fn table_ddl_captured_only(&self) -> Option<crate::i18n::Message> {
-        Some(crate::i18n::Message::catalog(guidance::CAPTURED_DDL, &[]))
+    fn table_ddl_captured_only(&self) -> Option<culprit_model::i18n::Message> {
+        Some(culprit_model::i18n::Message::catalog(guidance::CAPTURED_DDL, &[]))
     }
 }
 

@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::{CollectionBudget, CollectionSubject, collector_fleet::ActivityPolicy};
 fn scheduled(work: Work) -> Job {
     let Work::Scheduled(job) = work else { panic!("expected scheduled source") };
     job
@@ -12,7 +14,7 @@ pub(super) fn inventory() -> FleetInventory {
             .into_iter()
             .map(|name| FleetTarget {
                 id: name.into(),
-                subject: culprit_core::telemetry::CollectionSubject::Database,
+                subject: culprit_protocol::CollectionSubject::Database,
                 connection: name.into(),
                 shard: "one".into(),
                 admission_group: if name == "c" { "separate" } else { "shared" }.into(),
@@ -157,7 +159,7 @@ fn frequent_observations_do_not_wait_behind_an_entire_catalog_sweep_and_never_ac
     for index in 0..catalog_count {
         value.targets.push(FleetTarget {
             id: format!("catalog-database-{index}"),
-            subject: culprit_core::telemetry::CollectionSubject::Database,
+            subject: culprit_protocol::CollectionSubject::Database,
             connection: format!("catalog-database-{index}"),
             shard: "one".into(),
             admission_group: "shared".into(),

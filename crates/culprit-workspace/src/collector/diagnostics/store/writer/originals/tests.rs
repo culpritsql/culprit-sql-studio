@@ -3,6 +3,10 @@ use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase;
 use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
 use crate::collector::diagnostics::store::tests::{activity, baseline};
 use crate::collector::outbox::artifacts;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, OutboxCaptureState, SourceWorkState,
+};
 
 fn original(files: &mut Files, case: DiagnosticOriginalCase) -> DiagnosticInput {
     let (source, records) = diagnostic_original_evidence(case);

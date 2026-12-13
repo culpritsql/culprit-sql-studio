@@ -1,15 +1,22 @@
 use super::{
-    ActivityClient, ActivityKey, ActivityObservation, ActivitySessionContext, ActivityWaitOwner,
-    CachedStatementContext, ChangeEvent, DefinitionPayload, DerivedAttributionStatus, DerivedCausalRole, DerivedCause,
-    DerivedDiagnosisDescription, DerivedDisplayContext, DerivedGuidance, DerivedIncidentMessages, DerivedQuery,
-    Deserialize, DiagnosticEvidenceRef, Finding, IncidentDatabaseSelector, IncidentHistoryEntry, NativeIdentity,
-    NativePlanIdentity, NativeQueryIdentity, NativeRecordIdentity, Result, Serialize, SharedResourceKind, TS,
-    TelemetryInterval, TelemetryRecord, invalid,
+    ActivityObservation, ActivitySessionContext, CachedStatementContext, ChangeEvent, DerivedIncidentMessages,
+    Deserialize, Finding, IncidentHistoryEntry, Result, Serialize, TS, TelemetryRecord, invalid,
+};
+use culprit_model::{
+    ActivityKey,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRole, DerivedDisplayContext, DerivedGuidance},
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceKind},
+    plan::{ActivityClient, DefinitionPayload},
+    time::TelemetryInterval,
+};
+use culprit_protocol::{
+    ActivityWaitOwner, DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity,
+    derived_diagnosis::{DerivedCause, DerivedDiagnosisDescription, DerivedQuery},
 };
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields, try_from = "DerivedIncidentWire")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DerivedIncident {
     pub analysis_id: String,
     pub database: Option<IncidentDatabaseSelector>,
@@ -52,7 +59,7 @@ struct DerivedIncidentWire {
 }
 
 impl TryFrom<DerivedIncidentWire> for DerivedIncident {
-    type Error = crate::Error;
+    type Error = culprit_model::error::Error;
     fn try_from(wire: DerivedIncidentWire) -> Result<Self> {
         let row = Self {
             analysis_id: wire.analysis_id,
@@ -79,7 +86,7 @@ impl TryFrom<DerivedIncidentWire> for DerivedIncident {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields, try_from = "DerivedFindingWire")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DerivedFinding {
     pub analysis_id: String,
     pub database: Option<IncidentDatabaseSelector>,
@@ -87,7 +94,7 @@ pub struct DerivedFinding {
     /// Only typed fix SQL needs a fragment registry when a retained row is read without its collection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub advice_engine: Option<crate::EngineId>,
+    pub advice_engine: Option<culprit_model::EngineId>,
     pub finding: Finding,
     pub inputs: Vec<DiagnosticEvidenceRef>,
     /// Redacted SQL of a separately established original query, never a query inferred from a label.
@@ -105,7 +112,7 @@ struct DerivedFindingWire {
     analysis_id: String,
     database: Option<IncidentDatabaseSelector>,
     display: DerivedDisplayContext,
-    advice_engine: Option<crate::EngineId>,
+    advice_engine: Option<culprit_model::EngineId>,
     finding: serde_json::Value,
     inputs: Vec<DiagnosticEvidenceRef>,
     query: Option<DerivedQuery>,
@@ -114,7 +121,7 @@ struct DerivedFindingWire {
 }
 
 impl TryFrom<DerivedFindingWire> for DerivedFinding {
-    type Error = crate::Error;
+    type Error = culprit_model::error::Error;
     fn try_from(wire: DerivedFindingWire) -> Result<Self> {
         let finding = read_finding(wire.finding, wire.advice_engine.as_ref())?;
         Ok(Self {
@@ -131,7 +138,7 @@ impl TryFrom<DerivedFindingWire> for DerivedFinding {
     }
 }
 
-fn read_finding(value: serde_json::Value, owner: Option<&crate::EngineId>) -> Result<Finding> {
+fn read_finding(value: serde_json::Value, owner: Option<&culprit_model::EngineId>) -> Result<Finding> {
     let fragments = owner
         .map(|engine| {
             culprit_model::advice_sql::resolve_stored_advice_fragments(
@@ -140,11 +147,12 @@ fn read_finding(value: serde_json::Value, owner: Option<&crate::EngineId>) -> Re
             )
         })
         .transpose()?;
-    let finding =
-        culprit_model::with_optional_engine_advice_fragments(owner.map(crate::EngineId::as_str), fragments, || {
-            serde_json::from_value::<Finding>(value)
-        })
-        .map_err(|_| invalid())?;
+    let finding = culprit_model::with_optional_engine_advice_fragments(
+        owner.map(culprit_model::EngineId::as_str),
+        fragments,
+        || serde_json::from_value::<Finding>(value),
+    )
+    .map_err(|_| invalid())?;
     if has_typed_advice(&finding) != owner.is_some() {
         return Err(invalid());
     }
@@ -160,11 +168,11 @@ fn has_typed_advice(finding: &Finding) -> bool {
 }
 
 impl DerivedFinding {
-    pub(super) fn bind_advice_owner(&mut self, profile: &crate::Profile) {
+    pub(super) fn bind_advice_owner(&mut self, profile: &culprit_model::Profile) {
         self.advice_engine = has_typed_advice(&self.finding).then(|| profile.id.clone());
     }
 
-    pub(crate) fn require_advice_owner(&self, owner: &crate::EngineId) -> Result<()> {
+    pub(crate) fn require_advice_owner(&self, owner: &culprit_model::EngineId) -> Result<()> {
         let expected = has_typed_advice(&self.finding).then_some(owner);
         (self.advice_engine.as_ref() == expected).then_some(()).ok_or_else(invalid)
     }
@@ -179,7 +187,7 @@ impl DerivedFinding {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DerivedChange {
     pub analysis_id: String,
     pub database: Option<IncidentDatabaseSelector>,
@@ -210,7 +218,7 @@ impl DerivedDiagnosis {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum DerivedQueryIdentity {
     Activity {
         actor: ActivityKey,
@@ -240,15 +248,15 @@ impl DerivedQueryIdentity {
     pub fn shared_scope_label(&self) -> Option<String> {
         let Self::SharedActivity { database, .. } = self else { return None };
         Some(match database {
-            Some(database) => crate::t!("view.synthesis.shared_database", database = database),
-            None => crate::t!("view.synthesis.shared_database_unknown"),
+            Some(database) => culprit_model::t!("view.synthesis.shared_database", database = database),
+            None => culprit_model::t!("view.synthesis.shared_database_unknown"),
         })
     }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DerivedCaller {
     pub client: Option<ActivityClient>,
     pub session_context: Option<Box<ActivitySessionContext>>,
@@ -257,7 +265,7 @@ pub struct DerivedCaller {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DerivedIncidentQuery {
     #[serde(deserialize_with = "required_causal_role")]
     pub causal_role: Option<DerivedCausalRole>,

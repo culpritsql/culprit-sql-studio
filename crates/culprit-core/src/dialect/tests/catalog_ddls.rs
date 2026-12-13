@@ -1,8 +1,6 @@
 use super::{ColumnInfo, IndexStat, TableStat, table_ddl_refs};
-use crate::{
-    EngineAccess,
-    signals::{DocdbIndex, DocdbTable, TableStorage},
-};
+use crate::signals::{DocdbIndex, DocdbTable, TableStorage};
+use culprit_model::engine_access::EngineAccess;
 
 #[path = "native_definition_pins.rs"]
 mod native_definition_pins;
@@ -45,9 +43,12 @@ fn base_table(schema: &str, name: &str) -> TableStat {
 #[test]
 fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_sharding() {
     let roster = culprit_portable_roster::builtin_roster();
-    let postgres = EngineAccess::admitted(crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES));
-    let sqlite = EngineAccess::admitted(crate::test_support::engine(&roster, &crate::engine_ids::SQLITE));
-    let yugabyte = EngineAccess::admitted(crate::test_support::engine(&roster, &crate::engine_ids::YUGABYTE));
+    let postgres =
+        EngineAccess::admitted(crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES));
+    let sqlite =
+        EngineAccess::admitted(crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::SQLITE));
+    let yugabyte =
+        EngineAccess::admitted(crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE));
     let pg_table = base_table("public", "orders");
     let pg_cols = [
         ColumnInfo {

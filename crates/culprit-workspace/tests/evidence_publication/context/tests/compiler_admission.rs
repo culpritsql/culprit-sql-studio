@@ -1,13 +1,17 @@
 use super::*;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    plan::{DefinitionPayload, digest},
+};
 
 #[tokio::test]
 async fn compiler_publication_preserves_coverage_and_safe_approval_without_original_scope_or_sql() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut fixture = culprit_workspace::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture();
     fixture.intent.qualification.measured_mut().unwrap().read_metrics.templates[0].statement =
         DefinitionPayload::sql_with_grammar(
             "SELECT private_compiler_cost_query FROM private_compiler_cost_observer WHERE label='private-cost-label'",
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         );
     assert!(fixture.intent.is_valid());
     let (source, records) =

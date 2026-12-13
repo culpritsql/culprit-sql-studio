@@ -4,6 +4,11 @@ use crate::collector::{
     outbox::Outbox,
 };
 use culprit_admission::SourceGate;
+use culprit_model::{error::Result, plan::digest};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, OutboxCaptureState, ReadConnectionOutcome,
+    ReadConnectionStage, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt,
+};
 
 pub(super) struct OriginalAttempt {
     pub receipt: DiagnosticAttemptReceipt,
@@ -38,7 +43,7 @@ pub(super) async fn attempt(
             "owned-refused-route",
             &request,
             &digest(b"owned-refused-route-revision"),
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
         )
         .await?;
     let identity = lease.identity().clone();
@@ -58,7 +63,7 @@ pub(super) async fn attempt(
         Err(error) => CollectorCaptureOutcome::Failed { code: error.code },
     };
     let expected_failure =
-        outcome == (CollectorCaptureOutcome::Failed { code: culprit_core::ErrorCode::ConnectionFailed });
+        outcome == (CollectorCaptureOutcome::Failed { code: culprit_model::error::ErrorCode::ConnectionFailed });
     lease.finish_observed(outcome, started.elapsed().as_secs_f64() * 1000.0).await?;
     let receipt = outbox.attempt_receipt(&identity, None).await?;
     let manifest = Box::new(
@@ -132,7 +137,7 @@ fn request() -> Result<CollectionRequest> {
         selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     };
-    let registration = crate::registry::registration(culprit_core::engine_ids::MSSQL)?;
+    let registration = crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL)?;
     let recipe =
         registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(&provisional)).ok_or_else(invalid_data)?;
     let request = CollectionRequest { budget: provisional.budget.intersection(&recipe.budget), ..provisional };

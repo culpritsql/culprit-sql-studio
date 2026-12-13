@@ -1,19 +1,25 @@
 //! Controlled originals reuse the existing TVP native corpus; only ordinary canonical writers create proof handles.
+use super::{
+    CollectionDescription, DiagnosticEpisode, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ExportedRecord,
+    FocusedSnapshotHeader, MssqlCurrentRequestPlan, ObjectDefinitionFact, ObjectDefinitionRecord,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadFocus, SourceReadQuestion,
+    StateSnapshotDescription, TelemetryRecord, mssql_request_statement_identity,
+};
+use crate::capture_fixtures::{
+    current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence},
+    object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence},
+};
 use culprit_core::telemetry::MssqlQuestion;
-use {
-    super::{
-        ActivityCondition, ActivityPolicy, ActivityPopulation, ActivitySnapshotDescription, CaptureIdentity,
-        CaptureRevision, CollectionDescription, DefinitionPayload, DiagnosticAnalysisStatus, DiagnosticEpisode,
-        DiagnosticEvidenceRef, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ExportedRecord,
-        FocusedSnapshotHeader, MssqlCurrentRequestPlan, NativeIdentity, NativeReadContext, ObjectDefinitionFact,
-        ObjectDefinitionRecord, PayloadUnavailable, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity,
-        SourceObservation, SourcePartition, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription,
-        StateSourceCoverage, TelemetryRecord, digest, mssql_request_statement_identity,
-    },
-    crate::capture_fixtures::{
-        current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence},
-        object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence},
-    },
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus,
+    DiagnosticEvidenceRef, NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy,
 };
 
 pub struct RelationalInputQuestionFixture {

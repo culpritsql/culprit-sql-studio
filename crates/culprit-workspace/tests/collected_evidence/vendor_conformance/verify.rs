@@ -1,8 +1,14 @@
 //! Executable conformance verification for all 59 Azure SQL Database Watcher routes, 13 Database Hub
 //! Microsoft SQL tables (169 fields), Hub PostgreSQL native vs externally measured boundaries, and
 //! CollectorHealth readiness/freshness safety invariants. Runs in normal `cargo test` without I/O.
+
 use super::*;
-use culprit_core::engine_ids;
+use culprit_model::identity::SharedResourceKind;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, DeliveryBacklog, FleetCollectionEvent, FleetWork,
+    OutboxLimits, TelemetryStream, collector_fleet::ActivityPolicy,
+};
 use culprit_workspace::capture_fixtures::{
     Recovery,
     activity::activity_evidence_cases,
@@ -106,7 +112,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Index metadata",
         recipe_id: "mssql.indexes",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::INDEXES,
+        source_name: culprit_model::coverage::sources::INDEXES,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -178,7 +184,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Query wait statistics",
         recipe_id: "mssql.query-history",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::QUERY_WAITS,
+        source_name: culprit_model::coverage::sources::QUERY_WAITS,
         stream: TelemetryStream::QueryWaits,
     },
     WatcherDatasetSpec {
@@ -241,7 +247,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Table metadata",
         recipe_id: "mssql.tables",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::TABLES,
+        source_name: culprit_model::coverage::sources::TABLES,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -432,7 +438,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Index metadata",
         recipe_id: "mssql.indexes",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::INDEXES,
+        source_name: culprit_model::coverage::sources::INDEXES,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -504,7 +510,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Query wait statistics",
         recipe_id: "mssql.query-history",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::QUERY_WAITS,
+        source_name: culprit_model::coverage::sources::QUERY_WAITS,
         stream: TelemetryStream::QueryWaits,
     },
     WatcherDatasetSpec {
@@ -567,7 +573,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Table metadata",
         recipe_id: "mssql.tables",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::TABLES,
+        source_name: culprit_model::coverage::sources::TABLES,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -877,7 +883,7 @@ async fn watcher_59_datasets_map_to_registered_recipes_sources_and_canonical_pro
 
     let catalog = LogicalCatalog::new().unwrap();
     let recipes: BTreeMap<String, RecipeDescriptor> =
-        culprit_workspace::registry::registration(culprit_core::engine_ids::MSSQL)
+        culprit_workspace::registry::registration(culprit_portable_roster::engine_ids::MSSQL)
             .unwrap()
             .telemetry_recipes()
             .to_vec()
@@ -1073,7 +1079,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
             culprit_core::source_id::REPLICATION,
             culprit_core::source_id::STANDBY_CONFLICTS,
             culprit_core::source_id::MULTIXACTS,
-            culprit_core::source_id::WORKLOAD,
+            culprit_model::coverage::sources::WORKLOAD,
         ] {
             assert!(pg_sources.contains(required_native), "missing native PG source {required_native}");
         }
@@ -1084,7 +1090,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
             );
         }
         let pg_recipes: BTreeSet<String> =
-            culprit_workspace::registry::registration(culprit_core::engine_ids::POSTGRES)
+            culprit_workspace::registry::registration(culprit_portable_roster::engine_ids::POSTGRES)
                 .unwrap()
                 .telemetry_recipes()
                 .iter()
@@ -1137,7 +1143,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             schedule: "activity".into(),
             work: FleetWork::Capture,
             status: CollectionStatus::Complete,
-            native_coverage: Some(culprit_core::SourceState::Collected),
+            native_coverage: Some(culprit_model::coverage::SourceState::Collected),
             capture: None,
             error_code: None,
             diagnostic: None,

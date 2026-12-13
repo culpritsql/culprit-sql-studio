@@ -7,11 +7,12 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
         Ok(Some(rates)) => response["configured_log_rates"] = value(&rates),
         Ok(None) if report.snapshot.source_problem(&[CONFIGURED_LOG_RATES_SOURCE]).is_some() => {
             response["configured_log_rates_unavailable"] =
-                json!(culprit_core::t!("view.configured_log_rates.unavailable"));
+                json!(culprit_model::t!("view.configured_log_rates.unavailable"));
         }
         Ok(None) => {}
         Err(_) => {
-            response["configured_log_rates_unavailable"] = json!(culprit_core::t!("view.configured_log_rates.invalid"));
+            response["configured_log_rates_unavailable"] =
+                json!(culprit_model::t!("view.configured_log_rates.invalid"));
         }
     }
 }

@@ -2,9 +2,14 @@
 //! another machine. It has no authority to name new product SQL, checks, or public finding aliases.
 
 use crate::reports;
-use culprit_core::{
-    Actionability, CheckId, DatabaseIdentity, Digest, DigestCounts, DigestFinding, Error, FindingId,
-    MeasurementContext, PlanBaseline, Result, Roster, Severity, UtcInstant, VerificationBasis, t,
+use culprit_core::{Digest, DigestCounts, DigestFinding, PlanBaseline};
+use culprit_model::{
+    CheckId, FindingId, Roster, Severity, UtcInstant,
+    error::{Error, Result},
+    finding::{Actionability, VerificationBasis},
+    identity::DatabaseIdentity,
+    t,
+    time::MeasurementContext,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};

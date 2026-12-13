@@ -1,9 +1,12 @@
 //! Admit a native memory queue acquisition before supplying it to the owner.
 
-use super::EngineAccess;
+use culprit_model::plan::digest;
+
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::support::request_memory::qualified_participants_in;
-use crate::{MemoryParticipantMechanism, SourceState, telemetry::*};
+use crate::{MemoryParticipantMechanism, telemetry::*};
+use culprit_model::coverage::SourceState;
+use culprit_model::engine_access::EngineAccess;
 use culprit_mssql::memory_queue::{QueueParticipant, QueuePoint};
 
 pub(super) fn qualified(snapshot: &Snapshot, access: EngineAccess) -> Option<QueuePoint> {

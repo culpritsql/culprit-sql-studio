@@ -12,8 +12,8 @@ use culprit_protocol::NativeReadContext;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::mssql::ID)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(fixed = culprit_mssql_portable::ID)]
 pub enum MssqlDiagnosticFocus {
     PageWait {
         focus: Box<ActivityWaitFocus>,

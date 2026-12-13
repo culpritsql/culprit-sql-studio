@@ -1,10 +1,13 @@
 //! Authenticated warehouse handles feed the unchanged pure owner; second points never replace first actor context.
+
 use super::*;
 use crate::capture_fixtures::transaction_metadata::continuation::{
     TransactionMetadataContinuationCase as Continued, TransactionMetadataObservation as Observation,
 };
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::PostgresQuestion;
+use culprit_model::{coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus};
+use culprit_protocol::{DiagnosticLifecycle, collector_fleet::ActivityPolicy, derived_diagnosis::MAX_DERIVED_QUERIES};
 struct Captures {
     basis: EvidenceCapture,
     first: EvidenceCapture,

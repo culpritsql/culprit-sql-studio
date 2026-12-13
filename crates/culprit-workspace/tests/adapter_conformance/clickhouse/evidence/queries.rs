@@ -1,4 +1,9 @@
 use super::*;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey},
+};
+use culprit_protocol::TelemetryStream;
 
 #[tokio::test]
 async fn explicit_native_cohorts_preserve_every_definition_fragment_and_population_boundary() {
@@ -50,7 +55,7 @@ async fn changing_or_removing_a_native_cohort_cannot_pass_the_original_row_recei
                 .read_capture(&fixture.range, &[family], EvidenceReadBudget::default(), None)
                 .await
                 .unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         }
     }
 }
@@ -76,7 +81,11 @@ async fn changed_wait_last_deviation_or_native_descriptions_cannot_pass_the_orig
             .read_capture(&fixture.range, &[EvidenceFamily::QueryWaits], EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{name}");
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{name}"
+        );
     }
 }
 
@@ -148,6 +157,6 @@ async fn nullable_runtime_means_keep_exact_bigint_endpoints_counts_and_native_re
             .read_capture(&fixture.range, &[EvidenceFamily::QueryRuntime], EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }

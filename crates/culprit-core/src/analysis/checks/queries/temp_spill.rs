@@ -1,8 +1,9 @@
 //! Register portable temporary work against the admitted application statements.
 
 use crate::Finding;
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Scan;
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::temporary_work::TemporaryWorkDiagnosis;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, t};
@@ -34,7 +35,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Temp
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source, scan)])?.into_iter().map(Finding::from).collect())
 }
 
@@ -45,7 +46,7 @@ mod tests {
         use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
         use crate::synthesis_report::RetainedReportParts;
 
-        let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         let slots = culprit_check_kit::Contributions::default();

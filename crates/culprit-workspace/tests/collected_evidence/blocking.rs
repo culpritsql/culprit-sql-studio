@@ -1,7 +1,11 @@
 use super::fixture::Fixture;
-use culprit_core::{HeadKind, MaintenanceDirection, SourceState, telemetry::*};
+use culprit_core::{MaintenanceDirection, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
+use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding};
+use culprit_protocol::blocking::HeadKind;
+use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, TelemetryStream, TransactionWaitOwner};
 use culprit_workspace::capture_fixtures::blocking::BlockingCase;
 use culprit_workspace::capture_fixtures::blocking::assert_blocking_capture;
 use culprit_workspace::capture_fixtures::blocking::blocking_evidence;

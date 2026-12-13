@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{AuthKind, ErrorDetail};
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
+use culprit_model::{AuthKind, error::ErrorDetail};
 use culprit_workspace::{
     AgentAccess, LocalCaptureReader, LocalCaptureRequest, LocalCaptureTask, NewConnection, Workspace,
 };
@@ -19,10 +20,13 @@ struct Host {
 }
 impl Host {
     fn new() -> Self {
-        Self::with_saved_connection(culprit_core::engine_ids::MSSQL, "Server=localhost,14333;Database=fixture")
+        Self::with_saved_connection(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "Server=localhost,14333;Database=fixture",
+        )
     }
 
-    fn with_saved_connection(engine: culprit_core::EngineId, input: &str) -> Self {
+    fn with_saved_connection(engine: culprit_model::EngineId, input: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let directory = std::env::temp_dir().join(format!(
             "culprit-local-capture-mcp-{}-{}",
@@ -37,7 +41,8 @@ impl Host {
             )
             .unwrap(),
         );
-        let auth = if engine == culprit_core::engine_ids::SQLITE { AuthKind::NONE } else { AuthKind::PASSWORD };
+        let auth =
+            if engine == culprit_portable_roster::engine_ids::SQLITE { AuthKind::NONE } else { AuthKind::PASSWORD };
         workspace
             .connections()
             .add(NewConnection {
@@ -101,11 +106,11 @@ fn the_offline_tool_is_absent_by_default_and_has_no_path_or_sql_arguments_when_e
         host.server.get_tool("captured_page_server_reads").is_none(),
         "there is no alias for the replaced operation"
     );
-    let tool = culprit_core::i18n::scope("fr", || host.server.get_tool("analyze_capture").unwrap());
-    let title = culprit_core::i18n::scope("en", || culprit_core::t!("mcp.local_capture.analyze.title"));
+    let tool = culprit_model::i18n::scope("fr", || host.server.get_tool("analyze_capture").unwrap());
+    let title = culprit_model::i18n::scope("en", || culprit_model::t!("mcp.local_capture.analyze.title"));
     assert_eq!(tool.title.as_deref(), Some(title.as_str()));
     let description =
-        culprit_core::i18n::scope("en", || culprit_core::t!("mcp.local_capture.analyze.snapshot_description"));
+        culprit_model::i18n::scope("en", || culprit_model::t!("mcp.local_capture.analyze.snapshot_description"));
     assert!(tool.description.as_deref().unwrap().starts_with(&description));
     assert_eq!(tool.annotations.as_ref().and_then(|value| value.read_only_hint), Some(true));
     assert_eq!(tool.annotations.as_ref().and_then(|value| value.open_world_hint), Some(false));
@@ -122,7 +127,7 @@ async fn delegation_and_closed_arguments_are_checked_before_the_local_reader_is_
     let reader = Arc::new(RefusedReader(AtomicUsize::new(0)));
     host.server = host.server.clone().with_local_captures(reader.clone());
     host.server.ws.set_agent_access("local-evidence", AgentAccess::Off).unwrap();
-    let result = culprit_core::i18n::scope_async(
+    let result = culprit_model::i18n::scope_async(
         "fr",
         host.server.handle("fixture", "analyze_capture", arguments().as_object().unwrap().clone()),
     )
@@ -149,7 +154,7 @@ async fn delegation_and_closed_arguments_are_checked_before_the_local_reader_is_
         assert_eq!(reader.0.load(Ordering::SeqCst), 0);
     }
     // On Stats, a raw observation_id is refused with NotFound without invoking LocalCaptureReader::analyze.
-    let raw_denied = culprit_core::i18n::scope_async(
+    let raw_denied = culprit_model::i18n::scope_async(
         "fr",
         host.server.handle("fixture", "analyze_capture", arguments().as_object().unwrap().clone()),
     )
@@ -158,7 +163,7 @@ async fn delegation_and_closed_arguments_are_checked_before_the_local_reader_is_
     assert_eq!(body(&raw_denied)["error"]["code"], "not_found");
     assert_eq!(reader.0.load(Ordering::SeqCst), 0);
 
-    let result = culprit_core::i18n::scope_async(
+    let result = culprit_model::i18n::scope_async(
         "fr",
         host.server.handle(
             "fixture",
@@ -172,7 +177,7 @@ async fn delegation_and_closed_arguments_are_checked_before_the_local_reader_is_
     assert_eq!(body(&result)["error"]["detail"]["delivery"], json!("integrity"));
     assert_eq!(
         body(&result)["error"]["message"],
-        culprit_core::i18n::scope("en", || DeliveryProblem::Integrity.error().message)
+        culprit_model::i18n::scope("en", || DeliveryProblem::Integrity.error().message)
     );
     let audit = host.server.ws.audit_log(1).unwrap();
     assert!(audit[0].sql.is_none());
@@ -273,12 +278,12 @@ async fn expired_capture_admission_precedes_lookup_and_receipt() {
 
 #[test]
 fn deadline_and_cancellation_remain_distinct_without_any_native_or_store_access() {
-    let guard = culprit_core::limits::OperationGuard::new(Duration::ZERO).unwrap();
+    let guard = culprit_model::limits::OperationGuard::new(Duration::ZERO).unwrap();
     assert_eq!(
         check_operation(&guard.handle()).unwrap_err().detail,
         Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut))
     );
-    let guard = culprit_core::limits::OperationGuard::new(Duration::from_secs(1)).unwrap();
+    let guard = culprit_model::limits::OperationGuard::new(Duration::from_secs(1)).unwrap();
     let operation = guard.handle();
     drop(guard);
     assert_eq!(
@@ -347,7 +352,7 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
                     .replace(NewConnection {
                         name: ALIAS.into(),
                         input: "mssql://reader@replacement.example.test/orders".into(),
-                        engine: Some(culprit_core::engine_ids::MSSQL),
+                        engine: Some(culprit_portable_roster::engine_ids::MSSQL),
                         auth: Some(AuthKind::PASSWORD),
                         ..Default::default()
                     })
@@ -355,7 +360,7 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
                 token.clone()
             }
             "edited" => {
-                host.server.ws.connections().set_environment(ALIAS, culprit_core::Environment::Production).unwrap();
+                host.server.ws.connections().set_environment(ALIAS, culprit_model::Environment::Production).unwrap();
                 token.clone()
             }
             "missing" => missing_token,
@@ -370,7 +375,7 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
                 .add(NewConnection {
                     name: ALIAS.into(),
                     input: "mssql://reader@replacement.example.test/orders".into(),
-                    engine: Some(culprit_core::engine_ids::MSSQL),
+                    engine: Some(culprit_portable_roster::engine_ids::MSSQL),
                     auth: Some(AuthKind::PASSWORD),
                     ..Default::default()
                 })
@@ -397,7 +402,7 @@ async fn denied_scoped_capture_does_not_acquire_an_owned_outbox() {
             .err()
             .unwrap()
             .detail,
-        Some(ErrorDetail::Outbox(culprit_core::telemetry::OutboxProblem::Locked))
+        Some(ErrorDetail::Outbox(culprit_model::error_detail::OutboxProblem::Locked))
     );
     host.server = host.server.clone().with_local_captures(Arc::new(
         OutboxCaptureReader::directory(
@@ -429,7 +434,9 @@ async fn denied_scoped_capture_does_not_acquire_an_owned_outbox() {
 
 #[tokio::test]
 async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuses_unprojected_variants() {
-    use culprit_core::telemetry::{ActivityClient, DefinitionPayload, SourceShutdown, TelemetryRecord};
+    use culprit_core::telemetry::TelemetryRecord;
+    use culprit_model::plan::{ActivityClient, DefinitionPayload};
+    use culprit_protocol::SourceShutdown;
     use culprit_workspace::OutboxCaptureReader;
     use culprit_workspace::capture_fixtures::{
         blocking::blocking_evidence_with_backend_context,
@@ -444,7 +451,7 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
     let (mut source, mut rows) = blocking_evidence_with_backend_context();
     // A request-database actor has to name the capture's database, so the canary retargets the source and the focus.
     const BLOCKING_DB: &str = "canary_blocking_db";
-    if let culprit_core::telemetry::CollectionTarget::Database(identity) = &mut source.target {
+    if let culprit_protocol::CollectionTarget::Database(identity) = &mut source.target {
         identity.database = BLOCKING_DB.to_owned();
     }
     if let culprit_core::telemetry::SourceObservation::Activity {
@@ -452,7 +459,7 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
         ..
     } = &mut source.observation
     {
-        if let culprit_core::telemetry::CollectionTarget::Database(identity) = &mut result.focus.target {
+        if let culprit_protocol::CollectionTarget::Database(identity) = &mut result.focus.target {
             identity.database = BLOCKING_DB.to_owned();
         }
         result.focus.original.database = Some(BLOCKING_DB.to_owned());
@@ -475,7 +482,8 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
         );
     }
 
-    let mut host = Host::with_saved_connection(culprit_core::engine_ids::POSTGRES, "postgres://reader@localhost/shop");
+    let mut host =
+        Host::with_saved_connection(culprit_portable_roster::engine_ids::POSTGRES, "postgres://reader@localhost/shop");
     host.server.ws.set_agent_access("local-evidence", AgentAccess::Stats).unwrap();
     let admitted = host.server.ws.agent_read("local-evidence").unwrap();
     let saved = admitted.local_capture_route();
@@ -483,7 +491,7 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
     let blocking_fixture = LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
     assert_eq!(
         blocking_fixture.manifest.status,
-        culprit_core::telemetry::CollectionStatus::Complete,
+        culprit_protocol::CollectionStatus::Complete,
         "planted blocking capture must be a finished original: {:?}",
         blocking_fixture.manifest.status
     );
@@ -589,7 +597,7 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
 
 #[tokio::test]
 async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_masks_blocking_prose_and_refs() {
-    use culprit_core::telemetry::SourceShutdown;
+    use culprit_protocol::SourceShutdown;
     use culprit_workspace::OutboxCaptureReader;
     use culprit_workspace::capture_fixtures::{
         jobs::{JobsCase, jobs_evidence},
@@ -633,23 +641,23 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
         "observation_id": "f".repeat(32),
         "analysis": "session_census",
     });
-    let denied = culprit_core::i18n::scope_async(
+    let denied = culprit_model::i18n::scope_async(
         "en",
         host.server.handle("fixture", LOCAL_CAPTURE_TOOL, absent_unprojected.as_object().unwrap().clone()),
     )
     .await;
     assert_eq!(denied.is_error, Some(true), "{}", body(&denied));
     assert_eq!(body(&denied)["error"]["code"], "permission_denied", "{}", body(&denied));
-    let expected_en = culprit_core::i18n::scope("en", || culprit_core::t!("engine.agent.capture_requires_query"));
+    let expected_en = culprit_model::i18n::scope("en", || culprit_model::t!("engine.agent.capture_requires_query"));
     assert_eq!(body(&denied)["error"]["message"], expected_en);
-    let denied_fr = culprit_core::i18n::scope_async(
+    let denied_fr = culprit_model::i18n::scope_async(
         "fr",
         host.server.handle("fixture", LOCAL_CAPTURE_TOOL, absent_unprojected.as_object().unwrap().clone()),
     )
     .await;
     assert_eq!(denied_fr.is_error, Some(true), "{}", body(&denied_fr));
     assert_eq!(body(&denied_fr)["error"]["code"], "permission_denied", "{}", body(&denied_fr));
-    let expected_fr = culprit_core::i18n::scope("fr", || culprit_core::t!("engine.agent.capture_requires_query"));
+    let expected_fr = culprit_model::i18n::scope("fr", || culprit_model::t!("engine.agent.capture_requires_query"));
     assert_ne!(expected_fr, expected_en);
     // Tool handling establishes English before the handler runs, so a French caller scope does not change the reply.
     assert_eq!(body(&denied_fr)["error"]["message"], expected_en);
@@ -663,7 +671,8 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
     //    and match absent-token NotFound verbatim, while the keyed ObservationId token succeeds, masks blocking and
     //    non-empty metadata_queue prose/explanations, and keys references.
     let (source, rows) = metadata_queue_evidence(MetadataQueueCase::Observed);
-    let mut host = Host::with_saved_connection(culprit_core::engine_ids::POSTGRES, "postgres://reader@localhost/shop");
+    let mut host =
+        Host::with_saved_connection(culprit_portable_roster::engine_ids::POSTGRES, "postgres://reader@localhost/shop");
     host.server.ws.set_agent_access("local-evidence", AgentAccess::Stats).unwrap();
     let admitted = host.server.ws.agent_read("local-evidence").unwrap();
     let saved = admitted.local_capture_route();
@@ -907,7 +916,7 @@ async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality(
         .add(NewConnection {
             name: "mssql-conn".into(),
             input: "Server=localhost,14333;Database=fixture".into(),
-            engine: Some(culprit_core::engine_ids::MSSQL),
+            engine: Some(culprit_portable_roster::engine_ids::MSSQL),
             auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
@@ -915,7 +924,8 @@ async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality(
     ws_full.set_agent_access("mssql-conn", AgentAccess::Query).unwrap();
     drop(ws_full);
 
-    let pg_only = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap());
+    let pg_only =
+        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap());
     let ws_pg = Arc::new(Workspace::open_in(&dir, pg_only));
     let calls = Arc::new(AtomicUsize::new(0));
     struct CountingReader(Arc<AtomicUsize>);
@@ -989,8 +999,10 @@ async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality(
         }
     }
 
-    let mut host =
-        Host::with_saved_connection(culprit_core::engine_ids::POSTGRES, "postgres://reader@localhost:5432/fixture");
+    let mut host = Host::with_saved_connection(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "postgres://reader@localhost:5432/fixture",
+    );
     host.server.ws.set_agent_access("local-evidence", AgentAccess::Query).unwrap();
     let args = json!({
         "connection": "local-evidence",
@@ -998,7 +1010,7 @@ async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality(
         "analysis": "source_overhead",
     });
     for override_authorization in [false, true] {
-        let guard = culprit_core::limits::OperationGuard::new(outbox_reader.timeout()).unwrap();
+        let guard = culprit_model::limits::OperationGuard::new(outbox_reader.timeout()).unwrap();
         let mssql_analysis = outbox_reader
             .analyze(LocalCaptureRequest {
                 route: Some(LocalCaptureRoute {

@@ -1,6 +1,7 @@
 //! Display the pure view's admitted current request; a raw task row never lends SQL to this renderer.
 use super::{SourceQualification, Summary, native_work_summary, request_labels, statement};
-use culprit_core::{TaskSpaceReport, t};
+use culprit_core::TaskSpaceReport;
+use culprit_model::t;
 
 pub fn task_space(report: &TaskSpaceReport) -> String {
     native_work_summary(

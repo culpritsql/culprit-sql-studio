@@ -1,8 +1,10 @@
 use super::*;
+use culprit_model::{error_detail::DeliveryProblem, identity::SharedResourceKind, time::ObservationBounds};
+use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 
-use culprit_core::{ErrorDetail, SourceState};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::{coverage::SourceState, error::ErrorDetail};
 use culprit_workspace::capture_fixtures::tuning::TuningCase;
 use culprit_workspace::collected_resources;
 
@@ -116,8 +118,8 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
         .await;
     culprit_workspace::capture_fixtures::tuning::assert_tuning_capture(&capture, &source, &records);
     let tuning = collected_resources::tuning(&capture).unwrap();
-    assert!(tuning.report.limitations.contains(&culprit_core::message!("view.tuning.limit.execution")));
-    assert!(tuning.report.limitations.contains(&culprit_core::message!("view.tuning.limit.management")));
+    assert!(tuning.report.limitations.contains(&culprit_model::message!("view.tuning.limit.execution")));
+    assert!(tuning.report.limitations.contains(&culprit_model::message!("view.tuning.limit.management")));
     let original_forcing = records
         .iter()
         .find_map(|record| match record {
@@ -133,7 +135,7 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
         .unwrap();
     assert_eq!(original_forcing.plan_scope, culprit_core::QueryStoreScope::Local);
     assert_eq!(original_forcing.forcing.as_deref(), Some("MANUAL"));
-    assert_eq!(original_forcing.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(original_forcing.reset, culprit_model::time::ResetMarker::Unknown);
     let (plan_source, plan_records) = parameter_evidence(ParameterEvidenceCase::AccessMismatch);
     assert_eq!(plan_source.target, source.target);
     assert_eq!(plan_source.partition, source.partition);
@@ -159,10 +161,10 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
             .iter()
             .find(|insight| insight.rule.as_str() == "parameter-context")
             .unwrap();
-        assert_eq!(parameter.severity, culprit_core::Severity::Low);
+        assert_eq!(parameter.severity, culprit_model::Severity::Low);
         assert_eq!(parameter.impact, 0.0);
         assert!(parameter.fix_sql.is_none());
-        assert_eq!(parameter.fix, culprit_core::t!("insight.parameter_context.fix"));
+        assert_eq!(parameter.fix, culprit_model::t!("insight.parameter_context.fix"));
     }
     let expected_tuning = serde_json::to_value(&tuning).unwrap();
     let expected_plan = serde_json::to_value(&plan).unwrap();
@@ -200,11 +202,11 @@ async fn local_tuning_requires_its_vendor_and_complete_original_instance_owner()
             culprit_workspace::capture_fixtures::tuning::tuning_evidence(TuningCase::LocalForcedPlan);
         if wrong == "foreign-engine" {
             let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-            database.engine = culprit_core::engine_ids::POSTGRES;
+            database.engine = culprit_portable_roster::engine_ids::POSTGRES;
         }
         let SourcePartition::InstanceLocal { member, epoch } = &mut source.partition else { unreachable!() };
         match wrong {
-            "foreign-engine" => member.as_mut().unwrap().engine = culprit_core::engine_ids::POSTGRES,
+            "foreign-engine" => member.as_mut().unwrap().engine = culprit_portable_roster::engine_ids::POSTGRES,
             "node" => member.as_mut().unwrap().kind = SharedResourceKind::Node,
             "unknown-epoch" => *epoch = None,
             _ => unreachable!(),
@@ -215,7 +217,7 @@ async fn local_tuning_requires_its_vendor_and_complete_original_instance_owner()
             };
             for coverage in &mut snapshot.sources {
                 coverage.complete_scope = false;
-                coverage.state = culprit_core::SourceState::Partial;
+                coverage.state = culprit_model::coverage::SourceState::Partial;
             }
         }
         assert!(source.partition_is_consistent(), "{wrong} must reach the SDK as a coherent original source");

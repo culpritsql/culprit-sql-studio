@@ -1,13 +1,22 @@
 //! Native wait meaning comes only from the selected authenticated capture. Sparse waits are lower bounds.
+
 use super::limit;
 use crate::evidence::NativeProjection;
-use crate::{
-    QueryStat, QueryWaitCoverage, WaitStat,
-    collected_analysis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
-    telemetry::*,
-};
+use crate::{QueryStat, WaitStat, telemetry::*};
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::native_counters::{MAX_EXACT_COUNT, exact_count};
+use culprit_model::{
+    derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
+    waits::QueryWaitCoverage,
+};
+use culprit_model::{
+    runtime_measurement::{MeasurementValue, RuntimeMetricUnit, WaitMeasurement},
+    waits::WaitClass,
+};
+use culprit_protocol::{
+    TelemetryStream,
+    wait_semantics::{QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitDisposition},
+};
 use std::collections::BTreeMap;
 
 pub(super) type NativeWait<'a> = (&'a ExportedRecord, &'a WaitMeasurement);

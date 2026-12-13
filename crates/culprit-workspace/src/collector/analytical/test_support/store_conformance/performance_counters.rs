@@ -1,6 +1,9 @@
 //! Native counter sets reuse the existing physical codec, publication proof and exact original receipts.
+
 use super::*;
 use crate::capture_fixtures::performance_counters::PerformanceCounterCase;
+use culprit_model::{error_detail::DeliveryProblem, native_counters::CounterUnit};
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
 async fn collected<H: StoreEvidenceHarness>(

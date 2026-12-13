@@ -29,7 +29,7 @@ check!(StaleStatsCheck: stale_stats_info, kit = run, evidence = &[Evidence::Stat
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> StaleStatsDiagnosis {
     let snapshot = source.wire();
-    let access = crate::EngineAccess::admitted(source.engine());
+    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     let owner = crate::native_spec(source.engine());
     let automatic_updates = owner.automatic_statistics_updates(snapshot);
@@ -57,7 +57,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source, scan.base())])?
         .into_iter()
         .map(Finding::from)
@@ -77,8 +77,8 @@ pub(crate) fn stale_stats(snapshot: &Snapshot) -> Vec<Finding> {
 /// current catalog statistics and later compilations of the same query. It does not prove current use or harm.
 fn saved_plans_referencing<'a>(
     snapshot: &'a Snapshot,
-    access: crate::EngineAccess,
-    plans: crate::CheckPlans<'_>,
+    access: culprit_model::engine_access::EngineAccess,
+    plans: culprit_model::engine_access::CheckPlans<'_>,
     schema: &str,
     table: &str,
     names: &[String],
@@ -101,7 +101,12 @@ fn saved_plans_referencing<'a>(
 
 /// A full equality on a unique key finds at most one row independently of its statistics. The stored plan's list of
 /// statistics alone is no reason to refresh them for that access path.
-fn only_unique_lookups(snapshot: &Snapshot, plan: &crate::Plan, schema: &str, table: &str) -> bool {
+fn only_unique_lookups(
+    snapshot: &Snapshot,
+    plan: &culprit_portable_roster::BuiltinPlan,
+    schema: &str,
+    table: &str,
+) -> bool {
     let nodes: Vec<_> = plan
         .nodes()
         .into_iter()
@@ -109,7 +114,7 @@ fn only_unique_lookups(snapshot: &Snapshot, plan: &crate::Plan, schema: &str, ta
         .collect();
     !nodes.is_empty()
         && nodes.iter().all(|n| {
-            if n.kind != crate::NodeKind::Seek {
+            if n.kind != culprit_model::plan::NodeKind::Seek {
                 return false;
             }
             let Some(index) = n.index.as_deref() else { return false };
@@ -128,8 +133,8 @@ fn only_unique_lookups(snapshot: &Snapshot, plan: &crate::Plan, schema: &str, ta
 /// ([`crate::queries::MIN_SHARE`]), are in the workload.
 fn heavy_reads(
     snapshot: &Snapshot,
-    access: crate::EngineAccess,
-    plans: crate::CheckPlans<'_>,
+    access: culprit_model::engine_access::EngineAccess,
+    plans: culprit_model::engine_access::CheckPlans<'_>,
     schema: &str,
     table: &str,
 ) -> bool {
@@ -148,10 +153,10 @@ fn heavy_reads(
 #[cfg(test)]
 mod tests {
     use super::{Finding, stale_stats};
-    use crate::{Setting, StatisticsInfo};
+    use culprit_model::catalog::{Setting, StatisticsInfo};
 
     fn stale_products(settings: &[(&str, &str)]) -> Finding {
-        let mut s = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+        let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         s.statistics = vec![StatisticsInfo {
             schema: "shop".into(),
             table: "products".into(),
@@ -182,7 +187,7 @@ mod tests {
         for asynchronous in ["0", "1"] {
             let f =
                 stale_products(&[("is_auto_update_stats_on", "1"), ("is_auto_update_stats_async_on", asynchronous)]);
-            assert_eq!(f.actionability, crate::Actionability::Information);
+            assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
             assert!(f.summary.contains("captured compilation"));
             assert!(f.fix.as_ref().unwrap().sql.is_none());
             assert!(f.verify[0].contains("newly compiled plan"));
@@ -198,7 +203,7 @@ mod tests {
     // statistic as it was; "No update is needed" was wrong for it.
     #[test]
     fn a_saved_statistics_reference_does_not_prove_current_use() {
-        let mut s = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+        let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         s.statistics = vec![StatisticsInfo {
             schema: "shop".into(),
             table: "products".into(),
@@ -222,13 +227,13 @@ mod tests {
         let f = stale_stats(&s).into_iter().find(|f| f.id == "stale-stats:shop.products").expect("finding");
         assert!(f.summary.contains("captured compilation"), "{}", f.summary);
         assert!(f.queries.iter().any(|r| r.id == "6"));
-        assert_eq!(f.actionability, crate::Actionability::Information);
+        assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
         assert!(f.fix.as_ref().unwrap().sql.is_none());
         // A unique equality lookup's cardinality doesn't depend on the statistic named in its stored XML.
         let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "6").unwrap();
         let plan = q.plan.as_mut().unwrap();
         crate::analysis::plan_fixture::edit(plan, |plan| {
-            plan.root.kind = crate::NodeKind::Seek;
+            plan.root.kind = culprit_model::plan::NodeKind::Seek;
             plan.root.object = Some("shop.products".into());
             plan.root.index = Some("[pk_products]".into());
             plan.root.seek_predicate = Some("[shop].[products].[id]=[@P1]".into());
@@ -247,7 +252,7 @@ mod tests {
     // them, and the other updated on Oct 13 with 3.9K changes.
     #[test]
     fn the_count_and_the_date_are_one_statistics() {
-        let mut s = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+        let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         let stat = |name: &str, at: &str, mods: f64| StatisticsInfo {
             schema: "shop".into(),
             table: "products".into(),

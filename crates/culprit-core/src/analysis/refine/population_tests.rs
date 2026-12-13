@@ -1,9 +1,12 @@
 use super::{Snapshot, SubjectKind, query_quiet, query_stopped, stopped_running, support};
-use crate::{
-    CheckEvidence, RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership, SourceOutcome,
-    SourceState, i18n::Message, telemetry::NativeIdentity,
-};
 use culprit_model::WorkloadKind;
+use culprit_model::{
+    check_evidence::CheckEvidence,
+    coverage::{SourceOutcome, SourceState},
+    i18n::Message,
+    identity::NativeIdentity,
+    workload::{RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership},
+};
 
 fn snapshot() -> Snapshot {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
@@ -29,7 +32,7 @@ fn snapshot() -> Snapshot {
         populations: vec![RuntimePopulation { identity, label: Message::from("7") }],
     });
     snapshot.sources = vec![SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::QUERY_STORE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(crate::source_id::QUERY_STORE).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     }];
@@ -46,10 +49,10 @@ fn observed_window_keeps_positive_runtime_but_cannot_mark_a_statement_quiet_or_s
         let mut finding = support::finding(
             "heavy-query",
             &query.id,
-            crate::Category::Queries,
+            culprit_model::finding::Category::Queries,
             support::subject(SubjectKind::Query, &query.id),
         );
-        finding.queries = vec![crate::QueryRef { id: query.id.clone(), plan_node: None, note: None }];
+        finding.queries = vec![culprit_model::finding::QueryRef { id: query.id.clone(), plan_node: None, note: None }];
         finding
     };
     let mut native_findings = vec![finding()];
@@ -76,9 +79,11 @@ fn observed_window_keeps_positive_runtime_but_cannot_mark_a_statement_quiet_or_s
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::evidence::assess_in(
-            &[crate::analysis::evidence::Requirement::Query(crate::analysis::evidence::QueryMeasure::Work)],
+            &[crate::analysis::evidence::Requirement::Query(
+                culprit_check_kit::evidence::requirements::QueryMeasure::Work,
+            )],
             snapshot,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
         )
     };
     assert!(matches!(evidence, CheckEvidence::Insufficient(_)));

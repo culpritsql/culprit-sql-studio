@@ -1,6 +1,8 @@
 //! Bounded text renders the same exact metrics and receipt-backed statement preview as JSON.
+
 use super::*;
 use culprit_core::CompletedSpillReport;
+use culprit_model::{format, t};
 
 pub fn completed_spills(report: &CompletedSpillReport) -> String {
     let mut text = native_work_summary(

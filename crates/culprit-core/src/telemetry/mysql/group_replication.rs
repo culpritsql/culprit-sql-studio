@@ -1,7 +1,7 @@
 //! Original MySQL Group Replication points. A group view is not a counter-reset epoch.
-use crate::Result;
 use crate::telemetry::MysqlDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, StateSnapshotDescription};
+use culprit_model::error::Result;
 use culprit_mysql_knowledge::replication_trends::ReplicationCaptureScope;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
@@ -26,7 +26,7 @@ pub fn group_replication_context(source: &CollectionDescription) -> Result<Nativ
         .replication_original()
         .filter(|original| matches!(original.scope, ReplicationCaptureScope::Group(..)))
         .map(|original| original.context)
-        .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))
+        .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
 }
 #[cfg(test)]
 mod tests;

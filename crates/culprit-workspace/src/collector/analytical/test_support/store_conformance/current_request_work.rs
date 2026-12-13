@@ -1,6 +1,12 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    identity::FocusedRequestMembership,
+    plan::{DefinitionPayload, digest},
+};
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];

@@ -2,6 +2,8 @@ use super::fixture::Fixture;
 use crate::common::boxed_query_history::boxed_query_history_evidence;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::plan::DefinitionPayload;
+use culprit_protocol::{DiagnosticEvidenceRef, NativeSourceReadScope, SourcePartition, TelemetryStream};
 use culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture;
 use culprit_workspace::collected_resources;
 #[tokio::test]

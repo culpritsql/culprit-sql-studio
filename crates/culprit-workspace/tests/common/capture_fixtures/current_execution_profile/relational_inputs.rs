@@ -2,17 +2,17 @@
 #[cfg(test)]
 use super::CurrentExecutionProfileAnswer;
 #[cfg(test)]
-use super::DiagnosticEvidenceRef;
-#[cfg(test)]
 use super::ExportedRecord;
 #[cfg(test)]
 use super::current_execution_profile_fixture;
 use super::{
-    CollectionDescription, CurrentExecutionProfileEvidence, DefinitionPayload, ExecutionProfileCase,
-    MssqlCurrentRequestPlan, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
-    current_execution_profile_result, digest,
+    CollectionDescription, CurrentExecutionProfileEvidence, ExecutionProfileCase, MssqlCurrentRequestPlan,
+    SourceReadExecutionScope, SourceReadFocus, TelemetryRecord, current_execution_profile_result,
 };
 use culprit_core::telemetry::MssqlExecutionRelationalInputs;
+use culprit_model::plan::{DefinitionPayload, digest};
+#[cfg(test)]
+use culprit_protocol::DiagnosticEvidenceRef;
 
 /// The selected XML/header input was acquired under the same current point, with no positive variable-input type.
 /// This exercises the metadata carrier and its real validator, rather than substituting a readiness Boolean.
@@ -57,10 +57,11 @@ pub fn current_execution_profile_result_with_input_context(
 #[cfg(test)]
 mod tests {
     use super::{
-        CurrentExecutionProfileAnswer, DiagnosticEvidenceRef, ExecutionProfileCase, ExportedRecord,
-        SourceReadExecutionScope, current_execution_profile_fixture,
-        current_execution_profile_result_with_input_context, digest,
+        CurrentExecutionProfileAnswer, ExecutionProfileCase, ExportedRecord, SourceReadExecutionScope,
+        current_execution_profile_fixture, current_execution_profile_result_with_input_context,
     };
+    use culprit_model::plan::digest;
+    use culprit_protocol::DiagnosticEvidenceRef;
 
     #[test]
     fn canonical_input_context_remains_independent_of_type_and_profile_availability() {

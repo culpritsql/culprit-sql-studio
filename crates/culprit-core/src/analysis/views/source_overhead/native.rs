@@ -1,5 +1,6 @@
 //! Recorded native profile semantics, independent of the engine selected for a view.
-use crate::{SourceNativeIntervalExplanation, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::reports::source_overhead::SourceNativeIntervalExplanation;
 use culprit_model::{format, t};
 
 pub(super) fn explain(observation: &NativeSessionReadSummary) -> SourceNativeIntervalExplanation {

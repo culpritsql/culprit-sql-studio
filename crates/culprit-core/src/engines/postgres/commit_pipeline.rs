@@ -1,5 +1,7 @@
 //! Native event type matters: IPC SyncRep is remote acknowledgement; LWLock SyncRep is not.
-use crate::{CommitPipelineCounterKind as Kind, CommitPipelineStage as Stage, telemetry::*};
+
+use crate::{CommitPipelineCounterKind as Kind, CommitPipelineStage as Stage};
+use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet};
 pub(super) fn wait_stage(native: &str) -> Option<Stage> {
     Some(match native {
         "IO: WALWrite" | "IO: WalWrite" => Stage::LocalLogWrite,

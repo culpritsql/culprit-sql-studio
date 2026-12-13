@@ -1,5 +1,14 @@
-use culprit_core::engines::ids;
+use culprit_model::{
+    Severity,
+    plan::{
+        NodeKind, PlanKind,
+        facts::{PlanParameter, PlanParameterComparison as Comparison, PlanParameterContext, PlanParameterIssue},
+    },
+    t,
+};
 use culprit_mssql_portable::plan::LookupReadComparison;
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
 
@@ -16,7 +25,7 @@ fn lookup_plan() -> Plan {
     lookup.facts_mut().parallel_operator = Some(false);
     lookup.facts_mut().serial_execution_count = Some("10000".into());
     lookup.facts_mut().table_alias = Some("r".into());
-    lookup.runtime = Some(culprit_core::actual::NodeRuntime { logical_reads: Some(30_000.0), ..Default::default() });
+    lookup.runtime = Some(culprit_model::actual::NodeRuntime { logical_reads: Some(30_000.0), ..Default::default() });
     let mut join = measured(0, "Nested Loops", NodeKind::Join, 100.0, 10_000.0, 1.0);
     join.facts_mut().inner_join = Some(true);
     join.facts_mut().parallel_operator = Some(false);
@@ -55,7 +64,7 @@ fn counterpart_scan(lookup: &Plan) -> Plan {
     scan.kind = NodeKind::Scan;
     scan.op = "Clustered Index Scan".into();
     scan.seek_predicate = None;
-    scan.runtime = Some(culprit_core::actual::NodeRuntime { logical_reads: Some(2_000.0), ..Default::default() });
+    scan.runtime = Some(culprit_model::actual::NodeRuntime { logical_reads: Some(2_000.0), ..Default::default() });
     actual(lookup.engine.clone(), scan, 400.0)
 }
 
@@ -123,7 +132,7 @@ fn equal_inputs_cannot_replace_unknown_binding_healthy_estimates_or_native_work_
             "duplicate-node" => {
                 let mut invalid = plan.portable().clone();
                 invalid.root.children[1].id = 1;
-                assert!(culprit_core::Plan::new(invalid).is_err());
+                assert!(culprit_portable_roster::BuiltinPlan::new(invalid).is_err());
                 continue;
             }
             "parallel" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
@@ -392,7 +401,7 @@ fn another_relation_alias_scope_or_duplicate_node_cannot_supply_the_lookup_relat
             "duplicate-node" => {
                 let mut invalid = plan.portable().clone();
                 invalid.root.children[1].id = 1;
-                assert!(culprit_core::Plan::new(invalid).is_err());
+                assert!(culprit_portable_roster::BuiltinPlan::new(invalid).is_err());
                 continue;
             }
             "another-input" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {

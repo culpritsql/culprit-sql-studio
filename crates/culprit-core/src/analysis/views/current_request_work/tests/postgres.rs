@@ -4,8 +4,8 @@ use super::{
     SourcePartition, StateSourceCoverage, Unit, explain, metric, snapshot, t,
 };
 use crate::facts::PostgresFact;
-use crate::format;
 use crate::telemetry::bind_postgres_copy;
+use culprit_model::format;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 use culprit_postgres_knowledge::request_work::{PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress};
 
@@ -15,9 +15,10 @@ fn copy() -> CurrentRequestWorkSnapshot {
     input.source = "pg_stat_progress_copy".into();
     input.coverage.source = input.source.clone();
     input.context.target =
-        DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None).into();
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None)
+            .into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut input.context.partition else { panic!() };
-    member.engine = crate::engine_ids::POSTGRES;
+    member.engine = culprit_portable_roster::engine_ids::POSTGRES;
     let actor = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "2026-11-15T08:00:00.000001Z".into() },
         request: Some(NativeActivityIdentity {

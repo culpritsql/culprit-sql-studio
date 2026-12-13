@@ -3,6 +3,7 @@ use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
 use crate::capture_fixtures::memory_clerks::memory_clerk_evidence;
 use culprit_core::analysis::memory_clerks::MemoryClerkEvidence;
 use culprit_core::telemetry::*;
+use culprit_model::{coverage::StateSourceCoverage, plan::digest, t};
 
 fn report(case: MemoryClerkCase, missing: bool) -> MemoryClerkReport {
     let (source, records) = memory_clerk_evidence(case);

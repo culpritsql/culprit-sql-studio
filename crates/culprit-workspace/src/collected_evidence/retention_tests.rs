@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::query_populations::query_population_evidence;
+use culprit_model::error_detail::DeliveryProblem;
 
 // The same sealed recovery/publication/readback fixture serves the public SDK integration tests. Its unrelated
 // corruption and hydration controls are intentionally unused in these private small-limit tests.
@@ -10,9 +11,9 @@ use fixture::Fixture;
 
 fn analyze_with_limit(
     capture: &culprit_core::evidence::EvidenceCapture,
-    population: Option<&culprit_core::telemetry::NativeIdentity>,
+    population: Option<&culprit_model::identity::NativeIdentity>,
     limit: usize,
-) -> culprit_core::Result<CollectedQueryAnalysis> {
+) -> culprit_model::error::Result<CollectedQueryAnalysis> {
     analyze_with_limit_in(
         capture,
         population,
@@ -44,7 +45,7 @@ async fn one_explicit_group_fits_while_the_complete_combined_result_exceeds_the_
         opens,
         "output accounting performs no additional archive or native reads"
     );
-    assert_eq!(error.hint.as_deref(), Some(culprit_core::t!("engine.collected_analysis.output_limit_hint").as_str()));
+    assert_eq!(error.hint.as_deref(), Some(culprit_model::t!("engine.collected_analysis.output_limit_hint").as_str()));
     let error = serde_json::to_string(&error).unwrap();
     for native in ["SELECT", "public.orders", "fixture-private-literal", "native-history-fixture", "history-group"] {
         assert!(!error.contains(native), "a capacity failure must not serialize discarded native content");
@@ -78,7 +79,7 @@ async fn a_limit_for_only_the_derived_sections_cannot_exclude_the_original_evide
     let original = analyze_with_limit(&capture, None, MAX_RETAINED_ANALYSIS_BYTES).unwrap();
     let derived = serde_json::to_vec(&original.analyses).unwrap().len();
     let header = CollectedQueryAnalysis {
-        context: crate::collected_context::from_capture(&capture),
+        context: culprit_evidence::original_projection::context::from_capture(&capture),
         requested_population: None,
         analyses: Vec::new(),
     };

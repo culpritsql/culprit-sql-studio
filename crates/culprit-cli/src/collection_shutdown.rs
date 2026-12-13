@@ -1,5 +1,5 @@
 //! Termination requests cancellation, then awaits the owned action without hiding unresolved native shutdown.
-use culprit_core::Result;
+use culprit_model::error::Result;
 use culprit_read::cancellation::CollectionCancellation;
 use std::future::Future;
 
@@ -37,8 +37,8 @@ pub(crate) async fn with_signal<T>(
         result=&mut work=>result,
     }
 }
-fn signal_failed() -> culprit_core::Error {
-    culprit_core::Error::internal(culprit_core::t!("collection.signal_failed"))
+fn signal_failed() -> culprit_model::error::Error {
+    culprit_model::error::Error::internal(culprit_model::t!("collection.signal_failed"))
 }
 
 #[cfg(test)]
@@ -51,7 +51,7 @@ mod tests {
             &cancellation,
             async {
                 cancellation.cancelled().await;
-                Err::<(), _>(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error())
+                Err::<(), _>(culprit_model::error_detail::CollectionStop::CancellationUnconfirmed.error())
             },
             async { Ok(()) },
         )
@@ -59,8 +59,8 @@ mod tests {
         assert!(cancellation.is_cancelled());
         assert_eq!(
             result.unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::CollectionStopped(
-                culprit_core::telemetry::CollectionStop::CancellationUnconfirmed
+            Some(culprit_model::error::ErrorDetail::CollectionStopped(
+                culprit_model::error_detail::CollectionStop::CancellationUnconfirmed
             ))
         );
     }

@@ -1,12 +1,22 @@
-use culprit_core::{
-    Capability, CheckStatus, QueryStat, SnapshotDraft as Snapshot, collected_analysis::CollectedAnalysisLimit,
-    telemetry::*,
+use culprit_core::{QueryStat, SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::{Capability, check_evidence::CheckStatus, derived_diagnosis::CollectedAnalysisLimit};
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    identity::{NativeIdentity, NativeQueryIdentity},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    runtime_measurement::{
+        MeasurementValue, NativeDefinitionReference, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey,
+        RuntimeMetricUnit, StatementReferences, WaitMeasurement,
+    },
+    time::{SourceContinuity, TelemetryInterval, canonical_time},
+    workload::StatementOrigin,
 };
+use culprit_protocol::{QueryHistoryDescription, QueryHistoryPopulationBinding, TelemetryStream};
 
 fn analyze_capture(
     capture: &culprit_core::evidence::EvidenceCapture,
     population: Option<&NativeIdentity>,
-) -> culprit_core::Result<culprit_core::collected_analysis::CollectedQueryAnalysis> {
+) -> culprit_model::error::Result<culprit_core::collected_analysis::CollectedQueryAnalysis> {
     culprit_core::retained_synthesis::collected_evidence::analyze_in(
         capture,
         population,
@@ -81,15 +91,15 @@ fn recorded() -> (Snapshot, CollectionDescription, Vec<TelemetryRecord>) {
     let scan: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     let workload = scan.workload.as_ref().unwrap();
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: scan.database_identity().into(),
         source: culprit_core::source_id::QUERY_STORE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
             acquisition_owner: None,
             population_binding: QueryHistoryPopulationBinding::Unpartitioned,
-            population_catalog: Some(culprit_core::NativeRuntimePopulationCatalog {
-                membership: culprit_core::RuntimePopulationMembership::NativeCatalog,
+            population_catalog: Some(culprit_protocol::runtime_population::NativeRuntimePopulationCatalog {
+                membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
                 source: culprit_core::source_id::QUERY_STORE.into(),
                 partitioned: false,
                 requires_selection: false,
@@ -186,7 +196,7 @@ async fn authenticated_archived_scan_measurements_reach_the_existing_pure_checks
     assert_eq!(analysis.context.recovery_manifest_sha256, fixture.range.manifest_digest());
     assert_eq!(
         analysis.analyses[0].provenance.as_ref().unwrap().origin,
-        culprit_core::AnalysisOrigin::ArchivedTelemetry
+        culprit_model::analysis_provenance::AnalysisOrigin::ArchivedTelemetry
     );
     let original = scan.workload.as_ref().unwrap();
     for input in &analysis.analyses[0].query_inputs {
@@ -416,7 +426,7 @@ async fn a_competing_native_generation_cannot_be_joined_by_query_number_or_displ
         100_000,
     );
     assert!(
-        matches!(result, Err(error) if error.detail == Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)))
+        matches!(result, Err(error) if error.detail == Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)))
     );
 }
 
@@ -441,7 +451,7 @@ async fn a_plan_from_another_query_generation_cannot_be_attached_through_matchin
     assert!(capture.is_read_complete());
     assert_eq!(
         analyze_capture(&capture, None).unwrap_err().detail,
-        Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
     );
 }
 

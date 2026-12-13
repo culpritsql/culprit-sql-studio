@@ -1,12 +1,19 @@
 //! One original readable-secondary request asks about native recovery; context never implies blame.
 use super::{
-    ActivityRequestFocus, BlockingRequestState, CollectionDescription, CollectionStop, Deserialize,
-    FocusedRequestBinding, FocusedRequestMembership, NativeActivityIdentity, NativeReadContext, ObservationBounds,
-    Result, Serialize, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TS, TelemetryRecord, digest,
-    focused_request_original_scope_matches,
+    ActivityRequestFocus, CollectionDescription, Deserialize, Result, Serialize, SnapshotCaptureHeader,
+    SnapshotDataset, SourceObservation, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TS,
+    TelemetryRecord, focused_request_original_scope_matches,
 };
 use culprit_model::i18n::ReportText;
+use culprit_model::{
+    NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    plan::digest,
+    time::{ObservationBounds, SourceContinuity},
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 use std::collections::BTreeSet;
 mod postgres;
 pub use postgres::{
@@ -39,7 +46,7 @@ pub struct RecoveryReaderEvidence {
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct ReadableSecondaryRecoveryReport {
-    pub source_state: crate::SourceState,
+    pub source_state: culprit_model::coverage::SourceState,
     pub summary: ReportText,
     pub investigation: ReportText,
     pub verify: ReportText,
@@ -103,7 +110,7 @@ pub(super) fn recovery_point_key(
     observed_at: &str,
 ) -> Result<String> {
     if !valid {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     serde_json::to_vec(&(
         "readable-secondary-recovery-v1",
@@ -114,7 +121,7 @@ pub(super) fn recovery_point_key(
         observed_at,
     ))
     .map(|bytes| digest(&bytes))
-    .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
+    .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
 pub(super) fn recovery_fits_source(valid: bool, context: &NativeReadContext, source: &CollectionDescription) -> bool {
@@ -132,7 +139,7 @@ pub(super) fn recovery_fits_source(valid: bool, context: &NativeReadContext, sou
         && snapshot.dataset == SnapshotDataset::ReadableSecondaryRecovery
         && snapshot.records == 1
         && source.target == context.target
-        && source.source == crate::source_id::READABLE_SECONDARY_RECOVERY
+        && source.source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE
 }
 
 pub(super) fn into_recovery_source_read(
@@ -144,9 +151,9 @@ pub(super) fn into_recovery_source_read(
     fact: crate::facts::EngineFact,
 ) -> Result<(CollectionDescription, TelemetryRecord)> {
     if !valid || focus.readable_secondary_request() != Some(point_focus) {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
-    let source = crate::source_id::READABLE_SECONDARY_RECOVERY.to_owned();
+    let source = culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE.to_owned();
     // Selected endpoints are not an exhaustive process population or an absence/recovery verdict.
     let coverage = StateSourceCoverage::observed(source.clone(), 1, false);
     let description = CollectionDescription {
@@ -168,12 +175,12 @@ pub(super) fn into_recovery_source_read(
         ),
     };
     if !recovery_fits_source(valid, context, &description) {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     let record = TelemetryRecord::Operational(crate::Observation::engine_sample(source, key?, fact));
     Ok((description, record))
 }
 
-pub(in crate::telemetry) fn supports_readable_secondary_recovery(engine: crate::EngineId) -> bool {
+pub(in crate::telemetry) fn supports_readable_secondary_recovery(engine: culprit_model::EngineId) -> bool {
     SourceReadQuestion::ReadableSecondaryRecovery.snapshot_scope(engine.clone()).is_some()
 }

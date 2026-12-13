@@ -9,11 +9,11 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Vec<crate::IndexedViewsReport>
         Err(error) if super::owns_snapshot(snapshot) => {
             let _ = admit_explanation(
                 snapshot,
-                crate::source_id::INDEXES.into(),
-                crate::message!("view.indexed_views.invalid"),
+                culprit_model::coverage::sources::INDEXES.into(),
+                culprit_model::message!("view.indexed_views.invalid"),
                 Err::<(), _>(error),
             );
-            reports.push(culprit_mssql::catalog::indexes::indexed_views_report::unavailable(&crate::message!(
+            reports.push(culprit_mssql::catalog::indexes::indexed_views_report::unavailable(&culprit_model::message!(
                 "view.indexed_views.invalid"
             )));
         }
@@ -23,8 +23,8 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Vec<crate::IndexedViewsReport>
         &crate::facts::mssql::indexed_view_originals(snapshot),
         crate::analysis::indexed_views::explain_recorded,
         culprit_mssql::catalog::indexes::indexed_views_report::unavailable,
-        crate::message!("view.indexed_views.invalid"),
-        |shown, total| crate::message!("view.indexed_views.presentation_limited", shown = shown, total = total),
+        culprit_model::message!("view.indexed_views.invalid"),
+        |shown, total| culprit_model::message!("view.indexed_views.presentation_limited", shown = shown, total = total),
     ) {
         reports.extend(originals);
     }

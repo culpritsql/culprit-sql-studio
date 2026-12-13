@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::plan::digest;
 #[test]
 fn only_the_exact_reader_policies_are_source_validated_and_neither_is_measured() {
     let recipes = crate::registry::postgres::recipes::declarations();

@@ -2,7 +2,6 @@ use super::{
     CollectionDescription, SourceObservation, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TimescaleJobViewState, source,
     timescale_jobs_from_source,
 };
-use crate::DatabaseIdentity;
 use crate::telemetry::TimescaleMaterializationObjective;
 use crate::telemetry::{
     DiagnosticOriginalCondition, ExportedRecord, ProviderIncident, ProviderIncidentSource, TelemetryRecord,
@@ -11,6 +10,7 @@ use crate::telemetry::{
     MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, TimescaleContinuousAggregate, TimescaleMaterialization,
     TimescaleRelationLabel,
 };
+use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
 fn point() -> TimescaleContinuousAggregate {
     let relation = |schema: &str, name: &str| TimescaleRelationLabel { schema: schema.into(), name: name.into() };
@@ -109,8 +109,14 @@ fn catalog_points_cannot_borrow_an_unavailable_view_other_engine_or_ordinary_ope
                 snapshot.observed_until = snapshot.observed_from.clone();
             }
             "engine" => {
-                source.target =
-                    DatabaseIdentity::server(crate::engine_ids::MSSQL, "owned-db", "owned.invalid", 1433, None).into()
+                source.target = DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    "owned-db",
+                    "owned.invalid",
+                    1433,
+                    None,
+                )
+                .into()
             }
             "ordinary" => {
                 let SourceObservation::Snapshot {

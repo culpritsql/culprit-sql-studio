@@ -14,7 +14,7 @@ pub fn compile_pressure_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.compile_pressure.info.title"),
         category: Category::Configuration,
-        engines: vec![crate::engine_ids::MSSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.compile_pressure.info.description"),
     })
@@ -24,7 +24,7 @@ check!(
     CompilePressureCheck: compile_pressure_info,
     kit = run,
     evidence = &[Evidence::Pressure {
-        signal: Some(crate::signal_id::COMPILES_PER_BATCH),
+        signal: Some(culprit_model::resources::signal_id::COMPILES_PER_BATCH),
         timed_files: false,
         complete: false
     }],
@@ -34,7 +34,7 @@ pub(crate) fn bind() -> CompilePressureDiagnosis {
     CompilePressureDiagnosis::new(CheckId::parse(ID).expect("declared check ID"))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind())
 }
 

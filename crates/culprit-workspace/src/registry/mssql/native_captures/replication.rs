@@ -1,11 +1,15 @@
 //! Qualify replication recipe selection, receipts, native roles and sealed archives through the installed binding.
+
 use super::OwnedCaptures;
-use culprit_core::{Result, SourceState, read_adapter::FrozenObservation, telemetry::*};
+use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
+use culprit_model::CaptureIdentity;
+use culprit_model::{coverage::SourceState, error::Result};
 use culprit_mssql::replication::{ReplicationFrame, samples::AVAILABILITY_STATE_SOURCE};
 use culprit_mssql_provider::{
     MssqlProvider, SourceReadMetrics,
     native_test_support::{MeasurementReceipt, ReplicationQualificationHost, run_replication_qualification},
 };
+use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, NativeReadContext, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::{Value, json};
 
@@ -15,7 +19,7 @@ fn selected_recipe() -> RecipeDescriptor {
         .find(|recipe| recipe.id == "mssql.replication")
         .expect("selected installed replication recipe");
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
-    let installed = crate::registry::registration(culprit_core::engine_ids::MSSQL)
+    let installed = crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL)
         .expect("installed SQL Server registration")
         .telemetry_recipes()
         .to_vec()

@@ -1,6 +1,9 @@
 //! One actual sealed Activity acquisition supplies an original receipt shared by focused native tests.
+
 use super::owned_fixture;
-use culprit_core::{ConnectionSpec, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(super) struct Original {

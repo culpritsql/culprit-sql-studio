@@ -1,17 +1,18 @@
 //! Attach the SQL Server scan's families in stable observation order at native composition.
 use super::{MssqlFact, bind_operational_scan};
 use crate::{
-    Observation, ObservationBody, PostureSnapshot, ResourceSample, SnapshotNative,
+    Observation, ObservationBody, ResourceSample, SnapshotNative,
     operations::IndexUsageScope,
     source_id,
     telemetry::{CompilationSnapshot, CompilerAdmissionSnapshot, DATABASE_PROPERTIES_SOURCE, MSSQL_AGENT_JOBS_SOURCE},
 };
+use culprit_model::posture::PostureSnapshot;
 use culprit_model::{Coverage, MeasurementScope, SnapshotBaseFields};
 use culprit_mssql::scan::{MssqlScanOriginals, ScanIndexUsageScope};
 
 pub fn bind_database_property(
     point: culprit_mssql::catalog::database_properties::DatabasePropertiesObservation,
-) -> crate::Result<Observation> {
+) -> culprit_model::error::Result<Observation> {
     Ok(Observation::sample(
         DATABASE_PROPERTIES_SOURCE,
         point.key()?,
@@ -105,7 +106,7 @@ pub fn bind_pressure(readings: culprit_mssql::resources::scan_pressure::Pressure
 
 pub fn bind_performance_counters(
     read: culprit_mssql::resources::performance::PerformanceRead,
-) -> crate::Result<Vec<crate::Observation>> {
+) -> culprit_model::error::Result<Vec<crate::Observation>> {
     read.into_counter_sets()
         .map(|sample| crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, sample))
         .collect()
@@ -129,10 +130,16 @@ impl SnapshotNative {
             ScanIndexUsageScope::ConnectedMember => IndexUsageScope::ConnectedMember,
         };
         if let Some(read) = originals.indexed_views {
-            self.record_mssql(source_id::INDEXES, MeasurementScope::Database, MssqlFact::IndexedViews(read));
+            self.record_mssql(
+                culprit_model::coverage::sources::INDEXES,
+                MeasurementScope::Database,
+                MssqlFact::IndexedViews(read),
+            );
         }
-        self.observations
-            .push(Observation::database(source_id::INDEXES, ObservationBody::IndexUsageScope(index_usage_scope)));
+        self.observations.push(Observation::database(
+            culprit_model::coverage::sources::INDEXES,
+            ObservationBody::IndexUsageScope(index_usage_scope),
+        ));
         let cleanup = originals.cleanup;
         for read in cleanup
             .persistent_versions
@@ -178,8 +185,10 @@ impl SnapshotNative {
                 last_integrity_check_days: read.last_integrity_check_days,
                 ..Default::default()
             };
-            self.observations
-                .push(Observation::database(crate::POSTURE_SOURCE, ObservationBody::Posture(Box::new(posture))));
+            self.observations.push(Observation::database(
+                culprit_model::posture::POSTURE_SOURCE,
+                ObservationBody::Posture(Box::new(posture)),
+            ));
         }
         self.record_mssql_catalog(base, originals.catalog);
         base.resources = self.record_resources(
@@ -259,7 +268,7 @@ mod tests {
     fn grant_context(from: &str, until: &str, qualified_member: bool) -> NativeReadContext {
         NativeReadContext {
             target: CollectionTarget::Database(DatabaseIdentity::server(
-                crate::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 "shop",
                 "fixture.invalid",
                 1433,
@@ -267,7 +276,7 @@ mod tests {
             )),
             partition: SourcePartition::InstanceLocal {
                 member: qualified_member.then(|| SharedResourceIdentity {
-                    engine: crate::engine_ids::MSSQL,
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("fixture-instance"),
                     native: NativeIdentity::new("node-1"),
@@ -283,7 +292,7 @@ mod tests {
     fn grant_entry(
         generation: &str,
         total_grant_kb: &str,
-        grammar: &crate::dialect::GrammarProfile,
+        grammar: &culprit_model::dialect::grammar::GrammarProfile,
     ) -> StatementGrantStatistics {
         StatementGrantStatistics {
             context: CachedStatementContext {
@@ -320,8 +329,8 @@ mod tests {
 
     #[test]
     fn bind_statement_grants_preserves_incarnations_partial_coverage_and_distinct_captures() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-        let grammar = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+        let grammar = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
         let read = StatementGrantRead::from_selected(
             CaptureIdentity { observation_id: "grants-capture-1".into(), revision: None },
             grant_context("2020-01-01T06:02:00Z", "2020-01-01T06:02:01Z", true),
@@ -425,7 +434,7 @@ mod tests {
                 ],
             };
             let bound = bind_wait_counters(read);
-            assert!(bound.is_valid_for(crate::engine_ids::MSSQL));
+            assert!(bound.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
             assert_eq!(bound.context.as_ref(), Some(&collector_context));
             assert!(bound.read_complete);
             assert_eq!(bound.sources[0].records, 4);
@@ -450,7 +459,7 @@ mod tests {
         ] {
             let expected_state = coverage.state;
             let bound = bind_wait_counters(WaitCounterRead { context: None, coverage, observations: Vec::new() });
-            assert!(bound.is_valid_for(crate::engine_ids::MSSQL));
+            assert!(bound.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
             assert_eq!(bound.sources[0].state, expected_state);
             assert_eq!(bound.sources[0].stopped, expected_stop);
             assert!(bound.observations.is_empty());
@@ -463,7 +472,7 @@ mod tests {
             coverage: StateSourceCoverage::collected(source_id::WAITS.into(), 1),
             observations: vec![sample("WRITELOG", MeasurementScope::Server, 1, 1, 2)],
         });
-        assert!(inconsistent.is_valid_for(crate::engine_ids::MSSQL));
+        assert!(inconsistent.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
         assert_eq!(inconsistent.observations[0].wait_time_ms, "1");
         assert_eq!(inconsistent.observations[0].signal_wait_time_ms, "2");
         assert_eq!(inconsistent.observations[0].resource_wait_time_ms(), None);

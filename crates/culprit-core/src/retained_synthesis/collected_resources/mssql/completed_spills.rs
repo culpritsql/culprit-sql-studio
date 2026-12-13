@@ -1,13 +1,14 @@
 //! Optional definitions share no execution population with the original counters; every receipt stays separate.
 use super::super::{
     CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedSnapshotPosition, CapturedState, DeliveryProblem,
-    DiagnosticCaptureRef, EvidenceCapture, EvidenceFamily, Result, SnapshotDataset, SourceOutcome, TelemetryRecord,
-    cached_statement_read_id, invalid, references,
+    EvidenceCapture, EvidenceFamily, Result, SnapshotDataset, SourceOutcome, TelemetryRecord, cached_statement_read_id,
+    invalid,
 };
 use crate::collected_resource_analysis::CollectedCompletedSpillAnalysis;
 use crate::telemetry::MssqlDataset;
 use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
 use culprit_model::locate_error;
+use culprit_protocol::DiagnosticCaptureRef;
 
 pub fn completed_spills(
     capture: &EvidenceCapture,
@@ -48,10 +49,10 @@ pub fn completed_spills(
         definitions.as_ref().zip(definition_rows.as_ref()).map(|(input, rows)| input.evidence(rows)),
     )?;
     Ok(CollectedCompletedSpillAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         definition_context: definitions
             .as_ref()
-            .map(|input| crate::retained_synthesis::collected_context::from_capture(input.capture)),
+            .map(|input| culprit_evidence::original_projection::context::from_capture(input.capture)),
         report,
     })
 }
@@ -64,7 +65,7 @@ struct CapturedSpills<'a> {
 }
 impl<'a> CapturedSpills<'a> {
     fn new(capture: &'a EvidenceCapture, dataset: SnapshotDataset, family: EvidenceFamily) -> Result<Self> {
-        references::validate_capture(capture)?;
+        culprit_evidence::original_projection::references::validate_capture(capture)?;
         let read_id = cached_statement_read_id(capture.capture())?;
         let inputs = CapturedState::sources_for(capture, dataset, family)?;
         let mut sources = Vec::with_capacity(inputs.len());
@@ -137,7 +138,10 @@ impl<'a> CapturedSpills<'a> {
                     .iter()
                     .zip(self.capture.records())
                     .map(|(row, record)| {
-                        Ok(CompletedSpillRecord::captured_runtime(references::from_record(self.capture, record)?, row))
+                        Ok(CompletedSpillRecord::captured_runtime(
+                            culprit_evidence::original_projection::references::from_record(self.capture, record)?,
+                            row,
+                        ))
                     })
                     .collect()
             }
@@ -146,7 +150,10 @@ impl<'a> CapturedSpills<'a> {
                 .records()
                 .iter()
                 .map(|record| {
-                    CompletedSpillRecord::captured(references::from_record(self.capture, record)?, &record.row().record)
+                    CompletedSpillRecord::captured(
+                        culprit_evidence::original_projection::references::from_record(self.capture, record)?,
+                        &record.row().record,
+                    )
                 })
                 .collect(),
         }

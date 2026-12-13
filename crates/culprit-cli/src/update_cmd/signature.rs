@@ -1,5 +1,8 @@
 use base64::{Engine as _, prelude::BASE64_STANDARD};
-use culprit_core::{Error, Result, t};
+use culprit_model::{
+    error::{Error, Result},
+    t,
+};
 use minisign_verify::{PublicKey, Signature};
 
 use super::CHECKSUMS;
@@ -40,6 +43,8 @@ fn invalid_signature() -> Error {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::t;
+
     use super::*;
 
     #[test]

@@ -1,12 +1,18 @@
 //! Controlled collector control records, never claimed as native DB availability or measured qualification.
 use super::{
-    COLLECTOR_CONNECTION_SOURCE, CaptureIdentity, CaptureRevision, CollectionDescription, CollectionStatus,
-    CollectionStop, CollectionTarget, CollectorCaptureOutcome, CollectorConnectionDescription,
-    CollectorConnectionObservation, CollectorConnectionOriginalEvidence, ConfiguredConnectionIdentity,
-    ConfiguredConnectionIdentityExt, DiagnosticAttemptReceipt, OutboxCaptureState, ReadConnectionOutcome,
-    ReadConnectionRecorder, ReadConnectionStage, ReadConnectionUse, SourceContinuity, SourceObservation,
-    SourcePartition, SourceWorkState, TelemetryRecord, digest,
+    COLLECTOR_CONNECTION_SOURCE, CollectionDescription, CollectorCaptureOutcome, CollectorConnectionDescription,
+    CollectorConnectionObservation, CollectorConnectionOriginalEvidence, ConfiguredConnectionIdentityExt,
+    SourceObservation, TelemetryRecord,
 };
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, error_detail::CollectionStop, identity::ConfiguredConnectionIdentity,
+    plan::digest, time::SourceContinuity,
+};
+use culprit_protocol::{
+    CollectionStatus, CollectionTarget, OutboxCaptureState, ReadConnectionOutcome, ReadConnectionStage,
+    ReadConnectionUse, SourcePartition, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt,
+};
+use culprit_read::ReadConnectionRecorder;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CollectorConnectionCase {
@@ -36,7 +42,7 @@ pub fn collector_connection_evidence(case: CollectorConnectionCase) -> (Collecti
         "collector-fixture",
         &digest(b"saved-route-revision"),
         "approved-route",
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
     )
     .unwrap();
     let capture = CaptureIdentity {

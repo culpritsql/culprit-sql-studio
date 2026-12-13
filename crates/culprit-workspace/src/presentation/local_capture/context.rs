@@ -1,10 +1,9 @@
 //! Compact database-reported context. Callers supply the existing typed relationship; names never establish owners.
 use crate::presentation::{local_capture::participant_for_with, mask::IdentityMasker};
-use culprit_core::{
-    Result, SessionStatementContext,
-    telemetry::{ActivityFrameEvidence, ActivityKey, DeliveryProblem, DiagnosticEvidenceRef, NativeRecordIdentity},
-};
+use culprit_core::telemetry::ActivityFrameEvidence;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{ActivityKey, error::Result, error_detail::DeliveryProblem};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, SessionStatementContext};
 use serde_json::{Value, json};
 
 /// The frame already validated every canonical body and receipt. Select the exact original reference, not just
@@ -74,7 +73,7 @@ pub(super) fn graph_participant_with(
     ))
 }
 
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }
 

@@ -1,12 +1,12 @@
-use {
-    super::{
-        CollectionDescription, MssqlCatalogAvailability, MssqlFullTextChangeTracking, MssqlFullTextIndex,
-        MssqlObjectIdentity, MssqlTableFullText, MssqlTableSizeSource, MssqlTableSnapshot,
-        MssqlTableStorageConfiguration, MssqlTableTemporalConfiguration, SnapshotDataset, SourceObservation,
-        SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
-    },
-    crate::capture_fixtures::database_properties::{DatabasePropertiesCase, database_properties_evidence},
+use super::{
+    CollectionDescription, MssqlCatalogAvailability, MssqlFullTextChangeTracking, MssqlFullTextIndex,
+    MssqlTableFullText, MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration,
+    MssqlTableTemporalConfiguration, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
+use crate::capture_fixtures::database_properties::{DatabasePropertiesCase, database_properties_evidence};
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::SourcePartition;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableFullTextCase {
@@ -109,7 +109,7 @@ pub fn table_full_text_evidence(case: TableFullTextCase) -> (CollectionDescripti
         vec![]
     } else {
         vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
-            culprit_core::source_id::TABLES,
+            culprit_model::coverage::sources::TABLES,
             table.identity.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlTable(Box::new(table)),
@@ -118,13 +118,13 @@ pub fn table_full_text_evidence(case: TableFullTextCase) -> (CollectionDescripti
     };
     let coverage = if case == TableFullTextCase::SourceDenied {
         StateSourceCoverage::unavailable(
-            culprit_core::source_id::TABLES.into(),
+            culprit_model::coverage::sources::TABLES.into(),
             culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {
         StateSourceCoverage::observed(
-            culprit_core::source_id::TABLES.into(),
+            culprit_model::coverage::sources::TABLES.into(),
             records.len() as u32,
             case != TableFullTextCase::Partial,
         )

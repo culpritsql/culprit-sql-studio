@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases;
 use culprit_core::telemetry::*;
+use culprit_model::t;
 
 fn report(case: usize) -> ConfiguredLogRateReport {
     let (source, rows) = configured_log_rate_evidence_cases().remove(case);

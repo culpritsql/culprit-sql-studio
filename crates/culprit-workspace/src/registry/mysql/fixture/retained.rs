@@ -1,7 +1,11 @@
 //! Existing provider factory and sealed snapshot receipt reader shared by owned native controls.
+
 use crate::collector::capture::SourceFactory;
 use crate::registry::mysql::fixture::channel_replication::required;
-use culprit_core::{Provider, Result, telemetry::*};
+use culprit_core::{Provider, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::plan::digest;
+use culprit_protocol::{CollectionBudget, CollectionStatus};
 use std::path::Path;
 
 pub(super) struct Factory(pub(super) Box<dyn Provider>);

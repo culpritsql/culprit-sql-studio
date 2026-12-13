@@ -48,20 +48,20 @@ fn s5_template_statements_parameter_header_and_explain_forms() {
     assert_eq!(
         redact_sql_for_grammar(
             "(@P1 int, @P2 nvarchar(4000))SELECT id FROM dbo.orders WHERE id = @P1",
-            grammar_of(&crate::engine_ids::MSSQL),
+            grammar_of(&culprit_portable_roster::engine_ids::MSSQL),
         ),
         "(@P1 int, @P2 nvarchar(?))SELECT id FROM dbo.orders WHERE id = @P1"
     );
     assert_eq!(
         redact_sql_for_grammar(
             "CREATE UNIQUE NONCLUSTERED INDEX [ix] ON [dbo].[orders] ([id])",
-            grammar_of(&crate::engine_ids::MSSQL),
+            grammar_of(&culprit_portable_roster::engine_ids::MSSQL),
         ),
         "CREATE UNIQUE NONCLUSTERED INDEX [ix] ON [dbo].[orders] ([id])"
     );
 
     // Closed EXPLAIN option forms per grammar.
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         assert_eq!(
             redact_sql_for_grammar("EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM orders WHERE x = 1", grammar_of(&engine)),
             "EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM orders WHERE x = ?",
@@ -75,15 +75,19 @@ fn s5_template_statements_parameter_header_and_explain_forms() {
         assert_eq!(assert_sql_clean(&engine, "EXPLAIN COPY t FROM STDIN", &["COPY", "STDIN"]), "EXPLAIN …");
     }
     assert_eq!(
-        redact_sql_for_grammar("EXPLAIN QUERY PLAN SELECT 1", grammar_of(&crate::engine_ids::SQLITE)),
+        redact_sql_for_grammar("EXPLAIN QUERY PLAN SELECT 1", grammar_of(&culprit_portable_roster::engine_ids::SQLITE)),
         "EXPLAIN QUERY PLAN SELECT ?"
     );
     assert_eq!(
-        redact_sql_for_grammar("EXPLAIN FORMAT=JSON SELECT 1", grammar_of(&crate::engine_ids::MYSQL)),
+        redact_sql_for_grammar("EXPLAIN FORMAT=JSON SELECT 1", grammar_of(&culprit_portable_roster::engine_ids::MYSQL)),
         "EXPLAIN FORMAT=JSON SELECT ?"
     );
     assert_eq!(
-        assert_sql_clean(&crate::engine_ids::MYSQL, "EXPLAIN secret_db.orders", &["secret_db", "orders"]),
+        assert_sql_clean(
+            &culprit_portable_roster::engine_ids::MYSQL,
+            "EXPLAIN secret_db.orders",
+            &["secret_db", "orders"]
+        ),
         "EXPLAIN …"
     );
 }
@@ -127,7 +131,7 @@ fn s5_cut_class_and_unrecognized_leads_never_echo_secrets() {
     // Disallowed DDL modifiers force cut class (`CREATE …`).
     assert_eq!(
         assert_sql_clean(
-            &crate::engine_ids::MYSQL,
+            &culprit_portable_roster::engine_ids::MYSQL,
             "CREATE DEFINER = alice@prod-host VIEW v AS SELECT 1",
             &["alice", "prod-host", "DEFINER"],
         ),
@@ -135,13 +139,13 @@ fn s5_cut_class_and_unrecognized_leads_never_echo_secrets() {
     );
     assert_eq!(
         assert_sql_clean(
-            &crate::engine_ids::CLICKHOUSE,
+            &culprit_portable_roster::engine_ids::CLICKHOUSE,
             "CREATE VIEW v DEFINER = alice_admin AS SELECT 1",
             &["alice_admin", "DEFINER"],
         ),
         "CREATE VIEW v …"
     );
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         assert_eq!(
             assert_sql_clean(&engine, "CREATE FOREIGN TABLE ft (a int) SERVER prod_host", &["prod_host", "FOREIGN"]),
             "CREATE …"
@@ -149,7 +153,7 @@ fn s5_cut_class_and_unrecognized_leads_never_echo_secrets() {
     }
     assert_eq!(
         assert_sql_clean(
-            &crate::engine_ids::MSSQL,
+            &culprit_portable_roster::engine_ids::MSSQL,
             "CREATE EXTERNAL TABLE et (a int) WITH (DATA_SOURCE = prod_dl)",
             &["prod_dl", "EXTERNAL"],
         ),
@@ -157,7 +161,7 @@ fn s5_cut_class_and_unrecognized_leads_never_echo_secrets() {
     );
     assert_eq!(
         assert_sql_clean(
-            &crate::engine_ids::SQLITE,
+            &culprit_portable_roster::engine_ids::SQLITE,
             "CREATE VIRTUAL TABLE vt USING csv(filename=/etc/passwd)",
             &["passwd", "VIRTUAL"],
         ),

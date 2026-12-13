@@ -1,6 +1,8 @@
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::{coverage::StateSourceCoverage, plan::digest};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 #[test]
 fn source_read_public_context_keeps_only_snapshot_and_opaque_question_execution_keys() {

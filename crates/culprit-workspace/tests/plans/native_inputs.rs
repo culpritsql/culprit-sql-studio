@@ -1,8 +1,11 @@
 //! The SDK compares existing supplied native bodies, without credentials, a recovery read or application execution.
+
 use super::*;
 use crate::fixture_admission::{admit_plan, fixture_roster};
-use culprit_core::t;
+use culprit_model::plan::PlanKind;
+use culprit_model::t;
 use culprit_plans::CompareCatalogs;
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{
     Workspace,
     export::{ExportFormat, ExportOptions},
@@ -68,9 +71,9 @@ fn different_native_statistics_refresh_context_keeps_only_same_input_observed_wo
             "core.plan_compare.scalar_reuse.detail",
             reused = "Original",
             scan = "After statistics",
-            executions = culprit_core::format::count(10_000.0),
-            lookup_reads = culprit_core::format::count(30_000.0),
-            scan_reads = culprit_core::format::count(2_000.0)
+            executions = culprit_model::format::count(10_000.0),
+            lookup_reads = culprit_model::format::count(30_000.0),
+            scan_reads = culprit_model::format::count(2_000.0)
         ),
         t!("core.plan_compare.scalar_reuse.limit")
     );
@@ -174,9 +177,9 @@ fn sdk_equal_compiled_inputs_preserve_only_measured_work_and_qualified_guidance_
             "core.plan_compare.scalar_reuse.detail",
             reused = "Lookup",
             scan = "Scan",
-            executions = culprit_core::format::count(10_000.0),
-            lookup_reads = culprit_core::format::count(30_000.0),
-            scan_reads = culprit_core::format::count(2_000.0)
+            executions = culprit_model::format::count(10_000.0),
+            lookup_reads = culprit_model::format::count(30_000.0),
+            scan_reads = culprit_model::format::count(2_000.0)
         ),
         t!("core.plan_compare.scalar_reuse.equal_compile_input"),
         t!("core.plan_compare.scalar_reuse.limit"),

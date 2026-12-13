@@ -1,13 +1,16 @@
 //! The existing canonical worker authenticates inputs; this binds every emitted row reference to those inputs.
+
 use super::*;
 use culprit_model::EngineRefusal;
+use culprit_model::{ComponentVersion, error_detail::DeliveryProblem};
 use culprit_model::{EngineId, Roster, locate_error};
+use culprit_protocol::DiagnosticEvidenceRef;
 use std::collections::BTreeMap;
 
 pub(crate) struct AuthenticatedRows(BTreeMap<String, EngineId>);
 
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_core, owner = Self::enclosing_owner)]
+#[engine_owners(api = culprit_model, owner = Self::enclosing_owner)]
 struct IncidentWithOwner<'a> {
     owner: EngineId,
     incident: &'a DerivedIncident,

@@ -1,6 +1,9 @@
 //! Composed SQL Server focused compiler-admission tests driven through the installed SQL Server binding.
+
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::coverage::SourceState;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
 fn waiter_row() -> NativeRow {
     replace(

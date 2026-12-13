@@ -1,10 +1,11 @@
 //! Export identity excludes delivery attempts, redaction, endpoint aliases and observation timestamps.
-use super::{CaptureIdentity, CollectionDescription, SourceObservation, TelemetryRecord, canonical_time};
-use crate::Result;
+use super::{CollectionDescription, SourceObservation, TelemetryRecord};
+use culprit_model::error::Result;
+use culprit_model::{CaptureIdentity, time::canonical_time};
 use serde::Serialize;
 
-pub(super) use super::primitives::parse_utc_instant;
-pub use culprit_protocol::{EXPORT_FORMAT_VERSION, REPRESENTATION_VERSION, batch_id};
+pub(super) use culprit_model::parse_utc_instant;
+use culprit_protocol::{EXPORT_FORMAT_VERSION, REPRESENTATION_VERSION, batch_id};
 
 impl CollectionDescription {
     /// Stable grouping for the latest complete observation set. Captured scopes retain native generations.
@@ -13,7 +14,7 @@ impl CollectionDescription {
     }
     pub fn scoped_id(&self, domain: &str, identity: &impl Serialize) -> Result<String> {
         if !self.partition.is_valid_for(&self.target) {
-            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error()));
         }
         match &self.observation {
             SourceObservation::Activity { snapshot, header: None, scope: None } => source_scoped_id(
@@ -22,7 +23,7 @@ impl CollectionDescription {
                 &activity_identity(&snapshot.epoch, snapshot.population, snapshot.scope, identity),
             ),
             _ => match self.observation.range()? {
-                super::TelemetryRange::Focused { key } => source_scoped_id(domain, self, &(key, identity)),
+                culprit_protocol::TelemetryRange::Focused { key } => source_scoped_id(domain, self, &(key, identity)),
                 _ => source_scoped_id(domain, self, identity),
             },
         }
@@ -35,11 +36,11 @@ impl CollectionDescription {
             self.scoped_id(domain, &(capture, identity))
         }
     }
-    pub fn captured_range(&self) -> Result<super::CapturedRange> {
+    pub fn captured_range(&self) -> Result<culprit_protocol::CapturedRange> {
         if !self.partition_is_consistent() {
-            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error()));
         }
-        Ok(super::CapturedRange {
+        Ok(culprit_protocol::CapturedRange {
             scope_id: self.scoped_id("outbox-source-v1", &())?,
             range: self.observation.range()?.canonical()?,
         })
@@ -62,8 +63,8 @@ pub(super) fn activity_receipt_scope_id(scope: &super::DiagnosticScope) -> Optio
 
 fn activity_identity<'a>(
     epoch: &'a Option<String>,
-    population: super::ActivityPopulation,
-    scope: crate::MeasurementScope,
+    population: culprit_protocol::ActivityPopulation,
+    scope: culprit_model::MeasurementScope,
     identity: &'a impl Serialize,
 ) -> impl Serialize + 'a {
     (epoch, population, scope, identity)
@@ -85,7 +86,7 @@ impl culprit_protocol::CaptureExport for TelemetryRecord {
         source: &CollectionDescription,
         capture: &CaptureIdentity,
         record: Self,
-        owner: crate::ResolvedEngine,
+        owner: culprit_model::ResolvedEngine,
     ) -> Result<ExportedRecord> {
         Self::export_record_in(source, capture, record, owner)
     }
@@ -95,12 +96,12 @@ impl culprit_protocol::CaptureExport for TelemetryRecord {
         manifest_sha256: &str,
         row: &ExportedRecord,
         row_ordinal: u32,
-    ) -> Result<super::DiagnosticEvidenceRef> {
+    ) -> Result<culprit_protocol::DiagnosticEvidenceRef> {
         super::diagnostics::evidence_ref_from_export(source, manifest_sha256, row, row_ordinal)
     }
 
     fn validate_canonical(
-        reference: &super::DiagnosticEvidenceRef,
+        reference: &culprit_protocol::DiagnosticEvidenceRef,
         source: &CollectionDescription,
         record: &Self,
     ) -> Result<()> {
@@ -109,15 +110,15 @@ impl culprit_protocol::CaptureExport for TelemetryRecord {
 }
 
 impl culprit_protocol::RetainedRecord for TelemetryRecord {
-    fn source_owner(source: &CollectionDescription) -> crate::EngineId {
+    fn source_owner(source: &CollectionDescription) -> culprit_model::EngineId {
         source.target.engine()
     }
 
-    fn stream(&self) -> super::TelemetryStream {
+    fn stream(&self) -> culprit_protocol::TelemetryStream {
         TelemetryRecord::stream(self)
     }
 
-    fn native_identity(&self) -> super::NativeRecordIdentity {
+    fn native_identity(&self) -> culprit_protocol::NativeRecordIdentity {
         TelemetryRecord::native_identity(self)
     }
 
@@ -135,7 +136,7 @@ impl culprit_protocol::RetainedRecord for TelemetryRecord {
 }
 
 // The source gives shared native formats their owner while the walk checks both inputs.
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 struct ScopedRecord<'a> {
     source: &'a CollectionDescription,
@@ -143,7 +144,7 @@ struct ScopedRecord<'a> {
 }
 
 impl ScopedRecord<'_> {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.source.target.engine())
     }
 }
@@ -159,11 +160,11 @@ impl TelemetryRecord {
     }
 
     // Canonical record reconstruction is a native operation and never issues an admitted handle.
-    fn original_profile(source: &CollectionDescription) -> Result<&'static crate::Profile> {
+    fn original_profile(source: &CollectionDescription) -> Result<&'static culprit_model::Profile> {
         let id = source.target.engine();
         crate::engines::native_spec_for_id(&id)
             .record_profile()
-            .ok_or_else(|| crate::EngineRefusal::unknown(id.as_str()).into())
+            .ok_or_else(|| culprit_model::EngineRefusal::unknown(id.as_str()).into())
     }
 
     pub(super) fn reconstruct_export(
@@ -182,11 +183,11 @@ impl TelemetryRecord {
         source: &CollectionDescription,
         capture: &CaptureIdentity,
         record: TelemetryRecord,
-        engine: crate::ResolvedEngine,
+        engine: culprit_model::ResolvedEngine,
     ) -> Result<ExportedRecord> {
         Self::check_source_shape(source, &record)?;
         if source.target.engine() != engine.id() {
-            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error()));
         }
         Self::check_record_owner(source, &record, &engine.id())?;
         Self::new_for_profile(source, capture, record, engine.spec())
@@ -195,16 +196,22 @@ impl TelemetryRecord {
     fn check_record_owner(
         source: &CollectionDescription,
         record: &TelemetryRecord,
-        owner: &crate::EngineId,
+        owner: &culprit_model::EngineId,
     ) -> Result<()> {
         let scoped = ScopedRecord { source, record };
-        crate::OwnerVisitor::walk(&scoped, &mut |id| id == owner).map_err(|_| {
-            crate::locate_error!(super::CollectionStop::InvalidPage.error(), "telemetry.export.owner_matches_capture")
+        culprit_model::OwnerVisitor::walk(&scoped, &mut |id| id == owner).map_err(|_| {
+            culprit_model::locate_error!(
+                culprit_model::error_detail::CollectionStop::InvalidPage.error(),
+                "telemetry.export.owner_matches_capture"
+            )
         })
     }
 
-    fn invalid_source_partition() -> crate::Error {
-        crate::locate_error!(super::CollectionStop::InvalidPage.error(), "telemetry.export.source_partition_valid")
+    fn invalid_source_partition() -> culprit_model::error::Error {
+        culprit_model::locate_error!(
+            culprit_model::error_detail::CollectionStop::InvalidPage.error(),
+            "telemetry.export.source_partition_valid"
+        )
     }
 
     // Validate the portable partition structure and required qualification before owner admission.
@@ -232,7 +239,7 @@ impl TelemetryRecord {
         source: &CollectionDescription,
         capture: &CaptureIdentity,
         record: TelemetryRecord,
-        profile: &crate::Profile,
+        profile: &culprit_model::Profile,
     ) -> Result<ExportedRecord> {
         if !source.partition_is_consistent() {
             return Err(Self::invalid_source_partition());
@@ -241,7 +248,7 @@ impl TelemetryRecord {
         let interval = source
             .query_history()
             .map(|history| {
-                Ok::<_, crate::Error>((
+                Ok::<_, culprit_model::error::Error>((
                     history.interval.native_id.clone(),
                     canonical_time(&history.interval.from)?,
                     canonical_time(&history.interval.until)?,
@@ -251,29 +258,25 @@ impl TelemetryRecord {
         let record_id = match &record {
             TelemetryRecord::QueryDefinition(definition) => Some(definition.id.clone()),
             TelemetryRecord::PlanDefinition(definition) => Some(definition.id.clone()),
-            TelemetryRecord::QueryRuntime(row) if row.key.references.is_resolved() => Some(
-                source.scoped_id(
-                    "runtime-native-row-v2",
-                    &(
-                        interval
-                            .as_ref()
-                            .ok_or_else(|| crate::locate_error!(super::CollectionStop::InvalidPage.error()))?,
-                        &row.key.native,
-                    ),
-                )?,
-            ),
-            TelemetryRecord::QueryWaits(row) if row.key.references.is_resolved() => Some(
-                source.scoped_id(
-                    "wait-native-row-v2",
-                    &(
-                        interval
-                            .as_ref()
-                            .ok_or_else(|| crate::locate_error!(super::CollectionStop::InvalidPage.error()))?,
-                        &row.key.native,
-                        &row.category,
-                    ),
-                )?,
-            ),
+            TelemetryRecord::QueryRuntime(row) if row.key.references.is_resolved() => Some(source.scoped_id(
+                "runtime-native-row-v2",
+                &(
+                    interval.as_ref().ok_or_else(|| {
+                        culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error())
+                    })?,
+                    &row.key.native,
+                ),
+            )?),
+            TelemetryRecord::QueryWaits(row) if row.key.references.is_resolved() => Some(source.scoped_id(
+                "wait-native-row-v2",
+                &(
+                    interval.as_ref().ok_or_else(|| {
+                        culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error())
+                    })?,
+                    &row.key.native,
+                    &row.category,
+                ),
+            )?),
             TelemetryRecord::ResourceSample(row) => Some(row.record_id(source, capture)?),
             TelemetryRecord::Activity(row) => Some(source.point_record_id(
                 "activity-observation-v1",
@@ -346,10 +349,11 @@ pub use culprit_postgres_knowledge::secondary_recovery::postgres_activity_epoch;
 #[cfg(test)]
 mod tests {
     use super::{CaptureIdentity, CollectionDescription, ExportedRecord, TelemetryRecord, canonical_time};
-    use crate::telemetry::ObservationBounds;
+    use crate::telemetry::DatabaseIdentityExt;
     use crate::telemetry::definitions::NativePlanIdentityExt;
     use crate::telemetry::definitions::NativeQueryIdentityExt;
-    use crate::{DatabaseIdentity, telemetry::DatabaseIdentityExt};
+    use culprit_model::identity::DatabaseIdentity;
+    use culprit_model::time::ObservationBounds;
 
     #[test]
     fn positive_duration_uses_strict_instants_without_rejecting_point_observations() {
@@ -376,8 +380,10 @@ mod tests {
 
     #[test]
     fn database_resource_id_uses_native_incarnation_and_preserves_endpoint_uncertainty() {
-        let mut original = DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "old.invalid", 1433, None);
-        let mut alias = DatabaseIdentity::server(crate::engine_ids::MSSQL, "renamed", "new.invalid", 1433, None);
+        let mut original =
+            DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "db", "old.invalid", 1433, None);
+        let mut alias =
+            DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "renamed", "new.invalid", 1433, None);
         assert_ne!(original.telemetry_id().unwrap(), alias.telemetry_id().unwrap());
         original.incarnation = Some("native-guid".into());
         alias.incarnation = original.incarnation.clone();
@@ -387,29 +393,44 @@ mod tests {
     }
     #[test]
     fn a_local_file_incarnation_does_not_claim_a_global_server_identity() {
-        let mut first = DatabaseIdentity::file(crate::engine_ids::SQLITE, "sample", "/first/sample.sqlite".into());
+        let mut first = DatabaseIdentity::file(
+            culprit_portable_roster::engine_ids::SQLITE,
+            "sample",
+            "/first/sample.sqlite".into(),
+        );
         first.incarnation = Some("local-file-id".into());
-        let mut second = DatabaseIdentity::file(crate::engine_ids::SQLITE, "sample", "/second/sample.sqlite".into());
+        let mut second = DatabaseIdentity::file(
+            culprit_portable_roster::engine_ids::SQLITE,
+            "sample",
+            "/second/sample.sqlite".into(),
+        );
         second.incarnation = first.incarnation.clone();
         assert_ne!(first.telemetry_id().unwrap(), second.telemetry_id().unwrap());
         second.location = first.location.clone();
         assert_eq!(first.telemetry_id().unwrap(), second.telemetry_id().unwrap());
     }
-    use crate::telemetry::{
-        NativeMeasurementKey, NativePlanIdentity, NativeQueryIdentity, SourceContinuity, TelemetryInterval,
-        WaitMeasurement,
+    use culprit_model::{
+        identity::{NativePlanIdentity, NativeQueryIdentity},
+        runtime_measurement::{NativeMeasurementKey, WaitMeasurement},
+        time::{SourceContinuity, TelemetryInterval},
     };
 
     fn source() -> CollectionDescription {
-        let mut database = DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "original.invalid", 1433, None);
+        let mut database = DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "sample",
+            "original.invalid",
+            1433,
+            None,
+        );
         database.incarnation = Some("native-database-guid".into());
         CollectionDescription {
-            partition: crate::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             target: database.into(),
             source: "query_store".into(),
-            observation: crate::telemetry::SourceObservation::QueryHistory(crate::telemetry::QueryHistoryDescription {
+            observation: crate::telemetry::SourceObservation::QueryHistory(culprit_protocol::QueryHistoryDescription {
                 acquisition_owner: None,
-                population_binding: crate::telemetry::QueryHistoryPopulationBinding::Unknown,
+                population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
                 population_catalog: None,
                 waits: None,
                 interval: TelemetryInterval {
@@ -451,27 +472,27 @@ mod tests {
         TelemetryRecord::QueryWaits(WaitMeasurement {
             key: NativeMeasurementKey {
                 cohort: None,
-                native: crate::telemetry::NativeIdentity::new("1")
+                native: culprit_model::identity::NativeIdentity::new("1")
                     .qualified("plan_id", "3")
                     .qualified("replica_group_id", "1")
                     .qualified("execution_type", (0).to_string()),
-                references: crate::telemetry::StatementReferences {
-                    query: Some(crate::telemetry::NativeDefinitionReference {
+                references: culprit_model::runtime_measurement::StatementReferences {
+                    query: Some(culprit_model::runtime_measurement::NativeDefinitionReference {
                         native: plan().query.native(),
                         definition_id: Some(plan().query.definition_id(source).unwrap()),
                     }),
-                    plan: Some(crate::telemetry::NativeDefinitionReference {
+                    plan: Some(culprit_model::runtime_measurement::NativeDefinitionReference {
                         native: plan().native(),
                         definition_id: Some(plan().definition_id(source).unwrap()),
                     }),
                 },
             },
             category: (1).to_string(),
-            unit: crate::telemetry::RuntimeMetricUnit::Milliseconds,
-            total: crate::telemetry::MeasurementValue::Integer("2".into()),
+            unit: culprit_model::runtime_measurement::RuntimeMetricUnit::Milliseconds,
+            total: culprit_model::runtime_measurement::MeasurementValue::Integer("2".into()),
             average: Some(2.0),
-            minimum: Some(crate::telemetry::MeasurementValue::Integer("2".into())),
-            maximum: Some(crate::telemetry::MeasurementValue::Integer("2".into())),
+            minimum: Some(culprit_model::runtime_measurement::MeasurementValue::Integer("2".into())),
+            maximum: Some(culprit_model::runtime_measurement::MeasurementValue::Integer("2".into())),
             last: None,
             standard_deviation: None,
             category_description: None,
@@ -479,7 +500,7 @@ mod tests {
         })
     }
 
-    fn export_runtime(first: Option<&str>, last: Option<&str>) -> crate::Result<ExportedRecord> {
+    fn export_runtime(first: Option<&str>, last: Option<&str>) -> culprit_model::error::Result<ExportedRecord> {
         let roster = culprit_portable_roster::builtin_roster();
         let source = source();
         let TelemetryRecord::QueryWaits(wait) = wait(&source) else { panic!("native identity fixture") };
@@ -491,9 +512,9 @@ mod tests {
             TelemetryRecord::QueryRuntime(crate::telemetry::RuntimeMeasurement {
                 key,
                 executions: "2".into(),
-                metrics: vec![crate::telemetry::RuntimeMetric::average(
-                    crate::telemetry::RuntimeMetricKey::Duration,
-                    crate::telemetry::RuntimeMetricUnit::Milliseconds,
+                metrics: vec![culprit_model::runtime_measurement::RuntimeMetric::average(
+                    culprit_model::runtime_measurement::RuntimeMetricKey::Duration,
+                    culprit_model::runtime_measurement::RuntimeMetricUnit::Milliseconds,
                     1.25,
                 )],
                 page_server_reads: None,
@@ -567,10 +588,13 @@ mod tests {
         )
         .unwrap();
         let mut renamed = source.clone();
-        let super::super::CollectionTarget::Database(database) = &mut renamed.target else { panic!("database") };
+        let culprit_protocol::CollectionTarget::Database(database) = &mut renamed.target else { panic!("database") };
         database.database = "renamed".into();
-        database.location =
-            crate::DatabaseLocation::Server { host: "renamed.invalid".into(), port: 1433, instance: None };
+        database.location = culprit_model::identity::DatabaseLocation::Server {
+            host: "renamed.invalid".into(),
+            port: 1433,
+            instance: None,
+        };
         if let super::super::SourceObservation::QueryHistory(history) = &mut renamed.observation {
             history.interval.from = "2020-01-01T08:00:00+02:00".into();
         }
@@ -593,7 +617,7 @@ mod tests {
         changed.qualifiers.insert("initial_compile_at".into(), "2020-01-02T05:00:01Z".into());
         assert_ne!(old, changed.definition_id(&source).unwrap());
         let mut recreated = source.clone();
-        let super::super::CollectionTarget::Database(database) = &mut recreated.target else { panic!("database") };
+        let culprit_protocol::CollectionTarget::Database(database) = &mut recreated.target else { panic!("database") };
         database.incarnation = Some("different-guid".into());
         assert_ne!(old, plan().definition_id(&recreated).unwrap());
         // Native qualifier meaning and canonicalization belong to the adapter.

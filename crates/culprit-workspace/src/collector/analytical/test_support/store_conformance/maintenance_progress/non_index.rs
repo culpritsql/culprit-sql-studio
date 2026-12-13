@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::TelemetryStream;
 use std::collections::BTreeSet;
 
 fn non_index_cases() -> impl Iterator<Item = (CollectionDescription, Vec<TelemetryRecord>)> {

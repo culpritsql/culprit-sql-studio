@@ -13,13 +13,11 @@ use crate::collector::fleet::FleetSourceAdmission;
 use crate::collector::outbox::Outbox;
 use crate::{Workspace, connection::SavedRoute, source_operation::RouteAdmission};
 use culprit_admission::SourceAdmission;
-use culprit_core::{
-    Result,
-    telemetry::{
-        CollectionManifest, CollectionRequest, CollectionStop, DiagnosticAttemptReceipt,
-        DiagnosticInvestigationLineage, TelemetryRecord, TelemetrySource,
-    },
+use culprit_core::telemetry::{
+    CollectionManifest, CollectionRequest, DiagnosticInvestigationLineage, TelemetryRecord, TelemetrySource,
 };
+use culprit_model::{error::Result, error_detail::CollectionStop};
+use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use culprit_read::cancellation::CollectionCancellation;
 use std::path::Path;
 
@@ -144,7 +142,7 @@ impl Workspace {
         .and_then(|resources| {
             request.validate_result(&resources)?;
             if resources.iter().any(|resource| resource.identity.engine != observed.provider().engine().id()) {
-                return Err(culprit_core::telemetry::CollectionStop::InvalidPage.error());
+                return Err(culprit_model::error_detail::CollectionStop::InvalidPage.error());
             }
             Ok(resources)
         });
@@ -154,24 +152,24 @@ impl Workspace {
     pub async fn discover_intervals(
         &self,
         name: &str,
-        request: &culprit_core::telemetry::IntervalDiscoveryRequest,
-    ) -> Result<culprit_core::telemetry::IntervalDiscoveryPage> {
+        request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
+    ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
         self.discover_intervals_with_admission(name, request, None).await
     }
     pub(crate) async fn discover_intervals_admitted(
         &self,
         name: &str,
-        request: &culprit_core::telemetry::IntervalDiscoveryRequest,
+        request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
         admitted: &FleetSourceAdmission,
-    ) -> Result<culprit_core::telemetry::IntervalDiscoveryPage> {
+    ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
         self.discover_intervals_with_admission(name, request, Some(admitted)).await
     }
     async fn discover_intervals_with_admission(
         &self,
         name: &str,
-        request: &culprit_core::telemetry::IntervalDiscoveryRequest,
+        request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
         admitted: Option<&FleetSourceAdmission>,
-    ) -> Result<culprit_core::telemetry::IntervalDiscoveryPage> {
+    ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
         request.validate()?;
         let connections = self.connections();
         let observed = match admitted {
@@ -186,7 +184,7 @@ impl Workspace {
                     Ok(()) => {
                         tokio::time::timeout_at(admitted.window.settle_before(), telemetry.telemetry_intervals(request))
                             .await
-                            .unwrap_or_else(|_| Err(culprit_core::limits::timeout_error()))
+                            .unwrap_or_else(|_| Err(culprit_model::limits::timeout_error()))
                     }
                 },
                 None => telemetry.telemetry_intervals(request).await,
@@ -196,7 +194,7 @@ impl Workspace {
             if page.matches_request(request) {
                 Ok(page)
             } else {
-                Err(culprit_core::telemetry::CollectionStop::InvalidPage.error())
+                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
             }
         });
         observed.finish(result).await
@@ -261,7 +259,7 @@ impl Workspace {
             return FleetCaptureOutcome {
                 result: Err(error),
                 diagnostic: None,
-                source_work: culprit_core::telemetry::SourceWorkState::NotStarted,
+                source_work: culprit_protocol::SourceWorkState::NotStarted,
                 attempt: None,
             };
         }
@@ -275,7 +273,7 @@ impl Workspace {
         cancellation: &CollectionCancellation,
         admitted: Option<&FleetSourceAdmission>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
-        use culprit_core::telemetry::SourceWorkState;
+        use culprit_protocol::SourceWorkState;
         let mut source_work = SourceWorkState::NotStarted;
         let mut attempt = None;
         let mut diagnostic = None;

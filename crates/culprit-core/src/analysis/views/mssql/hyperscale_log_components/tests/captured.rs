@@ -82,7 +82,7 @@ fn attaching_historical_components_requires_known_native_database_incarnation_no
             "alias" => {
                 let identity = snapshot.identity.as_mut().unwrap();
                 identity.database = "renamed".into();
-                identity.location = crate::DatabaseLocation::Server {
+                identity.location = culprit_model::identity::DatabaseLocation::Server {
                     host: "another-route.invalid".into(),
                     port: 1444,
                     instance: None,
@@ -92,7 +92,7 @@ fn attaching_historical_components_requires_known_native_database_incarnation_no
             "unknown" => snapshot.identity.as_mut().unwrap().incarnation = None,
             "foreign" => snapshot.identity.as_mut().unwrap().incarnation = Some("foreign-database".into()),
             "missing" => snapshot.identity = None,
-            "engine" => snapshot.identity.as_mut().unwrap().engine = crate::engine_ids::POSTGRES,
+            "engine" => snapshot.identity.as_mut().unwrap().engine = culprit_portable_roster::engine_ids::POSTGRES,
             "identity-label" => snapshot.identity.as_mut().unwrap().database = "wrong".into(),
             "body" => {
                 let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(

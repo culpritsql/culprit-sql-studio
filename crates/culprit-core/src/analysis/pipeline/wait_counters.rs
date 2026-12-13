@@ -1,5 +1,7 @@
 use crate::SnapshotDraft as Snapshot;
-pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::WaitCounterReport>> {
+pub(super) fn explain(
+    snapshot: &mut Snapshot,
+) -> Option<Box<culprit_protocol::reports::wait_counter_report::WaitCounterReport>> {
     let result = crate::analysis::wait_counters::explain_snapshot(snapshot);
     match result {
         Ok(report) => report.map(Box::new),
@@ -19,7 +21,7 @@ pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::WaitCounterR
             if !foreign {
                 snapshot.record_unavailable_evidence(
                     crate::source_id::WAITS,
-                    crate::message!("view.wait_counters.invalid"),
+                    culprit_model::message!("view.wait_counters.invalid"),
                 );
             }
             None

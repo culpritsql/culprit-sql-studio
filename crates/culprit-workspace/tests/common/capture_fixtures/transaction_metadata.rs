@@ -1,22 +1,29 @@
 //! One source-free corpus for native cache/SLRU/xmin evidence. These controlled rows are not native qualification.
+use super::{
+    ActivityObservation, ActivitySessionContext, ActivityWait, CleanupHorizon, CollectionDescription,
+    DiagnosticActivityRow, DiagnosticEpisode, ExportedRecord, POSTGRES_TRANSACTION_METADATA_SOURCE,
+    PostgresSessionContext, PostgresSlruCounters, PostgresSlruKind, PostgresSubtransactionCache,
+    PostgresTransactionMetadata, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage, SessionNativeContext,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadQuestion, StateSnapshotDescription, TelemetryRecord, TransactionMetadataAnswer, TransactionMetadataWait,
+    observe_diagnostic_activity,
+};
+use crate::capture_fixtures::{activity::activity_observation, observations::retention_evidence};
 use culprit_core::telemetry::PostgresDataset;
 use culprit_core::telemetry::PostgresQuestion;
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{BlockingRequestState, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, digest},
+    time::SourceContinuity,
+};
 use culprit_model::{MeasurementScope, SourceState};
-use {
-    super::{
-        ActivityBlockingStatus, ActivityCounters, ActivityKey, ActivityObservation, ActivityPolicy, ActivityPopulation,
-        ActivityScopeBasis, ActivitySessionContext, ActivitySnapshotDescription, ActivityWait, BlockingRequestState,
-        CaptureIdentity, CaptureRevision, CleanupHorizon, CollectionDescription, CollectionStop, DefinitionPayload,
-        DiagnosticActivityRow, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord,
-        NativeActivityIdentity, NativeIdentity, NativeReadContext, POSTGRES_TRANSACTION_METADATA_SOURCE,
-        PostgresSessionContext, PostgresSlruCounters, PostgresSlruKind, PostgresSubtransactionCache,
-        PostgresTransactionMetadata, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage,
-        SessionNativeContext, SharedResourceIdentity, SharedResourceKind, SnapshotCaptureHeader, SnapshotDataset,
-        SourceContinuity, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
-        SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TransactionMetadataAnswer,
-        TransactionMetadataWait, digest, observe_diagnostic_activity,
-    },
-    crate::capture_fixtures::{activity::activity_observation, observations::retention_evidence},
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, DiagnosticCaptureRef,
+    DiagnosticEvidenceRef, NativeReadContext, SourcePartition, activity::ActivityCounters,
+    collector_fleet::ActivityPolicy,
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransactionMetadataCase {
@@ -53,12 +60,12 @@ pub struct TransactionMetadataOriginal {
     pub execution: SourceReadExecutionScope,
 }
 fn actor(pid: &str, mechanism: Option<TransactionMetadataWait>) -> ActivityObservation {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let backend = format!("2020-01-01T11:00:{pid}.000000Z");
     let query = "2020-01-01T11:59:00Z";
     let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM orders WHERE tenant=9541 AND token='transaction-private-canary'",
-        roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar(),
     ));
     actor.key = ActivityKey {
         session: NativeActivityIdentity { id: pid.into(), generation: backend.clone() },
@@ -116,7 +123,7 @@ pub fn transaction_metadata_original_at(
     let actor = actor("42", Some(mechanism));
     let source = CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             "db",
             "fixture.invalid",
             5432,
@@ -125,7 +132,7 @@ pub fn transaction_metadata_original_at(
         .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::POSTGRES,
+                engine: culprit_portable_roster::engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("transaction-metadata-cluster"),
                 native: NativeIdentity::new("transaction-metadata-member"),

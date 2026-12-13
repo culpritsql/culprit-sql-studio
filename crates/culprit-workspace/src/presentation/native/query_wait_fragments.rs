@@ -2,7 +2,8 @@
 use super::{
     SourceQualification, Summary, append_remaining_limitations, native_metrics, native_work_summary, statement,
 };
-use culprit_core::{query_wait_report::QueryWaitFragmentReport, t};
+use culprit_core::query_wait_report::QueryWaitFragmentReport;
+use culprit_model::t;
 pub fn query_wait_fragments(report: &QueryWaitFragmentReport) -> String {
     let unknown = t!("view.query_wait_fragments.unknown");
     let entries = report

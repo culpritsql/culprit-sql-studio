@@ -1,9 +1,15 @@
 //! Composed replication binding, export receipts and scope checks through the installed SQL Server binding.
+
 use crate::registry::mssql::MssqlBinding;
 use culprit_core::{
-    Error, ErrorCode, SourceState, TelemetryProvider,
+    TelemetryProvider,
     facts::{EngineFact, MssqlFact},
     telemetry::*,
+};
+use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
+use culprit_model::{
+    coverage::SourceState,
+    error::{Error, ErrorCode},
 };
 use culprit_mssql::{
     read_sources::replication::GEO_REPLICATION_LINKS,
@@ -13,6 +19,7 @@ use culprit_mssql::{
 use culprit_mssql_provider::native_test_support::scripted::{
     self, ScriptError, cache as cache_fixture, database_context, instance_epoch, instance_metadata, replace,
 };
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 type Reply = std::result::Result<Vec<NativeRow>, ScriptError>;
 

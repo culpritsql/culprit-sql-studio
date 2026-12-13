@@ -1,21 +1,25 @@
 use super::super::MssqlBinding;
 use super::harness::{binding, compose, denied, route_probe, scan_options};
 use culprit_core::{
-    EngineAccess, ObservationBody, Provider, SectionStatus, SnapshotDraft as Snapshot, SourceState, TelemetryProvider,
+    ObservationBody, Provider, SnapshotDraft as Snapshot, TelemetryProvider,
     check::CheckEngines,
-    engine_ids,
     facts::{EngineFact, MssqlFact},
     telemetry::{
-        CollectionBudget, CollectionRead, CollectionRequest, CollectionSelection, CollectionStop, CollectionSubject,
-        SnapshotDataset, SourceCompletion, SourceContinuity, SourceShutdown, StorageRead, TelemetryRecord,
-        TelemetryStream,
+        CollectionRead, CollectionRequest, CollectionSelection, SnapshotDataset, SourceCompletion, StorageRead,
+        TelemetryRecord,
     },
+};
+use culprit_model::{
+    SectionStatus, coverage::SourceState, engine_access::EngineAccess, error_detail::CollectionStop,
+    time::SourceContinuity,
 };
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture,
     scripted::{self, ScriptError, file_row, replace, space_row, temp_space_row},
 };
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -47,7 +51,7 @@ async fn acquire_operations(
     active: i64,
     retained: i64,
     mode: Mode,
-) -> (culprit_core::Result<Snapshot>, SourceShutdown, usize) {
+) -> (culprit_model::error::Result<Snapshot>, SourceShutdown, usize) {
     let database_name = database.to_owned();
     let op_queries = Arc::new(AtomicUsize::new(0));
     let op_counter = op_queries.clone();
@@ -207,18 +211,18 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
         assert_eq!(report.header.status, SectionStatus::Collected);
         assert_eq!(report.header.observed_rows, Some(1));
         for limitation in [
-            culprit_core::t!("view.suspect_pages.limit.editable"),
-            culprit_core::t!("view.suspect_pages.limit.incarnation"),
-            culprit_core::t!("view.suspect_pages.limit.zero"),
+            culprit_model::t!("view.suspect_pages.limit.editable"),
+            culprit_model::t!("view.suspect_pages.limit.incarnation"),
+            culprit_model::t!("view.suspect_pages.limit.zero"),
         ] {
             assert!(report.header.limitations.iter().any(|message| message.to_string() == limitation));
         }
         assert_eq!(
             report.body.summary.as_ref().unwrap().to_string(),
-            culprit_core::t!(
+            culprit_model::t!(
                 "view.suspect_pages.recorded",
-                retained = culprit_core::format::digits(retained.to_string()),
-                active = culprit_core::format::digits(active.to_string())
+                retained = culprit_model::format::digits(retained.to_string()),
+                active = culprit_model::format::digits(active.to_string())
             )
         );
         let read = current.mssql_suspect_pages().unwrap();
@@ -250,14 +254,14 @@ async fn retained_history_unknown_identity_never_establishes_an_event_interval()
             .header
             .limitations
             .iter()
-            .any(|limit| limit.to_string() == culprit_core::t!("view.suspect_pages.limit.incarnation"))
+            .any(|limit| limit.to_string() == culprit_model::t!("view.suspect_pages.limit.incarnation"))
     );
     assert!(
         report
             .header
             .limitations
             .iter()
-            .any(|limit| limit.to_string() == culprit_core::t!("view.suspect_pages.limit.zero"))
+            .any(|limit| limit.to_string() == culprit_model::t!("view.suspect_pages.limit.zero"))
     );
 }
 
