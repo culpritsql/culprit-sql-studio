@@ -96,6 +96,20 @@ mod tests {
     }
 
     #[test]
+    fn converting_an_exact_native_sum_cannot_erase_a_positive_wait_fragment() {
+        let unit = RuntimeMetricUnit::Nanoseconds;
+        let large = MAX_EXACT_COUNT - 1;
+        let observed = unit.milliseconds(large as f64).unwrap();
+        assert_eq!(unit.milliseconds(MAX_EXACT_COUNT as f64), Some(observed));
+        for [first, second] in [[large, 1], [1, large]] {
+            let mut total = WaitTotal::default();
+            assert!(total.add(&MeasurementValue::Integer(first.to_string()), unit));
+            assert!(!total.add(&MeasurementValue::Integer(second.to_string()), unit));
+            assert_eq!(total.observed_ms(), observed);
+        }
+    }
+
+    #[test]
     fn unsupported_wait_values_do_not_remove_supported_subtotals() {
         let mut total = WaitTotal::default();
         assert!(total.add(&MeasurementValue::Integer("0".into()), Milliseconds));

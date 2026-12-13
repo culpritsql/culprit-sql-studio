@@ -383,6 +383,16 @@ mod tests {
     }
 
     #[test]
+    fn wait_sums_reject_partly_rounded_integers_but_accept_fractional_measurements() {
+        let large = (crate::native_counters::MAX_EXACT_COUNT - 1) as f64;
+        for (left, right) in [(2.0, large), (large, 2.0)] {
+            assert_eq!(WaitSum::combine(left, right), WaitSum::LowerBound(large));
+        }
+        assert_eq!(WaitSum::combine(large, 1.0).measured(), Some(large + 1.0));
+        assert_eq!(WaitSum::combine(0.1, 0.2).measured(), Some(0.1 + 0.2));
+    }
+
+    #[test]
     fn unknown_and_measured_zero_have_distinct_wire_values() {
         let mut wait = WaitStat {
             mechanism: None,
