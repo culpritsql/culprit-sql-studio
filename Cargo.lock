@@ -1425,6 +1425,7 @@ dependencies = [
  "culprit-check-kit",
  "culprit-model",
  "culprit-mysql-portable",
+ "culprit-plans",
  "culprit-protocol",
  "serde",
  "serde_json",
