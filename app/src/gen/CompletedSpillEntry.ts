@@ -8,7 +8,7 @@ import type { PayloadUnavailable } from "./PayloadUnavailable";
 import type { ResetMarker } from "./ResetMarker";
 import type { StatementOrigin } from "./StatementOrigin";
 
-export type CompletedSpillEntry = { observation: CompletedSpillReference, identity: CachedStatementIdentity, database_id: number, origin: StatementOrigin, reset: ResetMarker, monitoring_template_id: string | null, state: CompletedSpillState, statement_binding: CompletedSpillStatementBinding, definition: CompletedSpillReference | null, 
+export type CompletedSpillEntry<EvidenceRef> = { observation: CompletedSpillReference<EvidenceRef>, identity: CachedStatementIdentity, database_id: number, origin: StatementOrigin, reset: ResetMarker, monitoring_template_id: string | null, state: CompletedSpillState, statement_binding: CompletedSpillStatementBinding, definition: CompletedSpillReference<EvidenceRef> | null, 
 /**
  * Bounded redacted presentation only. The receipt identifies the original full payload in its own context.
  */

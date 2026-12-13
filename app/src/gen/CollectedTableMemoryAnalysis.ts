@@ -2,7 +2,8 @@
 import type { CollectedEvidenceContext } from "./CollectedEvidenceContext";
 import type { CollectionDescription } from "./CollectionDescription";
 import type { ExportedRecord } from "./ExportedRecord";
+import type { NativeReadContext } from "./NativeReadContext";
 import type { TableMemoryReport } from "./TableMemoryReport";
 import type { TelemetryRecord } from "./TelemetryRecord";
 
-export type CollectedTableMemoryAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: TableMemoryReport, };
+export type CollectedTableMemoryAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: TableMemoryReport<NativeReadContext>, };

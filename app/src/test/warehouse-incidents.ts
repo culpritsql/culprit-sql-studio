@@ -5,9 +5,30 @@ import type { WarehouseIncidentView } from "../gen/WarehouseIncidentView";
 import type { DerivedIncidentQuery } from "../gen/DerivedIncidentQuery";
 import type { DiagnosticEvidenceRef } from "../gen/DiagnosticEvidenceRef";
 
+const displayOnly = (text: string) => ({ kind: "text" as const, text });
+
 export function warehouseIncidentCase(marker = "", database = "b".repeat(64)): WarehouseIncidentView {
   const history = incidentHistoryCase("resolved");
   const entry = history.entries.at(-1)!;
+  const victim_summary = marker || "Waiting query is affected";
+  const mechanism = "Original lock dependency";
+  const developer_action = "Close the retained transaction path";
+  const verification = "Compare a bounded later original";
+  const messages = {
+    victim_summary: displayOnly(victim_summary),
+    mechanism: displayOnly(mechanism),
+    developer_action: displayOnly(developer_action),
+    verification: displayOnly(verification),
+    scope_label: displayOnly(entry.scope_label),
+    title: displayOnly(entry.title),
+    phase: displayOnly(entry.phase),
+    next_step: displayOnly(entry.next_step),
+    reasons: entry.reasons.map(displayOnly),
+    evidence: entry.evidence.map(({ label, availability }) => ({
+      label: displayOnly(label),
+      availability: displayOnly(availability),
+    })),
+  };
   // Keep entry.original === null: the local JSONL intake intentionally has no authenticated revision receipt.
   const revisionReference: DiagnosticEvidenceRef = {
     capture: { observation_id: "presentation-diagnostic-revision", revision: { outbox_id: "presentation-only", owner_epoch: "1", sequence: "1" } },
@@ -34,7 +55,7 @@ export function warehouseIncidentCase(marker = "", database = "b".repeat(64)): W
   return { analysis_limitations: [{ observed_from: "2026-11-22T10:00:00Z", observed_until: "2026-11-22T10:00:01Z", reasons: ["Original schema context unavailable"] }], report: {
     database, from: "2026-11-22T09:55:00Z", until: "2026-11-22T10:05:00Z", recorded_before: "2026-11-22T12:00:00Z", discovery_complete: false,
     incidents: [{ analysis_id: "c".repeat(64), database, display: { connection_alias: "historical", environment: null, database_name: "db" }, entry, original_interval: null, revision_reference: revisionReference,
-      victim_summary: marker || "Waiting query is affected", affected_queries: [query("SELECT affected; SELECT '<img src=x onerror=alert(1)>'", "9b0691d6aa9ee7067399775db16a3edbf1f97988c4a6595063f37149df99964e")], culprit_queries: [owner], candidate_queries: [query("SELECT candidate; SELECT '<script>candidate</script>'", "ff91d12a58e74583b20a6dc5834063a22a3ef6b42afd16ac6acc22405f4c38eb")], attribution_status: "established", mechanism: "Original lock dependency", developer_action: "Close the retained transaction path", verification: "Compare a bounded later original", caller: null }],
+      messages, victim_summary, affected_queries: [query("SELECT affected; SELECT '<img src=x onerror=alert(1)>'", "9b0691d6aa9ee7067399775db16a3edbf1f97988c4a6595063f37149df99964e")], culprit_queries: [owner], candidate_queries: [query("SELECT candidate; SELECT '<script>candidate</script>'", "ff91d12a58e74583b20a6dc5834063a22a3ef6b42afd16ac6acc22405f4c38eb")], attribution_status: "established", mechanism, developer_action, verification, caller: null }],
     analyses: [], history, relationships: [], gaps: [], archive_work: { selected_rows: 0, queries: 1, pages: 1, returned_rows: 0, response_bytes: 2n, proof_bytes: 3n, recovery_objects: 0, recovery_bytes: 0n }, candidate_rows: 1,
   } };
 }

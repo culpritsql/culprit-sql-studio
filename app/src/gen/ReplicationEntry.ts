@@ -5,5 +5,6 @@ import type { ReplicationCondition } from "./ReplicationCondition";
 import type { ReplicationField } from "./ReplicationField";
 import type { ReplicationFieldGroup } from "./ReplicationFieldGroup";
 import type { ReplicationReference } from "./ReplicationReference";
+import type { ReportText } from "./ReportText";
 
-export type ReplicationEntry = { reference: ReplicationReference, scope: MeasurementScope, conditions: Array<ReplicationCondition>, title: string, explanation: string, fields: Array<ReplicationField>, groups: Array<ReplicationFieldGroup>, session: NativeActivityIdentity | null, unresolved_session_id: string | null, investigation: string, verify: string, };
+export type ReplicationEntry = { reference: ReplicationReference, scope: MeasurementScope, conditions: Array<ReplicationCondition>, title: string, explanation: ReportText, fields: Array<ReplicationField>, groups: Array<ReplicationFieldGroup>, session: NativeActivityIdentity | null, unresolved_session_id: string | null, investigation: string, verify: string, };
