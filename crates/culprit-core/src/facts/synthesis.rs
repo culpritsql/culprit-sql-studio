@@ -1,14 +1,11 @@
 //! Dispatch retained reads through the concrete variant authenticated in the original.
-use super::{EngineFact, mysql::MysqlRecords, postgres::PostgresRecords};
+use super::EngineFact;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::{Explanation, MssqlRetainedExplanation};
 use crate::telemetry::DiagnosticReport;
+use culprit_checks::views::retained_failures::FailurePoint;
 use culprit_evidence::original_projection::OriginalProjection;
-use culprit_model::{
-    Engine, Roster,
-    error::Result,
-    plan::{ActivityClient, DefinitionPayload},
-};
+use culprit_model::{Engine, Result, Roster};
 
 impl EngineFact {
     pub(crate) fn retained_focused_explanation(
@@ -25,13 +22,15 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn retained_failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
-        match self {
-            Self::Mssql(fact) => fact.failure_context(),
-            Self::Mysql(fact) => fact.failure_context(),
-            Self::Postgres(fact) => fact.failure_context(),
-            _ => None,
+    pub(crate) fn retained_failure_point(&self) -> Option<FailurePoint<'_>> {
+        if let Self::Mssql(fact) = self {
+            let event = fact.failure_point()?;
+            return Some(FailurePoint::observed(event.position, &event.statement, event.client.as_ref()));
         }
+        if let Some(event) = self.postgres_failure_point() {
+            return Some(FailurePoint::observed(event.position, &event.statement, None));
+        }
+        self.mysql_failure_point().map(|event| FailurePoint::without_context(event.position))
     }
 
     pub(crate) fn annotate_retained_job(
