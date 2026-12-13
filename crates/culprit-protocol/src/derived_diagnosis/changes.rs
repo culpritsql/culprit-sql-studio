@@ -50,11 +50,10 @@ impl<Identity: NativeJobIdentity> DerivedChange<Identity> {
             && label(&self.change.id)
             && self.change.job_execution_is_valid()
             && self.change.job_execution.as_ref().is_none_or(|job| {
-                self.inputs.iter().any(|input| {
-                    input.stream == TelemetryStream::OperationalSamples
-                        && matches!(&input.native_key, NativeRecordIdentity::Operational { source, key }
-                        if source == &job.reference.source && key == &job.reference.observation_key)
-                })
+                let [input] = self.inputs.as_slice() else { return false };
+                input.stream == TelemetryStream::OperationalSamples
+                    && matches!(&input.native_key, NativeRecordIdentity::Operational { source, key }
+                    if source == &job.reference.source && key == &job.reference.observation_key)
             })
             && valid_receipts(&self.inputs)
             && within_record_limit(self)
@@ -71,6 +70,7 @@ impl<Identity: NativeJobIdentity> DerivedChange<Identity> {
     fn matches_evaluation(&self, description: &DerivedDiagnosisDescription) -> bool {
         let event = &self.change;
         match event.kind {
+            EventKind::JobExecution => description.matches_job_change(&self.inputs),
             EventKind::Replication => {
                 event.source == EventSource::Scans
                     && self.database.is_none()
@@ -125,6 +125,44 @@ pub(super) fn valid_settings_window(
 }
 
 impl DerivedDiagnosisDescription {
+    fn matches_job_change(&self, receipts: &[DiagnosticEvidenceRef]) -> bool {
+        let [receipt] = receipts else { return false };
+        let NativeRecordIdentity::Operational { source, .. } = &receipt.native_key else { return false };
+        self.change_evaluations.iter().any(|evaluation| {
+            let DerivedChangeEvaluation::JobExecutions { input, assessment } = evaluation else { return false };
+            self.inputs.get(usize::from(*input)).is_some_and(|input| receipt.belongs_to(&input.capture))
+                && assessment.utc_placed_records > 0
+                && assessment.sources.iter().any(|coverage| &coverage.source == source && coverage.observed_rows > 0)
+        })
+    }
+
+    /// A complete reply contains one event for each UTC placement. The display cap
+    /// applies only to job entries. Partial archive reads still check rows independently.
+    pub(super) fn complete_job_events<Identity>(&self, changes: &[DerivedChange<Identity>]) -> bool {
+        let events =
+            changes.iter().filter(|row| row.change.kind == EventKind::JobExecution).flat_map(|row| &row.inputs);
+        if !DiagnosticEvidenceRef::are_distinct(events.clone()) {
+            return false;
+        }
+        self.change_evaluations.iter().all(|evaluation| {
+            let DerivedChangeEvaluation::JobExecutions { input, assessment } = evaluation else { return true };
+            let Some(original) = self.inputs.get(usize::from(*input)) else { return false };
+            let mut observed: std::collections::HashMap<_, _> =
+                assessment.sources.iter().map(|coverage| (&coverage.source, coverage.observed_rows)).collect();
+            let mut placed = assessment.utc_placed_records;
+            for receipt in events.clone().filter(|receipt| receipt.belongs_to(&original.capture)) {
+                let NativeRecordIdentity::Operational { source, .. } = &receipt.native_key else { return false };
+                let Some(available) = observed.get_mut(source) else { return false };
+                if *available == 0 || placed == 0 {
+                    return false;
+                }
+                *available -= 1;
+                placed -= 1;
+            }
+            placed == 0
+        })
+    }
+
     fn matches_settings_change(
         &self,
         source: EventSource,
