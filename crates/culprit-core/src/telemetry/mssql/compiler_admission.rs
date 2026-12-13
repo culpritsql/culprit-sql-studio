@@ -2,12 +2,12 @@
 #[cfg(test)]
 export_bindings!(CompilerAdmissionSnapshot,);
 
-use super::{CollectionDescription, NativeReadContext, Result};
+use super::{NativeReadContext, Result};
+use crate::telemetry::ActivityObservation;
 use crate::telemetry::valid_key;
-use crate::telemetry::{ActivityObservation, CompilationAdmissionMembership, SourceObservation};
 use culprit_model::ObservationBounds;
 use culprit_model::error::Error;
-use culprit_mssql::request_work::compiler::CompilerParticipants;
+use culprit_mssql::operations::compiler_receipts::CompilerInput;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -102,42 +102,14 @@ fn invalid() -> Error {
 #[cfg(test)]
 pub(in crate::telemetry) mod tests;
 
-#[derive(Default)]
-pub struct CompilerAdmissionReferences(CompilerParticipants);
-impl CompilerAdmissionReferences {
-    pub fn record(&mut self, row: &crate::Observation) {
-        if row.source != crate::source_id::COMPILATION_GATEWAYS {
-            return;
+impl crate::Observation {
+    pub(in crate::telemetry) fn compiler_input(&self) -> Option<CompilerInput<'_, ActivityObservation>> {
+        if self.source != crate::source_id::COMPILATION_GATEWAYS {
+            return None;
         }
-        match &row.body {
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::CompilerWaiter(_),
-            )) => self.0.record_waiter(),
-            crate::ObservationBody::CounterSet(counters) => self.0.record_gateway(&counters.identity),
-            _ => (),
+        match &self.body {
+            crate::ObservationBody::CounterSet(counters) => Some(CompilerInput::Gateway(counters)),
+            body => body.compiler_waiter().map(CompilerInput::Waiter),
         }
-    }
-    pub fn complete(&self, source: Option<&CollectionDescription>) -> bool {
-        let Some(SourceObservation::Snapshot {
-            header: None,
-            scope:
-                Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                    result,
-                    ..
-                })),
-            ..
-        }) = source.map(|source| &source.observation)
-        else {
-            return true;
-        };
-        self.matches_result(result)
-    }
-
-    pub(in crate::telemetry) fn matches_result(
-        &self,
-        result: &crate::telemetry::ActivityCompilationAdmissionFocusResult,
-    ) -> bool {
-        result.is_valid()
-            && self.0.matches(result.membership == CompilationAdmissionMembership::Observed, &result.gateways)
     }
 }
