@@ -6,4 +6,5 @@ pub mod cached_definitions;
 pub mod cached_payload;
 pub mod cached_runtime;
 pub mod cached_statements;
+pub mod grants;
 pub mod relational_inputs;
