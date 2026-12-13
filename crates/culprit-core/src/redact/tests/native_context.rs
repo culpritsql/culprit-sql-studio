@@ -18,7 +18,7 @@ use culprit_mssql::{
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
-use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
+use culprit_mssql_portable::reports::statements::{CachedStatementIdentity, StatementGrantReference};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn private_context(snapshot: &SnapshotDraft) -> NativeReadContext {
@@ -296,7 +296,7 @@ fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts()
     let report: serde_json::Value =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.report.json")).unwrap();
     let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
-    finding.facts.statement_grant = Some(crate::StatementGrantReference {
+    finding.facts.statement_grant = Some(StatementGrantReference {
         snapshot_key: read.key().unwrap(),
         observation_key: read.observations[0].context.identity.key().unwrap(),
         capture: read.capture.clone(),
@@ -393,7 +393,7 @@ fn report_admission_keeps_the_owner_of_a_genuine_statement_grant_reference() {
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let read = grant_read(&private_context(&sql_server));
     let identity = read.observations[0].context.identity.clone();
-    report.findings[0].facts.statement_grant = Some(crate::StatementGrantReference {
+    report.findings[0].facts.statement_grant = Some(StatementGrantReference {
         snapshot_key: read.key().unwrap(),
         observation_key: identity.key().unwrap(),
         capture: read.capture.clone(),
@@ -411,7 +411,7 @@ fn report_admission_keeps_the_owner_of_a_genuine_statement_grant_reference() {
 fn f67_grant_and_current_plan_do_not_prove_the_owner_of_finding_text() {
     let (snapshot, mut finding) = super::finding_with_current_plan();
     let read = grant_read(&private_context(&snapshot));
-    finding.facts.statement_grant = Some(crate::StatementGrantReference {
+    finding.facts.statement_grant = Some(StatementGrantReference {
         snapshot_key: read.key().unwrap(),
         observation_key: read.observations[0].context.identity.key().unwrap(),
         capture: read.capture.clone(),
