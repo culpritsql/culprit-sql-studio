@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn retained_settings_keep_the_native_version_and_project_the_legacy_patch_version() {
-    let (mut source, records) = test_support::settings_finding_evidence(Case::Disabled);
+    let (mut source, records) = crate::capture_fixtures::settings_findings::settings_finding_evidence(Case::Disabled);
     let SourceObservation::Snapshot {
         header: Some(SnapshotCaptureHeader::Acquisition { execution, settings_context: Some(settings) }),
         ..

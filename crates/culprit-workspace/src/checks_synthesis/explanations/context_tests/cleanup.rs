@@ -1,6 +1,6 @@
 use super::*;
+use crate::capture_fixtures::cleanup::CleanupCase;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::evidence::test_support::CleanupCase;
 use culprit_core::source_id;
 
 fn local_resource(
@@ -60,7 +60,7 @@ async fn cleanup_originals_project_shared_cleanup_report_to_gold_without_inventi
             t!("view.cleanup.transaction.investigate_snapshot"),
         ),
     ] {
-        let (source, records) = local_resource(test_support::cleanup_evidence(case));
+        let (source, records) = local_resource(crate::capture_fixtures::cleanup::cleanup_evidence(case));
         let basis = retained(source, records, 920_001).await;
         let expected_report = crate::collected_resources::cleanup(&basis).unwrap().report;
         let expected_entry = expected_report
@@ -92,8 +92,9 @@ async fn cleanup_originals_project_shared_cleanup_report_to_gold_without_inventi
 
 #[tokio::test]
 async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_history_across_recovery() {
-    let (mut source, mut records) = local_resource(test_support::cleanup_evidence(CleanupCase::LocalSnapshotProtector));
-    let (_, mut pvs_records) = test_support::cleanup_evidence(CleanupCase::PersistentVersions);
+    let (mut source, mut records) =
+        local_resource(crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalSnapshotProtector));
+    let (_, mut pvs_records) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::PersistentVersions);
     let pvs_row = pvs_records
         .drain(..)
         .find(|row| {
@@ -148,7 +149,7 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
     };
 
     let (mut recovered_source, recovered_records) =
-        local_resource(test_support::cleanup_evidence(CleanupCase::LocalRecoveredHorizon));
+        local_resource(crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalRecoveredHorizon));
     let SourceObservation::Snapshot {
         snapshot,
         header: Some(SnapshotCaptureHeader::LocalResource { .. }),
@@ -228,7 +229,8 @@ async fn cleanup_original_combined_with_task_space_followup_retains_cleanup_mech
 
 #[tokio::test]
 async fn cleanup_original_observation_refuses_non_horizon_record_positions_and_unqualified_local_owners() {
-    let (source, records) = local_resource(test_support::cleanup_evidence(CleanupCase::LocalLoggedGenerator));
+    let (source, records) =
+        local_resource(crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator));
     let basis = retained(source.clone(), records.clone(), 923_001).await;
     let view = basis.verified_original().unwrap();
     let version_store_position = view

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::evidence::test_support::maintenance_activity_evidence;
+use crate::capture_fixtures::maintenance_blocking::maintenance_activity_evidence;
 use culprit_core::{MaintenanceDirection, MaintenanceReport, telemetry::*};
 
 fn report(direction: MaintenanceDirection) -> MaintenanceReport {

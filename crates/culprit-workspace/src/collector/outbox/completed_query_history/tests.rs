@@ -1,7 +1,7 @@
 use super::*;
+use crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
 use crate::collector::analytical::test_support::LocalCaptureFixture;
 use crate::collector::outbox::CompletedCaptureLookup;
-use culprit_core::evidence::test_support::page_server_read_evidence_cases;
 use culprit_model::{ErrorDetail, limits::OperationGuard};
 use std::time::Duration;
 

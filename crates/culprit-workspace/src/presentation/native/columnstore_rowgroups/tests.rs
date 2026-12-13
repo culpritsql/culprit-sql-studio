@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::ColumnstoreRowgroupCase;
-use culprit_core::evidence::test_support::columnstore_rowgroup_evidence;
+use crate::capture_fixtures::columnstore_rowgroups::ColumnstoreRowgroupCase;
+use crate::capture_fixtures::columnstore_rowgroups::columnstore_rowgroup_evidence;
 use culprit_core::telemetry::TelemetryRecord;
 fn report(case: ColumnstoreRowgroupCase) -> ColumnstoreRowgroupReport {
     let (source, records) = columnstore_rowgroup_evidence(case);

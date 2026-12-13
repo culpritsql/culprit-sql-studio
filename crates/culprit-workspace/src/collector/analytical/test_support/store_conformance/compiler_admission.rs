@@ -8,12 +8,12 @@ const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn compiler_admission_round_trip_preserves_the_exact_waiter_and_independent_gateway_roster<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::compiler_admission_evidence();
+    let (source, records) = crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence();
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     fixture.replies(vec![fixture.rows.clone()]);
     let capture = fixture.reader().read_capture(&fixture.range, FAMILY, budget(), None).await.unwrap();
-    test_support::assert_operational_capture(&capture, &source, &records);
+    crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
     let SourceObservation::Snapshot {
         snapshot,
@@ -64,7 +64,8 @@ pub async fn compiler_admission_round_trip_preserves_the_exact_waiter_and_indepe
 
 pub async fn a_missing_waiter_or_gateway_keeps_the_original_roster_and_an_explicit_read_gap<H: StoreEvidenceHarness>() {
     for missing in 0..3 {
-        let (source, records) = test_support::compiler_admission_evidence();
+        let (source, records) =
+            crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence();
         let fixture = Fixture::new::<H>(source.clone(), records).await;
         let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
         let mut rows = fixture.rows.clone();
@@ -104,7 +105,7 @@ pub async fn a_missing_waiter_or_gateway_keeps_the_original_roster_and_an_explic
 pub async fn changed_focus_request_generation_gateway_identity_or_counter_fails_before_recovery_opens<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::compiler_admission_evidence();
+    let (source, records) = crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence();
     let fixture = Fixture::new::<H>(source, records).await;
     let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;

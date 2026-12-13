@@ -1,11 +1,11 @@
 //! The real Fleet/Outbox/CAS owners over controlled canonical originals; never production qualification.
 use super::*;
+use crate::capture_fixtures::current_execution_profile::ExecutionProfileCase;
+use crate::capture_fixtures::current_execution_profile::current_execution_profile_basis;
+use crate::capture_fixtures::current_execution_profile::current_execution_profile_result;
+use crate::capture_fixtures::current_execution_profile::current_execution_profile_work;
+use crate::capture_fixtures::current_execution_profile::relational_inputs::current_execution_profile_result_with_input_context;
 use crate::collector::fleet::scheduler::FocusedJob;
-use culprit_core::evidence::test_support::ExecutionProfileCase;
-use culprit_core::evidence::test_support::current_execution_profile_basis;
-use culprit_core::evidence::test_support::current_execution_profile_result;
-use culprit_core::evidence::test_support::current_execution_profile_result_with_input_context;
-use culprit_core::evidence::test_support::current_execution_profile_work;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::delivery::mutations::Fence;
 

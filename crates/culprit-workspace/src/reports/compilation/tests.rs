@@ -1,6 +1,6 @@
 use super::*;
+use crate::capture_fixtures::compilation_intervals::compilation_interval_evidence;
 use culprit_core::engine_ids;
-use culprit_core::evidence::test_support::compilation_interval_evidence;
 use culprit_core::{
     BaselinePurpose, CompilationComparisonIssue, Roster, SnapshotDraft as Snapshot, SourceOutcome, SourceState,
     telemetry::{CompilationSnapshot, NativeIdentity, TelemetryRecord},
@@ -184,8 +184,8 @@ fn scan_locator_order_preserves_subsecond_precision_without_supplying_native_cou
 
 #[test]
 fn scoped_replay_admits_the_original_compilation_neighbor_before_using_it() {
-    use culprit_core::evidence::test_support::ReadableSecondaryCase;
-    use culprit_core::evidence::test_support::readable_secondary_evidence;
+    use crate::capture_fixtures::readable_secondary_recovery::ReadableSecondaryCase;
+    use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_evidence;
 
     let directory = tempfile::tempdir().unwrap();
     let previous = snapshot(0);

@@ -1,5 +1,5 @@
 use super::*;
-use test_support::{CommitPipelineCase as Case, commit_pipeline_fixture};
+use crate::capture_fixtures::commit_pipeline::{CommitPipelineCase as Case, commit_pipeline_fixture};
 
 fn family(source: &CollectionDescription) -> EvidenceFamily {
     if source.observation.collection() == TelemetryCollection::Activity {
@@ -104,7 +104,9 @@ pub async fn missing_file_row_preserves_original_census_count_instead_of_an_empt
 pub async fn interval_counter_corpus_retains_exact_native_reset_scope_values_and_original_rows_in_both_store_codecs<
     H: StoreEvidenceHarness,
 >() {
-    use test_support::{CommitPipelineIntervalCase as IntervalCase, commit_pipeline_interval_fixture};
+    use crate::capture_fixtures::commit_pipeline::intervals::{
+        CommitPipelineIntervalCase as IntervalCase, commit_pipeline_interval_fixture,
+    };
     for case in IntervalCase::ALL {
         for input in commit_pipeline_interval_fixture(case).originals {
             let family = family(&input.source);

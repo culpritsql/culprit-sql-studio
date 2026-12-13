@@ -1,6 +1,6 @@
 use super::*;
+use crate::capture_fixtures::cdc::{CdcCase, cdc_evidence};
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::evidence::test_support::{CdcCase, cdc_evidence};
 use culprit_core::{
     Report, SourceState,
     reports::mssql::{CdcReport, ChangeFeedReport},

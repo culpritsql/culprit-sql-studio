@@ -1,8 +1,8 @@
 use std::sync::atomic::Ordering;
 
 use super::*;
+use crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
 use culprit_evidence::original_projection::{OriginalProjection, VerifiedOriginal};
-use test_support::SuspectPageHistoryCase;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn original_retained_history_counts_and_unavailable_states_survive_the_physical_codec<
     H: StoreEvidenceHarness,
@@ -20,7 +20,7 @@ pub async fn for_each_verified_suspect_page_history<H: StoreEvidenceHarness>(
     mut verify: impl FnMut(SuspectPageHistoryCase, &VerifiedOriginal<'_, culprit_core::telemetry::NativeRange>),
 ) {
     for case in SuspectPageHistoryCase::ALL {
-        let (source, rows) = test_support::suspect_page_history_evidence(case);
+        let (source, rows) = crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);
         let fixture = Fixture::new::<H>(source, rows).await;
         let object_reads = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.reply_families(FAMILY, 1);
@@ -40,7 +40,8 @@ pub async fn changed_retained_count_or_current_native_id_cannot_reuse_an_origina
         ("/sample/row/native_database_id", json!(8)),
         ("/sample/observed_at", json!("2020-01-01T12:00:00.600000000Z")),
     ] {
-        let (source, rows) = test_support::suspect_page_history_evidence(SuspectPageHistoryCase::Active);
+        let (source, rows) =
+            crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(SuspectPageHistoryCase::Active);
         let fixture = Fixture::new::<H>(source, rows).await;
         let object_reads = fixture.recovery.object_reads.load(Ordering::SeqCst);
         let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();

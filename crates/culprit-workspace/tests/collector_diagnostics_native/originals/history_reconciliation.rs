@@ -269,9 +269,9 @@ async fn unavailable_missing_tampered_or_partial_history_defers_without_new_epis
 }
 #[test]
 fn canonical_answered_question_is_unchanged_after_reobserving_its_original_without_new_question_or_recovery() {
-    use culprit_core::evidence::test_support::QueryCompilationFollowupCase;
-    use culprit_core::evidence::test_support::query_compilation_followup_evidence;
-    use culprit_core::evidence::test_support::query_compilation_followup_original;
+    use culprit_workspace::capture_fixtures::query_compilation_followup::QueryCompilationFollowupCase;
+    use culprit_workspace::capture_fixtures::query_compilation_followup::query_compilation_followup_evidence;
+    use culprit_workspace::capture_fixtures::query_compilation_followup::query_compilation_followup_original;
     let basis = query_compilation_followup_original();
     let (_, rows) = query_compilation_followup_evidence(QueryCompilationFollowupCase::Exact);
     let terminal = rows.iter().find_map(original_revision).unwrap().episode.clone();
@@ -309,7 +309,7 @@ fn canonical_answered_question_is_unchanged_after_reobserving_its_original_witho
 }
 #[test]
 fn an_owed_original_question_stays_working_and_cannot_be_installed_as_retired_history() {
-    use culprit_core::evidence::test_support::query_compilation_followup_original;
+    use culprit_workspace::capture_fixtures::query_compilation_followup::query_compilation_followup_original;
     let basis = query_compilation_followup_original();
     let owed = basis
         .episode

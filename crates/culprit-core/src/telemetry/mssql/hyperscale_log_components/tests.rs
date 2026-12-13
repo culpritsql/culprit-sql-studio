@@ -11,7 +11,11 @@ use crate::telemetry::{
 use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition};
 fn point() -> HyperscaleLogComponent {
-    serde_json::from_str(include_str!("tests/component.json")).unwrap()
+    serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/retained/hyperscale_log_component.json"
+    )))
+    .unwrap()
 }
 fn source() -> CollectionDescription {
     let mut database = DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);

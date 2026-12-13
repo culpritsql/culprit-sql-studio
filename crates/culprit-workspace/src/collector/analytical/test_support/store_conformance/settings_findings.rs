@@ -1,7 +1,8 @@
 //! The shared native settings corpus traverses the real physical encoder/proof reader, including empty/partial frames.
 use super::*;
-use test_support::{
-    GlobalSettingsFindingCase, SettingsFindingCase, global_settings_finding_evidence, settings_finding_evidence,
+use crate::capture_fixtures::{
+    global_settings_findings::{GlobalSettingsFindingCase, global_settings_finding_evidence},
+    settings_findings::{SettingsFindingCase, settings_finding_evidence},
 };
 
 pub async fn ordinary_settings_keep_exact_values_scope_acquisition_and_empty_coverage_in_the_canonical_codec<
@@ -11,11 +12,13 @@ pub async fn ordinary_settings_keep_exact_values_scope_acquisition_and_empty_cov
         .into_iter()
         .map(|case| (format!("{case:?}"), settings_finding_evidence(case)))
         .collect::<Vec<_>>();
-    for format in [NativeSettingsFormat::MysqlGlobalVariables, NativeSettingsFormat::MariaDbGlobalVariables] {
+    use culprit_mysql_knowledge::reads::Flavor;
+    for flavor in [Flavor::Mysql, Flavor::Mariadb] {
+        let format = NativeSettingsFormat::from(flavor);
         cases.extend(
             GlobalSettingsFindingCase::ALL
                 .into_iter()
-                .map(|case| (format!("{format:?}/{case:?}"), global_settings_finding_evidence(format, case))),
+                .map(|case| (format!("{format:?}/{case:?}"), global_settings_finding_evidence(flavor, case))),
         );
     }
     for (case, (source, records)) in cases {

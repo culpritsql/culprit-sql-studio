@@ -1,8 +1,8 @@
 //! Controlled streaming reuses the existing scripted native reader; it supplies no native cost approval.
 use super::*;
+use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
 use crate::registry::postgres::{fixtures as test_support, recipes::declarations};
 use culprit_core::TelemetryProvider;
-use culprit_core::evidence::test_support::baseline_profile_expectation;
 use culprit_pgwire_host::QueryRead;
 use std::{
     collections::VecDeque,

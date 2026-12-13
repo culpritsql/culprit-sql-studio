@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::FullTextPopulationCase;
-use culprit_core::evidence::test_support::full_text_population_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::capture_fixtures::full_text_populations::FullTextPopulationCase;
+use culprit_workspace::capture_fixtures::full_text_populations::full_text_population_evidence;
 #[tokio::test]
 async fn actual_local_mcp_full_text_population_route_keeps_the_same_original_canonical_metrics_and_gaps() {
     for case in FullTextPopulationCase::ALL {

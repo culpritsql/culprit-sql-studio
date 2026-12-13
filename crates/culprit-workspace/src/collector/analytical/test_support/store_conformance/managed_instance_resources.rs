@@ -2,8 +2,9 @@ use super::*;
 pub async fn mi_interval_projection_preserves_original_scope_wide_values_and_partial_or_unavailable_coverage<
     H: StoreEvidenceHarness,
 >() {
-    for case in test_support::ManagedInstanceResourceCase::ALL {
-        let (source, records) = test_support::managed_instance_resource_case(case);
+    for case in crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase::ALL {
+        let (source, records) =
+            crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case(case);
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opened = fixture.recovery.object_reads.load(std::sync::atomic::Ordering::SeqCst);
         fixture.reply_families(&[EvidenceFamily::ResourceSamples], 1);
@@ -17,7 +18,7 @@ pub async fn mi_interval_projection_preserves_original_scope_wide_values_and_par
             )
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().recovery_objects, 0);
         assert_eq!(fixture.recovery.object_reads.load(std::sync::atomic::Ordering::SeqCst), opened);
         assert_eq!(capture.source(), &source);

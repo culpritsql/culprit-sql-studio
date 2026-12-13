@@ -1,7 +1,7 @@
 use super::*;
 use culprit_checks::views::history_diff::HISTORY_DAYS;
-use culprit_core::evidence::test_support::JobExecutionCase;
-use culprit_core::evidence::test_support::job_execution_evidence;
+use crate::capture_fixtures::job_executions::JobExecutionCase;
+use crate::capture_fixtures::job_executions::job_execution_evidence;
 use culprit_core::telemetry::TelemetryRecord;
 
 #[test]

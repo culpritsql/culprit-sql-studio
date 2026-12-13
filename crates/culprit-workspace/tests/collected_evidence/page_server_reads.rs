@@ -1,8 +1,8 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::assert_page_server_read_capture;
-use culprit_core::evidence::test_support::page_server_read_evidence_cases;
 use culprit_core::{SourceState, page_server_read_report::PageServerReadEntryIdentity, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_workspace::capture_fixtures::page_server_reads::assert_page_server_read_capture;
+use culprit_workspace::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
 use culprit_workspace::collected_resources;
 
 #[tokio::test]

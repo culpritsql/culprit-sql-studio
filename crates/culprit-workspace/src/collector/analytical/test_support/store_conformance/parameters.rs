@@ -1,8 +1,8 @@
 use super::*;
+use crate::capture_fixtures::object_definitions::parameters::{ParameterEvidenceCase as Case, parameter_evidence};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
 use std::sync::atomic::Ordering;
-use test_support::{ParameterEvidenceCase as Case, parameter_evidence};
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 
@@ -18,17 +18,17 @@ pub async fn original_scalar_corpus_replays_exact_source_facts_only_after_authen
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens, "{case:?}");
         assert_eq!(preview.source(), &source);
         if case == Case::SourceUnavailable {
-            test_support::assert_object_definition_capture(&preview, &source, &records);
+            crate::capture_fixtures::object_definitions::assert_object_definition_capture(&preview, &source, &records);
             assert!(preview.records().is_empty());
             continue;
         }
         if case == Case::PayloadUnavailable {
             // Native unavailability is the complete recorded fact. Redaction removes the SQL comment, so
             // this row has no truncated available payload and needs no recovery object to reconstruct it.
-            test_support::assert_object_definition_capture(&preview, &source, &records);
+            crate::capture_fixtures::object_definitions::assert_object_definition_capture(&preview, &source, &records);
             fixture.reply_families(FAMILY, 1);
             let capture = read(&fixture, true).await.unwrap();
-            test_support::assert_object_definition_capture(&capture, &source, &records);
+            crate::capture_fixtures::object_definitions::assert_object_definition_capture(&capture, &source, &records);
             assert_eq!(capture.metrics().recovery_objects, 0);
             assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
             continue;
@@ -39,7 +39,7 @@ pub async fn original_scalar_corpus_replays_exact_source_facts_only_after_authen
         *fixture.recovery.fault.lock().unwrap() = Fault::None;
         fixture.reply_families(FAMILY, 1);
         let capture = read(&fixture, true).await.unwrap();
-        test_support::assert_object_definition_capture(&capture, &source, &records);
+        crate::capture_fixtures::object_definitions::assert_object_definition_capture(&capture, &source, &records);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, 1);
         assert_eq!(capture.metrics().recovery_objects, 1);
         assert_eq!(capture.capture_manifest_sha256(), fixture.range.manifest().capture_manifest_sha256);

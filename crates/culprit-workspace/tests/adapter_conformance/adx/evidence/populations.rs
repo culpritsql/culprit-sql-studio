@@ -9,7 +9,7 @@ const FAMILIES: &[EvidenceFamily] = &[
 
 #[tokio::test]
 async fn source_population_bindings_and_every_original_group_are_read_once_without_native_recovery() {
-    for (source, records) in test_support::query_population_evidence_cases() {
+    for (source, records) in culprit_workspace::capture_fixtures::query_populations::query_population_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.reply_families(FAMILIES, 1);
         let before = fixture.recovery.object_reads.load(std::sync::atomic::Ordering::SeqCst);
@@ -18,7 +18,9 @@ async fn source_population_bindings_and_every_original_group_are_read_once_witho
             .read_capture(&fixture.range, FAMILIES, EvidenceReadBudget { page_rows: 1, ..budget() }, None)
             .await
             .unwrap();
-        test_support::assert_query_population_capture(&capture, &source, &records);
+        culprit_workspace::capture_fixtures::query_populations::assert_query_population_capture(
+            &capture, &source, &records,
+        );
         assert_eq!(capture.metrics().pages as usize, records.len());
         assert_eq!(fixture.recovery.object_reads.load(std::sync::atomic::Ordering::SeqCst), before);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
@@ -35,7 +37,7 @@ async fn published_population_catalog_or_tuple_changes_fail_before_any_measureme
         "/observation/data/population_binding/bindings/0/qualifiers/native-routing-class",
         "/observation/data/population_catalog/populations/0/identity/id",
     ] {
-        let (source, records) = test_support::query_population_evidence();
+        let (source, records) = culprit_workspace::capture_fixtures::query_populations::query_population_evidence();
         let mut fixture = Fixture::new(source, records).await;
         let column = fixture
             .catalog
@@ -58,7 +60,7 @@ async fn published_population_catalog_or_tuple_changes_fail_before_any_measureme
 #[tokio::test]
 async fn a_measurement_cannot_be_moved_to_another_declared_group_under_the_original_row_receipt() {
     for family in [EvidenceFamily::QueryRuntime, EvidenceFamily::QueryWaits] {
-        let (source, records) = test_support::query_population_evidence();
+        let (source, records) = culprit_workspace::capture_fixtures::query_populations::query_population_evidence();
         let fixture = Fixture::new(source, records).await;
         let schema = fixture.catalog.get(family.stream()).unwrap();
         let column = schema.columns().iter().position(|column| column.name == "NativeDimensions").unwrap();
@@ -75,7 +77,7 @@ async fn a_measurement_cannot_be_moved_to_another_declared_group_under_the_origi
 
 #[tokio::test]
 async fn missing_warehouse_measurements_leave_native_group_discovery_intact_and_read_coverage_unknown() {
-    let (source, records) = test_support::query_population_evidence();
+    let (source, records) = culprit_workspace::capture_fixtures::query_populations::query_population_evidence();
     let fixture = Fixture::new(source.clone(), records).await;
     let mut rows = fixture.rows_for(EvidenceFamily::QueryRuntime);
     rows.remove(1);

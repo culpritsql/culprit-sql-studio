@@ -5,10 +5,10 @@ use culprit_core::engine_ids;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::evidence::ObjectRecoveryReader;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::BlockingCase;
-use culprit_core::evidence::test_support::CleanupCase;
-use culprit_core::evidence::test_support::ReadOnlyFixture;
+
+use crate::capture_fixtures::ReadOnlyFixture;
+use crate::capture_fixtures::blocking::BlockingCase;
+use crate::capture_fixtures::cleanup::CleanupCase;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
@@ -61,7 +61,7 @@ fn mssql_database_base(
     sources: Vec<StateSourceCoverage>,
     records: u32,
 ) -> CollectionDescription {
-    let (mut base, _) = test_support::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
+    let (mut base, _) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let snapshot = base.observation.snapshot().unwrap().clone();
     base.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset,
@@ -204,7 +204,7 @@ async fn plan_cache_summary_capture_synthesizes_single_use_plan_cache_bloat_with
 
 #[tokio::test]
 async fn cleanup_capture_synthesizes_held_cleanup_for_confirmed_database_horizon() {
-    let (source, records) = test_support::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
+    let (source, records) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let capture = seal_operational(source, records).await;
     let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
     output.validate().unwrap();
@@ -219,7 +219,7 @@ async fn cleanup_capture_synthesizes_held_cleanup_for_confirmed_database_horizon
 
 #[tokio::test]
 async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_blocking_explanations() {
-    let (idle_source, idle_records) = test_support::blocking_evidence(BlockingCase::IdleOwner);
+    let (idle_source, idle_records) = crate::capture_fixtures::blocking::blocking_evidence(BlockingCase::IdleOwner);
     let idle_fixture = Fixture::new(idle_source, idle_records).await;
     let idle_capture = idle_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let idle_original = idle_capture.verified_original().unwrap();
@@ -246,7 +246,8 @@ async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_
         idle_exp.action.as_ref().map(|message| message.render()).as_deref().is_some_and(|text| text.contains("COMMIT"))
     );
 
-    let (unverified_source, unverified_records) = test_support::blocking_evidence(BlockingCase::UnverifiedOriginal);
+    let (unverified_source, unverified_records) =
+        crate::capture_fixtures::blocking::blocking_evidence(BlockingCase::UnverifiedOriginal);
     let unverified_fixture = Fixture::new(unverified_source, unverified_records).await;
     let unverified_capture = unverified_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let unverified_original = unverified_capture.verified_original().unwrap();
@@ -254,7 +255,9 @@ async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_
     assert!(unverified_exp.victim_summary.is_none());
 
     let (mut mssql_source, mut mssql_records) =
-        test_support::mssql_metadata_queue_evidence(test_support::MssqlMetadataQueueCase::RunningHolder);
+        crate::capture_fixtures::mssql_metadata_queue::mssql_metadata_queue_evidence(
+            crate::capture_fixtures::mssql_metadata_queue::MssqlMetadataQueueCase::RunningHolder,
+        );
     let holder = mssql_records.remove(2);
     mssql_records.truncate(1);
     {
@@ -589,7 +592,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
     assert_eq!(incident.candidate_queries.len(), 1);
     assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
 
-    let (base_db, _) = test_support::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
+    let (base_db, _) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let db_source = CollectionDescription {
         target: base_db.target,
         partition: SourcePartition::Target,
@@ -887,7 +890,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
 
 #[test]
 fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() {
-    let (base_db, _) = test_support::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
+    let (base_db, _) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let db_source = CollectionDescription {
         target: base_db.target,
         partition: SourcePartition::Target,

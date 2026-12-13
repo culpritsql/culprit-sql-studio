@@ -1579,9 +1579,11 @@ async fn sweep_mssql_local_capture(
     culprit_workspace::collector::analytical::test_support::LocalCaptureFixture,
     Arc<dyn culprit_workspace::LocalCaptureReader>,
 ) {
-    use culprit_core::evidence::test_support::{MssqlMetadataQueueCase, mssql_metadata_queue_evidence};
     use culprit_core::telemetry::{ActivityClient, DefinitionPayload, SourceShutdown, TelemetryRecord};
     use culprit_workspace::OutboxCaptureReader;
+    use culprit_workspace::capture_fixtures::mssql_metadata_queue::{
+        MssqlMetadataQueueCase, mssql_metadata_queue_evidence,
+    };
     use culprit_workspace::collector::{
         analytical::test_support::LocalCaptureFixture,
         outbox::{CaptureRoute, CompletedCaptureBudget},

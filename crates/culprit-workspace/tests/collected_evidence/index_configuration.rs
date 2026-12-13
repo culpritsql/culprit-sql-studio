@@ -1,9 +1,9 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::IndexConfigurationCase;
-use culprit_core::evidence::test_support::assert_table_metadata_capture;
-use culprit_core::evidence::test_support::index_configuration_evidence;
 use culprit_core::{SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_workspace::capture_fixtures::index_configuration::IndexConfigurationCase;
+use culprit_workspace::capture_fixtures::index_configuration::index_configuration_evidence;
+use culprit_workspace::capture_fixtures::table_full_text::assert_table_metadata_capture;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
 #[tokio::test]

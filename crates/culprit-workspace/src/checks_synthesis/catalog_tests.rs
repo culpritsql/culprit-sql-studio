@@ -5,7 +5,7 @@ use culprit_core::SnapshotDraft;
 use culprit_core::engine_ids;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::evidence::test_support;
+
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_evidence::original_projection::OriginalProjection;
@@ -332,7 +332,7 @@ async fn a_foreign_engine_original_and_hidden_server_settings_never_supply_datab
     let primary = query.verified_original().unwrap();
     let table = table(&primary, "2020-01-01T10:00:00Z", 60, false).await;
     let table = table.verified_original().unwrap();
-    let (source, records) = test_support::query_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
     assert_ne!(source.target.engine(), engine_ids::MSSQL);
     let fixture = Fixture::with_collector_bounds_and_sequence(
         source,
@@ -419,7 +419,7 @@ async fn real_local_originals_pass_writer_provenance_checks_and_seal_settings_ch
     let before = fixture.original_reference();
     let (source, records) = settings_rows(&primary, "2020-01-01T11:00:00Z", Some("8"), false);
     let after = Box::pin(fixture.append_original(source, records)).await;
-    let query = test_support::query_compilation_followup_original();
+    let query = crate::capture_fixtures::query_compilation_followup::query_compilation_followup_original();
     let original_source = query.source.clone();
     assert!(original_source.query_history().unwrap().acquisition_owner.is_some());
     let primary = Box::pin(fixture.append_original(query.source, query.records)).await;
@@ -462,8 +462,11 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
     let tbl = table(&anchor, "2020-01-01T10:00:00Z", 210, false).await;
     let cols = columns(&anchor, "2020-01-01T10:01:00Z", 211).await;
     let mut schema_frames = Vec::new();
-    for (pos, (mut src, rows)) in
-        test_support::mssql_schema_catalog_evidence(test_support::MssqlSchemaCatalogCase::Exact).into_iter().enumerate()
+    for (pos, (mut src, rows)) in crate::capture_fixtures::mssql_schema_catalogs::mssql_schema_catalog_evidence(
+        crate::capture_fixtures::mssql_schema_catalogs::MssqlSchemaCatalogCase::Exact,
+    )
+    .into_iter()
+    .enumerate()
     {
         src.target = anchor.source().target.clone();
         schema_frames.push(

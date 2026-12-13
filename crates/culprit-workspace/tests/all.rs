@@ -35,6 +35,7 @@ mod collector_outbox_file_custody;
 mod collector_outbox_manifest;
 #[cfg(feature = "adapter-conformance")]
 mod collector_outbox_recovery;
+mod common;
 mod connection_security;
 mod dashboard;
 mod demo_sidecars;

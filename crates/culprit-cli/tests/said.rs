@@ -465,7 +465,7 @@ fn waits_file_json_keeps_both_sessions_and_existing_native_source_gaps_without_f
 #[test]
 fn saved_waits_file_keeps_measured_waits_and_unavailable_jobs() {
     let h = home("waits-unavailable-jobs");
-    let report = culprit_core::evidence::test_support::saved_waits_with_unavailable_jobs();
+    let report = culprit_workspace::capture_fixtures::jobs::saved_waits_with_unavailable_jobs();
     let path = h.0.join("saved-waits.report.json");
     std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
 
@@ -484,9 +484,9 @@ fn saved_waits_file_keeps_measured_waits_and_unavailable_jobs() {
 
 #[tokio::test]
 async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
-    use culprit_core::evidence::test_support::{MssqlAgentJobsCase, mssql_agent_jobs_evidence};
     use culprit_core::telemetry::TelemetryRecord;
     use culprit_core::{AuthKind, Report, engine_ids};
+    use culprit_workspace::capture_fixtures::mssql_agent_jobs::{MssqlAgentJobsCase, mssql_agent_jobs_evidence};
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -770,9 +770,9 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
 
 #[tokio::test]
 async fn cli_and_mcp_publish_the_same_native_statement_counters_and_denied_source() {
-    use culprit_core::evidence::test_support::statement_outcome_evidence_cases;
     use culprit_core::telemetry::{StatementCounterSnapshot, TelemetryRecord};
     use culprit_core::{AuthKind, ErrorCode, SnapshotDraft, engine_ids};
+    use culprit_workspace::capture_fixtures::statement_work::statement_outcome_evidence_cases;
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -844,9 +844,9 @@ async fn cli_and_mcp_publish_the_same_native_statement_counters_and_denied_sourc
 
 #[tokio::test]
 async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native_receipt() {
-    use culprit_core::evidence::test_support::{query_runtime_fragment_evidence, query_wait_fragment_evidence};
     use culprit_core::telemetry::*;
     use culprit_core::{AuthKind, SnapshotDraft, engine_ids};
+    use culprit_workspace::capture_fixtures::queries::{query_runtime_fragment_evidence, query_wait_fragment_evidence};
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
     use serde_json::{Value, json};
     use std::sync::Arc;

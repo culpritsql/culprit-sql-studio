@@ -1,8 +1,8 @@
 //! One opaque local read attaches only after the scan owner settles; no native tempdb query is added.
 use super::*;
 use culprit_core::Report;
-use culprit_core::evidence::test_support::TempdbMetadataMemoryCase;
-use culprit_core::evidence::test_support::tempdb_metadata_memory_evidence;
+use culprit_workspace::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
+use culprit_workspace::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
 
 fn assert_original(report: &Report, source: &CollectionDescription) {
     let read = culprit_core::facts::mssql::tempdb_metadata_memory(&report.snapshot).unwrap();
@@ -70,8 +70,8 @@ async fn wrong_connection_or_selected_report_kind_refuses_before_any_native_scan
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     let original = captured.read(ScanAttachment::TEMPDB_METADATA_MEMORY).await;
     assert_mssql_capture_cannot_move(&workspace, ScanAttachment::TEMPDB_METADATA_MEMORY, original).await;
-    let (source, rows) = culprit_core::evidence::test_support::performance_counter_evidence(
-        culprit_core::evidence::test_support::PerformanceCounterCase::Exact,
+    let (source, rows) = culprit_workspace::capture_fixtures::performance_counters::performance_counter_evidence(
+        culprit_workspace::capture_fixtures::performance_counters::PerformanceCounterCase::Exact,
     );
     let wrong = captured.next(source, rows).await;
     let original = wrong.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;

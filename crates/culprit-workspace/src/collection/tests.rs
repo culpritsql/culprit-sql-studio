@@ -1,7 +1,7 @@
 use super::*;
+use crate::capture_fixtures::activity::activity_evidence_cases;
+use crate::capture_fixtures::activity::activity_observation;
 use culprit_admission::SourceGate;
-use culprit_core::evidence::test_support::activity_evidence_cases;
-use culprit_core::evidence::test_support::activity_observation;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{ErrorCode, ErrorDetail, ObservedWaitResource, WaitResourceKind, telemetry::*};

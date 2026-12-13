@@ -1,8 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::ChangeFeedCase;
-use culprit_core::evidence::test_support::assert_operational_capture;
-use culprit_core::evidence::test_support::change_feed_evidence;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_workspace::capture_fixtures::assert_operational_capture;
+use culprit_workspace::capture_fixtures::change_feed::ChangeFeedCase;
+use culprit_workspace::capture_fixtures::change_feed::change_feed_evidence;
 #[tokio::test]
 async fn original_change_feed_progress_errors_gaps_and_native_unknowns_replay_without_recovery_or_source_calls() {
     for case in ChangeFeedCase::ALL {

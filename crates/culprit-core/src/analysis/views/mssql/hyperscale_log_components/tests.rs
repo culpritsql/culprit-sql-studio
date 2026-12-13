@@ -7,9 +7,10 @@ use crate::telemetry::MssqlDataset;
 use crate::{SourceState, t};
 mod captured;
 fn read() -> HyperscaleLogComponentRead {
-    let point: HyperscaleLogComponent = serde_json::from_str(include_str!(
-        "../../../../telemetry/mssql/hyperscale_log_components/tests/component.json"
-    ))
+    let point: HyperscaleLogComponent = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/retained/hyperscale_log_component.json"
+    )))
     .unwrap();
     let mut database = crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
     database.incarnation = Some(point.database_incarnation.clone());

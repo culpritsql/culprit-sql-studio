@@ -3,8 +3,8 @@ use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::JobExecutionCase as Case;
+
+use crate::capture_fixtures::job_executions::JobExecutionCase as Case;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_mssql::agent_jobs::ReportedMssqlAgentStep;
 fn policy() -> ChecksSynthesizer {
@@ -19,7 +19,7 @@ fn display() -> DerivedDisplayContext {
     DerivedDisplayContext { connection_alias: "Explicit job alias".into(), environment: None, database_name: None }
 }
 async fn read_case(case: Case) -> EvidenceCapture {
-    let (source, records) = test_support::job_execution_evidence(case);
+    let (source, records) = crate::capture_fixtures::job_executions::job_execution_evidence(case);
     let fixture = Fixture::with_collector_bounds_and_sequence(
         source,
         records,
@@ -182,7 +182,7 @@ async fn utc_and_unplaced_job_originals_seal_gold_with_zero_native_work_through_
     use crate::collector::{analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest};
     use culprit_core::limits::OperationGuard;
     for case in [Case::TimescaleFailed, Case::AgentSummaryAndRetries] {
-        let (source, rows) = test_support::job_execution_evidence(case);
+        let (source, rows) = crate::capture_fixtures::job_executions::job_execution_evidence(case);
         let mut fixture = Box::pin(LocalCaptureFixture::snapshot(source, rows)).await;
         let primary = fixture.original_reference();
         let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
@@ -260,7 +260,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
 
 #[tokio::test]
 async fn missing_retained_history_body_does_not_become_zero_jobs_or_complete_native_history() {
-    let (source, records) = test_support::job_execution_evidence(Case::TimescaleFailed);
+    let (source, records) = crate::capture_fixtures::job_executions::job_execution_evidence(Case::TimescaleFailed);
     let index = records
         .iter()
         .position(|row| {
@@ -355,7 +355,8 @@ async fn source_qualified_agent_active_windows_publish_bounded_utc_changes_and_w
 #[tokio::test]
 async fn sql_agent_tsql_step_caller_correlates_blocking_query_without_blaming_unrelated_concurrent_job_or_agent_session_id()
  {
-    let (source, mut records) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    let (source, mut records) =
+        crate::capture_fixtures::blocking::blocking_evidence(crate::capture_fixtures::blocking::BlockingCase::Matched);
     for record in &mut records {
         if let TelemetryRecord::Activity(point) = record
             && point.key.session.id == "43"

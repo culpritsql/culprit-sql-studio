@@ -1,9 +1,9 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::current_request_work_evidence_cases;
 use culprit_core::{SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_workspace::capture_fixtures::current_request_work::current_request_work_evidence_cases;
 use culprit_workspace::collected_resources;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -65,7 +65,8 @@ async fn captured_native_work_reuses_the_same_pure_report_and_retains_raw_contex
 
 #[tokio::test]
 async fn clickhouse_current_request_replay_keeps_exact_owner_metrics_and_the_original_read_gap() {
-    let (source, records) = culprit_core::evidence::test_support::clickhouse_current_request_work_evidence();
+    let (source, records) =
+        culprit_workspace::capture_fixtures::current_request_work::clickhouse_current_request_work_evidence();
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let opens = fixture.recovery_object_reads();
     let capture = fixture.read_families(FAMILY).await;
@@ -215,7 +216,9 @@ fn future_or_recycled_native_points_cannot_be_sealed_under_the_original_header()
 
 #[tokio::test]
 async fn postgres_copy_replays_the_shared_native_view_with_exact_counts_and_independent_read_gaps() {
-    for (source, records) in culprit_core::evidence::test_support::postgres_copy_evidence_cases() {
+    for (source, records) in
+        culprit_workspace::capture_fixtures::current_request_work::postgres_copy::postgres_copy_evidence_cases()
+    {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opens = fixture.recovery_object_reads();
         let preview = fixture.read_families(FAMILY).await;
@@ -260,7 +263,9 @@ async fn postgres_copy_replays_the_shared_native_view_with_exact_counts_and_inde
 
 #[tokio::test]
 async fn missing_archived_copy_point_cannot_become_a_complete_empty_or_request_completion() {
-    let (source, records) = culprit_core::evidence::test_support::postgres_copy_evidence_cases().remove(0);
+    let (source, records) =
+        culprit_workspace::capture_fixtures::current_request_work::postgres_copy::postgres_copy_evidence_cases()
+            .remove(0);
     let fixture = Fixture::new(source.clone(), records).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(FAMILY).await;
@@ -276,12 +281,16 @@ async fn missing_archived_copy_point_cannot_become_a_complete_empty_or_request_c
 
 #[tokio::test]
 async fn mssql_request_work_replays_its_own_counter_population_and_independent_cache_endpoints() {
-    for (source, records) in culprit_core::evidence::test_support::mssql_current_work_evidence_cases() {
+    for (source, records) in
+        culprit_workspace::capture_fixtures::current_request_work::mssql::mssql_current_work_evidence_cases()
+    {
         let expected = culprit_core::analysis::current_request_work::explain(&raw(&source, &records), true).unwrap();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families(FAMILY).await;
         assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-        culprit_core::evidence::test_support::assert_current_request_work_capture(&capture, &source, &records);
+        culprit_workspace::capture_fixtures::current_request_work::assert_current_request_work_capture(
+            &capture, &source, &records,
+        );
         let actual = collected_resources::current_request_work(&capture).unwrap();
         assert_eq!(serde_json::to_value(&actual.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(actual.context.source, source);

@@ -8,13 +8,13 @@ const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn native_maintenance_progress_preserves_original_actor_scope_role_phase_and_unknown_completion<
     H: StoreEvidenceHarness,
 >() {
-    for (source, records) in test_support::maintenance_progress_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::maintenance_progress::maintenance_progress_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(vec![fixture.rows.clone()]);
         let capture =
             fixture.reader().read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None).await.unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         let (snapshot, result) =
             capture.source().observation.maintenance_progress_result().expect("native maintenance source");
         assert_eq!(snapshot.dataset, SnapshotDataset::MaintenanceProgress);
@@ -52,7 +52,8 @@ pub async fn native_maintenance_progress_preserves_original_actor_scope_role_pha
 pub async fn an_archive_gap_keeps_the_original_positive_progress_and_native_membership_immutable<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::maintenance_progress_evidence_cases().remove(0);
+    let (source, records) =
+        crate::capture_fixtures::maintenance_progress::maintenance_progress_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source.clone(), records).await;
     fixture.replies(vec![vec![]]);
     let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
@@ -73,7 +74,8 @@ pub async fn an_archive_gap_keeps_the_original_positive_progress_and_native_memb
 pub async fn changed_actor_object_or_work_is_rejected_before_recovery_can_replace_original_evidence<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::maintenance_progress_evidence_cases().remove(0);
+    let (source, records) =
+        crate::capture_fixtures::maintenance_progress::maintenance_progress_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
     let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;

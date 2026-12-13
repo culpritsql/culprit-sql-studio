@@ -14,8 +14,8 @@ use super::test_support::CaptureFinding;
 use super::*;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::ObjectRecoveryReader;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::ReadOnlyFixture;
+
+use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
@@ -197,7 +197,7 @@ async fn hydrate(warehouse: &Warehouse, family: EvidenceFamily) -> EvidenceCaptu
 
 #[tokio::test]
 async fn authenticated_query_original_uses_same_gold_rules_english_and_display_without_any_read_work() {
-    let (source, rows) = test_support::query_evidence();
+    let (source, rows) = crate::capture_fixtures::queries::query_evidence();
     let warehouse = Warehouse::open(ReadOnlyFixture::capture(source.clone(), rows).await, false).await;
     let capture = warehouse.read(QUERY_FAMILIES).await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
@@ -231,7 +231,7 @@ async fn authenticated_query_original_uses_same_gold_rules_english_and_display_w
 
 #[tokio::test]
 async fn missing_verified_rows_remain_partial_and_do_not_read_native_recovery_as_a_fallback() {
-    let (source, rows) = test_support::query_evidence();
+    let (source, rows) = crate::capture_fixtures::queries::query_evidence();
     let warehouse = Warehouse::open(ReadOnlyFixture::capture(source, rows).await, true).await;
     let capture = warehouse.read(QUERY_FAMILIES).await;
     assert!(!capture.is_read_complete());
@@ -250,7 +250,7 @@ async fn missing_verified_rows_remain_partial_and_do_not_read_native_recovery_as
 
 #[tokio::test]
 async fn caller_row_and_query_limits_refuse_before_an_authenticated_analysis_handle_exists() {
-    let (source, rows) = test_support::query_evidence();
+    let (source, rows) = crate::capture_fixtures::queries::query_evidence();
     let row_count = rows.len() as u32;
     let warehouse = Warehouse::open(ReadOnlyFixture::capture(source, rows).await, false).await;
     let error = warehouse
@@ -282,7 +282,7 @@ async fn caller_row_and_query_limits_refuse_before_an_authenticated_analysis_han
 
 #[tokio::test]
 async fn explicit_policy_rejects_duplicate_originals_bad_metadata_and_output_overflow_without_rebinding() {
-    let (source, rows) = test_support::query_evidence();
+    let (source, rows) = crate::capture_fixtures::queries::query_evidence();
     let warehouse = Warehouse::open(ReadOnlyFixture::capture(source, rows).await, false).await;
     let capture = warehouse.read(QUERY_FAMILIES).await;
     let before = warehouse.work();
@@ -310,7 +310,7 @@ async fn explicit_policy_rejects_duplicate_originals_bad_metadata_and_output_ove
 
 #[tokio::test]
 async fn retained_revision_projects_incident_history_without_an_outbox_or_current_source() {
-    let (source, rows) = test_support::diagnostic_evidence_cases().remove(0);
+    let (source, rows) = crate::capture_fixtures::diagnostics::diagnostic_evidence_cases().remove(0);
     let warehouse = Warehouse::open(ReadOnlyFixture::capture(source, rows).await, false).await;
     let capture = warehouse.read(&[EvidenceFamily::OperationalSamples]).await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
@@ -362,7 +362,7 @@ fn settings_source(
 }
 #[tokio::test]
 async fn independent_catalog_originals_keep_same_scope_clocks_and_changes_while_foreign_context_is_withheld() {
-    let original = test_support::query_compilation_followup_original();
+    let original = crate::capture_fixtures::query_compilation_followup::query_compilation_followup_original();
     let primary = Warehouse::open(
         ReadOnlyFixture::capture_at(
             original.source.clone(),
@@ -433,7 +433,7 @@ async fn independent_catalog_originals_keep_same_scope_clocks_and_changes_while_
 
 #[tokio::test]
 async fn materialized_gold_is_not_promoted_to_an_original_native_analysis_input() {
-    let (source, rows) = test_support::derived_diagnosis_evidence_cases().remove(0);
+    let (source, rows) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases().remove(0);
     let warehouse = Warehouse::open(ReadOnlyFixture::capture(source, rows).await, false).await;
     let capture = warehouse.read(&[EvidenceFamily::DerivedIncidents]).await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
@@ -445,8 +445,11 @@ async fn materialized_gold_is_not_promoted_to_an_original_native_analysis_input(
 
 #[tokio::test]
 async fn archived_membership_failures_explain_the_native_verdict_and_recovery_without_query_attribution() {
+    use crate::capture_fixtures::{
+        galera::{GaleraCase, galera_evidence},
+        group_replication::{GroupReplicationCase, group_replication_evidence},
+    };
     use culprit_evidence::original_projection::OriginalProjection;
-    use test_support::{GaleraCase, GroupReplicationCase, galera_evidence, group_replication_evidence};
 
     for (source, rows) in [
         galera_evidence(GaleraCase::NonPrimary),

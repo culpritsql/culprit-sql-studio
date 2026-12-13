@@ -224,7 +224,7 @@ async fn evaluate_arm(
     let pid = "4242";
     let backend_gen = "2026-01-01T00:00:01Z";
     let query_gen = "2026-01-01T00:00:02Z";
-    let mut actor = test_support::activity_observation(DefinitionPayload::sql_with_grammar(
+    let mut actor = crate::capture_fixtures::activity::activity_observation(DefinitionPayload::sql_with_grammar(
         "INSERT INTO events(id, payload) VALUES (1, 'redacted')",
         crate::fixture_admission::fixture_engine(culprit_core::engine_ids::POSTGRES).grammar(),
     ));

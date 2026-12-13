@@ -7,13 +7,15 @@ use crate::collector::{
 };
 #[cfg(feature = "collector")]
 use culprit_core::{Plan, Result, limits::OperationGuard};
-use culprit_core::{
-    evidence::test_support::{TvpLoopCase, tvp_loop_evidence},
-    plan_facts::{PlanParameterComparison, PlanParameterValueState},
-    telemetry::*,
-};
 #[cfg(feature = "collector")]
 use std::time::Duration;
+use {
+    crate::capture_fixtures::object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence},
+    culprit_core::{
+        plan_facts::{PlanParameterComparison, PlanParameterValueState},
+        telemetry::*,
+    },
+};
 
 #[cfg(feature = "mssql-native-tests")]
 mod psp;
@@ -257,8 +259,8 @@ fn a_false_absence_claim_cannot_hide_either_present_native_value_attribute() {
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn sealed_scalar_blocking_projection_requires_the_original_blocker_generation() {
+    use crate::capture_fixtures::activity::scalar_blocking_activity_evidence;
     use culprit_core::blocking::{HeadKind, analyze_activity_in};
-    use culprit_core::evidence::test_support::scalar_blocking_activity_evidence;
 
     for reused_session in [false, true] {
         let (source, mut rows) = scalar_blocking_activity_evidence();

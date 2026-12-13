@@ -1,6 +1,8 @@
-use culprit_core::evidence::test_support::{SuspectPageHistoryCase, suspect_page_history_section as report};
 use culprit_core::{format, t};
 use culprit_model::presentation::section::Section;
+use culprit_workspace::capture_fixtures::suspect_pages::{
+    SuspectPageHistoryCase, suspect_page_history_section as report,
+};
 
 #[test]
 fn human_original_history_preserves_counts_native_local_time_and_all_historical_limits() {

@@ -1,6 +1,6 @@
 //! Real canonical EOF/receipt handles, the same synthesis entry and the same Gold projection; no source factory.
 use super::*;
-use test_support::{
+use crate::capture_fixtures::current_execution_profile::relational_work::{
     ExecutionRelationalCase as Case, current_execution_profile_relational_fixture,
     current_execution_profile_relational_result,
 };

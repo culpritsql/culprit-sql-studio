@@ -32,7 +32,7 @@ async fn statement_points_replay_exact_native_node_populations_counts_and_missin
     let mut measured_zero = false;
     let mut missing_work = false;
     let mut partial_source = false;
-    for (source, records) in test_support::statement_work_evidence_cases() {
+    for (source, records) in culprit_workspace::capture_fixtures::statement_work::statement_work_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
@@ -41,7 +41,7 @@ async fn statement_points_replay_exact_native_node_populations_counts_and_missin
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)
             .await
             .unwrap();
-        test_support::assert_statement_work_capture(&capture, &source, &records);
+        culprit_workspace::capture_fixtures::assert_statement_work_capture(&capture, &source, &records);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
         assert_eq!(capture.metrics().pages as usize, records.len());
         for row in capture.records() {
@@ -87,7 +87,8 @@ async fn statement_points_replay_exact_native_node_populations_counts_and_missin
 
 #[tokio::test]
 async fn a_missing_node_point_retains_native_population_counts_and_partial_visibility_without_inventing_zero() {
-    let (source, records) = test_support::node_statement_work_evidence_cases().remove(0);
+    let (source, records) =
+        culprit_workspace::capture_fixtures::statement_work::node_statement_work_evidence_cases().remove(0);
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let mut rows = fixture.rows.clone();
@@ -110,7 +111,8 @@ async fn a_missing_node_point_retains_native_population_counts_and_partial_visib
 
 #[tokio::test]
 async fn changed_node_epoch_or_block_count_fails_the_original_receipt_before_recovery_payloads_open() {
-    let (source, records) = test_support::node_statement_work_evidence_cases().remove(0);
+    let (source, records) =
+        culprit_workspace::capture_fixtures::statement_work::node_statement_work_evidence_cases().remove(0);
     let fixture = Fixture::new(source.clone(), records).await;
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);

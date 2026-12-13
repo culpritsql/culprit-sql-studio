@@ -191,7 +191,9 @@ async fn automatic_partial_log_context_keeps_original_gaps_without_a_producer_or
 
 #[tokio::test]
 async fn automatic_output_lock_gold_follows_exact_focused_ancestry_and_never_blames_a_mars_output_sibling() {
-    use test_support::{OutputBlockingCaseFixture as BlockingCase, output_blocking_fixture};
+    use crate::capture_fixtures::output_blocking::{
+        OutputBlockingCaseFixture as BlockingCase, output_blocking_fixture,
+    };
     for case in [BlockingCase::Mssql, BlockingCase::PgRelation, BlockingCase::Mars] {
         let automatic = automatic();
         let scenario = output_blocking_fixture(case);

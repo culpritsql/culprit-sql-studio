@@ -5,12 +5,12 @@ mod numa_nodes;
 mod tempdb_metadata_memory;
 use super::*;
 use clap::Parser;
-use culprit_core::evidence::test_support::MemoryClerkCase;
-use culprit_core::evidence::test_support::memory_clerk_evidence;
 use culprit_core::{
     AuthKind, ExplainMode, LiveState, Plan, Provider, ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions,
     telemetry::{CollectionStop, SourceShutdown},
 };
+use culprit_workspace::capture_fixtures::memory_clerks::MemoryClerkCase;
+use culprit_workspace::capture_fixtures::memory_clerks::memory_clerk_evidence;
 use culprit_workspace::collector::analytical::test_support::LocalCaptureFixture;
 use culprit_workspace::{LocalCaptureIdTask, LocalCapturedAnalysis, NewConnection, ProviderRegistration};
 use std::sync::{

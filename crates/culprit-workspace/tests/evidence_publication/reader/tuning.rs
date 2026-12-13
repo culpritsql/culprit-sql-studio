@@ -4,9 +4,14 @@ use super::*;
 async fn tuning_fact_decoder_restores_exact_scopes_definitions_counts_and_unavailable_bodies() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    for (_, source, records) in test_support::tuning_evidence_cases() {
-        let recovery =
-            test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 180_000);
+    for (_, source, records) in culprit_workspace::capture_fixtures::tuning::tuning_evidence_cases() {
+        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+            "fixture:test",
+            catalog.digest(),
+            source,
+            records.clone(),
+            180_000,
+        );
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
         let batch = &range.manifest().batches[0];
         let schema = catalog.get(batch.stream).unwrap();
@@ -45,8 +50,16 @@ async fn tuning_fact_decoder_restores_exact_scopes_definitions_counts_and_unavai
 async fn tuning_payload_previews_require_recovery_and_conflicting_payload_pointers_are_rejected() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let (source, records) = test_support::tuning_evidence(test_support::TuningCase::LargeDefinition);
-    let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 180_001);
+    let (source, records) = culprit_workspace::capture_fixtures::tuning::tuning_evidence(
+        culprit_workspace::capture_fixtures::tuning::TuningCase::LargeDefinition,
+    );
+    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        "fixture:test",
+        catalog.digest(),
+        source,
+        records.clone(),
+        180_001,
+    );
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let batch = &range.manifest().batches[0];
     let row = ExportedRecord::new_in(

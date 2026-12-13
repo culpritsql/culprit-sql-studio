@@ -1,7 +1,7 @@
 //! Same controller, admission, bounded source and immutable incident owner for the MSSQL native profile.
 use super::*;
-use culprit_core::evidence::test_support::MssqlWorkCase;
-use culprit_core::evidence::test_support::mssql_current_work_evidence;
+use crate::capture_fixtures::current_request_work::mssql::MssqlWorkCase;
+use crate::capture_fixtures::current_request_work::mssql::mssql_current_work_evidence;
 
 fn original_activity() -> Frame {
     let (detail, _) = mssql_current_work_evidence(MssqlWorkCase::Observed);

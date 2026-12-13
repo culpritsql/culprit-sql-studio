@@ -1,6 +1,6 @@
 //! Scripted native lifecycle only; owned provider fixtures separately establish live compatibility.
 use culprit_admission::SourceGate;
-use culprit_core::evidence::test_support;
+
 use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_core::telemetry::protocol::ArchiveOutbox;
 use culprit_core::{Result, telemetry::*};
@@ -181,7 +181,8 @@ async fn capture(mode: Mode, into_outbox: bool) -> Captured {
     let identity = lease
         .as_ref()
         .map_or_else(|| culprit_admission::observation_identity().unwrap(), |lease| lease.identity().clone());
-    let (source, mut rows) = test_support::statement_work_evidence_cases().remove(0);
+    let (source, mut rows) =
+        culprit_workspace::capture_fixtures::statement_work::statement_work_evidence_cases().remove(0);
     if matches!(mode, Mode::LateClock) {
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
         let culprit_core::ObservationBody::StatementCounters(point) = &mut row.body else { panic!() };

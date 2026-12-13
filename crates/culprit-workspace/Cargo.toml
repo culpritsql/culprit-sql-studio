@@ -24,10 +24,12 @@ mysql = ["dep:culprit-mysql-provider"]
 sqlite = ["dep:culprit-sqlite-provider"]
 clickhouse = ["dep:culprit-clickhouse-provider"]
 collector = ["dep:culprit-collector", "dep:culprit-collector-host", "evidence", "dep:winapi-util", "tokio/fs"]
-# Only expose fixtures when collector is already active. A no-default test build stays source-free.
+# Offline test captures bind portable engine facts. They never turn on a provider or a collector.
 test-support = [
     "culprit-collector?/test-support", "culprit-collector-host?/test-support",
     "culprit-core/test-support", "culprit-evidence/test-support", "dep:tempfile",
+    "dep:culprit-clickhouse-knowledge", "dep:culprit-mssql", "dep:culprit-mysql-knowledge",
+    "dep:culprit-postgres-knowledge", "dep:culprit-yugabyte-knowledge",
 ]
 evidence = ["dep:culprit-synthesis", "dep:culprit-warehouse", "dep:culprit-store-registry"]
 warehouse-adx = ["evidence", "culprit-store-registry/warehouse-adx", "dep:culprit-store-adx"]
@@ -99,6 +101,11 @@ async-trait.workspace = true
 culprit-core = { workspace = true, features = ["native-plan-codecs"] }
 culprit-collector = { workspace = true, optional = true }
 culprit-collector-host = { workspace = true, optional = true }
+culprit-clickhouse-knowledge = { workspace = true, optional = true }
+culprit-mssql = { workspace = true, optional = true }
+culprit-mysql-knowledge = { workspace = true, optional = true }
+culprit-postgres-knowledge = { path = "../engines/postgres/knowledge", optional = true }
+culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge", optional = true }
 tempfile = { workspace = true, optional = true }
 culprit-evidence.workspace = true
 culprit-http = { workspace = true, optional = true }

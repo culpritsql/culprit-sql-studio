@@ -1,18 +1,18 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::SessionCensusCase;
+
 use culprit_core::{SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_workspace::capture_fixtures::session_census::SessionCensusCase;
 
 #[tokio::test]
 async fn original_idle_dormant_mars_unknown_and_source_gaps_reuse_the_same_census_without_a_native_query() {
     for case in SessionCensusCase::ALL {
-        let (source, rows) = test_support::session_census_evidence(case);
+        let (source, rows) = culprit_workspace::capture_fixtures::session_census::session_census_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        test_support::assert_activity_capture(&capture, &source, &rows);
+        culprit_workspace::capture_fixtures::activity::assert_activity_capture(&capture, &source, &rows);
         let analysis = culprit_workspace::collected_resources::session_census(&capture).unwrap();
         let original = ActivityCensusRead::new(
             source.clone(),
@@ -48,7 +48,8 @@ async fn original_idle_dormant_mars_unknown_and_source_gaps_reuse_the_same_censu
 
 #[tokio::test]
 async fn missing_mars_request_body_preserves_original_native_population_and_does_not_hydrate_or_sum_session_totals() {
-    let (source, rows) = test_support::session_census_evidence(SessionCensusCase::Mars);
+    let (source, rows) =
+        culprit_workspace::capture_fixtures::session_census::session_census_evidence(SessionCensusCase::Mars);
     let fixture = Fixture::new(source.clone(), rows).await;
     fixture.remove_first_row(TelemetryStream::ActivityObservations);
     let opened = fixture.recovery_object_reads();
@@ -74,7 +75,9 @@ async fn missing_mars_request_body_preserves_original_native_population_and_does
 
 #[tokio::test]
 async fn shared_postgres_caller_labels_keep_distinct_native_receipts_and_idle_last_sql_without_business_ownership() {
-    let (source, rows) = test_support::session_census_evidence(SessionCensusCase::PostgresSharedLabels);
+    let (source, rows) = culprit_workspace::capture_fixtures::session_census::session_census_evidence(
+        SessionCensusCase::PostgresSharedLabels,
+    );
     let fixture = Fixture::new(source.clone(), rows).await;
     let before = fixture.recovery_object_reads();
     let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
@@ -123,7 +126,7 @@ async fn original_native_session_database_facts_survive_replay_without_becoming_
         (SessionCensusCase::Unknown, None, None, None),
         (SessionCensusCase::PostgresSharedLabels, Some("42"), Some("db"), None),
     ] {
-        let (source, rows) = test_support::session_census_evidence(case);
+        let (source, rows) = culprit_workspace::capture_fixtures::session_census::session_census_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
@@ -175,7 +178,7 @@ async fn original_observed_client_groups_keep_exact_native_session_age_and_confl
         (SessionCensusCase::ContradictoryMars, 0, 0),
         (SessionCensusCase::NativeSignedElapsed, 2, 3),
     ] {
-        let (source, rows) = test_support::session_census_evidence(case);
+        let (source, rows) = culprit_workspace::capture_fixtures::session_census::session_census_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
@@ -237,7 +240,7 @@ async fn native_backend_and_mutable_default_groups_replay_original_scope_kind_an
         (SessionCensusCase::MysqlSwitched, 2, 1),
         (SessionCensusCase::MysqlWorker, 1, 0),
     ] {
-        let (source, rows) = test_support::session_census_evidence(case);
+        let (source, rows) = culprit_workspace::capture_fixtures::session_census::session_census_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let captured = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
@@ -293,7 +296,7 @@ async fn idle_primary_connection_uses_original_receipts_without_becoming_request
         SessionCensusCase::IdleConnectionVisibilityUnknown,
         SessionCensusCase::IdleConnectionVisibilityDenied,
     ] {
-        let (source, rows) = test_support::session_census_evidence(case);
+        let (source, rows) = culprit_workspace::capture_fixtures::session_census::session_census_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
@@ -357,7 +360,7 @@ async fn idle_primary_connection_uses_original_receipts_without_becoming_request
 #[tokio::test]
 async fn recent_clients_reuse_the_authenticated_activity_original_and_native_population_without_more_recovery_reads() {
     use culprit_core::RecentClientPopulationCoverage;
-    use test_support::{RecentClientCase, recent_client_evidence};
+    use culprit_workspace::capture_fixtures::session_census::recent::{RecentClientCase, recent_client_evidence};
     for case in RecentClientCase::ALL {
         let (source, rows) = recent_client_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;

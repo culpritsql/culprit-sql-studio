@@ -1,8 +1,8 @@
 use super::member_replication;
+use crate::capture_fixtures::galera::GaleraCase;
+use crate::capture_fixtures::galera::galera_evidence;
 use crate::presentation::waits::wire::member_replication::value as public_json;
 use culprit_core::GaleraReport;
-use culprit_core::evidence::test_support::GaleraCase;
-use culprit_core::evidence::test_support::galera_evidence;
 use culprit_model::disclosure::SqlDisclosure;
 
 fn redacted_policy() -> SqlDisclosure {

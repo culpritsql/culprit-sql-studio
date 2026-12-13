@@ -1,10 +1,10 @@
 //! Both destinations use the common counter model, projection, publication and original receipt validator.
 use super::*;
+use culprit_workspace::capture_fixtures::counter_ratios::CounterRatioCase;
 use std::sync::atomic::Ordering;
-use test_support::CounterRatioCase;
 
 async fn collected(case: CounterRatioCase) -> (Fixture, CollectionDescription, Vec<TelemetryRecord>) {
-    let (source, records) = test_support::counter_ratio_evidence(case);
+    let (source, records) = culprit_workspace::capture_fixtures::counter_ratios::counter_ratio_evidence(case);
     let catalog = Arc::new(SchemaCatalog::new().unwrap());
     let recovery = culprit_workspace::collector::analytical::test_support::collected_resource_recovery(
         "clickhouse:test",

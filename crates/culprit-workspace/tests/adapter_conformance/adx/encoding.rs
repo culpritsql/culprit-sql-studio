@@ -1,9 +1,9 @@
 use super::test_support::Queries;
-use culprit_core::evidence::test_support::Recovery;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_store_adx::catalog::SchemaCatalog;
+use culprit_workspace::capture_fixtures::Recovery;
 use culprit_workspace::collector::analytical::encoding::{BatchEncoder, TEMP_PREFIX};
 use culprit_workspace::collector::delivery::sink::DeliveryAttempt;
 use culprit_workspace::collector::delivery::sink::TelemetrySink;
@@ -194,8 +194,8 @@ async fn scratch_ownership_survives_encoder_drop_until_the_encoded_batch_is_rele
 async fn provider_neutral_query_contracts_encode_through_verified_recovery_without_sql_server_fields() {
     let catalog = Arc::new(SchemaCatalog::new().unwrap());
     for recovery in [
-        culprit_core::evidence::test_support::interval_queries("adx:test", catalog.digest()),
-        culprit_core::evidence::test_support::cumulative_queries("adx:test", catalog.digest()),
+        crate::common::collector::interval_queries("adx:test", catalog.digest()),
+        crate::common::collector::cumulative_queries("adx:test", catalog.digest()),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let recovery = Arc::new(recovery);

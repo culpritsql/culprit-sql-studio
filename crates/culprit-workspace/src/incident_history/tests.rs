@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::IncidentHistoryCase;
-use culprit_core::evidence::test_support::incident_history_evidence;
+use crate::capture_fixtures::incident_history::IncidentHistoryCase;
+use crate::capture_fixtures::incident_history::incident_history_evidence;
 use culprit_core::{ErrorDetail, limits::OperationGuard};
 fn bytes(case: IncidentHistoryCase) -> Vec<u8> {
     let (source, records) = incident_history_evidence(case);

@@ -8,7 +8,7 @@ use crate::collector::delivery::sink::DeliveryAttempt;
 use crate::collector::delivery::sink::VerificationBudget;
 use crate::collector::delivery::sink::verify;
 use crate::collector::delivery::{recovery::RecoveryStore, sink::TelemetrySink};
-use culprit_core::evidence::test_support;
+
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -103,7 +103,7 @@ async fn collect_into(
     manifest
 }
 pub(super) async fn capture(outbox: &mut Outbox, records: Vec<TelemetryRecord>) -> CollectionManifest {
-    let (source, _) = test_support::informational_query_evidence();
+    let (source, _) = crate::capture_fixtures::informational::informational_query_evidence();
     let mut lease = outbox.reserve("fixture", &request(&source)).await.unwrap();
     let manifest = collect_into(&mut lease, source, records).await;
     lease.finish().await.unwrap();
@@ -129,7 +129,7 @@ async fn unresolved_rows_survive_real_capture_restart_commit_readback_and_commit
     .unwrap();
     outbox.recover().await.unwrap();
     outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
-    let (source, records) = test_support::informational_query_evidence();
+    let (source, records) = crate::capture_fixtures::informational::informational_query_evidence();
     let manifest = capture(&mut outbox, records.clone()).await;
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert!(manifest.references.integrity_complete);
@@ -230,7 +230,7 @@ async fn unresolved_rows_survive_real_capture_restart_commit_readback_and_commit
 async fn an_unresolved_neighbor_cannot_hide_a_dangling_declared_native_definition() {
     let root = tempfile::tempdir().unwrap();
     let (_, mut outbox) = box_at(&root);
-    let (_, mut records) = test_support::informational_query_evidence();
+    let (_, mut records) = crate::capture_fixtures::informational::informational_query_evidence();
     records.retain(|row| !matches!(row, TelemetryRecord::QueryDefinition(_)));
     let manifest = capture(&mut outbox, records).await;
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::MissingDefinitions));
@@ -262,7 +262,7 @@ async fn original_artifact_admission_rejects_duplicate_unidentified_rows_forged_
     for change in ["duplicate", "semantic-id", "foreign-revision", "semantic-coverage"] {
         let root = tempfile::tempdir().unwrap();
         let (_, mut outbox) = box_at(&root);
-        let (source, records) = test_support::informational_query_evidence();
+        let (source, records) = crate::capture_fixtures::informational::informational_query_evidence();
         let mut lease = outbox.reserve("fixture", &request(&source)).await.unwrap();
         let mut manifest = collect_into(&mut lease, source, records).await;
         let file = manifest.files.iter_mut().find(|file| file.stream == TelemetryStream::QueryRuntime).unwrap();

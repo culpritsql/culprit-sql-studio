@@ -1,11 +1,11 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::ReplicationCase;
-use culprit_core::evidence::test_support::assert_replication_capture;
-use culprit_core::evidence::test_support::replication_evidence;
-use culprit_core::evidence::test_support::replication_evidence_cases;
 use culprit_core::{ReplicationCondition, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_workspace::capture_fixtures::replication::ReplicationCase;
+use culprit_workspace::capture_fixtures::replication::assert_replication_capture;
+use culprit_workspace::capture_fixtures::replication::replication_evidence;
+use culprit_workspace::capture_fixtures::replication::replication_evidence_cases;
 use culprit_workspace::collected_resources;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ReplicationSamples];

@@ -1,16 +1,17 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::GroupReplicationCase;
+
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_workspace::capture_fixtures::group_replication::GroupReplicationCase;
 #[tokio::test]
 async fn group_replication_native_member_roles_queues_and_unknown_totals_replay_one_canonical_report() {
     for case in GroupReplicationCase::ALL {
-        let (source, records) = test_support::group_replication_evidence(case);
+        let (source, records) =
+            culprit_workspace::capture_fixtures::group_replication::group_replication_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_operational_capture(&capture, &source, &records);
+        culprit_workspace::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         let analysis = culprit_workspace::collected_resources::group_replication(&capture).unwrap();
         let rows = records
             .iter()
@@ -36,7 +37,9 @@ async fn group_replication_native_member_roles_queues_and_unknown_totals_replay_
 }
 #[tokio::test]
 async fn group_replication_raw_original_rejects_foreign_group_member_scope_clock_and_async_relabelling() {
-    let (source, records) = test_support::group_replication_evidence(GroupReplicationCase::Queued);
+    let (source, records) = culprit_workspace::capture_fixtures::group_replication::group_replication_evidence(
+        GroupReplicationCase::Queued,
+    );
     for change in ["group", "member", "clock", "dataset", "generic"] {
         let mut altered = source.clone();
         if change == "member" {

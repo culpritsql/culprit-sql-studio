@@ -3,8 +3,8 @@ use culprit_core::telemetry::PostgresQuestion;
 pub async fn original_transaction_metadata_uses_the_same_canonical_decoder_for_native_flags_resets_scope_sql_and_partial_or_empty_sources<
     H: StoreEvidenceHarness,
 >() {
-    for case in test_support::TransactionMetadataCase::ALL {
-        let (source, records) = test_support::transaction_metadata_evidence(*case);
+    for case in crate::capture_fixtures::transaction_metadata::TransactionMetadataCase::ALL {
+        let (source, records) = crate::capture_fixtures::transaction_metadata::transaction_metadata_evidence(*case);
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         *fixture.recovery.fault.lock().unwrap() = Fault::None;
         fixture.reply_families(&[EvidenceFamily::OperationalSamples], 1);
@@ -22,7 +22,7 @@ pub async fn original_transaction_metadata_uses_the_same_canonical_decoder_for_n
             )
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert_eq!(capture.source(), &source);
         assert_eq!(capture.records().len(), records.len());
         assert!(capture.is_read_complete(), "canonical EOF and native source partiality stay independent: {case:?}");
@@ -47,8 +47,9 @@ pub async fn original_transaction_metadata_uses_the_same_canonical_decoder_for_n
 pub async fn edited_cache_status_database_scope_or_native_xmin_cannot_borrow_the_original_point_receipt<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) =
-        test_support::transaction_metadata_evidence(test_support::TransactionMetadataCase::Overflow);
+    let (source, records) = crate::capture_fixtures::transaction_metadata::transaction_metadata_evidence(
+        crate::capture_fixtures::transaction_metadata::TransactionMetadataCase::Overflow,
+    );
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let details_column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
@@ -81,11 +82,15 @@ pub async fn edited_cache_status_database_scope_or_native_xmin_cannot_borrow_the
 pub async fn retained_slru_pair_corpus_preserves_native_bigints_resets_independent_bounds_and_shared_fields<
     H: StoreEvidenceHarness,
 >() {
-    let original = test_support::transaction_metadata_original(TransactionMetadataWait::Subtransaction);
-    for case in test_support::TransactionMetadataSlruCase::ALL {
-        for (source, records) in
-            test_support::transaction_metadata_slru_pair(&original.focus, &original.execution, *case)
-        {
+    let original = crate::capture_fixtures::transaction_metadata::transaction_metadata_original(
+        TransactionMetadataWait::Subtransaction,
+    );
+    for case in crate::capture_fixtures::transaction_metadata::TransactionMetadataSlruCase::ALL {
+        for (source, records) in crate::capture_fixtures::transaction_metadata::transaction_metadata_slru_pair(
+            &original.focus,
+            &original.execution,
+            *case,
+        ) {
             let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
             *fixture.recovery.fault.lock().unwrap() = Fault::None;
             fixture.reply_families(&[EvidenceFamily::OperationalSamples], 1);
@@ -103,7 +108,7 @@ pub async fn retained_slru_pair_corpus_preserves_native_bigints_resets_independe
                 )
                 .await
                 .unwrap();
-            test_support::assert_operational_capture(&capture, &source, &records);
+            crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
             assert!(capture.is_read_complete());
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
@@ -124,8 +129,11 @@ pub async fn retained_slru_pair_corpus_preserves_native_bigints_resets_independe
 pub async fn bounded_continuation_history_uses_the_same_canonical_native_body_decoder_and_keeps_both_answers<
     H: StoreEvidenceHarness,
 >() {
-    for case in test_support::TransactionMetadataContinuationCase::ALL {
-        let (source, records) = test_support::transaction_metadata_continuation_history(*case);
+    for case in crate::capture_fixtures::transaction_metadata::continuation::TransactionMetadataContinuationCase::ALL {
+        let (source, records) =
+            crate::capture_fixtures::transaction_metadata::continuation::transaction_metadata_continuation_history(
+                *case,
+            );
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         *fixture.recovery.fault.lock().unwrap() = Fault::None;
         fixture.reply_families(&[EvidenceFamily::OperationalSamples], 1);
@@ -143,7 +151,7 @@ pub async fn bounded_continuation_history_uses_the_same_canonical_native_body_de
             )
             .await
             .unwrap();
-        test_support::assert_diagnostic_capture(&capture, &source, &records);
+        crate::capture_fixtures::diagnostics::assert_diagnostic_capture(&capture, &source, &records);
         assert!(capture.is_read_complete(), "{case:?}");
         let TelemetryRecord::Operational(culprit_core::Observation {
             body: culprit_core::ObservationBody::DiagnosticRevision(revision),

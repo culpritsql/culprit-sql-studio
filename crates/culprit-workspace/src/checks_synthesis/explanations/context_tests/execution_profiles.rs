@@ -1,8 +1,10 @@
 //! The existing neutral EOF/proof reader authenticates all inputs before shared source-free synthesis.
 use super::*;
+use crate::capture_fixtures::current_execution_profile::{
+    ExecutionProfileCase, current_execution_profile_fixture, current_execution_profile_result,
+};
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlQuestion;
-use test_support::{ExecutionProfileCase, current_execution_profile_fixture, current_execution_profile_result};
 async fn captures(
     case: ExecutionProfileCase,
     sequence: u64,
@@ -26,7 +28,7 @@ async fn captures_with_context(
         include_context,
         |focus, execution| {
             if include_context {
-                test_support::current_execution_profile_result_with_input_context(focus, execution, case)
+                crate::capture_fixtures::current_execution_profile::relational_inputs::current_execution_profile_result_with_input_context(focus, execution, case)
             } else {
                 current_execution_profile_result(focus, execution, case)
             }
@@ -35,7 +37,7 @@ async fn captures_with_context(
     .await
 }
 async fn captures_from_fixture(
-    fixture: test_support::ExecutionProfileFixture,
+    fixture: crate::capture_fixtures::current_execution_profile::ExecutionProfileFixture,
     sequence: u64,
     include_context: bool,
     build_result: impl FnOnce(&SourceReadFocus, &SourceReadExecutionScope) -> (CollectionDescription, Vec<TelemetryRecord>),

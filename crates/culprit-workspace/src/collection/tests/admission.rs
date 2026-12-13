@@ -270,8 +270,8 @@ async fn standalone_parent_dependent_selections_stop_before_route_authentication
             parent.clone(),
             // Standalone collection must refuse even a structurally qualified context before authenticating it.
             Box::new(
-                culprit_core::evidence::test_support::page_task_holder_fixture(
-                    culprit_core::evidence::test_support::PageTaskHolderCase::QualifiedBoth,
+                crate::capture_fixtures::page_task_holders::page_task_holder_fixture(
+                    crate::capture_fixtures::page_task_holders::PageTaskHolderCase::QualifiedBoth,
                 )
                 .activity_source
                 .activity_read_context()

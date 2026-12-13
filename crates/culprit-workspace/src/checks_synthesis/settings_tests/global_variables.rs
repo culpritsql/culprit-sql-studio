@@ -1,12 +1,14 @@
 //! The same physical original and installed pure Settings handler, with explicit native formats.
 use super::*;
+use crate::capture_fixtures::global_settings_findings::{
+    GlobalSettingsFindingCase as GlobalCase, global_settings_finding_evidence,
+};
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
-use test_support::{GlobalSettingsFindingCase as GlobalCase, global_settings_finding_evidence};
-const FORMATS: [NativeSettingsFormat; 2] =
-    [NativeSettingsFormat::MysqlGlobalVariables, NativeSettingsFormat::MariaDbGlobalVariables];
-async fn global(format: NativeSettingsFormat, case: GlobalCase) -> EvidenceCapture {
-    let (source, records) = global_settings_finding_evidence(format, case);
+use culprit_mysql_knowledge::reads::Flavor;
+const FLAVORS: [Flavor; 2] = [Flavor::Mysql, Flavor::Mariadb];
+async fn global(flavor: Flavor, case: GlobalCase) -> EvidenceCapture {
+    let (source, records) = global_settings_finding_evidence(flavor, case);
     read(source, records, EvidenceFamily::SettingObservations).await
 }
 fn setting<'a>(output: &'a DerivedDiagnosis, name: &str) -> Option<&'a DerivedFinding> {
@@ -14,8 +16,8 @@ fn setting<'a>(output: &'a DerivedDiagnosis, name: &str) -> Option<&'a DerivedFi
 }
 #[tokio::test]
 async fn both_native_global_formats_reach_existing_config_check_and_common_gold_without_pg_cohort_or_workload() {
-    for format in FORMATS {
-        let capture = global(format, GlobalCase::Disabled).await;
+    for flavor in FLAVORS {
+        let capture = global(flavor, GlobalCase::Disabled).await;
         assert!(capture.is_read_complete());
         let original = capture.verified_original().unwrap();
         let before = serde_json::to_vec(capture.source()).unwrap();
@@ -37,20 +39,20 @@ async fn both_native_global_formats_reach_existing_config_check_and_common_gold_
 }
 #[tokio::test]
 async fn partial_unknown_null_session_and_default_authority_keep_raw_values_and_do_not_become_healthy_absence() {
-    for format in FORMATS {
+    for flavor in FLAVORS {
         for case in GlobalCase::ALL {
-            let capture = global(format, case).await;
+            let capture = global(flavor, case).await;
             let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
             output.validate().unwrap();
             assert_eq!(
                 setting(&output, "performance_schema").is_some(),
                 matches!(case, GlobalCase::Disabled | GlobalCase::Partial | GlobalCase::ReadOnly),
-                "{format:?}/{case:?}"
+                "{flavor:?}/{case:?}"
             );
             assert_eq!(
                 setting(&output, "slow_query_log").is_some(),
                 case == GlobalCase::SlowLogDisabled,
-                "{format:?}/{case:?}"
+                "{flavor:?}/{case:?}"
             );
             let assessment = &output.description.finding_evaluations.assessments[0];
             assert_eq!(assessment.scope, DerivedFindingScope::Settings);
@@ -68,7 +70,7 @@ async fn partial_unknown_null_session_and_default_authority_keep_raw_values_and_
                     assessment
                         .limitations
                         .contains(&culprit_core::collected_analysis::CollectedAnalysisLimit::MissingSettings),
-                    "{format:?}/{case:?}"
+                    "{flavor:?}/{case:?}"
                 );
             }
             assert!(output.description.input_read_complete);
@@ -80,27 +82,24 @@ async fn partial_unknown_null_session_and_default_authority_keep_raw_values_and_
 }
 #[tokio::test]
 async fn actual_native_product_controls_existing_advice_without_claiming_a_current_execution_or_default() {
-    for format in FORMATS {
-        let capture = global(format, GlobalCase::SlowLogDisabled).await;
+    for flavor in FLAVORS {
+        let capture = global(flavor, GlobalCase::SlowLogDisabled).await;
         let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
         let finding = &setting(&output, "slow_query_log").unwrap().finding;
         assert!(finding.fix.as_ref().unwrap().sql.is_none());
-        assert_eq!(
-            finding.fix.as_ref().unwrap().cost.is_some(),
-            format == NativeSettingsFormat::MariaDbGlobalVariables
-        );
+        assert_eq!(finding.fix.as_ref().unwrap().cost.is_some(), flavor == Flavor::Mariadb);
         let derived = setting(&output, "slow_query_log").unwrap();
         assert!(derived.query.is_none() && derived.cause.is_none());
     }
 }
 #[tokio::test]
 async fn global_context_cannot_be_borrowed_from_a_different_capture_or_a_raw_target_header() {
-    for format in FORMATS {
-        let (mut source, records) = global_settings_finding_evidence(format, GlobalCase::Disabled);
+    for flavor in FLAVORS {
+        let (mut source, records) = global_settings_finding_evidence(flavor, GlobalCase::Disabled);
         let header = source.observation.snapshot().unwrap().clone();
         source.observation = SourceObservation::plain_snapshot(header);
         let raw = read(source, records, EvidenceFamily::SettingObservations).await;
-        let qualified = global(format, GlobalCase::Disabled).await;
+        let qualified = global(flavor, GlobalCase::Disabled).await;
         let output = policy().synthesize_captures(&raw, &[&qualified], RECORDED_AT, &display()).unwrap();
         assert!(output.findings.is_empty());
         assert_eq!(output.description.finding_evaluations.assessment_count, 0);
@@ -111,7 +110,7 @@ async fn global_context_cannot_be_borrowed_from_a_different_capture_or_a_raw_tar
     }
 }
 struct GlobalWitness {
-    format: NativeSettingsFormat,
+    flavor: Flavor,
     entered: Arc<AtomicBool>,
 }
 impl culprit_core::analysis::pipeline::Prepare for GlobalWitness {
@@ -130,7 +129,7 @@ impl culprit_core::analysis::pipeline::Prepare for GlobalWitness {
         assert_eq!(snapshot.setting("performance_schema").unwrap().value, "OFF");
         assert_eq!(
             _engine.profile().product(&snapshot.server.product).is_some_and(|product| product.id == "mariadb"),
-            self.format == NativeSettingsFormat::MariaDbGlobalVariables
+            self.flavor == Flavor::Mariadb
         );
         self.entered.store(true, Ordering::SeqCst);
         Ok(())
@@ -138,11 +137,11 @@ impl culprit_core::analysis::pipeline::Prepare for GlobalWitness {
 }
 #[tokio::test]
 async fn shared_prepare_pipeline_and_plugin_remain_the_only_settings_analysis_owner() {
-    for format in FORMATS {
-        let capture = global(format, GlobalCase::Disabled).await;
+    for flavor in FLAVORS {
+        let capture = global(flavor, GlobalCase::Disabled).await;
         let entered = Arc::new(AtomicBool::new(false));
         let pipeline = culprit_core::analysis::Pipeline::builtin()
-            .with_prepare(Arc::new(GlobalWitness { format, entered: entered.clone() }))
+            .with_prepare(Arc::new(GlobalWitness { flavor, entered: entered.clone() }))
             .with_check_in(
                 Arc::new(super::super::test_support::CaptureFinding { many: false }),
                 culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),

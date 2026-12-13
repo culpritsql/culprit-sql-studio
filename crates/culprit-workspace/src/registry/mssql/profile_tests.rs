@@ -1,10 +1,14 @@
 use super::*;
-use culprit_core::{
-    engine_ids,
-    evidence::test_support::{baseline_profile_expectation, replica_activity_evidence_cases},
-    telemetry::{CollectionBudget, CollectionSelection, CollectionStop, CollectionSubject, NativeReadContext},
-};
 use std::sync::atomic::{AtomicBool, Ordering};
+use {
+    crate::capture_fixtures::{
+        baseline_profile::baseline_profile_expectation, source_partitions::replica_activity_evidence_cases,
+    },
+    culprit_core::{
+        engine_ids,
+        telemetry::{CollectionBudget, CollectionSelection, CollectionStop, CollectionSubject, NativeReadContext},
+    },
+};
 
 fn profile_binding(transport: Option<Arc<dyn culprit_core::ConnectionTransport>>) -> MssqlBinding {
     MssqlBinding(
@@ -82,7 +86,7 @@ async fn retirement_while_resolving_the_route_stops_before_tcp_login_or_set_with
 
 #[tokio::test]
 async fn safety_profile_guard_enforces_exact_budget_and_refuses_revoked_execution_profile_admission() {
-    use culprit_core::evidence::test_support::{ExecutionProfileCase, current_execution_profile_fixture};
+    use crate::capture_fixtures::current_execution_profile::{ExecutionProfileCase, current_execution_profile_fixture};
     use culprit_core::telemetry::{RecipeAdmission, RecipeExecutionAdmission, SourceReadExecutionScope, digest};
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
     let focus = fixture.focus;

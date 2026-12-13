@@ -1,5 +1,4 @@
 use culprit_core::evidence::NativePublication;
-use culprit_core::evidence::test_support::fixture;
 use culprit_core::evidence::{Envelope, capture_context};
 use culprit_core::telemetry::{
     CollectionDescription, CollectionTarget, ExportedRecord, SharedResourceIdentity, SharedResourceKind,
@@ -9,6 +8,7 @@ use culprit_evidence::analytical::envelope::COMMON;
 use culprit_evidence::analytical::schema::LogicalSchema;
 use culprit_model::NativeIdentity;
 use culprit_model::Result;
+use culprit_workspace::capture_fixtures::fixture;
 use serde_json::Value;
 
 #[test]
@@ -132,12 +132,12 @@ fn a_valid_receipt_cannot_bind_a_foreign_database_or_a_forged_native_record_id()
 #[test]
 fn suspect_page_envelope_uses_original_current_clock_scope_without_private_history_or_native_proof() {
     let roster = culprit_portable_roster::builtin_roster();
-    use culprit_core::evidence::test_support;
-    use culprit_core::evidence::test_support::Recovery;
-    use culprit_core::evidence::test_support::SuspectPageHistoryCase;
+
+    use culprit_workspace::capture_fixtures::Recovery;
+    use culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
     let (template, _) = fixture();
     for case in SuspectPageHistoryCase::ALL {
-        let (source, rows) = test_support::suspect_page_history_evidence(case);
+        let (source, rows) = culprit_workspace::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);
         let recovery = Recovery::capture(
             template.contract.destination(),
             template.contract.schema_digest(),
@@ -171,12 +171,14 @@ fn suspect_page_envelope_uses_original_current_clock_scope_without_private_histo
 #[test]
 fn a_changed_original_history_header_cannot_reuse_the_same_opaque_receipt_or_current_database_label() {
     let roster = culprit_portable_roster::builtin_roster();
-    use culprit_core::evidence::test_support;
-    use culprit_core::evidence::test_support::Recovery;
-    use culprit_core::evidence::test_support::SuspectPageHistoryCase;
+
     use culprit_core::telemetry::{SourceObservation, SourcePartition};
+    use culprit_workspace::capture_fixtures::Recovery;
+    use culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
     let (template, _) = fixture();
-    let (source, rows) = test_support::suspect_page_history_evidence(SuspectPageHistoryCase::Active);
+    let (source, rows) = culprit_workspace::capture_fixtures::suspect_pages::suspect_page_history_evidence(
+        SuspectPageHistoryCase::Active,
+    );
     let recovery = Recovery::capture(
         template.contract.destination(),
         template.contract.schema_digest(),

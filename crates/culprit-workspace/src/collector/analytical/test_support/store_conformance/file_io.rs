@@ -31,7 +31,7 @@ fn column(fixture: &Fixture, name: &str) -> usize {
 pub async fn native_file_counters_catalog_gauges_accounting_and_source_visibility_round_trip_without_payload_reads<
     H: StoreEvidenceHarness,
 >() {
-    for (source, records) in test_support::file_io_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::file_io::file_io_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
@@ -40,7 +40,7 @@ pub async fn native_file_counters_catalog_gauges_accounting_and_source_visibilit
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert_eq!(capture.source().observation.snapshot().unwrap().dataset, SnapshotDataset::Operational);
         assert_eq!(capture.metrics().pages as usize, records.len());
         for row in capture.records() {
@@ -65,7 +65,7 @@ pub async fn native_file_counters_catalog_gauges_accounting_and_source_visibilit
 pub async fn a_missing_file_row_remains_a_gap_without_rewriting_native_counts_or_substituting_zero<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::file_io_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::file_io::file_io_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let mut rows = fixture.rows.clone();
@@ -95,7 +95,7 @@ pub async fn a_missing_file_row_remains_a_gap_without_rewriting_native_counts_or
 pub async fn altered_queue_gauges_native_scope_or_read_counts_fail_receipts_before_recovery_can_replace_them<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::file_io_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::file_io::file_io_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);

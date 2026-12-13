@@ -1,12 +1,14 @@
 //! Real canonical originals -> one interval view -> unchanged common Gold producer, with no native reread.
 use super::*;
+use crate::capture_fixtures::commit_pipeline::intervals::{
+    CommitPipelineIntervalCase as Case, commit_pipeline_interval_fixture,
+};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::{
     CommitPipelineIntervalIssue as Issue, CommitPipelineIntervalMechanism as Mechanism, CommitPipelineIntervalScope,
     MeasurementScope,
 };
-use test_support::{CommitPipelineIntervalCase as Case, commit_pipeline_interval_fixture};
 
 async fn originals(case: Case, sequence: u64) -> Vec<EvidenceCapture> {
     let mut captures = Vec::new();

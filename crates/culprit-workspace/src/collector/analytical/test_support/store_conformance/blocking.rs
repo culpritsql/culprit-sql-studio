@@ -6,7 +6,7 @@ const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ActivityObservations];
 pub async fn retained_lock_closures_replay_every_native_role_and_original_boundary_without_opening_private_payloads<
     H: StoreEvidenceHarness,
 >() {
-    for (source, records) in test_support::blocking_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::blocking::blocking_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
@@ -15,7 +15,7 @@ pub async fn retained_lock_closures_replay_every_native_role_and_original_bounda
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)
             .await
             .unwrap();
-        test_support::assert_blocking_capture(&capture, &source, &records);
+        crate::capture_fixtures::blocking::assert_blocking_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().pages as usize, records.len());
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
@@ -25,7 +25,8 @@ pub async fn retained_lock_closures_replay_every_native_role_and_original_bounda
 pub async fn missing_native_participants_preserve_the_exact_header_and_never_become_an_empty_complete_chain<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    let (source, records) =
+        crate::capture_fixtures::blocking::blocking_evidence(crate::capture_fixtures::blocking::BlockingCase::Matched);
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     fixture.replies(vec![fixture.rows[1..].to_vec()]);
@@ -45,7 +46,8 @@ pub async fn missing_native_participants_preserve_the_exact_header_and_never_bec
 pub async fn changed_request_owner_generation_statement_or_exact_counter_fails_the_original_activity_receipt<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    let (source, records) =
+        crate::capture_fixtures::blocking::blocking_evidence(crate::capture_fixtures::blocking::BlockingCase::Matched);
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::ActivityObservations).unwrap();
@@ -84,7 +86,9 @@ pub async fn changed_public_focus_binding_closure_or_process_scope_is_not_accept
         ("/observation/data/snapshot/epoch", json!("different-native-process")),
         ("/observation/data/snapshot/coverage/records", json!(0)),
     ] {
-        let (source, records) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+        let (source, records) = crate::capture_fixtures::blocking::blocking_evidence(
+            crate::capture_fixtures::blocking::BlockingCase::Matched,
+        );
         let mut fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         let column = fixture
@@ -111,7 +115,9 @@ pub async fn changed_public_focus_binding_closure_or_process_scope_is_not_accept
 pub async fn original_schema_resource_transaction_and_wait_pointer_cannot_be_changed_by_a_published_projection<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::mssql_metadata_queue_evidence(test_support::MssqlMetadataQueueCase::Observed);
+    let (source, records) = crate::capture_fixtures::mssql_metadata_queue::mssql_metadata_queue_evidence(
+        crate::capture_fixtures::mssql_metadata_queue::MssqlMetadataQueueCase::Observed,
+    );
     let fixture = Fixture::new::<H>(source, records).await;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::ActivityObservations).unwrap();
@@ -141,8 +147,8 @@ pub async fn original_schema_resource_transaction_and_wait_pointer_cannot_be_cha
 pub async fn selected_metadata_ticket_cohorts_keep_candidates_and_native_limits_through_the_same_canonical_activity_stream<
     H: StoreEvidenceHarness,
 >() {
-    for &case in test_support::MetadataLockContextCase::ALL {
-        let (source, records) = test_support::metadata_lock_context_evidence(case);
+    for &case in crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase::ALL {
+        let (source, records) = crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence(case);
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
@@ -151,14 +157,18 @@ pub async fn selected_metadata_ticket_cohorts_keep_candidates_and_native_limits_
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)
             .await
             .unwrap();
-        test_support::assert_metadata_lock_context_capture(&capture, &source, &records);
+        crate::capture_fixtures::mysql_metadata_context::assert_metadata_lock_context_capture(
+            &capture, &source, &records,
+        );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
     }
 }
 pub async fn ticket_requesting_event_pointer_generation_or_transaction_change_cannot_bypass_the_original_receipt<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::metadata_lock_context_evidence(test_support::MetadataLockContextCase::Mysql);
+    let (source, records) = crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence(
+        crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase::Mysql,
+    );
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::ActivityObservations).unwrap();

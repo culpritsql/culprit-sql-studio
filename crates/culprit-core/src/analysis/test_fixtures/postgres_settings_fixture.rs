@@ -51,14 +51,18 @@ pub(crate) fn record_settings_acquisition(snapshot: &mut Snapshot, writable: boo
         })
         .collect();
     snapshot.identity = Some(database);
-    crate::facts::postgres::set_settings_read(
-        snapshot,
-        Some(Box::new(PostgresSettingsRead {
-            settings_context: PostgresSettingsContext::new("180006".into()),
-            observations,
-            population_complete: true,
-            acquisition: PostgresSettingsAcquisition::Completed { context: Box::new(context) },
-        })),
-    );
+    let read = PostgresSettingsRead {
+        settings_context: PostgresSettingsContext::new("180006".into()),
+        observations,
+        population_complete: true,
+        acquisition: PostgresSettingsAcquisition::Completed { context: Box::new(context) },
+    };
+    snapshot.observations.retain(|row| {
+        !matches!(
+            row.body.engine_fact(),
+            Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::SettingsRead(_)))
+        )
+    });
+    snapshot.observations.push(read.into());
     assert!(crate::facts::postgres::settings_read(snapshot).unwrap().is_valid());
 }

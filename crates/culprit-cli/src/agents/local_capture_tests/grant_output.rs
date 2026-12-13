@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::GrantOutputCase;
-use culprit_core::evidence::test_support::grant_output_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::capture_fixtures::grant_output::GrantOutputCase;
+use culprit_workspace::capture_fixtures::grant_output::grant_output_evidence;
 use serde_json::Value;
 
 // The varying response metadata is RFC 3339 timestamps and byte counts.

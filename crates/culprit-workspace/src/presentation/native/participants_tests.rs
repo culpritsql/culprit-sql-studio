@@ -1,9 +1,9 @@
 use super::*;
-use culprit_core::evidence::test_support::maintenance_memory_evidence_cases;
-use culprit_core::evidence::test_support::request_memory_evidence;
-use culprit_core::evidence::test_support::request_memory_evidence_cases;
-use culprit_core::evidence::test_support::reservation_demand_evidence_cases;
-use culprit_core::evidence::test_support::session_memory_evidence_cases;
+use crate::capture_fixtures::observations::request_memory_evidence;
+use crate::capture_fixtures::request_memory::maintenance_memory_evidence_cases;
+use crate::capture_fixtures::request_memory::request_memory_evidence_cases;
+use crate::capture_fixtures::request_memory::reservation_demand_evidence_cases;
+use crate::capture_fixtures::session_memory::session_memory_evidence_cases;
 use culprit_core::telemetry::*;
 use culprit_model::i18n::ReportText;
 

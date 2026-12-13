@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::IndexedViewsCase;
-use culprit_core::evidence::test_support::indexed_views_evidence;
+use crate::capture_fixtures::indexed_views::IndexedViewsCase;
+use crate::capture_fixtures::indexed_views::indexed_views_evidence;
 use culprit_core::telemetry::*;
 fn report(case: IndexedViewsCase) -> IndexedViewsReport {
     let (description, records) = indexed_views_evidence(case);

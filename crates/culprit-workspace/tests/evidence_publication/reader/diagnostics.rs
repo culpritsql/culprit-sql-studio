@@ -7,9 +7,14 @@ use serde_json::{Map, Value, json};
 async fn diagnostic_warehouse_details_restore_only_authenticated_scopes_and_match_exact_native_receipts() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    for (source, records) in test_support::diagnostic_evidence_cases() {
-        let recovery =
-            test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), records.clone(), 230_000);
+    for (source, records) in culprit_workspace::capture_fixtures::diagnostics::diagnostic_evidence_cases() {
+        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+            "fixture:test",
+            catalog.digest(),
+            source.clone(),
+            records.clone(),
+            230_000,
+        );
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
         let batch =
             range.manifest().batches.iter().find(|batch| batch.stream == TelemetryStream::OperationalSamples).unwrap();
@@ -51,8 +56,8 @@ async fn diagnostic_warehouse_details_restore_only_authenticated_scopes_and_matc
 #[test]
 fn missing_unrelated_or_wrong_private_scope_bindings_reject_revisions_and_checkpoint_admission() {
     let roster = culprit_portable_roster::builtin_roster();
-    let capture = test_support::fixture().0.capture;
-    for (source, records) in test_support::diagnostic_evidence_cases() {
+    let capture = culprit_workspace::capture_fixtures::fixture().0.capture;
+    for (source, records) in culprit_workspace::capture_fixtures::diagnostics::diagnostic_evidence_cases() {
         for shape in ["missing", "unrelated", "wrong-value"] {
             let mut broken = source.clone();
             let SourceObservation::Diagnostics(description) = &mut broken.observation else { panic!() };
@@ -88,12 +93,17 @@ async fn source_read_answers_publish_only_closed_consistency_metadata_and_requir
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for case in [
-        test_support::IncidentHistoryCase::TemporaryResources,
-        test_support::IncidentHistoryCase::TemporaryResourcesPartial,
+        culprit_workspace::capture_fixtures::incident_history::IncidentHistoryCase::TemporaryResources,
+        culprit_workspace::capture_fixtures::incident_history::IncidentHistoryCase::TemporaryResourcesPartial,
     ] {
-        let (source, records) = test_support::incident_history_evidence(case);
-        let recovery =
-            test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), records.clone(), 230_001);
+        let (source, records) = culprit_workspace::capture_fixtures::incident_history::incident_history_evidence(case);
+        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+            "fixture:test",
+            catalog.digest(),
+            source.clone(),
+            records.clone(),
+            230_001,
+        );
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
         let batch =
             range.manifest().batches.iter().find(|batch| batch.stream == TelemetryStream::OperationalSamples).unwrap();
@@ -165,7 +175,7 @@ async fn source_read_answers_publish_only_closed_consistency_metadata_and_requir
 #[test]
 fn every_existing_pointer_stage_is_curated_without_publishing_its_original_target_or_scope() {
     let roster = culprit_portable_roster::builtin_roster();
-    let fixture = test_support::compiler_admission_investigation_fixture();
+    let fixture = culprit_workspace::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture();
     let source = fixture.baseline_source;
     let mut record = fixture.baseline_record.record;
     let TelemetryRecord::Activity(actor) = &mut record else { panic!() };

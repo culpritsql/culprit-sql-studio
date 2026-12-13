@@ -1,21 +1,22 @@
 use super::fixture::Fixture;
 use culprit_core::analysis::memory_clerks::MemoryClerkEvidence;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::MemoryClerkCase;
+
 use culprit_core::{MeasurementScope, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_workspace::capture_fixtures::memory_clerks::MemoryClerkCase;
 use culprit_workspace::collected_resources;
 use culprit_workspace::reports::fixtures::ReportFixture;
 
 #[tokio::test]
 async fn authentic_clerk_captures_use_one_pure_report_and_preserve_source_counts_nodes_and_allocation_unknowns() {
     for case in MemoryClerkCase::ALL {
-        let (source, records) = test_support::instance_memory_clerk_evidence(case);
+        let (source, records) =
+            culprit_workspace::capture_fixtures::memory_clerks::instance_memory_clerk_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_operational_capture(&capture, &source, &records);
+        culprit_workspace::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         let analysis = collected_resources::memory_clerks(&capture).unwrap();
         assert_eq!(analysis.context.source, source);
         let CollectionTarget::Shared(instance) = &source.target else { panic!("native shared clerk source") };
@@ -104,7 +105,8 @@ async fn authentic_clerk_captures_use_one_pure_report_and_preserve_source_counts
 
 #[tokio::test]
 async fn missing_all_clerk_bodies_remains_a_gap_with_original_native_count_and_unrelated_rows() {
-    let (source, records) = test_support::instance_memory_clerk_evidence(MemoryClerkCase::Exact);
+    let (source, records) =
+        culprit_workspace::capture_fixtures::memory_clerks::instance_memory_clerk_evidence(MemoryClerkCase::Exact);
     let fixture = Fixture::new(source.clone(), records).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
@@ -126,7 +128,8 @@ async fn missing_all_clerk_bodies_remains_a_gap_with_original_native_count_and_u
 #[tokio::test]
 async fn authenticated_but_malformed_native_clerk_semantics_fail_before_a_report_is_rendered() {
     for invalid_field in ["scope", "representation", "native-object", "reset"] {
-        let (source, mut records) = test_support::instance_memory_clerk_evidence(MemoryClerkCase::Exact);
+        let (source, mut records) =
+            culprit_workspace::capture_fixtures::memory_clerks::instance_memory_clerk_evidence(MemoryClerkCase::Exact);
         let TelemetryRecord::Operational(culprit_core::Observation {
             body: culprit_core::ObservationBody::CounterSet(set),
             ..
@@ -156,7 +159,8 @@ async fn authenticated_but_malformed_native_clerk_semantics_fail_before_a_report
 
 #[tokio::test]
 async fn an_operational_capture_without_clerk_coverage_is_not_a_successful_empty_clerk_report() {
-    let (mut source, mut records) = test_support::instance_memory_clerk_evidence(MemoryClerkCase::Exact);
+    let (mut source, mut records) =
+        culprit_workspace::capture_fixtures::memory_clerks::instance_memory_clerk_evidence(MemoryClerkCase::Exact);
     records.retain(|record| matches!(record, TelemetryRecord::Operational(row) if row.source != culprit_core::source_id::MEMORY_CLERKS));
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut source.observation else { panic!() };
     snapshot.records = records.len() as u32;
@@ -172,7 +176,7 @@ async fn an_operational_capture_without_clerk_coverage_is_not_a_successful_empty
 #[tokio::test]
 async fn controlled_database_clerk_captures_cannot_be_promoted_to_shared_instance_reports() {
     for case in [MemoryClerkCase::Exact, MemoryClerkCase::UnqualifiedMember] {
-        let (source, records) = test_support::memory_clerk_evidence(case);
+        let (source, records) = culprit_workspace::capture_fixtures::memory_clerks::memory_clerk_evidence(case);
         assert!(source.target.database().is_some());
         let fixture = Fixture::new(source, records).await;
         let opened = fixture.recovery_object_reads();
@@ -203,7 +207,9 @@ async fn client_serialization_preserves_the_shared_clerk_report_and_omits_an_abs
         .is_none()
     );
 
-    let (source, records) = test_support::instance_memory_clerk_evidence(MemoryClerkCase::SharedInstance);
+    let (source, records) = culprit_workspace::capture_fixtures::memory_clerks::instance_memory_clerk_evidence(
+        MemoryClerkCase::SharedInstance,
+    );
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     let analysis = collected_resources::memory_clerks(&capture).unwrap();

@@ -56,13 +56,14 @@ fn invalid() -> culprit_core::Error {
 mod tests {
     use super::*;
     use crate::collected_evidence::RetainedEvidenceFixture;
-    use culprit_core::evidence::test_support;
-    use culprit_core::evidence::test_support::IncidentHistoryCase;
+
+    use crate::capture_fixtures::incident_history::IncidentHistoryCase;
     use culprit_evidence::original_projection::OriginalProjection;
 
     #[tokio::test]
     async fn retained_resolved_history_keeps_first_and_resolution_when_no_terminal_episode_is_in_the_working_set() {
-        let (source, records) = test_support::incident_history_evidence(IncidentHistoryCase::Resolved);
+        let (source, records) =
+            crate::capture_fixtures::incident_history::incident_history_evidence(IncidentHistoryCase::Resolved);
         let fixture = RetainedEvidenceFixture::new(source, records).await;
         let capture =
             fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;

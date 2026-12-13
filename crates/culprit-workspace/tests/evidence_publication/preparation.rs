@@ -7,14 +7,14 @@ mod investigations;
 
 fn input(record: &TelemetryRecord) -> Value {
     let mut input = json!({"record":record});
-    let target = culprit_core::evidence::test_support::fixture().0.source.target;
+    let target = culprit_workspace::capture_fixtures::fixture().0.source.target;
     prepare(&mut input, record, &target).unwrap();
     input
 }
 
 #[test]
 fn resource_projection_distinguishes_subject_usage_from_shared_context_without_changing_native_evidence() {
-    let (_, row) = culprit_core::evidence::test_support::fixture();
+    let (_, row) = culprit_workspace::capture_fixtures::fixture();
     let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(mut sample)) =
         row.record
     else {
@@ -37,10 +37,10 @@ fn resource_projection_distinguishes_subject_usage_from_shared_context_without_c
 #[test]
 fn admission_resource_details_keep_exact_native_counters_and_the_original_receipt_refuses_changed_values() {
     let roster = culprit_portable_roster::builtin_roster();
-    use culprit_core::evidence::test_support;
+
     use culprit_evidence::delivery::evidence::RowReceipt;
 
-    let (source, records) = test_support::request_memory_evidence_cases()
+    let (source, records) = culprit_workspace::capture_fixtures::request_memory::request_memory_evidence_cases()
         .into_iter()
         .find(|(_, records)| {
             records.iter().any(|record| {
@@ -66,7 +66,7 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
         }) if grant.state == ExecutionGrantState::Waiting)
         })
         .unwrap();
-    let (manifest, _) = test_support::fixture();
+    let (manifest, _) = culprit_workspace::capture_fixtures::fixture();
     let exported = ExportedRecord::new_in(
         &source,
         &manifest.capture,
@@ -111,7 +111,7 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
 }
 #[test]
 fn diagnostic_details_reference_private_scopes_while_native_recovery_evidence_stays_exact() {
-    for (source, records) in culprit_core::evidence::test_support::diagnostic_evidence_cases() {
+    for (source, records) in culprit_workspace::capture_fixtures::diagnostics::diagnostic_evidence_cases() {
         let record = &records[0];
         let original = serde_json::to_value(record).unwrap();
         let original_bytes = serde_json::to_vec(record).unwrap();
@@ -165,13 +165,14 @@ fn every_analytical_stream_has_one_complete_bounded_schema_and_checkpoints_stay_
 #[test]
 fn native_activity_keeps_owner_generations_separate_counters_and_bounded_utf8_sql_references() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
-    let mut activity = culprit_core::evidence::test_support::activity_observation(DefinitionPayload::sql_with_grammar(
-        &format!(
-            "{} WHERE token='private-activity-value';",
-            culprit_core::evidence::test_support::short_unicode_select()
-        ),
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
-    ));
+    let mut activity =
+        culprit_workspace::capture_fixtures::activity::activity_observation(DefinitionPayload::sql_with_grammar(
+            &format!(
+                "{} WHERE token='private-activity-value';",
+                culprit_workspace::capture_fixtures::compilation_definitions::short_unicode_select()
+            ),
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        ));
     activity
         .wait
         .as_mut()
@@ -204,7 +205,7 @@ fn native_activity_keeps_owner_generations_separate_counters_and_bounded_utf8_sq
 
 #[test]
 fn activity_facts_keep_unknowns_and_native_statement_identity_without_copying_full_sql_into_projection() {
-    let (source, records) = culprit_core::evidence::test_support::activity_evidence_cases().remove(0);
+    let (source, records) = culprit_workspace::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let TelemetryRecord::Activity(native) = &records[0] else { panic!() };
     let prepared = input(&records[0]);
     let projection = wire(schema::activity::observations(&[]).unwrap(), &prepared);
@@ -224,9 +225,10 @@ fn activity_facts_keep_unknowns_and_native_statement_identity_without_copying_fu
 
 #[test]
 fn activity_lock_wait_verdict_projects_unknown_and_native_negative_separately() {
-    let mut activity = culprit_core::evidence::test_support::activity_observation(DefinitionPayload::Unavailable {
-        reason: PayloadUnavailable::NotCollected,
-    });
+    let mut activity =
+        culprit_workspace::capture_fixtures::activity::activity_observation(DefinitionPayload::Unavailable {
+            reason: PayloadUnavailable::NotCollected,
+        });
     for verdict in [None, Some(false), Some(true)] {
         activity.waiting_on_lock = verdict;
         let projected = input(&TelemetryRecord::from(activity.clone()));

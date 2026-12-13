@@ -1,10 +1,10 @@
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_workspace::capture_fixtures::instance_resources::InstanceResourceCase;
 use std::sync::atomic::Ordering;
-use test_support::InstanceResourceCase;
 
 async fn collected(case: InstanceResourceCase) -> (Fixture, CollectionDescription, Vec<TelemetryRecord>) {
-    collected_original(test_support::instance_resource_evidence(case)).await
+    collected_original(culprit_workspace::capture_fixtures::instance_resources::instance_resource_evidence(case)).await
 }
 
 async fn collected_original(
@@ -32,7 +32,7 @@ async fn collected_sealed_restarted_published_instance_points_preserve_exact_nat
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &rows);
+        culprit_workspace::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
         assert!(capture.is_read_complete());
         assert!(capture.source().target.database().is_none());
         assert_eq!(capture.source().partition, source.partition);
@@ -111,8 +111,11 @@ async fn changed_point_clock_population_flag_exact_value_or_null_cannot_borrow_a
 
 #[tokio::test]
 async fn process_cpu_counter_sets_replay_original_nullable_totals_source_clock_and_process_without_recovery() {
-    for case in test_support::ProcessCpuCase::ALL {
-        let (fixture, source, rows) = collected_original(test_support::instance_resource_cpu_evidence(case)).await;
+    for case in culprit_workspace::capture_fixtures::instance_resources::ProcessCpuCase::ALL {
+        let (fixture, source, rows) = collected_original(
+            culprit_workspace::capture_fixtures::instance_resources::instance_resource_cpu_evidence(case),
+        )
+        .await;
         fixture.replies(vec![fixture.rows.clone()]);
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         let capture = fixture
@@ -120,7 +123,7 @@ async fn process_cpu_counter_sets_replay_original_nullable_totals_source_clock_a
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &rows);
+        culprit_workspace::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
         assert!(capture.is_read_complete());
         assert_eq!(capture.source(), &source);
         let context = source.snapshot_read_context().unwrap();
@@ -131,16 +134,19 @@ async fn process_cpu_counter_sets_replay_original_nullable_totals_source_clock_a
             {
                 let point = MssqlProcessCpuPoint::from_original(sample, &context).unwrap();
                 assert_eq!(point.observed_at(), "2020-01-01T12:00:00.5Z");
-                if case == test_support::ProcessCpuCase::Null {
+                if case == culprit_workspace::capture_fixtures::instance_resources::ProcessCpuCase::Null {
                     assert!(point.user_ms().is_none() && point.kernel_ms().is_none());
                 }
-                if case == test_support::ProcessCpuCase::Exact {
+                if case == culprit_workspace::capture_fixtures::instance_resources::ProcessCpuCase::Exact {
                     assert_eq!(point.user_ms(), Some("9007199254740993"));
                 }
                 points += 1;
             }
         }
-        assert_eq!(points, usize::from(case != test_support::ProcessCpuCase::Denied));
+        assert_eq!(
+            points,
+            usize::from(case != culprit_workspace::capture_fixtures::instance_resources::ProcessCpuCase::Denied)
+        );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
         assert_eq!(capture.metrics().recovery_objects, 0);
     }
@@ -151,9 +157,13 @@ async fn individual_schedulers_replay_the_same_original_identity_nullable_fields
     // A real caller may choose a smaller ordinal page. Fixed fake replies must fit both reader row and
     // byte admission; a default250-row chunk is not an authoritative byte-admitted window for these rows.
     let read_budget = EvidenceReadBudget { page_rows: 3, ..EvidenceReadBudget::default() };
-    for case in test_support::SchedulerCase::ALL {
-        let (fixture, source, rows) =
-            collected_original(test_support::instance_resource_scheduler_evidence(case)).await;
+    for case in culprit_workspace::capture_fixtures::instance_resources::schedulers::SchedulerCase::ALL {
+        let (fixture, source, rows) = collected_original(
+            culprit_workspace::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence(
+                case,
+            ),
+        )
+        .await;
         fixture.replies(fixture.rows.chunks(read_budget.page_rows as usize).map(|rows| rows.to_vec()).collect());
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         let capture = fixture
@@ -161,7 +171,7 @@ async fn individual_schedulers_replay_the_same_original_identity_nullable_fields
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], read_budget, None)
             .await
             .unwrap_or_else(|error| panic!("{case:?}: {error:?}"));
-        test_support::assert_operational_capture(&capture, &source, &rows);
+        culprit_workspace::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
         assert!(capture.is_read_complete());
         let expected_pages = rows.len().div_ceil(read_budget.page_rows as usize) as u32;
         assert_eq!(capture.metrics().pages, expected_pages, "{case:?}");
@@ -208,9 +218,11 @@ async fn changed_scheduler_identity_status_null_or_exact_counter_cannot_borrow_i
         ("/counters/0/value/value", json!("3")),
         ("/properties/native_null_columns", json!("[\"current_tasks_count\"]")),
     ] {
-        let (fixture, _, _) = collected_original(test_support::instance_resource_scheduler_evidence(
-            test_support::SchedulerCase::NativeNull,
-        ))
+        let (fixture, _, _) = collected_original(
+            culprit_workspace::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence(
+                culprit_workspace::capture_fixtures::instance_resources::schedulers::SchedulerCase::NativeNull,
+            ),
+        )
         .await;
         let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
         let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
@@ -239,8 +251,9 @@ async fn changed_scheduler_identity_status_null_or_exact_counter_cannot_borrow_i
 
 #[tokio::test]
 async fn original_numa_node_fields_replay_from_the_same_canonical_store_source_without_recovery() {
-    for case in test_support::NumaNodeCase::ALL {
-        let (fixture, source, rows) = collected_original(test_support::numa_node_evidence(case)).await;
+    for case in culprit_workspace::capture_fixtures::numa_nodes::NumaNodeCase::ALL {
+        let (fixture, source, rows) =
+            collected_original(culprit_workspace::capture_fixtures::numa_nodes::numa_node_evidence(case)).await;
         let read_budget = EvidenceReadBudget { page_rows: 3, ..EvidenceReadBudget::default() };
         fixture.replies(fixture.rows.chunks(read_budget.page_rows as usize).map(<[_]>::to_vec).collect());
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
@@ -249,7 +262,7 @@ async fn original_numa_node_fields_replay_from_the_same_canonical_store_source_w
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], read_budget, None)
             .await
             .unwrap_or_else(|error| panic!("{case:?}: {error}"));
-        test_support::assert_operational_capture(&capture, &source, &rows);
+        culprit_workspace::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
         assert_eq!(capture.source().partition, source.partition);
         assert_eq!(capture.metrics().recovery_objects, 0);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
@@ -261,8 +274,14 @@ async fn original_numa_node_fields_replay_from_the_same_canonical_store_source_w
 
 #[tokio::test]
 async fn boxed_cpu_profiles_preserve_all_three_original_families_exact_pool_counters_and_ring_properties() {
-    for case in test_support::ProcessCpuIntervalCase::ALL {
-        for (source, rows) in test_support::process_cpu_interval_evidence(case) {
+    for case in
+        culprit_workspace::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::ALL
+    {
+        for (source, rows) in
+            culprit_workspace::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_evidence(
+                case,
+            )
+        {
             let (fixture, source, rows) = collected_original((source, rows)).await;
             fixture.replies(if fixture.rows.is_empty() { vec![] } else { vec![fixture.rows.clone()] });
             let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
@@ -276,8 +295,8 @@ async fn boxed_cpu_profiles_preserve_all_three_original_families_exact_pool_coun
                 )
                 .await
                 .unwrap();
-            test_support::assert_operational_capture(&capture, &source, &rows);
-            test_support::assert_process_cpu_history_capture(&capture, case);
+            culprit_workspace::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
+            culprit_workspace::capture_fixtures::instance_resources::process_cpu_profile::assert_process_cpu_history_capture(&capture, case);
             assert!(capture.is_read_complete());
             assert_eq!(
                 capture.source().observation.snapshot().unwrap().dataset,

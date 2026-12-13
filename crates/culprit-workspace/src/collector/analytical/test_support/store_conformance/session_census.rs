@@ -1,11 +1,11 @@
 use super::*;
+use crate::capture_fixtures::session_census::SessionCensusCase;
 use std::sync::atomic::Ordering;
-use test_support::SessionCensusCase;
 
 async fn collected<H: StoreEvidenceHarness>(
     case: SessionCensusCase,
 ) -> (Fixture, CollectionDescription, Vec<TelemetryRecord>) {
-    let (source, rows) = test_support::session_census_evidence(case);
+    let (source, rows) = crate::capture_fixtures::session_census::session_census_evidence(case);
     collected_original::<H>(source, rows).await
 }
 async fn collected_original<H: StoreEvidenceHarness>(
@@ -25,10 +25,12 @@ async fn collected_original<H: StoreEvidenceHarness>(
 pub async fn collected_sealed_restarted_published_census_retains_native_session_request_relationships_and_exact_fields<
     H: StoreEvidenceHarness,
 >() {
-    let cases = SessionCensusCase::ALL
-        .into_iter()
-        .map(test_support::session_census_evidence)
-        .chain(test_support::RecentClientCase::ALL.into_iter().map(test_support::recent_client_evidence));
+    let cases =
+        SessionCensusCase::ALL.into_iter().map(crate::capture_fixtures::session_census::session_census_evidence).chain(
+            crate::capture_fixtures::session_census::recent::RecentClientCase::ALL
+                .into_iter()
+                .map(crate::capture_fixtures::session_census::recent::recent_client_evidence),
+        );
     for (source, rows) in cases {
         let (fixture, source, rows) = collected_original::<H>(source, rows).await;
         fixture.replies(if fixture.rows.is_empty() { vec![] } else { vec![fixture.rows.clone()] });
@@ -38,7 +40,7 @@ pub async fn collected_sealed_restarted_published_census_retains_native_session_
             .read_capture(&fixture.range, &[EvidenceFamily::ActivityObservations], EvidenceReadBudget::default(), None)
             .await
             .unwrap();
-        test_support::assert_activity_capture(&capture, &source, &rows);
+        crate::capture_fixtures::activity::assert_activity_capture(&capture, &source, &rows);
         assert!(capture.is_read_complete());
         assert_eq!(capture.captured_rows(TelemetryStream::ActivityObservations), Some(rows.len() as u32));
         for (actual, native) in capture.records().iter().zip(&rows) {

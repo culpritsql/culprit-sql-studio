@@ -1,8 +1,8 @@
 use super::*;
+use crate::capture_fixtures::page_writers::{PageWriterCase, page_writer_evidence};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
 use std::sync::atomic::Ordering;
-use test_support::{PageWriterCase, page_writer_evidence};
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
@@ -23,7 +23,7 @@ pub async fn page_writer_preview_withholds_relationships_until_the_exact_selecte
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
         if !has_plan(&records) {
-            test_support::assert_operational_capture(&preview, &source, &records);
+            crate::capture_fixtures::assert_operational_capture(&preview, &source, &records);
             assert_eq!(preview.metrics().recovery_objects, 0);
             continue;
         }
@@ -37,7 +37,7 @@ pub async fn page_writer_preview_withholds_relationships_until_the_exact_selecte
         *fixture.recovery.fault.lock().unwrap() = Fault::None;
         fixture.replies(vec![physical]);
         let capture = read(&fixture, true).await.unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().recovery_objects, 1);
         assert_eq!(capture.metrics().recovery_bytes, fixture.range.manifest().batches[0].bytes);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, 1);

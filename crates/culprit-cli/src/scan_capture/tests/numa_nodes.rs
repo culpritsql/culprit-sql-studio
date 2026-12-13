@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::NumaNodeCase;
-use culprit_core::evidence::test_support::numa_node_evidence;
+use culprit_workspace::capture_fixtures::numa_nodes::NumaNodeCase;
+use culprit_workspace::capture_fixtures::numa_nodes::numa_node_evidence;
 #[tokio::test]
 async fn selected_native_node_original_survives_real_cli_save_offline_replay_and_share_withdrawal() {
     let (source, rows) = numa_node_evidence(NumaNodeCase::PartialMemory);

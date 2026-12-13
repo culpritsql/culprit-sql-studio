@@ -141,7 +141,8 @@ fn human_incident_output_keeps_victim_candidate_and_culprit_fields_distinct_and_
 
 fn analysis_context(report: &culprit_core::IncidentReadReport) -> culprit_core::IncidentAnalysisContext {
     use culprit_core::*;
-    let (_, mut diagnosis) = culprit_core::evidence::test_support::derived_diagnosis_output(false, false);
+    let (_, mut diagnosis) =
+        culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     let description = &mut diagnosis.description;
     description.input_read_complete = false;
     description.context_issues =

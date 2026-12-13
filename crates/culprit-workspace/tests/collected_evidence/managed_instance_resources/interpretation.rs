@@ -1,7 +1,7 @@
 use culprit_core::analysis::managed_instance_resources::{ManagedInstanceResourceEvidence, explain};
-use culprit_core::evidence::test_support::ManagedInstanceResourceCase;
-use culprit_core::evidence::test_support::managed_instance_resource_case;
 use culprit_core::{SourceState, t, telemetry::*};
+use culprit_workspace::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
+use culprit_workspace::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
 fn rows(records: Vec<TelemetryRecord>) -> Vec<MssqlManagedInstanceResourceSample> {
     records
         .into_iter()

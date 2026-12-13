@@ -2,10 +2,10 @@
 use super::*;
 use culprit_admission::SourceGate;
 use culprit_core::engine_ids;
-use culprit_core::evidence::test_support::cached_runtime_evidence_cases;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{CompletedSpillState, DatabaseLocation, SourceState, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::capture_fixtures::cached_runtime::cached_runtime_evidence_cases;
 use culprit_workspace::collector::capture;
 use culprit_workspace::collector::capture::SourceFactory;
 use culprit_workspace::collector::outbox::CompletedCaptureBudget;
@@ -648,11 +648,14 @@ async fn ordinary_scans_do_not_read_or_attach_existing_local_captures() {
 
 #[tokio::test]
 async fn captured_evidence_rejects_unadmitted_or_mismatched_engine_before_opening_provider() {
-    use culprit_core::evidence::test_support::{
-        FullTextPopulationCase, GaleraCase, GroupReplicationCase, MemoryClerkCase, TableMemoryCase,
-        TempdbMetadataMemoryCase, full_text_population_evidence, galera_evidence, group_replication_evidence,
-        hyperscale_log_component_evidence_cases, memory_clerk_evidence, table_memory_evidence,
-        tempdb_metadata_memory_evidence,
+    use culprit_workspace::capture_fixtures::{
+        full_text_populations::{FullTextPopulationCase, full_text_population_evidence},
+        galera::{GaleraCase, galera_evidence},
+        group_replication::{GroupReplicationCase, group_replication_evidence},
+        hyperscale_log_components::hyperscale_log_component_evidence_cases,
+        memory_clerks::{MemoryClerkCase, memory_clerk_evidence},
+        table_memory::{TableMemoryCase, table_memory_evidence},
+        tempdb_metadata_memory::{TempdbMetadataMemoryCase, tempdb_metadata_memory_evidence},
     };
     use culprit_workspace::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 

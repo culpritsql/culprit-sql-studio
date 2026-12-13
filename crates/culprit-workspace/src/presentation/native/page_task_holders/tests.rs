@@ -1,7 +1,7 @@
 use super::super::statement::preview as sql_preview;
 use super::*;
-use culprit_core::evidence::test_support::PageTaskHolderCase;
-use culprit_core::evidence::test_support::page_task_holder_evidence;
+use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
+use crate::capture_fixtures::page_task_holders::page_task_holder_evidence;
 use culprit_core::{SourceOutcome, telemetry::*};
 use culprit_model::i18n::ReportText;
 

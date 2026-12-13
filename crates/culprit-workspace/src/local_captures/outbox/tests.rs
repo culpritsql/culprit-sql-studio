@@ -8,8 +8,8 @@ mod table_full_text;
 mod table_memory;
 mod tempdb_metadata_memory;
 use super::*;
+use crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
 use crate::collector::analytical::test_support::LocalCaptureFixture;
-use culprit_core::evidence::test_support::page_server_read_evidence_cases;
 use culprit_core::{ErrorDetail, limits::OperationGuard, query_store_statement_report::QueryStoreStatementBinding};
 mod snapshots;
 

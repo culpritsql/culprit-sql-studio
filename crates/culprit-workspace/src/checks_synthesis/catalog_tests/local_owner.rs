@@ -4,7 +4,7 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 
 async fn primary(known_role: bool) -> EvidenceCapture {
-    let (mut source, records) = test_support::replica_activity_evidence_cases().remove(0);
+    let (mut source, records) = crate::capture_fixtures::source_partitions::replica_activity_evidence_cases().remove(0);
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { panic!() };
     member.kind = SharedResourceKind::Instance;
     let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut source.observation else {

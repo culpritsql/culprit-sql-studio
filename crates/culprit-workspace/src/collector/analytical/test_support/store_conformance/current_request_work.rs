@@ -8,7 +8,7 @@ const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn exact_native_current_work_and_immutable_focus_round_trip_without_opening_payloads<
     H: StoreEvidenceHarness,
 >() {
-    let cases = test_support::current_request_work_evidence_cases();
+    let cases = crate::capture_fixtures::current_request_work::current_request_work_evidence_cases();
     assert_eq!(cases.len(), 13);
     for (source, records) in cases {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
@@ -33,7 +33,9 @@ pub async fn exact_native_current_work_and_immutable_focus_round_trip_without_op
                 EvidenceGapReason::DetailInRecovery | EvidenceGapReason::NativeRepresentationRequired
             ));
         } else {
-            test_support::assert_current_request_work_capture(&capture, &source, &records);
+            crate::capture_fixtures::current_request_work::assert_current_request_work_capture(
+                &capture, &source, &records,
+            );
         }
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     }
@@ -42,13 +44,14 @@ pub async fn exact_native_current_work_and_immutable_focus_round_trip_without_op
 pub async fn full_selected_sql_hydrates_once_but_a_missing_warehouse_point_is_not_resurrected<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::current_request_work_evidence_cases().pop().unwrap();
+    let (source, records) =
+        crate::capture_fixtures::current_request_work::current_request_work_evidence_cases().pop().unwrap();
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     fixture.replies(vec![fixture.rows.clone()]);
     let capture = read(&fixture, true).await.unwrap();
-    test_support::assert_current_request_work_capture(&capture, &source, &records);
+    crate::capture_fixtures::current_request_work::assert_current_request_work_capture(&capture, &source, &records);
     assert_eq!(capture.metrics().recovery_objects, 1);
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, 1);
     assert_eq!(capture.capture_manifest_sha256(), fixture.range.manifest().capture_manifest_sha256);
@@ -64,7 +67,8 @@ pub async fn full_selected_sql_hydrates_once_but_a_missing_warehouse_point_is_no
 pub async fn actor_event_stage_parent_scope_and_exact_counter_tampering_fail_before_payload_recovery<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::current_request_work_evidence_cases().remove(0);
+    let (source, records) =
+        crate::capture_fixtures::current_request_work::current_request_work_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
     let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
@@ -124,7 +128,8 @@ pub async fn changed_public_focus_membership_role_or_count_cannot_replace_the_au
         ("/observation/data/database_writable", json!(false)),
         ("/observation/data/snapshot/records", json!(0)),
     ] {
-        let (source, records) = test_support::current_request_work_evidence_cases().remove(0);
+        let (source, records) =
+            crate::capture_fixtures::current_request_work::current_request_work_evidence_cases().remove(0);
         let mut fixture = Fixture::new::<H>(source, records).await;
         let column = fixture
             .catalog
@@ -150,7 +155,8 @@ pub async fn changed_public_focus_membership_role_or_count_cannot_replace_the_au
 pub async fn corrupt_truncated_or_late_failing_native_payloads_never_release_a_repaired_point<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::current_request_work_evidence_cases().pop().unwrap();
+    let (source, records) =
+        crate::capture_fixtures::current_request_work::current_request_work_evidence_cases().pop().unwrap();
     let fixture = Fixture::new::<H>(source, records).await;
     for fault in [Fault::Corrupt, Fault::Truncate, Fault::LateError] {
         *fixture.recovery.fault.lock().unwrap() = fault;
@@ -177,7 +183,9 @@ async fn read(fixture: &Fixture, recovery: bool) -> culprit_model::Result<Eviden
 }
 
 pub async fn postgres_copy_uses_the_same_operational_projection_recovery_and_gap_contract<H: StoreEvidenceHarness>() {
-    for (source, records) in test_support::postgres_copy_evidence_cases() {
+    for (source, records) in
+        crate::capture_fixtures::current_request_work::postgres_copy::postgres_copy_evidence_cases()
+    {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(vec![fixture.rows.clone()]);
@@ -198,11 +206,15 @@ pub async fn postgres_copy_uses_the_same_operational_projection_recovery_and_gap
             *fixture.recovery.fault.lock().unwrap() = Fault::None;
             fixture.replies(vec![fixture.rows.clone()]);
             let hydrated = read(&fixture, true).await.unwrap();
-            test_support::assert_current_request_work_capture(&hydrated, &source, &records);
+            crate::capture_fixtures::current_request_work::assert_current_request_work_capture(
+                &hydrated, &source, &records,
+            );
             assert_eq!(hydrated.metrics().recovery_objects, 1);
             assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, 1);
         } else {
-            test_support::assert_current_request_work_capture(&preview, &source, &records);
+            crate::capture_fixtures::current_request_work::assert_current_request_work_capture(
+                &preview, &source, &records,
+            );
         }
         if !records.is_empty() {
             let before_missing = fixture.recovery.object_reads.load(Ordering::SeqCst);
@@ -223,7 +235,8 @@ pub async fn postgres_copy_uses_the_same_operational_projection_recovery_and_gap
 pub async fn copy_native_kind_and_exact_counters_cannot_be_replaced_before_authenticated_recovery<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::postgres_copy_evidence_cases().remove(0);
+    let (source, records) =
+        crate::capture_fixtures::current_request_work::postgres_copy::postgres_copy_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
     let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
@@ -262,7 +275,8 @@ pub async fn public_copy_profile_is_explicit_authenticated_semantics_even_withou
     H: StoreEvidenceHarness,
 >() {
     for replacement in [None, Some("unknown-profile"), Some("mysql-statement-event")] {
-        let (source, records) = test_support::postgres_copy_evidence_cases().remove(0);
+        let (source, records) =
+            crate::capture_fixtures::current_request_work::postgres_copy::postgres_copy_evidence_cases().remove(0);
         let mut fixture = Fixture::new::<H>(source, records).await;
         let column = fixture
             .catalog
@@ -294,21 +308,23 @@ pub async fn public_copy_profile_is_explicit_authenticated_semantics_even_withou
 pub async fn mssql_current_request_and_cache_generation_share_the_canonical_reader_without_public_repair<
     H: StoreEvidenceHarness,
 >() {
-    for (source, records) in test_support::mssql_current_work_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::current_request_work::mssql::mssql_current_work_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(vec![fixture.rows.clone()]);
         let capture = read(&fixture, false).await.unwrap();
-        test_support::assert_current_request_work_capture(&capture, &source, &records);
+        crate::capture_fixtures::current_request_work::assert_current_request_work_capture(&capture, &source, &records);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
         assert!(!serde_json::to_string(&fixture.publication).unwrap().contains("private-current-request-secret"));
     }
-    let (source, records) = test_support::mssql_current_work_evidence(test_support::MssqlWorkCase::Observed);
+    let (source, records) = crate::capture_fixtures::current_request_work::mssql::mssql_current_work_evidence(
+        crate::capture_fixtures::current_request_work::mssql::MssqlWorkCase::Observed,
+    );
     let fixture = Fixture::new::<H>(source, records).await;
     let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let details = schema.columns().iter().position(|c| c.name == "Details").unwrap();
-    for (pointer, value) in test_support::mssql_current_work_tamper_cases() {
+    for (pointer, value) in crate::capture_fixtures::current_request_work::mssql::mssql_current_work_tamper_cases() {
         let mut rows = fixture.rows.clone();
         let mut body: Value = serde_json::from_str(rows[0][details].as_str().unwrap()).unwrap();
         *body.pointer_mut(pointer).unwrap() = value;
@@ -326,7 +342,9 @@ pub async fn mssql_current_request_and_cache_generation_share_the_canonical_read
 pub async fn current_execution_profile_uses_same_canonical_eof_reader_and_preserves_unknowns_without_public_authority<
     H: StoreEvidenceHarness,
 >() {
-    for (source, records) in test_support::current_execution_profile_evidence_cases() {
+    for (source, records) in
+        crate::capture_fixtures::current_execution_profile::current_execution_profile_evidence_cases()
+    {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(vec![fixture.rows.clone()]);
@@ -340,7 +358,9 @@ pub async fn current_execution_profile_uses_same_canonical_eof_reader_and_preser
         *fixture.recovery.fault.lock().unwrap() = Fault::None;
         fixture.replies(vec![fixture.rows.clone()]);
         let original = read(&fixture, true).await.unwrap();
-        test_support::assert_current_execution_profile_capture(&original, &source, &records);
+        crate::capture_fixtures::current_execution_profile::assert_current_execution_profile_capture(
+            &original, &source, &records,
+        );
         assert_eq!(original.metrics().recovery_objects, 1);
         fixture.replies(vec![vec![]]);
         let missing = read(&fixture, true).await.unwrap();
@@ -351,7 +371,8 @@ pub async fn current_execution_profile_uses_same_canonical_eof_reader_and_preser
 pub async fn public_profile_counter_plan_or_focus_tamper_refuses_before_recovery_and_never_repairs_originals<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::current_execution_profile_evidence_cases().remove(0);
+    let (source, records) =
+        crate::capture_fixtures::current_execution_profile::current_execution_profile_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
     let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
@@ -378,9 +399,9 @@ pub async fn public_profile_counter_plan_or_focus_tamper_refuses_before_recovery
 }
 
 pub async fn clickhouse_process_work_keeps_its_original_request_and_exact_counters<H: StoreEvidenceHarness>() {
-    let (source, records) = test_support::clickhouse_current_request_work_evidence();
+    let (source, records) = crate::capture_fixtures::current_request_work::clickhouse_current_request_work_evidence();
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     fixture.replies(vec![fixture.rows.clone()]);
     let capture = read(&fixture, false).await.unwrap();
-    test_support::assert_current_request_work_capture(&capture, &source, &records);
+    crate::capture_fixtures::current_request_work::assert_current_request_work_capture(&capture, &source, &records);
 }

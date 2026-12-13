@@ -1,8 +1,8 @@
 //! A failed run and its current policy definition keep separate clocks and original row receipts.
 use super::*;
+use crate::capture_fixtures::jobs::{JobsCase, jobs_evidence};
 use culprit_core::evidence::NativeProjection;
 use culprit_evidence::original_projection::OriginalProjection;
-use test_support::{JobsCase, jobs_evidence};
 
 async fn policy_incident(case: JobsCase, schema: &str, duplicate: bool) -> explanations::Explanation {
     let (mut source, mut records) = jobs_evidence(case);

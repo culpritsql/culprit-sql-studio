@@ -1,8 +1,10 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
+use culprit_workspace::capture_fixtures::object_definitions::page_server_io::{
+    PageServerIoCase as Case, page_server_io_evidence,
+};
 use std::sync::atomic::Ordering;
-use test_support::{PageServerIoCase as Case, page_server_io_evidence};
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 
@@ -18,7 +20,9 @@ async fn page_server_native_xml_replays_original_scope_identity_and_unknowns_aft
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens, "{case:?}");
         assert_eq!(preview.source(), &source);
         if matches!(case, Case::SourceUnavailable | Case::PayloadUnavailable) {
-            test_support::assert_object_definition_capture(&preview, &source, &records);
+            culprit_workspace::capture_fixtures::object_definitions::assert_object_definition_capture(
+                &preview, &source, &records,
+            );
             assert_eq!(preview.metrics().recovery_objects, 0);
             continue;
         }
@@ -28,7 +32,9 @@ async fn page_server_native_xml_replays_original_scope_identity_and_unknowns_aft
         *fixture.recovery.fault.lock().unwrap() = Fault::None;
         fixture.replies(vec![fixture.rows.clone()]);
         let capture = read(&fixture, true).await.unwrap();
-        test_support::assert_object_definition_capture(&capture, &source, &records);
+        culprit_workspace::capture_fixtures::object_definitions::assert_object_definition_capture(
+            &capture, &source, &records,
+        );
         assert_eq!(capture.metrics().recovery_objects, 1);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, 1);
         assert_eq!(capture.capture_manifest_sha256(), fixture.range.manifest().capture_manifest_sha256);

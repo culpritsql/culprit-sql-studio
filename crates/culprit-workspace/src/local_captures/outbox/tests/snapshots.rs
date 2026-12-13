@@ -1,8 +1,17 @@
 use super::*;
 mod change_feed;
+use crate::capture_fixtures::{
+    change_feed::{ChangeFeedCase, change_feed_evidence},
+    database_properties::{DatabasePropertiesCase, database_properties_evidence},
+    performance_counters::{
+        PerformanceCounterCase,
+        database::{DatabasePerformanceCounterCase, database_performance_counter_evidence},
+        performance_counter_evidence,
+    },
+    storage::{StorageCase, file_summary::assert_storage_file_summary, storage_evidence},
+};
 use crate::collector::analytical::test_support::local_snapshot_evidence_cases;
 use culprit_core::SourceState;
-use culprit_core::evidence::test_support::*;
 
 pub(super) fn originals(kind: LocalCaptureAnalysisKind) -> (CollectionDescription, Vec<TelemetryRecord>) {
     // Recorded through the selected SQLite provider by the file-catalog integration test.

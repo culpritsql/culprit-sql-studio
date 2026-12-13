@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::BlockingCase;
-use culprit_core::evidence::test_support::blocking_evidence;
+use crate::capture_fixtures::blocking::BlockingCase;
+use crate::capture_fixtures::blocking::blocking_evidence;
 use culprit_core::{SourceState, telemetry::*};
 
 fn report(case: BlockingCase) -> BlockingReport {
@@ -133,8 +133,8 @@ fn actual_archive_row_loss_and_native_unavailability_remain_unknown_with_indepen
 
 #[test]
 fn typed_native_queue_words_reach_the_existing_blocking_output_without_acquiring_sql_or_action_authority() {
-    let (source, records) = culprit_core::evidence::test_support::metadata_queue_evidence(
-        culprit_core::evidence::test_support::MetadataQueueCase::Observed,
+    let (source, records) = crate::capture_fixtures::metadata_queue::metadata_queue_evidence(
+        crate::capture_fixtures::metadata_queue::MetadataQueueCase::Observed,
     );
     let rows = records
         .iter()
@@ -165,8 +165,8 @@ fn typed_native_queue_words_reach_the_existing_blocking_output_without_acquiring
 
 #[test]
 fn output_blocking_words_keep_native_owner_and_acquiring_statement_limits_for_same_corpus() {
-    use culprit_core::evidence::test_support::OutputBlockingCaseFixture as Case;
-    use culprit_core::evidence::test_support::output_blocking_fixture;
+    use crate::capture_fixtures::output_blocking::OutputBlockingCaseFixture as Case;
+    use crate::capture_fixtures::output_blocking::output_blocking_fixture;
     for case in [Case::Mssql, Case::PgRelation, Case::Mars, Case::UnknownRoster] {
         let fixture = output_blocking_fixture(case);
         let rows = fixture
@@ -196,8 +196,8 @@ fn output_blocking_words_keep_native_owner_and_acquiring_statement_limits_for_sa
 
 #[test]
 fn same_object_ticket_candidates_reach_existing_output_with_the_native_pending_edge_and_sql_limits() {
-    use culprit_core::evidence::test_support::MetadataLockContextCase;
-    use culprit_core::evidence::test_support::metadata_lock_context_evidence;
+    use crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase;
+    use crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence;
     for case in [MetadataLockContextCase::Mysql, MetadataLockContextCase::Mariadb, MetadataLockContextCase::Prefix] {
         let (source, records) = metadata_lock_context_evidence(case);
         let rows = records

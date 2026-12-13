@@ -6,7 +6,7 @@ use culprit_core::telemetry::{StatementReferencesExt, digest};
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 
 async fn long_sql() -> (Fixture, WarehouseArtifactQuery, String) {
-    let (source, mut rows) = culprit_core::evidence::test_support::window::case(6, Some("artifact-native-epoch"));
+    let (source, mut rows) = crate::capture_fixtures::window::case(6, Some("artifact-native-epoch"));
     let sql =
         format!("SELECT {} FROM orders", (0..350).map(|index| format!("field_é{index}")).collect::<Vec<_>>().join(","));
     let definition = rows
@@ -216,7 +216,7 @@ async fn artifact_whole_object_budget_and_cancellation_keep_the_same_existing_ow
 
 #[test]
 fn native_definition_binding_preserves_scope_parent_incarnation_and_independent_cache_meaning() {
-    let (source, rows) = culprit_core::evidence::test_support::window::case(6, Some("native-binding-epoch"));
+    let (source, rows) = crate::capture_fixtures::window::case(6, Some("native-binding-epoch"));
     let key = rows.iter().find_map(|row| row.measurement_key()).unwrap();
     let query = rows
         .iter()
@@ -282,7 +282,7 @@ async fn a_missing_original_stays_partial_and_manifest_tampering_never_publishes
     // Move the authoritative head through the real archive writer first. A missing NON-head exact index
     // now cannot establish this original as committed; a valid neighboring capture is not a substitute.
     let (fixture, query, _) = long_sql().await;
-    let (source, rows) = culprit_core::evidence::test_support::window::case(7, Some("artifact-native-epoch"));
+    let (source, rows) = crate::capture_fixtures::window::case(7, Some("artifact-native-epoch"));
     let neighbor = fixture.append_capture(source, rows, 100_001).await;
     assert_ne!(neighbor.manifest().capture, query.references[0].capture);
     fixture.objects.remove_range_index(&fixture.request.range_id);

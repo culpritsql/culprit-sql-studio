@@ -1,9 +1,9 @@
 //! The actual shared Operational acquisition shape reaches a normal saved report through the existing owners.
 use super::*;
 use culprit_core::Report;
-use culprit_core::evidence::test_support::MemoryClerkCase;
-use culprit_core::evidence::test_support::memory_clerk_evidence;
 use culprit_workspace::LocalMemoryClerks;
+use culprit_workspace::capture_fixtures::memory_clerks::MemoryClerkCase;
+use culprit_workspace::capture_fixtures::memory_clerks::memory_clerk_evidence;
 
 async fn capture(partial: bool) -> Captured {
     let (mut source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);

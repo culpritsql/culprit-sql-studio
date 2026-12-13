@@ -3,7 +3,7 @@ use super::*;
 pub async fn actual_replica_members_epochs_roles_and_unknown_partial_points_round_trip_without_changing_the_database<
     H: StoreEvidenceHarness,
 >() {
-    let cases = test_support::replica_activity_evidence_cases();
+    let cases = crate::capture_fixtures::source_partitions::replica_activity_evidence_cases();
     let (first, _) = &cases[0];
     for (index, (source, records)) in cases.iter().enumerate() {
         assert_eq!(source.target.telemetry_id().unwrap(), first.target.telemetry_id().unwrap());
@@ -27,7 +27,7 @@ pub async fn actual_replica_members_epochs_roles_and_unknown_partial_points_roun
             )
             .await
             .unwrap();
-        test_support::assert_replica_activity_capture(&capture, source, records);
+        crate::capture_fixtures::source_partitions::assert_replica_activity_capture(&capture, source, records);
         let schema = fixture.catalog.get(TelemetryStream::ActivityObservations).unwrap();
         let logical = schema.columns().iter().position(|column| column.name == "LogicalSourceId").unwrap();
         assert!(fixture.rows.iter().all(|row| row[logical] == json!(source.logical_source_id().unwrap())));
@@ -40,7 +40,7 @@ pub async fn replicated_history_uses_the_same_native_rows_across_read_members_an
     H: StoreEvidenceHarness,
 >() {
     let mut expected = None;
-    for (source, records) in test_support::replicated_history_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::source_partitions::replicated_history_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let families = [
             EvidenceFamily::QueryDefinitions,
@@ -63,7 +63,7 @@ pub async fn replicated_history_uses_the_same_native_rows_across_read_members_an
         }
         expected = Some((source.logical_source_id().unwrap(), source.captured_range().unwrap().scope_id, ids));
     }
-    let cases = test_support::replica_activity_evidence_cases();
+    let cases = crate::capture_fixtures::source_partitions::replica_activity_evidence_cases();
     let (source, records) = &cases[0];
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let schema = fixture.catalog.get(TelemetryStream::ActivityObservations).unwrap();
@@ -87,7 +87,7 @@ pub async fn replicated_history_uses_the_same_native_rows_across_read_members_an
 pub async fn readable_member_activity_and_all_cache_families_replay_separate_native_populations<
     H: StoreEvidenceHarness,
 >() {
-    let cases = test_support::replica_workload_evidence_cases();
+    let cases = crate::capture_fixtures::source_partitions::replica_workload_evidence_cases();
     assert_eq!(cases.len(), 8);
     for (index, (source, records)) in cases.iter().enumerate() {
         let family = match records[0].stream() {
@@ -110,7 +110,7 @@ pub async fn readable_member_activity_and_all_cache_families_replay_separate_nat
             .read_capture(&fixture.range, &[family], EvidenceReadBudget { page_rows: 1, ..budget() }, None)
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, source, records);
+        crate::capture_fixtures::assert_operational_capture(&capture, source, records);
         assert!(capture.source().is_partition_qualified());
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     }
@@ -119,8 +119,8 @@ pub async fn readable_member_activity_and_all_cache_families_replay_separate_nat
 pub async fn cdc_native_snapshot_status_progress_errors_and_gaps_round_trip_without_recovery<
     H: StoreEvidenceHarness,
 >() {
-    for case in test_support::CdcCase::ALL {
-        let (source, records) = test_support::cdc_evidence(case);
+    for case in crate::capture_fixtures::cdc::CdcCase::ALL {
+        let (source, records) = crate::capture_fixtures::cdc::cdc_evidence(case);
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         fixture.reply_families(&[EvidenceFamily::OperationalSamples], 1);
         let capture = fixture
@@ -133,7 +133,7 @@ pub async fn cdc_native_snapshot_status_progress_errors_and_gaps_round_trip_with
             )
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert!(capture.is_read_complete());
         assert!(capture.records().iter().all(|row| match &row.row().record {
             TelemetryRecord::Operational(row) => matches!(
@@ -150,8 +150,8 @@ pub async fn cdc_native_snapshot_status_progress_errors_and_gaps_round_trip_with
 pub async fn change_feed_original_availability_progress_errors_and_partial_coverage_round_trip_without_recovery<
     H: StoreEvidenceHarness,
 >() {
-    for case in test_support::ChangeFeedCase::ALL {
-        let (source, records) = test_support::change_feed_evidence(case);
+    for case in crate::capture_fixtures::change_feed::ChangeFeedCase::ALL {
+        let (source, records) = crate::capture_fixtures::change_feed::change_feed_evidence(case);
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         fixture.reply_families(&[EvidenceFamily::OperationalSamples], 1);
         let capture = fixture
@@ -164,7 +164,7 @@ pub async fn change_feed_original_availability_progress_errors_and_partial_cover
             )
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert!(capture.is_read_complete());
         assert!(capture.records().iter().all(|row|matches!(&row.row().record,TelemetryRecord::Operational(row) if matches!(row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlChangeFeed(_)))))));
         assert_eq!(capture.metrics().recovery_objects, 0);
@@ -178,7 +178,9 @@ pub async fn changed_change_feed_task_or_table_group_cannot_borrow_the_original_
         ("/data/value/source_task", json!(255)),
         ("/data/value/table_group_id", json!("20000000-0000-0000-0000-000000000002")),
     ] {
-        let (source, records) = test_support::change_feed_evidence(test_support::ChangeFeedCase::ProgressAndError);
+        let (source, records) = crate::capture_fixtures::change_feed::change_feed_evidence(
+            crate::capture_fixtures::change_feed::ChangeFeedCase::ProgressAndError,
+        );
         let fixture = Fixture::new::<H>(source, records).await;
         let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
         let column = schema.columns().iter().position(|c| c.name == "Details").unwrap();

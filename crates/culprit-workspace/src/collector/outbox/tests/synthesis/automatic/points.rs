@@ -1,8 +1,8 @@
 //! Real canonical capture/Ready/queue paths; controlled native bodies are not source-cost qualification.
 use super::*;
+use crate::capture_fixtures::commit_pipeline::CommitPipelineCase as Case;
+use crate::capture_fixtures::commit_pipeline::commit_pipeline_fixture;
 use culprit_core::engine_ids;
-use culprit_core::evidence::test_support::CommitPipelineCase as Case;
-use culprit_core::evidence::test_support::commit_pipeline_fixture;
 use culprit_core::telemetry::PostgresQuestion;
 
 async fn originals(outbox: &mut Outbox, case: Case) -> Vec<CollectionManifest> {
@@ -340,7 +340,7 @@ async fn a_route_without_a_qualified_native_database_epoch_retains_no_cross_capt
 async fn metadata_point(
     outbox: &mut Outbox,
     root: &Path,
-    original_case: culprit_core::evidence::test_support::TransactionMetadataOriginal,
+    original_case: crate::capture_fixtures::transaction_metadata::TransactionMetadataOriginal,
     mut source: CollectionDescription,
     rows: Vec<TelemetryRecord>,
 ) -> CollectionManifest {
@@ -400,10 +400,10 @@ async fn metadata_point(
 }
 #[tokio::test]
 async fn transaction_metadata_reuses_retained_point_heads_and_frozen_eof_context_without_new_source_work() {
-    use culprit_core::evidence::test_support::TransactionMetadataSlruCase;
-    use culprit_core::evidence::test_support::transaction_metadata_original;
-    use culprit_core::evidence::test_support::transaction_metadata_slru_original;
-    use culprit_core::evidence::test_support::transaction_metadata_slru_pair;
+    use crate::capture_fixtures::transaction_metadata::TransactionMetadataSlruCase;
+    use crate::capture_fixtures::transaction_metadata::transaction_metadata_original;
+    use crate::capture_fixtures::transaction_metadata::transaction_metadata_slru_original;
+    use crate::capture_fixtures::transaction_metadata::transaction_metadata_slru_pair;
     let temporary = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temporary);
     let seen = Arc::new(Mutex::new(vec![]));
@@ -429,9 +429,9 @@ async fn transaction_metadata_reuses_retained_point_heads_and_frozen_eof_context
 }
 #[tokio::test]
 async fn unrelated_commit_wait_does_not_import_transaction_metadata_actor_or_xmin_context() {
-    use culprit_core::evidence::test_support::TransactionMetadataSlruCase;
-    use culprit_core::evidence::test_support::transaction_metadata_original;
-    use culprit_core::evidence::test_support::transaction_metadata_slru_pair;
+    use crate::capture_fixtures::transaction_metadata::TransactionMetadataSlruCase;
+    use crate::capture_fixtures::transaction_metadata::transaction_metadata_original;
+    use crate::capture_fixtures::transaction_metadata::transaction_metadata_slru_pair;
     let temporary = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temporary);
     let seen = Arc::new(Mutex::new(vec![]));
@@ -454,8 +454,8 @@ async fn unrelated_commit_wait_does_not_import_transaction_metadata_actor_or_xmi
 
 #[tokio::test]
 async fn worker_admits_the_authenticated_catalog_rows_before_calling_the_analyzer() {
-    use culprit_core::evidence::test_support::MssqlSchemaCatalogCase;
-    use culprit_core::evidence::test_support::mssql_schema_catalog_evidence;
+    use crate::capture_fixtures::mssql_schema_catalogs::MssqlSchemaCatalogCase;
+    use crate::capture_fixtures::mssql_schema_catalogs::mssql_schema_catalog_evidence;
     use culprit_model::DatabaseIdentity;
 
     let full = culprit_portable_roster::builtin_roster;
@@ -569,8 +569,7 @@ async fn narrowed_worker_cannot_retire_the_installed_full_roster_job() {
 
 #[tokio::test]
 async fn frozen_points_check_role_and_owner_binding_before_disclosing_membership() {
-    use culprit_core::evidence::test_support;
-    use culprit_core::evidence::test_support::QueryCohortCase;
+    use crate::capture_fixtures::query_cohorts::QueryCohortCase;
 
     for (point_role, wrong_target) in [(false, false), (true, true), (true, false)] {
         for excluded in [false, true] {
@@ -598,7 +597,7 @@ async fn frozen_points_check_role_and_owner_binding_before_disclosing_membership
                 let point = fixtures.remove(usize::from(wrong_target));
                 (point.source, point.records)
             } else {
-                test_support::query_cohort_evidence(QueryCohortCase::PlanVariation)
+                crate::capture_fixtures::query_cohorts::query_cohort_evidence(QueryCohortCase::PlanVariation)
             };
             let point = captured_fixture(&mut outbox, source, rows).await;
             let primary = original(&root, &primary);
@@ -783,8 +782,7 @@ async fn frozen_plan_checks_the_later_eof_before_disclosing_the_first_owner() {
 }
 
 async fn corrupt_frozen_plan(roster: Option<Arc<culprit_model::Roster>>) -> culprit_model::ErrorCode {
-    use culprit_core::evidence::test_support;
-    use culprit_core::evidence::test_support::QueryCohortCase;
+    use crate::capture_fixtures::query_cohorts::QueryCohortCase;
     let temporary = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temporary);
     let seen = Arc::new(Mutex::new(vec![]));
@@ -799,7 +797,7 @@ async fn corrupt_frozen_plan(roster: Option<Arc<culprit_model::Roster>>) -> culp
     let mut fixtures = commit_pipeline_fixture(Case::Exact).originals;
     let first = fixtures.remove(0);
     let primary = captured_fixture(&mut outbox, first.source, first.records).await;
-    let (source, rows) = test_support::query_cohort_evidence(QueryCohortCase::PlanVariation);
+    let (source, rows) = crate::capture_fixtures::query_cohorts::query_cohort_evidence(QueryCohortCase::PlanVariation);
     let excluded = captured_fixture(&mut outbox, source, rows).await;
     let second = fixtures.remove(0);
     let corrupt = captured_fixture(&mut outbox, second.source, second.records).await;
@@ -868,7 +866,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
     )
     .unwrap();
     install(&mut outbox, &observer).await;
-    let (source, rows) = culprit_core::evidence::test_support::activity_evidence_cases().remove(0);
+    let (source, rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let original_capture = captured_fixture(&mut outbox, source.clone(), rows).await;
     let parent = original(&root, &original_capture);
     let operation = OperationGuard::new(budget.timeout).unwrap();

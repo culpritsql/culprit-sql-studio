@@ -1,8 +1,8 @@
 use super::*;
 use culprit_auth::CredentialResolver;
 use culprit_core::evidence::ObjectRecoveryReader;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::ReadOnlyFixture;
+
+use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::evidence::IncidentDiscoveryRequest;
 use culprit_evidence::analytical::evidence::PublishedResourceQuery;
@@ -136,7 +136,7 @@ async fn configured_with_secrets_and_roster(
     secrets: Arc<dyn SecretStore>,
     workspace_roster: Arc<culprit_core::Roster>,
 ) -> (Workspace, WarehouseConnectionInfo, Arc<Store>, Arc<AtomicUsize>) {
-    let (source, rows) = test_support::informational_query_evidence();
+    let (source, rows) = crate::capture_fixtures::informational::informational_query_evidence();
     let artifact_source = source.clone();
     let artifact_record = rows
         .iter()

@@ -1,6 +1,6 @@
 //! The archive and the directly supplied proof path have identical ownership and receipt requirements.
-use super::{ChecksSynthesizer, EvidenceCapture, EvidenceFamily, settings_source, test_support};
-use culprit_core::evidence::test_support::ReadOnlyFixture;
+use super::{ChecksSynthesizer, EvidenceCapture, EvidenceFamily, settings_source};
+use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::telemetry::*;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::Roster;
@@ -43,7 +43,7 @@ fn replay_with_both_policies(
 
 #[tokio::test]
 async fn scoped_incident_redaction_preserves_the_serialized_incident() {
-    let (source, rows) = test_support::diagnostic_evidence_cases().remove(0);
+    let (source, rows) = crate::capture_fixtures::diagnostics::diagnostic_evidence_cases().remove(0);
     let primary = ReadOnlyFixture::capture_selected(
         source,
         rows,
@@ -61,7 +61,9 @@ async fn scoped_incident_redaction_preserves_the_serialized_incident() {
 
 #[tokio::test]
 async fn scoped_job_redaction_preserves_the_serialized_change() {
-    let (source, rows) = test_support::job_execution_evidence(test_support::JobExecutionCase::TimescaleFailed);
+    let (source, rows) = crate::capture_fixtures::job_executions::job_execution_evidence(
+        crate::capture_fixtures::job_executions::JobExecutionCase::TimescaleFailed,
+    );
     let primary = ReadOnlyFixture::capture_selected(
         source,
         rows,
@@ -77,7 +79,8 @@ async fn scoped_job_redaction_preserves_the_serialized_change() {
 
 async fn rep_gauge_capture(minute: u8, queue: u64) -> EvidenceCapture {
     use culprit_core::facts::{EngineFact, MysqlFact};
-    let (mut source, mut rows) = test_support::galera_evidence(test_support::GaleraCase::Queued);
+    let (mut source, mut rows) =
+        crate::capture_fixtures::galera::galera_evidence(crate::capture_fixtures::galera::GaleraCase::Queued);
     let from = format!("2020-01-01T00:{minute:02}:00Z");
     let until = format!("2020-01-01T00:{minute:02}:01Z");
     let SourceObservation::Snapshot {
@@ -144,7 +147,7 @@ async fn changed_setting(primary: &CollectionDescription, at: &str, value: &str,
 
 #[tokio::test]
 async fn scoped_setting_redaction_preserves_the_serialized_change() {
-    let fixture = test_support::query_compilation_followup_original();
+    let fixture = crate::capture_fixtures::query_compilation_followup::query_compilation_followup_original();
     let original = fixture.source.clone();
     let primary = ReadOnlyFixture::capture_selected(
         fixture.source,
@@ -174,7 +177,8 @@ async fn scoped_setting_redaction_preserves_the_serialized_change() {
 
 #[tokio::test]
 async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
-    let (source, rows) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    let (source, rows) =
+        crate::capture_fixtures::blocking::blocking_evidence(crate::capture_fixtures::blocking::BlockingCase::Matched);
     assert_eq!(source.target.engine(), culprit_core::engine_ids::POSTGRES);
     let activity = ReadOnlyFixture::capture_selected(
         source,
@@ -188,7 +192,7 @@ async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
     let TelemetryRecord::Activity(actor) = &original.records()[0].row().record else { panic!() };
     let reference = original.reference(0).unwrap();
 
-    let (mut source, mut rows) = test_support::diagnostic_evidence_cases().remove(0);
+    let (mut source, mut rows) = crate::capture_fixtures::diagnostics::diagnostic_evidence_cases().remove(0);
     assert_eq!(source.target.engine(), culprit_core::engine_ids::MSSQL);
     let TelemetryRecord::Operational(observation) = &mut rows[0] else { panic!() };
     let culprit_core::ObservationBody::DiagnosticRevision(saved) = &mut observation.body else { panic!() };
@@ -228,7 +232,8 @@ async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
 
 #[tokio::test]
 async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
-    let (mut source, rows) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    let (mut source, rows) =
+        crate::capture_fixtures::blocking::blocking_evidence(crate::capture_fixtures::blocking::BlockingCase::Matched);
     // A scheduled Activity read has no focused request binding. A focused export would reject
     // the changed actor before the archive reader had an independently authenticated row to check.
     source.observation = SourceObservation::plain_activity(source.observation.activity().unwrap().clone());
@@ -296,7 +301,7 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
             target.database = "warehouse".into();
         }
 
-        let (mut diagnosis, mut records) = test_support::diagnostic_evidence_cases().remove(0);
+        let (mut diagnosis, mut records) = crate::capture_fixtures::diagnostics::diagnostic_evidence_cases().remove(0);
         diagnosis.target = scope.target.clone();
         let at = "2020-01-01T12:00:03Z";
         let episode = DiagnosticEpisode::start(

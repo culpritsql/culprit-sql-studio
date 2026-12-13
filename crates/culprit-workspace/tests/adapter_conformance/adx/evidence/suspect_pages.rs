@@ -27,7 +27,9 @@ async fn read(fixture: &Fixture, reader: EvidenceReader, budget: EvidenceReadBud
 }
 
 async fn active_fixture() -> Fixture {
-    let (source, rows) = test_support::suspect_page_history_evidence(test_support::SuspectPageHistoryCase::Active);
+    let (source, rows) = culprit_workspace::capture_fixtures::suspect_pages::suspect_page_history_evidence(
+        culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase::Active,
+    );
     Fixture::new(source, rows).await
 }
 
@@ -53,8 +55,8 @@ fn assert_integrity(error: culprit_core::Error) {
 
 #[tokio::test]
 async fn suspect_page_states_return_the_admitted_original_through_adx() {
-    for case in test_support::SuspectPageHistoryCase::ALL {
-        let (source, rows) = test_support::suspect_page_history_evidence(case);
+    for case in culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase::ALL {
+        let (source, rows) = culprit_workspace::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);
         let fixture = Fixture::new(source, rows).await;
         assert_eq!(fixture.rows.len(), fixture.range.manifest().batches[0].rows.len());
         let points = fixture.rows.len();
@@ -164,7 +166,9 @@ fn assert_physical_contract(fixture: &Fixture, capture: &EvidenceCapture) {
 #[tokio::test]
 async fn suspect_pages_with_an_unrecognized_preparation_header_refuses_before_adx_query() {
     let fixture = active_fixture().await;
-    let (source, rows) = test_support::suspect_page_history_evidence(test_support::SuspectPageHistoryCase::Active);
+    let (source, rows) = culprit_workspace::capture_fixtures::suspect_pages::suspect_page_history_evidence(
+        culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase::Active,
+    );
     let recovery = Recovery::capture("adx:test", &"1".repeat(64), source, rows, 50_000);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let error = fixture.reader().read_capture(&range, FAMILY, one_row_budget(), None).await.unwrap_err();
@@ -215,7 +219,7 @@ async fn suspect_page_proof_budget_and_audit_refuse_before_fetching_rows() {
 async fn manifest_row_budget_refuses_an_operational_range_without_querying() {
     // A valid suspect-pages capture has at most one row, and one is the smallest admissible read budget.
     // The wider operational fixture trips the manifest gate on the same physical family, without corrupting a header.
-    let (source, rows) = test_support::native_counter_sets();
+    let (source, rows) = crate::common::native_counter_sets();
     let fixture = Fixture::new(source, rows).await;
     assert_eq!(fixture.rows.len(), 2);
     let error =
@@ -328,7 +332,7 @@ async fn missing_suspect_page_receipts_and_rows_never_establish_a_measured_zero(
             assert_eq!(operational.source_coverage("suspect_pages").unwrap().records, 1);
             let section =
                 culprit_core::retained_synthesis::collected_resources::suspect_pages(&capture).unwrap().report;
-            test_support::SuspectPageHistoryCase::Active
+            culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase::Active
                 .assert_public_section(&serde_json::to_value(section).unwrap(), false);
         }
         assert_requests_consumed(&fixture, queries);

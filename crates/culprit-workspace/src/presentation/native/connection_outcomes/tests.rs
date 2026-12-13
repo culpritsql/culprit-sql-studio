@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::evidence::test_support::connection_outcome_evidence_cases;
+use crate::capture_fixtures::connection_outcomes::connection_outcome_evidence_cases;
 use culprit_core::{ConnectionOutcomeSnapshot, SnapshotDraft as Snapshot, telemetry::*};
 
 fn report(case: usize) -> ConnectionOutcomeReport {

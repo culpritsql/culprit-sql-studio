@@ -49,14 +49,16 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
                 crate::registry::postgres::fixtures::original_focus(),
             ),
             Route::ReadableSecondaryRecovery => {
-                let original = culprit_core::evidence::test_support::readable_secondary_original(engine_ids::POSTGRES);
+                let original = crate::capture_fixtures::readable_secondary_recovery::readable_secondary_original(
+                    engine_ids::POSTGRES,
+                );
                 CollectionSelection::SourceRead {
                     focus: Box::new(original.focus),
                     execution: Box::new(original.execution),
                 }
             }
             Route::TransactionMetadata => {
-                let original = culprit_core::evidence::test_support::transaction_metadata_original(
+                let original = crate::capture_fixtures::transaction_metadata::transaction_metadata_original(
                     TransactionMetadataWait::Subtransaction,
                 );
                 CollectionSelection::SourceRead {

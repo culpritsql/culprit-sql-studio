@@ -1,12 +1,12 @@
 //! Both destinations replay the same original native backup corpus without recovery or source work.
 use super::*;
-use test_support::BackupHistoryCase;
+use crate::capture_fixtures::backup_history::BackupHistoryCase;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn backup_metadata_preserves_native_profiles_exact_numbers_and_unavailable_empty_distinctions<
     H: StoreEvidenceHarness,
 >() {
     for case in BackupHistoryCase::ALL {
-        let (source, records) = test_support::backup_history_evidence(case);
+        let (source, records) = crate::capture_fixtures::backup_history::backup_history_evidence(case);
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
         let capture = fixture
@@ -14,7 +14,7 @@ pub async fn backup_metadata_preserves_native_profiles_exact_numbers_and_unavail
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)
             .await
             .unwrap();
-        test_support::assert_backup_history_capture(&capture, &source, &records);
+        crate::capture_fixtures::backup_history::assert_backup_history_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().pages as usize, records.len(), "{case:?}");
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     }
@@ -25,7 +25,8 @@ pub async fn altered_native_backup_scope_or_exact_lsn_cannot_reuse_an_original_r
         ("/record/data/lsns/first", json!("9999999999999999999999998")),
         ("/context/observed_until", json!("2020-01-01T00:00:02Z")),
     ] {
-        let (source, records) = test_support::backup_history_evidence(BackupHistoryCase::MsdbNative);
+        let (source, records) =
+            crate::capture_fixtures::backup_history::backup_history_evidence(BackupHistoryCase::MsdbNative);
         let fixture = Fixture::new::<H>(source, records).await;
         let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
         let details_column = schema.columns().iter().position(|column| column.name == "Details").unwrap();

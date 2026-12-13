@@ -1,8 +1,8 @@
 use super::member_replication;
+use crate::capture_fixtures::group_replication::GroupReplicationCase;
+use crate::capture_fixtures::group_replication::group_replication_evidence;
 use crate::presentation::waits::wire::member_replication::value as public_json;
 use culprit_core::GroupReplicationReport;
-use culprit_core::evidence::test_support::GroupReplicationCase;
-use culprit_core::evidence::test_support::group_replication_evidence;
 use culprit_model::disclosure::SqlDisclosure;
 
 fn redacted_policy() -> SqlDisclosure {

@@ -1,7 +1,7 @@
 use super::*;
+use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
+use crate::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
 use culprit_core::analysis::tempdb_metadata_memory::{TempdbMetadataMemoryEvidence, explain};
-use culprit_core::evidence::test_support::TempdbMetadataMemoryCase;
-use culprit_core::evidence::test_support::tempdb_metadata_memory_evidence;
 use culprit_core::{SourceState, telemetry::*};
 
 fn report(case: TempdbMetadataMemoryCase) -> TempdbMetadataMemoryReport {

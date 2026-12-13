@@ -1,7 +1,7 @@
 use super::*;
+use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase as Case;
+use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::evidence::test_support::DiagnosticOriginalCase as Case;
-use culprit_core::evidence::test_support::diagnostic_original_evidence;
 
 fn observe_all(capture: &EvidenceCapture, at: &str) -> Vec<DiagnosticEpisode> {
     let original = capture.verified_original().unwrap();

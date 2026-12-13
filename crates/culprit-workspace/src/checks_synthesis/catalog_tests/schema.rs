@@ -1,13 +1,15 @@
 //! Real canonical originals feed the same native catalog projections; these are controlled facts, not native runs.
 use super::*;
+use crate::capture_fixtures::mssql_schema_catalogs::MssqlSchemaCatalogCase as Case;
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use test_support::MssqlSchemaCatalogCase as Case;
 
 async fn schemas(primary: &dyn OriginalProjection<NativeProjection>, case: Case) -> Vec<EvidenceCapture> {
     let mut originals = Vec::new();
-    for (position, (mut source, rows)) in test_support::mssql_schema_catalog_evidence(case).into_iter().enumerate() {
+    for (position, (mut source, rows)) in
+        crate::capture_fixtures::mssql_schema_catalogs::mssql_schema_catalog_evidence(case).into_iter().enumerate()
+    {
         source.target = primary.source().target.clone();
         originals.push(
             capture(source, rows, 100 + position as u64, "2020-01-01T10:10:00Z", EvidenceFamily::ObjectDefinitions)
@@ -241,11 +243,12 @@ async fn sealed_local_schema_originals_publish_one_source_free_diagnosis_through
     let (source, rows) = table_rows(&original, "2020-01-01T10:00:00Z", false);
     let mut fixture = Box::pin(LocalCaptureFixture::snapshot(source, rows)).await;
     let mut context = vec![fixture.original_reference()];
-    for (mut source, rows) in test_support::mssql_schema_catalog_evidence(Case::Exact) {
+    for (mut source, rows) in crate::capture_fixtures::mssql_schema_catalogs::mssql_schema_catalog_evidence(Case::Exact)
+    {
         source.target = original.source().target.clone();
         context.push(Box::pin(fixture.append_original(source, rows)).await);
     }
-    let query = test_support::query_compilation_followup_original();
+    let query = crate::capture_fixtures::query_compilation_followup::query_compilation_followup_original();
     let primary = Box::pin(fixture.append_original(query.source, query.records)).await;
     let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
     let outbox = fixture.outbox.as_mut().unwrap();

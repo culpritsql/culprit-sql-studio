@@ -8,13 +8,14 @@ pub async fn focused_grant_round_trip_keeps_exact_original_context_and_publicati
     H: StoreEvidenceHarness,
 >() {
     for peers in [0, 3] {
-        let (source, records) = test_support::focused_request_memory_evidence_with_peers(peers);
+        let (source, records) =
+            crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers(peers);
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(vec![fixture.rows.clone()]);
         let capture =
             fixture.reader().read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None).await.unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
         let (_, result) = source.observation.focused_request_memory_result().unwrap();
         let grants = decoded_grants(&capture);
@@ -67,7 +68,7 @@ pub async fn focused_grant_round_trip_keeps_exact_original_context_and_publicati
 pub async fn another_valid_focus_key_cannot_replace_the_original_grant_receipt_even_with_recovery_enabled<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::focused_request_memory_evidence();
+    let (source, records) = crate::capture_fixtures::investigations::memory::focused_request_memory_evidence();
     let fixture = Fixture::new::<H>(source, records).await;
     let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
@@ -109,7 +110,8 @@ fn decoded_grants(capture: &EvidenceCapture) -> Vec<&ExecutionGrantObservation> 
 
 pub async fn an_omitted_original_or_peer_preserves_the_frozen_roster_and_explicit_read_gap<H: StoreEvidenceHarness>() {
     for missing in [0, 2] {
-        let (source, records) = test_support::focused_request_memory_evidence_with_peers(3);
+        let (source, records) =
+            crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers(3);
         let fixture = Fixture::new::<H>(source.clone(), records).await;
         let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
         let mut rows = fixture.rows.clone();
@@ -139,7 +141,8 @@ pub async fn an_omitted_original_or_peer_preserves_the_frozen_roster_and_explici
 pub async fn peer_identity_resource_queue_and_request_proof_cannot_be_substituted_before_hydration<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::focused_request_memory_evidence_with_peers(3);
+    let (source, records) =
+        crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers(3);
     let fixture = Fixture::new::<H>(source, records).await;
     let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;

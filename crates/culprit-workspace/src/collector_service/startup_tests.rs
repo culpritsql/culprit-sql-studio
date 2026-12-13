@@ -121,7 +121,7 @@ async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_withou
             .unwrap();
     original.recover().await.unwrap();
     original.begin_remote_epoch(owner.fence(), 0).await.unwrap();
-    let (source, rows) = culprit_core::evidence::test_support::activity_evidence_cases().remove(0);
+    let (source, rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let first = capture_frame(&mut original, NativeFrame { source: source.clone(), rows }).await;
     archive(&store, owner.fence(), &original, &first.capture, &contract).await;
     let input = original.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();

@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::SuspectPageHistoryCase;
-use culprit_core::evidence::test_support::assert_suspect_page_history_capture;
-use culprit_core::evidence::test_support::suspect_page_history_evidence;
+use culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
+use culprit_workspace::capture_fixtures::suspect_pages::assert_suspect_page_history_capture;
+use culprit_workspace::capture_fixtures::suspect_pages::suspect_page_history_evidence;
 #[tokio::test]
 async fn retained_history_uses_original_proof_and_one_canonical_explanation_without_recovery() {
     for case in SuspectPageHistoryCase::ALL {

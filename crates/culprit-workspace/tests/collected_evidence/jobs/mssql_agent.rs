@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::MssqlAgentJobsCase;
-use culprit_core::evidence::test_support::mssql_agent_jobs_evidence;
+use culprit_workspace::capture_fixtures::mssql_agent_jobs::MssqlAgentJobsCase;
+use culprit_workspace::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence;
 #[tokio::test]
 async fn agent_history_missing_bodies_and_instance_scope_remain_independent_from_current_scan_namespace() {
     let (source, records) = mssql_agent_jobs_evidence(MssqlAgentJobsCase::Failed);

@@ -3,12 +3,12 @@ use super::{
     runtime::Runtime,
     support::{Frame, Harness},
 };
+use crate::capture_fixtures::observations::request_memory_evidence;
 use crate::collector::diagnostics::analyze_pending;
 use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::Outbox;
-use culprit_core::evidence::test_support::request_memory_evidence;
 use culprit_core::telemetry::*;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;

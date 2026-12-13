@@ -1,16 +1,16 @@
 use super::*;
+use crate::capture_fixtures::performance_counters::PerformanceCounterCase;
+use crate::capture_fixtures::performance_counters::database::DatabasePerformanceCounterCase;
+use crate::capture_fixtures::performance_counters::database::database_performance_counter_evidence;
+use crate::capture_fixtures::performance_counters::performance_counter_evidence;
 use crate::reports::fixtures::ReportFixture;
 use culprit_core::analysis::performance_counters::PerformanceCounterEvidence;
-use culprit_core::evidence::test_support::DatabasePerformanceCounterCase;
-use culprit_core::evidence::test_support::PerformanceCounterCase;
-use culprit_core::evidence::test_support::database_performance_counter_evidence;
-use culprit_core::evidence::test_support::performance_counter_evidence;
 use culprit_core::telemetry::*;
 
 #[test]
 fn original_governor_output_keeps_native_ids_local_clock_and_partial_unknown_values_in_the_existing_bound() {
-    use culprit_core::evidence::test_support::ResourceGovernorCounterCase as Case;
-    use culprit_core::evidence::test_support::resource_governor_counter_evidence;
+    use crate::capture_fixtures::performance_counters::resource_governor::ResourceGovernorCounterCase as Case;
+    use crate::capture_fixtures::performance_counters::resource_governor::resource_governor_counter_evidence;
     for case in Case::ALL {
         let (source, records) = resource_governor_counter_evidence(case);
         let coverage = &source.observation.snapshot().unwrap().sources[0];
@@ -276,8 +276,11 @@ fn withdrawn_selected_population_has_explicit_scope_and_unknown_original_counts(
     assert!(!text.contains("9007199254740993"));
 }
 
-fn common_report(case: culprit_core::evidence::test_support::CommonPerformanceCounterCase) -> PerformanceCounterReport {
-    let (source, records) = culprit_core::evidence::test_support::common_performance_counter_evidence(case);
+fn common_report(
+    case: crate::capture_fixtures::performance_counters::common::CommonPerformanceCounterCase,
+) -> PerformanceCounterReport {
+    let (source, records) =
+        crate::capture_fixtures::performance_counters::common::common_performance_counter_evidence(case);
     let coverage = &source.observation.snapshot().unwrap().sources[0];
     let rows = records
         .iter()
@@ -300,7 +303,7 @@ fn common_report(case: culprit_core::evidence::test_support::CommonPerformanceCo
 
 #[test]
 fn common_counter_text_uses_the_canonical_fraction_and_keeps_partial_missing_and_unknown_inputs() {
-    use culprit_core::evidence::test_support::CommonPerformanceCounterCase as Case;
+    use crate::capture_fixtures::performance_counters::common::CommonPerformanceCounterCase as Case;
     for case in Case::ALL {
         let report = common_report(case);
         let original = serde_json::to_value(&report).unwrap();
@@ -328,7 +331,7 @@ fn common_counter_text_uses_the_canonical_fraction_and_keeps_partial_missing_and
 
 #[test]
 fn common_fraction_native_labels_use_the_existing_bounded_terminal_escape_without_changing_json() {
-    use culprit_core::evidence::test_support::CommonPerformanceCounterCase as Case;
+    use crate::capture_fixtures::performance_counters::common::CommonPerformanceCounterCase as Case;
     let mut report = common_report(Case::Observed);
     let fraction = report
         .ratios

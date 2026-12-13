@@ -159,7 +159,7 @@ fn explain(capture: &Captured, position: usize, statement: &CachedStatementIdent
     };
     assert_eq!(definition.context.identity.key().unwrap(), statement.key().unwrap());
     if definition.parameter_context_proof.is_none() {
-        culprit_core::evidence::test_support::scalar_plan_diagnostics::report(source, definition);
+        crate::capture_fixtures::scalar_plan_diagnostics::report(source, definition);
     }
     assert!(definition.parameter_context_proof.is_some());
     let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(definition, source).unwrap();

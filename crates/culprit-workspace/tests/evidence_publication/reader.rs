@@ -5,7 +5,7 @@ mod decode {
 }
 
 use culprit_core::evidence::Envelope;
-use culprit_core::evidence::test_support;
+
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::catalog::LogicalCatalog;
 use culprit_evidence::delivery::recovery::reopen;
@@ -24,8 +24,14 @@ mod tuning;
 async fn query_reconstruction_keeps_native_closure_outcomes_units_and_redacted_payloads_exact() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let (source, records) = test_support::query_evidence();
-    let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 90_000);
+    let (source, records) = culprit_workspace::capture_fixtures::queries::query_evidence();
+    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        "fixture:test",
+        catalog.digest(),
+        source,
+        records.clone(),
+        90_000,
+    );
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     for batch in &range.manifest().batches {
         let schema = catalog.get(batch.stream).unwrap();
@@ -65,14 +71,20 @@ fn supported_families_declare_distinct_native_streams() {
 async fn inline_grant_payloads_follow_the_typed_inventory_and_conflicting_copied_references_are_rejected() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let (source, records) = test_support::request_memory_evidence(
+    let (source, records) = culprit_workspace::capture_fixtures::observations::request_memory_evidence(
         DefinitionPayload::sql_with_grammar(
             "SELECT payload FROM dbo.orders WHERE customer_id=9264",
             roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         ),
         true,
     );
-    let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 120_000);
+    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        "fixture:test",
+        catalog.digest(),
+        source,
+        records.clone(),
+        120_000,
+    );
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let batch = &range.manifest().batches[0];
     let schema = catalog.get(batch.stream).unwrap();
@@ -113,9 +125,9 @@ async fn inline_grant_payloads_follow_the_typed_inventory_and_conflicting_copied
 async fn typed_operational_reconstruction_preserves_counter_space_scope_epochs_and_unknown_fields() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let recovery = test_support::shared_operational_capture("fixture:test", catalog.digest());
+    let recovery = crate::common::shared_operational_capture("fixture:test", catalog.digest());
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
-    let (_, records) = test_support::shared_operational();
+    let (_, records) = crate::common::shared_operational();
     let batch = &range.manifest().batches[0];
     let schema = catalog.get(batch.stream).unwrap();
     for (index, record) in records.into_iter().enumerate() {

@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
 
 fn component_originals(count: usize) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, rows) = hyperscale_log_component_evidence_cases().remove(0);

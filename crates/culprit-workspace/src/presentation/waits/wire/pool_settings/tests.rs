@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::PoolSettingsCase;
-use culprit_core::evidence::test_support::pool_settings_evidence;
+use crate::capture_fixtures::pool_settings::PoolSettingsCase;
+use crate::capture_fixtures::pool_settings::pool_settings_evidence;
 use culprit_model::disclosure::QueryAccess;
 
 struct GrantedAccess;

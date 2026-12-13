@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::OutputGrantCase as Case;
-use culprit_core::evidence::test_support::output_grant_original;
-use culprit_core::evidence::test_support::output_grant_result;
+use crate::capture_fixtures::output_grant::OutputGrantCase as Case;
+use crate::capture_fixtures::output_grant::output_grant_original;
+use crate::capture_fixtures::output_grant::output_grant_result;
 use culprit_core::telemetry::MssqlQuestion;
 async fn scenario(
     case: Case,

@@ -1,15 +1,15 @@
 use super::*;
+use crate::capture_fixtures::jobs::{JobsCase, assert_jobs_capture, jobs_evidence, jobs_evidence_cases};
 use std::sync::atomic::Ordering;
-use test_support::{JobsCase, assert_jobs_capture, jobs_evidence, jobs_evidence_cases};
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn job_views_run_nulls_lifetime_counters_and_original_receipts_round_trip_without_sql_recovery<
     H: StoreEvidenceHarness,
 >() {
     for (source, records) in jobs_evidence_cases()
         .into_iter()
-        .chain(test_support::mssql_agent_jobs_evidence_cases())
-        .chain(test_support::mysql_events_evidence_cases())
-        .chain(test_support::job_execution_evidence_cases())
+        .chain(crate::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence_cases())
+        .chain(crate::capture_fixtures::mysql_events::mysql_events_evidence_cases())
+        .chain(crate::capture_fixtures::job_executions::job_execution_evidence_cases())
     {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
@@ -78,8 +78,9 @@ pub async fn altered_native_outcome_clock_or_reported_label_is_rejected_before_a
 pub async fn agent_original_scope_native_nulls_and_partial_history_survive_missing_body_without_recovery<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) =
-        test_support::mssql_agent_jobs_evidence(test_support::MssqlAgentJobsCase::NullServiceStatus);
+    let (source, records) = crate::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence(
+        crate::capture_fixtures::mssql_agent_jobs::MssqlAgentJobsCase::NullServiceStatus,
+    );
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let mut rows = fixture.rows.clone();
     rows.remove(0);
@@ -96,7 +97,9 @@ pub async fn agent_original_scope_native_nulls_and_partial_history_survive_missi
     }
 }
 pub async fn agent_job_guid_local_time_and_history_status_tamper_fail_before_recovery<H: StoreEvidenceHarness>() {
-    let (source, records) = test_support::mssql_agent_jobs_evidence(test_support::MssqlAgentJobsCase::Failed);
+    let (source, records) = crate::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence(
+        crate::capture_fixtures::mssql_agent_jobs::MssqlAgentJobsCase::Failed,
+    );
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let details_column = schema.columns().iter().position(|column| column.name == "Details").unwrap();

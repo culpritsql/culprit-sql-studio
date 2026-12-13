@@ -1,6 +1,17 @@
 //! Canonical warehouse originals exercise Track 6.1 parameter sensitivity, healthy PSP variants,
 //! competing causes, recycled incarnations and Query Store compilation follow-ups into Gold.
 use super::*;
+use crate::capture_fixtures::{
+    object_definitions::{
+        parameters::{ParameterEvidenceCase, parameter_evidence},
+        tvp_loops::TvpLoopCase,
+    },
+    query_cohorts::{QueryCohortCase, query_cohort_evidence},
+    query_compilation_followup::{
+        QueryCompilationFollowupCase, query_compilation_followup_original, query_compilation_followup_result,
+    },
+    relational_input_question::relational_input_question_fixture,
+};
 use culprit_core::engine_ids;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlQuestion;
@@ -13,11 +24,6 @@ use culprit_core::{
     },
 };
 use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
-use test_support::{
-    ParameterEvidenceCase, QueryCohortCase, QueryCompilationFollowupCase, TvpLoopCase, parameter_evidence,
-    query_cohort_evidence, query_compilation_followup_original, query_compilation_followup_result,
-    relational_input_question_fixture,
-};
 
 fn reference(capture: &EvidenceCapture, position: usize) -> DiagnosticEvidenceRef {
     capture.verified_original().unwrap().reference(position).unwrap()

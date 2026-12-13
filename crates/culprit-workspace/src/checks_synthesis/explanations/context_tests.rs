@@ -8,10 +8,10 @@ mod transaction_metadata;
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::GrantOutputCase;
-use culprit_core::evidence::test_support::PageTaskHolderCase;
-use culprit_core::evidence::test_support::PageWriterCase;
+
+use crate::capture_fixtures::grant_output::GrantOutputCase;
+use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
+use crate::capture_fixtures::page_writers::PageWriterCase;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 
@@ -127,7 +127,8 @@ fn project_at(
 
 #[tokio::test]
 async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_victim_and_never_a_later_actor() {
-    let mut input = test_support::page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
+    let mut input =
+        crate::capture_fixtures::page_task_holders::page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
     let TelemetryRecord::Activity(waiter) = &mut input.activity_rows[0] else { panic!() };
     native_caller(waiter);
     let changed_source = input.activity_source.clone();
@@ -200,7 +201,7 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
 async fn temporary(
     state: SourceState,
 ) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode, TemporaryResourceAnswer) {
-    let (source, records) = test_support::temporary_resource_basis();
+    let (source, records) = crate::capture_fixtures::temporary_resources::temporary_resource_basis();
     let basis = retained(source, records, 860_001).await;
     let original = basis.verified_original().unwrap();
     let references =
@@ -223,7 +224,8 @@ async fn temporary(
     let execution =
         SourceReadExecutionScope::from_context(focus.question, &original.source().snapshot_read_context().unwrap())
             .unwrap();
-    let (source, mut records) = test_support::temporary_resource_result(&focus, &execution, state);
+    let (source, mut records) =
+        crate::capture_fixtures::temporary_resources::temporary_resource_result(&focus, &execution, state);
     for record in &mut records {
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
@@ -356,7 +358,7 @@ async fn a_missing_first_task_row_does_not_hide_an_independently_authenticated_c
 #[tokio::test]
 async fn request_memory_candidates_preserve_native_session_context_without_bypassing_mars_refusal() {
     for (case, expected) in [(GrantOutputCase::Qualified, 1), (GrantOutputCase::NegativeMarsPeer, 0)] {
-        let (source, mut records) = test_support::grant_output_evidence(case);
+        let (source, mut records) = crate::capture_fixtures::grant_output::grant_output_evidence(case);
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -388,7 +390,7 @@ async fn request_memory_candidates_preserve_native_session_context_without_bypas
 #[tokio::test]
 async fn holder_candidates_retain_the_same_native_caller_but_task_only_points_do_not_invent_one() {
     for (case, expected) in [(PageTaskHolderCase::QualifiedBoth, 1), (PageTaskHolderCase::TaskOnly, 0)] {
-        let (source, mut records) = test_support::page_task_holder_evidence(case);
+        let (source, mut records) = crate::capture_fixtures::page_task_holders::page_task_holder_evidence(case);
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -423,7 +425,7 @@ async fn holder_candidates_retain_the_same_native_caller_but_task_only_points_do
 #[tokio::test]
 async fn selected_writers_keep_native_caller_context_as_candidates_even_when_target_writes_are_proven() {
     for case in [PageWriterCase::TargetWriter, PageWriterCase::MissingRequest, PageWriterCase::ChangedRequest] {
-        let (source, mut records) = test_support::page_writer_evidence(case);
+        let (source, mut records) = crate::capture_fixtures::page_writers::page_writer_evidence(case);
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -458,7 +460,7 @@ async fn selected_writers_keep_native_caller_context_as_candidates_even_when_tar
 
 #[tokio::test]
 async fn compiler_admission_keeps_canonical_ownership_limits_without_naming_gateway_rows_as_culprits() {
-    let (source, records) = test_support::compiler_admission_evidence();
+    let (source, records) = crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence();
     let captured = retained(source, records, 900_001).await;
     let original = captured.verified_original().unwrap();
     let explanation = compilation(&original, 0).unwrap();
@@ -473,7 +475,8 @@ async fn compiler_admission_keeps_canonical_ownership_limits_without_naming_gate
 
 #[tokio::test]
 async fn current_request_work_preserves_native_coverage_limits_without_inventing_a_plan_reuse_cause() {
-    let (source, records) = test_support::current_request_work_evidence_cases().remove(0);
+    let (source, records) =
+        crate::capture_fixtures::current_request_work::current_request_work_evidence_cases().remove(0);
     let captured = retained(source, records, 910_001).await;
     let original = captured.verified_original().unwrap();
     let read = native_rows(&original).unwrap();
@@ -501,7 +504,8 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
 
 #[tokio::test]
 async fn archived_long_request_uses_the_timer_of_its_own_disk_temporary_stage() {
-    let (source, mut records) = test_support::current_request_work_evidence_cases().remove(0);
+    let (source, mut records) =
+        crate::capture_fixtures::current_request_work::current_request_work_evidence_cases().remove(0);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
         culprit_core::facts::MysqlFact::CurrentRequestWork(point),

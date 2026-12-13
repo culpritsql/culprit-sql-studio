@@ -3,12 +3,12 @@ use super::{
     runtime::Runtime,
     support::{Frame, Harness, seal},
 };
+use crate::capture_fixtures::investigations::investigation_fixture;
+use crate::capture_fixtures::page_writers::PageWriterCase;
+use crate::capture_fixtures::page_writers::page_writer_fixture;
 use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::fleet::scheduler::Outcome;
-use culprit_core::evidence::test_support::PageWriterCase;
-use culprit_core::evidence::test_support::investigation_fixture;
-use culprit_core::evidence::test_support::page_writer_fixture;
 use culprit_core::telemetry::*;
 use culprit_read::cancellation::CollectionCancellation;
 

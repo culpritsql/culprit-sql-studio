@@ -41,8 +41,8 @@ impl TelemetrySource for ProfileSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
     use crate::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
-    use culprit_core::evidence::test_support::baseline_profile_expectation;
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},

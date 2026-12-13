@@ -3,7 +3,7 @@ use culprit_core::{MeasurementScope, telemetry::TelemetryRecord};
 
 #[test]
 fn replay_requires_the_original_sample_envelope() {
-    let (source, rows) = culprit_core::evidence::test_support::ysql_storage_wait_evidence();
+    let (source, rows) = culprit_workspace::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence();
     let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
     let accepts =
         |sample: &culprit_core::Observation| YsqlStorageWaitEvidence::from_original(&source, sample).is_some();

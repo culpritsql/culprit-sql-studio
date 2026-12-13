@@ -1,5 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::{JobsCase, MysqlEventsCase, jobs_evidence, mysql_events_evidence};
+use crate::capture_fixtures::{
+    jobs::{JobsCase, jobs_evidence},
+    mysql_events::{MysqlEventsCase, mysql_events_evidence},
+};
 use culprit_model::SectionStatus;
 use std::sync::Arc;
 

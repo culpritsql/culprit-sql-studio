@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::Recovery;
 use crate::collector::analytical::encoding::BatchEncoder;
 use crate::collector::delivery::object_store::ObjectRecoveryStore;
 use crate::collector::delivery::recovery::RecoveryStore;
@@ -7,7 +8,6 @@ use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
 use culprit_core::PublishedResourcePosition;
 use culprit_core::evidence::CommittedRange;
-use culprit_core::evidence::test_support::Recovery;
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::publication;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
@@ -337,7 +337,7 @@ pub(in crate::evidence::tests) struct Fixture {
 }
 impl Fixture {
     pub(in crate::evidence::tests) async fn new() -> Self {
-        let (source, records) = culprit_core::evidence::test_support::memory_failure_evidence();
+        let (source, records) = crate::capture_fixtures::observations::memory_failure_evidence();
         Self::capture(source, records).await
     }
     pub(in crate::evidence::tests) async fn capture(

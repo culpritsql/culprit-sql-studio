@@ -519,7 +519,7 @@ fn the_live_scalar_grant_future_keeps_the_archive_out_of_its_inline_frame() {
 
 #[tokio::test]
 async fn sealed_grant_memory_report_withholds_holder_authority_when_source_owner_is_missing() {
-    use culprit_core::evidence::test_support::{GrantOutputCase, grant_output_evidence};
+    use crate::capture_fixtures::grant_output::{GrantOutputCase, grant_output_evidence};
 
     for (case, qualified) in [(GrantOutputCase::Qualified, true), (GrantOutputCase::UnknownOwner, false)] {
         let (source, rows) = grant_output_evidence(case);

@@ -17,13 +17,13 @@ fn column(fixture: &Fixture, name: &str) -> usize {
 pub async fn configured_rates_original_headers_and_unrelated_sources_round_trip_without_recovery_reads<
     H: StoreEvidenceHarness,
 >() {
-    for (source, records) in test_support::configured_log_rate_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(vec![fixture.rows.clone()]);
         let capture =
             fixture.reader().read_capture(&fixture.range, FAMILIES, EvidenceReadBudget::default(), None).await.unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert_eq!(capture.source().observation.snapshot().unwrap().sources.len(), 2);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
         assert_eq!(capture.metrics().recovery_objects, 0);
@@ -33,7 +33,8 @@ pub async fn configured_rates_original_headers_and_unrelated_sources_round_trip_
 pub async fn missing_configuration_keeps_original_count_and_scope_and_never_synthesizes_zero<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::configured_log_rate_evidence_cases().remove(0);
+    let (source, records) =
+        crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source.clone(), records).await;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let details = column(&fixture, "Details");
@@ -59,7 +60,8 @@ pub async fn missing_configuration_keeps_original_count_and_scope_and_never_synt
 pub async fn altered_configuration_rates_native_namespace_or_clock_fail_original_receipts_before_payload_recovery<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::configured_log_rate_evidence_cases().remove(0);
+    let (source, records) =
+        crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);

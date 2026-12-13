@@ -1,7 +1,7 @@
 use super::*;
+use crate::capture_fixtures::Recovery;
+use crate::capture_fixtures::completed_spills::completed_spill_evidence_cases;
 use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
-use culprit_core::evidence::test_support::Recovery;
-use culprit_core::evidence::test_support::completed_spill_evidence_cases;
 use culprit_core::telemetry::*;
 
 fn report() -> CompletedSpillReport {

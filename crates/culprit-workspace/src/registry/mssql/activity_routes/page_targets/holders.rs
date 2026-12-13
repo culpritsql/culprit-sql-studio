@@ -1,18 +1,20 @@
 //! Composed holder binding, evidence compatibility and identity-receipt conformance over `MssqlBinding`.
 use super::{capture_activity, capture_page_waits, holder_focus};
 use crate::registry::mssql::MssqlBinding;
-use culprit_core::{
-    ErrorCode, Observation, ObservationBody, TelemetryProvider, WaitResourceKind,
-    evidence::test_support::{
-        page_holder::{NativeHolderEvidence, identity_receipt::*, validate_actual_points},
-        require_readable_source, require_successful_reads,
-    },
-    facts::{EngineFact, MssqlFact},
-    telemetry::*,
-};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native, replace};
 use std::collections::BTreeMap;
+use {
+    crate::capture_fixtures::{
+        compatible_read::{require_readable_source, require_successful_reads},
+        page_holder::{NativeHolderEvidence, identity_receipt::*, validate_actual_points},
+    },
+    culprit_core::{
+        ErrorCode, Observation, ObservationBody, TelemetryProvider, WaitResourceKind,
+        facts::{EngineFact, MssqlFact},
+        telemetry::*,
+    },
+};
 
 struct RetainedScenario {
     activity_source: CollectionDescription,

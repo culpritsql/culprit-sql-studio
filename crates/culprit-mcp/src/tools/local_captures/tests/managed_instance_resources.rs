@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::ManagedInstanceResourceCase;
-use culprit_core::evidence::test_support::managed_instance_resource_case;
 use culprit_workspace::OutboxCaptureReader;
+use culprit_workspace::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
+use culprit_workspace::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
 use culprit_workspace::collector::analytical::test_support::LocalCaptureFixture;
 use culprit_workspace::collector::outbox::CompletedCaptureBudget;
 #[tokio::test]

@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::MemoryClerkCase;
-use culprit_core::evidence::test_support::memory_clerk_evidence;
+use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
+use crate::capture_fixtures::memory_clerks::memory_clerk_evidence;
 use culprit_core::{SourceState, source_id};
 
 async fn clerks(reader: &OutboxCaptureReader, id: &str) -> Result<LocalMemoryClerks> {

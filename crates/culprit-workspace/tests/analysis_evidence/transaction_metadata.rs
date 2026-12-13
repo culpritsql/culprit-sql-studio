@@ -1,7 +1,7 @@
 use culprit_core::analysis::transaction_metadata::{SlruOriginal, explain};
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::TransactionMetadataSlruCase as Case;
+
 use culprit_core::{MeasurementScope, SourceState, telemetry::*};
+use culprit_workspace::capture_fixtures::transaction_metadata::TransactionMetadataSlruCase as Case;
 struct Original {
     source: CollectionDescription,
     row: ExportedRecord,
@@ -27,9 +27,15 @@ fn original(source: CollectionDescription, records: Vec<TelemetryRecord>, id: &s
     Original { source, row, reference }
 }
 fn pair(case: Case) -> (TransactionMetadataAnswer, Original, Original) {
-    let input = test_support::transaction_metadata_original(TransactionMetadataWait::Subtransaction);
+    let input = culprit_workspace::capture_fixtures::transaction_metadata::transaction_metadata_original(
+        TransactionMetadataWait::Subtransaction,
+    );
     let [(source, rows), (after_source, after_rows)] =
-        test_support::transaction_metadata_slru_pair(&input.focus, &input.execution, case);
+        culprit_workspace::capture_fixtures::transaction_metadata::transaction_metadata_slru_pair(
+            &input.focus,
+            &input.execution,
+            case,
+        );
     let before = original(source, rows, "before");
     let after = original(after_source, after_rows, "after");
     let answer = input

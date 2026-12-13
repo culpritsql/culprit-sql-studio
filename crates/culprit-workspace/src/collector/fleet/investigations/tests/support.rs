@@ -3,6 +3,7 @@ use super::super::{
     RouteBindings,
     planning::{PreparedInvestigation, prepare},
 };
+use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::collector::capture::CollectionAdmissionWindow;
 use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect;
@@ -14,7 +15,6 @@ use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::FleetSourceAdmission;
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
-use culprit_core::evidence::test_support::investigation_fixture;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::*;

@@ -1,8 +1,8 @@
 //! Composed SQL Server worker-starvation source-question tests driven through the installed SQL Server binding.
 use super::*;
-use culprit_core::{
-    evidence::test_support::worker_starvation_basis,
-    facts::{EngineFact, MssqlFact},
+use {
+    crate::capture_fixtures::worker_starvation::worker_starvation_basis,
+    culprit_core::facts::{EngineFact, MssqlFact},
 };
 
 fn instance_resource() -> SharedResourceIdentity {

@@ -429,11 +429,12 @@ async fn denied_scoped_capture_does_not_acquire_an_owned_outbox() {
 
 #[tokio::test]
 async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuses_unprojected_variants() {
-    use culprit_core::evidence::test_support::{
-        SessionCensusCase, blocking_evidence_with_backend_context, session_census_evidence,
-    };
     use culprit_core::telemetry::{ActivityClient, DefinitionPayload, SourceShutdown, TelemetryRecord};
     use culprit_workspace::OutboxCaptureReader;
+    use culprit_workspace::capture_fixtures::{
+        blocking::blocking_evidence_with_backend_context,
+        session_census::{SessionCensusCase, session_census_evidence},
+    };
     use culprit_workspace::collector::{
         analytical::test_support::LocalCaptureFixture,
         outbox::{CaptureRoute, CompletedCaptureBudget},
@@ -588,9 +589,12 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
 
 #[tokio::test]
 async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_masks_blocking_prose_and_refs() {
-    use culprit_core::evidence::test_support::{JobsCase, MetadataQueueCase, jobs_evidence, metadata_queue_evidence};
     use culprit_core::telemetry::SourceShutdown;
     use culprit_workspace::OutboxCaptureReader;
+    use culprit_workspace::capture_fixtures::{
+        jobs::{JobsCase, jobs_evidence},
+        metadata_queue::{MetadataQueueCase, metadata_queue_evidence},
+    };
     use culprit_workspace::collector::{
         analytical::test_support::LocalCaptureFixture,
         outbox::{CaptureRoute, CompletedCaptureBudget},

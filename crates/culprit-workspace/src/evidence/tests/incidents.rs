@@ -2,7 +2,7 @@
 use super::{super::IncidentRequest, lifecycle::fixture::Fixture};
 use crate::collected_resources::references;
 use culprit_core::evidence::CommittedRange;
-use culprit_core::evidence::test_support;
+
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::*;
 use culprit_read::cancellation::CollectionCancellation;
@@ -16,7 +16,7 @@ pub(super) struct Scenario {
     empty: DiagnosticCaptureRef,
 }
 pub(super) async fn scenario() -> Scenario {
-    let (source, rows) = test_support::activity_evidence_cases().remove(0);
+    let (source, rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let fixture = Fixture::capture(source.clone(), rows).await;
     let cancellation = CollectionCancellation::default();
     let mut session = fixture.service.session(IncidentRequest::default_budget(), &cancellation).unwrap();

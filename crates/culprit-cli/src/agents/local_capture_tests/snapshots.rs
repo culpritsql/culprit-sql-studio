@@ -1,11 +1,11 @@
 use super::*;
-use culprit_core::evidence::test_support::DatabasePropertiesCase;
-use culprit_core::evidence::test_support::PerformanceCounterCase;
-use culprit_core::evidence::test_support::compilation_definition_evidence_cases;
-use culprit_core::evidence::test_support::database_properties_evidence;
-use culprit_core::evidence::test_support::performance_counter_evidence;
 use culprit_model::SensitiveKind;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases;
+use culprit_workspace::capture_fixtures::database_properties::DatabasePropertiesCase;
+use culprit_workspace::capture_fixtures::database_properties::database_properties_evidence;
+use culprit_workspace::capture_fixtures::performance_counters::PerformanceCounterCase;
+use culprit_workspace::capture_fixtures::performance_counters::performance_counter_evidence;
 use culprit_workspace::collector::analytical::test_support::local_snapshot_evidence_cases;
 use culprit_workspace::reports::fixtures::ReportFixture;
 use culprit_workspace::{
@@ -15,8 +15,8 @@ use culprit_workspace::{
 
 #[tokio::test]
 async fn original_governor_context_reaches_bounded_mcp_without_native_labels_new_reads_or_reset_claims() {
-    use culprit_core::evidence::test_support::ResourceGovernorCounterCase as Case;
-    use culprit_core::evidence::test_support::resource_governor_counter_evidence;
+    use culprit_workspace::capture_fixtures::performance_counters::resource_governor::ResourceGovernorCounterCase as Case;
+    use culprit_workspace::capture_fixtures::performance_counters::resource_governor::resource_governor_counter_evidence;
     for case in Case::ALL {
         let (source, rows) = resource_governor_counter_evidence(case);
         let expected = source.observation.snapshot().unwrap().sources[0].state;
@@ -300,7 +300,7 @@ async fn compiled_native_integer_counts_remain_exact_and_independent_from_bounde
 #[tokio::test]
 async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_without_private_receipts() {
     for payload in ["available", "restricted", "unknown-namespace"] {
-        let (mut source, mut rows) = culprit_core::evidence::test_support::query_compilation_evidence();
+        let (mut source, mut rows) = culprit_workspace::capture_fixtures::query_compilation_evidence();
         if payload == "unknown-namespace" {
             let CollectionTarget::Database(database) = &mut source.target else { panic!() };
             database.incarnation = None;
@@ -397,7 +397,7 @@ async fn failed_or_unconfirmed_completed_snapshots_never_fall_back_to_a_saved_de
 
 #[tokio::test]
 async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_execution_inference() {
-    use culprit_core::evidence::test_support::mysql_events_evidence_cases;
+    use culprit_workspace::capture_fixtures::mysql_events::mysql_events_evidence_cases;
     for (source, rows) in mysql_events_evidence_cases() {
         let native = source.observation.snapshot().unwrap().clone();
         let coverage = native.sources[0].clone();
@@ -505,8 +505,8 @@ async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_executio
 
 #[tokio::test]
 async fn selected_database_counters_reach_the_existing_mcp_analysis_without_native_work_or_proof_disclosure() {
-    use culprit_core::evidence::test_support::DatabasePerformanceCounterCase as Case;
-    use culprit_core::evidence::test_support::database_performance_counter_evidence;
+    use culprit_workspace::capture_fixtures::performance_counters::database::DatabasePerformanceCounterCase as Case;
+    use culprit_workspace::capture_fixtures::performance_counters::database::database_performance_counter_evidence;
     for case in Case::ALL {
         let (source, rows) = database_performance_counter_evidence(case);
         let expected = source.observation.snapshot().unwrap().sources[0].state;
@@ -560,8 +560,8 @@ async fn selected_database_counters_reach_the_existing_mcp_analysis_without_nati
 
 #[tokio::test]
 async fn canonical_file_census_summary_reaches_bounded_local_mcp_with_no_native_factory_or_extra_original_read() {
-    use culprit_core::evidence::test_support::StorageCase;
-    use culprit_core::evidence::test_support::storage_evidence;
+    use culprit_workspace::capture_fixtures::storage::StorageCase;
+    use culprit_workspace::capture_fixtures::storage::storage_evidence;
     for case in [
         StorageCase::FileCensusLarge,
         StorageCase::FileCensusPartial,
@@ -611,7 +611,7 @@ async fn query_jobs_keep_exact_original_references_without_private_metrics() {
 }
 
 async fn check_job_history(access: AgentAccess) {
-    use culprit_core::evidence::test_support::{MssqlAgentJobsCase, mssql_agent_jobs_evidence};
+    use culprit_workspace::capture_fixtures::mssql_agent_jobs::{MssqlAgentJobsCase, mssql_agent_jobs_evidence};
 
     let (source, records) = mssql_agent_jobs_evidence(MssqlAgentJobsCase::Failed);
     let rows = records
@@ -781,7 +781,7 @@ impl LocalCaptureReader for ChangingJobsAuthority {
 
 #[tokio::test]
 async fn jobs_refuses_changed_saved_authority_before_the_body_and_rechecks_after_verification() {
-    use culprit_core::evidence::test_support::{MysqlEventsCase, mysql_events_evidence};
+    use culprit_workspace::capture_fixtures::mysql_events::{MysqlEventsCase, mysql_events_evidence};
 
     for change in [
         JobsAuthorityChange::RevokeBeforeReading,

@@ -6,11 +6,11 @@ const GOLD: [EvidenceFamily; 3] =
 pub async fn all_materialized_gold_outputs_reuse_original_projection_proofs_with_partial_and_shared_inputs<
     H: StoreEvidenceHarness,
 >() {
-    for (source, records) in test_support::derived_diagnosis_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         fixture.replies(GOLD.into_iter().map(|family| fixture.rows_for(family)).collect());
         let captured = fixture.reader().read_capture(&fixture.range, &GOLD, budget(), None).await.unwrap();
-        test_support::assert_derived_capture(&captured, &source, &records);
+        crate::capture_fixtures::derived_diagnoses::assert_derived_capture(&captured, &source, &records);
         assert_eq!(captured.metrics().selected_rows, 3);
         assert_eq!(captured.metrics().queries, 5, "one publication, membership and three selected data pages");
         assert!(
@@ -22,7 +22,7 @@ pub async fn all_materialized_gold_outputs_reuse_original_projection_proofs_with
 pub async fn absent_finding_or_change_rows_remain_missing_and_changed_details_or_clocks_cannot_verify<
     H: StoreEvidenceHarness,
 >() {
-    let (source, output) = test_support::derived_diagnosis_output(false, false);
+    let (source, output) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     let records = output.into_records().collect::<Vec<_>>();
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     for family in [EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges] {
@@ -60,12 +60,12 @@ pub async fn declared_empty_gold_families_preserve_unavailable_output_coverage_a
     H: StoreEvidenceHarness,
 >() {
     for unavailable in [false, true] {
-        let (source, output) = test_support::empty_derived_diagnosis_output(unavailable);
+        let (source, output) = crate::capture_fixtures::derived_diagnoses::empty_derived_diagnosis_output(unavailable);
         let records = output.into_records().collect::<Vec<_>>();
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         fixture.replies(vec![]);
         let captured = fixture.reader().read_capture(&fixture.range, &GOLD, budget(), None).await.unwrap();
-        test_support::assert_derived_capture(&captured, &source, &records);
+        crate::capture_fixtures::derived_diagnoses::assert_derived_capture(&captured, &source, &records);
         for family in GOLD {
             assert_eq!(captured.captured_rows(family.stream()), Some(0));
         }

@@ -1,13 +1,13 @@
 //! Controlled canonical source/rows are sealed before the existing warehouse proof reader opens them.
 //! These are source-free interpretation controls, not native cost/readiness qualification.
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::evidence::test_support::{
-    self, ReadOnlyFixture,
-    window::{case, move_interval, rebind, window},
-};
 use culprit_core::retained_synthesis::collected_evidence::{analyze, analyze_window, analyze_window_originals};
 use culprit_core::{collected_analysis::*, telemetry::*, *};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_workspace::capture_fixtures::{
+    ReadOnlyFixture,
+    window::{case, move_interval, rebind, window},
+};
 
 mod comparison;
 
@@ -263,7 +263,8 @@ async fn exact_execution_sum_can_exceed_a_native_u64_without_inventing_a_float_d
 async fn separately_bound_native_replica_populations_receive_independent_joint_workloads() {
     let mut captures = Vec::new();
     for (hour, sequence) in [(6, 1), (7, 2)] {
-        let (mut source, mut rows) = test_support::query_population_evidence();
+        let (mut source, mut rows) =
+            culprit_workspace::capture_fixtures::query_populations::query_population_evidence();
         let CollectionTarget::Database(database) = &mut source.target else { panic!() };
         database.incarnation = Some("controlled-native-database-epoch".into());
         move_interval(&mut source, &mut rows, hour, hour + 1);
@@ -345,7 +346,8 @@ fn setting_source(primary: &CollectionDescription, complete: bool) -> (Collectio
 }
 #[tokio::test]
 async fn catalog_as_of_uses_original_acquisition_scope_and_never_falls_back_over_a_newer_partial_head() {
-    let original = test_support::query_compilation_followup_original();
+    let original =
+        culprit_workspace::capture_fixtures::query_compilation_followup::query_compilation_followup_original();
     let period = original.source.query_history().unwrap().interval.clone();
     let primary_source = original.source.clone();
     let query = capture(original.source, original.records, 1).await;

@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::MetadataLockContextCase as Case;
-use culprit_core::evidence::test_support::metadata_lock_context_result;
-use culprit_core::evidence::test_support::metadata_lock_original;
+use crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase as Case;
+use crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_result;
+use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
 use culprit_core::telemetry::MysqlQuestion;
 async fn scenario(
     case: Case,
@@ -162,7 +162,7 @@ async fn a_replayed_row_receipt_changed_capture_or_foreign_native_owner_cannot_r
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn the_existing_local_capture_owner_seals_the_selected_cohort_and_reopens_it_without_native_queries() {
-    let (source, rows) = test_support::metadata_lock_context_evidence(Case::Mysql);
+    let (source, rows) = crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence(Case::Mysql);
     let fixture = crate::collector::analytical::test_support::LocalCaptureFixture::activity(source, rows).await;
     assert_eq!(fixture.manifest.status, CollectionStatus::Complete);
     assert_eq!(fixture.manifest.source_queries, 0);

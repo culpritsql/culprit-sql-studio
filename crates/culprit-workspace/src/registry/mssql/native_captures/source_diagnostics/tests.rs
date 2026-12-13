@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::evidence::test_support::{TvpLoopCase, tvp_loop_evidence};
+use crate::capture_fixtures::object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},

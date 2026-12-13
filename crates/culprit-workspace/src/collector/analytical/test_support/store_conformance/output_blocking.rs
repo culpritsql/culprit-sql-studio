@@ -2,7 +2,7 @@ use super::*;
 pub async fn canonical_output_blocking_keeps_native_point_roster_generations_and_context_without_native_reopening<
     H: StoreEvidenceHarness,
 >() {
-    use test_support::OutputBlockingCaseFixture as Case;
+    use crate::capture_fixtures::output_blocking::OutputBlockingCaseFixture as Case;
     for case in [
         Case::Mssql,
         Case::PgRelation,
@@ -13,7 +13,7 @@ pub async fn canonical_output_blocking_keeps_native_point_roster_generations_and
         Case::Parallel,
         Case::LockPrefix,
     ] {
-        let fixture_data = test_support::output_blocking_fixture(case);
+        let fixture_data = crate::capture_fixtures::output_blocking::output_blocking_fixture(case);
         let source = fixture_data.source;
         let records = fixture_data.records;
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;

@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 pub async fn completed_spill_and_definition_rows_keep_original_proofs_without_implicit_recovery<
     H: StoreEvidenceHarness,
 >() {
-    for case in test_support::completed_spill_evidence_cases() {
+    for case in crate::capture_fixtures::completed_spills::completed_spill_evidence_cases() {
         let short = case.name == "short_unicode_sql";
         for (definition, (source, records)) in
             std::iter::once((false, case.runtime)).chain(case.definitions.map(|input| (true, input)))
@@ -21,7 +21,7 @@ pub async fn completed_spill_and_definition_rows_keep_original_proofs_without_im
                 assert!(capture.records().is_empty());
                 assert!(!capture.gaps().is_empty());
             } else {
-                test_support::assert_operational_capture(&capture, &source, &records);
+                crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
             }
             assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
             assert_eq!(capture.metrics().recovery_objects, 0);
@@ -39,7 +39,7 @@ pub async fn completed_spill_and_definition_rows_keep_original_proofs_without_im
                     .read_capture(&fixture.range, &[family], hydration, Some(fixture.recovery.as_ref()))
                     .await
                     .unwrap();
-                test_support::assert_operational_capture(&hydrated, &source, &records);
+                crate::capture_fixtures::assert_operational_capture(&hydrated, &source, &records);
                 assert_eq!(hydrated.metrics().recovery_objects, 1);
                 assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens + 1);
             }
@@ -51,7 +51,7 @@ pub async fn changing_completed_spill_totals_or_native_incarnation_fails_the_ori
     H: StoreEvidenceHarness,
 >() {
     for field in ["total", "sql_handle", "created_without_offset"] {
-        let case = test_support::completed_spill_evidence_cases()
+        let case = crate::capture_fixtures::completed_spills::completed_spill_evidence_cases()
             .into_iter()
             .find(|case| case.name == "recorded_spills")
             .unwrap();
@@ -80,8 +80,10 @@ pub async fn changing_completed_spill_totals_or_native_incarnation_fails_the_ori
 }
 
 pub async fn a_missing_native_spill_row_remains_a_gap_with_the_original_population_count<H: StoreEvidenceHarness>() {
-    let case =
-        test_support::completed_spill_evidence_cases().into_iter().find(|case| case.name == "recorded_spills").unwrap();
+    let case = crate::capture_fixtures::completed_spills::completed_spill_evidence_cases()
+        .into_iter()
+        .find(|case| case.name == "recorded_spills")
+        .unwrap();
     let source = case.runtime.0.clone();
     let fixture = Fixture::new::<H>(case.runtime.0, case.runtime.1).await;
     let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);

@@ -1,12 +1,12 @@
 //! Controlled source facts pass through the real Outbox owner; they never qualify native cost or live timing.
 use super::*;
+use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence;
+use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
+use crate::capture_fixtures::query_compilation_evidence;
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
-use culprit_core::evidence::test_support::compiler_admission_evidence;
-use culprit_core::evidence::test_support::compiler_admission_investigation_fixture;
-use culprit_core::evidence::test_support::query_compilation_evidence;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
@@ -197,7 +197,7 @@ impl Fixture {
         let (mut source, mut rows) = if dataset == SnapshotDataset::Mssql(MssqlDataset::QueryCompilation) {
             query_compilation_evidence()
         } else {
-            culprit_core::evidence::test_support::cached_runtime_evidence_cases().pop().unwrap()
+            crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases().pop().unwrap()
         };
         let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
         else {

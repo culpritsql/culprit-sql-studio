@@ -140,9 +140,9 @@ pub(crate) fn local_operator_value(report: MemberReportView<'_>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::value;
+    use crate::capture_fixtures::galera::GaleraCase;
+    use crate::capture_fixtures::galera::galera_evidence;
     use culprit_core::GaleraReport;
-    use culprit_core::evidence::test_support::GaleraCase;
-    use culprit_core::evidence::test_support::galera_evidence;
     use culprit_model::disclosure::SqlDisclosure;
 
     fn redacted_policy() -> SqlDisclosure {

@@ -1,12 +1,12 @@
 //! Native counter sets reuse the existing physical codec, publication proof and exact original receipts.
 use super::*;
+use crate::capture_fixtures::performance_counters::PerformanceCounterCase;
 use std::sync::atomic::Ordering;
-use test_support::PerformanceCounterCase;
 
 async fn collected<H: StoreEvidenceHarness>(
     case: PerformanceCounterCase,
 ) -> (Fixture, CollectionDescription, Vec<TelemetryRecord>) {
-    let (source, records) = test_support::performance_counter_evidence(case);
+    let (source, records) = crate::capture_fixtures::performance_counters::performance_counter_evidence(case);
     let fixture = collected_original::<H>(source.clone(), records.clone()).await;
     (fixture, source, records)
 }
@@ -38,7 +38,7 @@ pub async fn exact_shared_native_counter_inputs_keep_scope_instances_clocks_and_
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert_eq!(capture.source(), &source);
         assert!(capture.is_read_complete());
         assert_eq!(capture.captured_rows(TelemetryStream::OperationalSamples), Some(records.len() as u32));
@@ -144,7 +144,9 @@ pub async fn changed_value_native_type_instance_or_read_clock_cannot_borrow_orig
 pub async fn selected_database_counters_restore_only_original_native_database_proof_without_publishing_or_hydrating_it<
     H: StoreEvidenceHarness,
 >() {
-    use test_support::{DatabasePerformanceCounterCase as Case, database_performance_counter_evidence};
+    use crate::capture_fixtures::performance_counters::database::{
+        DatabasePerformanceCounterCase as Case, database_performance_counter_evidence,
+    };
     for case in Case::ALL {
         let (source, records) = database_performance_counter_evidence(case);
         let catalog = CatalogView::new_for::<H>();
@@ -179,7 +181,7 @@ pub async fn selected_database_counters_restore_only_original_native_database_pr
             )
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert!(capture.is_read_complete());
         assert_eq!(capture.source(), &source);
         for (actual, original) in capture.records().iter().zip(&records) {
@@ -205,7 +207,9 @@ pub async fn selected_database_counters_restore_only_original_native_database_pr
 pub async fn original_governor_sets_roundtrip_native_ids_nullable_context_and_exact_cumulative_values_without_hydration<
     H: StoreEvidenceHarness,
 >() {
-    use test_support::{ResourceGovernorCounterCase as Case, resource_governor_counter_evidence};
+    use crate::capture_fixtures::performance_counters::resource_governor::{
+        ResourceGovernorCounterCase as Case, resource_governor_counter_evidence,
+    };
     for case in Case::ALL {
         let (source, records) = resource_governor_counter_evidence(case);
         let fixture = collected_original::<H>(source.clone(), records.clone()).await;
@@ -216,7 +220,7 @@ pub async fn original_governor_sets_roundtrip_native_ids_nullable_context_and_ex
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert!(capture.is_read_complete());
         for (actual, original) in capture.records().iter().zip(&records) {
             assert_eq!(actual.row(), &ExportedRecord::new(&source, capture.capture(), original.clone()).unwrap());
@@ -253,7 +257,9 @@ pub async fn original_governor_sets_roundtrip_native_ids_nullable_context_and_ex
 pub async fn original_common_inputs_and_real_buffer_base_roundtrip_without_recovery_or_reinterpretation<
     H: StoreEvidenceHarness,
 >() {
-    use test_support::{CommonPerformanceCounterCase as Case, common_performance_counter_evidence};
+    use crate::capture_fixtures::performance_counters::common::{
+        CommonPerformanceCounterCase as Case, common_performance_counter_evidence,
+    };
     for case in Case::ALL {
         let (source, records) = common_performance_counter_evidence(case);
         let fixture = collected_original::<H>(source.clone(), records.clone()).await;
@@ -264,15 +270,18 @@ pub async fn original_common_inputs_and_real_buffer_base_roundtrip_without_recov
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
             .await
             .unwrap();
-        test_support::assert_common_performance_counter_capture(&capture, &source, &records, case);
+        crate::capture_fixtures::performance_counters::common::assert_common_performance_counter_capture(
+            &capture, &source, &records, case,
+        );
         assert_eq!(capture.metrics().recovery_objects, 0);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
     }
 }
 
 pub async fn changed_common_base_cannot_reinterpret_an_authenticated_original_fraction<H: StoreEvidenceHarness>() {
-    let (source, records) =
-        test_support::common_performance_counter_evidence(test_support::CommonPerformanceCounterCase::Observed);
+    let (source, records) = crate::capture_fixtures::performance_counters::common::common_performance_counter_evidence(
+        crate::capture_fixtures::performance_counters::common::CommonPerformanceCounterCase::Observed,
+    );
     let fixture = collected_original::<H>(source, records).await;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();

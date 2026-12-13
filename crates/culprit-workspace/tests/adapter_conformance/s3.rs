@@ -37,7 +37,6 @@ async fn s3_conditional_checkpoint_and_streamed_payload_roundtrip() {
 #[tokio::test]
 #[ignore = "requires the owned S3 and ClickHouse fixtures from dev/smoke-s3.py"]
 async fn s3_recovery_clickhouse_delivery_and_restart() {
-    use culprit_core::evidence::test_support;
     use culprit_evidence::delivery::recovery::PayloadObject;
     use culprit_evidence::delivery::recovery::reopen;
     use culprit_store_clickhouse::{
@@ -81,7 +80,7 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
         .unwrap(),
     );
     let client = ingestion.query_transport();
-    let (mut manifest, row) = test_support::fixture();
+    let (mut manifest, row) = culprit_workspace::capture_fixtures::fixture();
     manifest.contract = culprit_evidence::delivery::contract::Contract::new(
         "s3-clickhouse".into(),
         "shard-0".into(),

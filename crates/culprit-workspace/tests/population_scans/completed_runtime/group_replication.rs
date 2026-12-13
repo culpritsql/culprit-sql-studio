@@ -1,8 +1,8 @@
 use super::*;
 use culprit_core::Report;
-use culprit_core::evidence::test_support::GroupReplicationCase;
-use culprit_core::evidence::test_support::group_replication_evidence;
 use culprit_workspace::LocalSnapshotAnalysis;
+use culprit_workspace::capture_fixtures::group_replication::GroupReplicationCase;
+use culprit_workspace::capture_fixtures::group_replication::group_replication_evidence;
 
 async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
     let result = captured

@@ -4,9 +4,9 @@ use culprit_core::collected_analysis::CollectedAnalysisLimit as Limit;
 use culprit_core::engine_ids;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::ObjectRecoveryReader;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::ReadOnlyFixture;
-use culprit_core::evidence::test_support::SettingsFindingCase;
+
+use crate::capture_fixtures::ReadOnlyFixture;
+use crate::capture_fixtures::settings_findings::SettingsFindingCase;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
@@ -15,7 +15,8 @@ use culprit_evidence::delivery::recovery::reopen;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn evidence(complete: bool, calls: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let (mut source, _) = test_support::settings_finding_evidence(SettingsFindingCase::Enabled);
+    let (mut source, _) =
+        crate::capture_fixtures::settings_findings::settings_finding_evidence(SettingsFindingCase::Enabled);
     let SourceObservation::Snapshot {
         snapshot,
         header: Some(SnapshotCaptureHeader::Acquisition { execution, settings_context }),
@@ -183,7 +184,7 @@ async fn raw_integer_precision_and_missing_duration_stay_explicit_without_invent
 
 #[tokio::test]
 async fn legacy_and_distributed_originals_preserve_native_scope_without_a_database_wide_application_claim() {
-    for (source, records) in test_support::statement_work_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::statement_work::statement_work_evidence_cases() {
         let capture = seal_original(source, records).await;
         let output = project(&capture);
         output.validate().unwrap();

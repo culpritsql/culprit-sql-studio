@@ -1,10 +1,5 @@
 //! Structural scalar-plan diagnostics over retained definitions bound through the installed `MssqlBinding`.
 use crate::registry::mssql::MssqlBinding;
-use culprit_core::{
-    TelemetryProvider,
-    evidence::test_support::scalar_plan_diagnostics::{MAX_DIAGNOSTIC_BYTES, describe},
-    telemetry::*,
-};
 use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::{
@@ -12,6 +7,10 @@ use culprit_mssql_provider::{
     native_test_support::scripted::{StreamScript, cache as native, replace},
 };
 use culprit_read::ReadBatch;
+use {
+    crate::capture_fixtures::scalar_plan_diagnostics::{MAX_DIAGNOSTIC_BYTES, describe},
+    culprit_core::{TelemetryProvider, telemetry::*},
+};
 
 fn tvp_row(xml: &str, query_hash: &str) -> NativeRow {
     let statement = "SELECT id FROM @Rows WHERE id > 10";

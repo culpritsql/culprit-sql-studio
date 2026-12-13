@@ -80,7 +80,8 @@ async fn exact_episode_cursor_does_not_narrow_unsigned_revisions_or_reuse_a_fore
 async fn original_gold_incident_replays_through_existing_manifest_proof_and_whole_typed_decoder_with_partial_inputs_independent()
  {
     for partial in [false, true] {
-        let (source, derived) = test_support::derived_diagnosis_output(false, partial);
+        let (source, derived) =
+            culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, partial);
         let records = derived.into_records().collect::<Vec<_>>();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let rows = fixture.rows_for(EvidenceFamily::DerivedIncidents);

@@ -1,8 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::QueryCohortCase;
-use culprit_core::evidence::test_support::assert_query_cohort_capture;
-use culprit_core::evidence::test_support::query_cohort_evidence;
 use culprit_core::{Actionability, FindingRuntimeVariation, collected_analysis::CollectedQueryAnalysis};
+use culprit_workspace::capture_fixtures::query_cohorts::QueryCohortCase;
+use culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture;
+use culprit_workspace::capture_fixtures::query_cohorts::query_cohort_evidence;
 
 async fn analyze_case(case: QueryCohortCase) -> CollectedQueryAnalysis {
     let (source, records) = query_cohort_evidence(case);

@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::TableTemporalCase;
-use culprit_core::evidence::test_support::table_temporal_evidence;
+use crate::capture_fixtures::table_temporal::TableTemporalCase;
+use crate::capture_fixtures::table_temporal::table_temporal_evidence;
 use culprit_core::telemetry::*;
 fn report(case: TableTemporalCase) -> TableTemporalReport {
     let (description, records) = table_temporal_evidence(case);

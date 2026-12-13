@@ -1,11 +1,11 @@
 //! Original database counter populations attach after the one native scan owner settles; no counter query is added.
 use super::*;
 use culprit_core::engine_ids;
-use culprit_core::evidence::test_support::DatabasePerformanceCounterCase as Case;
-use culprit_core::evidence::test_support::PerformanceCounterCase;
-use culprit_core::evidence::test_support::database_performance_counter_evidence;
-use culprit_core::evidence::test_support::performance_counter_evidence;
 use culprit_core::{PerformanceCounterPopulation as Population, PerformanceCounterReport, Report};
+use culprit_workspace::capture_fixtures::performance_counters::PerformanceCounterCase;
+use culprit_workspace::capture_fixtures::performance_counters::database::DatabasePerformanceCounterCase as Case;
+use culprit_workspace::capture_fixtures::performance_counters::database::database_performance_counter_evidence;
+use culprit_workspace::capture_fixtures::performance_counters::performance_counter_evidence;
 
 fn with_shared_counters() -> PopulationSnapshots {
     let mut batch = snapshots();
@@ -342,8 +342,8 @@ async fn cancelled_local_verification_or_foreign_capture_receipt_cannot_open_the
 
 #[tokio::test]
 async fn saved_common_inputs_replay_independently_of_selected_database_counters_and_withdraw_on_sharing() {
-    use culprit_core::evidence::test_support::CommonPerformanceCounterCase;
-    use culprit_core::evidence::test_support::common_performance_counter_evidence;
+    use culprit_workspace::capture_fixtures::performance_counters::common::CommonPerformanceCounterCase;
+    use culprit_workspace::capture_fixtures::performance_counters::common::common_performance_counter_evidence;
     let (source, rows) = database_performance_counter_evidence(Case::Exact);
     let captured = Captured::from_source("shop", source, rows).await;
     let mut batch = with_shared_counters();

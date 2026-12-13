@@ -1,8 +1,8 @@
 use super::*;
+use crate::capture_fixtures::current_request_work::mssql::MssqlWorkCase;
+use crate::capture_fixtures::current_request_work::mssql::mssql_current_work_evidence;
 use crate::collector::delivery::{diagnostic_recovery::*, recovery::*};
 use culprit_core::evidence::CommittedRange;
-use culprit_core::evidence::test_support::MssqlWorkCase;
-use culprit_core::evidence::test_support::mssql_current_work_evidence;
 use culprit_evidence::delivery::mutations::Fence;
 
 fn observation() -> ActivityObservation {

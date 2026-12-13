@@ -1,11 +1,11 @@
 //! The generic Operational codec retains original property points; no destination-specific interpretation.
 use super::*;
+use crate::capture_fixtures::database_properties::DatabasePropertiesCase;
 use std::sync::atomic::Ordering;
-use test_support::DatabasePropertiesCase;
 async fn collected<H: StoreEvidenceHarness>(
     case: DatabasePropertiesCase,
 ) -> (Fixture, CollectionDescription, Vec<TelemetryRecord>) {
-    let (source, records) = test_support::database_properties_evidence(case);
+    let (source, records) = crate::capture_fixtures::database_properties::database_properties_evidence(case);
     let catalog = CatalogView::new_for::<H>();
     let recovery = crate::collector::analytical::test_support::collected_resource_recovery(
         H::DESTINATION,
@@ -28,7 +28,7 @@ pub async fn genuine_collected_sealed_published_property_points_retain_all_origi
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert!(capture.is_read_complete());
         assert_eq!(capture.captured_rows(TelemetryStream::OperationalSamples), Some(records.len() as u32));
         assert_eq!(capture.source().partition, SourcePartition::Target);

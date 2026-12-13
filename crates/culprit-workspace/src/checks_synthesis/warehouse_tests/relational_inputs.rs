@@ -1,9 +1,11 @@
 //! Genuine canonical readers supply all four originals before the pure synthesizer runs.
 use super::*;
+use crate::capture_fixtures::{
+    object_definitions::tvp_loops::TvpLoopCase, relational_input_question::relational_input_question_fixture,
+};
 use culprit_core::collected_analysis::EvidenceGapReason;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlQuestion;
-use test_support::{TvpLoopCase, relational_input_question_fixture};
 
 struct Captures {
     activity: EvidenceCapture,

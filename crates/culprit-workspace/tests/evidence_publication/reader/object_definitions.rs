@@ -5,9 +5,15 @@ use culprit_core::evidence::RecoveryRecords;
 async fn object_definitions_reconstruct_exact_native_versions_contexts_and_payload_availability() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    for (source, records) in test_support::object_definition_evidence_cases() {
-        let recovery =
-            test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 150_000);
+    for (source, records) in culprit_workspace::capture_fixtures::object_definitions::object_definition_evidence_cases()
+    {
+        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+            "fixture:test",
+            catalog.digest(),
+            source,
+            records.clone(),
+            150_000,
+        );
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
         let batch =
             range.manifest().batches.iter().find(|batch| batch.stream == TelemetryStream::ObjectDefinitions).unwrap();
@@ -63,13 +69,14 @@ fn generic_object_definitions_refuse_the_old_foreign_dataset() {
     let full = culprit_portable_roster::builtin_roster();
     for id in [culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL] {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
-        let (source, records) = test_support::object_definition_evidence_cases()
-            .into_iter()
-            .find(|(source, _)| {
-                source.target.engine() == id
-                    && source.observation.snapshot().unwrap().dataset == SnapshotDataset::RetainedPlans
-            })
-            .unwrap();
+        let (source, records) =
+            culprit_workspace::capture_fixtures::object_definitions::object_definition_evidence_cases()
+                .into_iter()
+                .find(|(source, _)| {
+                    source.target.engine() == id
+                        && source.observation.snapshot().unwrap().dataset == SnapshotDataset::RetainedPlans
+                })
+                .unwrap();
         assert_eq!(records.len(), 3);
         let mut foreign = source.clone();
         let SourceObservation::Snapshot { snapshot, .. } = &mut foreign.observation else { unreachable!() };
@@ -90,9 +97,16 @@ fn generic_object_definitions_refuse_the_old_foreign_dataset() {
 async fn current_table_type_context_survives_shared_projection_and_recovery_without_rebinding_original_kind() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    for (source, records) in test_support::object_definition_bound_join_evidence() {
-        let recovery =
-            test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 150_001);
+    for (source, records) in
+        culprit_workspace::capture_fixtures::object_definitions::bound_joins::object_definition_bound_join_evidence()
+    {
+        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+            "fixture:test",
+            catalog.digest(),
+            source,
+            records.clone(),
+            150_001,
+        );
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
         let manifest = range.manifest();
         let batch = manifest.batches.iter().find(|batch| batch.stream == TelemetryStream::ObjectDefinitions).unwrap();
