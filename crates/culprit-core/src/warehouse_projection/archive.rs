@@ -55,7 +55,7 @@ impl ArchiveSource for CollectionDescription {
         }
     }
     fn native_clock(&self) -> WindowNativeClock {
-        crate::window_native_clock(self)
+        self.observation.envelope().native_clock()
     }
     fn companion_primary(&self) -> Option<culprit_protocol::WarehousePrimary> {
         if self

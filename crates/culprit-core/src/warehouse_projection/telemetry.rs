@@ -65,7 +65,7 @@ pub(super) fn project(
         };
         admit_captures_in([*capture], roster)?;
         let owner = roster.require(&source.target.engine())?;
-        let native_clock = projection.native_clock(source);
+        let native_clock = source.observation.envelope().native_clock();
 
         if let Some(project) = operational.remove(capture.range_id()) {
             project(&mut telemetry);

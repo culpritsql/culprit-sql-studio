@@ -50,7 +50,7 @@ async fn selected_jobs_window_preserves_original_clock_and_filters_native_metric
     assert!(point.read_complete);
     assert_eq!(
         serde_json::to_value(&point.native_clock).unwrap(),
-        serde_json::to_value(window_native_clock(&source)).unwrap()
+        serde_json::to_value(source.observation.envelope().native_clock()).unwrap()
     );
     assert_eq!(point.section.header.provenance.taken_at.as_str(), header.observed_until);
     assert!(point.section.header.provenance.database.is_none());
