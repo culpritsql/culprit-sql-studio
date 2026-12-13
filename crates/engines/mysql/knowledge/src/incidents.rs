@@ -100,16 +100,12 @@ pub fn valid_channel_failure(channel: &str, receiver: Option<u32>, applier: Opti
         && applier != Some(0)
 }
 
-pub fn channel_display_name(channel: &str) -> String {
-    if channel.is_empty() { culprit_model::t!("incident.native.channel.default") } else { channel.into() }
-}
-
-fn channel_name(channel: &str) -> MessageValue {
+pub(crate) fn channel_label(channel: &str) -> MessageValue {
     if channel.is_empty() { message!("incident.native.channel.default").into() } else { channel.into() }
 }
 
 pub fn channel_failure_title(channel: &str, receiver: Option<u32>, applier: Option<u32>) -> Message {
-    let name = channel_name(channel);
+    let name = channel_label(channel);
     match (receiver, applier) {
         (Some(r), Some(a)) => {
             message!(
@@ -162,7 +158,7 @@ impl<'a> MysqlPurgedGtids<'a> {
     }
 
     pub fn explanation(&self) -> Message {
-        message!("incident.mysql.purged_gtids.receiver", channel = channel_name(self.channel))
+        message!("incident.mysql.purged_gtids.receiver", channel = channel_label(self.channel))
     }
 
     pub fn investigation(&self) -> Message {

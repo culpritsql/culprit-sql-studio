@@ -84,14 +84,10 @@ impl ReplicationPressureTrigger {
     }
 
     pub fn title(&self) -> Message {
-        let name = match self.gauge {
-            ReplicationGauge::ChannelLag => culprit_mysql_knowledge::incidents::channel_display_name(&self.subject),
-            _ => self.subject.clone(),
-        };
         let (Ok(before), Ok(after)) = (self.baseline.value.parse(), self.confirmation.value.parse()) else {
             return Message::paragraph(Vec::new());
         };
-        self.gauge.change(&name, before, after)
+        self.gauge.change(&self.subject, before, after)
     }
 }
 

@@ -52,7 +52,12 @@ impl Gauge {
         let after = self.typed_value(after);
         match self {
             Self::ChannelLag => {
-                culprit_model::message!("incident.trend.channel", name = subject, before = before, after = after)
+                culprit_model::message!(
+                    "incident.trend.channel",
+                    name = crate::incidents::channel_label(subject),
+                    before = before,
+                    after = after
+                )
             }
             Self::CertificationQueue => {
                 culprit_model::message!("incident.trend.certification", name = subject, before = before, after = after)

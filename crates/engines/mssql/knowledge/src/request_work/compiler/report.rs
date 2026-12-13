@@ -136,7 +136,7 @@ mod tests {
     fn renders_empty_gateway_and_waiter_summaries_with_context_limitation() {
         let empty = explain_rows(&[], false, None).unwrap();
         assert_eq!(empty.summary, t!("view.compiler_admission.summary.empty"));
-        assert!(empty.limitations.contains(&t!("view.compiler_admission.limit.context")));
+        assert!(empty.limitations.iter().any(|text| text == &t!("view.compiler_admission.limit.context")));
 
         let identity = NativeIdentity::new("Big Gateway");
         let gateway_facts = CompilerGatewayFacts {
@@ -152,7 +152,7 @@ mod tests {
         let gateways_only =
             explain_rows(&[CompilerAdmissionRow::Gateway { key: "k1", facts: gateway_facts }], true, None).unwrap();
         assert_eq!(gateways_only.summary, t!("view.compiler_admission.summary.gateways"));
-        assert!(!gateways_only.limitations.contains(&t!("view.compiler_admission.limit.context")));
+        assert!(!gateways_only.limitations.iter().any(|text| text == &t!("view.compiler_admission.limit.context")));
         assert!(gateways_only.gateways[0].explanation.contains(&t!("view.compiler_admission.gateway.bypassed")));
 
         let waiter_key = ActivityKey {

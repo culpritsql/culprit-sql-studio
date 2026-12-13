@@ -6,7 +6,7 @@ use culprit_model::{
 };
 use std::collections::BTreeSet;
 
-use culprit_model::{SharedResourceIdentity, SourceState, t};
+use culprit_model::{SharedResourceIdentity, SourceState};
 use culprit_protocol::{NativeReadContext, activity::ActivityWaitOwner};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -152,8 +152,8 @@ mod tests {
             unverified_worker_bindings: 0,
         };
         let reasons = limitations(&evidence, 8);
-        assert!(reasons.contains(&t!("view.worker_starvation.limited")));
-        assert!(reasons.contains(&t!("view.worker_starvation.scheduler_unknown")));
-        assert!(reasons.contains(&t!("view.worker_starvation.request_unverified")));
+        assert!(reasons.contains(&message!("view.worker_starvation.limited")));
+        assert!(reasons.contains(&message!("view.worker_starvation.scheduler_unknown")));
+        assert!(reasons.contains(&message!("view.worker_starvation.request_unverified")));
     }
 }

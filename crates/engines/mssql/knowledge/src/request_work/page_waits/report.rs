@@ -7,7 +7,7 @@ use culprit_model::{
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Error, NativeIdentity, Result, SourceOutcome, SourceState, format, i18n, key,
+    ActivityKey, ActivityScopeBasis, Error, NativeIdentity, Result, SourceOutcome, SourceState, format, key,
     locate_error,
     plan::{ActivityClient, DefinitionPayload},
     t,
@@ -712,7 +712,7 @@ mod tests {
             .unwrap();
             assert_eq!(report.entries[0].observation_key, row.key().unwrap());
             assert_eq!(report.entries[0].request_key, row.request.key);
-            assert!(report.entries[0].explanation.contains(&i18n::t(unresolved_message(resolution), &[])));
+            assert!(report.entries[0].explanation.contains(&culprit_model::i18n::t(unresolved_message(resolution), &[])));
             assert!(!report.entries[0].explanation.contains("app.orders"));
             assert_eq!(report.entries[0].investigation, t!("view.page_waits.investigation.unresolved"));
         }
