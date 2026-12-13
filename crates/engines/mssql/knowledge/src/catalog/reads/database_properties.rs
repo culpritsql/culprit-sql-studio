@@ -1,5 +1,7 @@
 //! One finite selected-database projection serves scans, settings and the existing Operational clock read.
-use crate::catalog::database_properties::{DatabasePropertiesObservation, DatabasePropertyCode};
+use crate::catalog::database_properties::{
+    DatabasePosture, DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode,
+};
 use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::time::canonical_time;
@@ -184,4 +186,27 @@ mod tests {
         assert_eq!(sql.matches("sys.sp_executesql @culprit_database_properties").count(), 1);
         assert!(!sql.contains("SELECT *"));
     }
+}
+
+pub async fn collect_posture(
+    client: &mut impl SqlServerSession,
+    probe: &crate::probe::Probe,
+    properties: Option<&DatabasePropertiesRead>,
+) -> Option<DatabasePosture> {
+    let last_integrity_check_days =
+        properties.filter(|read| read.read_complete).and_then(|read| read.observation.as_deref()).and_then(|props| {
+            crate::catalog::database_properties::integrity_check_age_days(props, probe.is_azure_sql_database())
+        });
+
+    let unencrypted_sessions = if probe.can_read_dmvs() {
+        crate::session::one(client, crate::catalog::database_properties::UNENCRYPTED_SESSION_COUNT_SQL)
+            .await
+            .ok()
+            .and_then(|row| integer(&row, "unencrypted_sessions").ok())
+            .and_then(|count| u64::try_from(count).ok())
+    } else {
+        None
+    };
+
+    DatabasePosture::observed(unencrypted_sessions, last_integrity_check_days)
 }
