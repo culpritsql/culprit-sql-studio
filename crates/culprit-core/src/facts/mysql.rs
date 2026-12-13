@@ -70,8 +70,6 @@ pub(super) trait MysqlRecords: Sized {
         context: &NativeReadContext,
         result: &FocusedRequestResult,
     ) -> bool;
-    fn native_failure_descriptor(&self)
-    -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>>;
     fn request_work_entry(
         &self,
         context: &culprit_protocol::NativeReadContext,
@@ -250,32 +248,6 @@ impl MysqlRecords for MysqlFact {
             }
             _ => false,
         }
-    }
-
-    fn native_failure_descriptor(
-        &self,
-    ) -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>> {
-        use crate::analysis::views::native_failures::{NativeFailureDescriptor, explanation_entry};
-        let Self::ErrorLog(evidence) = self else { return None };
-        Some(NativeFailureDescriptor {
-            source: &evidence.source,
-            has_resource: evidence.resource.is_some(),
-            is_valid: evidence.is_valid(),
-            engine_limitations: Vec::new(),
-            entries: evidence
-                .observations
-                .iter()
-                .map(|row| {
-                    let (title, explanation, investigation) = culprit_mysql_knowledge::native_failures::explanation(
-                        row.error_code.as_deref(),
-                        row.subsystem.as_deref(),
-                        &row.priority,
-                    )
-                    .unwrap_or_else(culprit_check_kit::sections::unclassified_failure_texts);
-                    explanation_entry(row.position, title, explanation, investigation)
-                })
-                .collect(),
-        })
     }
 
     fn request_work_entry(

@@ -172,19 +172,13 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
         self.is_maintenance_progress_sample().then(crate::family::maintenance_commit_context)
     }
 
-    pub fn is_native_failures_fact(&self) -> bool {
-        matches!(self, Self::LogFailures(_))
+    pub fn native_failure_buffer(&self) -> Option<&dyn culprit_check_kit::sections::failures::NativeFailureBuffer> {
+        let Self::LogFailures(buffer) = self else { return None };
+        Some(buffer.as_ref())
     }
 
     pub fn is_operational_health(&self) -> bool {
         matches!(self, Self::MultixactFreezeAge(_))
-    }
-
-    pub fn is_valid_native_failures_read(&self) -> bool {
-        match self {
-            Self::LogFailures(s) => s.is_valid(),
-            _ => false,
-        }
     }
 
     pub fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot<Focus, Row>> {
@@ -197,13 +191,6 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
     pub fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot<Focus, Row>> {
         match self {
             Self::MaintenanceProgressRead(v) => Some(v.as_mut()),
-            _ => None,
-        }
-    }
-
-    pub fn native_failures_count(&self) -> Option<usize> {
-        match self {
-            Self::LogFailures(s) => Some(s.observations.len()),
             _ => None,
         }
     }

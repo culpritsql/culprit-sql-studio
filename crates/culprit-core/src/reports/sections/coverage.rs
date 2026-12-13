@@ -116,7 +116,7 @@ impl SharedDetail {
             }
             Self::NativeFailures(item) => {
                 let mut coverage =
-                    DetailCoverage::titled(&item.title, crate::analysis::native_failures::REPORT_TITLE, saved)?;
+                    DetailCoverage::titled(&item.title, culprit_checks::views::retained_failures::REPORT_TITLE, saved)?;
                 coverage.record(saved, source_id::NATIVE_FAILURES, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }

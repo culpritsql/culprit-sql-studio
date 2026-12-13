@@ -1114,20 +1114,6 @@ impl<
         }
     }
 
-    pub fn is_valid_native_failures_read(&self) -> bool {
-        match self {
-            Self::ExtendedEvents(s) => s.is_valid(),
-            _ => false,
-        }
-    }
-
-    pub fn native_failures_count(&self) -> Option<usize> {
-        match self {
-            Self::ExtendedEvents(s) => Some(s.observations.len()),
-            _ => None,
-        }
-    }
-
     pub fn is_operational_health(&self) -> bool {
         false
     }
@@ -1177,8 +1163,14 @@ impl<
         matches!(self, Self::AgentJobs { .. })
     }
 
-    pub fn is_native_failures_fact(&self) -> bool {
-        matches!(self, Self::ExtendedEvents(_))
+    pub fn memory_failure_point(&self) -> Option<&MssqlOutOfMemoryObservation> {
+        let Self::MssqlOutOfMemory(row) = self else { return None };
+        Some(row.as_ref())
+    }
+
+    pub fn native_failure_buffer(&self) -> Option<&dyn culprit_check_kit::sections::failures::NativeFailureBuffer> {
+        let Self::ExtendedEvents(buffer) = self else { return None };
+        Some(buffer.as_ref())
     }
     fn tuning_evidence(&self) -> Option<TuningEvidence<'_>> {
         Some(match self {
