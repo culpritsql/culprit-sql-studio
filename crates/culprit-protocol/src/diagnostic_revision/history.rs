@@ -25,7 +25,7 @@ pub enum TransitionViolation {
 
 pub struct EpisodeHistory<'a, Source, Signal> {
     pub id: &'a str,
-    pub revision: &'a str,
+    pub revision: super::EpisodeRevision,
     pub event_key: Option<&'a str>,
     pub scope: &'a DiagnosticScope<Source>,
     pub signal: &'a Signal,
@@ -64,7 +64,6 @@ impl<Source: DiagnosticSource, Signal: Serialize> EpisodeHistory<'_, Source, Sig
     ) -> bool {
         valid_digest(self.id)
             && self.event_key.is_none_or(valid_digest)
-            && super::revision_number(self.revision).is_some()
             && ObservationBounds::new(self.first_seen_at, self.last_seen_at).is_some()
             && self.scope.receipt_scope_id().is_ok_and(|id| id == origin.source_scope_id)
             && episode_id(self.scope, self.signal, self.first).is_ok_and(|expected| expected == self.id)
@@ -174,7 +173,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
     pub fn check_predecessor(&self, before: Option<&Episode>) -> Result<(), TransitionViolation> {
         let prior = before.map(Episode::history);
         let current = self.episode.history();
-        if self.previous_revision.as_deref() != prior.as_ref().map(|history| history.revision) {
+        if self.previous_revision != prior.as_ref().map(|history| history.revision) {
             return Err(TransitionViolation::PreviousRevision);
         }
         if let Some((before, previous)) = before.zip(prior.as_ref()) {

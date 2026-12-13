@@ -190,8 +190,8 @@ fn select_original(
     if let Some((_, before)) = selected.get(key) {
         use culprit_protocol::diagnostic_revision::RevisionEpisode;
         before.history().check_origin(&episode.history()).map_err(|_| locate_error!(integrity()))?;
-        let now = revision_number(&episode.revision)?;
-        let previous = revision_number(&before.revision)?;
+        let now = episode.revision;
+        let previous = before.revision;
         if now == previous && episode != before {
             return Err(locate_error!(integrity()));
         }
@@ -230,8 +230,4 @@ pub(super) fn record_original_groups(
         capture_journal::retention::advance_original_history(tx)?;
     }
     Ok(())
-}
-
-fn revision_number(text: &str) -> Result<u64> {
-    text.parse::<u64>().ok().filter(|number| *number > 0).ok_or_else(|| locate_error!(integrity()))
 }

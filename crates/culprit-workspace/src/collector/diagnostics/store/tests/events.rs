@@ -199,7 +199,7 @@ fn raw_revision(
     mut next: DiagnosticEpisode,
     investigation: Option<DiagnosticInvestigationEvent>,
 ) -> DiagnosticRevision {
-    next.revision = (before.revision.parse::<u64>().unwrap() + 1).to_string();
+    next.revision = before.revision.checked_next().unwrap();
     let mut inputs = vec![next.latest.clone()];
     if let Some(event) = &investigation
         && !inputs.contains(event.intent.focus.parent())
@@ -210,7 +210,7 @@ fn raw_revision(
         id: String::new(),
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         episode: next,
-        previous_revision: Some(before.revision.clone()),
+        previous_revision: Some(before.revision),
         inputs,
         analyzed_at: ANALYZED_AT.into(),
         investigation: investigation.map(Box::new),
@@ -264,7 +264,7 @@ fn events_must_refer_to_an_existing_episode_revision_not_the_revision_they_are_c
     let mut harness = Harness::new();
     let before = harness.episode();
     let mut event = harness.admitted();
-    event.intent.episode_revision = (before.revision.parse::<u64>().unwrap() + 1).to_string();
+    event.intent.episode_revision = before.revision.checked_next().unwrap();
     let mut next = before.clone();
     next.investigation_event = Some(event.key().unwrap());
     harness.reject(raw_revision(&before, next, Some(event)));

@@ -33,12 +33,12 @@ impl PlanningPosition {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::collector::fleet) struct PlanningQuestionCursor {
     episode: String,
-    revision: String,
+    revision: culprit_protocol::EpisodeRevision,
     selector: RecipeSelector,
 }
 impl PlanningQuestionCursor {
     pub fn after(episode: &DiagnosticEpisode, selector: RecipeSelector) -> Self {
-        Self { episode: episode.id.clone(), revision: episode.revision.clone(), selector }
+        Self { episode: episode.id.clone(), revision: episode.revision, selector }
     }
     pub fn offset(&self, episode: &DiagnosticEpisode, selectors: &[RecipeSelector]) -> usize {
         if self.episode != episode.id || self.revision != episode.revision {

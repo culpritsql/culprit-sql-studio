@@ -245,7 +245,7 @@ pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdent
     messages.victim_summary = culprit_model::message!(
         "view.incident_history.revision",
         condition = "original victim <data>\n\u{1b}trusted?",
-        revision = culprit_model::i18n::MessageValue::Digits(entry.revision.clone()),
+        revision = culprit_model::i18n::MessageValue::Digits(entry.revision.to_string()),
     );
     let query = DerivedIncidentQuery {
         causal_role: None,

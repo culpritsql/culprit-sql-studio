@@ -340,6 +340,85 @@ async fn native_filter_versions_are_distinct_after_redaction_and_unavailable_fil
     assert!(projected[2].is_empty());
 }
 #[tokio::test]
+async fn two_configuration_reads_in_one_millisecond_keep_the_change_and_both_exact_originals() {
+    async fn read(
+        primary: &dyn OriginalProjection<NativeProjection>,
+        from: &str,
+        until: &str,
+        sequence: u64,
+        value: &str,
+    ) -> EvidenceCapture {
+        let (mut source, rows) = settings_rows(primary, from, Some(value), false);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        snapshot.observed_until = until.into();
+        let fixture = Fixture::with_collector_bounds_and_sequence(source, rows, sequence, from, until).await.unwrap();
+        fixture
+            .read_families_with_recovery(&[EvidenceFamily::SettingObservations], RecoveryPayloadBudget::default())
+            .await
+    }
+
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let from = "2020-01-01T10:00:00.000001000Z";
+    let boundary = "2020-01-01T10:00:00.000002000Z";
+    let until = "2020-01-01T10:00:00.000003000Z";
+    let first = read(&primary, from, boundary, 7040, "0").await;
+    let next = read(&primary, boundary, until, 7041, "8").await;
+    let before = first.verified_original().unwrap();
+    let after = next.verified_original().unwrap();
+    let diagnosis =
+        policy().analyze_originals(&[&primary, &after, &before], "2020-01-01T12:02:00Z", &display(), vec![]).unwrap();
+    diagnosis.validate().unwrap();
+    assert_eq!(
+        diagnosis.description.change_evaluations,
+        vec![DerivedChangeEvaluation::Settings {
+            previous_input: 2,
+            current_input: 1,
+            observed_after: from.into(),
+            observed_until: until.into(),
+        }]
+    );
+    assert_eq!(diagnosis.changes.len(), 1);
+    let change = &diagnosis.changes[0];
+    assert_eq!(change.change.object.as_deref(), Some("MAXDOP"));
+    assert_eq!(change.change.after.as_deref(), Some(from));
+    assert_eq!(change.change.at, until);
+    assert_eq!(change.inputs, [before.reference(0).unwrap(), after.reference(0).unwrap()]);
+}
+
+#[tokio::test]
+async fn archived_configuration_comparisons_obey_the_installed_measurement_policy() {
+    use culprit_check_kit::engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, EngineAnalysisPolicyProvider};
+
+    static OWNER: culprit_model::EngineId = engine_ids::MSSQL;
+    static EXCLUDING: EngineAnalysisPolicy =
+        EngineAnalysisPolicy { non_config_settings: &["maxdop"], ..EngineAnalysisPolicy::default_for(&OWNER) };
+    let policies = AnalysisPolicies::new([&EXCLUDING as &'static dyn EngineAnalysisPolicyProvider]).unwrap();
+    let pipeline = culprit_core::analysis::Pipeline::builtin().with_policies(Arc::new(policies));
+    let configured = ChecksSynthesizer::new_in(
+        Arc::new(pipeline),
+        "controlled-measurement-policy-1",
+        Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let first = settings(&primary, "2020-01-01T10:00:00Z", 7050, Some("0"), false).await;
+    let next = settings(&primary, "2020-01-01T11:00:00Z", 7051, Some("8"), false).await;
+    let compare = |synthesis: &ChecksSynthesizer| {
+        synthesis.synthesize_captures(&next, &[&first], "2020-01-01T12:02:00Z", &display()).unwrap()
+    };
+    let baseline = compare(&policy());
+    assert_eq!(baseline.changes.len(), 1);
+    assert_eq!(baseline.changes[0].change.object.as_deref(), Some("MAXDOP"));
+    let excluded = compare(&configured);
+    excluded.validate().unwrap();
+    assert_eq!(baseline.description.change_evaluations, excluded.description.change_evaluations);
+    assert_eq!(excluded.description.output_coverage.changes, DerivedOutputCoverage::Evaluated);
+    assert!(excluded.changes.is_empty());
+}
+
+#[tokio::test]
 async fn actual_settings_comparison_uses_existing_events_and_keeps_zero_rows_scoped_to_the_same_known_roster() {
     let query = query().await;
     let primary = query.verified_original().unwrap();

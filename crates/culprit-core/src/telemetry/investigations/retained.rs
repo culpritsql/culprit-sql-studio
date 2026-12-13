@@ -25,7 +25,7 @@ impl DiagnosticInvestigationLineage {
             intent_key: intent.key()?,
             focus: intent.focus.clone(),
             episode_id: intent.episode_id.clone(),
-            episode_revision: intent.episode_revision.clone(),
+            episode_revision: intent.episode_revision,
             recipe_id: intent.recipe_id.clone(),
             recipe_version: intent.recipe_version,
             budget: intent.budget.clone(),
@@ -42,7 +42,7 @@ impl DiagnosticInvestigationLineage {
         }
         let intent = DiagnosticInvestigationIntent {
             episode_id: self.episode_id.clone(),
-            episode_revision: self.episode_revision.clone(),
+            episode_revision: self.episode_revision,
             recipe_id: self.recipe_id.clone(),
             recipe_version: self.recipe_version,
             focus: focus.clone(),

@@ -202,7 +202,7 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
     let (_, _, replayed) = fixture.process(repeated).await;
     let replayed = replayed.iter().find(|revision| revision.episode.id == original.id).unwrap();
     assert_eq!(replayed.episode.first, original.first);
-    assert_eq!(replayed.episode.revision, "2");
+    assert_eq!(replayed.episode.revision.get(), 2);
     assert_eq!(replayed.episode.analysis, original.analysis);
     assert_eq!(replayed.episode.issue, original.issue);
     assert_eq!(replayed.episode.source_reads, original.source_reads);
@@ -541,7 +541,7 @@ async fn only_authenticated_retired_priors_supply_old_first_identity_to_a_new_re
     let next = fixture.harness.revisions(&capture).await.remove(0).episode;
     assert_eq!(next.first, original.first);
     assert_eq!(next.id, original.id);
-    assert_eq!(next.revision, "2");
+    assert_eq!(next.revision.get(), 2);
     assert_eq!(next.source_reads, original.source_reads);
     assert_eq!(next.analysis, original.analysis);
     assert_eq!(next.issue, original.issue);

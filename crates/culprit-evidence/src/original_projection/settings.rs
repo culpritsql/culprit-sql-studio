@@ -1,7 +1,10 @@
 //! A settings change needs two complete native observations. Clock order alone
 //! cannot establish a common source, physical owner, or configuration roster.
 use super::{
-    ExportProjection, OriginalProjection, OriginalProjectionTypes, catalog::CatalogScope, invalid, state::SnapshotRow,
+    ExportProjection, OriginalProjection, OriginalProjectionTypes,
+    catalog::CatalogScope,
+    invalid,
+    state::{SnapshotEnvelope, SnapshotRow},
 };
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{
@@ -9,7 +12,7 @@ use culprit_model::{
     error_detail::DeliveryProblem, locate_error, time::canonical_time,
 };
 use culprit_protocol::{
-    DiagnosticEvidenceRef, RetainedRecord, SourcePartition, StateSnapshotDescription,
+    DiagnosticEvidenceRef, IncidentDatabaseSelector, RetainedRecord, SourcePartition, StateSnapshotDescription,
     derived_diagnosis::DerivedChangeEvaluation,
     settings::SettingObservation,
     synthesis_catalog::{CatalogCutoff, CatalogRole},
@@ -175,8 +178,8 @@ impl Configurations {
         !self.settings.is_empty() && self.settings.keys().eq(other.settings.keys())
     }
 
-    fn values(&self) -> Vec<Setting> {
-        self.settings.values().cloned().collect()
+    fn values(&self) -> impl Iterator<Item = &Setting> {
+        self.settings.values()
     }
 
     fn position(&self, name: &str) -> Result<usize> {
@@ -193,6 +196,11 @@ where
         self,
         owner: &culprit_model::EngineId,
     ) -> std::result::Result<Comparison<'a, ExportProjection<Row>>, Issue> {
+        let previous = self.previous.source().target().database().ok_or(Issue::UnqualifiedCatalogScope)?;
+        let current = self.current.source().target().database().ok_or(Issue::UnqualifiedCatalogScope)?;
+        if previous.engine != *owner || !previous.comparison(current).allows_comparison() {
+            return Err(Issue::UnqualifiedCatalogScope);
+        }
         let before = Configurations::read(self.previous, owner)?;
         let after = Configurations::read(self.current, owner)?;
         if !before.has_same_roster(&after) {
@@ -223,12 +231,24 @@ impl<'a, D: OriginalProjectionTypes> Comparison<'a, D> {
         }
     }
 
-    pub fn before(&self) -> (&'a dyn OriginalProjection<D>, Vec<Setting>, &str) {
-        (self.pair.previous, self.before.values(), &self.pair.observed_after)
+    pub fn before(&self) -> impl Iterator<Item = &Setting> {
+        self.before.values()
     }
 
-    pub fn after(&self) -> (&'a dyn OriginalProjection<D>, Vec<Setting>, &str) {
-        (self.pair.current, self.after.values(), &self.pair.observed_until)
+    pub fn after(&self) -> impl Iterator<Item = &Setting> {
+        self.after.values()
+    }
+
+    pub fn bounds(&self) -> (&str, &str) {
+        (&self.pair.observed_after, &self.pair.observed_until)
+    }
+
+    pub(super) fn database(&self) -> Result<IncidentDatabaseSelector>
+    where
+        D::Source: SnapshotEnvelope,
+    {
+        let current = self.pair.current.source().target().database().ok_or_else(|| locate_error!(invalid()))?;
+        IncidentDatabaseSelector::from_route(current)
     }
 
     pub fn references(&self, name: Option<&str>) -> Result<Vec<DiagnosticEvidenceRef>> {
@@ -254,7 +274,7 @@ mod tests {
         let mut rows = Configurations::default();
         rows.record(4, "native", "", "beta", MeasurementScope::Server, setting("Beta")).unwrap();
         rows.record(9, "native", "", "alpha", MeasurementScope::Server, setting("Alpha")).unwrap();
-        assert_eq!(rows.values()[0].name, "Alpha");
+        assert_eq!(rows.values().next().unwrap().name, "Alpha");
         assert_eq!(rows.position("ALPHA").unwrap(), 9);
         assert!(rows.position("other").is_err());
         assert_eq!(

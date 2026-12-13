@@ -1,6 +1,6 @@
 //! Bind the owner-selected remainder to the same native catalog row that proved it.
 
-use super::{Candidate, IndexStat, Snapshot, create_filtered_index_sql_in, widen_fix_in};
+use super::{Candidate, IndexCatalogRows, IndexStat, Snapshot, widen_fix_in};
 use culprit_model::{SuggestedSql, workload::QueryStat};
 use culprit_mssql::optimizer_index_check::{FilteredIndex, Remainder, SelectedIndex};
 
@@ -41,15 +41,9 @@ pub(crate) fn remainder_sql(
     match remainder {
         Remainder::Nothing => None,
         Remainder::Include(columns) => widen_fix_in(source, index, columns).sql,
-        Remainder::Index { keys, include } => create_filtered_index_sql_in(
-            snapshot,
-            &index.schema,
-            &index.table,
-            keys,
-            include,
-            index.filter.as_deref()?,
-            source.engine().spec(),
-        )
-        .map(Into::into),
+        Remainder::Index { keys, include } => IndexCatalogRows::from_snapshot(snapshot)
+            .target(&index.schema, &index.table)
+            .create(source.server(), keys, include, Some(index.filter.as_deref()?))
+            .map(Into::into),
     }
 }

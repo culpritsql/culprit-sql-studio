@@ -1,6 +1,6 @@
 //! Supply admitted relation, plan, and counter evidence to the portable foreign-key rule.
 use super::{
-    Capability, Category, CheckInfo, Finding, IndexWriteCost, NewIndexAdvice, Snapshot, diagnosis, index_write_cost,
+    Capability, Category, CheckInfo, Finding, IndexCatalogRows, IndexWriteCost, Snapshot, diagnosis, index_write_cost,
     query_impact, severity_for_impact, since_phrase_in, watched_long_enough_in,
 };
 use crate::analysis::evidence::Requirement as Evidence;
@@ -104,10 +104,12 @@ impl portable::Measurements for ForeignKeys<'_> {
         })
     }
     fn create_sql(&self, key: &ForeignKey) -> Option<culprit_model::AdviceSql> {
-        NewIndexAdvice::for_catalog(self.snapshot, self.access, &key.schema, &key.table, false).sql(
-            None,
+        let server = culprit_model::ResolvedServer::open(&self.snapshot.server, self.access.resolved()).ok()?;
+        IndexCatalogRows::from_snapshot(self.snapshot).target(&key.schema, &key.table).create(
+            server,
             &key.columns,
             &[],
+            None,
         )
     }
     fn write_cost(&self, key: &ForeignKey) -> Option<IndexWriteCost> {

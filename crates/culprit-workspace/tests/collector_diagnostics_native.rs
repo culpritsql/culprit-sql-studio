@@ -521,7 +521,7 @@ async fn a_delayed_middle_parent_is_authenticated_after_a_newer_baseline_without
     assert_eq!(revisions.len(), 1);
     assert_eq!(revisions[0].episode.first, before.first);
     assert_eq!(revisions[0].episode.latest, before.latest);
-    assert_eq!(revisions[0].episode.revision, "4");
+    assert_eq!(revisions[0].episode.revision.get(), 4);
     assert!(revisions[0].inputs.contains(&focus.participant().parent));
     assert_eq!(
         harness.outbox.diagnostic_evidence(&focus.participant().parent).await.unwrap().1.record,

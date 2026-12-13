@@ -199,11 +199,11 @@ fn analysis_success_requires_a_durable_typed_result_and_contiguous_revision() {
     row.inputs.push(result);
     row.id = row.expected_id().unwrap();
     assert!(row.is_valid());
-    row.episode.revision = "3".into();
-    row.previous_revision = Some("1".into());
+    row.episode.revision = "3".parse().unwrap();
+    row.previous_revision = Some(culprit_protocol::EpisodeRevision::FIRST);
     row.id = row.expected_id().unwrap();
     assert!(!row.is_valid());
-    row.previous_revision = Some("2".into());
+    row.previous_revision = Some("2".parse().unwrap());
     row.id = row.expected_id().unwrap();
     assert!(row.is_valid());
 }

@@ -60,7 +60,7 @@ async fn exact_episode_cursor_does_not_narrow_unsigned_revisions_or_reuse_a_fore
         position: IncidentCandidatePosition {
             episode_id: digest(b"original episode"),
             controller_version: u32::MAX,
-            revision: u64::MAX.to_string(),
+            revision: u64::MAX.to_string().parse().unwrap(),
             range_id: digest(b"one original range"),
             batch_id: digest(b"one original batch"),
             row_ordinal: 1,

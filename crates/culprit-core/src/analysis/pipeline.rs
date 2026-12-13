@@ -234,7 +234,7 @@ impl Pipeline {
         self
     }
 
-    fn policies(&self) -> &culprit_check_kit::engine_policy::AnalysisPolicies {
+    pub(crate) fn policies(&self) -> &culprit_check_kit::engine_policy::AnalysisPolicies {
         match self.policies.as_deref() {
             Some(policies) => policies,
             None => crate::engines::builtin_analysis_policies(),

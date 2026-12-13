@@ -62,7 +62,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
     messages.victim_summary = culprit_model::message!(
         "view.incident_history.revision",
         condition = "observed victim\n\u{1b}native label",
-        revision = culprit_model::i18n::MessageValue::Digits(entry.revision.clone()),
+        revision = culprit_model::i18n::MessageValue::Digits(entry.revision.to_string()),
     );
     let incident = DerivedIncident {
         analysis_id: digest(b"controlled formatter analysis"),

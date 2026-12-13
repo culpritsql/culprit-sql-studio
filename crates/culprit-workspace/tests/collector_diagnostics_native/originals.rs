@@ -151,7 +151,7 @@ fn reobserved_native_failure_slots_and_replaced_values_revise_existing_groups_wi
     for episode in &repeated.checkpoint.episodes {
         let before = first.checkpoint.episodes.iter().find(|old| old.id == episode.id).unwrap();
         assert_eq!(episode.first, before.first);
-        assert_eq!(episode.revision, "2");
+        assert_eq!(episode.revision.get(), 2);
         let record = rows.iter().find(|record| record.native_identity() == episode.latest.native_key).unwrap();
         let first = ExportedRecord::new(&source, &before.latest.capture, record.clone()).unwrap();
         let latest = ExportedRecord::new(&source, &episode.latest.capture, record.clone()).unwrap();
@@ -341,7 +341,7 @@ async fn actual_queue_reconciles_repeated_memory_and_history_sources_and_healthy
         assert_eq!(repeated_episodes.len(), expected);
         for episode in repeated_episodes.into_iter().map(|revision| revision.episode) {
             assert!(original.iter().any(|before| before.id == episode.id && before.first == episode.first));
-            assert_eq!(episode.revision, "2");
+            assert_eq!(episode.revision.get(), 2);
         }
         assert_eq!(harness.revisions(&first).await.len(), expected);
         assert_eq!(harness.revisions(&repeated).await.len(), expected);

@@ -123,7 +123,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
         id: "revision".into(),
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         episode: before.clone(),
-        previous_revision: Some(before.revision.clone()),
+        previous_revision: Some(before.revision),
         inputs: vec![before.first.clone()],
         analyzed_at: before.first_seen_at.clone(),
         investigation: None,
@@ -194,7 +194,7 @@ fn original_history_cannot_advance_without_a_baseline_or_erase_an_enrolled_read(
     let mut revision = DiagnosticRevision {
         id: digest(b"next revision"),
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        previous_revision: Some(before.revision.clone()),
+        previous_revision: Some(before.revision),
         inputs: vec![before.first.clone()],
         analyzed_at: before.last_seen_at.clone(),
         investigation: None,

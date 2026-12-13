@@ -42,8 +42,8 @@ pub(super) async fn read(
         parameters.extend([
             ("after_episode".into(), position.episode_id.clone()),
             ("after_controller".into(), position.controller_version.to_string()),
-            ("after_digits".into(), position.revision.len().to_string()),
-            ("after_revision".into(), position.revision.clone()),
+            ("after_digits".into(), position.revision.decimal_digits().to_string()),
+            ("after_revision".into(), position.revision.to_string()),
             ("after_range".into(), position.range_id.clone()),
             ("after_batch".into(), position.batch_id.clone()),
             ("after_ordinal".into(), position.row_ordinal.to_string()),

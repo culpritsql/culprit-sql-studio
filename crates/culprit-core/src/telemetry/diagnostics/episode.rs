@@ -83,7 +83,7 @@ impl DiagnosticEpisode {
             id,
             scope,
             signal,
-            revision: "1".into(),
+            revision: culprit_protocol::EpisodeRevision::FIRST,
             lifecycle,
             analysis: DiagnosticAnalysisStatus::Pending,
             report: None,

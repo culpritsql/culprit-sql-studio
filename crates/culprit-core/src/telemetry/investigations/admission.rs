@@ -92,7 +92,7 @@ impl DiagnosticInvestigationIntent {
     ) -> Result<Self> {
         let intent = Self {
             episode_id: episode.id.clone(),
-            episode_revision: episode.revision.clone(),
+            episode_revision: episode.revision,
             recipe_id: recipe.id.clone(),
             recipe_version: recipe.version,
             focus,

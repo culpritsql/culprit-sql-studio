@@ -58,8 +58,8 @@ pub struct IncidentHistoryEntry {
     pub scope: MeasurementScope,
     pub scope_label: ReportText,
     /// Controller revision order remains an exact decimal; JavaScript numbers cannot replace it.
-    pub revision: String,
-    pub previous_revision: Option<String>,
+    pub revision: crate::EpisodeRevision,
+    pub previous_revision: Option<crate::EpisodeRevision>,
     pub predecessor_selected: bool,
     pub lifecycle: DiagnosticLifecycle,
     pub analysis: DiagnosticAnalysisStatus,
@@ -81,13 +81,6 @@ pub struct IncidentHistoryEntry {
     pub next_step: ReportText,
 }
 
-fn revision_number(value: &str) -> Option<u64> {
-    if !matches!(value.as_bytes().first(), Some(b'1'..=b'9')) {
-        return None;
-    }
-    value.parse().ok()
-}
-
 impl IncidentHistoryEntry {
     /// The compact record must refer to the issued controller revision. The original
     /// capture reader remains responsible for authenticating the underlying bodies.
@@ -100,18 +93,10 @@ impl IncidentHistoryEntry {
             && valid_digest(&self.revision_id)
             && valid_digest(&self.target_id)
             && valid_digest(&self.scope_id)
-            && self.has_valid_predecessor()
+            && self.previous_revision == self.revision.previous()
             && valid_derived_utc(&self.recorded_at)
             && self.original.as_ref().is_none_or(|original| original == reference)
             && self.evidence.iter().all(IncidentHistoryEvidence::is_valid)
-    }
-
-    fn has_valid_predecessor(&self) -> bool {
-        let Some(current) = revision_number(&self.revision) else { return false };
-        match &self.previous_revision {
-            None => current == 1,
-            Some(previous) => revision_number(previous) == Some(current - 1),
-        }
     }
 }
 

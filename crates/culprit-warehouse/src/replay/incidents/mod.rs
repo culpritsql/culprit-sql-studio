@@ -146,7 +146,7 @@ async fn complete_resource<'a, D: ArchiveDomain>(
 
 struct SelectedRevision<R> {
     row: R,
-    previous: Option<String>,
+    previous: Option<culprit_protocol::EpisodeRevision>,
     reference: DiagnosticEvidenceRef,
 }
 struct Assembly<'a, D: ArchiveDomain> {
@@ -156,7 +156,7 @@ struct Assembly<'a, D: ArchiveDomain> {
     metadata: BTreeMap<String, EvidenceCaptureMetadata<D>>,
     missing_originals: BTreeSet<String>,
     selected_records: records::RecordSelections<D>,
-    revisions: BTreeMap<(u32, String, String), SelectedRevision<D::Revision>>,
+    revisions: BTreeMap<(u32, String, culprit_protocol::EpisodeRevision), SelectedRevision<D::Revision>>,
     incidents: BTreeMap<(String, String), D::Incident>,
     input_captures: BTreeMap<String, (DiagnosticEvidenceRef, DerivedInputReference)>,
     analyses: BTreeMap<String, AnalysisContext>,
@@ -454,7 +454,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
                 return Err(capacity());
             }
         }
-        let key = (entry.controller_version, entry.episode_id.clone(), entry.revision.clone());
+        let key = (entry.controller_version, entry.episode_id.clone(), entry.revision);
         if let Some(prior) = self.revisions.get(&key) {
             if prior.row != *revision || prior.reference != original {
                 return Err(DeliveryProblem::Conflict.error());
@@ -462,11 +462,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         } else {
             self.revisions.insert(
                 key,
-                SelectedRevision {
-                    row: revision.clone(),
-                    reference: original,
-                    previous: entry.previous_revision.clone(),
-                },
+                SelectedRevision { row: revision.clone(), reference: original, previous: entry.previous_revision },
             );
         }
         let analysis_key = (incident.analysis_id().to_owned(), entry.revision_id.clone());
@@ -481,13 +477,13 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
     }
     fn predecessor_gaps(&mut self) {
         for ((controller, episode, _), revision) in &self.revisions {
-            if let Some(previous) = &revision.previous {
-                let key = (*controller, episode.clone(), previous.clone());
+            if let Some(previous) = revision.previous {
+                let key = (*controller, episode.clone(), previous);
                 if !self.revisions.contains_key(&key) {
                     self.gaps.push(IncidentReadGap::PredecessorNotSelected {
                         episode_id: episode.clone(),
                         controller_version: *controller,
-                        revision: previous.clone(),
+                        revision: previous,
                     });
                 }
             }

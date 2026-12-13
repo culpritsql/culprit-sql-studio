@@ -1,9 +1,8 @@
 #[cfg(test)]
 pub(crate) use crate::analysis::support::counters_may_be_reset;
 pub(crate) use crate::analysis::support::{
-    check_query_plan, counter_days_for_rate, counters_may_be_reset_in, counters_measure_a_day_in,
-    create_filtered_index_sql_in, large_includes_in, query_impact, severity_for_impact, severity_for_time_of,
-    since_phrase_in, supports_online_index_in, writes_per_day,
+    check_query_plan, counter_days_for_rate, counters_may_be_reset_in, counters_measure_a_day_in, large_includes_in,
+    query_impact, severity_for_impact, severity_for_time_of, since_phrase_in, writes_per_day,
 };
 pub(crate) use crate::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
@@ -149,120 +148,15 @@ impl<'a> IndexCatalogRows<'a> {
         self.table(schema, table).and_then(|row| row.rows)
     }
 
-    pub fn target<'t>(self, schema: &'t str, table: &'t str) -> IndexTable<'t>
+    pub fn target<'t>(self, schema: &'t str, table: &'t str) -> culprit_check_kit::IndexTarget<'t>
     where
         'a: 't,
     {
-        IndexTable { schema, table, kind: self.table(schema, table).and_then(|row| row.kind.as_deref()) }
-    }
-}
-
-/// Exact table identity and its selected table dialect, shared by checks and assembled views.
-#[derive(Clone, Copy)]
-pub(crate) struct IndexTable<'a> {
-    pub schema: &'a str,
-    pub table: &'a str,
-    pub kind: Option<&'a str>,
-}
-
-impl<'a> IndexTable<'a> {
-    pub fn dialect(self, profile: &culprit_model::Profile) -> &'static dyn culprit_model::dialect::grammar::Dialect {
-        profile.table_dialect(self.kind)
-    }
-
-    pub fn kit_target(self) -> culprit_check_kit::IndexTarget<'a> {
-        culprit_check_kit::IndexTarget { schema: self.schema, table: self.table, kind: self.kind }
-    }
-
-    pub fn create_index(
-        self,
-        profile: &culprit_model::Profile,
-        online: culprit_model::dialect::grammar::Online,
-        keys: &[String],
-        include: &[String],
-        wording: Option<&culprit_check_kit::Wording<'_>>,
-    ) -> Option<culprit_model::AdviceSql> {
-        if let Some(wording) = wording {
-            return wording.create_index(self.kit_target(), keys, include, None);
+        culprit_check_kit::IndexTarget {
+            schema,
+            table,
+            kind: self.table(schema, table).and_then(|row| row.kind.as_deref()),
         }
-        self.kit_target().create(profile, online, keys, include, None)
-    }
-}
-
-struct NewIndexAdvice<'a> {
-    schema: String,
-    table: String,
-    kind: Option<&'a str>,
-    profile: &'static culprit_model::Profile,
-    online: culprit_model::dialect::grammar::Online,
-    write_cost: Option<IndexWriteCost>,
-    gone: bool,
-}
-
-impl<'a> NewIndexAdvice<'a> {
-    fn for_catalog(
-        snapshot: &'a Snapshot,
-        access: culprit_model::engine_access::EngineAccess,
-        schema: &str,
-        table: &str,
-        gone: bool,
-    ) -> Self {
-        let profile = access.profile();
-        Self {
-            schema: schema.to_owned(),
-            table: table.to_owned(),
-            kind: IndexCatalogRows::from_snapshot(snapshot).table(schema, table).and_then(|row| row.kind.as_deref()),
-            profile,
-            online: if supports_online_index_in(snapshot, profile) {
-                culprit_model::dialect::grammar::Online::Yes
-            } else {
-                culprit_model::dialect::grammar::Online::No
-            },
-            write_cost: if gone { None } else { index_write_cost(snapshot, access, schema, table) },
-            gone,
-        }
-    }
-
-    fn target(&self) -> IndexTable<'_> {
-        IndexTable { schema: &self.schema, table: &self.table, kind: self.kind }
-    }
-
-    fn sql(
-        &self,
-        wording: Option<&culprit_check_kit::Wording<'_>>,
-        keys: &[String],
-        include: &[String],
-    ) -> Option<culprit_model::AdviceSql> {
-        self.target().create_index(self.profile, self.online, keys, include, wording)
-    }
-
-    fn write_cost(&self) -> Option<String> {
-        self.write_cost.as_ref().map(IndexWriteCost::for_new_index)
-    }
-
-    fn word(
-        &self,
-        wording: Option<&culprit_check_kit::Wording<'_>>,
-        keys: &[String],
-        include: &[String],
-        summary: String,
-    ) -> Fix {
-        if self.gone {
-            return Fix {
-                summary: t!("common.new_index.table_gone", table = format!("{}.{}", self.schema, self.table)),
-                sql: None,
-                cost: None,
-            };
-        }
-        let mut cost = self.write_cost();
-        if self.profile.requires_sharding_for_index_catalog() {
-            let native = t!("common.new_index.ysql_cost");
-            cost = Some(match cost {
-                Some(cost) => [cost, native].join(" "),
-                None => native,
-            });
-        }
-        Fix { summary, sql: self.sql(wording, keys, include).map(Into::into), cost }
     }
 }
 

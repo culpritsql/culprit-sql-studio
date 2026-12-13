@@ -1,14 +1,14 @@
 //! Immutable revisions sort by controller, episode and exact revision number.
 //! The caller supplies the authenticated body together with its original receipt.
-use super::{MAX_INCIDENT_HISTORY_REVISIONS, revision_number};
-use crate::MAX_DIAGNOSTIC_EPISODES;
+use super::MAX_INCIDENT_HISTORY_REVISIONS;
+use crate::{EpisodeRevision, MAX_DIAGNOSTIC_EPISODES};
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use std::collections::BTreeMap;
 
 pub struct Revision<'a, T> {
     pub controller: u32,
     pub episode: &'a str,
-    pub number: &'a str,
+    pub number: EpisodeRevision,
     pub value: &'a T,
 }
 
@@ -23,7 +23,6 @@ pub fn ordered<'a, T: PartialEq + 'a>(
     let mut revisions = BTreeMap::new();
     for row in selected {
         let Revision { controller, episode, number, value } = row?;
-        let number = revision_number(number).ok_or_else(|| DeliveryProblem::Integrity.error())?;
         if let Some(previous) = revisions.insert((controller, episode, number), value)
             && previous != value
         {
@@ -35,7 +34,7 @@ pub fn ordered<'a, T: PartialEq + 'a>(
     }
     let mut previous = None;
     Ok(revisions.into_iter().map(move |((controller, episode, number), value)| {
-        let predecessor_selected = number == 1 || previous == Some((controller, episode, number - 1));
+        let predecessor_selected = number.previous().is_none_or(|prior| previous == Some((controller, episode, prior)));
         previous = Some((controller, episode, number));
         (value, predecessor_selected)
     }))
@@ -57,7 +56,7 @@ mod tests {
             (3, "c", "18446744073709551614", "penultimate"),
         ];
         let rows = choices.iter().map(|(controller, episode, number, value)| {
-            Ok(Revision { controller: *controller, episode, number, value })
+            Ok(Revision { controller: *controller, episode, number: number.parse().unwrap(), value })
         });
         let result: Vec<_> = ordered(rows).unwrap().map(|(value, selected)| (*value, selected)).collect();
         assert_eq!(
@@ -67,20 +66,11 @@ mod tests {
     }
 
     #[test]
-    fn only_a_canonical_revision_number_can_establish_a_predecessor() {
-        for number in ["0", "+1", "01", " 1", "", "18446744073709551616"] {
-            let row = Revision { controller: 2, episode: "a", number, value: &() };
-            let Err(error) = ordered([Ok(row)].into_iter()) else {
-                panic!("noncanonical revision {number:?} was accepted")
-            };
-            assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
-        }
-    }
-
-    #[test]
     fn a_conflicting_receipt_is_not_an_idempotent_repeat() {
         let copies = [("body", "one"), ("body", "two")];
-        let rows = copies.iter().map(|value| Ok(Revision { controller: 2, episode: "a", number: "1", value }));
+        let rows = copies
+            .iter()
+            .map(|value| Ok(Revision { controller: 2, episode: "a", number: EpisodeRevision::FIRST, value }));
         let Err(error) = ordered(rows) else { panic!("conflicting receipts were accepted") };
         assert_eq!(error.detail, DeliveryProblem::Conflict.error().detail);
     }

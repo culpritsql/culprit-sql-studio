@@ -326,7 +326,7 @@ fn a_partial_or_empty_later_population_cannot_silently_drop_old_episodes() {
     assert!(files.commit_diagnostics(partial.clone(), forged.clone()).is_err());
     assert!(files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_some());
     let mut resolved = partial.checkpoint.as_ref().unwrap().episodes[0].clone();
-    resolved.revision = "2".into();
+    resolved.revision = "2".parse().unwrap();
     resolved.lifecycle = DiagnosticLifecycle::Resolved;
     resolved.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: partial.parent.clone() });
     forged = update(&partial, vec![resolved], vec![Some("1".into())], "false-recovery");
@@ -585,7 +585,7 @@ fn recovery_before_enrichment_retains_pending_analysis_and_a_later_result_does_n
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let mut episode = input.checkpoint.as_ref().unwrap().episodes[0].clone();
     let last_seen = episode.last_seen_at.clone();
-    episode.revision = "2".into();
+    episode.revision = "2".parse().unwrap();
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: input.parent.clone() });
     files
@@ -596,7 +596,7 @@ fn recovery_before_enrichment_retains_pending_analysis_and_a_later_result_does_n
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
     assert_eq!(episode.last_seen_at, last_seen);
-    episode.revision = "3".into();
+    episode.revision = "3".parse().unwrap();
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
     files
@@ -727,7 +727,7 @@ fn a_complete_inventory_cannot_resolve_a_present_actor_whose_required_measuremen
     let mut episode = current.checkpoint.as_ref().unwrap().episodes[0].clone();
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: current.parent.clone() });
-    episode.revision = "2".into();
+    episode.revision = "2".parse().unwrap();
     assert!(
         files
             .commit_diagnostics(

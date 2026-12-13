@@ -6,8 +6,7 @@ use crate::retained_synthesis::retained_access::RetainedAccess;
 use crate::{BlockingReport, Finding, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::{
-    ComponentVersion, ResolvedEngine, coverage::SourceOutcome, engine_access::EngineAccess, error::Error,
-    finding::SubjectKind, locate_error,
+    ComponentVersion, ResolvedEngine, coverage::SourceOutcome, error::Error, finding::SubjectKind, locate_error,
 };
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription};
@@ -138,6 +137,7 @@ impl ChecksSynthesizer {
             primary_settings,
             catalogs,
             changes,
+            non_config_settings: self.pipeline.policies().non_config_settings_for(engine.owner()),
             job_executions,
             replication,
         })
@@ -168,6 +168,7 @@ pub struct NativeReplay<'a> {
     primary_settings: Option<Box<SettingsProjection<'a>>>,
     catalogs: CatalogContext,
     changes: ComparisonPlan<'a, NativeProjection>,
+    non_config_settings: &'static [&'static str],
     job_executions: Option<JobChanges<'a, TelemetryRecord, crate::JobExecutionIdentity>>,
     replication: Option<ReplicationComparison<'a, TelemetryRecord>>,
 }
@@ -219,6 +220,7 @@ impl SynthesisProjection for NativeReplay<'_> {
             primary_settings,
             catalogs,
             changes,
+            non_config_settings,
             job_executions,
             replication,
         } = self;
@@ -243,7 +245,7 @@ impl SynthesisProjection for NativeReplay<'_> {
         let findings = context.evaluated.then(|| context.rows.finish());
         let mut rows = ChangeRows::new(description, engine.owner().grammar(), budget);
         if let Some(settings) = changes.comparison {
-            changes::settings(settings, builder, engine, &mut rows)?;
+            changes::settings(settings, non_config_settings, &mut rows)?;
         }
         if let Some(comparison) = replication {
             comparison.project(&mut rows)?;

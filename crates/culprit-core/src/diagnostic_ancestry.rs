@@ -32,7 +32,7 @@ impl RevisionEpisode<DiagnosticInvestigationEvent> for DiagnosticEpisode {
     fn history(&self) -> EpisodeHistory<'_, Self::Source, Self::Signal> {
         EpisodeHistory {
             id: &self.id,
-            revision: &self.revision,
+            revision: self.revision,
             event_key: self.investigation_event.as_deref(),
             scope: &self.scope,
             signal: &self.signal,
@@ -54,8 +54,8 @@ impl RevisionEpisode<DiagnosticInvestigationEvent> for DiagnosticEpisode {
         self.accepts_source_read_transition(next)
     }
 
-    fn advance_to(&mut self, revision: u64) {
-        self.revision = revision.to_string();
+    fn advance_to(&mut self, revision: culprit_protocol::EpisodeRevision) {
+        self.revision = revision;
     }
 
     fn install_event(&mut self, key: String) {

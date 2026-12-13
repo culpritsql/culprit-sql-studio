@@ -677,7 +677,7 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
     assert!(pin(&files, &focus_owner));
     let current = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let mut episode = current.checkpoint.as_ref().unwrap().episodes[0].clone();
-    episode.revision = "2".into();
+    episode.revision = "2".parse().unwrap();
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.issue = Some(DiagnosticAnalysisIssue::NativeContextGone);

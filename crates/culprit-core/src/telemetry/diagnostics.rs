@@ -280,7 +280,7 @@ pub struct DiagnosticEpisode {
     pub scope: DiagnosticScope,
     pub signal: DiagnosticSignal,
     /// Exact decimal revision. A state transition cannot silently overwrite a previous revision.
-    pub revision: String,
+    pub revision: culprit_protocol::EpisodeRevision,
     pub lifecycle: DiagnosticLifecycle,
     pub analysis: DiagnosticAnalysisStatus,
     pub report: Option<DiagnosticReport>,
@@ -590,9 +590,6 @@ pub type DiagnosticRevision =
 pub type DiagnosticCheckpoint = culprit_protocol::DiagnosticCheckpoint<DiagnosticEpisode>;
 pub type DiagnosticCheckpointPart = culprit_protocol::DiagnosticCheckpointPart<DiagnosticEpisode>;
 
-pub(super) fn positive(value: &str) -> Option<u64> {
-    value.parse::<u64>().ok().filter(|parsed| *parsed > 0 && parsed.to_string() == value)
-}
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }

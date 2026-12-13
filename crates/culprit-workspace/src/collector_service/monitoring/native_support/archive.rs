@@ -233,8 +233,8 @@ mod tests {
         assert!(captured.iter().all(|capture| capture.incidents.is_empty()));
         let revisions = captured.iter().flat_map(|capture| capture.revisions.iter().cloned()).collect::<Vec<_>>();
         let history = super::super::history::for_episode(&revisions, &episode.id, &episode.first).unwrap();
-        assert_eq!(history.first.revision, "1");
-        assert_eq!(history.latest.revision, "2");
+        assert_eq!(history.first.revision.get(), 1);
+        assert_eq!(history.latest.revision.get(), 2);
         assert_eq!(history.references.len(), 2);
         assert_eq!(*history.latest, *episode);
         assert_eq!(history.first.first, history.latest.first);

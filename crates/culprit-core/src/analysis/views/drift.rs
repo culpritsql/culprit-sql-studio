@@ -1,7 +1,6 @@
 //! Environment drift between two reports of the same engine: tables, columns, indexes, settings and version.
 
 use crate::analysis::indexes::IndexCatalogRows;
-use crate::analysis::support::supports_online_index_in;
 use crate::{IndexStat, Report, SnapshotDraft as Snapshot};
 #[cfg(test)]
 use culprit_checks::views::drift::same_type;
@@ -67,47 +66,32 @@ fn create_sql(
     index: &IndexStat,
     engine: culprit_model::engine_access::EngineAccess,
 ) -> Option<culprit_model::SuggestedSql> {
-    if index.is_primary_key || index.is_clustered || index.columns.is_empty() {
+    let server = culprit_model::ResolvedServer::open(&target.server, engine.resolved()).ok()?;
+    let table = IndexCatalogRows::from_snapshot(target).table(&index.schema, &index.table);
+    if !crate::native_spec(server.engine()).permits_drift_index(table, index) {
         return None;
     }
-    let catalog = IndexCatalogRows::from_snapshot(target);
-    let native = crate::native_spec(engine.resolved());
-    if !native.permits_drift_index(catalog.table(&index.schema, &index.table), index) {
-        return None;
-    }
-    let profile = engine.profile();
-    if profile.requires_native_index_definition() {
-        // Native definitions preserve composite HASH groups, ordered keys, collations and operator classes.
-        // Rebuilding one from column names alone changes its distribution and may create a write hotspot.
-        return index
-            .definition
-            .as_ref()
-            .map(|sql| culprit_model::SuggestedSql::engine_statement(format!("{};", sql.trim_end_matches(';'))));
-    }
-    let table = catalog.target(&index.schema, &index.table);
-    let dialect = table.dialect(profile);
-    let online = if supports_online_index_in(target, profile) {
-        culprit_model::dialect::grammar::Online::Yes
-    } else {
-        culprit_model::dialect::grammar::Online::No
-    };
-    dialect
-        .create_index_advice(&culprit_model::NewIndexSpec {
-            target: culprit_model::AdviceRelation::Qualified { schema: table.schema, table: table.table },
-            unique: index.is_unique,
-            name: &index.name,
-            keys: culprit_model::AdviceIndexKeys::Catalog(&index.columns),
-            include: &index.include,
-            filter: index.filter.as_deref(),
-            online,
-        })
-        .map(Into::into)
+    culprit_check_kit::index_findings::recreate_index(
+        server,
+        table.and_then(|table| table.kind.as_deref()),
+        &index.base,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Report, Snapshot, create_sql, same_type};
     use culprit_model::reports::drift::{DriftKind, DriftPresence};
+
+    #[test]
+    fn drift_requires_the_target_server_owner_before_generating_index_sql() {
+        let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+        let index = snapshot.indexes.iter().find(|index| index.name == "ix_orders_channel").unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let access = |id| culprit_model::engine_access::EngineAccess::admitted(roster.require(id).unwrap());
+        assert!(create_sql(&snapshot, index, access(&snapshot.server.engine)).is_some());
+        assert!(create_sql(&snapshot, index, access(&culprit_portable_roster::engine_ids::POSTGRES)).is_none());
+    }
 
     #[test]
     fn a_foreign_table_kind_cannot_suppress_an_ordinary_unique_index() {

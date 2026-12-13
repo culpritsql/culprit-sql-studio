@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use super::comparison::{Catalog, ForeignKeyDefinition};
+use super::comparison::{Catalog, ForeignKeyDefinition, changed_settings};
 use crate::indexes::catalog::{KeyLayout, SearchIndex};
 use crate::table_catalog::{TableKey, folded_key as key};
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
@@ -50,10 +50,6 @@ impl DriftSnapshot<'_> {
             database: self.database.to_string(),
             taken_at: self.taken_at.to_string(),
         }
-    }
-
-    fn setting(&self, name: &str) -> Option<&Setting> {
-        self.settings.iter().find(|s| s.name.eq_ignore_ascii_case(name))
     }
 }
 
@@ -493,11 +489,7 @@ fn settings(
     non_config_settings: &[&str],
     items: &mut Vec<DriftItem>,
 ) {
-    for s in sa.settings.iter().filter(|s| !non_config_settings.contains(&s.name.as_str())) {
-        let Some(other) = sb.setting(&s.name) else { continue };
-        if s.value.trim().eq_ignore_ascii_case(other.value.trim()) {
-            continue;
-        }
+    for (s, other) in changed_settings(sa.settings, sb.settings, non_config_settings) {
         items.push(DriftItem {
             kind: DriftKind::Setting,
             presence: DriftPresence::Different,

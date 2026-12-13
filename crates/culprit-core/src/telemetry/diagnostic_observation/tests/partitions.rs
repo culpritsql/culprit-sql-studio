@@ -91,15 +91,17 @@ fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy()
     let (valid, focus, source, original) = output_stage(1);
     let full = culprit_portable_roster::builtin_roster();
     let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
-    for (episode, valid_revision) in
-        [(valid.clone(), true), (DiagnosticEpisode { revision: "0".into(), ..valid }, false)]
-    {
+    let mut malformed = serde_json::to_value(&valid).unwrap();
+    malformed["revision"] = serde_json::json!("0");
+    assert_eq!(observe(|| serde_json::from_value::<DiagnosticEpisode>(malformed).is_err()), (true, 0, 0, 0));
+    let inconsistent = DiagnosticEpisode { id: culprit_model::plan::digest(b"another episode"), ..valid.clone() };
+    for (episode, valid_body) in [(valid, true), (inconsistent, false)] {
         let bytes = serde_json::to_vec(&episode).unwrap();
         let (decoded, membership, native, profile) =
             observe(|| serde_json::from_slice::<DiagnosticEpisode>(&bytes).unwrap());
         assert_eq!((membership, native, profile), (0, 0, 0));
-        assert_eq!(observe(|| decoded.is_valid()), (valid_revision, 0, 0, 0));
-        if valid_revision {
+        assert_eq!(observe(|| decoded.is_valid()), (valid_body, 0, 0, 0));
+        if valid_body {
             assert_eq!(observe(|| full.admit_value(&decoded)), (Ok(()), 1, 1, 0));
             let refusal = excluding.resolve(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err();
             assert_eq!(
