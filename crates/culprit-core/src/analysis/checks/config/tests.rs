@@ -517,7 +517,8 @@ fn one_eviction_above_the_exact_float_range_stays_visible_only_on_its_own_clock(
     let before = reading("2026-10-09T11:54:21Z", 9_007_199_254_740_992);
     let mut now = reading("2026-10-11T11:54:21Z", 9_007_199_254_740_993);
     now.evictions_before = crate::analysis::history::eviction_comparison(&before, &now);
-    let diagnosis = |snapshot| found(&postgres::check(snapshot), "config:pg_stat_statements.max").cloned().unwrap();
+    let diagnosis =
+        |snapshot: &Snapshot| found(&postgres::check(snapshot), "config:pg_stat_statements.max").cloned().unwrap();
     let finding = diagnosis(&now);
     assert_eq!(finding.metrics[1].value, 1.0);
     assert!(finding.verify.iter().any(|step| step.contains("9007199254740993")));
