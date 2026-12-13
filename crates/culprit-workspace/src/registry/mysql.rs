@@ -36,7 +36,7 @@ pub(super) fn recipe_catalog() -> Vec<culprit_core::telemetry::RecipeDescriptor>
 }
 
 pub(super) fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
-    Ok(culprit_core::read_adapter::mysql_catalog_verifies(policy, &recipe_catalog()))
+    Ok(policy.is_registered_in(&recipe_catalog()))
 }
 
 #[cfg(feature = "collector")]
@@ -103,7 +103,7 @@ impl ProviderReads for MysqlBinding {
         self.0.recorded_changes(since).await.map(|changes| changes.into_iter().map(Into::into).collect())
     }
     async fn wait_sample(&self, seconds: u32) -> Result<WaitSample> {
-        self.0.wait_sample(seconds).await.map(Into::into)
+        self.0.wait_sample(seconds).await.map(|sample| sample.map_categories(Into::into))
     }
     async fn period_stats(
         &self,

@@ -54,20 +54,16 @@ pub(in crate::registry) fn telemetry_recipes() -> Vec<RecipeDescriptor> {
 }
 
 fn policy(recipe: &RecipeDescriptor, templates_sha256: String) -> BuiltinRecipeSafety {
-    BuiltinRecipeSafety {
-        id: format!("{}.bounded-system-tables", recipe.id),
-        version: SAFETY_POLICY_VERSION,
-        recipe_id: recipe.id.clone(),
-        recipe_version: recipe.version,
-        purpose: recipe.purpose,
-        selector: recipe.selector.clone(),
-        component: component_version(),
+    BuiltinRecipeSafety::for_recipe(
+        recipe,
+        format!("{}.bounded-system-tables", recipe.id),
+        SAFETY_POLICY_VERSION,
+        component_version(),
         templates_sha256,
-        budget: recipe.budget.clone(),
-    }
+    )
 }
 pub(in crate::registry) fn verify_builtin_safety(policy: &BuiltinRecipeSafety) -> Result<bool> {
-    Ok(telemetry_recipes().iter().any(|recipe| policy.matches_registered_recipe(recipe)))
+    Ok(policy.is_registered_in(&telemetry_recipes()))
 }
 #[cfg(feature = "collector")]
 pub(in crate::registry) fn telemetry_profile_selectors() -> Vec<RecipeSelector> {

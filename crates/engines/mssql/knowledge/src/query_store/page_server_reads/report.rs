@@ -1,7 +1,12 @@
 //! Pure explanation policy for SQL Server Hyperscale page-server-read statistics and reports.
-use crate::query_store::definitions::binding::DefinitionIndex;
+use crate::query_store::{
+    RuntimeMeasurement,
+    definitions::binding::DefinitionIndex,
+    fragments::{self, MAX_FRAGMENT_ENTRIES},
+    identity::runtime_query_identity,
+};
 use culprit_model::{
-    Error, Metric, NativeIdentity, Result, SourceOutcome, SourceState, format,
+    Error, Metric, Result, SourceOutcome, SourceState, format,
     identity::{NativePlanIdentity, NativeQueryIdentity},
     key, locate_error,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -9,80 +14,47 @@ use culprit_model::{
     t,
     workload::StatementOrigin,
 };
-use culprit_protocol::ReferenceCoverage;
+use culprit_protocol::{
+    DiagnosticEvidenceRef, QueryHistoryDescription, ReferenceCoverage, query_definitions::DefinitionSource,
+};
 
-use super::{PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary};
 use crate::query_store::statement_report::{
     QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
     QueryStoreStatementExplanation, StatementEvidence,
+};
+use culprit_mssql_portable::reports::page_reads::{
+    PageServerReadAvailability, PageServerReadEntry, PageServerReadEntryIdentity, PageServerReadStatistics,
+    PageServerReadSummary,
 };
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.page_server_reads.title"));
 
-pub const MAX_RETAINED_ROWS: usize = 100_000;
-pub const MAX_DETAIL_ENTRIES: usize = 256;
+const MAX_RETAINED_ROWS: usize = 100_000;
 
 pub use culprit_mssql_portable::reports::page_reads::PageServerReadExplanation;
 
-pub enum PageServerReadEntryIdentityData<Ref> {
-    RuntimeFragment {
-        reference: Box<Ref>,
-        native: Box<NativeMeasurementKey>,
-    },
-    RecordedPlan {
-        query_label: String,
-        plan_label: String,
-        native_plan: Option<Box<NativePlanIdentity>>,
-        native_fragment: Option<Box<NativeIdentity>>,
-        native_fragments: String,
-        execution_type: Option<String>,
-    },
-}
+pub type PageServerReadReport<Ref, Read> = culprit_mssql_portable::reports::page_reads::PageServerReadReport<
+    Ref,
+    Read,
+    DiagnosticEvidenceRef,
+    ReferenceCoverage,
+>;
 
-pub struct PageServerReadEntryData<Ref> {
-    pub identity: PageServerReadEntryIdentityData<Ref>,
-    pub executions: String,
-    pub explanation: PageServerReadExplanation,
-    pub statement: Option<Box<QueryStoreStatementExplanation>>,
-}
-
-pub struct PageServerReadReportData<Ref> {
-    pub source: String,
-    pub availability: Option<PageServerReadAvailability>,
-    pub read_complete: bool,
-    pub selected_rows: Option<u32>,
-    pub observed_rows: u32,
-    pub presentation_limited: bool,
-    pub source_state: Option<SourceState>,
-    pub source_reason: Option<culprit_model::i18n::ReportText>,
-    pub title: culprit_model::i18n::ReportText,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub entries: Vec<PageServerReadEntryData<Ref>>,
-    pub reference_coverage: Option<Box<ReferenceCoverage>>,
-    pub definition_read: Option<Box<QueryStoreDefinitionRead>>,
-}
-
-pub struct ArchiveEntryInput<'a, Ref> {
-    pub reference: Ref,
+pub struct ArchiveRuntime<'a, Ref> {
+    pub reference: &'a Ref,
     pub informational_reference: bool,
-    pub native: NativeMeasurementKey,
-    pub executions: &'a str,
-    pub statistics: Option<&'a PageServerReadStatistics>,
-    pub statement: Option<Box<QueryStoreStatementExplanation>>,
+    pub runtime: &'a RuntimeMeasurement,
 }
 
-pub struct ArchiveRenderInput<'a, Ref> {
-    pub source: String,
-    pub availability: Option<PageServerReadAvailability>,
-    pub reference_coverage: ReferenceCoverage,
+pub struct ArchiveRead<'a, Read> {
+    pub name: &'a str,
+    pub history: &'a QueryHistoryDescription,
+    pub read: &'a Read,
+    pub reference_coverage: &'a ReferenceCoverage,
     pub selected_rows: u32,
-    pub observed_rows: usize,
     pub read_complete: bool,
-    pub entries: Vec<ArchiveEntryInput<'a, Ref>>,
-    pub definition_read: Option<QueryStoreDefinitionRead>,
-    pub definition_same_capture: bool,
+    pub definitions: Option<DefinitionIndex<'a>>,
 }
 
 pub struct WorkloadPlanInput<'a> {
@@ -93,7 +65,7 @@ pub struct WorkloadPlanInput<'a> {
     pub summary: &'a PageServerReadSummary,
 }
 
-pub fn render_statement(
+fn render_statement(
     index: &DefinitionIndex<'_>,
     key: &NativeMeasurementKey,
     identity: Option<&NativeQueryIdentity>,
@@ -160,44 +132,41 @@ fn append_definition_limitations(read: &QueryStoreDefinitionRead, same_capture: 
     }
 }
 
-pub fn render_archive<Ref>(input: ArchiveRenderInput<'_, Ref>) -> Result<PageServerReadReportData<Ref>> {
-    let ArchiveRenderInput {
-        source,
-        availability,
-        reference_coverage,
-        selected_rows,
-        observed_rows,
-        read_complete,
-        entries: raw_entries,
-        definition_read,
-        definition_same_capture,
-    } = input;
-    let mut entries = Vec::with_capacity(raw_entries.len());
-    for row in raw_entries {
-        let mut explanation = match row.statistics {
+pub fn render_archive<'a, Ref: Clone + 'a, Read: Clone>(
+    source: &impl DefinitionSource,
+    input: ArchiveRead<'a, Read>,
+    rows: impl ExactSizeIterator<Item = ArchiveRuntime<'a, Ref>>,
+) -> Result<PageServerReadReport<Ref, Read>> {
+    let ArchiveRead { name, history, read, reference_coverage, selected_rows, read_complete, definitions } = input;
+    let observed_rows = rows.len();
+    let state = fragments::source_state(selected_rows, observed_rows, read_complete, reference_coverage.complete)?;
+    let availability = super::declared_availability(Some(history))?;
+    let validated = rows.map(|row| {
+        let identity =
+            definitions.as_ref().map(|_| runtime_query_identity(source, &row.runtime.key)).transpose()?.flatten();
+        Ok((row, identity))
+    });
+    let entries = fragments::entries(validated, |(row, identity)| {
+        let runtime = row.runtime;
+        let statement =
+            definitions.as_ref().map(|index| render_statement(index, &runtime.key, identity.as_ref())).transpose()?;
+        let mut explanation = match runtime.page_server_reads.as_deref() {
             Some(statistics) => explain_statistics(statistics, None)?,
             None => explain_statistics(&PageServerReadStatistics::default(), None)?,
         };
         if row.informational_reference {
             explanation.limitations.push(t!("view.page_server_reads.limit.identity"));
         }
-        entries.push(PageServerReadEntryData {
-            identity: PageServerReadEntryIdentityData::RuntimeFragment {
-                reference: Box::new(row.reference),
-                native: Box::new(row.native),
+        Ok(PageServerReadEntry {
+            identity: PageServerReadEntryIdentity::RuntimeFragment {
+                reference: Box::new(row.reference.clone()),
+                native: Box::new(runtime.key.clone()),
             },
-            executions: row.executions.to_owned(),
+            executions: runtime.executions.clone(),
             explanation,
-            statement: row.statement,
-        });
-    }
-    let state = if !read_complete || !reference_coverage.complete {
-        SourceState::Partial
-    } else if observed_rows == 0 {
-        SourceState::Empty
-    } else {
-        SourceState::Collected
-    };
+            statement,
+        })
+    })?;
     let mut limitations = common_limitations();
     if !reference_coverage.complete {
         limitations.push(t!("view.page_server_reads.limit.references"));
@@ -205,11 +174,12 @@ pub fn render_archive<Ref>(input: ArchiveRenderInput<'_, Ref>) -> Result<PageSer
     if let Some(qualification) = availability_qualification(availability) {
         limitations.push(qualification);
     }
-    let definition_read = definition_read.map(Box::new);
-    if let Some(read) = &definition_read {
-        append_definition_limitations(read, definition_same_capture, &mut limitations);
-    }
-    let presentation_limited = observed_rows > MAX_DETAIL_ENTRIES;
+    let definition_read = definitions.as_ref().map(|index| {
+        let read = index.report();
+        append_definition_limitations(&read, index.shares_original_capture(), &mut limitations);
+        Box::new(read)
+    });
+    let presentation_limited = observed_rows > MAX_FRAGMENT_ENTRIES;
     if presentation_limited {
         limitations.push(t!(
             "view.page_server_reads.limit.presentation",
@@ -219,8 +189,8 @@ pub fn render_archive<Ref>(input: ArchiveRenderInput<'_, Ref>) -> Result<PageSer
     if !read_complete {
         limitations.push(t!("view.page_server_reads.limit.read"));
     }
-    Ok(PageServerReadReportData {
-        source,
+    Ok(PageServerReadReport {
+        source: name.to_owned(),
         availability,
         read_complete,
         selected_rows: Some(selected_rows),
@@ -236,16 +206,30 @@ pub fn render_archive<Ref>(input: ArchiveRenderInput<'_, Ref>) -> Result<PageSer
         ),
         limitations,
         entries,
-        reference_coverage: Some(Box::new(reference_coverage)),
+        reference_coverage: Some(Box::new(reference_coverage.clone())),
+        runtime_read: Some(Box::new(read.clone())),
         definition_read,
     })
 }
 
-pub fn explain_workload_plans<'a, Ref>(
+pub fn explain_scan<'a, Ref, Read>(
+    workload_source: &str,
+    plans: impl Iterator<Item = WorkloadPlanInput<'a>>,
+    sources: &[SourceOutcome],
+) -> Result<Option<PageServerReadReport<Ref, Read>>> {
+    let mut plans = plans.peekable();
+    if plans.peek().is_none() {
+        return Ok(None);
+    }
+    let source = sources.iter().find(|source| source.source == crate::query_store::QUERY_STORE.name);
+    explain_workload_plans(workload_source, plans, source).map(Some)
+}
+
+pub fn explain_workload_plans<'a, Ref, Read>(
     workload_source: &str,
     plans: impl IntoIterator<Item = WorkloadPlanInput<'a>>,
     source: Option<&SourceOutcome>,
-) -> Result<PageServerReadReportData<Ref>> {
+) -> Result<PageServerReadReport<Ref, Read>> {
     let mut entries = Vec::new();
     let mut observed_rows = 0usize;
     let mut availability = None;
@@ -277,30 +261,30 @@ pub fn explain_workload_plans<'a, Ref>(
                     return Err(locate_error!(invalid()));
                 }
                 (
-                    native.clone(),
-                    "1".into(),
-                    native.as_ref().and_then(|native| native.qualifiers.get("execution_type").cloned()),
+                    native.as_ref(),
+                    "1",
+                    native.as_ref().and_then(|native| native.qualifiers.get("execution_type").map(String::as_str)),
                     None,
                 )
             }
             PageServerReadSummary::Derived { native_fragments, execution_type, .. } => (
                 None,
-                native_fragments.clone(),
-                execution_type.clone(),
+                native_fragments.as_str(),
+                execution_type.as_deref(),
                 Some((native_fragments.as_str(), execution_type.is_some())),
             ),
         };
-        if entries.len() == MAX_DETAIL_ENTRIES {
+        if entries.len() == MAX_FRAGMENT_ENTRIES {
             continue;
         }
-        entries.push(PageServerReadEntryData {
-            identity: PageServerReadEntryIdentityData::RecordedPlan {
+        entries.push(PageServerReadEntry {
+            identity: PageServerReadEntryIdentity::RecordedPlan {
                 query_label: plan.query_id.to_owned(),
                 plan_label: plan.plan_id.to_owned(),
                 native_plan: plan.plan_native_identity.cloned().map(Box::new),
-                native_fragment: native_fragment.map(Box::new),
-                native_fragments,
-                execution_type,
+                native_fragment: native_fragment.cloned().map(Box::new),
+                native_fragments: native_fragments.to_owned(),
+                execution_type: execution_type.map(str::to_owned),
             },
             executions: plan.summary.executions().into(),
             explanation: explain_statistics(plan.summary.statistics(), derived)?,
@@ -313,7 +297,7 @@ pub fn explain_workload_plans<'a, Ref>(
     if let Some(qualification) = availability_qualification(availability) {
         limitations.push(qualification);
     }
-    let presentation_limited = observed_rows > MAX_DETAIL_ENTRIES;
+    let presentation_limited = observed_rows > MAX_FRAGMENT_ENTRIES;
     if presentation_limited {
         limitations.push(t!(
             "view.page_server_reads.limit.presentation",
@@ -324,7 +308,7 @@ pub fn explain_workload_plans<'a, Ref>(
     if !read_complete {
         limitations.push(t!("view.page_server_reads.limit.read"));
     }
-    Ok(PageServerReadReportData {
+    Ok(PageServerReadReport {
         source: workload_source.to_owned(),
         availability,
         read_complete,
@@ -338,6 +322,7 @@ pub fn explain_workload_plans<'a, Ref>(
         limitations,
         entries,
         reference_coverage: None,
+        runtime_read: None,
         definition_read: None,
     })
 }

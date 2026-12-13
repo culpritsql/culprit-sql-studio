@@ -47,10 +47,16 @@ impl MssqlIndexedViewCatalog {
 /// One acquired catalog population cannot contain two keys for one index or contradict its native parent row.
 /// This is a point-consistency guard, not a cross-capture incarnation or continuity assertion.
 pub fn mssql_index_rows_are_consistent<'a>(indexes: impl IntoIterator<Item = &'a MssqlIndexSnapshot>) -> bool {
+    consistent_index_rows(indexes.into_iter().map(|index| (index, None)))
+}
+
+pub(in crate::catalog) fn consistent_index_rows<'a>(
+    indexes: impl IntoIterator<Item = (&'a MssqlIndexSnapshot, Option<&'a str>)>,
+) -> bool {
     let mut keys = BTreeSet::new();
     let mut database = None;
     let mut parents = std::collections::BTreeMap::new();
-    indexes.into_iter().all(|index| {
+    indexes.into_iter().all(|(index, observed)| {
         let parent = (
             index.parent_kind,
             &index.parent_object,
@@ -63,7 +69,7 @@ pub fn mssql_index_rows_are_consistent<'a>(indexes: impl IntoIterator<Item = &'a
             && database
                 .replace(index.parent_object.database_id)
                 .is_none_or(|before| before == index.parent_object.database_id)
-            && index.key().is_ok_and(|key| keys.insert(key))
+            && index.key().is_ok_and(|key| observed.is_none_or(|claimed| claimed == key) && keys.insert(key))
             && parents.insert(index.parent_object.object_id, parent).is_none_or(|before| before == parent)
     })
 }

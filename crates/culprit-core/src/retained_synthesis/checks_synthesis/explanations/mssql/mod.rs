@@ -519,7 +519,7 @@ impl DiagnosticEpisode {
         reference: &DiagnosticEvidenceRef,
         source: &CollectionDescription,
         row: &ExportedRecord,
-        originals: &[&dyn OriginalProjection<NativeProjection>],
+        originals: &super::IncidentReferences<'_>,
     ) -> Result<Option<bool>> {
         let scope = &self.scope;
         if let DiagnosticSignal::PageTaskWait { page, key, statement_identity, task, .. } = &self.signal
@@ -541,9 +541,7 @@ impl DiagnosticEpisode {
                 report
             && page.as_ref() == reference
         {
-            let Some((original, position)) =
-                culprit_evidence::original_projection::references::resolve(originals, report.evidence())?
-            else {
+            let Some((original, position)) = originals.resolve(report.evidence())? else {
                 return Ok(Some(false));
             };
             let report_source = original.source();

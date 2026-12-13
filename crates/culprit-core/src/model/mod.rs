@@ -255,36 +255,7 @@ mod telemetry_model {
 
     use culprit_model::catalog::MissingIndex;
 
-    #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-    #[ts(export)]
-    #[derive(culprit_model::EngineOwners)]
-    pub struct WaitStat {
-        pub mechanism: Option<culprit_model::waits::WaitMechanism>,
-        pub category: String,
-        pub wait_type: Option<String>,
-        pub wait_ms: Option<f64>,
-        pub tasks: Option<f64>,
-    }
-
-    impl WaitStat {
-        pub fn measured_wait_ms(&self) -> Option<f64> {
-            self.wait_ms.filter(|ms| ms.is_finite() && *ms >= 0.0)
-        }
-
-        pub fn compare_duration(&self, other: &Self) -> std::cmp::Ordering {
-            culprit_model::waits::compare_wait_duration(self.measured_wait_ms(), other.measured_wait_ms())
-        }
-    }
-
-    impl culprit_model::waits::RecordedWait for WaitStat {
-        fn class(&self) -> Option<culprit_model::waits::WaitClass> {
-            culprit_model::waits::WaitClass::from_label(&self.category)
-        }
-
-        fn duration_ms(&self) -> Option<f64> {
-            self.measured_wait_ms()
-        }
-    }
+    pub use culprit_model::waits::NamedWait as WaitStat;
 
     /// The setting a provider adds when the connection reached a replica (a readable secondary, a standby, a replicating
     /// MySQL): its value says which kind. A replica's usage counters count only the reads run on it, so they say nothing
@@ -293,87 +264,8 @@ mod telemetry_model {
 
     use culprit_model::catalog::Setting;
 
-    #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-    #[ts(export)]
-    #[derive(culprit_model::EngineOwners)]
-    pub struct ResourceSample {
-        /// Complete source-declared measurement from the same native row, including independently scoped metrics.
-        /// None means this producer did not retain native detail; chart projections cannot reconstruct it.
-        pub measurement: Option<Box<crate::telemetry::ResourceMeasurement>>,
-        pub data_io_accounting: culprit_model::resources::DataIoAccounting,
-        pub at: String,
-        pub cpu_pct: Option<f64>,
-        pub data_io_pct: Option<f64>,
-        pub log_write_pct: Option<f64>,
-        pub memory_pct: Option<f64>,
-        pub workers_pct: Option<f64>,
-    }
-    impl ResourceSample {
-        /// Chart dimensions use the canonical metric contract, not native names or a provider identity. Other native
-        /// scopes and dimensions remain in the original measurement and cannot replace database utilization.
-        pub fn from_measurement(measurement: crate::telemetry::ResourceMeasurement) -> Self {
-            let [cpu_pct, data_io_pct, log_write_pct, memory_pct, workers_pct] = Self::chart_values(&measurement);
-            Self {
-                at: measurement.at.clone(),
-                data_io_accounting: measurement.data_io_accounting,
-                measurement: Some(Box::new(measurement)),
-                cpu_pct,
-                data_io_pct,
-                log_write_pct,
-                memory_pct,
-                workers_pct,
-            }
-        }
-
-        /// A retained native detail must be valid and describe the same original chart point. A producer that did not
-        /// retain detail remains explicit; this predicate never reconstructs missing native evidence from the chart.
-        pub fn has_consistent_measurement(&self) -> bool {
-            self.measurement.as_ref().is_none_or(|measurement| {
-                measurement.is_valid()
-                    && self.at == measurement.at
-                    && self.data_io_accounting == measurement.data_io_accounting
-                    && [self.cpu_pct, self.data_io_pct, self.log_write_pct, self.memory_pct, self.workers_pct]
-                        == Self::chart_values(measurement)
-            })
-        }
-
-        fn chart_values(measurement: &crate::telemetry::ResourceMeasurement) -> [Option<f64>; 5] {
-            use culprit_model::resources::{ResourceLimitBasis, ResourceStatistic, ResourceUnit};
-            [
-                ("cpu", ResourceStatistic::Mean),
-                ("data-io", ResourceStatistic::Mean),
-                ("log-write", ResourceStatistic::Mean),
-                ("memory", ResourceStatistic::Mean),
-                ("workers", ResourceStatistic::Maximum),
-            ]
-            .map(|(key, statistic)| {
-                measurement
-                    .metrics
-                    .iter()
-                    .find(|metric| {
-                        metric.key == key
-                            && metric.scope == culprit_model::MeasurementScope::Database
-                            && metric.unit == ResourceUnit::Percent
-                            && metric.statistic == statistic
-                            && metric.limit_basis == ResourceLimitBasis::DatabaseLimit
-                    })
-                    .and_then(|metric| metric.value)
-            })
-        }
-
-        /// Only measured data-I/O values participate in the accounting population. Unknown is explicit; different
-        /// known bases cannot be pooled into one utilization verdict.
-        pub fn common_data_io_accounting(samples: &[Self]) -> Option<culprit_model::resources::DataIoAccounting> {
-            culprit_model::resources::DataIoAccounting::common(
-                samples
-                    .iter()
-                    .filter(|sample| {
-                        sample.data_io_pct.is_some_and(|value| value.is_finite() && (0.0..=100.0).contains(&value))
-                    })
-                    .map(|sample| sample.data_io_accounting),
-            )
-        }
-    }
+    pub type ResourceSample =
+        culprit_model::resources::ResourceSample<Option<Box<crate::telemetry::ResourceMeasurement>>>;
 
     use culprit_model::CollectorNote;
 

@@ -80,7 +80,6 @@ HyperscaleLogComponentRead.ts Impact.ts
 ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts IncidentEvidenceAvailability.ts
 IncidentEvidenceRelationship.ts
 IncidentReadGap.ts IncidentReadReport.ts
-IndexConfigurationReport.ts
 IndexFilterFacts.ts IndexNote.ts IndexStat.ts
 IndexUsageScope.ts
 JobEntry.ts JobEntryKind.ts
@@ -111,8 +110,6 @@ NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservati
 OutboxEntry.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts
 OutputBlockingReport.ts
-PageServerReadEntry.ts PageServerReadEntryIdentity.ts
-PageServerReadReport.ts
 PageTaskHolderFocus.ts
 PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
 ParallelWorkerCounts.ts
@@ -127,10 +124,9 @@ ProviderReadFailure.ts ProviderReadKind.ts ProviderReaderDisposition.ts
 ProviderReaderSummary.ts
 QueryCosts.ts
 QueryHint.ts QueryHistoryFragment.ts
-QueryProgress.ts QueryRef.ts QueryRuntimeFragmentEntry.ts
-QueryRuntimeFragmentMetric.ts QueryRuntimeFragmentReport.ts QueryStat.ts
-QueryVariantFamily.ts QueryWaitCoverage.ts QueryWaitFragmentEntry.ts
-QueryWaitFragmentReport.ts
+QueryProgress.ts QueryRef.ts
+QueryStat.ts
+QueryVariantFamily.ts QueryWaitCoverage.ts
 ReadPhaseAccounting.ts
 ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts ReadableSecondaryRecoveryReport.ts
 RecipeCostScope.ts
@@ -148,7 +144,7 @@ ReplicationObservation.ts
 ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.ts ReplicationReport.ts
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts RequestMemoryMembership.ts
 ResourceDiscoveryRequest.ts
-ResourceMeasurement.ts ResourceSample.ts ResourceSampleRecord.ts
+ResourceSampleRecord.ts
 RetainedActualPlan.ts
 RetainedFailureReport.ts
 RunsSaid.ts RuntimeDistribution.ts
@@ -160,8 +156,7 @@ SaveWarehouseConnection.ts
 SessionActionRequest.ts
 SessionActionRoute.ts
 SessionNativeContext.ts
-SettingDefaultSource.ts SettingNature.ts
-SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
+SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 Snapshot.ts NativeDataset.ts
 SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts
 SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
@@ -191,7 +186,7 @@ TuningAdvice.ts TuningFact.ts TuningObservation.ts
 TuningRecommendation.ts
 VerificationBasis.ts WaitClass.ts
 WaitCounterSnapshot.ts
-WaitMechanism.ts WaitSample.ts WaitStat.ts
+WaitMechanism.ts
 WarehouseAnalysisLimitations.ts WarehouseAwsProfile.ts WarehouseAzureProfile.ts WarehouseConnectionInfo.ts
 WarehouseConnectionRef.ts WarehouseConnectionSettings.ts WarehouseEndpoint.ts WarehouseIncidentView.ts
 WarehouseRecovery.ts WindowJobsPoint.ts

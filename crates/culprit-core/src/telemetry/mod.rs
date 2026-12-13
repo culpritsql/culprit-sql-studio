@@ -309,7 +309,7 @@ pub use resources::{
 };
 pub use retained_actual::RetainedActualPlan;
 pub use retained_plans::NativeRetainedPlan;
-pub use runtime::{RuntimeMeasurement, RuntimeMeasurementExt};
+pub use runtime::RuntimeMeasurement;
 pub use settings::{
     CapturedPoolSettingsRead, NativeSettingsContext, NativeSettingsFormat, PostgresSettingsRead,
     RecordedPoolSettingsRead, mssql_pool_settings_membership, validate_mssql_pool_settings_read,

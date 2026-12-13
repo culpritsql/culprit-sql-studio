@@ -1,7 +1,7 @@
 //! Retained Query Store compilation totals supply bounded per-query compiler context and limitations,
 //! never a historical execution's caller, runtime inputs or a harmful plan-reuse verdict.
-use super::super::{Explanation, OriginalProjection, Result, Roster, TelemetryRecord, invalid, resolve};
-use crate::evidence::NativeProjection;
+use super::super::{Explanation, Result, Roster, TelemetryRecord, invalid};
+use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::message;
@@ -12,7 +12,7 @@ use culprit_model::locate_error;
 use culprit_mssql::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationSelection};
 
 pub fn append(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
     answer: &QueryCompilationAnswer,
     roster: &Roster,
     explanation: &mut Explanation,
@@ -20,14 +20,8 @@ pub fn append(
     if !answer.is_valid() {
         return Err(locate_error!(invalid()));
     }
-    let Some(result_original) =
-        originals.iter().copied().find(|candidate| candidate.capture() == &answer.result.capture)
-    else {
-        return Ok(());
-    };
-    if result_original.original() != &answer.result
-        || result_original.source().observation.execution_context() != Some(&answer.result_context)
-    {
+    let Some(result_original) = originals.capture(&answer.result)? else { return Ok(()) };
+    if result_original.source().observation.execution_context() != Some(&answer.result_context) {
         return Err(locate_error!(invalid()));
     }
     let read = crate::retained_synthesis::original_projection::operational_read(result_original)?;
@@ -46,7 +40,7 @@ pub fn append(
 
     match &answer.selection {
         QueryCompilationSelection::Observed { observation, counters } => {
-            let Some((selected, position)) = resolve(originals, observation)? else { return Ok(()) };
+            let Some((selected, position)) = originals.resolve(observation)? else { return Ok(()) };
             if selected.original() != result_original.original() {
                 return Err(locate_error!(invalid()));
             }

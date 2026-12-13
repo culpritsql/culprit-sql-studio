@@ -57,6 +57,12 @@ pub(super) fn local_resource_read(snapshot: &StateSnapshotDescription) -> Option
     }
 }
 
+impl From<MysqlDataset> for NativeDataset {
+    fn from(dataset: MysqlDataset) -> Self {
+        Self::Mysql(dataset)
+    }
+}
+
 impl From<MssqlDataset> for NativeDataset {
     fn from(dataset: MssqlDataset) -> Self {
         Self::Mssql(dataset)

@@ -3,65 +3,14 @@
 //! engine can't measure is left out and said so, never guessed.
 
 #[cfg(test)]
-export_bindings!(WaitSample, Pressure,);
+export_bindings!(Pressure,);
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use crate::model::WaitStat;
-use culprit_model::resources::Signal;
-use culprit_model::wait_categories::{WaitSampleCategory, category_info_in};
-use culprit_model::waits::WaitClass;
-
-/// A live sample retains the source's native category names, like live and captured wait rows.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-pub struct WaitSample {
-    pub engine: culprit_model::EngineId,
-    pub taken_at: String,
-    pub seconds: f64,
-    pub method: String,
-    pub total_ms: f64,
-    pub categories: Vec<WaitStat>,
-    pub signals: Vec<Signal>,
-    pub active_sessions: Option<f64>,
-    pub notes: Vec<String>,
-}
-
-impl<W> From<culprit_model::waits::WaitSample<W>> for WaitSample
-where
-    WaitStat: From<W>,
-{
-    fn from(sample: culprit_model::waits::WaitSample<W>) -> Self {
-        Self {
-            engine: sample.engine,
-            taken_at: sample.taken_at,
-            seconds: sample.seconds,
-            method: sample.method,
-            total_ms: sample.total_ms,
-            categories: sample.categories.into_iter().map(WaitStat::from).collect(),
-            signals: sample.signals,
-            active_sessions: sample.active_sessions,
-            notes: sample.notes,
-        }
-    }
-}
-
-impl WaitSample {
-    pub fn categories_in<'a>(
-        &'a self,
-        profile: &'a culprit_model::Profile,
-    ) -> impl Iterator<Item = WaitSampleCategory<'a>> {
-        self.categories.iter().map(move |category| {
-            let duration_ms = category.measured_wait_ms();
-            WaitSampleCategory {
-                label: category_info_in(WaitClass::classify(&category.category), profile).0,
-                duration_ms,
-                share: duration_ms.map(|duration| if self.total_ms > 0.0 { duration / self.total_ms } else { 0.0 }),
-                top_wait: category.wait_type.as_deref(),
-            }
-        })
-    }
-}
+/// Live samples preserve native names after leaving the provider.
+pub type WaitSample = culprit_model::waits::WaitSample<WaitStat>;
 
 /// Pressure signals from cheap counters, collected with every scan.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default, culprit_model::EngineOwners)]
@@ -124,31 +73,6 @@ impl std::ops::Deref for Pressure {
 impl std::ops::DerefMut for Pressure {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.base
-    }
-}
-
-pub fn bind_wait_sample(read: culprit_model::waits::WaitSample) -> crate::WaitSample {
-    let categories = read
-        .categories
-        .into_iter()
-        .map(|row| crate::WaitStat {
-            mechanism: row.mechanism,
-            category: row.category.map(|class| class.category()).unwrap_or("Other").into(),
-            wait_type: row.wait_type,
-            wait_ms: row.wait_ms,
-            tasks: row.tasks,
-        })
-        .collect();
-    crate::WaitSample {
-        engine: read.engine,
-        taken_at: read.taken_at,
-        seconds: read.seconds,
-        method: read.method,
-        total_ms: read.total_ms,
-        categories,
-        signals: read.signals,
-        active_sessions: read.active_sessions,
-        notes: read.notes,
     }
 }
 

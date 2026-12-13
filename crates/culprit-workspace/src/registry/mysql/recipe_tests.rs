@@ -442,7 +442,7 @@ fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
 
 #[test]
 fn each_guarded_recipe_verifies_only_its_own_compiled_statements_and_driver() {
-    use culprit_core::read_adapter::{mysql_catalog_verifies, mysql_read_catalog};
+    use culprit_core::read_adapter::mysql_read_catalog;
     let catalog = declarations();
     let changed = mysql_read_catalog(&declared_reads(), component_version(), |declaration| {
         if declaration.id == "mysql.activity" {
@@ -453,17 +453,29 @@ fn each_guarded_recipe_verifies_only_its_own_compiled_statements_and_driver() {
     let missing = mysql_read_catalog(&declared_reads(), component_version(), |_| {
         Err(culprit_protocol::CollectionStop::InvalidPage.error())
     });
+    let malformed = mysql_read_catalog(&declared_reads(), component_version(), |declaration| {
+        if declaration.id == "mysql.activity" {
+            return Ok("invalid".into());
+        }
+        compiled_read_signature(declaration)
+    });
     let mut signatures = std::collections::BTreeSet::new();
     for recipe in &catalog {
         if let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission {
             assert!(signatures.insert(&policy.templates_sha256));
-            assert!(mysql_catalog_verifies(policy, &catalog));
-            assert_eq!(mysql_catalog_verifies(policy, &changed), recipe.id != "mysql.activity");
-            assert!(!mysql_catalog_verifies(policy, &missing));
+            assert!(policy.is_registered_in(&catalog));
+            assert_eq!(policy.is_registered_in(&changed), recipe.id != "mysql.activity");
+            assert!(!policy.is_registered_in(&missing));
+            assert_eq!(policy.is_registered_in(&malformed), recipe.id != "mysql.activity");
         } else {
             assert!(!GUARDED_RECIPES.contains(&recipe.id.as_str()));
         }
     }
     assert_eq!(signatures.len(), GUARDED_RECIPES.len());
     assert!(missing.iter().all(|recipe| matches!(recipe.admission, RecipeAdmission::Unqualified)));
+    assert!(
+        malformed
+            .iter()
+            .any(|recipe| recipe.id == "mysql.activity" && matches!(recipe.admission, RecipeAdmission::Unqualified))
+    );
 }

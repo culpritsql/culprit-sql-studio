@@ -26,6 +26,7 @@ pub mod page_waits;
 pub mod performance_counters;
 pub(crate) mod pool_operational_context;
 pub mod pool_settings;
+mod query_history;
 pub mod query_runtime_fragments;
 pub mod query_store_definitions;
 pub mod query_wait_fragments;

@@ -19,12 +19,6 @@ pub enum QueryHistoryFragment {
     Waits(Box<WaitMeasurement>),
 }
 impl QueryHistoryFragment {
-    pub fn stream(&self) -> TelemetryStream {
-        match self {
-            Self::Runtime(_) => TelemetryStream::QueryRuntime,
-            Self::Waits(_) => TelemetryStream::QueryWaits,
-        }
-    }
     pub fn runtime(&self) -> Option<&RuntimeMeasurement> {
         match self {
             Self::Runtime(row) => Some(row),
@@ -113,27 +107,63 @@ impl CapturedQueryHistoryRead {
         }
     }
     pub fn is_valid(&self) -> bool {
-        let Some(stream) = self.stream() else { return false };
-        let Some(selected) = self.read.captured_rows(stream) else { return false };
-        if !matches!(self.description.target, CollectionTarget::Database(_))
-            || self.description.partition != SourcePartition::Target
-            || self.description.query_history().is_none_or(|history| !history.is_valid())
-            || ObservationBounds::new(&self.collected_from, &self.collected_until).is_none()
-            || !self.reference_coverage.is_valid()
-            || self.rows.len() > MAX_CAPTURED_QUERY_HISTORY_ROWS
-            || self.rows.len() > selected as usize
-            || self.read_complete && self.rows.len() != selected as usize
-        {
-            return false;
+        self.stream().is_some_and(|stream| self.validate_stream(stream).is_ok())
+    }
+
+    pub(crate) fn validate_stream(&self, stream: TelemetryStream) -> Result<u32> {
+        if ObservationBounds::new(&self.collected_from, &self.collected_until).is_none() {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let Ok(original) = self.read.bind(&self.description) else { return false };
+        self.read.validate_history(
+            &self.description,
+            stream,
+            &self.reference_coverage,
+            self.read_complete,
+            &self.rows,
+            |row| (&row.reference, row.fragment.record()),
+        )
+    }
+}
+
+impl CapturedReadRef {
+    /// Check every original position even when a report displays only the beginning of a read.
+    pub(crate) fn validate_history<'a, Row>(
+        &self,
+        source: &CollectionDescription,
+        stream: TelemetryStream,
+        coverage: &ReferenceCoverage,
+        read_complete: bool,
+        rows: &'a [Row],
+        original: impl Fn(&'a Row) -> (&'a CapturedRecordReference, TelemetryRecord),
+    ) -> Result<u32> {
+        let selected = self
+            .captured_rows(stream)
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
+        if self.streams.len() != 1
+            || !matches!(stream, TelemetryStream::QueryRuntime | TelemetryStream::QueryWaits)
+            || !matches!(source.target, CollectionTarget::Database(_))
+            || source.partition != SourcePartition::Target
+            || source.query_history().is_none_or(|history| !history.is_valid())
+            || !coverage.is_valid()
+            || rows.len() > MAX_CAPTURED_QUERY_HISTORY_ROWS
+            || rows.len() > selected as usize
+            || read_complete && rows.len() != selected as usize
+        {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let receipt = self.bind(source)?;
         let mut positions = BTreeSet::new();
-        self.rows.iter().all(|row| {
-            row.fragment.stream() == stream
-                && positions.insert(row.reference.row_ordinal())
-                && (!row.reference.is_informational() || !self.reference_coverage.complete)
-                && original.validate_canonical_record(&row.reference, &row.fragment.record()).is_ok()
-        })
+        for row in rows {
+            let (reference, record) = original(row);
+            if record.stream() != stream
+                || !positions.insert(reference.row_ordinal())
+                || reference.is_informational() && coverage.complete
+            {
+                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+            }
+            receipt.validate_canonical_record(reference, &record)?;
+        }
+        Ok(selected)
     }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

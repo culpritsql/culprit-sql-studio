@@ -7,7 +7,7 @@ pub struct NativeLayout {
     pub edition: i64,
     pub tempdb: bool,
     pub log_bytes: bool,
-    pub page_server_reads: super::page_server_reads::PageServerReadAvailability,
+    pub page_server_reads: culprit_mssql_portable::reports::page_reads::PageServerReadAvailability,
     pub waits: bool,
     pub variants: super::variants::Availability,
     pub mode: super::QueryStoreReadMode,

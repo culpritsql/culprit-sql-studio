@@ -1,8 +1,5 @@
-use super::{
-    BTreeSet, MAX_DETAIL_ENTRIES, PageServerReadEntryIdentity, PageServerReadEvidence, RuntimeEvidence, Workload,
-    explain_archive, explain_workload,
-};
-use crate::{SnapshotDraft as Snapshot, telemetry::*};
+use super::{PageServerReadEvidence, RuntimeEvidence, Workload, explain_archive, explain_workload};
+use crate::{SnapshotDraft as Snapshot, page_server_read_report::PageServerReadEntryIdentity, telemetry::*};
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
 use culprit_model::{
@@ -12,9 +9,10 @@ use culprit_model::{
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
     time::{SourceContinuity, TelemetryInterval},
 };
+use culprit_mssql::query_store::fragments::MAX_FRAGMENT_ENTRIES;
 use culprit_mssql::query_store::page_server_reads::PageServerProperty;
 use culprit_mssql::query_store::page_server_reads::report::explain_statistics;
-use culprit_mssql::query_store::page_server_reads::{
+use culprit_mssql_portable::reports::page_reads::{
     PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
 };
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
@@ -22,6 +20,7 @@ use culprit_protocol::{
     CollectionTarget, DefinitionCoverage, DiagnosticEvidenceRef, QueryHistoryDescription,
     QueryHistoryPopulationBinding, ReferenceCoverage, SourcePartition, TelemetryStream,
 };
+use std::collections::BTreeSet;
 
 fn statistics() -> PageServerReadStatistics {
     PageServerReadStatistics {
@@ -319,6 +318,25 @@ fn canonical_receipts_reject_changed_counts_scope_dimensions_ordinal_and_noncano
 }
 
 #[test]
+fn the_same_valid_original_position_cannot_supply_two_runtime_fragments() {
+    let evidence = Evidence::new(2);
+    let mut rows = evidence.rows();
+    rows[1] = RuntimeEvidence { reference: rows[0].reference.clone(), runtime: rows[0].runtime };
+    assert!(
+        explain_archive(PageServerReadEvidence {
+            source: &evidence.source,
+            read: &evidence.read,
+            reference_coverage: &evidence.reference_coverage,
+            rows: &rows,
+            selected_rows: 2,
+            read_complete: true,
+            definitions: None,
+        })
+        .is_err()
+    );
+}
+
+#[test]
 fn selection_gaps_and_empty_native_selection_never_become_healthy_zero() {
     let evidence = Evidence::new(1);
     assert!(
@@ -460,7 +478,7 @@ fn plan_summaries_keep_exact_counts_and_never_average_distinct_plans_or_outcomes
 
 #[test]
 fn bounded_presentation_still_validates_every_original_row_and_retains_full_counts() {
-    let mut evidence = Evidence::new(MAX_DETAIL_ENTRIES + 1);
+    let mut evidence = Evidence::new(MAX_FRAGMENT_ENTRIES + 1);
     let report = explain_archive(PageServerReadEvidence {
         source: &evidence.source,
         read: &evidence.read,
@@ -471,8 +489,8 @@ fn bounded_presentation_still_validates_every_original_row_and_retains_full_coun
         definitions: None,
     })
     .unwrap();
-    assert_eq!(report.entries.len(), MAX_DETAIL_ENTRIES);
-    assert_eq!(report.observed_rows, MAX_DETAIL_ENTRIES as u32 + 1);
+    assert_eq!(report.entries.len(), MAX_FRAGMENT_ENTRIES);
+    assert_eq!(report.observed_rows, MAX_FRAGMENT_ENTRIES as u32 + 1);
     assert!(report.presentation_limited && report.read_complete);
     evidence.records.last_mut().unwrap().page_server_reads.as_mut().unwrap().last_pages = Some("0".into());
     assert!(

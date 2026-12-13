@@ -1,6 +1,7 @@
 //! Native answers select already verified context for an incident explanation.
 use super::{
-    DiagnosticEpisode, Explanation, OriginalProjection, Result, Roster, TelemetryRecord, invalid, locate_error, resolve,
+    DiagnosticEpisode, Explanation, IncidentReferences, OriginalProjection, Result, Roster, TelemetryRecord, invalid,
+    locate_error,
 };
 use crate::evidence::NativeProjection;
 use crate::telemetry::{
@@ -38,7 +39,7 @@ pub(in crate::retained_synthesis::checks_synthesis) fn answered_stages(
 }
 
 pub fn append(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
     episode: &DiagnosticEpisode,
     roster: &Roster,
     explanation: &mut Explanation,
@@ -79,7 +80,7 @@ pub fn append(
 }
 
 pub(in crate::retained_synthesis::checks_synthesis) fn has_original(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
     focus: &SourceReadFocus,
     answer: &SourceReadAnswer,
 ) -> Result<bool> {
@@ -87,22 +88,19 @@ pub(in crate::retained_synthesis::checks_synthesis) fn has_original(
 }
 
 fn select_originals<'a>(
-    originals: &[&'a dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'a>,
     focus: &SourceReadFocus,
     answer: &SourceReadAnswer,
 ) -> Result<Option<AnswerOriginals<'a>>> {
-    let mut matching = originals.iter().copied().filter(|original| original.capture() == &answer.result().capture);
-    let Some(original) = matching.next() else {
-        return Ok(None);
-    };
+    let Some(original) = originals.capture(answer.result())? else { return Ok(None) };
     let source = original.source();
-    if matching.next().is_some() || original.original() != answer.result() || !matches_result(focus, answer, source)? {
+    if !matches_result(focus, answer, source)? {
         return Err(locate_error!(invalid()));
     }
     let context = source.observation.execution_context().ok_or_else(|| locate_error!(invalid()))?;
     let execution =
         SourceReadExecutionScope::from_context(focus.question, context).map_err(|_| locate_error!(invalid()))?;
-    let basis = resolve(originals, answer.basis())?;
+    let basis = originals.resolve(answer.basis())?;
     if let Some((basis, at)) = basis
         && !focus.matches_basis_structure(basis.source(), basis.records()[at].row(), &execution)
     {
@@ -111,7 +109,7 @@ fn select_originals<'a>(
     for reference in answer.references().filter(|reference| reference.capture == answer.result().capture) {
         // A selected original can still have a missing row. Individual answers decide whether
         // other independently authenticated rows are sufficient for their contribution.
-        resolve(originals, reference)?;
+        originals.resolve(reference)?;
     }
     Ok(Some(AnswerOriginals { result: original, basis }))
 }

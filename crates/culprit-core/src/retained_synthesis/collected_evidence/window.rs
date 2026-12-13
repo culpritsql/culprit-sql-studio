@@ -16,7 +16,7 @@ use culprit_evidence::original_projection::{
     },
 };
 use culprit_model::locate_error;
-use culprit_mssql::query_store::page_server_reads::PageServerReadSummary;
+use culprit_mssql::query_store::page_server_reads::retained_summary;
 use culprit_protocol::{CollectedWindowGap, MAX_DERIVED_OUTPUT_BYTES, PublishedResourceWindow};
 use std::rc::Rc;
 
@@ -94,7 +94,7 @@ fn analyze_admitted(
             .map(|index| catalog_input(originals[usize::from(*index)]))
             .collect::<Result<Vec<_>>>()?;
         let history = Rc::new(input.index(None)?);
-        for prepared in history.prepare(|text| engine.parse(text), PageServerReadSummary::retained) {
+        for prepared in history.prepare(|text| engine.parse(text), retained_summary) {
             populations.include(history.clone(), prepared?, &catalog_inputs, catalog.clone(), &mut output.gaps)?;
         }
     }

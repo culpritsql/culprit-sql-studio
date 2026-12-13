@@ -1,8 +1,7 @@
-use super::{
-    CollectionDescription, MssqlCatalogEvidence, RecordedOperationalRead, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, explain, explain_snapshot,
-};
+use super::{MssqlCatalogEvidence, explain, explain_snapshot};
 use crate::SnapshotDraft as Snapshot;
+use crate::telemetry::RecordedOperationalRead;
+use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::DatabaseIdentity;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_model::{

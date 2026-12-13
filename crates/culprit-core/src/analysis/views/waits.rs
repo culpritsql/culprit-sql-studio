@@ -11,24 +11,6 @@ use culprit_model::waits::{WaitClass, WaitMechanism};
 #[cfg(test)]
 use culprit_model::{WaitScope, t};
 
-impl WaitReading for crate::WaitStat {
-    fn measured_wait_ms(&self) -> Option<f64> {
-        crate::WaitStat::measured_wait_ms(self)
-    }
-
-    fn wait_class(&self) -> WaitClass {
-        WaitClass::classify(&self.category)
-    }
-
-    fn wait_type(&self) -> Option<&str> {
-        self.wait_type.as_deref()
-    }
-
-    fn wait_mechanism(&self) -> Option<WaitMechanism> {
-        self.mechanism
-    }
-}
-
 /// The measured class comes from the observation. The native label requires clearance.
 struct DisplayWait<'a> {
     observed: &'a crate::WaitStat,

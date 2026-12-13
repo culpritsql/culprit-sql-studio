@@ -1,8 +1,8 @@
 //! Optional request-lifetime native counters use the same held metadata/profile authority as their request.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-exec-requests-transact-sql
-pub use crate::query_store::page_server_reads::PageServerReadAvailability as Availability;
 use crate::row::{NativeRow, Val, invalid_data, optional_counter};
 use culprit_model::Result;
+pub use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability as Availability;
 
 pub const HYPERSCALE: &str = "CAST(SERVERPROPERTY('EngineEdition') AS int)=5 AND CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),'Edition'))=N'Hyperscale'";
 // One exact native system-view object/name/type. An invisible catalog field cannot authorize its projection.

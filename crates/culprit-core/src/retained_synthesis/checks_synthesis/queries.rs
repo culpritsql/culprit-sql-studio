@@ -5,13 +5,10 @@ use super::{
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::StatementCounterEvidence as _;
 use culprit_evidence::original_projection::{
-    OriginalProjection, finding::FindingEvidence, window::history::index::HistoryInput,
+    OriginalProjection, finding::FindingEvidence, references::reference_at, window::history::index::HistoryInput,
 };
 use culprit_model::locate_error;
-use culprit_model::{
-    identity::{NativePlanIdentity, NativeQueryIdentity},
-    plan::{DefinitionPayload, PayloadUnavailable},
-};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::{DiagnosticEvidenceRef, IncidentDatabaseSelector};
 
 pub(super) fn findings(
@@ -66,9 +63,9 @@ pub fn from_record(
     position: usize,
 ) -> Result<Option<DerivedIncidentQuery>> {
     let record = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
-    let reference = original.reference(position)?;
     match &record.row().record {
         TelemetryRecord::Activity(observation) => {
+            let reference = reference_at(original, position)?;
             let rows = original
                 .records()
                 .iter()
@@ -101,28 +98,16 @@ pub fn from_record(
             identity: Some(DerivedQueryIdentity::StatementCounters(sample.identity.clone())),
             sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             caller: None,
-            evidence: vec![reference],
+            evidence: vec![reference_at(original, position)?],
         })),
-        TelemetryRecord::QueryRuntime(runtime) => {
-            let Some(query) = &runtime.key.references.query else { return Ok(None) };
-            let native =
-                NativeQueryIdentity { query_id: query.native.id.clone(), qualifiers: query.native.qualifiers.clone() };
-            let plan = runtime.key.references.plan.as_ref().map(|plan| NativePlanIdentity {
-                plan_id: plan.native.id.clone(),
-                query: native.clone(),
-                qualifiers: plan.native.qualifiers.clone(),
-            });
+        TelemetryRecord::QueryRuntime(_) => {
             let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;
-            let definition = history.query(&runtime.key.references)?;
-            let sql = definition
-                .map(|definition| definition.sql.clone())
-                .unwrap_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
-            Ok(Some(DerivedIncidentQuery {
+            Ok(history.incident_statement(position)?.map(|statement| DerivedIncidentQuery {
                 causal_role: None,
-                identity: Some(DerivedQueryIdentity::QueryHistory { query: native, plan }),
-                sql,
+                identity: Some(DerivedQueryIdentity::QueryHistory { query: statement.query, plan: statement.plan }),
+                sql: statement.sql,
                 caller: None,
-                evidence: vec![reference],
+                evidence: statement.evidence,
             }))
         }
         _ => Ok(None),
@@ -165,6 +150,61 @@ mod tests {
     use crate::test_support::captures::{self, ReadOnlyFixture};
     use culprit_evidence::analytical::evidence::EvidenceFamily;
     use culprit_model::finding::QueryRef;
+
+    #[tokio::test]
+    async fn a_history_incident_links_its_measurement_and_only_the_definition_that_supplied_its_statement() {
+        use super::{DefinitionPayload, PayloadUnavailable, TelemetryRecord, from_record};
+        use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+        use culprit_evidence::original_projection::OriginalProjection;
+
+        let (source, rows) = captures::orders_history();
+        let fixture =
+            ReadOnlyFixture::capture_at(source, rows, 490, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await;
+        let capture = fixture
+            .read_selected(
+                &[EvidenceFamily::QueryRuntime, EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions],
+                EvidenceReadBudget::default(),
+            )
+            .await;
+        let original = capture.verified_original().unwrap();
+        let runtime = original
+            .records()
+            .iter()
+            .position(|row| matches!(row.row().record, TelemetryRecord::QueryRuntime(_)))
+            .unwrap();
+        let (definition, sql) = original
+            .records()
+            .iter()
+            .enumerate()
+            .find_map(|(position, row)| {
+                let TelemetryRecord::QueryDefinition(definition) = &row.row().record else { return None };
+                Some((position, &definition.sql))
+            })
+            .unwrap();
+        let query = from_record(&original, runtime).unwrap().unwrap();
+        assert!(query.sql.is_available());
+        assert_eq!(&query.sql, sql);
+        assert!(query.is_valid());
+        let measurement = original.reference(runtime).unwrap();
+        assert_eq!(query.evidence, vec![measurement.clone(), original.reference(definition).unwrap()]);
+
+        let mut missing = query.clone();
+        missing.evidence.pop();
+        assert!(!missing.is_valid());
+        let mut crossed = query.clone();
+        crossed.evidence[1].manifest_sha256 = culprit_model::plan::digest(b"foreign manifest");
+        assert!(!crossed.is_valid());
+        let mut reversed = query.clone();
+        reversed.evidence.reverse();
+        assert!(!reversed.is_valid());
+
+        let partial = fixture.read_selected(&[EvidenceFamily::QueryRuntime], EvidenceReadBudget::default()).await;
+        let original = partial.verified_original().unwrap();
+        let unlinked = from_record(&original, 0).unwrap().unwrap();
+        assert!(unlinked.is_valid());
+        assert_eq!(unlinked.evidence, vec![measurement]);
+        assert_eq!(unlinked.sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+    }
 
     #[tokio::test]
     async fn one_resolved_query_does_not_establish_a_single_origin_for_a_multi_query_finding() {

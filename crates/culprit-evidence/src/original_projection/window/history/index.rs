@@ -8,19 +8,24 @@ use super::super::{
 use super::{BoundDefinitions, Plan, measurements::Measurements};
 use crate::{
     analytical::evidence::EvidenceDomain,
-    original_projection::{ExportProjection, OriginalProjection, finding::FindingEvidence, references::verified_range},
+    original_projection::{
+        ExportProjection, OriginalProjection,
+        finding::FindingEvidence,
+        references::{reference_at, verified_range},
+    },
 };
 use culprit_model::{
     Error, Result,
     derived_diagnosis::{CollectedQueryInput, CollectedQueryPopulation},
     error_detail::DeliveryProblem,
     finding::QueryRef,
-    identity::{DatabaseIdentity, NativeIdentity},
+    identity::{DatabaseIdentity, NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
     locate_error,
+    plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences, WaitMeasurement},
 };
 use culprit_protocol::{
-    CollectionTarget,
+    CollectionTarget, DiagnosticEvidenceRef,
     derived_diagnosis::DerivedQuery,
     query_definitions::{DefinitionSource, PlanDefinition, QueryDefinition, StatementReferencesExt},
 };
@@ -119,6 +124,15 @@ impl<'a, D: HistoryDomain> HistoryInput<'a, D> {
     }
 }
 
+/// Only the runtime owns the measured identities. A selected definition may
+/// additionally supply its statement, accompanied by that exact row's receipt.
+pub struct IncidentStatement {
+    pub query: NativeQueryIdentity,
+    pub plan: Option<NativePlanIdentity>,
+    pub sql: DefinitionPayload,
+    pub evidence: Vec<DiagnosticEvidenceRef>,
+}
+
 pub struct QueryHistory<'a, D: HistoryDomain> {
     input: HistoryInput<'a, D>,
     populations: PopulationIndex<'a, D::Row, D::Pages>,
@@ -169,8 +183,22 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
         Ok(BoundDefinitions { query, plan: plan.map(Plan::from) })
     }
 
-    pub fn query(&self, references: &StatementReferences) -> Result<Option<&'a QueryDefinition>> {
-        Ok(self.join(references)?.query)
+    pub fn incident_statement(&self, position: usize) -> Result<Option<IncidentStatement>> {
+        let row = self.original().records().get(position).ok_or_else(|| locate_error!(invalid()))?;
+        let Some(HistoryRow::Runtime(runtime)) = D::history_row(&row.row().record) else {
+            return Err(locate_error!(invalid()));
+        };
+        let references = &runtime.key.references;
+        let Some(query) = references.query_identity() else { return Ok(None) };
+        let mut evidence = vec![reference_at(self.original(), position)?];
+        let sql = match self.link(references)? {
+            Some(definition) => {
+                evidence.push(definition.reference);
+                definition.sql
+            }
+            None => DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        };
+        Ok(Some(IncidentStatement { query, plan: references.plan_identity(), sql, evidence }))
     }
 
     pub fn finding(
@@ -197,16 +225,16 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
                 [input] => self.link(&input.references),
                 _ => Ok(None),
             },
-            positions.into_iter().map(|position| self.original().reference(position)),
+            positions.into_iter().map(|position| reference_at(self.original(), position)),
         )
     }
 
     fn link(&self, references: &StatementReferences) -> Result<Option<DerivedQuery>> {
-        let Some(query) = self.query(references)? else { return Ok(None) };
+        let Some(query) = self.join(references)?.query else { return Ok(None) };
         let &(position, _) = self.queries.get(query.id.as_str()).ok_or_else(|| locate_error!(invalid()))?;
         Ok(Some(DerivedQuery {
             identity: query.identity.clone(),
-            reference: self.original().reference(position)?,
+            reference: reference_at(self.original(), position)?,
             sql: query.sql.clone(),
         }))
     }

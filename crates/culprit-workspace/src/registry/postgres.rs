@@ -64,7 +64,7 @@ impl ProviderReads for PostgresBinding {
             .map(|changes| changes.into_iter().map(culprit_core::facts::postgres::bind_catalog_change).collect())
     }
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
-        self.0.wait_sample(seconds).await.map(culprit_core::waits::bind_wait_sample)
+        self.0.wait_sample(seconds).await.map(culprit_model::waits::WaitSample::for_display)
     }
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
         let (read, plan) = self.0.query_progress(session, with_plan).await?;

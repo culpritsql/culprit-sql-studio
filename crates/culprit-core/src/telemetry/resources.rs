@@ -25,7 +25,7 @@ pub use mssql::{
     managed_instance_observation, readable_resource_observation,
 };
 
-use culprit_model::resources::{DataIoAccounting, ResourceMetricSample};
+use culprit_model::resources::DataIoAccounting;
 
 /// A native role observation is independent from the identity of the member that supplied a historical row.
 /// The source tag establishes the native vocabulary; no role supplies physical-member continuity.
@@ -48,27 +48,7 @@ impl NativeResourceReplicaRole {
 
 use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub struct ResourceMeasurement {
-    pub data_io_accounting: DataIoAccounting,
-    /// Native UTC timestamp. The collection window selects samples without prorating their values.
-    pub at: String,
-    /// Native replica identity only when the source binds this historical row to that member. A role code or
-    /// the current reader's ReplicaID does not establish this relationship; a pool sample invents neither.
-    pub replica_id: Option<String>,
-    /// The source-reported role observed while reading this row, not proof of the role at its historical timestamp.
-    /// Missing never supplies a primary, member identity or ownership.
-    pub replica_role: Option<NativeResourceReplicaRole>,
-    pub metrics: Vec<ResourceMetricSample>,
-}
-impl ResourceMeasurement {
-    pub fn is_valid(&self) -> bool {
-        culprit_model::resources::valid_resource_measurement(&self.at, self.replica_id.as_deref(), &self.metrics)
-    }
-}
+pub type ResourceMeasurement = culprit_model::resources::ResourceMeasurement<NativeResourceReplicaRole>;
 
 /// Exact original form of a resource row. Managed-instance metrics are derived from the native sample.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]

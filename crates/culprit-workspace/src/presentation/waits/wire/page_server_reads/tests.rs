@@ -9,11 +9,11 @@ use culprit_model::{
     plan::{PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
-use culprit_mssql::query_store::page_server_reads::{
-    PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
-};
 use culprit_mssql_portable::reports::compilation::{
     QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
+};
+use culprit_mssql_portable::reports::page_reads::{
+    PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
 };
 use culprit_protocol::TelemetryStream;
 

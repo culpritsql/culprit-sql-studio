@@ -1,9 +1,8 @@
-use super::{
-    CollectionDescription, MssqlCatalogEvidence, SnapshotDataset, SourceObservation, SourceOutcome,
-    StateSnapshotDescription, explain, explain_snapshot,
-};
+use super::{MssqlCatalogEvidence, explain, explain_snapshot};
 use crate::SnapshotDraft as Snapshot;
+use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::DatabaseIdentity;
+use culprit_model::SourceOutcome;
 use culprit_model::{coverage::SourceState, t};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql::catalog::indexes::configuration_report::{MAX_PARTITIONS, entry};
@@ -310,4 +309,27 @@ fn incomplete_original_and_presentation_prefix_remain_distinct_from_complete_nat
     assert_eq!(entry.retained_partitions, MAX_MSSQL_CONFIGURATION_PARTITIONS as u32);
     assert_eq!(entry.presented_partitions, MAX_PARTITIONS as u32);
     assert!(entry.partitions_limited && !entry.partitions_complete);
+}
+
+#[test]
+fn catalog_interpretation_cannot_upgrade_partial_coverage_to_collected() {
+    let original = row(configuration());
+    for complete in [true, false] {
+        let mut description = source(if complete { 1 } else { 2 });
+        if complete {
+            let SourceObservation::Snapshot { snapshot, .. } = &mut description.observation else { panic!() };
+            snapshot.sources[0] =
+                StateSourceCoverage::observed(culprit_model::coverage::sources::INDEXES.into(), 1, false);
+        }
+        let interpret = |state| {
+            explain(MssqlCatalogEvidence {
+                description: &description,
+                observations: &[&original],
+                source: &outcome(state),
+                read_complete: complete,
+            })
+        };
+        assert_eq!(interpret(SourceState::Partial).unwrap().source_state, Some(SourceState::Partial));
+        assert!(interpret(SourceState::Collected).is_err());
+    }
 }

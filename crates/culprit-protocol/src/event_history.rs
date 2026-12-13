@@ -1,12 +1,12 @@
 //! A retained event and its separately qualified history window.
 
-use chrono::DateTime;
 use culprit_model::{
-    ErrorCode, Profile,
-    plan::deadlock::{DeadlockPattern, DeadlockProcess, DeadlockResource, redact_processes_and_resources_in},
+    ErrorCode, MeasurementScope, Profile, ResolvedEngine, Result, parse_utc_instant,
+    plan::deadlock::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockResource, redact_processes_and_resources_in},
     valid_digest,
 };
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -27,21 +27,28 @@ pub struct EventHistoryDescription {
 }
 impl EventHistoryDescription {
     pub fn is_valid(&self) -> bool {
-        let time = |value: &str| DateTime::parse_from_rfc3339(value).ok();
-        matches!((time(&self.from),time(&self.until),time(&self.observed_at)),(Some(from),Some(until),Some(at)) if from<until && until<=at)
-            && self.retained_from.as_deref().is_none_or(|value| time(value).is_some())
-            && (self.unavailable_error.is_none() || (!self.history_complete && self.retained_from.is_none()))
-            && (!self.history_complete
-                || self
-                    .retained_from
-                    .as_deref()
-                    .and_then(time)
-                    .zip(time(&self.from))
-                    .is_some_and(|(retained, from)| retained <= from))
+        self.duration().is_some()
     }
+
+    /// The native clock bounds the evidence. Keep its precision until formatting the report.
+    pub fn duration(&self) -> Option<Duration> {
+        let from = parse_utc_instant(&self.from).ok()?;
+        let until = parse_utc_instant(&self.until).ok()?;
+        let observed_at = parse_utc_instant(&self.observed_at).ok()?;
+        let retained_from = self.retained_from.as_deref().map(parse_utc_instant).transpose().ok()?;
+        if from >= until
+            || until > observed_at
+            || self.unavailable_error.is_some() && (self.history_complete || retained_from.is_some())
+            || self.history_complete && retained_from.is_none_or(|retained| retained > from)
+        {
+            return None;
+        }
+        (until - from).to_std().ok()
+    }
+
     pub fn accepts(&self, at: &str) -> bool {
-        let time = |value: &str| DateTime::parse_from_rfc3339(value).ok();
-        matches!((time(&self.from),time(at),time(&self.until)),(Some(from),Some(at),Some(until)) if from<=at && at<until)
+        matches!((parse_utc_instant(&self.from), parse_utc_instant(at), parse_utc_instant(&self.until)),
+            (Ok(from), Ok(at), Ok(until)) if from <= at && at < until)
     }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -58,6 +65,20 @@ pub struct DeadlockEvent {
     pub pattern: DeadlockPattern,
 }
 impl DeadlockEvent {
+    /// Position and graph ordinal distinguish simultaneous events even after redaction aliases their labels.
+    pub fn graph(&self, source: &str, scope: MeasurementScope, owner: ResolvedEngine) -> Result<Deadlock> {
+        if !self.is_valid() {
+            return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
+        }
+        let mut graph = Deadlock::new(source, Some(self.at.clone()), self.processes.clone(), self.resources.clone());
+        graph.id = culprit_model::plan::digest(
+            format!("retained-deadlock-v1:{}:{}", self.position, self.graph_ordinal).as_bytes(),
+        );
+        culprit_model::deadlock::classify_retained_in(owner.spec(), &mut graph, scope);
+        culprit_model::deadlock::redact_in(&mut graph, owner.spec());
+        Ok(graph)
+    }
+
     pub fn redact_in(&mut self, profile: &Profile) {
         redact_processes_and_resources_in(&mut self.processes, &mut self.resources, profile);
     }
@@ -66,7 +87,7 @@ impl DeadlockEvent {
             && valid_digest(&self.file_id)
             && self.file_offset.parse::<u64>().is_ok()
             && self.file_offset.len() <= 20
-            && DateTime::parse_from_rfc3339(&self.at).is_ok()
+            && parse_utc_instant(&self.at).is_ok()
             && !self.processes.is_empty()
             && self.processes.len() <= 4096
             && self.resources.len() <= 4096
@@ -76,6 +97,26 @@ impl DeadlockEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_deadlock_clock_uses_exact_instants_and_rejects_unrepresentable_subseconds() {
+        let mut history = EventHistoryDescription {
+            from: "2026-03-04T14:00:00+02:00".into(),
+            until: "2026-03-04T12:00:00.000000001Z".into(),
+            observed_at: "2026-03-04T12:01:01Z".into(),
+            retained_from: Some("2026-03-04T12:00:00Z".into()),
+            history_complete: true,
+            unavailable_error: None,
+        };
+        assert_eq!(history.duration(), Some(Duration::from_nanos(1)));
+        assert!(history.accepts("2026-03-04T12:00:00Z"));
+        assert!(!history.accepts("2026-03-04T12:00:00.000000001Z"));
+        assert!(!history.accepts("2026-03-04T12:00:00.0000000001Z"));
+        history.until = "2026-03-04T12:00:00.0000000011Z".into();
+        assert_eq!(history.duration(), None);
+        history.until = "2026-03-04T12:00:00Z".into();
+        assert_eq!(history.duration(), None);
+    }
 
     #[test]
     fn retained_history_distinguishes_empty_partial_and_unavailable_windows() {

@@ -1,12 +1,12 @@
 use super::{
-    CapturedOperationalRead, CleanupHolder, MeasurementScope, OpenTransaction, OriginalProjection, Pressure, Result,
-    RetainedAccess, StorageRead, TelemetryRecord, TransactionActivity, WaitCounterSnapshot, WaitStat, invalid,
+    CapturedOperationalRead, CleanupHolder, OpenTransaction, OriginalProjection, Pressure, Result, RetainedAccess,
+    StorageRead, TelemetryRecord, TransactionActivity, WaitCounterSnapshot, WaitStat, invalid,
     record_posture_collected, set_source_state, source_id,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
-use culprit_model::{native_counters::CounterUnit, waits::WaitClass};
+use culprit_model::{MeasurementScope, native_counters::CounterUnit, waits::WaitClass};
 use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourcePartition;

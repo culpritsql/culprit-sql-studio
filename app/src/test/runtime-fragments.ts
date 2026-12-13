@@ -1,4 +1,4 @@
-import type { QueryRuntimeFragmentReport } from "../gen/QueryRuntimeFragmentReport";
+import type { QueryRuntimeFragmentReport } from "../views/mssql/reports";
 import { t } from "../lib/i18n";
 
 export function runtimeFragmentReport(count = 12): QueryRuntimeFragmentReport {

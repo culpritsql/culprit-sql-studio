@@ -62,7 +62,7 @@ fn human_runtime_output_preserves_exact_endpoints_unknown_mean_all_present_metri
 }
 #[test]
 fn withdrawn_runtime_originals_are_explicitly_unavailable_without_fake_zero_statistics() {
-    let report = culprit_core::analysis::query_runtime_fragments::unavailable(&culprit_model::message!(
+    let report = culprit_mssql::query_store::runtime_fragments::unavailable(&culprit_model::message!(
         "view.runtime_fragments.sharing_withheld"
     ));
     let text = runtime_fragments(&report);

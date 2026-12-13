@@ -61,9 +61,9 @@ fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
         ],
         pattern: DeadlockPattern::KeyLookup,
     };
-    let projected =
-        crate::deadlock::from_event("system_health", culprit_model::MeasurementScope::Database, &mssql_event, mssql)
-            .expect("valid retained event");
+    let projected = mssql_event
+        .graph("system_health", culprit_model::MeasurementScope::Database, mssql)
+        .expect("valid retained event");
     assert_eq!(projected.advice_engine(), Some(&MSSQL));
     assert!(projected.processes.iter().all(|p| p.database.is_none() && p.login.is_none()));
     assert_eq!(projected.resources[0].object.as_deref(), Some("….dbo.orders"));
@@ -122,9 +122,9 @@ fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
         }],
         pattern: DeadlockPattern::Cycle,
     };
-    let mysql_projected =
-        crate::deadlock::from_event("InnoDB status", culprit_model::MeasurementScope::Server, &mysql_event, mysql)
-            .expect("valid retained event");
+    let mysql_projected = mysql_event
+        .graph("InnoDB status", culprit_model::MeasurementScope::Server, mysql)
+        .expect("valid retained event");
     assert_eq!(mysql_projected.advice_engine(), Some(&MYSQL));
     assert_eq!(mysql_projected.resources[0].object.as_deref(), Some("….orders"));
     assert_eq!(mysql_projected.processes[0].procedure.as_deref(), Some("….sp_replay"));

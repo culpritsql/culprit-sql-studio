@@ -1,6 +1,6 @@
 //! A held reservation is explained once by the memory interpreter; it does not establish a client/network culprit.
-use super::super::{Explanation, OriginalProjection, Result, Roster, TelemetryRecord, invalid};
-use crate::evidence::NativeProjection;
+use super::super::{Explanation, Result, Roster, TelemetryRecord, invalid};
+use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 use crate::retained_synthesis::checks_synthesis::explanations::source;
 use crate::retained_synthesis::checks_synthesis::queries;
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
@@ -11,19 +11,15 @@ use culprit_model::locate_error;
 use culprit_mssql::request_work::memory::ExecutionGrantState;
 use culprit_mssql_portable::reports::memory::OutputGrantRetentionStatus;
 pub fn append(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
     answer: &OutputGrantRetentionAnswer,
     roster: &Roster,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    let mut matching = originals.iter().copied().filter(|original| original.original() == &answer.result);
-    let Some(original) = matching.next() else {
+    let Some(original) = originals.capture(&answer.result)? else {
         explanation.limitations.push(culprit_model::message!("view.output_grant_retention.limit.read"));
         return Ok(());
     };
-    if matching.next().is_some() {
-        return Err(locate_error!(invalid()));
-    }
     let read = crate::retained_synthesis::original_projection::operational_read(original)?;
     let coverage = source(&read, &read.description.source)?;
     let engine = EngineAccess::admitted(roster.require(&read.description.target.engine())?);
