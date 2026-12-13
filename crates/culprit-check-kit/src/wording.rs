@@ -99,9 +99,7 @@ impl<'s> Wording<'s> {
         include: &[String],
         filter: Option<&str>,
     ) -> Option<culprit_model::AdviceSql> {
-        let profile = self.profile();
-        let online = crate::index_findings::online_mode(self.server, profile);
-        target.create(profile, online, keys, include, filter)
+        target.create(culprit_model::ResolvedServer::open(self.server, self.engine).ok()?, keys, include, filter)
     }
 
     pub fn setting_change(&self, name: &str, value: &culprit_model::SettingValue<'_>) -> SettingChange {

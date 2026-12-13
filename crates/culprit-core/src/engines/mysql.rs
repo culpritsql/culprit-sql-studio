@@ -21,6 +21,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         statements: culprit_mysql_knowledge::failure_advice::STATEMENT_POLICY,
         large_value_advice: None,
         assess_statistics: |_| Default::default(),
+        new_index_cost: None,
         modify_existing_index: culprit_mysql_knowledge::index_advice::modify_existing_index,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &culprit_mysql_portable::BRIEF_RULES,

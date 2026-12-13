@@ -158,6 +158,33 @@ mod tests {
     use culprit_check_kit::Contributions;
 
     #[test]
+    fn only_a_registered_storage_policy_can_add_cost_to_new_index_advice() {
+        let snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../../../fixtures/yugabyte-demo.json")).unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let table = &snapshot.tables[0];
+        let propose = |policies: &kit::engine_policy::AnalysisPolicies| {
+            let target = indexes::IndexCatalogRows::from_snapshot(&snapshot).target(&table.schema, &table.name);
+            culprit_checks::indexes::wording::NewIndexAdvice::observe(
+                source.server(),
+                policies,
+                target,
+                &["account_id".into()],
+                &[],
+                None,
+            )
+            .fix(String::new())
+        };
+
+        let registered = propose(source.policies());
+        let unregistered = propose(&kit::engine_policy::AnalysisPolicies::new([]).unwrap());
+        assert_eq!(registered.cost, Some(culprit_model::t!("common.new_index.ysql_cost")));
+        assert!(unregistered.cost.is_none());
+        assert_eq!(registered.sql, unregistered.sql);
+    }
+
+    #[test]
     fn catalog_index_slots_run_in_order_for_live_and_retained_reports() {
         use crate::analysis::Pipeline;
         use crate::analysis::checks::builtins;

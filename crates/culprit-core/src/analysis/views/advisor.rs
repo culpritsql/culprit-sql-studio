@@ -54,13 +54,7 @@ impl<'a> AdvisorScope<'a> {
     }
 
     fn create_index(&self, schema: &str, table: &str, keys: &[String]) -> Option<culprit_model::SuggestedSql> {
-        let profile = self.source.engine().spec();
-        let online = if supports_online_index_in(self.source.wire(), profile) {
-            culprit_model::dialect::grammar::Online::Yes
-        } else {
-            culprit_model::dialect::grammar::Online::No
-        };
-        self.catalog.target(schema, table).create_index(profile, online, keys, &[], None).map(Into::into)
+        self.catalog.target(schema, table).create(self.source.server(), keys, &[], None).map(Into::into)
     }
 
     fn write_cost(&self, schema: &str, table: &str) -> Option<String> {

@@ -27,6 +27,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         statements: culprit_mssql::error_capture::STATEMENT_POLICY,
         large_value_advice: None,
         assess_statistics: culprit_mssql::stale_statistics::assess,
+        new_index_cost: None,
         modify_existing_index: culprit_mssql::index_widening::modify_existing_index,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,

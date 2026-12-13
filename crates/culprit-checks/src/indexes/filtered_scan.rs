@@ -7,7 +7,7 @@ use culprit_model::finding::{
 use culprit_model::plan::{MEASURED_KEPT, NodeKind, PlanNode, PlanRelationName};
 use culprit_model::workload::QueryStat;
 use filter_groups::{ScanCatalog, ScanGroup, same_keys};
-use wording::{BetweenScans, IndexWriteCost};
+use wording::{BetweenScans, NewIndexAdvice};
 
 pub struct QueryImpact {
     pub share: f64,
@@ -21,16 +21,8 @@ pub trait Measurements<'a>: Send + Sync {
     fn history(&self, position: usize) -> bool;
     fn disabled(&self, group: &ScanGroup<'_>) -> Option<usize>;
     fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<Message>;
-    fn create_sql(
-        &self,
-        schema: &str,
-        table: &str,
-        keys: &[String],
-        include: &[String],
-    ) -> Option<culprit_model::AdviceSql>;
+    fn proposed_index(&self, schema: &str, table: &str, keys: &[String], include: &[String]) -> NewIndexAdvice;
     fn restore(&self, position: usize, include: &[String]) -> Fix;
-    fn write_cost(&self, schema: &str, table: &str) -> Option<IndexWriteCost>;
-    fn engine_cost(&self) -> Option<Message>;
 }
 
 pub struct FilteredCheck<'a, M> {
@@ -137,27 +129,25 @@ fn qualify<'a>(base: &'a SnapshotBase, host: &dyn Measurements<'a>, group: ScanG
         }
     }
     let large = host.omit_large(&group.schema, &group.table, &mut include);
-    let create_sql = if gone || disabled.is_some() {
-        None
+    let remedy = if gone {
+        Remedy::Missing
+    } else if let Some((position, name)) = disabled {
+        Remedy::Restore { position, name }
     } else {
-        host.create_sql(&group.schema, &group.table, &group.keys, &include)
+        Remedy::Create(host.proposed_index(&group.schema, &group.table, &group.keys, &include))
     };
     Some(FilteredScan {
         catalog_rows: base.table(&group.schema, &group.table).and_then(|row| row.rows),
         between_scans: BetweenScans::new(
             fields.workload.as_ref().filter(|w| !w.is_windowed()).map(|w| w.source_message()),
         ),
-        index_cost: (!gone && disabled.is_none()).then(|| host.write_cost(&group.schema, &group.table)).flatten(),
-        engine_cost: host.engine_cost(),
-        create_sql,
+        remedy,
         group,
         impact,
         severity,
         confidence: Confidence::High,
         history,
-        disabled,
         foreign_key,
-        gone,
         dropped,
         include,
         large,
@@ -213,25 +203,25 @@ fn dropped_index(snapshot: &SnapshotBase, schema: &str, table: &str, first_key: 
     })
 }
 
+enum Remedy<'a> {
+    Missing,
+    Restore { position: usize, name: &'a str },
+    Create(NewIndexAdvice),
+}
+
 /// A full scan of a large table that keeps few rows by a filter no index leads with, and what its finding concludes.
 pub struct FilteredScan<'s> {
     catalog_rows: Option<f64>,
     between_scans: BetweenScans,
-    create_sql: Option<culprit_model::AdviceSql>,
-    index_cost: Option<IndexWriteCost>,
-    engine_cost: Option<Message>,
+    remedy: Remedy<'s>,
     group: ScanGroup<'s>,
     impact: QueryImpact,
     severity: Severity,
     confidence: Confidence,
     /// The statements stopped (or ran once): told in the past.
     history: bool,
-    /// A disabled index that would lead with the keys: the fix brings it back.
-    disabled: Option<(usize, &'s str)>,
     /// The foreign key whose columns the keys are.
     foreign_key: Option<&'s ForeignKey>,
-    /// The table is no longer in the catalog: its plans speak for it.
-    gone: bool,
     /// An index on the first key that the workload shows created, and the catalog doesn't hold now.
     dropped: Option<DroppedIndex>,
     /// The columns the scan's own index requests ask the index to carry, less those too large to.
@@ -265,7 +255,7 @@ fn decision<'s>(s: FilteredScan<'s>) -> Decision<IndexCase<FilteredScan<'s>>> {
     decision.severity = s.severity;
     decision.confidence = s.confidence;
     decision.tense = if s.history { Tense::Historical } else { Tense::Current };
-    if s.gone {
+    if matches!(&s.remedy, Remedy::Missing) {
         decision.actionability = Actionability::History;
         decision.facts.nothing_to_check = Some(NothingToCheck::Gone);
     }
@@ -285,8 +275,8 @@ fn decision<'s>(s: FilteredScan<'s>) -> Decision<IndexCase<FilteredScan<'s>>> {
         g.queries.len() as f64,
         Unit::Count,
     ));
-    if s.disabled.is_none() {
-        decision.facts.fix_kind = s.create_sql.is_some().then_some(FixActionKind::CreateIndex);
+    if let Remedy::Create(advice) = &s.remedy {
+        decision.facts.fix_kind = advice.has_sql().then_some(FixActionKind::CreateIndex);
     }
     decision.finish(s)
 }
@@ -310,19 +300,19 @@ fn word_filtered_scan<'a>(s: &FilteredScan<'a>, host: &dyn Measurements<'a>) -> 
             predicate = g.predicate.trim()
         ),
         g.row_basis(s.catalog_rows),
-        match s.disabled {
-            Some((_, name)) => {
-                t!("check.filtered_scan.summary.disabled", index = name, keys = &key_text, tense = tense)
+        match &s.remedy {
+            Remedy::Restore { name, .. } => {
+                t!("check.filtered_scan.summary.disabled", index = *name, keys = &key_text, tense = tense)
             }
-            None if s.gone => t!("check.filtered_scan.summary.gone_plans", n = &n, keys = &key_text),
-            None => t!("check.filtered_scan.summary.no_index", keys = &key_text, tense = tense),
+            Remedy::Missing => t!("check.filtered_scan.summary.gone_plans", n = &n, keys = &key_text),
+            Remedy::Create(_) => t!("check.filtered_scan.summary.no_index", keys = &key_text, tense = tense),
         },
         t!("check.filtered_scan.summary.share", n = &n, tense = tense, share = format::percent(s.impact.share)),
     ];
     if let Some(fk) = s.foreign_key {
         summary.push(t!("check.filtered_scan.summary.foreign_key", keys = &key_text, parent = &fk.ref_table));
     }
-    if s.gone {
+    if matches!(&s.remedy, Remedy::Missing) {
         summary.push(t!("check.filtered_scan.summary.gone", table = &table_name));
     }
     if let Some(d) = &s.dropped {
@@ -330,7 +320,7 @@ fn word_filtered_scan<'a>(s: &FilteredScan<'a>, host: &dyn Measurements<'a>) -> 
             Some(at) => ("yes", format::when_phrase(at)),
             None => ("no", String::new()),
         };
-        summary.push(if s.gone {
+        summary.push(if matches!(&s.remedy, Remedy::Missing) {
             t!(
                 "check.filtered_scan.summary.dropped_with_table",
                 key = &d.key,
@@ -357,28 +347,18 @@ fn word_filtered_scan<'a>(s: &FilteredScan<'a>, host: &dyn Measurements<'a>) -> 
     }
     words.impact_label = format::database_time_share(s.impact.share);
     words.impact_label_key = key!("support.impact.share").into();
-    words.fix = Some(match s.disabled {
-        Some((position, _)) => host.restore(position, &s.include),
-        None if s.gone => {
-            Fix { summary: t!("common.new_index.table_gone", table = &table_name), sql: None, cost: None }
-        }
-        None => Fix {
-            summary: t!("check.filtered_scan.fix", keys = &key_text, n = &n),
-            sql: s.create_sql.clone().map(Into::into),
-            cost: match (s.index_cost.as_ref().map(IndexWriteCost::for_new_index), &s.engine_cost) {
-                (Some(cost), Some(engine)) => Some([cost, engine.render()].join(" ")),
-                (None, Some(engine)) => Some(engine.render()),
-                (cost, None) => cost,
-            },
-        },
+    words.fix = Some(match &s.remedy {
+        Remedy::Restore { position, .. } => host.restore(*position, &s.include),
+        Remedy::Missing => NewIndexAdvice::missing_table(&table_name),
+        Remedy::Create(advice) => advice.fix(t!("check.filtered_scan.fix", keys = &key_text, n = &n)),
     });
-    words.verify = if s.gone {
-        vec![t!("check.filtered_scan.verify.gone", table = &table_name)]
-    } else {
-        vec![
-            match s.disabled {
-                Some((_, name)) => t!("check.filtered_scan.verify.plan_index", n = &n, table = &g.table, index = name),
-                None => t!("check.filtered_scan.verify.plan_new", n = &n, table = &g.table),
+    words.verify = match &s.remedy {
+        Remedy::Missing => vec![t!("check.filtered_scan.verify.gone", table = &table_name)],
+        remedy => vec![
+            if let Remedy::Restore { name, .. } = remedy {
+                t!("check.filtered_scan.verify.plan_index", n = &n, table = &g.table, index = *name)
+            } else {
+                t!("check.filtered_scan.verify.plan_new", n = &n, table = &g.table)
             },
             // On running totals the share holds every run from before the index: What changed shows the runs since.
             match s.between_scans.verify(
@@ -388,7 +368,7 @@ fn word_filtered_scan<'a>(s: &FilteredScan<'a>, host: &dyn Measurements<'a>) -> 
                 Some(between) => [between, t!("check.filtered_scan.verify.counters")].join(" "),
                 None => t!("check.filtered_scan.verify.rescan"),
             },
-        ]
+        ],
     };
     words
 }

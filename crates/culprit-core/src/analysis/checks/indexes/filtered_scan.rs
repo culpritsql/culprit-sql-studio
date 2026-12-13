@@ -1,9 +1,8 @@
 //! The `filtered-scan` check: Heavy queries whose plan reads a large table in full and keeps only the rows matching a filter that no index supports.
 
 use super::{
-    Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, IndexStat, IndexWriteCost, QueryStat, Severity,
-    Snapshot, check_query_plan, diagnosis, index_write_cost, large_includes_in, query_impact, severity_for_time_of,
-    supports_online_index_in, widen_fix_in,
+    Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, IndexStat, QueryStat, Severity, Snapshot,
+    check_query_plan, diagnosis, index_write_cost, large_includes_in, query_impact, severity_for_time_of, widen_fix_in,
 };
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::indexed_app_queries;
@@ -168,21 +167,22 @@ impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
             .map(|note| note.message(schema, table))
     }
 
-    fn create_sql(
+    fn proposed_index(
         &self,
         schema: &str,
         table: &str,
         keys: &[String],
         include: &[String],
-    ) -> Option<culprit_model::AdviceSql> {
-        let profile = self.source.access().profile();
-        let target = IndexCatalogRows::from_snapshot(self.source.wire()).target(schema, table);
-        let online = if supports_online_index_in(self.source.wire(), profile) {
-            culprit_model::dialect::grammar::Online::Yes
-        } else {
-            culprit_model::dialect::grammar::Online::No
-        };
-        target.create_index(profile, online, keys, include, None)
+    ) -> culprit_checks::indexes::wording::NewIndexAdvice {
+        let snapshot = self.source.wire();
+        culprit_checks::indexes::wording::NewIndexAdvice::observe(
+            self.source.server(),
+            self.source.policies(),
+            IndexCatalogRows::from_snapshot(snapshot).target(schema, table),
+            keys,
+            include,
+            index_write_cost(snapshot, self.source.access(), schema, table),
+        )
     }
 
     fn restore(&self, position: usize, include: &[String]) -> Fix {
@@ -190,17 +190,5 @@ impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
             || Fix { summary: t!("view.plan_advice.index.definitions_unavailable"), sql: None, cost: None },
             |index| widen_fix_in(self.source, index, include),
         )
-    }
-
-    fn write_cost(&self, schema: &str, table: &str) -> Option<IndexWriteCost> {
-        index_write_cost(self.source.wire(), self.source.access(), schema, table)
-    }
-
-    fn engine_cost(&self) -> Option<culprit_model::i18n::Message> {
-        self.source
-            .access()
-            .profile()
-            .requires_sharding_for_index_catalog()
-            .then(|| culprit_model::message!("common.new_index.ysql_cost"))
     }
 }

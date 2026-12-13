@@ -149,31 +149,6 @@ pub fn index_name(table: &str, columns: &[String]) -> String {
     name.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(MAX_GENERATED_NAME_CHARS).collect()
 }
 
-pub fn supports_online_index_in(server: &ServerInfo, profile: &Profile) -> bool {
-    profile.server_policy(server).is_ok_and(|policy| profile.supports_online_rebuild(policy))
-}
-
-/// Create an index that holds only the rows `filter` keeps.
-#[allow(clippy::too_many_arguments)]
-pub fn create_filtered_index_sql_in(
-    server: &ServerInfo,
-    table_kind: Option<&str>,
-    schema: &str,
-    table: &str,
-    keys: &[String],
-    include: &[String],
-    filter: &str,
-    profile: &Profile,
-) -> Option<culprit_model::AdviceSql> {
-    IndexTarget { schema, table, kind: table_kind }.create(
-        profile,
-        online_mode(server, profile),
-        keys,
-        include,
-        Some(filter),
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn create_statement_index_sql_in(
     server: &ServerInfo,
@@ -205,30 +180,69 @@ fn generated_name(profile: &Profile, table: &str, keys: &[String]) -> String {
     if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() }
 }
 
-pub(crate) fn online_mode(server: &ServerInfo, profile: &Profile) -> Online {
-    if supports_online_index_in(server, profile) { Online::Yes } else { Online::No }
+fn online_mode(server: &ServerInfo, profile: &Profile) -> Online {
+    if profile.server_policy(server).is_ok_and(|policy| profile.supports_online_rebuild(policy)) {
+        Online::Yes
+    } else {
+        Online::No
+    }
 }
 
 impl IndexTarget<'_> {
+    /// Generate a prospective index from the admitted server's own dialect and edition.
     pub fn create(
         &self,
-        profile: &Profile,
-        online: Online,
+        server: culprit_model::ResolvedServer<'_>,
         keys: &[String],
         include: &[String],
         filter: Option<&str>,
     ) -> Option<culprit_model::AdviceSql> {
-        let name = generated_name(profile, self.table, keys);
+        let name = generated_name(server.engine().spec(), self.table, keys);
+        self.definition(server, &name, false, keys, include, filter)
+    }
+
+    fn definition(
+        &self,
+        server: culprit_model::ResolvedServer<'_>,
+        name: &str,
+        unique: bool,
+        keys: &[String],
+        include: &[String],
+        filter: Option<&str>,
+    ) -> Option<culprit_model::AdviceSql> {
+        let profile = server.engine().spec();
         profile.table_dialect(self.kind).create_index_advice(&culprit_model::NewIndexSpec {
             target: culprit_model::AdviceRelation::Qualified { schema: self.schema, table: self.table },
-            unique: false,
-            name: &name,
+            unique,
+            name,
             keys: culprit_model::AdviceIndexKeys::Catalog(keys),
             include,
             filter,
-            online,
+            online: online_mode(server.wire(), profile),
         })
     }
+}
+
+/// Recreate the observed definition for drift only after native layout admission.
+/// An engine that requires distribution metadata must keep its recorded SQL.
+pub fn recreate_index(
+    server: culprit_model::ResolvedServer<'_>,
+    kind: Option<&str>,
+    index: &culprit_model::catalog::IndexStat,
+) -> Option<culprit_model::SuggestedSql> {
+    if index.is_primary_key || index.is_clustered || index.columns.is_empty() {
+        return None;
+    }
+    if server.engine().spec().requires_native_index_definition() {
+        return index
+            .definition
+            .as_ref()
+            .map(|sql| culprit_model::SuggestedSql::engine_statement(format!("{};", sql.trim_end_matches(';'))));
+    }
+    let target = IndexTarget { schema: &index.schema, table: &index.table, kind };
+    target
+        .definition(server, &index.name, index.is_unique, &index.columns, &index.include, index.filter.as_deref())
+        .map(Into::into)
 }
 
 pub fn drop_index_for_table_in(

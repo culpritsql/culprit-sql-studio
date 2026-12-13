@@ -73,6 +73,10 @@ pub trait EngineAnalysisPolicyProvider: Send + Sync {
     fn assess_statistics(&self, _catalog: StatisticsCatalog<'_>) -> StatisticsAssessment {
         StatisticsAssessment::default()
     }
+    /// Storage costs incurred by a new index in addition to the measured table writes.
+    fn new_index_cost(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
+        None
+    }
     /// Change the recorded definition in place only where the engine permits it.
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         change.unsupported()
@@ -103,6 +107,7 @@ pub struct EngineAnalysisPolicy {
     pub statements: StatementPolicy,
     pub large_value_advice: Option<&'static NativeTableAdvice>,
     pub assess_statistics: fn(StatisticsCatalog<'_>) -> StatisticsAssessment,
+    pub new_index_cost: Option<culprit_model::i18n::CatalogKey<'static>>,
     pub modify_existing_index: fn(&ExistingIndexChange<'_>) -> ExistingIndexAdvice,
     pub plan: &'static PlanAnalysisPolicy,
     pub brief_rules: &'static BriefRules,
@@ -118,6 +123,7 @@ impl EngineAnalysisPolicy {
             statements: StatementPolicy::EMPTY,
             large_value_advice: None,
             assess_statistics: |_| StatisticsAssessment::default(),
+            new_index_cost: None,
             modify_existing_index: |change| change.unsupported(),
             plan: &PlanAnalysisPolicy::DEFAULT,
             brief_rules: &BriefRules::EMPTY,
@@ -135,6 +141,10 @@ impl EngineAnalysisPolicyProvider for EngineAnalysisPolicy {
 
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         (self.modify_existing_index)(change)
+    }
+
+    fn new_index_cost(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
+        self.new_index_cost
     }
 
     fn statement_policy(&self) -> StatementPolicy {
@@ -200,6 +210,11 @@ impl AnalysisPolicies {
             return Err(RosterBuildError::DuplicateId(id.clone()));
         }
         Ok(self)
+    }
+
+    pub fn new_index_cost(&self, server: culprit_model::ResolvedServer<'_>) -> Option<culprit_model::i18n::Message> {
+        let key = self.entries.get(server.engine().id().as_str())?.new_index_cost()?;
+        Some(culprit_model::i18n::Message::catalog(key, &[]))
     }
 
     pub fn modify_existing_index(
