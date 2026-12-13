@@ -1,8 +1,7 @@
 //! One held native database owner supplies acquisition and pressure admission; each source keeps its data semantics.
-use crate::{
-    local_source::Context,
-    read::{NativeRead, ReadError, invalid_data},
-};
+use crate::local_source::Context;
+use crate::row::invalid_data;
+use crate::session::{ReadError, SqlServerSession};
 use culprit_model::{Error, ErrorCode, Result};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext};
 
@@ -12,19 +11,36 @@ enum Profile {
     BoxedSql2022,
     ManagedInstance,
 }
+
+impl Profile {
+    fn for_edition(edition: i64, major: u32) -> Result<Self> {
+        let profile = match (edition, major) {
+            (5, _) => Self::AzureLogical,
+            (2..=4, 16) => Self::BoxedSql2022,
+            // Managed version numbers do not establish a boxed engine's compatibility level. Optional Query Store
+            // fields remain source-observed. This profile only establishes acquisition authority.
+            (8, _) => Self::ManagedInstance,
+            // Other boxed native versions retain their separate compatibility boundary.
+            _ => return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))),
+        };
+
+        Ok(profile)
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct DatabaseAcquisition {
+pub struct DatabaseAcquisition {
     profile: Profile,
     native: Box<Context>,
     connection_generation: Option<u64>,
 }
 impl DatabaseAcquisition {
-    pub(super) async fn read<R: NativeRead>(reader: &mut R, host: &str, port: u16) -> Result<Self> {
+    pub async fn read<R: SqlServerSession>(reader: &mut R, host: &str, port: u16) -> Result<Self> {
         let context = Context::read(reader, host, port).await?;
         Self::observed(context, reader.connection_generation())
     }
     /// Catalogs keep their native local DB owner, not Query Store's logical population namespace.
-    pub(super) async fn read_catalog<R: NativeRead>(
+    pub async fn read_catalog<R: SqlServerSession>(
         reader: &mut R,
         host: &str,
         port: u16,
@@ -40,26 +56,17 @@ impl DatabaseAcquisition {
         }
         Ok(acquisition)
     }
-    pub(super) fn database_wide(&self) -> bool {
+    pub fn database_wide(&self) -> bool {
         self.native.database_wide
     }
-    pub(super) fn database_id(&self) -> u32 {
+    pub fn database_id(&self) -> u32 {
         self.native.database_id
     }
-    pub(super) fn require_database_id(&self, database_id: u32) -> Result<()> {
-        culprit_mssql_knowledge::catalog::CatalogScope::from_database_id(self.native.database_id)
-            .require_database(database_id)
+    pub fn require_database_id(&self, database_id: u32) -> Result<()> {
+        crate::catalog::CatalogScope::from_database_id(self.native.database_id).require_database(database_id)
     }
     fn observed(context: Context, connection_generation: Option<u64>) -> Result<Self> {
-        let profile = match (context.activity.edition, context.activity.major) {
-            (5, _) => Profile::AzureLogical,
-            (2..=4, 16) => Profile::BoxedSql2022,
-            // Managed version numbers do not establish a boxed engine's compatibility level. Optional Query Store
-            // fields remain source-observed; this profile establishes acquisition authority, not native/cost approval.
-            (8, _) => Profile::ManagedInstance,
-            // Other boxed native versions retain their separate compatibility boundary.
-            _ => return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))),
-        };
+        let profile = Profile::for_edition(context.activity.edition, context.activity.major)?;
         if !context.is_qualified() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
@@ -69,28 +76,28 @@ impl DatabaseAcquisition {
         }
         Ok(Self { profile, native: Box::new(context), connection_generation })
     }
-    pub(super) fn owner(&self) -> Result<NativeReadContext> {
+    pub fn owner(&self) -> Result<NativeReadContext> {
         self.native.completed(&self.native)
     }
-    pub(super) fn target(&self) -> CollectionTarget {
+    pub fn target(&self) -> CollectionTarget {
         self.native.activity.database.clone().into()
     }
-    pub(super) fn edition(&self) -> i64 {
+    pub fn edition(&self) -> i64 {
         self.native.activity.edition
     }
-    pub(super) async fn admit<R: NativeRead>(&self, reader: &mut R) -> Result<()> {
+    pub async fn admit<R: SqlServerSession>(&self, reader: &mut R) -> Result<()> {
         if self.connection_generation != reader.connection_generation() {
             return Err(CollectionStop::SourceChanged.error());
         }
         match self.profile {
-            Profile::AzureLogical => crate::resources::admit_resources(reader).await,
+            Profile::AzureLogical => crate::resources::reads::admission::admit_resources(reader).await,
             Profile::BoxedSql2022 | Profile::ManagedInstance => {
-                crate::resources::admit_instance_resources(reader).await
+                crate::resources::reads::instance_admission::admit_instance_resources(reader).await
             }
         }
         .map_err(ReadError::into_error)
     }
-    pub(super) async fn recheck<R: NativeRead>(&self, reader: &mut R, host: &str, port: u16) -> Result<Self> {
+    pub async fn recheck<R: SqlServerSession>(&self, reader: &mut R, host: &str, port: u16) -> Result<Self> {
         if self.connection_generation != reader.connection_generation() {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -104,7 +111,7 @@ impl DatabaseAcquisition {
         }
         Ok(value)
     }
-    pub(super) fn completed(&self, after: &Self) -> Result<NativeReadContext> {
+    pub fn completed(&self, after: &Self) -> Result<NativeReadContext> {
         let original = self.owner()?;
         if self.profile != after.profile
             || self.connection_generation != after.connection_generation
@@ -121,4 +128,19 @@ impl DatabaseAcquisition {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+    #[test]
+    fn managed_engine_versions_do_not_select_a_boxed_profile() {
+        for version in [12, 16, 19] {
+            assert!(matches!(Profile::for_edition(8, version), Ok(Profile::ManagedInstance)));
+            assert!(matches!(Profile::for_edition(5, version), Ok(Profile::AzureLogical)));
+        }
+        for edition in 2..=4 {
+            assert!(matches!(Profile::for_edition(edition, 16), Ok(Profile::BoxedSql2022)));
+            assert!(Profile::for_edition(edition, 12).is_err());
+            assert!(Profile::for_edition(edition, 19).is_err());
+        }
+        assert!(Profile::for_edition(0, 16).is_err());
+    }
+}

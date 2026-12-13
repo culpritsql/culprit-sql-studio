@@ -1,7 +1,6 @@
 //! Held Query Store history reader. The connection, native rows, interval cursor and recheck have one owner.
 use super::{
     cursor::{self, Cursor, PlanRange},
-    database_acquisition::DatabaseAcquisition,
     definitions, description,
 };
 use crate::{
@@ -12,6 +11,7 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use culprit_model::Result;
+use culprit_mssql_knowledge::database_identity::acquisition::DatabaseAcquisition;
 use culprit_mssql_knowledge::query_store::{
     fragment::QueryStoreFragment,
     history::{HistoryMetadata, HistoryPage, HistoryRecheck, HistoryRow, ObservedGroups},

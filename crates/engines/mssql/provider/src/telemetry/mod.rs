@@ -121,7 +121,9 @@ pub use worker_starvation::WorkerCapture;
 pub(crate) use worker_starvation::open as open_worker;
 pub(crate) mod activity;
 mod cursor;
-mod database_acquisition;
+#[cfg(test)]
+#[path = "database_acquisition/tests.rs"]
+mod database_acquisition_tests;
 mod definitions;
 mod description;
 mod discovery;

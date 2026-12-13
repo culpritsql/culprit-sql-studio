@@ -1,7 +1,8 @@
 //! Stream one original SQL batch and recheck its database, native layout and visibility before publication.
+use culprit_mssql_knowledge::database_identity::profile;
 pub(in crate::telemetry) mod cache;
 pub(in crate::telemetry) mod catalog;
-use super::{compilation::CompilationLayout, description, hyperscale_log_components::read_layout, native_clock};
+use super::{compilation::CompilationLayout, hyperscale_log_components::read_layout, native_clock};
 use crate::{
     conn::Pool,
     local_source::Context,
@@ -145,8 +146,8 @@ impl<R: NativeRead> LogicalReader<R> {
     async fn original_authority(&mut self) -> Result<(Authority, LogicalHeader)> {
         let logical = self.needs_logical_authority();
         if !logical && self.read == LogicalRead::QueryCompilation {
-            description::ensure_supported(&mut self.io).await?;
-            let (database, physical) = description::identity(&mut self.io, &self.host, self.port).await?;
+            profile::ensure_supported(&mut self.io).await?;
+            let (database, physical) = profile::identity(&mut self.io, &self.host, self.port).await?;
             let (observed_from, visible) = native_clock(&mut self.io).await?;
             if !visible {
                 return Err(culprit_mssql_knowledge::catalog::visibility::unavailable());
@@ -161,7 +162,7 @@ impl<R: NativeRead> LogicalReader<R> {
             return Ok((Authority::Azure { database, physical }, header));
         }
         let context = if logical {
-            description::ensure_supported(&mut self.io).await?;
+            profile::ensure_supported(&mut self.io).await?;
             crate::local_source::read_initial(
                 &mut self.io,
                 &self.host,
@@ -250,7 +251,7 @@ impl<R: NativeStreamRead> NativePagedCapture for LogicalReader<R> {
         let logical = self.needs_logical_authority();
         let (observed_until, visible, complete, execution) = match self.authority.as_ref().ok_or_else(invalid_data)? {
             Authority::Azure { database, physical } => {
-                let current = description::identity(&mut self.io, &self.host, self.port).await?;
+                let current = profile::identity(&mut self.io, &self.host, self.port).await?;
                 if database != &current.0 || physical != &current.1 {
                     return Ok(changed());
                 }

@@ -2,6 +2,7 @@
 use super::*;
 use crate::resources::pool::native::Context;
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_knowledge::database_identity::profile;
 use culprit_mssql_knowledge::resources::pool::{MssqlPoolNativeLimitation, MssqlPoolNativeScope};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
@@ -45,7 +46,7 @@ pub(crate) async fn read(
     requested: &SharedResourceIdentity,
     budget: &CollectionBudget,
 ) -> Result<Read> {
-    super::super::description::ensure_supported(reader).await?;
+    profile::ensure_supported(reader).await?;
     let before = Context::read(reader).await?;
     if requested != &before.current.point.pool {
         return Err(CollectionStop::SourceChanged.error());

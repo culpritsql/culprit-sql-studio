@@ -1,10 +1,11 @@
 //! Shared resource-history lifecycle; native scopes own identity, interpretation and primary policy.
-use super::{decode, description, resource_rows::ResourcePager};
+use super::{decode, resource_rows::ResourcePager};
 use crate::conn::Pool;
 use crate::read::{NativeRead, ReadError, ReadResult, ReadSession as Session};
 use crate::resources::{self, Inventory, Window};
 use async_trait::async_trait;
 use culprit_model::{DatabaseIdentity, Result, SharedResourceKind};
+use culprit_mssql_knowledge::database_identity::profile;
 use culprit_mssql_knowledge::resources::history::{
     ResourceHistoryHeader, ResourceHistoryInventory, ResourceHistoryPage, ResourceHistorySample,
 };
@@ -255,7 +256,7 @@ impl<R: NativeRead, S: ResourceScope + Sync> NativeHistoryCapture for ResourceRe
     type Work = crate::SourceReadMetrics;
 
     async fn observe(&mut self) -> Result<ResourceHistoryHeader> {
-        description::ensure_supported(&mut self.session).await?;
+        profile::ensure_supported(&mut self.session).await?;
         let context = self.scope.identity(&mut self.session).await?;
         let target = self.scope.target(&context);
         if !self.selection.subject.accepts(&target) {
