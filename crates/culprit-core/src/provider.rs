@@ -8,7 +8,7 @@ use crate::actual::QueryProgress;
 use crate::model::{LiveState, SnapshotAcquisition};
 use crate::runtime_population::PopulationAcquisition;
 use culprit_model::error::{Error, ErrorCode, Result};
-use culprit_model::{ServerInfo, SessionAction, interactive::ResultSet};
+use culprit_model::{ServerInfo, SessionAction, interactive::ResultSet, message};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 
@@ -158,9 +158,9 @@ pub trait Provider: Send + Sync {
     async fn explain_hypothetical(&self, _sql: &str, _indexes: &[String]) -> Result<Plan> {
         Err(Error::new(
             ErrorCode::Unsupported,
-            format!("{} does not support virtual index planning (--with-index)", self.engine().label()),
+            message!("provider.virtual_index.unsupported", engine = self.engine().label()),
         )
-        .with_hint("Virtual index planning is supported on PostgreSQL when the `hypopg` extension is installed."))
+        .with_hint(message!("provider.virtual_index.hint")))
     }
 
     async fn live(&self) -> Result<LiveState>;
@@ -181,8 +181,8 @@ pub trait Provider: Send + Sync {
     /// A table preview: the same read-only guarantees, with a short server-side execution budget. Built-in drivers
     /// apply PREVIEW_TIMEOUT and cancel native work. External providers opt in by implementing a bounded path.
     async fn preview(&self, _sql: &str, _limit: usize) -> Result<ResultSet> {
-        Err(Error::new(ErrorCode::Unsupported, "Quick table previews aren't available with this provider")
-            .with_hint("Open the query in the SQL editor for this connection"))
+        Err(Error::new(ErrorCode::Unsupported, message!("provider.preview.unsupported"))
+            .with_hint(message!("provider.preview.hint")))
     }
 
     /// Run a statement that changes data (or that Culprit can't prove only reads) in a read-write session and commit it.
@@ -264,7 +264,7 @@ pub trait Provider: Send + Sync {
     async fn query_progress(&self, _session: &str, _with_plan: bool) -> Result<QueryProgress> {
         Err(Error::new(
             ErrorCode::Unsupported,
-            format!("{} can't report a running statement's progress", self.engine()),
+            message!("provider.query_progress.unsupported", engine = self.engine().label()),
         ))
     }
 
@@ -282,7 +282,10 @@ pub trait Provider: Send + Sync {
         _target: &SessionActionTarget,
         _action: SessionAction,
     ) -> Result<SessionActionOutcome> {
-        Err(Error::new(ErrorCode::Unsupported, format!("{} sessions can't be ended from Culprit", self.engine())))
+        Err(Error::new(
+            ErrorCode::Unsupported,
+            message!("provider.interrupt_session.unsupported", engine = self.engine().label()),
+        ))
     }
 
     /// Changes the database timestamps itself since `since` (UTC, ISO 8601): tables, procedures and views created or
@@ -293,6 +296,9 @@ pub trait Provider: Send + Sync {
         _since: &str,
         engine: culprit_model::engine_access::EngineAccess,
     ) -> Result<Vec<crate::events::ChangeEvent>> {
-        Err(Error::new(ErrorCode::Unsupported, format!("{} doesn't date schema changes", engine.profile().label())))
+        Err(Error::new(
+            ErrorCode::Unsupported,
+            message!("provider.recorded_changes.unsupported", engine = engine.profile().label()),
+        ))
     }
 }
