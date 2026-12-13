@@ -1,4 +1,8 @@
-use super::{MeasurementScope, SourceOutcome, SourceState, explain};
+use super::explain;
+use culprit_model::{
+    MeasurementScope,
+    coverage::{SourceOutcome, SourceState},
+};
 use culprit_model::{
     identity::NativeIdentity,
     time::ResetMarker,
