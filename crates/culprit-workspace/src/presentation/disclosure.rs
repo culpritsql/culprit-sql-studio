@@ -1147,6 +1147,50 @@ mod tests {
     }
 
     #[test]
+    fn reloaded_native_details_publish_the_verified_coverage_title_and_reason() {
+        use culprit_model::{
+            SectionProvenance, SourceId, SourceOutcome, SourceState, UtcInstant, engine_access::EngineAccess, message,
+        };
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        for (state, reason) in [
+            (SourceState::Partial, message!("view.task_space.limit.source_partial")),
+            (SourceState::Unavailable, message!("view.task_space.limit.source_unavailable")),
+        ] {
+            let source = SourceOutcome {
+                source: SourceId::parse(culprit_core::source_id::TASK_SPACE).unwrap(),
+                state,
+                reason: Some(reason.clone().into()),
+            };
+            let report =
+                culprit_core::analysis::task_space::explain(&[], Some(&source), EngineAccess::admitted(owner)).unwrap();
+            let origin = SectionProvenance {
+                engine: owner.id(),
+                scan_id: None,
+                database: None,
+                taken_at: UtcInstant::parse("2026-03-01T10:00:00Z").unwrap(),
+            };
+            let original = NativeDetail::TaskSpace(Box::new(report)).bind(origin).unwrap();
+            let mut restored = SectionSet::default();
+            let wire = serde_json::to_value(original).unwrap();
+            restored.insert(serde_json::from_value(wire).unwrap()).unwrap();
+            assert!(restored.task_space().unwrap().title.source().is_none());
+            project_sections(&mut restored, SqlDisclosure::redacted(owner), &IdentityMasker::unstamped());
+            let body = restored.task_space().unwrap();
+            let title = message!("view.task_space.title");
+            assert_eq!(body.title.source(), Some(&title));
+            assert_eq!(body.title.as_str(), title.render());
+            let shown = body.source_reason.as_ref().unwrap();
+            assert_eq!(shown.source(), Some(&reason));
+            assert_eq!(shown.as_str(), reason.render());
+            let projected = restored.iter().next().unwrap();
+            assert_eq!(projected.header().title.source(), body.title.source());
+            SectionSet::default().insert(projected.clone()).unwrap();
+        }
+    }
+
+    #[test]
     fn query_store_publication_withholds_truncated_prefixes_and_masks_complete_statements() {
         use culprit_model::workload::StatementOrigin;
         use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
