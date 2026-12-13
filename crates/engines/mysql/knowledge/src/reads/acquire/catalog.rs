@@ -5,10 +5,10 @@ use crate::catalog::{
     USERSTAT_INDEX_SQL, USERSTAT_TABLE_SQL, WARNING_COUNT_SQL, decode_consumer_status_settings,
     decode_untracked_statement_settings, index_definition_sql, innodb_analyze_times_query,
     innodb_dictionary_limited_query, innodb_index_pages_query, innodb_leaves_query, innodb_schema_path,
-    legacy_replica_status_sql, replica_status_sql,
 };
 use crate::reads::session::Value;
 use crate::{
+    operations::ReplicationStatusQuery,
     probe::{GrantSource, Probe},
     reads::Flavor,
     reads::native::catalog::{self, Kind},
@@ -436,15 +436,17 @@ pub async fn foreign_keys(conn: &mut impl crate::reads::session::QueryRead, db: 
 /// read that status, it is read-only (how replicas and Aurora's readers run). Its usage counters count the reads run on
 /// it (and the replication applier's), not the primary's workload.
 pub async fn replica_role(conn: &mut impl crate::reads::session::QueryRead, probe: &Probe) -> Option<&'static str> {
-    let status = match query(conn, replica_status_sql(probe.flavor)).await {
-        Ok(rows) => Ok(rows),
-        Err(_) => query(conn, legacy_replica_status_sql(probe.flavor)).await,
-    };
-    match status {
-        Ok(rows) if !rows.is_empty() => Some("replica"),
-        Ok(_) => None,
-        Err(_) => probe.read_only.then_some("replica"),
+    let command = ReplicationStatusQuery::for_server(probe.flavor, &probe.version);
+    let generation = conn.connection_generation();
+    let mut status = query(conn, command.preferred).await;
+    if let Err(error) = &status
+        && let Some(alternate) = command.alternate_for(error)
+        && let Some(generation) = generation
+        && let Ok(mut held) = SameConnection::new(conn, generation)
+    {
+        status = query(&mut held, alternate).await;
     }
+    status.map_or(probe.read_only, |rows| !rows.is_empty()).then_some("replica")
 }
 
 pub async fn settings(conn: &mut impl crate::reads::session::QueryRead, flavor: Flavor) -> Result<Vec<Setting>> {

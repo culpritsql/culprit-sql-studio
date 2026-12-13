@@ -1,6 +1,8 @@
 use super::*;
 use crate::reads::testing::Read;
 
+mod replica_status;
+
 fn index(table: &str, name: &str) -> Rec {
     Rec::from_values(vec![
         ("table_name", table.into()),
