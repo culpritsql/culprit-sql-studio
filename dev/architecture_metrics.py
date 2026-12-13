@@ -10,7 +10,7 @@ import runpy
 import subprocess
 import sys
 
-from boundary_rust import RustSources, without_doc_attributes
+from boundary_rust import RustSources, mask_tokens, without_doc_attributes
 from boundary_typescript import TypeScriptSource
 from dependency_atlas import measured_snapshot, measured_totals, read_atlas, refresh_atlas
 from dependency_page import PAGE, ROOT, Workspace, dependency_graph, render
@@ -94,6 +94,12 @@ def source_inventory(root, sources, pattern, include_paths):
     for area, name, path, code in sources:
         totals = by_area[area][name]
         totals["scanned"] += 1
+        if area == "production":
+            syntax = mask_tokens(code, literals=True)
+            lines = sum(bool(line.strip()) for line in syntax.splitlines())
+            totals["code_lines"] = totals.get("code_lines", 0) + lines
+            if include_paths:
+                totals.setdefault("code_lines_by_path", {})[path.relative_to(root).as_posix()] = lines
         hits = Counter(match[0].casefold() for match in pattern.finditer(code))
         if hits:
             totals["files_with_matches"] += 1

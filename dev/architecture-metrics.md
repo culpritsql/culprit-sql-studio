@@ -13,6 +13,10 @@ The report verifies [the dependency guide](../docs/DEPENDENCIES.md) against the 
 
 The source inventory uses the boundary checker's engine and product spellings. It counts matching files and occurrences in reachable Rust modules outside `crates/engines`, and in the app and public TypeScript packages. It includes identifiers, strings and catalog keys. It excludes comments, Rust documentation, test-only modules, generated UI bindings and UI tests. Examples and the fixture support they load have their own counts. Use `--include-paths` to review the individual files. A match can be a legitimate binding or a display label. Assess domain ownership separately with `dev/check-boundaries.py`.
 
+Each production Rust package outside the engine directories also reports `code_lines`. The count includes nonblank lines of reachable Rust syntax after removing comments, documentation attributes, test-only code and literal contents. A multiline SQL string can match an engine name in the inventory without counting its SQL text as Rust. A line with a declaration or delimiter still counts. This is a source measure before macro expansion. It uses the same module selection across revisions.
+
+Use `--include-paths` to include `code_lines_by_path` for each package. To examine Core, read `outside_engine_directories.production.culprit-core.code_lines` in the JSON report. Compare that number with the previous revision measured by the same command. Check the owner of the changed operation before assessing the architectural impact of a reduction.
+
 If the experiment commits are available locally, record the files changed against each first parent.
 
 ```sh
