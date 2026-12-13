@@ -1,4 +1,5 @@
 //! Pure explanation policy for SQL Server Hyperscale page-server-read statistics and reports.
+use crate::query_store::definitions::binding::DefinitionIndex;
 use culprit_model::{
     Error, Metric, NativeIdentity, Result, SourceOutcome, SourceState, format,
     identity::{NativePlanIdentity, NativeQueryIdentity},
@@ -8,7 +9,7 @@ use culprit_model::{
     t,
     workload::StatementOrigin,
 };
-use culprit_protocol::{DiagnosticEvidenceRef, ReferenceCoverage};
+use culprit_protocol::ReferenceCoverage;
 
 use super::{PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary};
 use crate::query_store::statement_report::{
@@ -92,13 +93,15 @@ pub struct WorkloadPlanInput<'a> {
     pub summary: &'a PageServerReadSummary,
 }
 
-pub struct StatementBindingInput<'a> {
-    pub binding: QueryStoreStatementBinding,
-    pub definition: Option<(&'a DefinitionPayload, StatementOrigin, Option<&'a str>, &'a DiagnosticEvidenceRef)>,
-}
-
-pub fn render_statement(input: StatementBindingInput<'_>) -> Box<QueryStoreStatementExplanation> {
-    let qualification = match input.binding {
+pub fn render_statement(
+    index: &DefinitionIndex<'_>,
+    key: &NativeMeasurementKey,
+    identity: Option<&NativeQueryIdentity>,
+) -> Result<Box<QueryStoreStatementExplanation>> {
+    let recorded_id = key.references.query.as_ref().and_then(|query| query.definition_id.as_deref());
+    let resolved = index.resolve(identity, recorded_id)?;
+    let binding = resolved.state();
+    let qualification = match binding {
         QueryStoreStatementBinding::Captured => t!("view.page_server_reads.statement.captured"),
         QueryStoreStatementBinding::Matched => t!("view.page_server_reads.statement.matched"),
         QueryStoreStatementBinding::NotObserved => t!("view.page_server_reads.statement.not_observed"),
@@ -107,16 +110,16 @@ pub fn render_statement(input: StatementBindingInput<'_>) -> Box<QueryStoreState
         QueryStoreStatementBinding::IdentityUnavailable => t!("view.page_server_reads.statement.identity_unavailable"),
     };
     let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-    let evidence = match input.definition {
-        Some((payload, origin, monitoring_template_id, reference)) => StatementEvidence {
-            binding: input.binding,
-            payload,
-            origin,
-            monitoring_template_id: monitoring_template_id.map(str::to_owned),
-            definition: Some(reference.clone()),
+    let evidence = match resolved.definition() {
+        Some(row) => StatementEvidence {
+            binding,
+            payload: row.sql,
+            origin: row.origin,
+            monitoring_template_id: row.monitoring_template_id.map(str::to_owned),
+            definition: Some(row.reference.clone()),
         },
         None => StatementEvidence {
-            binding: input.binding,
+            binding,
             payload: &missing,
             origin: StatementOrigin::Unknown,
             monitoring_template_id: None,
@@ -131,7 +134,7 @@ pub fn render_statement(input: StatementBindingInput<'_>) -> Box<QueryStoreState
         StatementOrigin::EngineInternal => t!("view.page_server_reads.statement.origin.internal"),
         StatementOrigin::Unknown => t!("view.page_server_reads.statement.origin.unknown"),
     };
-    Box::new(evidence.explanation(format!("{qualification} {origin}")))
+    Ok(Box::new(evidence.explanation(format!("{qualification} {origin}"))))
 }
 
 fn append_definition_limitations(read: &QueryStoreDefinitionRead, same_capture: bool, limitations: &mut Vec<String>) {

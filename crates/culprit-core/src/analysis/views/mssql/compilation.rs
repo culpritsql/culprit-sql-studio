@@ -1,18 +1,22 @@
 //! Bind Query Store compilation observations and definitions to the owner's pure interpreter.
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
-use culprit_mssql::query_store::compilation::MssqlQueryCompilation;
 use culprit_mssql::query_store::compilation::report::CompilationReport;
 use culprit_mssql::query_store::compilation::{
-    report::{self as owner, BoundCompilationCase, BoundStatement, CompilationRow},
+    report::{self as owner, BoundCompilationCase, CompilationRow},
     view::invalid,
 };
+use culprit_mssql::query_store::definitions::binding::DefinitionIndex;
+use culprit_mssql_portable::reports::compilation::QueryStoreDefinitionRead;
 
 mod comparison;
 #[cfg(test)]
 pub(crate) mod policy;
 pub use comparison::compare;
-mod definitions;
+#[cfg(test)]
+mod definitions {
+    mod tests;
+}
 #[cfg(test)]
 mod timings;
 pub use super::query_store_definitions::{QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord};
@@ -34,8 +38,8 @@ pub fn explain(input: CompilationEvidence<'_>) -> Result<CompilationReport> {
 
 /// A checked compiler snapshot with the selected definition receipts bound to its exact statements.
 pub struct QualifiedCompilation<'a> {
-    input: CompilationEvidence<'a>,
-    definitions: Option<definitions::Definitions<'a>>,
+    source: Option<&'a SourceOutcome>,
+    definitions: Option<QueryStoreDefinitionRead>,
     cases: Vec<BoundCompilationCase<'a>>,
 }
 
@@ -46,10 +50,8 @@ pub fn qualify(input: CompilationEvidence<'_>) -> Result<QualifiedCompilation<'_
 /// Definition receipts and observations are checked before selecting the source's policy.
 pub struct BoundCompilationEvidence<'a> {
     context: Option<&'a culprit_protocol::NativeReadContext>,
-    observations: &'a [&'a crate::Observation],
     source: Option<&'a SourceOutcome>,
-    evidence: Option<QueryStoreDefinitionEvidence<'a>>,
-    definitions: Option<definitions::Definitions<'a>>,
+    definitions: Option<QueryStoreDefinitionRead>,
     cases: Vec<BoundCompilationCase<'a>>,
 }
 
@@ -60,9 +62,14 @@ pub fn check_definition_binding<'a>(
     evidence: Option<QueryStoreDefinitionEvidence<'a>>,
 ) -> Result<BoundCompilationEvidence<'a>> {
     owner::validate_context(context)?;
-    let definitions = evidence.map(|evidence| definitions::Definitions::new(context, evidence)).transpose()?;
+    let definitions = evidence.map(|evidence| evidence.for_compiler(context)).transpose()?;
     let cases = bind_cases(observations, source, definitions.as_ref())?;
-    Ok(BoundCompilationEvidence { context, observations, source, evidence, definitions, cases })
+    Ok(BoundCompilationEvidence {
+        context,
+        source,
+        definitions: definitions.as_ref().map(DefinitionIndex::report),
+        cases,
+    })
 }
 
 impl<'a> BoundCompilationEvidence<'a> {
@@ -70,28 +77,20 @@ impl<'a> BoundCompilationEvidence<'a> {
         if let Some(context) = self.context {
             engine.require_owner(context.target.engine())?;
         }
-        let input = CompilationEvidence {
-            engine,
-            context: self.context,
-            observations: self.observations,
-            source: self.source,
-            definitions: self.evidence,
-        };
-        Ok(QualifiedCompilation { input, definitions: self.definitions, cases: self.cases })
+        Ok(QualifiedCompilation { source: self.source, definitions: self.definitions, cases: self.cases })
     }
 }
 
 impl QualifiedCompilation<'_> {
     pub fn explain(self) -> CompilationReport {
-        let Self { input, definitions, cases } = self;
-        owner::explain_cases(cases, input.source, definitions.as_ref().map(definitions::Definitions::report))
+        owner::explain_cases(self.cases, self.source, self.definitions)
     }
 }
 
 fn bind_cases<'a>(
     observations: &[&'a crate::Observation],
     source: Option<&SourceOutcome>,
-    definitions: Option<&definitions::Definitions<'a>>,
+    definitions: Option<&DefinitionIndex<'a>>,
 ) -> Result<Vec<BoundCompilationCase<'a>>> {
     owner::check_row_limit(observations.len())?;
     let rows = observations
@@ -106,11 +105,10 @@ fn bind_cases<'a>(
             else {
                 return Err(locate_error!(invalid()));
             };
-            let binding = definitions.map(|definitions| definitions.bind(native)).transpose()?;
-            Ok(CompilationRow { source: &observation.source, key: &observation.key, native, binding })
+            Ok(CompilationRow { source: &observation.source, key: &observation.key, native })
         })
         .collect::<Result<Vec<_>>>()?;
-    owner::bind_cases(rows, source)
+    owner::bind_cases(rows, definitions, source)
 }
 
 #[cfg(test)]
