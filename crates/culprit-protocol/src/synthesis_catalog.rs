@@ -1,5 +1,7 @@
 //! Select native catalog observations at the acquisition cutoff. Native scope
 //! qualification comes from the source owner and never follows from the clock alone.
+pub mod coverage;
+
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{
     Result,

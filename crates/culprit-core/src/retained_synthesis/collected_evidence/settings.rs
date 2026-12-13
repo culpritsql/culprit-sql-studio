@@ -1,10 +1,11 @@
 //! One native Settings original feeds the installed pure pipeline without query-history or current catalog claims.
 
+use culprit_evidence::original_projection::state::complete_catalog;
 use culprit_postgres_knowledge::settings::cohort::{PostgresSettingsAcquisition, PostgresSettingsContext};
 
 use super::{
-    AnalysisOrigin, OriginalProjection, Result, RetainedAccess, Roster, SourceState, catalogs, finish_retained_report,
-    invalid, limit, settings_snapshot_in,
+    AnalysisOrigin, OriginalProjection, Result, RetainedAccess, Roster, SourceState, finish_retained_report, invalid,
+    limit, settings_snapshot_in,
 };
 use crate::evidence::NativeProjection;
 use crate::{Report, telemetry::*};
@@ -120,7 +121,7 @@ fn postgres_read(original: &dyn OriginalProjection<NativeProjection>) -> Result<
     let read = PostgresSettingsRead {
         settings_context: PostgresSettingsContext::new(context.version.clone()),
         observations,
-        population_complete: catalogs::complete(original),
+        population_complete: complete_catalog(original),
         acquisition: PostgresSettingsAcquisition::Completed {
             context: Box::new(
                 source.observation.snapshot_acquisition_context().ok_or_else(|| locate_error!(invalid()))?.clone(),
@@ -156,14 +157,14 @@ fn project_settings(original: &dyn OriginalProjection<NativeProjection>) -> Resu
             let observations = observations(original)?;
             let settings: Vec<_> = observations.iter().filter_map(|setting| context.project(setting)).collect();
             let complete =
-                catalogs::complete(original) && !observations.is_empty() && settings.len() == observations.len();
+                complete_catalog(original) && !observations.is_empty() && settings.len() == observations.len();
             Ok(SettingsProjection { settings, native: None, complete, recovery_limited: false })
         }
         NativeSettingsFormat::MssqlSettings | NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
             let observations = observations(original)?;
             let settings: Vec<_> = observations.iter().filter_map(|setting| context.project(setting)).collect();
             let complete =
-                catalogs::complete(original) && !observations.is_empty() && settings.len() == observations.len();
+                complete_catalog(original) && !observations.is_empty() && settings.len() == observations.len();
             Ok(SettingsProjection { settings, native: None, complete, recovery_limited: false })
         }
     }

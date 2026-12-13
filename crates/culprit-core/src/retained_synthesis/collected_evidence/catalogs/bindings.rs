@@ -2,12 +2,12 @@
 //! layer sees both the concrete record union and the original receipt positions.
 use super::{
     CatalogContext, CatalogProjection, ConstraintIssue, ObjectDefinitionFact, ObjectDefinitionRecord,
-    OriginalProjection, Result, SnapshotDataset, SourceOutcome, SourceState, StateSnapshotDescription, TelemetryRecord,
+    OriginalProjection, Result, SnapshotDataset, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::{evidence::NativeProjection, source_id};
 use culprit_model::catalog::{NativeCatalogCounters, NativeCatalogDefinition};
 use culprit_model::native_counters::NativeCounterSet;
-use culprit_model::{LocalizedText, derived_diagnosis::DerivedContextIssue as Issue};
+use culprit_model::{SourceId, derived_diagnosis::DerivedContextIssue as Issue};
 use culprit_mysql_knowledge::catalog::{TableEngines, archive};
 use culprit_postgres_knowledge::{
     catalog_scan::{
@@ -66,7 +66,7 @@ impl CatalogProjection for TableEngines {
         original: &dyn OriginalProjection<NativeProjection>,
     ) -> Result<()> {
         let Some(database) = original.source().target.database() else {
-            catalog.issue(Issue::PartialCatalog);
+            catalog.coverage.issue(Issue::PartialCatalog);
             return Ok(());
         };
         let database = database.database.as_str();
@@ -147,31 +147,7 @@ impl CatalogProjection for YugabyteCatalog {
 }
 
 impl CatalogContext {
-    pub(super) fn set_canonical_source(&mut self, source_name: &'static str, empty: bool, partial: bool) {
-        let state = if partial {
-            SourceState::Partial
-        } else if empty {
-            SourceState::Empty
-        } else {
-            SourceState::Collected
-        };
-        let reason =
-            partial.then(|| LocalizedText::new(culprit_model::message!("view.synthesis.context.catalog_projection")));
-        if let Some(existing) = self.upsert_sources.iter_mut().find(|entry| entry.source == source_name) {
-            existing.state = state;
-            existing.reason = reason;
-        } else {
-            self.upsert_sources.push(SourceOutcome {
-                source: culprit_model::SourceId::parse(source_name).expect("a registered catalog source"),
-                state,
-                reason,
-            });
-        }
-    }
-
     fn bind_projection(&mut self, ds: SnapshotDataset, index: u16, projected: ProjectedCatalog) {
-        let empty = projected.rows.is_empty();
-        let complete = self.append_catalog(index, projected);
         let source = match ds {
             SnapshotDataset::Tables => Some(culprit_model::coverage::sources::TABLES),
             SnapshotDataset::Indexes => Some(culprit_model::coverage::sources::INDEXES),
@@ -181,22 +157,14 @@ impl CatalogContext {
             SnapshotDataset::Sequences => Some(source_id::SEQUENCE_CAPACITY),
             _ => None,
         };
-        if let Some(source) = source {
-            self.set_canonical_source(source, empty, !complete);
-        }
-        if complete {
-            self.projected_datasets.push(ds);
-        } else {
-            self.issue(Issue::PartialCatalog);
-        }
-        self.inputs.push(index);
+        self.coverage.record_declared(ds, index, source.map(SourceId::from_static), &projected);
+        self.append_catalog(index, projected);
     }
 
     fn finish_constraint_coverage(&mut self) {
-        if self.projected_datasets.contains(&SnapshotDataset::ForeignKeys)
-            && self.projected_datasets.contains(&SnapshotDataset::CheckConstraints)
-        {
-            self.set_canonical_source(crate::source_id::CONSTRAINTS, self.constraints.is_empty(), false);
+        if self.has_constraint_inputs() {
+            self.coverage
+                .record_combined(SourceId::from_static(crate::source_id::CONSTRAINTS), self.constraints.is_empty());
         }
     }
 }
