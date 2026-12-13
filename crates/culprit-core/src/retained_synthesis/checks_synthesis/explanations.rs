@@ -12,7 +12,6 @@ pub(crate) use mssql::MssqlRetainedExplanation;
 mod postgres;
 use mssql::agent_steps;
 mod job_history;
-use super::incidents::resolve;
 use super::{
     ActivityFrameRow, Blocking, CapturedOperationalRead, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode,
     DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, IncidentHistoryEvidence, ResolvedEngine, Result,
@@ -21,6 +20,7 @@ use super::{
 use crate::blocking::{BlockNode, BlockingChain};
 use crate::retained_synthesis::collected_evidence::native_operations::declared_meaning;
 use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
+use culprit_evidence::original_projection::references::resolve;
 use culprit_evidence::original_projection::{OriginalOwners, OriginalProjection};
 use culprit_model::{ActivityKey, locate_error};
 use culprit_model::{

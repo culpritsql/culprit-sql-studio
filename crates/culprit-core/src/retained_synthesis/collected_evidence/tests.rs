@@ -813,7 +813,7 @@ impl OriginalProjection<NativeProjection> for BorrowedProjection<'_> {
 
 #[tokio::test]
 async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_position() {
-    use crate::retained_synthesis::checks_synthesis::incidents::resolve;
+    use culprit_evidence::original_projection::references::resolve;
     use culprit_protocol::DiagnosticEvidenceRef;
 
     let (source, rows) = captures::orders_history();
@@ -825,8 +825,15 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
     let reference = original.reference(0).unwrap();
     let row = &original.records()[0];
     assert_eq!(skipped.original(), original.original());
+    let absent: &[&dyn OriginalProjection<NativeProjection>] = &[];
+    assert!(resolve(absent, &reference).unwrap().is_none());
     assert!(resolve(&[&skipped], &reference).unwrap().is_none());
     assert_eq!(resolve(&[&original], &reference).unwrap().unwrap().1, 0);
+    assert!(resolve(&[&original, &original], &reference).is_err());
+    let mut reordered = BorrowedProjection::from_proof(&original);
+    reordered.rows.as_mut().unwrap().reverse();
+    let (_, position) = resolve(&[&reordered], &reference).unwrap().unwrap();
+    assert_eq!(position, reordered.records().len() - 1);
 
     let mut accepted = Vec::new();
     let mut reject = |case, input: &BorrowedProjection<'_>, pointer: &DiagnosticEvidenceRef| {
@@ -866,6 +873,8 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
     });
     assert!(resolve(&[&missing], &reference).unwrap().is_none());
     reject("out of range despite gap", &missing, &outside);
+    missing.gaps[0].row_ordinal = Some(reference.row_ordinal + 2);
+    reject("unrelated gap", &missing, &reference);
     assert!(accepted.is_empty(), "accepted invalid incident evidence: {accepted:?}");
 }
 

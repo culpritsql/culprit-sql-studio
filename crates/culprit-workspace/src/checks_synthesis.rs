@@ -16,7 +16,7 @@ use culprit_synthesis::checks_synthesis as synthesis;
 use std::sync::Arc;
 
 #[cfg(test)]
-pub(super) use culprit_core::retained_synthesis::checks_synthesis::{incidents, queries};
+pub(super) use culprit_core::retained_synthesis::checks_synthesis::queries;
 
 pub struct ChecksSynthesizer {
     inner: culprit_core::retained_synthesis::ChecksSynthesizer,

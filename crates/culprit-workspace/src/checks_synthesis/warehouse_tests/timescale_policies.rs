@@ -3,7 +3,7 @@
 use super::*;
 use crate::capture_fixtures::jobs::{JobsCase, jobs_evidence};
 use culprit_core::evidence::NativeProjection;
-use culprit_evidence::original_projection::OriginalProjection;
+use culprit_evidence::original_projection::{OriginalProjection, references::resolve};
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TIMESCALE_JOBS_SOURCE, TimescaleJobProcedure};
 
 async fn policy_incident(case: JobsCase, schema: &str, duplicate: bool) -> explanations::Explanation {
@@ -73,7 +73,7 @@ async fn archived_explanation(
         .unwrap();
     for evidence in &result.context_evidence {
         let reference = evidence.reference.as_ref().unwrap();
-        let (resolved, position) = incidents::resolve(originals, reference).unwrap().unwrap();
+        let (resolved, position) = resolve(originals, reference).unwrap().unwrap();
         assert!(matches!(&resolved.records()[position].row().record,
             TelemetryRecord::Operational(row) if matches!(row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobState(_))) | culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(_))))));
     }
