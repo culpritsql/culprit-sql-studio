@@ -43,7 +43,21 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
                 source: crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE,
                 message: message!("core.redact.collection_omitted"),
             },
-            _ => FactShareDisposition::Keep,
+            Self::MultixactFreezeAge(_)
+            | Self::TimescaleJobs { .. }
+            | Self::LogFailures(_)
+            | Self::MaintenanceProgressRead(_) => FactShareDisposition::Keep,
+            Self::SourceQuestion(_)
+            | Self::ReadableSecondaryRecoveryScope
+            | Self::PostgresLog(_)
+            | Self::TimescaleJobState(_)
+            | Self::TimescaleJobRun(_)
+            | Self::TimescaleContinuousAggregate(_)
+            | Self::ReadableSecondaryRecovery(_)
+            | Self::CurrentRequestWork(_)
+            | Self::MaintenanceProgress(_)
+            | Self::BlockingMaintenanceProgress(_)
+            | Self::TimescaleJobsScope { .. } => FactShareDisposition::OutsideSnapshot,
         }
     }
 

@@ -887,7 +887,7 @@ impl EngineFact {
             }
             Self::Postgres(fact) => fact.withdraw_for_sharing(),
             Self::Mysql(fact) => fact.withdraw_for_sharing(),
-            Self::Yugabyte(_) => FactShareDisposition::Keep,
+            Self::Yugabyte(fact) => fact.snapshot_disposition(),
             Self::Clickhouse(fact) => fact.withdraw_for_sharing(lookup),
             Self::Sqlite(_) => FactShareDisposition::Keep,
         }

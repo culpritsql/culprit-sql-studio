@@ -19,7 +19,14 @@ use crate::{CollectionTarget, NativeReadContext, ObservationReadContext, SourceP
 /// composing snapshot records omissions in the same order as acquisition.
 pub enum FactShareDisposition {
     Keep,
-    DropAndRecordUnavailable { order: u8, source: &'static str, message: culprit_model::i18n::Message },
+    /// A sample, selection or scope only belongs inside its owning read. It
+    /// provides no snapshot evidence by itself, even if its key validates.
+    OutsideSnapshot,
+    DropAndRecordUnavailable {
+        order: u8,
+        source: &'static str,
+        message: culprit_model::i18n::Message,
+    },
 }
 
 /// Replace an entire recorded read when masking it would invalidate its receipt.

@@ -50,10 +50,7 @@ pub(crate) fn resolve_cloud_target_in(
             if let Some(region) = d.region.as_deref().filter(|r| aws::valid_region(r)) {
                 options.insert("region".into(), region.to_string());
             }
-            let iam_allowed = d.auth == AuthKind::AWS_IAM
-                && matches!(d.engine.as_str(), "postgres" | "mysql")
-                && culprit_model::authentication_endpoint::aws_iam_host_allowed(&d.host);
-            let auth = if iam_allowed { AuthKind::AWS_IAM } else { AuthKind::PASSWORD };
+            let auth = culprit_cloud::discovery::rds_authentication(profile, &d.host, d.auth == AuthKind::AWS_IAM);
             match d.engine.as_str() {
                 "postgres" | "mysql" | "mssql" => {}
                 "yugabyte" => return Err(Error::invalid(t!("engine.connection.yugabyte_not_rds"))),
@@ -326,6 +323,22 @@ mod preview_tests {
             "user":"reader", "region":"us-west-2", "auth":"aws-iam", "saved_as":null
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn an_iam_recommendation_is_checked_against_the_current_profile_and_endpoint() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut candidate = rds_candidate();
+        let profile = roster.require(&candidate.engine).unwrap().spec();
+        let restricted = culprit_model::Profile {
+            connection: roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().spec().connection,
+            ..*profile
+        };
+        let resolve = |row: &DiscoveredDatabase, profile| resolve_cloud_target_in(row, profile).unwrap().auth;
+        assert_eq!(resolve(&candidate, profile), AuthKind::AWS_IAM);
+        assert_eq!(resolve(&candidate, &restricted), AuthKind::PASSWORD);
+        candidate.host = "orders.example".into();
+        assert_eq!(resolve(&candidate, profile), AuthKind::PASSWORD);
     }
 
     fn rds_preview(ws: &Workspace) -> DiscoveredDatabase {
