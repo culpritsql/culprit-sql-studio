@@ -10,7 +10,7 @@ use culprit_protocol::{
     activity::LockWait,
     text_query::{ArrayParameter, NoticeRead, Row, query},
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, convert::Infallible};
 pub mod actions;
 
 const MAX_LOCK_ROWS: usize = 2000;
@@ -208,7 +208,7 @@ impl SessionIndex {
         observed: &mut impl NoticeRead,
         database: u32,
         notes: &mut Vec<String>,
-    ) -> Result<Vec<LockWait>> {
+    ) -> Result<Vec<LockWait<Infallible>>> {
         // This session's metadata filter may include young waiters without changing application or cluster settings.
         // Native lock collection still has transaction/per-tablet caps; an empty result cannot establish absence.
         if let Err(error) = query(observed, "SET yb_locks_min_txn_age=0").await {
@@ -236,7 +236,7 @@ impl SessionIndex {
         Ok(waits)
     }
 
-    fn lock(&mut self, row: Row) -> Option<LockWait> {
+    fn lock(&mut self, row: Row) -> Option<LockWait<Infallible>> {
         let waiter = node_id(&row.string("node"))
             .and_then(|node| self.backends.get(&(node, row.string("pid"))).cloned())
             .or_else(|| row.text("transaction").and_then(|id| self.transactions.get(&id.replace('-', "")).cloned()));
