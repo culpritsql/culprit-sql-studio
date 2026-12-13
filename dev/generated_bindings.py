@@ -256,6 +256,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ProviderReadKind ProviderReaderDisposition ProviderFactoryOutcome ProviderFactorySpan
     ProviderReadFailure
     ReadWorkMetrics ReadWorkSummary
+    ProviderReaderSummary ProviderAcquisitionSummary
     HeadKind
 """.split())
 

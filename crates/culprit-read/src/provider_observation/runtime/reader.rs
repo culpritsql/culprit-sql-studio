@@ -1,21 +1,25 @@
 //! One original reader token, shared absolute snapshots and explicit final disposition.
 use super::{ProviderReadContext, ProviderReaderDisposition};
-use crate::telemetry::{ReadWorkMetrics, ReadWorkSummary};
 use culprit_protocol::ReadConnectionWork;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::provider_observation::{ProviderReadGap, ProviderSetupAccounting};
-#[derive(Clone)]
-pub struct ProviderReaderObserver {
-    pub(super) context: ProviderReadContext,
+use culprit_protocol::read_metrics::{NativeWork, ReadWorkMetrics, ReadWorkSummary};
+pub struct ProviderReaderObserver<Native: NativeWork> {
+    pub(super) context: ProviderReadContext<Native>,
     pub(super) id: Option<u32>,
 }
-pub struct ProviderReaderObservation {
-    pub(super) context: ProviderReadContext,
+impl<Native: NativeWork> Clone for ProviderReaderObserver<Native> {
+    fn clone(&self) -> Self {
+        Self { context: self.context.clone(), id: self.id }
+    }
+}
+pub struct ProviderReaderObservation<Native: NativeWork> {
+    pub(super) context: ProviderReadContext<Native>,
     pub(super) id: Option<u32>,
     pub(super) finished: bool,
 }
-impl ProviderReaderObserver {
-    pub fn checkpoint(&self, queries: u32, metrics: Option<ReadWorkMetrics>) {
+impl<Native: NativeWork> ProviderReaderObserver<Native> {
+    pub fn checkpoint(&self, queries: u32, metrics: Option<ReadWorkMetrics<Native>>) {
         record_reader(&self.context, self.id, queries, metrics, false);
     }
     pub fn setup_included(&self) {
@@ -24,18 +28,18 @@ impl ProviderReaderObserver {
     pub fn setup_not_applicable(&self) {
         record_setup(&self.context, self.id, ProviderSetupAccounting::NotApplicable);
     }
-    pub fn setup_checkpoint(&self, queries: u32, metrics: Option<ReadWorkMetrics>) {
+    pub fn setup_checkpoint(&self, queries: u32, metrics: Option<ReadWorkMetrics<Native>>) {
         record_setup(&self.context, self.id, ProviderSetupAccounting::Separate);
         record_reader(&self.context, self.id, queries, metrics, true);
     }
 }
 
-impl ProviderReaderObservation {
-    pub fn observer(&self) -> ProviderReaderObserver {
+impl<Native: NativeWork> ProviderReaderObservation<Native> {
+    pub fn observer(&self) -> ProviderReaderObserver<Native> {
         ProviderReaderObserver { context: self.context.clone(), id: self.id }
     }
     /// Publish the original absolute owner count, never add cumulative snapshots.
-    pub fn checkpoint(&self, queries: u32, metrics: Option<ReadWorkMetrics>) {
+    pub fn checkpoint(&self, queries: u32, metrics: Option<ReadWorkMetrics<Native>>) {
         self.observer().checkpoint(queries, metrics);
     }
     pub fn setup_included(&self) {
@@ -44,7 +48,7 @@ impl ProviderReaderObservation {
     pub fn setup_not_applicable(&self) {
         self.observer().setup_not_applicable();
     }
-    pub fn setup_checkpoint(&self, queries: u32, metrics: Option<ReadWorkMetrics>) {
+    pub fn setup_checkpoint(&self, queries: u32, metrics: Option<ReadWorkMetrics<Native>>) {
         self.observer().setup_checkpoint(queries, metrics);
     }
     pub fn finish(mut self, shutdown: SourceShutdown) {
@@ -62,7 +66,7 @@ impl ProviderReaderObservation {
         self.finished = true;
     }
 }
-impl Drop for ProviderReaderObservation {
+impl<Native: NativeWork> Drop for ProviderReaderObservation<Native> {
     fn drop(&mut self) {
         if !self.finished {
             self.context.update(|state| {
@@ -73,11 +77,11 @@ impl Drop for ProviderReaderObservation {
         }
     }
 }
-fn record_reader(
-    context: &ProviderReadContext,
+fn record_reader<Native: NativeWork>(
+    context: &ProviderReadContext<Native>,
     id: Option<u32>,
     queries: u32,
-    metrics: Option<ReadWorkMetrics>,
+    metrics: Option<ReadWorkMetrics<Native>>,
     setup: bool,
 ) {
     let summary = metrics.and_then(|metrics| metrics.summary(None).ok()).map(Box::new);
@@ -117,7 +121,7 @@ fn record_reader(
         *before_work = summary;
     });
 }
-fn progresses(before: &ReadWorkSummary, after: &ReadWorkSummary) -> bool {
+fn progresses<Summary>(before: &ReadWorkSummary<Summary>, after: &ReadWorkSummary<Summary>) -> bool {
     connection_progresses(before.connection_work.as_deref(), after.connection_work.as_deref())
         && after.untracked_tasks >= before.untracked_tasks
         && before.templates.iter().all(|before| {
@@ -155,7 +159,11 @@ fn connection_progresses(before: Option<&ReadConnectionWork>, after: Option<&Rea
     }
 }
 
-fn record_setup(context: &ProviderReadContext, id: Option<u32>, setup: ProviderSetupAccounting) {
+fn record_setup<Native: NativeWork>(
+    context: &ProviderReadContext<Native>,
+    id: Option<u32>,
+    setup: ProviderSetupAccounting,
+) {
     context.update(|state| {
         let Some(reader) = id.and_then(|id| state.readers.get_mut(&id)) else {
             return;
