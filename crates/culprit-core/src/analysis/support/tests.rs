@@ -438,6 +438,61 @@ fn system_schema_reads_are_monitoring_on_every_engine() {
 }
 
 #[test]
+fn catalog_queries_are_excluded_only_by_the_engine_that_owns_their_names() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    let workload = snapshot.workload.as_mut().unwrap();
+    workload.queries.truncate(1);
+    workload.queries[0].plan = None;
+    for (sql, owners) in [
+        ("SELECT * FROM sys.objects", &["mssql", "mysql"][..]),
+        ("SELECT * FROM [sys].[dm_exec_requests]", &["mssql"]),
+        ("SELECT * FROM pg_catalog.pg_class", &["postgres", "yugabyte"]),
+        ("SELECT * FROM pg_stat_activity", &["postgres", "yugabyte"]),
+        ("SELECT * FROM performance_schema.events_statements_current", &["mysql"]),
+        ("SELECT * FROM sqlite_schema", &["sqlite"]),
+        ("/* inspect */ PRAGMA table_info(users)", &["sqlite"]),
+        ("SELECT sqlite_version()", &["sqlite"]),
+    ] {
+        snapshot.workload.as_mut().unwrap().queries[0].text = sql.into();
+        for owner in roster.engines() {
+            let admitted = crate::analysis::support::indexed_app_queries(&snapshot, owner.spec()).count();
+            assert_eq!(admitted, usize::from(!owners.contains(&owner.id().as_str())), "{sql} on {}", owner.id());
+        }
+    }
+}
+
+#[test]
+fn application_reads_survive_catalog_literals_aliases_and_mixed_statements() {
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    let owner = crate::analysis::test_engine_access(&snapshot);
+    let workload = snapshot.workload.as_mut().unwrap();
+    workload.queries.truncate(1);
+    workload.queries[0].plan = None;
+    for text in [
+        "SELECT 'pg_catalog.pg_class' FROM products",
+        "SELECT 1 /* pg_stat_activity */",
+        "SELECT 1 AS pg_stat_activity",
+        "SELECT * FROM pg_stat_activity JOIN products p ON true",
+        "SELECT * FROM pg_catalog.pg_class, shop.products",
+        "SELECT * FROM pg_catalog.pg_class x JOIN pg_class y ON true, products",
+        "SELECT * FROM pg_catalog.pg_class WHERE EXISTS (SELECT 1 FROM shop.products)",
+        "SELECT * FROM pg_catalog.pg_class UNION ALL SELECT * FROM orders",
+        "WITH pg_class AS (SELECT * FROM shop.products) SELECT * FROM pg_class",
+        "SELECT * FROM pg_catalog.pg_class; SELECT * FROM products",
+        "SELECT * FROM not_pg_stat_activity",
+        "SELECT * FROM public.pg_stat_activity",
+        "SELECT * FROM pg_catalog.pg_class JOIN (SELECT * FROM products) p ON true",
+        "SELECT * FROM pg_class JOIN",
+        r#"SELECT * FROM "PG_STAT_ACTIVITY""#,
+        "SELECT * FROM pg_stat_activity WHERE x='unterminated",
+    ] {
+        snapshot.workload.as_mut().unwrap().queries[0].text = text.into();
+        assert_eq!(crate::analysis::support::app_queries_in(&snapshot, owner).count(), 1, "{text}");
+    }
+}
+
+#[test]
 fn native_internal_catalog_reads_are_not_application_queries() {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/yugabyte-demo.json")).unwrap();
     let workload = s.workload.as_mut().unwrap();

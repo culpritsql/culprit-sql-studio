@@ -1160,6 +1160,11 @@ fn a_monitoring_statement_gets_no_plan_insight_findings() {
     assert!(on_10(&s), "the application's statement");
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "10").unwrap();
     q.text = format!("SELECT TOP 15 q.query_id FROM sys.query_store_query q CROSS APPLY ({}) t", q.text);
+    assert!(on_10(&s), "a catalog read cannot hide the application tables in the applied query");
+    let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "10").unwrap();
+    q.text =
+        "SELECT TOP 15 q.query_id FROM sys.query_store_query q JOIN sys.query_store_plan p ON q.query_id=p.query_id"
+            .into();
     assert!(!on_10(&s), "a monitoring statement");
 }
 
