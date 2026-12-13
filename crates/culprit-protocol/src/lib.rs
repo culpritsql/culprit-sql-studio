@@ -85,7 +85,10 @@ mod request;
 pub mod request_work;
 mod session;
 mod snapshot;
-pub use snapshot::{PagedSnapshotDescription, SnapshotStreams, StateSnapshotDescription, TelemetryCollection};
+pub use snapshot::{
+    PagedSnapshotDescription, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotStreams,
+    StateSnapshotDescription, TelemetryCollection,
+};
 mod stream;
 mod subject;
 pub mod synthesis_archived_advice;

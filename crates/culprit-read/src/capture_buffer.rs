@@ -1,7 +1,7 @@
 //! Paging over bounded native records. The driver owns native completion independently of page delivery.
 use crate::{ReadBatch, capture::invalid_source};
-use culprit_model::{ErrorCode, Result, error_detail::CollectionStop};
-use culprit_protocol::{CollectionBudget, CollectionReadFields, NativeReadContext, TelemetryStream};
+use culprit_model::{Result, error_detail::CollectionStop};
+use culprit_protocol::{CollectionBudget, CollectionReadFields, SnapshotRecord, TelemetryStream};
 use serde::Serialize;
 use std::collections::VecDeque;
 /// Bytes reserved for the exported record envelope in addition to the serialized native record.
@@ -113,39 +113,6 @@ impl<R: Clone + Serialize> FrozenStream<R> {
         self.finished = self.position == self.records.len();
         Ok(CollectionReadFields::Page { records, next_cursor: (!self.finished).then(|| self.position.to_string()) })
     }
-}
-
-#[derive(Clone)]
-pub struct SnapshotRecord<R> {
-    pub source: String,
-    pub record: R,
-    pub complete_scope: bool,
-}
-pub enum SnapshotScope {
-    Available { source: String, complete: bool, error_code: Option<ErrorCode> },
-    NotApplicable { source: String },
-    Unavailable { source: String, error_code: ErrorCode },
-}
-impl SnapshotScope {
-    pub fn complete(source: impl Into<String>) -> Self {
-        Self::Available { source: source.into(), complete: true, error_code: None }
-    }
-    pub fn source(&self) -> &str {
-        match self {
-            Self::Available { source, .. } | Self::NotApplicable { source } | Self::Unavailable { source, .. } => {
-                source
-            }
-        }
-    }
-}
-pub struct SnapshotRecheck<S> {
-    pub unchanged: bool,
-    pub observed_until: String,
-    /// Final native owner for a declared ordinary acquisition, SourceRead or explicitly supported local catalog.
-    /// It never supplies a global data namespace or a historical executor.
-    pub execution: Option<Box<NativeReadContext>>,
-    pub settings_context: Option<S>,
-    pub scopes: Vec<SnapshotScope>,
 }
 
 #[cfg(test)]
