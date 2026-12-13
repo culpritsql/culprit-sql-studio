@@ -46,6 +46,12 @@ pub struct ChangeEvent<Identity> {
     pub job_execution: Option<JobExecutionEvent<Identity>>,
 }
 
+const FOLDED_SETTINGS_SUBJECT: &str = "many";
+
+fn event_id(kind: EventKind, subject: &str, at: &str) -> String {
+    format!("{}:{}:{at}", kind.slug(), subject.to_ascii_lowercase())
+}
+
 impl<Identity> ChangeEvent<Identity> {
     /// An event at an exact time from `source`; `subject` makes the id unique among events of its kind.
     pub fn new(
@@ -56,7 +62,7 @@ impl<Identity> ChangeEvent<Identity> {
         title: impl Into<crate::i18n::Message>,
     ) -> Self {
         ChangeEvent {
-            id: format!("{}:{}:{at}", kind.slug(), subject.to_ascii_lowercase()),
+            id: event_id(kind, subject, at),
             kind,
             source,
             action: None,
@@ -72,6 +78,34 @@ impl<Identity> ChangeEvent<Identity> {
             mark_id: None,
             job_execution: None,
         }
+    }
+
+    /// One projected configuration name or a single summary for the whole comparison.
+    pub fn settings_change(
+        name: Option<&str>,
+        (after, at): (&str, &str),
+        title: impl Into<crate::i18n::Message>,
+    ) -> Self {
+        let subject = name.unwrap_or(FOLDED_SETTINGS_SUBJECT);
+        let mut event = Self::new(EventKind::Setting, EventSource::Scans, subject, at, title)
+            .action(EventAction::Changed)
+            .between(after);
+        event.object = name.map(str::to_owned);
+        event
+    }
+
+    /// The projected name can be qualified by its owner independently of the raw catalog key.
+    pub fn matches_settings_comparison(&self, after: &str, at: &str) -> bool {
+        let subject = self.object.as_deref().unwrap_or(FOLDED_SETTINGS_SUBJECT);
+        self.kind == EventKind::Setting
+            && self.source == EventSource::Scans
+            && self.action == Some(EventAction::Changed)
+            && self.after.as_deref() == Some(after)
+            && self.at == at
+            && self.until.is_none()
+            && self.table.is_none()
+            && !subject.is_empty()
+            && self.id == event_id(self.kind, subject, at)
     }
 
     pub fn from_catalog_change(change: crate::catalog::CatalogChangeEvent) -> Self {
