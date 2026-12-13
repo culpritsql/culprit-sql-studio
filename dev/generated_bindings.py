@@ -349,7 +349,7 @@ def binding_owners():
             MssqlPageTaskHolder MssqlPageTaskHolderPoint PageTaskHolderObservation
             MssqlPageWriteAccess MssqlPageWritePlanProof PageWriteOperation PageWaitWriterCandidate PageWaitWriterObservation PageWriterRelation
             CurrentExecutionProfileEvidence ExecutionInputRows ExecutionInputRowsUnavailable ExecutionProfileAvailability ExecutionProfileNodeEvidence ExecutionProfileThreadEvidence ExecutionTaskContext ExecutionTaskWaitKind ExecutionThreadRange MssqlCurrentExecutionProfilePoint MssqlExecutionOperator MssqlExecutionOperators MssqlExecutionOperatorsUnavailable MssqlExecutionProfiles MssqlExecutionProfilesUnavailable MssqlExecutionRelationalInputs MssqlOperatorThreadCounters MssqlOperatorThreadProfile MssqlParallelExchangeWait MssqlSelectedWorkerPoint OutputRowsSoFar ParallelOperatorContext ParallelOperatorContextGap ParallelOperatorObservation
-            CompilationBaseline CompilationCounterPoint
+            CompilationBaseline CompilationCounterPoint CompilationAdmissionReport
             MssqlReadableResourceHistory MssqlReadableResourceLimitation MssqlResourceReplicaRole
             MssqlCurrentPlanUnavailable MssqlCurrentRequestPlan MssqlCurrentRequestWork MssqlCurrentRequestWorkObservation
             MssqlSessionReadWork

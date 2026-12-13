@@ -5,7 +5,6 @@ export_bindings!(
     DiagnosticRecoveryProof,
     DiagnosticSignal,
     DiagnosticEpisode,
-    CompilationAdmissionReport,
     DiagnosticReport,
     DiagnosticRevision,
 );
@@ -28,9 +27,9 @@ use culprit_model::{
     time::{ObservationBounds, canonical_time},
     valid_digest,
 };
-use culprit_mssql::request_work::{
-    compiler::MAX_FOCUSED_COMPILER_GATEWAYS,
-    page_waits::{MssqlPageTaskWait, capture::ActivityRequestSelector, writers::MAX_PAGE_WAIT_WRITER_CANDIDATES},
+use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
+use culprit_mssql::request_work::page_waits::{
+    MssqlPageTaskWait, capture::ActivityRequestSelector, writers::MAX_PAGE_WAIT_WRITER_CANDIDATES,
 };
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 use culprit_protocol::{
@@ -610,53 +609,6 @@ impl DiagnosticEpisode {
     }
 }
 
-/// Closed original compiler context. It contains bounded receipts only, never SQL, Activity frames, or history rows.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub struct CompilationAdmissionReport {
-    pub observation: DiagnosticEvidenceRef,
-    pub gateways: Vec<DiagnosticEvidenceRef>,
-}
-impl CompilationAdmissionReport {
-    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        std::iter::once(&self.observation).chain(&self.gateways)
-    }
-    pub fn matches_input<'a>(
-        &self,
-        source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
-    ) -> bool {
-        use culprit_mssql::operations::compiler_receipts::{CompilerInput, agrees_with_report};
-
-        let Some(result) = source.observation.focused_compilation_admission() else { return false };
-        let rows = rows.into_iter().take(MAX_FOCUSED_COMPILER_GATEWAYS + 2).collect::<Vec<_>>();
-        if !self.is_valid()
-            || rows.len() != self.gateways.len() + 1
-            || !result.matches_observations(rows.iter().map(|(_, row)| *row))
-        {
-            return false;
-        }
-        let receipts = rows.into_iter().map(|(receipt, row)| {
-            let role =
-                if row.body.compiler_waiter().is_some() { CompilerInput::Waiter } else { CompilerInput::Gateway };
-            (receipt, role)
-        });
-        agrees_with_report(&self.observation, &self.gateways, receipts, |receipt| receipt.key().ok())
-    }
-    pub fn is_valid(&self) -> bool {
-        self.gateways.len() <= MAX_FOCUSED_COMPILER_GATEWAYS
-            && DiagnosticEvidenceRef::are_distinct(&self.gateways)
-            && !self.gateways.contains(&self.observation)
-            && self.references().all(|reference| {
-                reference.is_valid()
-                    && reference.stream == TelemetryStream::OperationalSamples
-                    && matches!(reference.native_key, NativeRecordIdentity::Operational { .. })
-                    && reference.capture_ref() == self.observation.capture_ref()
-            })
-    }
-}
-
 /// A typed reference to a durable result keeps rendering language-neutral and avoids copying native evidence.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -989,7 +941,7 @@ impl DiagnosticReport {
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
         let Self::CompilationAdmission { report } = self else { return false };
-        report.matches_input(source, rows)
+        source.observation.focused_compilation_admission().is_some_and(|result| result.matches_report(report, rows))
     }
 
     /// A focused grant report retains every declared raw participant from the same authenticated input.

@@ -1,8 +1,9 @@
 //! Definition closure belongs to an observation; native IDs and optional plans have no engine-specific meaning here.
 use super::{
-    CollectionDescription, CompilerAdmissionReferences, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint,
-    DiagnosticCheckpointPart, DiagnosticRevision, SourceObservation, TelemetryRecord,
+    CollectionDescription, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart, DiagnosticRevision,
+    SourceObservation, TelemetryRecord,
 };
+use culprit_mssql::request_work::compiler::CompilerParticipants;
 use culprit_mssql::request_work::memory::focus::GrantReferences;
 use culprit_protocol::{ReferenceCoverage, capture_references::CaptureReferences};
 
@@ -13,7 +14,7 @@ pub struct ObservationReferences {
     pub diagnostic_parts: Vec<DiagnosticCheckpointPart>,
     pub activity: super::ActivityRecords,
     memory: GrantReferences,
-    compiler_admission: CompilerAdmissionReferences,
+    compiler_admission: CompilerParticipants,
 }
 impl<'a> FromIterator<&'a TelemetryRecord> for ObservationReferences {
     fn from_iter<T: IntoIterator<Item = &'a TelemetryRecord>>(rows: T) -> Self {
@@ -39,7 +40,9 @@ impl ObservationReferences {
                 self.references.record_plan(&row.id, &row.identity, row.query_definition_id.as_deref());
             }
             TelemetryRecord::Operational(row) => {
-                self.compiler_admission.record(row);
+                if let Some(input) = row.compiler_input() {
+                    input.record(&mut self.compiler_admission);
+                }
                 if let Some(grant) = row.body.execution_grant() {
                     self.memory.record(grant);
                 }
@@ -116,7 +119,9 @@ impl ObservationReferences {
         let verified = source_rechecked
             && self.diagnostics_complete(source)
             && self.grants_complete(source)
-            && self.compiler_admission.complete(source);
+            && source
+                .and_then(|source| source.observation.focused_compilation_admission())
+                .is_none_or(|result| result.matches_participants(&self.compiler_admission));
         let observation = source.map(|source| &source.observation);
         let sources =
             observation.and_then(|observation| observation.snapshot()).map(|snapshot| snapshot.sources.as_slice());

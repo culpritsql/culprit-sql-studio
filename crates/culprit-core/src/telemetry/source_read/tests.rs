@@ -1,6 +1,6 @@
 use super::{
-    ActivityRequestFocus, CollectionDescription, CollectionTarget, CompilationAdmissionReport, DiagnosticEvidenceRef,
-    ExportedRecord, MssqlPrerequisite, NativeReadContext, SnapshotCaptureHeader, SourceObservation, SourcePartition,
+    ActivityRequestFocus, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef, ExportedRecord,
+    MssqlPrerequisite, NativeReadContext, SnapshotCaptureHeader, SourceObservation, SourcePartition,
     SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
     SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
 };
@@ -21,6 +21,7 @@ use culprit_model::{
     identity::SessionLifecycle,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_postgres_portable::capture::PostgresQuestion;
@@ -744,11 +745,12 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
     rebound.prerequisite = foreign.focus.prerequisite.clone();
     assert!(rebound.is_valid());
     assert!(
-        rebound
-            .prerequisite
-            .compilation_admission()
+        foreign
+            .prerequisite_source
+            .observation
+            .focused_compilation_admission()
             .unwrap()
-            .matches_input(&foreign.prerequisite_source, prerequisite_rows(&foreign))
+            .matches_report(rebound.prerequisite.compilation_admission().unwrap(), prerequisite_rows(&foreign),)
     );
     assert!(!rebound.matches_prerequisite_input(
         &original.source,

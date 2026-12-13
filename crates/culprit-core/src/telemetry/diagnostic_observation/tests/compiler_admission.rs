@@ -9,6 +9,7 @@ use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, CompilationAdmissionMembership,
     CompilerWaiterObservation, DiagnosticCompilerRow, DiagnosticReport, analyze_diagnostic_compilation_admission,
 };
+use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ActivityWaitClass;
 
@@ -124,6 +125,40 @@ fn captured(
         })
         .collect();
     (source, input, rows)
+}
+
+#[test]
+fn retained_compiler_receipts_must_name_the_observed_native_waiter_and_gateways() {
+    let (_, focus) = question();
+    let (source, _, rows) = captured(focus, true);
+    let prerequisite = CompilationAdmissionReport { observation: rows[0].0.clone(), gateways: vec![rows[1].0.clone()] };
+    let matches = |prerequisite: &CompilationAdmissionReport| {
+        let report = DiagnosticReport::CompilationAdmission { report: Box::new(prerequisite.clone()) };
+        let observed = prerequisite.references().zip(rows.iter().map(|(_, row)| row));
+        report.matches_compiler_admission_input(&source, observed)
+    };
+    assert!(matches(&prerequisite));
+
+    for waiter in [false, true] {
+        let mut substituted = prerequisite.clone();
+        let receipt = if waiter { &mut substituted.observation } else { &mut substituted.gateways[0] };
+        let culprit_protocol::NativeRecordIdentity::Operational { key, .. } = &mut receipt.native_key else { panic!() };
+        *key = digest(b"another native row");
+        assert!(receipt.is_valid());
+        assert!(!matches(&substituted));
+    }
+
+    let mut foreign = prerequisite.clone();
+    let culprit_protocol::NativeRecordIdentity::Operational { source, .. } = &mut foreign.gateways[0].native_key else {
+        panic!()
+    };
+    *source = crate::source_id::TASK_SPACE.into();
+    assert!(foreign.gateways[0].is_valid());
+    assert!(!foreign.is_valid());
+
+    let mut moved = prerequisite;
+    moved.gateways[0].row_ordinal = 2;
+    assert!(!moved.is_valid());
 }
 
 #[test]

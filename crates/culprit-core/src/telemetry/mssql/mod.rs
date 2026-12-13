@@ -60,7 +60,6 @@ pub use compilation::{
     CompilationSnapshot, compilation_baseline_from_observations, compilation_baseline_from_snapshot,
     compilation_counter_point,
 };
-pub use compiler_admission::CompilerAdmissionReferences;
 pub use compiler_admission::{CompilerAdmissionSnapshot, CompilerWaiterObservation, compiler_gateway_facts};
 pub use configured_log_rates::configured_log_rate_read;
 pub use current_execution_profile::{MssqlCurrentExecutionProfilePoint, execution_profile_fits_source};
