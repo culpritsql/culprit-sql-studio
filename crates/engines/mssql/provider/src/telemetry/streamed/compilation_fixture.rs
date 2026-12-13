@@ -45,6 +45,10 @@ pub(super) struct RecordedStream {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for RecordedStream {
+    fn observe_session_work(&mut self, observation: Observation) {
+        self.work.observe(observation);
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.native.engine()
     }
@@ -65,9 +69,6 @@ impl SqlServerSession for RecordedStream {
 }
 
 impl NativeRead for RecordedStream {
-    fn observe_session_work(&mut self, observation: Observation) {
-        self.work.observe(observation);
-    }
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         Some(crate::SourceReadMetrics::unqualified(
             culprit_read::ClientReadMetrics {

@@ -1,25 +1,23 @@
 //! Native activity projections. Scope and optional database identity are requested facts, independent of consumers.
-use super::{
-    IdentityDetail,
-    page_server_reads::{self, Availability},
-};
+use super::page_server_reads::Availability;
+use super::{IdentityDetail, page_server_reads};
 
-pub(crate) use culprit_mssql_knowledge::activity::QueryPolicy;
+pub use crate::activity::QueryPolicy;
 
 /// Context and visibility are identical for the ordinary activity and explicit request-resource profiles.
-pub(crate) fn frame_query(rows: &str, identity: IdentityDetail, policy: QueryPolicy) -> String {
+pub fn frame_query(rows: &str, identity: IdentityDetail, policy: QueryPolicy) -> String {
     format!("{FRAME_CLOCK}{}", frame_select(rows, identity, policy))
 }
 
-pub(super) use culprit_mssql_knowledge::activity::FRAME_CLOCK;
+pub use crate::activity::FRAME_CLOCK;
 
 /// Conditional projections share one native point clock without redeclaring batch-scoped SQL variables.
-pub(super) fn frame_select(rows: &str, identity: IdentityDetail, policy: QueryPolicy) -> String {
+pub fn frame_select(rows: &str, identity: IdentityDetail, policy: QueryPolicy) -> String {
     frame_select_with_context(rows, identity, policy, "")
 }
 
 /// Context columns remain present even when OUTER APPLY returns no activity rows.
-pub(super) fn frame_select_with_context(
+pub fn frame_select_with_context(
     rows: &str,
     identity: IdentityDetail,
     policy: QueryPolicy,
@@ -68,11 +66,11 @@ OUTER APPLY ({rows}) a
 
 /// Request counters opt into their native column capability at the same point as the enclosing frame.
 /// Ordinary source-authority projections retain their existing query and do not read this metadata.
-pub(crate) fn request_frame_query(rows: &str, identity: IdentityDetail, policy: QueryPolicy) -> String {
+pub fn request_frame_query(rows: &str, identity: IdentityDetail, policy: QueryPolicy) -> String {
     format!("{FRAME_CLOCK}{}", request_frame_select_with_context(rows, identity, policy, ""))
 }
 
-pub(super) fn request_frame_select_with_context(
+pub fn request_frame_select_with_context(
     rows: &str,
     identity: IdentityDetail,
     policy: QueryPolicy,
@@ -83,9 +81,9 @@ pub(super) fn request_frame_select_with_context(
 }
 
 /// One request projection and decoder own generations, waits, application context and guarded SQL locators.
-use culprit_mssql_knowledge::activity::REQUEST_COLUMNS;
+use crate::activity::REQUEST_COLUMNS;
 
-pub(crate) fn request_columns(availability: Availability) -> String {
+pub fn request_columns(availability: Availability) -> String {
     format!(
         "{REQUEST_COLUMNS},{} AS request_page_server_read_availability,{} AS request_page_server_reads",
         page_server_reads::current_availability(availability),
@@ -93,12 +91,12 @@ pub(crate) fn request_columns(availability: Availability) -> String {
     )
 }
 
-pub(super) fn metadata(identity: IdentityDetail, availability: Availability) -> String {
+pub fn metadata(identity: IdentityDetail, availability: Availability) -> String {
     let rows = metadata_rows(availability, "", "");
     request_frame_query(&rows, identity, QueryPolicy::Activity)
 }
 
-pub(super) fn census_metadata(
+pub fn census_metadata(
     identity: IdentityDetail,
     availability: Availability,
     scope: &super::census_scope::CensusScope,
@@ -106,11 +104,11 @@ pub(super) fn census_metadata(
     super::idle_connections::query(identity, availability, scope)
 }
 
-pub(super) fn metadata_rows(availability: Availability, extra_columns: &str, extra_relation: &str) -> String {
+pub fn metadata_rows(availability: Availability, extra_columns: &str, extra_relation: &str) -> String {
     census_rows(availability, extra_columns, extra_relation, &super::census_scope::CensusScope::Database)
 }
 
-pub(super) fn census_rows(
+pub fn census_rows(
     availability: Availability,
     extra_columns: &str,
     extra_relation: &str,
@@ -160,4 +158,4 @@ pub(super) fn census_rows(
     )
 }
 
-pub(super) use culprit_mssql_knowledge::activity::details;
+pub use crate::activity::details;

@@ -157,6 +157,10 @@ impl<'a, S: NativeRead, O: NativeRead> PhaseRead<'a, S, O> {
 }
 #[async_trait::async_trait]
 impl<S: NativeRead, O: NativeRead> SqlServerSession for PhaseRead<'_, S, O> {
+    fn observe_session_work(&mut self, observation: crate::read::session_work::Observation) {
+        self.source.observe_session_work(observation);
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         crate::conn::standalone_owner()
     }
@@ -271,9 +275,6 @@ impl<S: NativeRead, O: NativeRead> SqlServerSession for PhaseRead<'_, S, O> {
 impl<S: NativeRead, O: NativeRead> NativeRead for PhaseRead<'_, S, O> {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         self.source.source_metrics()
-    }
-    fn observe_session_work(&mut self, observation: crate::read::session_work::Observation) {
-        self.source.observe_session_work(observation);
     }
 }
 

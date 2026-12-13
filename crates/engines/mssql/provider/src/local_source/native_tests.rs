@@ -6,6 +6,7 @@ use crate::{
     test_support::{OwnedSourceFixture, config, connect, receipt_directory, save_cost_receipt},
 };
 use culprit_model::{Result, plan::digest};
+use culprit_protocol::CollectionStop;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use futures_util::FutureExt;
 use serde_json::{Value, json};

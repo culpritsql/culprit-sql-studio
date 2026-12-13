@@ -1,0 +1,100 @@
+//! Identity, observation authority and SQL for native activity reads.
+use crate::row::{NativeRow, integer, invalid_data, text};
+use culprit_model::plan::digest;
+use culprit_model::time::canonical_time;
+use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result};
+use culprit_protocol::CollectionStop;
+
+pub mod page_server_reads;
+pub mod sql;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum IdentityDetail {
+    Endpoint,
+    AzureDatabase,
+}
+impl IdentityDetail {
+    /// Projection selection for an already-validated native edition; it grants no platform or role admission.
+    pub fn for_native_edition(edition: i64) -> Self {
+        if edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE { Self::AzureDatabase } else { Self::Endpoint }
+    }
+}
+#[derive(Clone, PartialEq, Eq)]
+pub struct ActivityContext {
+    pub edition: i64,
+    pub major: u32,
+    pub database: DatabaseIdentity,
+    pub epoch: Option<String>,
+    pub at: String,
+    pub writable: Option<bool>,
+    pub replica_id: Option<String>,
+    pub request_page_server_read_capability: page_server_reads::Availability,
+}
+impl ActivityContext {
+    pub fn decode(row: &NativeRow, host: &str, port: u16, identity: IdentityDetail) -> Result<Self> {
+        let (context, database_wide) = Self::observed(row, host, port, identity)?;
+        if !database_wide {
+            return Err(Self::visibility_error(row, &context)?);
+        }
+        Ok(context)
+    }
+    pub fn visibility_error(row: &NativeRow, context: &Self) -> Result<Error> {
+        let grant = crate::probe::monitoring_grant(
+            context.edition,
+            context.major,
+            &text(row, "reader_login")?,
+            &text(row, "reader_user")?,
+        );
+        Ok(Error::new(
+            ErrorCode::PermissionDenied,
+            culprit_model::t!("provider.mssql.activity.visibility", grant = grant),
+        )
+        .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable)))
+    }
+    pub fn observed(row: &NativeRow, host: &str, port: u16, identity: IdentityDetail) -> Result<(Self, bool)> {
+        let edition = integer(row, "edition")?;
+        let major = u32::try_from(integer(row, "major")?).map_err(|_| invalid_data())?;
+        if identity == IdentityDetail::AzureDatabase && edition != 5 {
+            return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.azure_sql_only")));
+        }
+        let database_wide = crate::row::boolean(row, "database_wide")?;
+        let mut database = DatabaseIdentity::server(crate::ID, &text(row, "database_name")?, host, port, None);
+        let replica_id = crate::replica::id(row, "replica_id")?;
+        let epoch = if identity == IdentityDetail::AzureDatabase {
+            database.incarnation = Some(text(row, "incarnation")?);
+            Some(digest(
+                &serde_json::to_vec(&(
+                    "mssql-activity-v7",
+                    text(row, "physical_incarnation")?,
+                    text(row, "server_version")?,
+                    integer(row, "compatibility_level")?,
+                    &replica_id,
+                ))
+                .map_err(|_| invalid_data())?,
+            ))
+        } else {
+            None
+        };
+        Ok((
+            Self {
+                edition,
+                major,
+                database,
+                epoch,
+                at: canonical_time(&text(row, "observed_at")?)?,
+                writable: crate::row::database_writable(row)?,
+                replica_id,
+                request_page_server_read_capability: page_server_reads::capability(row)?,
+            },
+            database_wide,
+        ))
+    }
+    pub fn same_source(&self, other: &Self) -> bool {
+        self.edition == other.edition
+            && self.major == other.major
+            && self.database == other.database
+            && self.epoch == other.epoch
+            && self.writable == other.writable
+            && self.replica_id == other.replica_id
+            && self.request_page_server_read_capability == other.request_page_server_read_capability
+    }
+}

@@ -11,6 +11,10 @@ struct OriginalRead {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for OriginalRead {
+    fn observe_session_work(&mut self, _: Observation) {
+        self.observations += 1;
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         crate::conn::standalone_owner()
     }
@@ -40,9 +44,6 @@ impl NativeRead for OriginalRead {
             },
             None,
         ))
-    }
-    fn observe_session_work(&mut self, _: Observation) {
-        self.observations += 1;
     }
 }
 

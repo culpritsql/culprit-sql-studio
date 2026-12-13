@@ -6,10 +6,16 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use crate::{
+    activity::sql,
+    read::{NativeRead, ReadError},
+};
+use culprit_model::{Error, ErrorCode};
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::LocalResourceReadScope;
 use culprit_protocol::NativeSourceReadScope;
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::{CollectionStop, SourcePartition};
 
 fn azure_platform() -> Rec {
     replace(&metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)])

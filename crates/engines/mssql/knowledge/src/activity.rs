@@ -15,6 +15,7 @@ pub mod blocking;
 pub mod live;
 pub mod locks;
 pub mod profile;
+pub mod reads;
 pub mod session_context;
 pub mod waits;
 

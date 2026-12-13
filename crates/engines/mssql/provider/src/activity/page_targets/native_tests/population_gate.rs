@@ -54,6 +54,17 @@ struct GatedRead<R> {
 }
 #[async_trait::async_trait]
 impl<R: NativeRead> SqlServerSession for GatedRead<R> {
+    fn observe_session_work(&mut self, observation: Observation) {
+        if self.pause.is_some() {
+            match &observation {
+                Observation::Point(_) => self.preparation = Preparation::Observed,
+                Observation::Unavailable(_) => self.preparation = Preparation::Unavailable,
+                Observation::Started => {}
+            }
+        }
+        self.inner.observe_session_work(observation);
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.inner.engine()
     }
@@ -95,16 +106,6 @@ impl<R: NativeRead> SqlServerSession for GatedRead<R> {
 impl<R: NativeRead> NativeRead for GatedRead<R> {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         self.inner.source_metrics()
-    }
-    fn observe_session_work(&mut self, observation: Observation) {
-        if self.pause.is_some() {
-            match &observation {
-                Observation::Point(_) => self.preparation = Preparation::Observed,
-                Observation::Unavailable(_) => self.preparation = Preparation::Unavailable,
-                Observation::Started => {}
-            }
-        }
-        self.inner.observe_session_work(observation);
     }
 }
 
