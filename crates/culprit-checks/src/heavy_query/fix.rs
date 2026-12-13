@@ -571,7 +571,7 @@ fn write_fix(cx: &Context<'_>, q: &QueryStat, cheap: bool, lever: &WriteLever) -
             "check.heavy_query.fix.write.unused_indexes",
             count = lever.unused.len(),
             indexes = format::list(&lever.unused),
-            since = cx.support.index_epoch()
+            since = cx.catalog.reading().period.say()
         ));
     }
     fix.join(" ")

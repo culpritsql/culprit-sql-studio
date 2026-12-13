@@ -96,7 +96,7 @@ impl filter_groups::ScanCatalog for AdmittedCatalog<'_> {
     }
 
     fn indexes(&self) -> impl Iterator<Item = SearchIndex<'_>> {
-        self.review.rows.iter().copied()
+        self.search_indexes()
     }
 }
 
@@ -130,6 +130,10 @@ impl<'a> AdmittedCatalog<'a> {
 
     pub fn base(&self) -> &'a SnapshotBase {
         self.base
+    }
+
+    pub(crate) fn search_indexes(&self) -> impl Clone + Iterator<Item = SearchIndex<'a>> + '_ {
+        self.review.rows.iter().copied()
     }
 
     pub fn available(&self) -> bool {
