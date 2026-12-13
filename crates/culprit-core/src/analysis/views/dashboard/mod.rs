@@ -11,7 +11,6 @@ use culprit_model::Severity;
 use culprit_model::reports::dashboard::{Dashboard, Tile, TileKey};
 use culprit_model::{Capability, Profile, t};
 
-use crate::analysis::support::is_monitoring_text;
 use culprit_check_kit::workload_finding::window_phrase;
 
 mod deadlocks;
@@ -71,12 +70,7 @@ pub fn dashboard_with_policies(
     let profile = engine.profile();
     let s = &report.snapshot;
     let findings = finding_evidence(report);
-    let queries = DashboardQueries::from_workload(
-        s.workload.as_ref(),
-        profile,
-        s.workload_absence_problem().is_none(),
-        is_monitoring_text,
-    );
+    let queries = DashboardQueries::from_workload(s.workload.as_ref(), profile, s.workload_absence_problem().is_none());
     let plan_summary = portable_plans::plans(
         &queries,
         plans,

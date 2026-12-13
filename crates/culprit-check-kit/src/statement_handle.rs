@@ -4,7 +4,7 @@ use culprit_model::plan::{NativePlanFacts, NodeKind, PlanWire};
 use culprit_model::sql::lexer::opaque_identifier_spans;
 use culprit_model::sql::{
     cte_write_target_for_grammar, is_session_statement, main_statement, references_table_for_grammar, statement_body,
-    table_aliases_for_grammar, tables_in_for_grammar,
+    table_aliases_for_grammar,
 };
 use culprit_model::workload::QueryStat;
 use culprit_model::{Profile, i18n::LabelPosition, t};
@@ -308,39 +308,12 @@ pub fn writes_table_in<F: NativePlanFacts, C, V, W>(
     write_targets_with(q, plan, || grammar).iter().any(|o| names_table(o, schema, table))
 }
 
-pub fn is_monitoring_query_view<P, C, V, W, F: NativePlanFacts>(
-    q: &QueryStat<P, C, V, W>,
-    view: PlanView<'_, F>,
-    base_monitoring: impl FnOnce(&str) -> bool,
-) -> bool {
-    let policy = view.policy();
-    is_monitoring_with(&q.text, base_monitoring, || (policy.monitoring_relations(), policy.grammar()))
-}
-
-pub fn is_monitoring_with(
-    text: &str,
-    base_monitoring: impl FnOnce(&str) -> bool,
-    policy: impl FnOnce() -> (&'static [&'static str], &'static GrammarProfile),
-) -> bool {
-    base_monitoring(text) || {
-        let (relations, grammar) = policy();
-        if relations.is_empty() || text.contains('"') {
-            return false;
-        }
-        // tables_in folds identifiers; quoted, case-sensitive application names stay unclassified here.
-        let lower = text.to_ascii_lowercase();
-        relations.iter().any(|relation| lower.contains(relation))
-            && tables_in_for_grammar(text, grammar).iter().any(|table| relations.contains(&table.as_str()))
-    }
-}
-
 /// The application's queries in a slice, without monitoring and catalog statements.
 pub fn app_queries_with_profile<'a, P, C, V, W>(
     queries: &'a [QueryStat<P, C, V, W>],
     profile: &Profile,
-    base_monitoring: impl Fn(&str) -> bool + 'a,
 ) -> impl Iterator<Item = &'a QueryStat<P, C, V, W>> {
-    indexed_app_queries(queries, profile, base_monitoring).map(|(_, query)| query)
+    indexed_app_queries(queries, profile).map(|(_, query)| query)
 }
 
 /// Retain positions in the original workload for native contributions and parallel
@@ -348,10 +321,10 @@ pub fn app_queries_with_profile<'a, P, C, V, W>(
 pub fn indexed_app_queries<'a, P, C, V, W>(
     queries: &'a [QueryStat<P, C, V, W>],
     profile: &Profile,
-    base_monitoring: impl Fn(&str) -> bool + 'a,
 ) -> impl Iterator<Item = (usize, &'a QueryStat<P, C, V, W>)> {
-    let policy = (profile.unqualified_monitoring_relations(), profile.grammar());
-    queries.iter().enumerate().filter(move |(_, q)| !is_monitoring_with(&q.text, &base_monitoring, || policy))
+    let monitoring = profile.monitoring();
+    let grammar = profile.grammar();
+    queries.iter().enumerate().filter(move |(_, q)| !monitoring.classifies(&q.text, grammar))
 }
 
 /// "a read from Orders", "an UPDATE of Users" — a short handle for a query in titles.
@@ -586,9 +559,14 @@ mod tests {
     #[test]
     fn unqualified_monitoring_relations_do_not_require_a_hardcoded_prefix() {
         let grammar = crate::tests::profile::engine().grammar();
-        let relations: &'static [&'static str] = &["catalog_runtime_view"];
-        assert!(is_monitoring_with("SELECT * FROM catalog_runtime_view", |_| false, || (relations, grammar)));
-        assert!(!is_monitoring_with("SELECT * FROM \"catalog_runtime_view\"", |_| false, || (relations, grammar)));
-        assert!(!is_monitoring_with("SELECT * FROM orders", |_| false, || (relations, grammar)));
+        let custom = culprit_model::MonitoringProfile {
+            relations: &["catalog_runtime_view"],
+            ..culprit_model::MonitoringProfile::EMPTY
+        };
+        assert!(custom.classifies("SELECT * FROM catalog_runtime_view", grammar));
+        assert!(!custom.classifies("SELECT * FROM \"catalog_runtime_view\"", grammar));
+        assert!(!custom.classifies("SELECT * FROM orders", grammar));
+        assert!(!custom.classifies("SELECT * FROM catalog_runtime_view, orders", grammar));
+        assert!(!culprit_model::MonitoringProfile::EMPTY.classifies("SELECT * FROM catalog_runtime_view", grammar));
     }
 }

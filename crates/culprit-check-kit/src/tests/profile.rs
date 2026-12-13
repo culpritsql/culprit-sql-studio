@@ -372,10 +372,7 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
         wait_log_category_gist: TextSpec { key: FIXTURE_KEY, args: &[] },
         explain_aggregate_run_variation: false,
         retains_statement_family_entries: false,
-        monitoring_markers: &[],
-        monitoring_prefixes: &[],
-        monitoring_relation_prefix: None,
-        unqualified_monitoring_relations: &[],
+        monitoring: culprit_model::MonitoringProfile::EMPTY,
     }
 }
 

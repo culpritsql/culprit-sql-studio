@@ -38,21 +38,7 @@ fn builtin_check_catalog_keeps_the_full_roster_applicability() {
 fn first_query(s: &mut Snapshot) -> &mut QueryStat {
     let w = s.workload.as_mut().unwrap();
     w.queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
-    w.queries
-        .iter_mut()
-        .find(|q| !{
-            let query: &crate::QueryStat = q;
-            let roster = query
-                .plan
-                .as_ref()
-                .map(|plan| culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap());
-            let plans = roster.as_ref().map(|r| crate::CheckEngines::Admitted(r).plans());
-            crate::analysis::support::check_monitoring_query(
-                query,
-                crate::analysis::support::check_query_plan(query, plans),
-            )
-        })
-        .unwrap()
+    w.queries.iter_mut().find(|q| !crate::analysis::support::tests::monitored_plan(q)).unwrap()
 }
 
 #[test]
@@ -1177,22 +1163,7 @@ fn large_rows_of(s: &Snapshot) -> Option<Finding> {
 fn load_ticket(s: &mut Snapshot, runs: f64) -> String {
     let w = s.workload.as_mut().unwrap();
     w.window_hours = Some(24.0);
-    let q = w
-        .queries
-        .iter_mut()
-        .find(|q| !{
-            let query: &crate::QueryStat = q;
-            let roster = query
-                .plan
-                .as_ref()
-                .map(|plan| culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap());
-            let plans = roster.as_ref().map(|r| crate::CheckEngines::Admitted(r).plans());
-            crate::analysis::support::check_monitoring_query(
-                query,
-                crate::analysis::support::check_query_plan(query, plans),
-            )
-        })
-        .unwrap();
+    let q = w.queries.iter_mut().find(|q| !crate::analysis::support::tests::monitored_plan(q)).unwrap();
     q.text = "SELECT * FROM shop.support_tickets WHERE id = @P1".into();
     q.plan = None;
     q.executions = runs;

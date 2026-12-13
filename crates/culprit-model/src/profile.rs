@@ -548,9 +548,43 @@ pub struct NativeReadingPresentation {
     pub retained_interval_plan_switch: fn(&str, &str, Option<&str>) -> Option<String>,
 }
 
-/// Engine-agnostic SQL standard and migration-framework bookkeeping markers matched case-insensitively.
-pub const PORTABLE_MONITORING_MARKERS: &[&str] =
-    &["information_schema.", "__efmigrationshistory", "schema_migrations", "ar_internal_metadata", "django_migrations"];
+/// Relations and commands whose entire workload may be attributed to catalog inspection.
+/// Empty declarations leave every statement in the application workload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MonitoringProfile {
+    pub schemas: &'static [&'static str],
+    pub relations: &'static [&'static str],
+    pub relation_prefixes: &'static [&'static str],
+    pub bookkeeping_tables: &'static [&'static str],
+    pub statement_keywords: &'static [&'static str],
+    pub functions: &'static [&'static str],
+}
+
+impl MonitoringProfile {
+    pub const EMPTY: Self = Self {
+        schemas: &[],
+        relations: &[],
+        relation_prefixes: &[],
+        bookkeeping_tables: &[],
+        statement_keywords: &[],
+        functions: &[],
+    };
+
+    /// Standard metadata and framework migration tables shared by the built-in engines.
+    pub const PORTABLE: Self = Self {
+        schemas: &["information_schema"],
+        bookkeeping_tables: &[
+            "__efmigrationshistory",
+            "schema_migrations",
+            "ar_internal_metadata",
+            "django_migrations",
+        ],
+        relations: &[],
+        relation_prefixes: &[],
+        statement_keywords: &[],
+        functions: &[],
+    };
+}
 
 pub struct ReportingProfile {
     pub unavailable_wait_categories: Option<TextSpec>,
@@ -595,10 +629,7 @@ pub struct ReportingProfile {
     pub wait_log_category_gist: TextSpec,
     pub explain_aggregate_run_variation: bool,
     pub retains_statement_family_entries: bool,
-    pub monitoring_markers: &'static [&'static str],
-    pub monitoring_prefixes: &'static [&'static str],
-    pub monitoring_relation_prefix: Option<&'static str>,
-    pub unqualified_monitoring_relations: &'static [&'static str],
+    pub monitoring: MonitoringProfile,
 }
 
 #[derive(Clone, Copy)]
@@ -1639,20 +1670,12 @@ impl Profile {
         self.reporting.retains_statement_family_entries
     }
 
-    pub fn monitoring_markers(&self) -> &'static [&'static str] {
-        self.reporting.monitoring_markers
+    pub fn monitoring(&self) -> MonitoringProfile {
+        self.reporting.monitoring
     }
 
-    pub fn monitoring_prefixes(&self) -> &'static [&'static str] {
-        self.reporting.monitoring_prefixes
-    }
-
-    pub fn monitoring_relation_prefix(&self) -> Option<&'static str> {
-        self.reporting.monitoring_relation_prefix
-    }
-
-    pub fn unqualified_monitoring_relations(&self) -> &'static [&'static str] {
-        self.reporting.unqualified_monitoring_relations
+    pub fn is_monitoring_text(&self, text: &str) -> bool {
+        self.monitoring().classifies(text, self.grammar())
     }
 
     /// Whether this engine's connection policy accepts authentication kind `auth`. Deny by default.

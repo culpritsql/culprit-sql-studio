@@ -41,6 +41,7 @@ pub(crate) fn bind(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> Compila
 
 fn compilation_evidence(source: ResolvedSnapshot<'_>) -> Option<Compilers> {
     let snapshot = source.wire();
+    let profile = source.engine().spec();
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     let CapturedCompilations { read, source, cases } = captured_compilations(snapshot)?;
     if !source.is_some_and(|source| matches!(source.state, SourceState::Collected | SourceState::Partial)) {
@@ -52,7 +53,7 @@ fn compilation_evidence(source: ResolvedSnapshot<'_>) -> Option<Compilers> {
         .into_iter()
         .filter_map(|case| {
             let query = workload_query(snapshot, read, case.native)?;
-            if is_monitoring_query_for_check(query, plans) {
+            if is_monitoring_query_for_check(query, plans, profile) {
                 return None;
             }
             Some(CompilationReading {

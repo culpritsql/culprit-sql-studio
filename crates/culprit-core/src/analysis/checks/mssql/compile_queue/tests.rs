@@ -80,18 +80,7 @@ fn application_query(snapshot: &mut Snapshot) -> &mut QueryStat {
         .unwrap()
         .queries
         .iter_mut()
-        .find(|query| !{
-            let query: &crate::QueryStat = query;
-            let roster = query
-                .plan
-                .as_ref()
-                .map(|plan| culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap());
-            let plans = roster.as_ref().map(|r| crate::CheckEngines::Admitted(r).plans());
-            crate::analysis::support::check_monitoring_query(
-                query,
-                crate::analysis::support::check_query_plan(query, plans),
-            )
-        })
+        .find(|query| !crate::analysis::support::tests::monitored_plan(query))
         .unwrap()
 }
 

@@ -117,7 +117,7 @@ fn heavy_reads(
     crate::analysis::support::check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans)).any(
         |row| {
             let q = row.query;
-            !crate::analysis::support::check_monitoring_query(q, row.plan)
+            !crate::analysis::support::check_monitoring_query(q, row.plan, access.profile())
                 && first_verb(main_statement(&q.text)).is_some_and(|(_, verb)| verb == "select")
                 && query_impact(snapshot, &[q]).is_some_and(|i| {
                     i.share >= culprit_checks::plan_insights::MIN_SHARE

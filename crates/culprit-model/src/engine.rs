@@ -83,10 +83,7 @@ impl Engine {
             products: profile.products,
             read_unit: profile.reporting.statement_metrics.reads,
             read_per_run_key: profile.reporting.statement_metrics.reads_label,
-            monitoring_markers: profile.monitoring_markers(),
-            monitoring_prefixes: profile.monitoring_prefixes(),
-            monitoring_relation_prefix: profile.monitoring_relation_prefix(),
-            monitoring_relations: profile.unqualified_monitoring_relations(),
+            monitoring: profile.monitoring(),
         }
     }
 

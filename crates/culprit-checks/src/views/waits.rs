@@ -67,7 +67,6 @@ pub struct WaitsInput<'a, P, C, V, W, SW> {
     /// Only this view may supply statement text and handles for publication.
     pub display_workload: Option<&'a Workload<P, C, V, W>>,
     pub uptime_hours: Option<f64>,
-    pub is_monitoring: &'a dyn Fn(&str) -> bool,
     pub native_wait_mechanism: &'a dyn Fn(&str) -> Option<WaitMechanism>,
     pub query_handle: &'a QueryHandle<'a, QueryStat<P, C, V, W>>,
     pub pending_memory_grants: Option<f64>,
@@ -85,9 +84,9 @@ pub struct WaitBasis {
     pub total_ms: Option<f64>,
 }
 
-pub fn basis_from_scan(scan: &Scan<'_>, is_monitoring: impl Fn(&str) -> bool) -> Option<WaitBasis> {
+pub fn basis_from_scan(scan: &Scan<'_>) -> Option<WaitBasis> {
     let input = WaitInput::from_scan(scan);
-    let (scope, source) = input.scope_and_source(is_monitoring)?;
+    let (scope, source) = input.scope_and_source()?;
     Some(WaitBasis { scope, source, total_ms: input.total_ms() })
 }
 
@@ -115,10 +114,10 @@ impl<'s> WaitInput<'s> {
         wait_totals(self.waits.iter().map(|wait| (wait.measured_wait_ms(), wait.wait_class(), wait.wait_type()))).total
     }
 
-    pub fn scope_and_source(&self, is_monitoring: impl Fn(&str) -> bool) -> Option<(WaitScope, String)> {
+    pub fn scope_and_source(&self) -> Option<(WaitScope, String)> {
         let profile = self.engine.spec();
         let attributed = self.workload.is_some_and(|workload| {
-            app_queries_with_profile(&workload.queries, profile, is_monitoring)
+            app_queries_with_profile(&workload.queries, profile)
                 .any(|q| q.waits.iter().any(|wait| wait.measured_wait_ms().is_some_and(|ms| ms > 0.0)))
         });
         let server = profile.server_policy(self.server).ok()?;
@@ -142,7 +141,7 @@ pub fn explain<P, C, V, W: WaitReading, SW: WaitReading>(input: WaitsInput<'_, P
         uptime_hours: input.uptime_hours,
     };
     let queries_slice: &[QueryStat<P, C, V, W>] = input.workload.map_or(&[], |w| w.queries.as_slice());
-    let application_queries = || app_queries_with_profile(queries_slice, profile, |text| (input.is_monitoring)(text));
+    let application_queries = || app_queries_with_profile(queries_slice, profile);
     let has_attribution =
         application_queries().any(|q| q.waits.iter().any(|wait| wait.measured_wait_ms().is_some_and(|ms| ms > 0.0)));
     let (scope, source) = profile.wait_report_scope_and_source(period, has_attribution)?;

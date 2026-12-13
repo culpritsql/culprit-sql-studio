@@ -170,8 +170,7 @@ pub fn timeline_message<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVari
                 of = if slow_log_only(Some(workload)) { "slow_log" } else { "database" }
             );
             let app_queries: Vec<&QueryStat<P, C, V, W>> =
-                app_queries_with_profile(cx.snapshot.statements.queries(), cx.profile, cx.host.is_monitoring_text)
-                    .collect();
+                app_queries_with_profile(cx.snapshot.statements.queries(), cx.profile).collect();
             regression_timeline_message_with(
                 workload,
                 cx.snapshot.server.started_at.as_deref(),

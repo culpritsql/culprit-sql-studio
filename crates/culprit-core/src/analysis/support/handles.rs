@@ -42,51 +42,24 @@ pub(crate) fn check_query_plan<'a>(q: &'a QueryStat, plans: Option<CheckPlans<'_
     culprit_check_kit::statement_handle::check_query_plan_view(q, plans).map(PlanInput::from_view)
 }
 
-pub(crate) fn is_monitoring_query_for_check(q: &QueryStat, plans: CheckPlans<'_>) -> bool {
-    check_monitoring_query(q, check_query_plan(q, Some(plans)))
+pub(crate) fn is_monitoring_query_for_check(
+    q: &QueryStat,
+    plans: CheckPlans<'_>,
+    owner: &culprit_model::Profile,
+) -> bool {
+    check_monitoring_query(q, check_query_plan(q, Some(plans)), owner)
 }
 
-pub(crate) fn check_monitoring_query(q: &QueryStat, plan: Option<PlanInput<'_>>) -> bool {
-    plan.map_or_else(|| is_monitoring_text(&q.text), |plan| is_monitoring_query_in(q, plan))
+pub(crate) fn check_monitoring_query(
+    q: &QueryStat,
+    plan: Option<PlanInput<'_>>,
+    owner: &culprit_model::Profile,
+) -> bool {
+    plan.map_or_else(|| owner.is_monitoring_text(&q.text), |plan| is_monitoring_query_in(q, plan))
 }
 
 pub fn is_monitoring_query_in(q: &QueryStat, plan: PlanInput<'_>) -> bool {
-    culprit_check_kit::statement_handle::is_monitoring_query_view(q, plan.admitted_view(), is_monitoring_text)
-}
-
-// Cut 5: engine-owned catalog monitoring markers move onto each engine's Profile.
-/// Statements that read the server's own catalog and statistics (monitoring tools, audits, Culprit-like agents), in
-/// plain or digest form (MySQL digests quote names: `` `performance_schema` . `events_waits_current` ``).
-pub fn is_monitoring_text(text: &str) -> bool {
-    let t = text.to_ascii_lowercase().replace("` . `", ".").replace('`', "");
-    [
-        "sys.dm_",
-        "sys.query_store",
-        "query_store_",
-        "sys.objects",
-        "sys.columns",
-        "information_schema.",
-        "pg_catalog.",
-        "pg_stat_",
-        "performance_schema.",
-        " mysql.",
-        "(mysql.",
-        " sys.",
-        "(sys.",
-        // SQLite's catalog, and the bookkeeping tables frameworks read on every boot or migration.
-        "sqlite_master",
-        "sqlite_schema",
-        "sqlite_temp_master",
-        "pragma_",
-        "sqlite_version(",
-        "__efmigrationshistory",
-        "schema_migrations",
-        "ar_internal_metadata",
-        "django_migrations",
-    ]
-    .iter()
-    .any(|marker| t.contains(marker))
-        || t.trim_start().starts_with("pragma ")
+    plan.policy().is_monitoring_text(&q.text)
 }
 
 /// The application's queries in the snapshot, without monitoring and catalog statements.
@@ -108,7 +81,7 @@ pub(crate) fn indexed_app_queries<'a>(
     snapshot: &'a Snapshot,
     profile: &culprit_model::Profile,
 ) -> impl Iterator<Item = (usize, &'a QueryStat)> {
-    culprit_check_kit::statement_handle::indexed_app_queries(snapshot.queries(), profile, is_monitoring_text)
+    culprit_check_kit::statement_handle::indexed_app_queries(snapshot.queries(), profile)
 }
 
 /// "a read from Orders", "an UPDATE of Users" — a short handle for a query in titles.

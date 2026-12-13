@@ -529,10 +529,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mysql"), args: &[] },
     explain_aggregate_run_variation: false,
     retains_statement_family_entries: false,
-    monitoring_markers: PLAN_POLICY.monitoring_markers,
-    monitoring_prefixes: PLAN_POLICY.monitoring_prefixes,
-    monitoring_relation_prefix: PLAN_POLICY.monitoring_relation_prefix,
-    unqualified_monitoring_relations: PLAN_POLICY.monitoring_relations,
+    monitoring: PLAN_POLICY.monitoring,
 };
 
 pub static PROFILE: Profile = Profile {
@@ -561,10 +558,14 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     products: PRODUCTS,
     read_unit: ReadUnit::RowsExamined,
     read_per_run_key: key!("common.metric.rows_examined_per_run"),
-    monitoring_markers: &["performance_schema.", " mysql.", "(mysql.", " sys.", "(sys."],
-    monitoring_prefixes: &[],
-    monitoring_relation_prefix: None,
-    monitoring_relations: &[],
+    monitoring: culprit_model::MonitoringProfile {
+        schemas: &["information_schema", "performance_schema", "mysql", "sys"],
+        relations: &[],
+        relation_prefixes: &[],
+        bookkeeping_tables: culprit_model::MonitoringProfile::PORTABLE.bookkeeping_tables,
+        statement_keywords: &[],
+        functions: &[],
+    },
 };
 
 fn no_session_advice(_: &str) -> Option<String> {
