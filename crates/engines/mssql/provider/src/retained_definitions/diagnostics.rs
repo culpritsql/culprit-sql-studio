@@ -4,7 +4,13 @@ use culprit_model::Error;
 use culprit_protocol::CollectionStop;
 use serde_json::{Value, json};
 
-pub(super) fn report(stage: &str, row: &Rec, source_qualified: Option<bool>, error: &Error) {
+pub(super) fn report(stage: DecodeStage, row: &Rec, source_qualified: Option<bool>, error: &Error) {
+    let stage = match stage {
+        DecodeStage::Native => "native",
+        DecodeStage::StatementPayload => "statement-payload",
+        DecodeStage::PlanPayload => "plan-payload",
+        DecodeStage::Definition => "definition",
+    };
     eprintln!("owned retained decoder failure: {}", summary(stage, row, source_qualified, error));
 }
 fn summary(stage: &str, row: &Rec, source_qualified: Option<bool>, error: &Error) -> Value {

@@ -6,6 +6,7 @@ use crate::{
 };
 use culprit_model::native_counters::CounterNature;
 use culprit_mssql_knowledge::resources::native_fields::{MssqlNativeFieldKind, MssqlNativeFieldValue};
+use culprit_mssql_knowledge::resources::numa_nodes::NumaNodeRead;
 use culprit_protocol::SourceShutdown;
 pub(crate) fn layout(kind: MssqlNumaNodeKind) -> Vec<Rec> {
     crate::native_counter_fields::all_columns(kind.fields())
