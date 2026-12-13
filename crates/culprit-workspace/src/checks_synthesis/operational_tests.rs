@@ -107,16 +107,10 @@ fn mssql_database_base(
     base
 }
 
-#[tokio::test]
-async fn operational_log_space_capture_synthesizes_log_reuse_blocked_and_storage_capacity_in_gold() {
-    let source = mssql_database_base(
-        SnapshotDataset::Operational,
-        vec![StateSourceCoverage::collected(source_id::LOG_CAPACITY.into(), 1)],
-        1,
-    );
+fn database_log(source: &CollectionDescription) -> OperationalSpace {
     let db_name = source.target.database().unwrap().database.clone();
     let observed_at = source.observation.snapshot().unwrap().observed_until.clone();
-    let space = OperationalSpace {
+    OperationalSpace {
         kind: FileKind::Log,
         population: StoragePopulation::DatabaseTransactionLog,
         observed_at,
@@ -129,7 +123,72 @@ async fn operational_log_space_capture_synthesizes_log_reuse_blocked_and_storage
         growth_enabled: Some(false),
         reuse_wait: Some("ACTIVE_TRANSACTION".into()),
         parts: vec![],
+    }
+}
+
+#[tokio::test]
+async fn retained_capacity_and_reuse_link_only_the_establishing_allocation_in_either_order() {
+    use culprit_mssql::resources::space::{filegroup_name, log_name};
+    let source = mssql_database_base(
+        SnapshotDataset::Operational,
+        vec![
+            StateSourceCoverage::collected(source_id::LOG_CAPACITY.into(), 1),
+            StateSourceCoverage::collected(source_id::FILE_CAPACITY.into(), 2),
+        ],
+        3,
+    );
+    let log = database_log(&source);
+    let database = source.target.database().unwrap().database.as_str();
+    let data = |name: &str, used: &str| OperationalSpace {
+        kind: FileKind::Data,
+        population: StoragePopulation::WritableOnlineDataFilegroups,
+        native_name: Some(name.into()),
+        used_bytes: Some(used.into()),
+        reuse_wait: None,
+        ..log.clone()
     };
+    let record = |source: &str, key: &str, space| {
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            source,
+            key,
+            culprit_core::ObservationBody::OperationalSpace(space),
+        ))
+    };
+    let mut records = vec![
+        record(source_id::FILE_CAPACITY, "private-point-1", data("spare", "5000000")),
+        record(source_id::FILE_CAPACITY, "private-point-2", data("busy", "950000000")),
+        record(source_id::LOG_CAPACITY, "private-point-1", log),
+    ];
+    for log_position in [2, 0] {
+        let capture = seal_operational(source.clone(), records.clone()).await;
+        let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+        output.validate().unwrap();
+        let original = capture.verified_original().unwrap();
+        for (check, name, position) in [
+            ("log-reuse-blocked", log_name(database), log_position),
+            ("storage-capacity", log_name(database), log_position),
+            ("storage-capacity", filegroup_name(database, "busy"), 1),
+        ] {
+            let row = output
+                .findings
+                .iter()
+                .find(|row| row.finding.check == check && row.finding.subject.name == name)
+                .unwrap_or_else(|| panic!("missing {check} on {name}"));
+            assert_eq!(row.inputs, [original.reference(position).unwrap()], "{check} on {name}");
+            assert!(!serde_json::to_string(&row.finding).unwrap().contains("private-point-"));
+        }
+        records.reverse();
+    }
+}
+
+#[tokio::test]
+async fn operational_log_space_capture_synthesizes_log_reuse_blocked_and_storage_capacity_in_gold() {
+    let source = mssql_database_base(
+        SnapshotDataset::Operational,
+        vec![StateSourceCoverage::collected(source_id::LOG_CAPACITY.into(), 1)],
+        1,
+    );
+    let space = database_log(&source);
     let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
         source_id::LOG_CAPACITY,
         "database-transaction-log",
