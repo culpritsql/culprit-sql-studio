@@ -4,6 +4,7 @@
 use crate::analysis::plan_presentation::PlanInput;
 use crate::{CheckPlans, EngineAccess, Plan, QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::{Severity, t};
+use culprit_model::{i18n::ReportText, message};
 use culprit_plans::insights::{PlanInsight, PlanInsights};
 
 use crate::analysis::{indexes::*, support::*};
@@ -191,7 +192,7 @@ fn qualify_catalog_insight(
     {
         i.severity = Severity::Low;
         i.fix_sql = None;
-        i.fix = t!("view.plan_advice.index.definitions_unavailable");
+        i.fix = message!("view.plan_advice.index.definitions_unavailable").into();
         return;
     }
     let plan_spec = crate::engines::native_spec_for_id(input.policy().id);
@@ -218,7 +219,7 @@ fn qualify_catalog_insight(
     };
     let Some((schema, table, equality, inequality, mut include)) = request else {
         i.fix_sql = None;
-        i.fix = t!("view.plan_advice.index.predicate_unknown");
+        i.fix = message!("view.plan_advice.index.predicate_unknown").into();
         return;
     };
     let note = match engine {
@@ -247,13 +248,13 @@ fn qualify_catalog_insight(
     };
     if candidate.keys().is_empty() {
         i.fix_sql = None;
-        i.fix = t!("view.plan_advice.index.no_keys");
+        i.fix = message!("view.plan_advice.index.no_keys").into();
         return;
     }
     if table_gone(snapshot, &table, &[query]) {
         i.severity = Severity::Low;
         i.fix_sql = None;
-        i.fix = t!("view.plan_advice.index.table_gone");
+        i.fix = message!("view.plan_advice.index.table_gone").into();
         return;
     }
     let Some(access) = engine else { return };
@@ -267,15 +268,16 @@ fn qualify_catalog_insight(
             t!("view.plan_advice.index.matched_request", table = object)
         };
     }
-    // The fix's sentences, then what this scan adds to them.
+    // A recommendation qualified by this scan's catalog is display-only. Retained
+    // synthesis requires the portable plan's original, independently bound recipe.
     let mut fix = vec![fixed.fix.summary];
     i.fix_sql = fixed.fix.sql.as_ref().and_then(culprit_model::SuggestedSql::as_advice).cloned();
     fix.extend(note);
     if wide {
         fix.push(t!("view.plan_advice.index.wide_include"));
     }
-    i.fix = fix.join(" ");
-    i.verify = t!("view.plan_advice.index.verify");
+    i.fix = ReportText::display_only(fix.join(" "));
+    i.verify = message!("view.plan_advice.index.verify").into();
 }
 
 fn lookup_advice(
@@ -342,8 +344,8 @@ fn lookup_advice(
             i.fix_sql = widened.sql.as_ref().and_then(culprit_model::SuggestedSql::as_advice).cloned();
         }
     }
-    i.fix = fix.join(" ");
-    i.verify = t!("view.plan_advice.lookup.verify");
+    i.fix = ReportText::display_only(fix.join(" "));
+    i.verify = message!("view.plan_advice.lookup.verify").into();
 }
 
 #[cfg(test)]
