@@ -1,5 +1,8 @@
 //! Portable statistics findings from qualified catalog counts and admitted plan/workload witnesses.
 
+use crate::indexes::filter_groups::ScanCatalog;
+use culprit_check_kit::predicate_columns::predicate_columns;
+use culprit_check_kit::statement_handle::TableTarget;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
     Scan, ScoreBasis, Verdict, Wording, Words, evidence::Requirement, severity_score, statistics::StaleStatistics,
@@ -7,9 +10,35 @@ use culprit_check_kit::{
 use culprit_model::finding::{
     Actionability, Category, Confidence, FindingCause, FindingRole, QueryRef, Subject, SubjectKind,
 };
+use culprit_model::plan::{NodeKind, PortablePlan};
 use culprit_model::{
     Capability, CheckId, EngineOwners, FindingFacts, Fix, MetricKey, Result, Severity, Unit, format, key, t,
 };
+
+/// Only a full equality seek on a proven unique key has a cardinality independent
+/// of the named statistic. An absent, disabled or disputed definition proves nothing.
+pub fn only_unique_lookups(catalog: &impl ScanCatalog, plan: &PortablePlan, target: &TableTarget) -> bool {
+    let (schema, table) = target.schema_table();
+    let mut accesses = plan
+        .nodes()
+        .into_iter()
+        .filter(|node| node.names.relation.as_ref().is_some_and(|relation| target.matches_relation(relation)))
+        .peekable();
+    accesses.peek().is_some()
+        && accesses.all(|node| {
+            if node.kind != NodeKind::Seek {
+                return false;
+            }
+            let Some(name) = &node.names.index else { return false };
+            let Some((_, definition)) = catalog.named_index(schema, table, name.as_str()) else { return false };
+            let index = definition.index;
+            if !index.is_unique || index.is_disabled || index.columns.is_empty() {
+                return false;
+            }
+            let equality = predicate_columns(node.seek_predicate.as_deref().unwrap_or_default()).equality;
+            index.key_names().iter().all(|key| equality.iter().any(|column| column.eq_ignore_ascii_case(key)))
+        })
+}
 
 pub const CHANGES_SINCE_UPDATE: &str = key!("check.stale_stats.metric.changes");
 const MAX_TABLES: usize = 8;

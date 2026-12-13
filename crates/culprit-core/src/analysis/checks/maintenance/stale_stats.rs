@@ -2,7 +2,7 @@
 
 use super::{
     Capability, Category, CheckInfo, Finding, Severity, amount_severity_of, app_queries_in, first_verb, main_statement,
-    names_table, predicate_columns, query_impact, t,
+    query_impact, t,
 };
 use crate::QueryStat;
 use crate::SnapshotDraft as Snapshot;
@@ -83,13 +83,15 @@ fn saved_plans_referencing<'a>(
     table: &str,
     names: &[String],
 ) -> Vec<&'a QueryStat> {
+    let catalog = crate::analysis::indexes::IndexCatalogRows::from_snapshot(snapshot);
+    let target = crate::analysis::support::table_target(snapshot, schema, table);
     app_queries_in(snapshot, access)
         .filter(|q| crate::analysis::query_stopped(snapshot, q).is_none())
         .filter(|q| {
             let Some(plan) = crate::analysis::support::check_query_plan(q, Some(plans)).map(|p| p.wire()) else {
                 return false;
             };
-            !only_unique_lookups(snapshot, plan, schema, table)
+            !stale_statistics::only_unique_lookups(&catalog, plan.portable(), &target)
                 && plan_statistics(plan).into_iter().any(|s| {
                     s.schema.eq_ignore_ascii_case(schema)
                         && s.table.eq_ignore_ascii_case(table)
@@ -97,36 +99,6 @@ fn saved_plans_referencing<'a>(
                 })
         })
         .collect()
-}
-
-/// A full equality on a unique key finds at most one row independently of its statistics. The stored plan's list of
-/// statistics alone is no reason to refresh them for that access path.
-fn only_unique_lookups(
-    snapshot: &Snapshot,
-    plan: &culprit_portable_roster::BuiltinPlan,
-    schema: &str,
-    table: &str,
-) -> bool {
-    let nodes: Vec<_> = plan
-        .nodes()
-        .into_iter()
-        .filter(|n| n.object.as_deref().is_some_and(|o| names_table(o, schema, table)))
-        .collect();
-    !nodes.is_empty()
-        && nodes.iter().all(|n| {
-            if n.kind != culprit_model::plan::NodeKind::Seek {
-                return false;
-            }
-            let Some(index) = n.index.as_deref() else { return false };
-            let name = index.rsplit('.').next().unwrap_or(index).trim_matches(['[', ']', '"']);
-            let equality = predicate_columns(n.seek_predicate.as_deref().unwrap_or_default()).equality;
-            snapshot.indexes_on(schema, table).any(|i| {
-                i.is_unique
-                    && i.name.eq_ignore_ascii_case(name)
-                    && !i.columns.is_empty()
-                    && i.key_names().iter().all(|c| equality.iter().any(|e| e.eq_ignore_ascii_case(c)))
-            })
-        })
 }
 
 /// Whether statements that read `schema.table`, not the monitoring tools' and each a material share of database time
