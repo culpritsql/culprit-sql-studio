@@ -657,7 +657,7 @@ pub enum MssqlMetadataQueueCase {
     PermissionDenied,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum MysqlEventsCase {
     Disabled,
     Enabled,
