@@ -255,6 +255,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CachedPlanReport CachedPlanEntry CachedPlanLimit CachedPlanLimitation CachedPlanPayload
     ProviderReadKind ProviderReaderDisposition ProviderFactoryOutcome ProviderFactorySpan
     ProviderReadFailure
+    ReadWorkMetrics ReadWorkSummary
     HeadKind
 """.split())
 
@@ -276,7 +277,7 @@ CORE_REPLIES = frozenset({
 CONCRETE_SHADOWS = {
     "CollectionManifest": {
         "Request": "CollectionRequest", "Investigation": "DiagnosticInvestigationLineage",
-        "Description": "CollectionDescription", "ReadMetrics": "ReadWorkMetrics",
+        "Description": "CollectionDescription", "ReadMetrics": "ReadWorkMetrics<NativeSessionReadWork>",
     },
     "WarehouseArtifactRecord": {"Plan": "Plan", "WarehouseDefinitionArtifact<Plan>": "WarehouseDefinitionArtifact"},
     "WarehouseDefinitionArtifact": {"Plan": "Plan"},
