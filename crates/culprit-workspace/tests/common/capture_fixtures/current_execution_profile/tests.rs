@@ -101,7 +101,7 @@ fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cann
 #[test]
 fn answer_requires_exact_original_scope_capture_ordinal_native_point_and_input_clocks() {
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
-    for defect in ["scope", "clock", "ordinal", "body", "missing"] {
+    for defect in ["scope", "clock", "ordinal", "batch", "record", "body", "missing"] {
         let mut source = fixture.source.clone();
         let mut reference = fixture.reference.clone();
         let mut row = fixture.row.clone();
@@ -130,6 +130,8 @@ fn answer_requires_exact_original_scope_capture_ordinal_native_point_and_input_c
                 snapshot.observed_from = "2020-01-01T11:59:59Z".into();
             }
             "ordinal" => reference.row_ordinal = 1,
+            "batch" => row.batch_id = digest(b"other-activity-batch"),
+            "record" => row.record_id = None,
             "body" => {
                 let TelemetryRecord::Operational(culprit_core::Observation {
                     body:
