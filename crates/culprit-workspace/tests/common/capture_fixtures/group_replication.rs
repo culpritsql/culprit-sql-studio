@@ -4,6 +4,7 @@ use super::{
     MysqlGroupStatistics, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
     group_replication_context,
 };
+pub use crate::fixture_admission::cases::GroupReplicationCase;
 use culprit_core::telemetry::MysqlDataset;
 use culprit_core::telemetry::{
     MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE,
@@ -17,37 +18,7 @@ use culprit_model::{
 };
 use culprit_model::{ErrorCode, SourceState};
 use culprit_protocol::{CollectionTarget, SourcePartition};
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GroupReplicationCase {
-    Queued,
-    OnlineZero,
-    NativeNulls,
-    Recovering,
-    MemberError,
-    Unreachable,
-    Empty,
-    StatisticsDenied,
-    MembersDenied,
-    Disabled,
-    UnsupportedLayout,
-    Partial,
-}
-impl GroupReplicationCase {
-    pub const ALL: [Self; 12] = [
-        Self::Queued,
-        Self::OnlineZero,
-        Self::NativeNulls,
-        Self::Recovering,
-        Self::MemberError,
-        Self::Unreachable,
-        Self::Empty,
-        Self::StatisticsDenied,
-        Self::MembersDenied,
-        Self::Disabled,
-        Self::UnsupportedLayout,
-        Self::Partial,
-    ];
-}
+
 pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();
     let group = "aaaaaaaa-0000-4000-8000-000000000001";

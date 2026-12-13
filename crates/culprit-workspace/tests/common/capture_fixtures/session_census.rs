@@ -13,57 +13,7 @@ mod mysql;
 mod postgres;
 pub mod recent;
 
-#[derive(Clone, Copy, Debug)]
-pub enum SessionCensusCase {
-    Idle,
-    Dormant,
-    Mars,
-    Unknown,
-    Partial,
-    Unavailable,
-    Empty,
-    PostgresSharedLabels,
-    GroupedClients,
-    ContradictoryMars,
-    GroupUnknownTotals,
-    NativeSignedElapsed,
-    IdleConnection,
-    IdleConnectionMissing,
-    IdleConnectionScopeUnavailable,
-    IdleConnectionAmbiguous,
-    IdleConnectionVisibilityUnknown,
-    IdleConnectionVisibilityDenied,
-    PostgresWorker,
-    MysqlShared,
-    MysqlSwitched,
-    MysqlWorker,
-}
-impl SessionCensusCase {
-    pub const ALL: [Self; 22] = [
-        Self::Idle,
-        Self::Dormant,
-        Self::Mars,
-        Self::Unknown,
-        Self::Partial,
-        Self::Unavailable,
-        Self::Empty,
-        Self::PostgresSharedLabels,
-        Self::GroupedClients,
-        Self::ContradictoryMars,
-        Self::GroupUnknownTotals,
-        Self::NativeSignedElapsed,
-        Self::IdleConnection,
-        Self::IdleConnectionMissing,
-        Self::IdleConnectionScopeUnavailable,
-        Self::IdleConnectionAmbiguous,
-        Self::IdleConnectionVisibilityUnknown,
-        Self::IdleConnectionVisibilityDenied,
-        Self::PostgresWorker,
-        Self::MysqlShared,
-        Self::MysqlSwitched,
-        Self::MysqlWorker,
-    ];
-}
+pub use crate::fixture_admission::cases::SessionCensusCase;
 
 pub fn session_census_evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     if matches!(case, SessionCensusCase::PostgresSharedLabels | SessionCensusCase::PostgresWorker) {

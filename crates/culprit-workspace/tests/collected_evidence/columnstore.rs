@@ -1,8 +1,8 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::columnstore::columnstore_configuration_evidence_cases;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_workspace::capture_fixtures::assert_operational_capture;
-use culprit_workspace::capture_fixtures::columnstore::columnstore_configuration_evidence_cases;
 
 #[tokio::test]
 async fn persisted_columnstore_configuration_keeps_exact_original_native_scope_nullable_values_and_states() {

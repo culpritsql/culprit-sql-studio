@@ -1,16 +1,16 @@
 use super::*;
+use crate::capture_fixtures::jobs::jobs_evidence_cases;
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::capture_fixtures::jobs::jobs_evidence_cases;
 #[tokio::test]
 async fn jobs_reconstruct_from_the_existing_operational_projection_with_original_view_metadata_and_exact_facts() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (index, (source, records)) in jobs_evidence_cases()
         .into_iter()
-        .chain(culprit_workspace::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence_cases())
+        .chain(crate::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence_cases())
         .enumerate()
     {
-        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        let recovery = crate::capture_fixtures::Recovery::capture(
             "jobs:decode",
             catalog.digest(),
             source,

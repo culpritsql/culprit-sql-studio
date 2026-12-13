@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::table_temporal::TableTemporalCase;
 use crate::capture_fixtures::table_temporal::table_temporal_evidence;
 use culprit_core::telemetry::*;
+use culprit_mssql_portable::reports::catalog::TableTemporalReport;
 fn report(case: TableTemporalCase) -> TableTemporalReport {
     let (description, records) = table_temporal_evidence(case);
     let coverage = &description.observation.snapshot().unwrap().sources[0];

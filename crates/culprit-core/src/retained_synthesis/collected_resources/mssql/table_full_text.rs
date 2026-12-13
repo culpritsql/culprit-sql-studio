@@ -2,10 +2,11 @@
 use super::super::{
     CapturedOperationalRead, CapturedState, CollectionDescription, EvidenceCapture, Result, SnapshotDataset, invalid,
 };
+use crate::collected_resource_analysis::CollectedTableFullTextAnalysis;
 use crate::retained_synthesis::remap_integrity;
-use crate::{TableFullTextReport, collected_resource_analysis::CollectedTableFullTextAnalysis};
 use culprit_model::coverage::{StateSourceCoverage, read_outcome};
 use culprit_model::locate_error;
+use culprit_mssql_portable::reports::catalog::TableFullTextReport;
 
 pub fn table_full_text(capture: &EvidenceCapture) -> Result<CollectedTableFullTextAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Tables)?;

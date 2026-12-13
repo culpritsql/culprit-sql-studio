@@ -1,9 +1,9 @@
 use crate::adapter_conformance::adx::test_support::{Queries, Reply, returned};
+use crate::capture_fixtures::Recovery;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::plan::digest;
 use culprit_store_adx::catalog::SchemaCatalog;
-use culprit_workspace::capture_fixtures::Recovery;
 use culprit_workspace::collector::delivery::sink::TelemetrySink;
 use culprit_workspace::collector::delivery::sink::VerificationBudget;
 use culprit_workspace::collector::delivery::sink::verify;

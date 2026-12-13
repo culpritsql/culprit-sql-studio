@@ -1,10 +1,10 @@
 use super::*;
+use crate::capture_fixtures::group_replication::GroupReplicationCase;
+use crate::capture_fixtures::group_replication::group_replication_evidence;
 use culprit_core::Report;
 use culprit_model::{coverage::SourceState, identity::NativeIdentity};
 use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalSnapshotAnalysis;
-use culprit_workspace::capture_fixtures::group_replication::GroupReplicationCase;
-use culprit_workspace::capture_fixtures::group_replication::group_replication_evidence;
 
 async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
     let result = captured

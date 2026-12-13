@@ -34,6 +34,10 @@ PLANS = frozenset(name + ".ts" for name in """
 """.split())
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
+        DatabasePropertiesReport DatabasePropertyField IndexConfigurationEntry IndexConfigurationField
+        IndexedViewIndexEntry IndexedViewsReport MssqlCatalogAvailability MssqlIndexParentKind MssqlIndexUsage
+        MssqlIndexUsageCounters PartitionConfigurationEntry TableFullTextEntry TableFullTextReport
+        TableTemporalEntry TableTemporalField TableTemporalReport
         ExtendedEventsBatch ExtendedEventsFormat ImportedEventDeadlock ImportedEventLocation
         MssqlCatalogIndexColumn MssqlCurrentTableType MssqlCurrentTypeColumn MssqlCurrentTypeIndex
         MssqlCurrentTypeModule MssqlCurrentTypeParameter MssqlCurrentTypeSchema MssqlCurrentTypeSchemaStatus
@@ -274,7 +278,7 @@ def binding_owners():
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
             MssqlRecoveryEndpoint MssqlRedoRequest
-            TableFullTextEntry TableFullTextReport TableTemporalField TableTemporalEntry TableTemporalReport CacheEntryMemoryReport CacheEntryPopulationComparison CacheEntryRetainedChange CacheEntryMemoryExplanation CacheEntryContextDifference
+            CacheEntryMemoryReport CacheEntryPopulationComparison CacheEntryRetainedChange CacheEntryMemoryExplanation CacheEntryContextDifference
             RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
             ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState GrantStatementRelationship MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceIdentity TaskSpaceObservation TaskSpaceSnapshot
@@ -299,7 +303,7 @@ def binding_owners():
             MssqlDatabaseFile StorageFileSizeBasis
             OperationalSpace SpaceAllocation SpaceAllocationKind StoragePopulation PlanCacheUse
             NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
-            DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertiesReport DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyField DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
+            DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
             MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead
             MssqlFact
             CdcReport ChangeCaptureReports ChangeFeedReport
@@ -318,7 +322,7 @@ def binding_owners():
             DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn
             MssqlColumnstoreConfiguration MssqlDmlTrigger MssqlForeignKey MssqlForeignKeyAction MssqlForeignKeyColumn
             MssqlFullTextChangeTracking MssqlFullTextIndex MssqlIndexConfiguration MssqlIndexCounter MssqlIndexIdentity
-            MssqlIndexOperations MssqlIndexParentKind MssqlIndexSnapshot MssqlIndexUsage MssqlIndexUsageCounters
+            MssqlIndexOperations MssqlIndexSnapshot
             MssqlIndexedViewCatalog MssqlMissingIndexSnapshot MssqlPartitionBoundary MssqlPartitionCompression MssqlStatisticsSnapshot
             MssqlStoredIndexOptions MssqlTableFullText MssqlTableSizeSource MssqlTableSnapshot MssqlTableStorageConfiguration
             MssqlTableTemporalConfiguration
@@ -333,7 +337,7 @@ def binding_owners():
             ConfiguredLogRateEntry ConfiguredLogRateLimits ConfiguredLogRateRead ConfiguredLogRateReport ConfiguredLogRateScope
             HyperscaleLogComponent HyperscaleLogComponentEntry HyperscaleLogComponentReport
             ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
-            MssqlCatalogAvailability MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
+            MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
             MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope
             AvailabilityGroupContext AvailabilityReplicaContext AvailabilityReplicaSample GeoReplicationSample
             MssqlAzureReplicaState MssqlReplicaDatabaseProgress

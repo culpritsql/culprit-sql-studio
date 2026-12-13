@@ -16,16 +16,7 @@ use culprit_model::{
 };
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TempdbMetadataMemoryCase {
-    Reserved,
-    Disabled,
-    Unknown,
-    NativePartial,
-}
-impl TempdbMetadataMemoryCase {
-    pub const ALL: [Self; 4] = [Self::Reserved, Self::Disabled, Self::Unknown, Self::NativePartial];
-}
+pub use crate::fixture_admission::cases::TempdbMetadataMemoryCase;
 
 pub fn assert_tempdb_metadata_memory_capture(
     capture: &culprit_core::evidence::EvidenceCapture,

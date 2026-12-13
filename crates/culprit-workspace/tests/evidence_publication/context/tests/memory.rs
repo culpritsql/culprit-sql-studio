@@ -3,17 +3,11 @@ use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 
 #[tokio::test]
 async fn memory_focus_publication_retains_only_its_key_state_coverage_and_safe_immutable_owner_summary() {
-    let fixture = culprit_workspace::capture_fixtures::investigations::memory::request_memory_investigation_fixture();
-    let (source, records) =
-        culprit_workspace::capture_fixtures::investigations::memory::focused_request_memory_evidence();
+    let fixture = crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture();
+    let (source, records) = crate::capture_fixtures::investigations::memory::focused_request_memory_evidence();
     let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
-    let mut recovery = culprit_workspace::capture_fixtures::Recovery::capture(
-        "fixture:test",
-        catalog.digest(),
-        source.clone(),
-        records,
-        240_000,
-    );
+    let mut recovery =
+        crate::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), source.clone(), records, 240_000);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
@@ -44,17 +38,11 @@ async fn memory_focus_publication_retains_only_its_key_state_coverage_and_safe_i
 
 #[tokio::test]
 async fn a_different_structurally_valid_memory_question_cannot_borrow_the_sealed_owner_envelope() {
-    let fixture = culprit_workspace::capture_fixtures::investigations::memory::request_memory_investigation_fixture();
-    let (source, records) =
-        culprit_workspace::capture_fixtures::investigations::memory::focused_request_memory_evidence();
+    let fixture = crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture();
+    let (source, records) = crate::capture_fixtures::investigations::memory::focused_request_memory_evidence();
     let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
-    let mut recovery = culprit_workspace::capture_fixtures::Recovery::capture(
-        "fixture:test",
-        catalog.digest(),
-        source,
-        records,
-        240_000,
-    );
+    let mut recovery =
+        crate::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), source, records, 240_000);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
     let SourceObservation::Snapshot {
         header: None,

@@ -140,8 +140,8 @@ async fn delegated_window_is_source_free_and_returns_bound_continuation_and_unkn
 async fn window_without_workload_refuses_a_typed_excluded_blocking_context() {
     use culprit_core::telemetry::{ActivityFrameRow, TelemetryRecord};
     use culprit_protocol::DiagnosticCaptureRef;
-    use culprit_workspace::capture_fixtures::output_blocking::OutputBlockingCaseFixture;
-    use culprit_workspace::capture_fixtures::output_blocking::output_blocking_fixture;
+    use culprit_workspace::fixture_admission::cases::OutputBlockingCaseFixture;
+    use culprit_workspace::fixture_admission::recorded::output_blocking_fixture;
 
     let host = Host::new();
     let reader = reader(&host, false, false);

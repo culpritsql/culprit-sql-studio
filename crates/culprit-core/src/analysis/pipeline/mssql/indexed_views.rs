@@ -1,7 +1,9 @@
 //! Current catalog disclosure and independently authenticated originals remain separate.
 use super::admit_explanation;
 use crate::SnapshotDraft as Snapshot;
-pub(crate) fn explain(snapshot: &mut Snapshot) -> Vec<crate::IndexedViewsReport> {
+pub(crate) fn explain(
+    snapshot: &mut Snapshot,
+) -> Vec<culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport> {
     let mut reports = Vec::new();
     match crate::analysis::indexed_views::explain_snapshot(snapshot) {
         Ok(Some(report)) => reports.push(report),

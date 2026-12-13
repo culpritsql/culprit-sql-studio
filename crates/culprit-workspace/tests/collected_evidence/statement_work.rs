@@ -1,4 +1,7 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::statement_work::node_statement_work_evidence_cases;
+use crate::capture_fixtures::statement_work::statement_outcome_evidence_cases;
+use crate::capture_fixtures::statement_work::statement_work_evidence_cases;
 use culprit_core::telemetry::StatementCounterEvidence as _;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -15,9 +18,6 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, SourcePartition, StatementCounter, TelemetryStream};
-use culprit_workspace::capture_fixtures::statement_work::node_statement_work_evidence_cases;
-use culprit_workspace::capture_fixtures::statement_work::statement_outcome_evidence_cases;
-use culprit_workspace::capture_fixtures::statement_work::statement_work_evidence_cases;
 use culprit_workspace::collected_resources;
 
 fn observations(rows: &[TelemetryRecord]) -> Vec<&culprit_core::Observation> {

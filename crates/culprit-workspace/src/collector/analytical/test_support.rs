@@ -24,9 +24,6 @@ pub async fn released_spool(
     .expect("native completion did not release its spool owner")
 }
 
-use crate::capture_fixtures::{
-    investigations::investigation_fixture, source_partitions::replica_activity_evidence_cases,
-};
 use culprit_core::telemetry::*;
 mod local_capture;
 pub use local_capture::{
@@ -41,4 +38,3 @@ pub use qualification::{QualificationFixture, QualificationFixtureCase};
 
 /// Actual source captures retained by one fixture journal and the production canonical verifier.
 pub mod native_capture;
-pub mod store_conformance;

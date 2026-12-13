@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 #[tokio::test]
 async fn unresolved_native_rows_keep_physical_receipts_exact_counters_and_no_diagnostic_authority() {
-    let (source, records) = culprit_workspace::capture_fixtures::informational::informational_query_evidence();
+    let (source, records) = crate::capture_fixtures::informational::informational_query_evidence();
     let fixture = Fixture::new_for_streams(
         source.clone(),
         records.clone(),
@@ -28,7 +28,7 @@ async fn unresolved_native_rows_keep_physical_receipts_exact_counters_and_no_dia
         )
         .await
         .unwrap();
-    culprit_workspace::capture_fixtures::informational::assert_informational_capture(&captured, &source, &records);
+    crate::capture_fixtures::informational::assert_informational_capture(&captured, &source, &records);
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
     let schema = fixture.catalog.get(TelemetryStream::QueryRuntime).unwrap();
     let semantic = schema.columns().iter().position(|column| column.name == "RecordId").unwrap();
@@ -41,7 +41,7 @@ async fn unresolved_native_rows_keep_physical_receipts_exact_counters_and_no_dia
 
 #[tokio::test]
 async fn nullable_identity_coverage_counter_and_position_substitution_fail_original_projection_membership() {
-    let (source, records) = culprit_workspace::capture_fixtures::informational::informational_query_evidence();
+    let (source, records) = crate::capture_fixtures::informational::informational_query_evidence();
     let fixture = Fixture::new_for_stream(source, records, TelemetryStream::QueryRuntime).await;
     let schema = fixture.catalog.get(TelemetryStream::QueryRuntime).unwrap();
     for (field, value) in [
@@ -77,7 +77,7 @@ async fn nullable_identity_coverage_counter_and_position_substitution_fail_origi
 
 #[tokio::test]
 async fn missing_unidentified_body_remains_a_gap_with_original_count_and_no_recovery_open() {
-    let (source, records) = culprit_workspace::capture_fixtures::informational::informational_query_evidence();
+    let (source, records) = crate::capture_fixtures::informational::informational_query_evidence();
     let fixture = Fixture::new_for_stream(source, records, TelemetryStream::QueryRuntime).await;
     let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let rows = fixture.rows_for(TelemetryStream::QueryRuntime);

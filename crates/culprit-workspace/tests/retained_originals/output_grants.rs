@@ -1,8 +1,8 @@
+use crate::capture_fixtures::output_grant::{OutputGrantCase, output_grant_original, output_grant_result};
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_core::telemetry::{ExportedRecord, OutputGrantRetentionAnswer, TelemetryRecord};
 use culprit_model::plan::digest;
 use culprit_protocol::DiagnosticEvidenceRef;
-use culprit_workspace::capture_fixtures::output_grant::{OutputGrantCase, output_grant_original, output_grant_result};
 
 #[test]
 fn output_grants_require_each_original_ordinal_and_one_distinct_native_identity_per_reservation() {

@@ -1,6 +1,6 @@
 //! Controlled original MI history; this corpus executes no SQL and claims no live platform or cost proof.
 use super::{
-    CollectionDescription, ExportedRecord, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MssqlCatalogAvailability,
+    CollectionDescription, ExportedRecord, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
     MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
     ResourceSampleRecord, SourceObservation, TelemetryRecord,
 };
@@ -11,6 +11,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
 };
+use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -94,27 +95,8 @@ pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<Telem
     (source, vec![row])
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ManagedInstanceResourceCase {
-    Complete,
-    Partial,
-    Denied,
-    Unsupported,
-    NoRows,
-    NativeNull,
-    CpuUnsupported,
-}
-impl ManagedInstanceResourceCase {
-    pub const ALL: [Self; 7] = [
-        Self::Complete,
-        Self::Partial,
-        Self::Denied,
-        Self::Unsupported,
-        Self::NoRows,
-        Self::NativeNull,
-        Self::CpuUnsupported,
-    ];
-}
+pub use crate::fixture_admission::cases::ManagedInstanceResourceCase;
+
 pub fn managed_instance_resource_case(
     case: ManagedInstanceResourceCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {

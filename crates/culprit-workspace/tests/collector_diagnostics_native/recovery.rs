@@ -385,7 +385,7 @@ impl ArchivedCost {
         .unwrap();
         let store = Arc::new(FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap());
         let owner = store.acquire().await.unwrap();
-        let proof = culprit_workspace::capture_fixtures::investigations::investigation_fixture();
+        let proof = crate::capture_fixtures::investigations::investigation_fixture();
         let first = proof.record.record;
         let mut second = first.clone();
         let TelemetryRecord::Operational(observation) = &mut second else { panic!() };
@@ -512,7 +512,7 @@ async fn a_recovered_activity_parent_can_be_pinned_without_becoming_consumed_or_
     );
     assert_eq!(cold.harness.outbox.status(10, None).await.unwrap().captures, 0);
     let episode = &cold.checkpoint.episodes[0];
-    let mut intent = culprit_workspace::capture_fixtures::investigations::investigation_fixture().intent;
+    let mut intent = crate::capture_fixtures::investigations::investigation_fixture().intent;
     intent.focus = cold.focus.clone().into();
     intent.episode_id = episode.id.clone();
     intent.episode_revision = episode.revision.clone();

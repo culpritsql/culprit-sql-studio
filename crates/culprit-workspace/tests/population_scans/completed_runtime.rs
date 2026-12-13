@@ -1,6 +1,7 @@
 //! Synthetic native rows pass through the real capture, Outbox, scan and report owners; no database is contacted.
 
 use super::*;
+use crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases;
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{CompletedSpillState, telemetry::*};
@@ -19,7 +20,6 @@ use culprit_protocol::{
     TelemetryRange, TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
 };
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_workspace::capture_fixtures::cached_runtime::cached_runtime_evidence_cases;
 use culprit_workspace::collector::capture;
 use culprit_workspace::collector::capture::SourceFactory;
 use culprit_workspace::collector::outbox::CompletedCaptureBudget;
@@ -662,7 +662,7 @@ async fn ordinary_scans_do_not_read_or_attach_existing_local_captures() {
 
 #[tokio::test]
 async fn captured_evidence_rejects_unadmitted_or_mismatched_engine_before_opening_provider() {
-    use culprit_workspace::capture_fixtures::{
+    use crate::capture_fixtures::{
         full_text_populations::{FullTextPopulationCase, full_text_population_evidence},
         galera::{GaleraCase, galera_evidence},
         group_replication::{GroupReplicationCase, group_replication_evidence},

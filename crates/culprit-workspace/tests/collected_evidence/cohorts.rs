@@ -1,10 +1,10 @@
 use super::*;
+use crate::capture_fixtures::query_cohorts::QueryCohortCase;
+use crate::capture_fixtures::query_cohorts::assert_query_cohort_capture;
+use crate::capture_fixtures::query_cohorts::query_cohort_evidence;
 use culprit_core::collected_analysis::CollectedQueryAnalysis;
 use culprit_model::finding::{Actionability, FindingRuntimeVariation};
 use culprit_model::{derived_diagnosis::CollectedAnalysisLimit, waits::WaitClass};
-use culprit_workspace::capture_fixtures::query_cohorts::QueryCohortCase;
-use culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture;
-use culprit_workspace::capture_fixtures::query_cohorts::query_cohort_evidence;
 
 async fn analyze_case(case: QueryCohortCase) -> CollectedQueryAnalysis {
     let (source, records) = query_cohort_evidence(case);

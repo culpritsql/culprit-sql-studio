@@ -1,0 +1,352 @@
+//! Keep the CLI and MCP corpus reproducible from Workspace's native builders.
+//! Re-record explicitly with CULPRIT_UPDATE_FRONT_DOOR_CAPTURES=1 and this test.
+use crate::capture_fixtures as native;
+use culprit_workspace::fixture_admission::{
+    cases::*,
+    recorded::{
+        self, CAPTURES, CompilationDefinitionCase, MaintenanceBlockingFixture, OutputBlockingFixture,
+        PageServerReadCase,
+    },
+};
+use flate2::{Compression, GzBuilder};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::value::{RawValue, to_raw_value};
+use std::{collections::BTreeMap, fmt::Debug};
+
+#[derive(Default)]
+struct Corpus(BTreeMap<String, Box<RawValue>>);
+
+impl Corpus {
+    fn add<T: Serialize + DeserializeOwned>(&mut self, key: impl Into<String>, value: T) {
+        let key = key.into();
+        let data = to_raw_value(&value).unwrap_or_else(|error| panic!("could not serialize {key}: {error}"));
+        serde_json::from_str::<T>(data.get()).unwrap_or_else(|error| panic!("could not replay {key}: {error}"));
+        assert!(self.0.insert(key.clone(), data).is_none(), "duplicate capture {key}");
+    }
+    fn cases<C: Copy + Debug, T: Serialize + DeserializeOwned>(
+        &mut self,
+        key: &str,
+        cases: impl IntoIterator<Item = C>,
+        build: impl Fn(C) -> T,
+    ) {
+        for case in cases {
+            self.add(format!("{key}-{case:?}"), build(case));
+        }
+    }
+
+    fn write(&self) {
+        let mut dest = GzBuilder::new().mtime(0).write(Vec::new(), Compression::best());
+        serde_json::to_writer(&mut dest, &self.0).unwrap();
+        std::fs::write(CAPTURES, dest.finish().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn front_door_inputs_match_native_builders() {
+    let mut inputs = Corpus::default();
+    named_cases(&mut inputs);
+    single_inputs(&mut inputs);
+    if std::env::var("CULPRIT_UPDATE_FRONT_DOOR_CAPTURES").as_deref() == Ok("1") {
+        inputs.write();
+    }
+    let recorded = recorded::read_originals();
+    assert_eq!(recorded.keys().collect::<Vec<_>>(), inputs.0.keys().collect::<Vec<_>>());
+    for (name, original) in inputs.0 {
+        assert!(recorded[&name].get() == original.get(), "recorded front-door capture changed: {name}");
+    }
+}
+
+fn named_cases(inputs: &mut Corpus) {
+    inputs.cases("backup_history_evidence", BackupHistoryCase::ALL, native::backup_history::backup_history_evidence);
+    inputs.cases(
+        "blocking_evidence",
+        [
+            BlockingCase::Matched,
+            BlockingCase::UnverifiedOriginal,
+            BlockingCase::IdleOwner,
+            BlockingCase::PreparedOwner,
+            BlockingCase::HiddenOwner,
+        ],
+        native::blocking::blocking_evidence,
+    );
+    inputs.cases("cdc_evidence", CdcCase::ALL, native::cdc::cdc_evidence);
+    inputs.cases("change_feed_evidence", ChangeFeedCase::ALL, native::change_feed::change_feed_evidence);
+    inputs.cases(
+        "columnstore_rowgroup_evidence",
+        ColumnstoreRowgroupCase::ALL,
+        native::columnstore_rowgroups::columnstore_rowgroup_evidence,
+    );
+    inputs.cases(
+        "database_properties_evidence",
+        [DatabasePropertiesCase::Exact, DatabasePropertiesCase::NativePartial, DatabasePropertiesCase::Denied],
+        native::database_properties::database_properties_evidence,
+    );
+    inputs.cases(
+        "full_text_population_evidence",
+        FullTextPopulationCase::ALL,
+        native::full_text_populations::full_text_population_evidence,
+    );
+    inputs.cases("galera_evidence", GaleraCase::ALL, native::galera::galera_evidence);
+    inputs.cases("grant_output_evidence", GrantOutputCase::ALL, native::grant_output::grant_output_evidence);
+    inputs.cases(
+        "group_replication_evidence",
+        GroupReplicationCase::ALL,
+        native::group_replication::group_replication_evidence,
+    );
+    inputs.cases(
+        "index_configuration_evidence",
+        [
+            IndexConfigurationCase::Mixed,
+            IndexConfigurationCase::Heap,
+            IndexConfigurationCase::NativeNulls,
+            IndexConfigurationCase::UnavailableColumn,
+        ],
+        native::index_configuration::index_configuration_evidence,
+    );
+    inputs.cases("indexed_views_evidence", IndexedViewsCase::ALL, native::indexed_views::indexed_views_evidence);
+    inputs.cases(
+        "instance_resource_cpu_evidence",
+        ProcessCpuCase::ALL,
+        native::instance_resources::instance_resource_cpu_evidence,
+    );
+    inputs.cases(
+        "instance_resource_evidence",
+        InstanceResourceCase::ALL,
+        native::instance_resources::instance_resource_evidence,
+    );
+    inputs.cases(
+        "process_cpu_interval_evidence",
+        ProcessCpuIntervalCase::ALL,
+        native::instance_resources::process_cpu_profile::process_cpu_interval_evidence,
+    );
+    inputs.cases(
+        "instance_resource_scheduler_evidence",
+        SchedulerCase::ALL,
+        native::instance_resources::schedulers::instance_resource_scheduler_evidence,
+    );
+    inputs.cases("jobs_evidence", [JobsCase::Failed], native::jobs::jobs_evidence);
+    inputs.cases("maintenance_blocking_evidence", [MaintenanceBlockingCase::Matched], |case| {
+        let sample = native::maintenance_blocking::maintenance_blocking_evidence(case);
+        MaintenanceBlockingFixture {
+            maintenance_source: sample.maintenance_source,
+            maintenance_rows: sample.maintenance_rows,
+            blocking_source: sample.blocking_source,
+            blocking_rows: sample.blocking_rows,
+        }
+    });
+    inputs.cases(
+        "managed_instance_resource_case",
+        ManagedInstanceResourceCase::ALL,
+        native::managed_instance_resources::managed_instance_resource_case,
+    );
+    inputs.cases(
+        "memory_clerk_evidence",
+        [MemoryClerkCase::SharedInstance],
+        native::memory_clerks::memory_clerk_evidence,
+    );
+    inputs.cases(
+        "metadata_queue_evidence",
+        [MetadataQueueCase::Observed],
+        native::metadata_queue::metadata_queue_evidence,
+    );
+    inputs.cases(
+        "mssql_agent_jobs_evidence",
+        [MssqlAgentJobsCase::Failed],
+        native::mssql_agent_jobs::mssql_agent_jobs_evidence,
+    );
+    inputs.cases(
+        "mssql_metadata_queue_evidence",
+        [MssqlMetadataQueueCase::RunningHolder],
+        native::mssql_metadata_queue::mssql_metadata_queue_evidence,
+    );
+    inputs.cases("mysql_events_evidence", [MysqlEventsCase::Enabled], native::mysql_events::mysql_events_evidence);
+    inputs.cases(
+        "metadata_lock_context_evidence",
+        [MetadataLockContextCase::Mysql, MetadataLockContextCase::Mariadb, MetadataLockContextCase::Prefix],
+        native::mysql_metadata_context::metadata_lock_context_evidence,
+    );
+    inputs.cases("numa_node_evidence", [NumaNodeCase::PartialMemory], native::numa_nodes::numa_node_evidence);
+    inputs.cases("output_blocking_fixture", [OutputBlockingCaseFixture::Mssql], |case| {
+        let sample = native::output_blocking::output_blocking_fixture(case);
+        OutputBlockingFixture {
+            original_source: sample.original_source,
+            original: sample.original,
+            episode: sample.episode,
+            source: sample.source,
+            records: sample.records,
+        }
+    });
+    inputs.cases(
+        "database_performance_counter_evidence",
+        DatabasePerformanceCounterCase::ALL,
+        native::performance_counters::database::database_performance_counter_evidence,
+    );
+    inputs.cases(
+        "performance_counter_evidence",
+        [PerformanceCounterCase::Exact, PerformanceCounterCase::NativePartial, PerformanceCounterCase::Denied],
+        native::performance_counters::performance_counter_evidence,
+    );
+    inputs.cases(
+        "resource_governor_counter_evidence",
+        ResourceGovernorCounterCase::ALL,
+        native::performance_counters::resource_governor::resource_governor_counter_evidence,
+    );
+    inputs.cases("pool_settings_evidence", PoolSettingsCase::ALL, native::pool_settings::pool_settings_evidence);
+    inputs.cases(
+        "query_cohort_evidence",
+        [QueryCohortCase::PlanVariation],
+        native::query_cohorts::query_cohort_evidence,
+    );
+    inputs.cases(
+        "replication_evidence",
+        [
+            ReplicationCase::MssqlHyperscale,
+            ReplicationCase::MssqlHyperscaleNulls,
+            ReplicationCase::MssqlHyperscalePartial,
+            ReplicationCase::MssqlHyperscaleUnavailable,
+            ReplicationCase::MssqlAzureLocalState,
+            ReplicationCase::MssqlAzureLocalNulls,
+            ReplicationCase::MssqlAzureLocalUnavailable,
+            ReplicationCase::MssqlAzureLocalAndTopology,
+        ],
+        native::replication::replication_evidence,
+    );
+    inputs.cases(
+        "recent_client_evidence",
+        RecentClientCase::ALL,
+        native::session_census::recent::recent_client_evidence,
+    );
+    inputs.cases("session_census_evidence", SessionCensusCase::ALL, native::session_census::session_census_evidence);
+    inputs.cases(
+        "storage_evidence",
+        [
+            StorageCase::Exact,
+            StorageCase::FileCensusPartial,
+            StorageCase::FileCensusDenied,
+            StorageCase::FileCensusLogDenied,
+            StorageCase::FileCensusLarge,
+        ],
+        native::storage::storage_evidence,
+    );
+    inputs.cases(
+        "suspect_page_history_evidence",
+        SuspectPageHistoryCase::ALL,
+        native::suspect_pages::suspect_page_history_evidence,
+    );
+    inputs.cases(
+        "suspect_page_history_section",
+        SuspectPageHistoryCase::ALL,
+        native::suspect_pages::suspect_page_history_section,
+    );
+    inputs.cases(
+        "table_full_text_evidence",
+        [TableFullTextCase::Enabled],
+        native::table_full_text::table_full_text_evidence,
+    );
+    inputs.cases("table_memory_evidence", TableMemoryCase::ALL, native::table_memory::table_memory_evidence);
+    inputs.cases("table_temporal_evidence", TableTemporalCase::ALL, native::table_temporal::table_temporal_evidence);
+    inputs.cases(
+        "tempdb_metadata_memory_evidence",
+        TempdbMetadataMemoryCase::ALL,
+        native::tempdb_metadata_memory::tempdb_metadata_memory_evidence,
+    );
+    inputs.cases(
+        "pool_wait_counter_evidence",
+        PoolWaitCounterCase::ALL,
+        native::wait_counters::pool_wait_counter_evidence,
+    );
+    inputs.cases("wait_counter_evidence", [WaitCounterCase::Exact], native::wait_counters::wait_counter_evidence);
+}
+
+fn single_inputs(inputs: &mut Corpus) {
+    inputs.add("activity_original", native::activity::activity_evidence_cases().remove(0));
+    inputs.add("blocking_evidence_cases", native::blocking::blocking_evidence_cases());
+    inputs.add("blocking_evidence_with_backend_context", native::blocking::blocking_evidence_with_backend_context());
+    inputs.add(
+        "compilation_definition_evidence_cases",
+        native::compilation_definitions::compilation_definition_evidence_cases()
+            .into_iter()
+            .filter(|case| matches!(case.name, "matched" | "native_large_count"))
+            .map(|case| CompilationDefinitionCase {
+                name: case.name.into(),
+                current: case.current,
+                definitions: case.definitions,
+            })
+            .collect::<Vec<_>>(),
+    );
+    inputs.add(
+        "configured_log_rate_original",
+        native::configured_log_rates::configured_log_rate_evidence_cases().remove(0),
+    );
+    inputs
+        .add("connection_outcome_original", native::connection_outcomes::connection_outcome_evidence_cases().remove(0));
+    inputs.add(
+        "current_request_work_evidence_cases",
+        native::current_request_work::current_request_work_evidence_cases(),
+    );
+    inputs.add(
+        "mssql_current_work_evidence_cases",
+        native::current_request_work::mssql::mssql_current_work_evidence_cases(),
+    );
+    inputs.add("derived_diagnosis_output", native::derived_diagnoses::derived_diagnosis_output(false, false));
+    inputs.add("diagnostic_original", native::diagnostics::diagnostic_evidence_cases().remove(0));
+    inputs.add(
+        "hyperscale_log_component_evidence_cases",
+        native::hyperscale_log_components::hyperscale_log_component_evidence_cases(),
+    );
+    inputs.add("focused_request_memory_evidence", native::investigations::memory::focused_request_memory_evidence());
+    inputs.add("jobs_original", native::jobs::jobs_evidence_cases().remove(0));
+    inputs.add(
+        "maintenance_progress_original",
+        native::maintenance_progress::maintenance_progress_evidence_cases().remove(0),
+    );
+    inputs.add("mysql_events_evidence_cases", native::mysql_events::mysql_events_evidence_cases());
+    inputs.add("native_failure_evidence_cases", native::native_failures::native_failure_evidence_cases());
+    inputs.add("object_definition_evidence_cases", native::object_definitions::object_definition_evidence_cases());
+    inputs.add(
+        "object_definition_retained_input_evidence",
+        native::object_definitions::object_definition_retained_input_evidence(),
+    );
+    inputs.add("memory_failure_evidence", native::observations::memory_failure_evidence());
+    inputs.add(
+        "page_server_read_evidence_cases",
+        native::page_server_reads::page_server_read_evidence_cases()
+            .into_iter()
+            .filter(|case| {
+                matches!(
+                    case.name,
+                    "native_fragment"
+                        | "empty"
+                        | "columns_unavailable"
+                        | "separate_fragments"
+                        | "single_fragment_with_definitions"
+                )
+            })
+            .map(|case| PageServerReadCase { name: case.name.into(), source: case.source, records: case.records })
+            .collect::<Vec<_>>(),
+    );
+    inputs.add("page_wait_evidence_cases", native::page_waits::page_wait_evidence_cases());
+    inputs.add("runtime_fragment_with_missing_mean", native::queries::query_runtime_fragment_evidence(true));
+    inputs.add("query_wait_fragment_evidence", native::queries::query_wait_fragment_evidence());
+    inputs.add("query_compilation_evidence", native::query_compilation_evidence());
+    inputs.add("replication_original", native::replication::replication_evidence_cases().remove(0));
+    inputs.add("request_memory_evidence_cases", native::request_memory::request_memory_evidence_cases());
+    inputs.add("reservation_demand_evidence_cases", native::request_memory::reservation_demand_evidence_cases());
+    inputs.add("session_memory_original", native::session_memory::session_memory_evidence_cases().remove(0));
+    inputs.add("replica_activity_original", native::source_partitions::replica_activity_evidence_cases().remove(0));
+    inputs.add("statement_outcome_original", native::statement_work::statement_outcome_evidence_cases().remove(0));
+    inputs.add("statement_work_original", native::statement_work::statement_work_evidence_cases().remove(0));
+    inputs.add("task_space_evidence_cases", native::task_space::task_space_evidence_cases());
+    inputs.add(
+        "recorded_spills",
+        native::completed_spills::completed_spill_evidence_cases()
+            .into_iter()
+            .find(|case| case.name == "recorded_spills")
+            .unwrap()
+            .runtime,
+    );
+    inputs.add("native_source_overhead_read_metrics", native::source_overhead::native_source_overhead_read_metrics());
+    let original = native::investigations::investigation_fixture();
+    let receipt = original.intent.qualification.measured().expect("measured fixture").clone();
+    inputs.add("qualification", (original.source, original.record.record, receipt));
+}

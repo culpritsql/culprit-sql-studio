@@ -1,4 +1,6 @@
 use super::*;
+use crate::capture_fixtures::query_populations::query_population_evidence;
+use crate::capture_fixtures::query_populations::query_population_evidence_cases;
 use culprit_core::collected_analysis::{CollectedQueryAnalysis, CollectedQueryAnalysisResult};
 use culprit_model::derived_diagnosis::CollectedQueryPopulation;
 use culprit_model::{
@@ -10,8 +12,6 @@ use culprit_model::{
 use culprit_protocol::{
     QueryExecutionPopulation, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, TelemetryStream,
 };
-use culprit_workspace::capture_fixtures::query_populations::query_population_evidence;
-use culprit_workspace::capture_fixtures::query_populations::query_population_evidence_cases;
 
 fn identities(source: &CollectionDescription) -> Vec<NativeIdentity> {
     source

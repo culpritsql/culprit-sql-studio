@@ -3,13 +3,7 @@
 //! CollectorHealth readiness/freshness safety invariants. Runs in normal `cargo test` without I/O.
 
 use super::*;
-use culprit_model::identity::SharedResourceKind;
-use culprit_portable_roster::engine_ids;
-use culprit_protocol::{
-    CollectionBudget, CollectionStatus, CollectionSubject, DeliveryBacklog, FleetCollectionEvent, FleetWork,
-    OutboxLimits, TelemetryStream, collector_fleet::ActivityPolicy,
-};
-use culprit_workspace::capture_fixtures::{
+use crate::capture_fixtures::{
     Recovery,
     activity::activity_evidence_cases,
     database_properties::{DatabasePropertiesCase, database_properties_evidence},
@@ -21,6 +15,12 @@ use culprit_workspace::capture_fixtures::{
     session_census::recent::{RecentClientCase, recent_client_evidence},
     storage::{StorageCase, storage_evidence},
     wait_counters::{WaitCounterCase, wait_counter_evidence},
+};
+use culprit_model::identity::SharedResourceKind;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, DeliveryBacklog, FleetCollectionEvent, FleetWork,
+    OutboxLimits, TelemetryStream, collector_fleet::ActivityPolicy,
 };
 use std::collections::{BTreeMap, BTreeSet};
 

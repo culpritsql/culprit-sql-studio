@@ -1,5 +1,6 @@
 use crate::telemetry::*;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage};
 fn view() -> MssqlIndexSnapshot {
     MssqlIndexSnapshot {
         parent_kind: MssqlIndexParentKind::IndexedView,

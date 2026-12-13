@@ -1,11 +1,11 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::index_configuration::IndexConfigurationCase;
+use crate::capture_fixtures::index_configuration::index_configuration_evidence;
+use crate::capture_fixtures::table_full_text::assert_table_metadata_capture;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::coverage::SourceState;
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::capture_fixtures::index_configuration::IndexConfigurationCase;
-use culprit_workspace::capture_fixtures::index_configuration::index_configuration_evidence;
-use culprit_workspace::capture_fixtures::table_full_text::assert_table_metadata_capture;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
 #[tokio::test]

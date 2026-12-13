@@ -30,6 +30,7 @@ mod collector_outbox_manifest;
 #[cfg(feature = "adapter-conformance")]
 mod collector_outbox_recovery;
 mod common;
+pub use common::capture_fixtures;
 mod connection_security;
 mod dashboard;
 mod demo_sidecars;
@@ -55,6 +56,7 @@ mod population_scans;
 mod provenance;
 #[cfg(any(feature = "mssql", feature = "postgres", feature = "mysql"))]
 mod provider_reads;
+mod recorded_captures;
 mod retained_originals;
 mod retained_synthesis;
 mod services;

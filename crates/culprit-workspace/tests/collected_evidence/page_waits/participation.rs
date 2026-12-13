@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::activity::activity_evidence_cases;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::{PageWaitActivityEvidence, PageWaitBlockingIssue};
 use culprit_model::{
@@ -13,7 +14,6 @@ use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition,
     TelemetryStream, UnknownWaitOwner,
 };
-use culprit_workspace::capture_fixtures::activity::activity_evidence_cases;
 
 const PARENT_SEQUENCE: u64 = 910_001;
 const PAGE_SEQUENCE: u64 = 910_002;
@@ -137,11 +137,10 @@ fn local_partition() -> SourcePartition {
 fn owner_context(index: u32) -> ActivityObservation {
     let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
-    let mut owner =
-        culprit_workspace::capture_fixtures::activity::activity_observation(DefinitionPayload::sql_with_grammar(
-            "UPDATE dbo.original_owner_context_canary SET field = 17 WHERE field = 19",
-            mssql_payload_owner.grammar(),
-        ));
+    let mut owner = crate::capture_fixtures::activity::activity_observation(DefinitionPayload::sql_with_grammar(
+        "UPDATE dbo.original_owner_context_canary SET field = 17 WHERE field = 19",
+        mssql_payload_owner.grammar(),
+    ));
     owner.key.session = NativeActivityIdentity { id: "57".into(), generation: "original-owner-login".into() };
     owner.key.request =
         Some(NativeActivityIdentity { id: index.to_string(), generation: format!("original-owner-request-{index}") });

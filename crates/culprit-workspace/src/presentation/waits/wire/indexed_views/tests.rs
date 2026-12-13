@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::indexed_views::IndexedViewsCase;
 use crate::capture_fixtures::indexed_views::indexed_views_evidence;
+use crate::reports::mssql::IndexedViewsReport;
 use culprit_core::telemetry::*;
 fn report(case: IndexedViewsCase) -> IndexedViewsReport {
     let (description, records) = indexed_views_evidence(case);

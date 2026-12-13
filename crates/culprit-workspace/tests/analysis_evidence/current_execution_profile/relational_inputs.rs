@@ -1,8 +1,8 @@
 use super::*;
+use crate::capture_fixtures::current_execution_profile::relational_work::ExecutionRelationalCase as Case;
+use crate::capture_fixtures::current_execution_profile::relational_work::current_execution_profile_relational_fixture;
 use culprit_model::t;
 use culprit_protocol::SourcePartition;
-use culprit_workspace::capture_fixtures::current_execution_profile::relational_work::ExecutionRelationalCase as Case;
-use culprit_workspace::capture_fixtures::current_execution_profile::relational_work::current_execution_profile_relational_fixture;
 #[test]
 fn serial_tvp_and_table_variable_use_same_execution_counts_with_conditional_action_and_no_cause_verdict() {
     for case in [Case::TableValuedParameter, Case::LocalTableVariable, Case::Spill] {

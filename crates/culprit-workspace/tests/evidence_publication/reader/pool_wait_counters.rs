@@ -3,9 +3,9 @@ use super::*;
 async fn curated_wait_context_cannot_replace_the_original_pool_authority_and_all_native_rows_reconstruct_exactly() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    for case in culprit_workspace::capture_fixtures::wait_counters::PoolWaitCounterCase::ALL {
-        let (source, records) = culprit_workspace::capture_fixtures::wait_counters::pool_wait_counter_evidence(case);
-        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+    for case in crate::capture_fixtures::wait_counters::PoolWaitCounterCase::ALL {
+        let (source, records) = crate::capture_fixtures::wait_counters::pool_wait_counter_evidence(case);
+        let recovery = crate::capture_fixtures::Recovery::capture(
             "fixture:pool-waits",
             catalog.digest(),
             source.clone(),

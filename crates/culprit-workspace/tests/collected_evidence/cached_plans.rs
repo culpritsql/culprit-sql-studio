@@ -1,4 +1,9 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::object_definitions::bound_joins::object_definition_bound_join_evidence;
+use crate::capture_fixtures::object_definitions::object_definition_evidence_cases;
+use crate::capture_fixtures::object_definitions::object_definition_hydration_evidence;
+use crate::capture_fixtures::object_definitions::object_definition_retained_input_evidence;
+use crate::capture_fixtures::observations::memory_failure_evidence;
 use culprit_core::{CachedPlanIdentity, CachedPlanLimit, CachedPlanPayload, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -15,11 +20,6 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
-use culprit_workspace::capture_fixtures::object_definitions::bound_joins::object_definition_bound_join_evidence;
-use culprit_workspace::capture_fixtures::object_definitions::object_definition_evidence_cases;
-use culprit_workspace::capture_fixtures::object_definitions::object_definition_hydration_evidence;
-use culprit_workspace::capture_fixtures::object_definitions::object_definition_retained_input_evidence;
-use culprit_workspace::capture_fixtures::observations::memory_failure_evidence;
 use culprit_workspace::collected_resources;
 
 mod memory_feedback;

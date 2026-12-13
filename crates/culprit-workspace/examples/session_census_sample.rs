@@ -1,11 +1,15 @@
 //! Controlled native-shaped cases through the actual pure view; no live owner or source-cost claim.
 
+use culprit_workspace::fixture_admission;
+#[path = "../tests/common/capture_fixtures/mod.rs"]
+pub mod capture_fixtures;
+
+use crate::capture_fixtures::session_census::SessionCensusCase;
+use crate::capture_fixtures::session_census::recent::RecentClientCase;
+use crate::capture_fixtures::session_census::recent::recent_client_evidence;
+use crate::capture_fixtures::session_census::session_census_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_workspace::capture_fixtures::session_census::SessionCensusCase;
-use culprit_workspace::capture_fixtures::session_census::recent::RecentClientCase;
-use culprit_workspace::capture_fixtures::session_census::recent::recent_client_evidence;
-use culprit_workspace::capture_fixtures::session_census::session_census_evidence;
 use std::{collections::BTreeMap, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

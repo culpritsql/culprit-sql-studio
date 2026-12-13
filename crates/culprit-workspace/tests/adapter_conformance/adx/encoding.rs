@@ -1,9 +1,9 @@
 use super::test_support::Queries;
+use crate::capture_fixtures::Recovery;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_store_adx::catalog::SchemaCatalog;
-use culprit_workspace::capture_fixtures::Recovery;
 use culprit_workspace::collector::analytical::encoding::{BatchEncoder, TEMP_PREFIX};
 use culprit_workspace::collector::delivery::sink::DeliveryAttempt;
 use culprit_workspace::collector::delivery::sink::TelemetrySink;

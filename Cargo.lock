@@ -1930,6 +1930,7 @@ dependencies = [
  "culprit-yugabyte-portable",
  "culprit-yugabyte-provider",
  "dirs",
+ "flate2",
  "futures-util",
  "keyring",
  "libc",

@@ -1607,12 +1607,12 @@ async fn sweep_mssql_local_capture(
     use culprit_model::plan::{ActivityClient, DefinitionPayload};
     use culprit_protocol::SourceShutdown;
     use culprit_workspace::OutboxCaptureReader;
-    use culprit_workspace::capture_fixtures::mssql_metadata_queue::{
-        MssqlMetadataQueueCase, mssql_metadata_queue_evidence,
-    };
     use culprit_workspace::collector::{
         analytical::test_support::LocalCaptureFixture,
         outbox::{CaptureRoute, CompletedCaptureBudget},
+    };
+    use culprit_workspace::fixture_admission::{
+        cases::MssqlMetadataQueueCase, recorded::mssql_metadata_queue_evidence,
     };
 
     let (mut source, mut rows) = mssql_metadata_queue_evidence(MssqlMetadataQueueCase::RunningHolder);
@@ -2402,7 +2402,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         source.reason = Some(culprit_model::LocalizedText::raw("CANARY_ENGINE_ERR_TABLES_SOURCE_3319"));
     }
     base.snapshot.tables[0].mssql_mut().full_text = Some(culprit_core::telemetry::MssqlTableFullText {
-        availability: culprit_core::telemetry::MssqlCatalogAvailability::Available,
+        availability: culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability::Available,
         index: Some(culprit_core::telemetry::MssqlFullTextIndex {
             unique_index_id: Some(1),
             catalog_id: Some(2),

@@ -3,9 +3,7 @@ use crate::telemetry::SnapshotDataset;
 use culprit_model::coverage::SourceState;
 use culprit_protocol::NativeReadContext;
 // bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_mssql::catalog::indexes::configuration_report::{
-    IndexConfigurationEntry, IndexConfigurationField, PartitionConfigurationEntry,
-};
+use culprit_mssql_portable::reports::catalog::IndexConfigurationEntry;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

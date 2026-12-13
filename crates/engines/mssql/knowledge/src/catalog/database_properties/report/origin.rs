@@ -4,16 +4,6 @@ use crate::catalog::database_properties::{
     MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable,
 };
 
-pub(super) const FIELD_KEYS: [&str; 7] = [
-    "native_database_id",
-    "catalog_database_id",
-    "catalog_created_without_offset",
-    "local_replica_role",
-    "local_replica_role_source",
-    "local_replica_role_observed_at",
-    "local_replica_role_error_number",
-];
-
 pub(super) fn fields(point: &DatabasePropertiesObservation) -> Vec<DatabasePropertyField> {
     let role = point.local_replica_role.as_ref();
     vec![

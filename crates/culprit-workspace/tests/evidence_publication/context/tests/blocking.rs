@@ -3,9 +3,9 @@ use culprit_core::telemetry::MysqlQuestion;
 
 #[tokio::test]
 async fn focused_native_activity_publishes_its_boundary_and_opaque_parent_key_without_copying_original_context() {
-    for (source, records) in culprit_workspace::capture_fixtures::blocking::blocking_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::blocking::blocking_evidence_cases() {
         let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
-        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        let recovery = crate::capture_fixtures::Recovery::capture(
             "fixture:test",
             catalog.digest(),
             source.clone(),
@@ -48,11 +48,11 @@ async fn focused_native_activity_publishes_its_boundary_and_opaque_parent_key_wi
 
 #[tokio::test]
 async fn selected_ticket_context_projects_only_opaque_focus_execution_and_bounded_cohort_metadata() {
-    let (source, records) = culprit_workspace::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence(
-        culprit_workspace::capture_fixtures::mysql_metadata_context::MetadataLockContextCase::Mysql,
+    let (source, records) = crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence(
+        crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase::Mysql,
     );
     let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
-    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+    let recovery = crate::capture_fixtures::Recovery::capture(
         "fixture:metadata-context",
         catalog.digest(),
         source.clone(),

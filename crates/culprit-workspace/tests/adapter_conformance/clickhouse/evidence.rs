@@ -23,6 +23,7 @@ mod statement_work;
 mod suspect_pages;
 use async_trait::async_trait;
 
+use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::projection::ScalarType;
@@ -37,7 +38,6 @@ use culprit_store_clickhouse::{
     response::QueryTable,
     schema::Schema,
 };
-use culprit_workspace::capture_fixtures::Recovery;
 use culprit_workspace::collector::analytical::encoding::BatchEncoder;
 
 use std::{collections::VecDeque, sync::Mutex};
@@ -174,7 +174,7 @@ impl Fixture {
 
 #[tokio::test]
 async fn completed_spill_pages_preserve_exact_native_cache_counters_and_unknown_values() {
-    for (source, records) in culprit_workspace::capture_fixtures::cached_runtime::cached_runtime_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.replies(vec![fixture.rows.clone()]);
         let captured = fixture
@@ -192,8 +192,7 @@ async fn completed_spill_pages_preserve_exact_native_cache_counters_and_unknown_
 
 #[tokio::test]
 async fn changed_spill_pages_fail_the_original_native_projection_digest() {
-    let (source, records) =
-        culprit_workspace::capture_fixtures::cached_runtime::cached_runtime_evidence_cases().pop().unwrap();
+    let (source, records) = crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases().pop().unwrap();
     let fixture = Fixture::new(source, records).await;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
@@ -214,9 +213,9 @@ async fn changed_spill_pages_fail_the_original_native_projection_digest() {
 async fn native_variant_metadata_keeps_child_identity_without_a_parent_runtime_or_plan_payload() {
     for with_family in [false, true] {
         let (source, records) = if with_family {
-            culprit_workspace::capture_fixtures::queries::query_variant_evidence()
+            crate::capture_fixtures::queries::query_variant_evidence()
         } else {
-            culprit_workspace::capture_fixtures::queries::query_evidence()
+            crate::capture_fixtures::queries::query_evidence()
         };
         let expected = records.iter().find(|row| matches!(row, TelemetryRecord::QueryDefinition(_))).unwrap().clone();
         let fixture = Fixture::new_for_stream(source.clone(), records, TelemetryStream::QueryDefinitions).await;
@@ -242,7 +241,7 @@ async fn native_variant_metadata_keeps_child_identity_without_a_parent_runtime_o
 
 #[tokio::test]
 async fn changed_native_variant_relationships_cannot_pass_the_committed_projection() {
-    let (source, records) = culprit_workspace::capture_fixtures::queries::query_variant_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_variant_evidence();
     let fixture = Fixture::new_for_stream(source, records, TelemetryStream::QueryDefinitions).await;
     let schema = fixture.catalog.get(TelemetryStream::QueryDefinitions).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "QueryVariantFamily").unwrap();
@@ -265,7 +264,7 @@ async fn changed_native_variant_relationships_cannot_pass_the_committed_projecti
 
 #[tokio::test]
 async fn query_runtime_keeps_typed_temporary_space_units_averages_and_exact_native_execution_counts() {
-    let (source, records) = culprit_workspace::capture_fixtures::queries::query_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let expected =
         records.iter().filter(|row| row.stream() == TelemetryStream::QueryRuntime).cloned().collect::<Vec<_>>();
     let fixture = Fixture::new_for_stream(source.clone(), records, TelemetryStream::QueryRuntime).await;
@@ -360,7 +359,7 @@ async fn runtime_distributions_preserve_native_bounds_independent_clocks_and_per
 
 #[tokio::test]
 async fn task_space_reads_preserve_exact_counters_context_checks_and_empty_source_coverage() {
-    for (source, records) in culprit_workspace::capture_fixtures::task_space::task_space_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::task_space::task_space_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
         let result = fixture
@@ -373,7 +372,7 @@ async fn task_space_reads_preserve_exact_counters_context_checks_and_empty_sourc
             )
             .await
             .unwrap();
-        culprit_workspace::capture_fixtures::task_space::assert_task_space_capture(&result, &source, &records);
+        crate::capture_fixtures::task_space::assert_task_space_capture(&result, &source, &records);
         assert_eq!(result.metrics().pages as usize, records.len());
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
         let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
@@ -407,7 +406,7 @@ async fn task_space_reads_preserve_exact_counters_context_checks_and_empty_sourc
 
 #[tokio::test]
 async fn statement_work_points_preserve_typed_native_counts_zeros_and_read_coverage() {
-    for (source, records) in culprit_workspace::capture_fixtures::statement_work::statement_work_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::statement_work::statement_work_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
         let result = fixture
@@ -420,7 +419,7 @@ async fn statement_work_points_preserve_typed_native_counts_zeros_and_read_cover
             )
             .await
             .unwrap();
-        culprit_workspace::capture_fixtures::assert_statement_work_capture(&result, &source, &records);
+        crate::capture_fixtures::assert_statement_work_capture(&result, &source, &records);
         assert_eq!(result.metrics().pages as usize, records.len());
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
         if let Some(first) = fixture.rows.first() {
@@ -448,7 +447,7 @@ async fn statement_work_points_preserve_typed_native_counts_zeros_and_read_cover
 
 #[tokio::test]
 async fn page_wait_reads_preserve_original_requests_mapping_failures_and_exact_native_references() {
-    for (source, records) in culprit_workspace::capture_fixtures::page_waits::page_wait_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::page_waits::page_wait_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
         let result = fixture
@@ -473,7 +472,7 @@ async fn page_wait_reads_preserve_original_requests_mapping_failures_and_exact_n
             let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
             let original: Value = serde_json::from_str(first[column].as_str().unwrap()).unwrap();
             crate::common::adapter::assert_page_wait_scope_projection(&original, &source);
-            for details in culprit_workspace::capture_fixtures::page_waits::page_wait_tamper_cases(&original) {
+            for details in crate::capture_fixtures::page_waits::page_wait_tamper_cases(&original) {
                 let mut tampered = first.clone();
                 tampered[column] = json!(serde_json::to_string(&details).unwrap());
                 fixture.replies(vec![vec![tampered]]);
@@ -495,10 +494,10 @@ async fn page_wait_reads_preserve_original_requests_mapping_failures_and_exact_n
 
 #[tokio::test]
 async fn memory_participants_preserve_scope_exact_values_unknowns_and_zero_row_coverage() {
-    for (source, records) in culprit_workspace::capture_fixtures::request_memory::request_memory_evidence_cases()
+    for (source, records) in crate::capture_fixtures::request_memory::request_memory_evidence_cases()
         .into_iter()
-        .chain(culprit_workspace::capture_fixtures::session_memory::session_memory_evidence_cases())
-        .chain([culprit_workspace::capture_fixtures::request_memory::scalar_grant_pressure_evidence()])
+        .chain(crate::capture_fixtures::session_memory::session_memory_evidence_cases())
+        .chain([crate::capture_fixtures::request_memory::scalar_grant_pressure_evidence()])
     {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
@@ -512,7 +511,7 @@ async fn memory_participants_preserve_scope_exact_values_unknowns_and_zero_row_c
             )
             .await
             .unwrap();
-        culprit_workspace::capture_fixtures::assert_memory_participants_capture(&result, &source, &records);
+        crate::capture_fixtures::assert_memory_participants_capture(&result, &source, &records);
         assert_eq!(result.metrics().pages as usize, records.len());
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
         let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
@@ -538,7 +537,7 @@ async fn memory_participants_preserve_scope_exact_values_unknowns_and_zero_row_c
 
 #[tokio::test]
 async fn native_failure_formats_keep_exact_context_partial_coverage_and_proof_membership() {
-    for (source, records) in culprit_workspace::capture_fixtures::native_failures::native_failure_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::native_failures::native_failure_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
         let result = fixture
@@ -583,7 +582,7 @@ async fn native_failure_formats_keep_exact_context_partial_coverage_and_proof_me
 
 #[tokio::test]
 async fn retained_memory_failures_use_exact_operational_readback_without_inventing_time_or_ownership() {
-    let (source, records) = culprit_workspace::capture_fixtures::observations::memory_failure_evidence();
+    let (source, records) = crate::capture_fixtures::observations::memory_failure_evidence();
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
     let Fixture { catalog, recovery, range, reader, query, rows, publication } = fixture;
@@ -647,9 +646,7 @@ mod query_store_statements;
 mod resource_discovery;
 
 struct ClickHouseMockReplies(Arc<Queries>);
-impl culprit_workspace::collector::analytical::test_support::store_conformance::StoreMockReplies
-    for ClickHouseMockReplies
-{
+impl crate::adapter_conformance::store_conformance::StoreMockReplies for ClickHouseMockReplies {
     fn push(&self, publication: Vec<Value>, pages: Vec<Vec<Vec<Value>>>) {
         let mut replies = self.0.replies.lock().unwrap();
         replies.push_back(vec![publication]);
@@ -659,7 +656,7 @@ impl culprit_workspace::collector::analytical::test_support::store_conformance::
 }
 
 struct StoreHarness;
-impl culprit_workspace::collector::analytical::test_support::store_conformance::StoreEvidenceHarness for StoreHarness {
+impl crate::adapter_conformance::store_conformance::StoreEvidenceHarness for StoreHarness {
     const DESTINATION: &'static str = "clickhouse:test";
     const CAPTURE_BUDGET_BYTES: u64 = 140_000;
 
@@ -693,10 +690,7 @@ impl culprit_workspace::collector::analytical::test_support::store_conformance::
 
     fn new_reader(
         indexes: Arc<culprit_evidence::analytical::indexes::ProjectionIndexes>,
-    ) -> (
-        Box<dyn culprit_workspace::collector::analytical::test_support::store_conformance::StoreMockReplies>,
-        EvidenceReader,
-    ) {
+    ) -> (Box<dyn crate::adapter_conformance::store_conformance::StoreMockReplies>, EvidenceReader) {
         let query = Arc::new(Queries::default());
         let reader = culprit_store_clickhouse::evidence::new(query.clone(), indexes).unwrap();
         (Box::new(ClickHouseMockReplies(query)), reader)
@@ -704,7 +698,7 @@ impl culprit_workspace::collector::analytical::test_support::store_conformance::
 }
 
 mod shared_contract {
-    culprit_workspace::collector::analytical_store_conformance_tests!(
+    crate::adapter_conformance::store_conformance::analytical_store_conformance_tests!(
         crate::adapter_conformance::clickhouse::evidence::StoreHarness
     );
 }

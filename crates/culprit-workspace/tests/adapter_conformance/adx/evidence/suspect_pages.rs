@@ -30,8 +30,8 @@ async fn read(fixture: &Fixture, reader: EvidenceReader, budget: EvidenceReadBud
 }
 
 async fn active_fixture() -> Fixture {
-    let (source, rows) = culprit_workspace::capture_fixtures::suspect_pages::suspect_page_history_evidence(
-        culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase::Active,
+    let (source, rows) = crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(
+        crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase::Active,
     );
     Fixture::new(source, rows).await
 }
@@ -58,8 +58,8 @@ fn assert_integrity(error: culprit_model::error::Error) {
 
 #[tokio::test]
 async fn suspect_page_states_return_the_admitted_original_through_adx() {
-    for case in culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase::ALL {
-        let (source, rows) = culprit_workspace::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);
+    for case in crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase::ALL {
+        let (source, rows) = crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);
         let fixture = Fixture::new(source, rows).await;
         assert_eq!(fixture.rows.len(), fixture.range.manifest().batches[0].rows.len());
         let points = fixture.rows.len();
@@ -72,7 +72,7 @@ async fn suspect_page_states_return_the_admitted_original_through_adx() {
         };
         fixture.reply_families(FAMILY, 1);
         let capture = read(&fixture, fixture.reader(), budget).await.unwrap();
-        let original = case.verify_readback(&capture, &fixture.range);
+        let original = crate::capture_fixtures::suspect_pages::verify_readback(case, &capture, &fixture.range);
         let replay = culprit_core::retained_synthesis::operational_read_from_original(&original).unwrap();
         assert_eq!(replay.observations.len(), points, "{case:?}");
         assert_eq!(
@@ -169,8 +169,8 @@ fn assert_physical_contract(fixture: &Fixture, capture: &EvidenceCapture) {
 #[tokio::test]
 async fn suspect_pages_with_an_unrecognized_preparation_header_refuses_before_adx_query() {
     let fixture = active_fixture().await;
-    let (source, rows) = culprit_workspace::capture_fixtures::suspect_pages::suspect_page_history_evidence(
-        culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase::Active,
+    let (source, rows) = crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(
+        crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase::Active,
     );
     let recovery = Recovery::capture("adx:test", &"1".repeat(64), source, rows, 50_000);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
@@ -335,7 +335,7 @@ async fn missing_suspect_page_receipts_and_rows_never_establish_a_measured_zero(
             assert_eq!(operational.source_coverage("suspect_pages").unwrap().records, 1);
             let section =
                 culprit_core::retained_synthesis::collected_resources::suspect_pages(&capture).unwrap().report;
-            culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase::Active
+            crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase::Active
                 .assert_public_section(&serde_json::to_value(section).unwrap(), false);
         }
         assert_requests_consumed(&fixture, queries);

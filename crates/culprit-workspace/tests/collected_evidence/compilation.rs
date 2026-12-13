@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::query_compilation_policy_evidence;
 use crate::common::collector::query_compilation;
 use culprit_core::evidence::RecoveryRecords;
 use culprit_core::telemetry::*;
@@ -15,7 +16,6 @@ use culprit_model::{
     error::ErrorDetail,
 };
 use culprit_protocol::{CollectionTarget, TelemetryStream};
-use culprit_workspace::capture_fixtures::query_compilation_policy_evidence;
 use culprit_workspace::collected_resources;
 mod intervals;
 
@@ -337,7 +337,7 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
                 point.dataset = SnapshotDataset::Operational;
             }
             "fact" => {
-                let (_, mut other) = culprit_workspace::capture_fixtures::observations::memory_failure_evidence();
+                let (_, mut other) = crate::capture_fixtures::observations::memory_failure_evidence();
                 let TelemetryRecord::Operational(row) = &mut other[0] else { panic!() };
                 row.source = source.observation.snapshot().unwrap().sources[0].source.clone().into();
                 rows = vec![other.remove(0)];

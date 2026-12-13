@@ -31,19 +31,7 @@ use culprit_protocol::{
 const SOURCE: &str = "postgres-blocking";
 const EPOCH: &str = "private-blocking-native-process";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BlockingCase {
-    Matched,
-    UnverifiedOriginal,
-    IdleOwner,
-    PreparedOwner,
-    HiddenOwner,
-    LookupLimited,
-    RequestChanged,
-    RequestMissing,
-    ParticipantGone,
-    Unavailable,
-}
+pub use crate::fixture_admission::cases::BlockingCase;
 
 pub fn blocking_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     use BlockingCase::*;

@@ -20,27 +20,7 @@ pub mod common;
 pub mod database;
 pub mod resource_governor;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PerformanceCounterCase {
-    Exact,
-    MeasuredZero,
-    MissingFields,
-    UnknownNativeType,
-    NativePartial,
-    ClockUnavailable,
-    Denied,
-}
-impl PerformanceCounterCase {
-    pub const ALL: [Self; 7] = [
-        Self::Exact,
-        Self::MeasuredZero,
-        Self::MissingFields,
-        Self::UnknownNativeType,
-        Self::NativePartial,
-        Self::ClockUnavailable,
-        Self::Denied,
-    ];
-}
+pub use crate::fixture_admission::cases::PerformanceCounterCase;
 
 pub fn performance_counter_evidence(case: PerformanceCounterCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let mut records = Vec::new();

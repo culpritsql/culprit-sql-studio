@@ -1,9 +1,13 @@
 //! Render controlled native replication facts with the same pure view used by scans and archived analysis.
 
+use culprit_workspace::fixture_admission;
+#[path = "../tests/common/capture_fixtures/mod.rs"]
+pub mod capture_fixtures;
+
+use crate::capture_fixtures::replication::ReplicationCase;
+use crate::capture_fixtures::replication::replication_evidence;
 use culprit_core::{ReplicationReport, telemetry::*};
 use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem};
-use culprit_workspace::capture_fixtures::replication::ReplicationCase;
-use culprit_workspace::capture_fixtures::replication::replication_evidence;
 use std::{collections::BTreeMap, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

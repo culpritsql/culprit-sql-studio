@@ -9,6 +9,7 @@ use culprit_model::{
 };
 use culprit_protocol::TelemetryStream;
 
+use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::indexes::{ProjectionIndexWriter, ProjectionIndexes};
@@ -20,7 +21,6 @@ use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::Result;
 use culprit_store_adx::catalog::SchemaCatalog;
 use culprit_store_adx::evidence::*;
-use culprit_workspace::capture_fixtures::Recovery;
 use culprit_workspace::collector::analytical::encoding::BatchEncoder;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -529,7 +529,7 @@ mod query_store_statements;
 mod resource_discovery;
 
 struct AdxMockReplies(Arc<Queries>);
-impl culprit_workspace::collector::analytical::test_support::store_conformance::StoreMockReplies for AdxMockReplies {
+impl crate::adapter_conformance::store_conformance::StoreMockReplies for AdxMockReplies {
     fn push(&self, publication: Vec<Value>, pages: Vec<Vec<Vec<Value>>>) {
         let mut replies = self.0.replies.lock().unwrap();
         replies.push_back(Reply::Rows(vec![publication]));
@@ -539,7 +539,7 @@ impl culprit_workspace::collector::analytical::test_support::store_conformance::
 }
 
 struct StoreHarness;
-impl culprit_workspace::collector::analytical::test_support::store_conformance::StoreEvidenceHarness for StoreHarness {
+impl crate::adapter_conformance::store_conformance::StoreEvidenceHarness for StoreHarness {
     const DESTINATION: &'static str = "adx:test";
     const CAPTURE_BUDGET_BYTES: u64 = 50_000;
 
@@ -572,10 +572,7 @@ impl culprit_workspace::collector::analytical::test_support::store_conformance::
 
     fn new_reader(
         indexes: Arc<ProjectionIndexes>,
-    ) -> (
-        Box<dyn culprit_workspace::collector::analytical::test_support::store_conformance::StoreMockReplies>,
-        EvidenceReader,
-    ) {
+    ) -> (Box<dyn crate::adapter_conformance::store_conformance::StoreMockReplies>, EvidenceReader) {
         let query = Arc::new(Queries::default());
         let reader = culprit_store_adx::evidence::new(query.clone(), indexes).unwrap();
         (Box::new(AdxMockReplies(query)), reader)
@@ -583,7 +580,7 @@ impl culprit_workspace::collector::analytical::test_support::store_conformance::
 }
 
 mod shared_contract {
-    culprit_workspace::collector::analytical_store_conformance_tests!(
+    crate::adapter_conformance::store_conformance::analytical_store_conformance_tests!(
         crate::adapter_conformance::adx::evidence::StoreHarness
     );
 }

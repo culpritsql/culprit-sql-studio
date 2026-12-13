@@ -9,6 +9,7 @@ use culprit_model::{
 };
 use culprit_protocol::TelemetryStream;
 
+use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::evidence::restore_fixture_payloads as restore;
@@ -29,7 +30,6 @@ use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{ErrorDetail, Result};
-use culprit_workspace::capture_fixtures::Recovery;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::sync::{
@@ -139,8 +139,7 @@ impl Fixture {
         Self { range, recovery, store, proofs, reader }
     }
     async fn objects() -> Self {
-        let (source, records) =
-            culprit_workspace::capture_fixtures::object_definitions::object_definition_recovery_only_evidence();
+        let (source, records) = crate::capture_fixtures::object_definitions::object_definition_recovery_only_evidence();
         Self::new(source, records).await
     }
     async fn read(
@@ -190,7 +189,7 @@ fn gaps(range: &CommittedRange) -> StagedRows {
 
 fn two_streams() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();
-    let (source, records) = culprit_workspace::capture_fixtures::queries::query_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let mut records = records[..2].to_vec();
     let TelemetryRecord::QueryDefinition(query) = &mut records[0] else { panic!() };
     let columns = (0..500).map(|index| format!("column_{index}")).collect::<Vec<_>>();
@@ -254,7 +253,7 @@ async fn opt_in_restores_exact_long_payloads_while_projection_only_reads_never_o
 #[tokio::test]
 async fn one_native_batch_repairs_multiple_rows_once_with_original_one_based_ordinals() {
     let (mut source, mut records) =
-        culprit_workspace::capture_fixtures::object_definitions::object_definition_recovery_only_evidence();
+        crate::capture_fixtures::object_definitions::object_definition_recovery_only_evidence();
     let mut second = records[0].clone();
     let TelemetryRecord::ObjectDefinition(definition) = &mut second else { panic!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -283,7 +282,7 @@ async fn one_native_batch_repairs_multiple_rows_once_with_original_one_based_ord
 
 #[tokio::test]
 async fn native_representation_recovery_is_shared_by_scalar_wait_families() {
-    let (source, records) = culprit_workspace::capture_fixtures::queries::query_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let mut record = records.iter().find(|row| matches!(row, TelemetryRecord::QueryWaits(_))).cloned().unwrap();
     let TelemetryRecord::QueryWaits(wait) = &mut record else { panic!() };
     // AverageWait is an actual scalar Real column. Its shared normalizer maps -0 to +0, while the native receipt
@@ -380,8 +379,7 @@ async fn missing_proof_publication_rows_and_families_never_authorize_payload_rea
 
 #[tokio::test]
 async fn native_unavailable_payloads_remain_native_facts_without_raw_retries() {
-    let (source, rows) =
-        culprit_workspace::capture_fixtures::object_definitions::object_definition_evidence_cases().remove(0);
+    let (source, rows) = crate::capture_fixtures::object_definitions::object_definition_evidence_cases().remove(0);
     let fixture = Fixture::new(source, rows).await;
     let capture =
         fixture.read(&[EvidenceFamily::ObjectDefinitions], Some(RecoveryPayloadBudget::default())).await.unwrap();

@@ -121,7 +121,7 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     }
     assert_eq!(kinds, std::collections::BTreeSet::from(["counter-set", "counter", "space"]));
 
-    let (source, mut records) = culprit_workspace::capture_fixtures::queries::query_evidence();
+    let (source, mut records) = crate::capture_fixtures::queries::query_evidence();
     let TelemetryRecord::QueryRuntime(runtime) = &mut records[2] else { panic!() };
     runtime.first_execution_at = Some("2020-01-01T06:00:00.123456001Z".into());
     let scenario = Scenario::new(
@@ -170,54 +170,48 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
         mssql_fixture_grammar(),
     );
     for (index, (family, (source, records))) in [
-        culprit_workspace::capture_fixtures::observations::request_memory_evidence(sql, true),
-        culprit_workspace::capture_fixtures::observations::request_memory_evidence(
+        crate::capture_fixtures::observations::request_memory_evidence(sql, true),
+        crate::capture_fixtures::observations::request_memory_evidence(
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
             true,
         ),
-        culprit_workspace::capture_fixtures::observations::request_memory_evidence(
+        crate::capture_fixtures::observations::request_memory_evidence(
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             false,
         ),
-        culprit_workspace::capture_fixtures::observations::retention_evidence(),
-        culprit_workspace::capture_fixtures::observations::retention_coverage_only_evidence(vec![
+        crate::capture_fixtures::observations::retention_evidence(),
+        crate::capture_fixtures::observations::retention_coverage_only_evidence(vec![
             CleanupHorizon::Data,
             CleanupHorizon::Catalog,
         ]),
-        culprit_workspace::capture_fixtures::observations::retention_coverage_only_evidence(vec![]),
-        culprit_workspace::capture_fixtures::observations::memory_failure_evidence(),
-        culprit_workspace::capture_fixtures::galera::galera_evidence(
-            culprit_workspace::capture_fixtures::galera::GaleraCase::NonPrimary,
+        crate::capture_fixtures::observations::retention_coverage_only_evidence(vec![]),
+        crate::capture_fixtures::observations::memory_failure_evidence(),
+        crate::capture_fixtures::galera::galera_evidence(crate::capture_fixtures::galera::GaleraCase::NonPrimary),
+        crate::capture_fixtures::galera::galera_evidence(crate::capture_fixtures::galera::GaleraCase::Disconnected),
+        crate::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence(),
+        crate::capture_fixtures::jobs::jobs_evidence(crate::capture_fixtures::jobs::JobsCase::MaterializationDeadline),
+        crate::capture_fixtures::group_replication::group_replication_evidence(
+            crate::capture_fixtures::group_replication::GroupReplicationCase::MemberError,
         ),
-        culprit_workspace::capture_fixtures::galera::galera_evidence(
-            culprit_workspace::capture_fixtures::galera::GaleraCase::Disconnected,
-        ),
-        culprit_workspace::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence(),
-        culprit_workspace::capture_fixtures::jobs::jobs_evidence(
-            culprit_workspace::capture_fixtures::jobs::JobsCase::MaterializationDeadline,
-        ),
-        culprit_workspace::capture_fixtures::group_replication::group_replication_evidence(
-            culprit_workspace::capture_fixtures::group_replication::GroupReplicationCase::MemberError,
-        ),
-        culprit_workspace::capture_fixtures::group_replication::group_replication_evidence(
-            culprit_workspace::capture_fixtures::group_replication::GroupReplicationCase::Unreachable,
+        crate::capture_fixtures::group_replication::group_replication_evidence(
+            crate::capture_fixtures::group_replication::GroupReplicationCase::Unreachable,
         ),
     ]
     .into_iter()
-    .chain(culprit_workspace::capture_fixtures::native_failures::native_failure_evidence_cases())
-    .chain(culprit_workspace::capture_fixtures::request_memory::request_memory_evidence_cases())
-    .chain(culprit_workspace::capture_fixtures::session_memory::session_memory_evidence_cases())
-    .chain(culprit_workspace::capture_fixtures::page_waits::page_wait_evidence_cases())
-    .chain(culprit_workspace::capture_fixtures::task_space::task_space_evidence_cases())
-    .chain(culprit_workspace::capture_fixtures::mysql_digest::mysql_digest_windows())
-    .chain(culprit_workspace::capture_fixtures::statement_work::statement_work_evidence_cases())
+    .chain(crate::capture_fixtures::native_failures::native_failure_evidence_cases())
+    .chain(crate::capture_fixtures::request_memory::request_memory_evidence_cases())
+    .chain(crate::capture_fixtures::session_memory::session_memory_evidence_cases())
+    .chain(crate::capture_fixtures::page_waits::page_wait_evidence_cases())
+    .chain(crate::capture_fixtures::task_space::task_space_evidence_cases())
+    .chain(crate::capture_fixtures::mysql_digest::mysql_digest_windows())
+    .chain(crate::capture_fixtures::statement_work::statement_work_evidence_cases())
     .chain(crate::common::runtime_distributions::runtime_distribution_evidence_cases())
-    .chain(std::iter::once(culprit_workspace::capture_fixtures::clickhouse::clickhouse_archive_capture()))
+    .chain(std::iter::once(crate::capture_fixtures::clickhouse::clickhouse_archive_capture()))
     .map(|case| (EvidenceFamily::OperationalSamples, case))
     .chain([(
         EvidenceFamily::ReplicationSamples,
-        culprit_workspace::capture_fixtures::replication::replication_evidence(
-            culprit_workspace::capture_fixtures::replication::ReplicationCase::MySqlPurgedGtids,
+        crate::capture_fixtures::replication::replication_evidence(
+            crate::capture_fixtures::replication::ReplicationCase::MySqlPurgedGtids,
         ),
     )])
     .enumerate()
@@ -250,7 +244,7 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
         }
     }
     for (index, (source, records)) in
-        culprit_workspace::capture_fixtures::activity::activity_evidence_cases().into_iter().enumerate()
+        crate::capture_fixtures::activity::activity_evidence_cases().into_iter().enumerate()
     {
         let scenario = Scenario::new(
             &server,
@@ -279,10 +273,10 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
             )
             .await
             .unwrap();
-        culprit_workspace::capture_fixtures::activity::assert_activity_capture(&capture, &source, &records);
+        crate::capture_fixtures::activity::assert_activity_capture(&capture, &source, &records);
     }
     let sql = format!("SELECT {}last_column FROM dbo.orders", "column_name,".repeat(200));
-    let (source, records) = culprit_workspace::capture_fixtures::observations::request_memory_evidence(
+    let (source, records) = crate::capture_fixtures::observations::request_memory_evidence(
         DefinitionPayload::sql_with_grammar(&sql, mssql_fixture_grammar()),
         true,
     );

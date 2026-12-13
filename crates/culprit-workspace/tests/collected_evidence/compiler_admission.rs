@@ -1,12 +1,12 @@
 //! Authenticated compiler context shares scan interpretation without manufacturing a workload or holder join.
 
 use super::fixture::Fixture;
+use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence;
 use culprit_workspace::collected_resources;
 
 fn native(source: &mut CollectionDescription) -> &mut StateSnapshotDescription {

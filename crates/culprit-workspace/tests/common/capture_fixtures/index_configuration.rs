@@ -7,32 +7,11 @@ use crate::capture_fixtures::{
     columnstore::columnstore_configuration_evidence_cases,
     table_full_text::{TableFullTextCase, table_full_text_evidence},
 };
+pub use crate::fixture_admission::cases::IndexConfigurationCase;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use serde_json::json;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IndexConfigurationCase {
-    Mixed,
-    Heap,
-    NativeNulls,
-    UnavailableColumn,
-    Partial,
-    UnknownCode,
-    Denied,
-    NoRows,
-}
-impl IndexConfigurationCase {
-    pub const ALL: [Self; 8] = [
-        Self::Mixed,
-        Self::Heap,
-        Self::NativeNulls,
-        Self::UnavailableColumn,
-        Self::Partial,
-        Self::UnknownCode,
-        Self::Denied,
-        Self::NoRows,
-    ];
-}
+
 pub fn index_configuration_evidence(case: IndexConfigurationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut rows) = if case == IndexConfigurationCase::Heap {
         table_full_text_evidence(TableFullTextCase::Absent)

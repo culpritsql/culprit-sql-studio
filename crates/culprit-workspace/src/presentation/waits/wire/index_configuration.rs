@@ -42,12 +42,15 @@ fn render(report: &IndexConfigurationReport, source_reason: Option<&str>, entrie
 #[cfg(test)]
 mod tests;
 
-pub fn entry_value(entry: &culprit_core::IndexConfigurationEntry, policy: SqlDisclosure) -> Value {
+pub fn entry_value(
+    entry: &culprit_mssql_portable::reports::catalog::IndexConfigurationEntry,
+    policy: SqlDisclosure,
+) -> Value {
     entry_value_with(entry, policy, &IdentityMasker::unstamped())
 }
 
 pub fn entry_value_with(
-    entry: &culprit_core::IndexConfigurationEntry,
+    entry: &culprit_mssql_portable::reports::catalog::IndexConfigurationEntry,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Value {
@@ -58,12 +61,12 @@ pub fn entry_value_with(
     render_entry(entry, &parent_schema, &parent_name, index_name.as_deref())
 }
 
-pub(crate) fn local_entry_value(entry: &culprit_core::IndexConfigurationEntry) -> Value {
+pub(crate) fn local_entry_value(entry: &culprit_mssql_portable::reports::catalog::IndexConfigurationEntry) -> Value {
     render_entry(entry, &entry.parent_schema, &entry.parent_name, entry.index_name.as_deref())
 }
 
 fn render_entry(
-    entry: &culprit_core::IndexConfigurationEntry,
+    entry: &culprit_mssql_portable::reports::catalog::IndexConfigurationEntry,
     parent_schema: &str,
     parent_name: &str,
     index_name: Option<&str>,

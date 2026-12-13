@@ -1,4 +1,6 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::query_cohorts::QueryCohortCase;
+use crate::capture_fixtures::query_cohorts::query_cohort_evidence;
 use culprit_core::{QueryStat, collected_analysis::CollectedQueryAnalysis, telemetry::*};
 use culprit_model::derived_diagnosis::CollectedAnalysisLimit;
 use culprit_model::{
@@ -8,8 +10,6 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::CollectionTarget;
-use culprit_workspace::capture_fixtures::query_cohorts::QueryCohortCase;
-use culprit_workspace::capture_fixtures::query_cohorts::query_cohort_evidence;
 
 fn one(analysis: &CollectedQueryAnalysis) -> &QueryStat {
     let workload =
@@ -428,7 +428,7 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
     );
 
     let (source, mut records) =
-        culprit_workspace::capture_fixtures::object_definitions::object_definition_evidence_cases().remove(2);
+        crate::capture_fixtures::object_definitions::object_definition_evidence_cases().remove(2);
     for record in &mut records {
         if let TelemetryRecord::ObjectDefinition(row) = record
             && let ObjectDefinitionFact::RetainedPlan(native) = &mut row.fact

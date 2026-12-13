@@ -1,11 +1,11 @@
 //! One persisted index-configuration corpus for SDK and both offline destinations, with no native reads.
 use super::{
-    CollectionDescription, MssqlCatalogAvailability, MssqlColumnstoreColumn, MssqlColumnstoreConfiguration,
-    MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, MssqlColumnstoreColumn, MssqlColumnstoreConfiguration, MssqlIndexSnapshot, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
+use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexParentKind, MssqlIndexUsage};
 use culprit_protocol::SourcePartition;
 
 pub fn columnstore_configuration_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {

@@ -1,6 +1,6 @@
 use super::{OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, render_summary, statement};
-use culprit_core::TableTemporalReport;
 use culprit_model::t;
+use culprit_mssql_portable::reports::catalog::TableTemporalReport;
 pub fn table_temporal(report: &TableTemporalReport) -> String {
     render_summary(
         Summary {

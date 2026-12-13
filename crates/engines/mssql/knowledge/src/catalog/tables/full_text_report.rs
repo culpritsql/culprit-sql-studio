@@ -3,37 +3,8 @@ use super::{MssqlFullTextChangeTracking, MssqlTableFullText};
 use crate::catalog::MssqlCatalogAvailability;
 use culprit_model::{Metric, Result, SourceOutcome, SourceState, catalog_key, format, locate_error, t};
 use culprit_protocol::CollectionStop;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct TableFullTextEntry {
-    pub schema: String,
-    pub table: String,
-    /// Present only for an original native Operational row, not a reconstructed scan position.
-    pub observation_key: Option<String>,
-    pub summary: String,
-    pub metrics: Vec<Metric>,
-    pub qualification: String,
-    pub verify: String,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct TableFullTextReport {
-    pub title: String,
-    pub summary: String,
-    pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
-    pub observed_from: Option<String>,
-    pub observed_until: Option<String>,
-    pub native_rows: Option<u32>,
-    pub observed_rows: u32,
-    pub read_complete: Option<bool>,
-    pub entries: Vec<TableFullTextEntry>,
-    pub limitations: Vec<String>,
-}
+pub use culprit_mssql_portable::reports::catalog::{TableFullTextEntry, TableFullTextReport};
 
 pub fn entry(
     schema: &str,

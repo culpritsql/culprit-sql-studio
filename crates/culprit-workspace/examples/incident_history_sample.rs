@@ -1,13 +1,17 @@
 //! The demo and UI controls consume the same structural artifact reader as the real desktop workflow.
 
+use culprit_workspace::fixture_admission;
+#[path = "../tests/common/capture_fixtures/mod.rs"]
+pub mod capture_fixtures;
+
+use crate::capture_fixtures::incident_history::IncidentHistoryCase;
+use crate::capture_fixtures::incident_history::incident_history_evidence;
+use crate::capture_fixtures::query_compilation_followup::QueryCompilationFollowupCase;
+use crate::capture_fixtures::query_compilation_followup::query_compilation_followup_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{CaptureIdentity, CaptureRevision};
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::capture_fixtures::incident_history::IncidentHistoryCase;
-use culprit_workspace::capture_fixtures::incident_history::incident_history_evidence;
-use culprit_workspace::capture_fixtures::query_compilation_followup::QueryCompilationFollowupCase;
-use culprit_workspace::capture_fixtures::query_compilation_followup::query_compilation_followup_evidence;
 use std::{collections::BTreeMap, path::PathBuf};
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     culprit_model::i18n::scope("en", generate)

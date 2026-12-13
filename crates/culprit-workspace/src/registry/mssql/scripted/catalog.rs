@@ -1,5 +1,7 @@
 //! Bind the original SQL Server catalog reader to its portable selection and host records.
 
+use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexUsage};
+
 use super::*;
 use capture_budgets::catalog as bounded_budget;
 use culprit_core::{

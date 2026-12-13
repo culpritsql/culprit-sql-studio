@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
 };
+pub use crate::fixture_admission::cases::ColumnstoreRowgroupCase;
 use culprit_core::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
@@ -14,20 +15,7 @@ use culprit_model::{
 };
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{NativeReadContext, SourcePartition};
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ColumnstoreRowgroupCase {
-    States,
-    NativeNull,
-    Nonclustered,
-    ReadOnly,
-    Partial,
-    Empty,
-    Denied,
-}
-impl ColumnstoreRowgroupCase {
-    pub const ALL: [Self; 7] =
-        [Self::States, Self::NativeNull, Self::Nonclustered, Self::ReadOnly, Self::Partial, Self::Empty, Self::Denied];
-}
+
 pub fn columnstore_rowgroup_evidence(case: ColumnstoreRowgroupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = NativeReadContext {
         target: DatabaseIdentity::server(

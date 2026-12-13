@@ -14,7 +14,7 @@ async fn collected_original<H: StoreEvidenceHarness>(
     rows: Vec<TelemetryRecord>,
 ) -> (Fixture, CollectionDescription, Vec<TelemetryRecord>) {
     let catalog = CatalogView::new_for::<H>();
-    let recovery = crate::collector::analytical::test_support::collected_resource_recovery(
+    let recovery = culprit_workspace::collector::analytical::test_support::collected_resource_recovery(
         H::DESTINATION,
         catalog.digest(),
         source.clone(),

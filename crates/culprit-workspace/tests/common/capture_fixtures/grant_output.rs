@@ -153,38 +153,7 @@ pub fn assert_grant_output_capture(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GrantOutputCase {
-    Qualified,
-    SharedLoginEstablished,
-    NegativeMarsPeer,
-    UnknownOwner,
-    MissingStatementIdentity,
-    MissingResource,
-    SqlUnavailable,
-}
-impl GrantOutputCase {
-    pub const ALL: [Self; 7] = [
-        Self::Qualified,
-        Self::SharedLoginEstablished,
-        Self::NegativeMarsPeer,
-        Self::UnknownOwner,
-        Self::MissingStatementIdentity,
-        Self::MissingResource,
-        Self::SqlUnavailable,
-    ];
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Qualified => "qualified",
-            Self::SharedLoginEstablished => "shared_login",
-            Self::NegativeMarsPeer => "negative_mars_peer",
-            Self::UnknownOwner => "unknown_owner",
-            Self::MissingStatementIdentity => "missing_statement_identity",
-            Self::MissingResource => "missing_resource",
-            Self::SqlUnavailable => "sql_unavailable",
-        }
-    }
-}
+pub use crate::fixture_admission::cases::GrantOutputCase;
 
 /// These are controlled original source inputs, not real-user ownership, cost or live-client classifications.
 pub fn grant_output_evidence(case: GrantOutputCase) -> (CollectionDescription, Vec<TelemetryRecord>) {

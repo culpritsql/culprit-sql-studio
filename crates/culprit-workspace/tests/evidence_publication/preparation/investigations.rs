@@ -31,7 +31,7 @@ const PRIVATE_VALUES: &[&str] = &[
 
 fn private_investigation() -> (DiagnosticInvestigationIntent, DiagnosticEpisode) {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut fixture = culprit_workspace::capture_fixtures::investigations::investigation_fixture();
+    let mut fixture = crate::capture_fixtures::investigations::investigation_fixture();
     let mut database = DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::MSSQL,
         PRIVATE_VALUES[0],
@@ -82,13 +82,13 @@ fn private_investigation() -> (DiagnosticInvestigationIntent, DiagnosticEpisode)
             roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         );
     fixture.intent.qualification.measured_mut().unwrap().read_metrics.native_session_work =
-        culprit_workspace::capture_fixtures::source_overhead::native_source_overhead_read_metrics().native_session_work;
+        crate::capture_fixtures::source_overhead::native_source_overhead_read_metrics().native_session_work;
     assert!(fixture.intent.is_valid());
     assert!(episode.matches_focus(&fixture.intent.focus));
     (fixture.intent, episode)
 }
 
-fn focused_capture(intent: &DiagnosticInvestigationIntent) -> culprit_workspace::capture_fixtures::Recovery {
+fn focused_capture(intent: &DiagnosticInvestigationIntent) -> crate::capture_fixtures::Recovery {
     let result = ActivityWaitFocusResult {
         focus: intent.focus.page_wait().unwrap().clone(),
         observed_from: "2020-01-01T12:00:01Z".into(),
@@ -118,7 +118,7 @@ fn focused_capture(intent: &DiagnosticInvestigationIntent) -> culprit_workspace:
         ),
     };
     let mut recovery =
-        culprit_workspace::capture_fixtures::Recovery::capture("fixture:test", &digest(b"schema"), source, vec![], 3);
+        crate::capture_fixtures::Recovery::capture("fixture:test", &digest(b"schema"), source, vec![], 3);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(intent).unwrap());
     recovery.manifest.validate().unwrap();
     recovery
@@ -148,7 +148,7 @@ fn assert_private_values_absent(value: &Value) {
 
 #[test]
 fn shared_execution_publishes_exact_owner_receipt_without_native_resource_or_question_details() {
-    let fixture = culprit_workspace::capture_fixtures::investigations::shared::shared_investigation_fixture();
+    let fixture = crate::capture_fixtures::investigations::shared::shared_investigation_fixture();
     let intent = fixture.investigation.intent;
     let recovery = focused_capture(&intent);
     let public = capture_context(&recovery.manifest, &digest(b"shared-recovery-manifest")).unwrap();

@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::telemetry::*;
+use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_workspace::reports::fixtures::ReportFixture;
 
 #[test]

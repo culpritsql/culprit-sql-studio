@@ -5,6 +5,7 @@ use super::{
     CollectionDescription, ExportedRecord, SourceObservation, TelemetryRecord,
 };
 use crate::capture_fixtures::{Recovery, activity::activity_observation};
+pub use crate::fixture_admission::cases::MssqlMetadataQueueCase;
 use culprit_core::{LockWait, blocking::*};
 use culprit_model::MeasurementScope;
 use culprit_model::{
@@ -23,32 +24,7 @@ use culprit_protocol::{
     MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, SourcePartition,
     activity::{BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH},
 };
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MssqlMetadataQueueCase {
-    Observed,
-    RunningHolder,
-    MissingSql,
-    NoLabel,
-    CoexistingOwnerPoint,
-    DifferentObject,
-    DifferentSubtype,
-    DifferentDescription,
-    DifferentPartition,
-    DifferentSettlement,
-    UnknownMode,
-    MixedMode,
-    Convert,
-    Mars,
-    UnknownRoster,
-    LockPrefix,
-    OwnerPrefix,
-    ReusedTransaction,
-    EndedRequest,
-    MissingObjectGeneration,
-    MissingNativeEdge,
-    DuplicateRequested,
-    PermissionDenied,
-}
+
 pub fn mssql_metadata_queue_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     use MssqlMetadataQueueCase::*;
     [

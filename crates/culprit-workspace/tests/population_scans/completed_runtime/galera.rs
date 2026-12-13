@@ -1,10 +1,10 @@
 use super::*;
+use crate::capture_fixtures::galera::GaleraCase;
+use crate::capture_fixtures::galera::galera_evidence;
 use culprit_core::Report;
 use culprit_model::coverage::SourceState;
 use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalSnapshotAnalysis;
-use culprit_workspace::capture_fixtures::galera::GaleraCase;
-use culprit_workspace::capture_fixtures::galera::galera_evidence;
 
 async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
     let result = captured

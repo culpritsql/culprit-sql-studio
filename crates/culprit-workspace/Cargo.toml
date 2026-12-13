@@ -28,8 +28,7 @@ collector = ["dep:culprit-collector", "dep:culprit-collector-host", "evidence", 
 test-support = [
     "culprit-collector?/test-support", "culprit-collector-host?/test-support",
     "culprit-evidence/test-support", "dep:tempfile",
-    "dep:culprit-clickhouse-knowledge", "dep:culprit-mssql", "dep:culprit-mysql-knowledge",
-    "dep:culprit-postgres-knowledge", "dep:culprit-yugabyte-knowledge",
+    "dep:flate2",
 ]
 evidence = ["dep:culprit-synthesis", "dep:culprit-warehouse", "dep:culprit-store-registry"]
 warehouse-adx = ["evidence", "culprit-store-registry/warehouse-adx", "dep:culprit-store-adx"]
@@ -105,11 +104,6 @@ async-trait.workspace = true
 culprit-core = { workspace = true, features = ["native-plan-codecs"] }
 culprit-collector = { workspace = true, optional = true }
 culprit-collector-host = { workspace = true, optional = true }
-culprit-clickhouse-knowledge = { workspace = true, optional = true }
-culprit-mssql = { workspace = true, optional = true }
-culprit-mysql-knowledge = { workspace = true, optional = true }
-culprit-postgres-knowledge = { path = "../engines/postgres/knowledge", optional = true }
-culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge", optional = true }
 tempfile = { workspace = true, optional = true }
 culprit-evidence.workspace = true
 culprit-http = { workspace = true, optional = true }
@@ -139,6 +133,7 @@ dirs.workspace = true
 keyring.workspace = true
 ring.workspace = true
 roxmltree.workspace = true
+flate2 = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
@@ -165,6 +160,7 @@ culprit-yugabyte-provider = { workspace = true, features=["native-test-support"]
 culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }
 futures-util.workspace = true
 culprit-pgwire.workspace = true
+culprit-clickhouse-knowledge.workspace = true
 culprit-mssql.workspace = true
 culprit-mysql-knowledge.workspace = true
 culprit-pgwire-host = { workspace = true, features=["native-test-support"] }

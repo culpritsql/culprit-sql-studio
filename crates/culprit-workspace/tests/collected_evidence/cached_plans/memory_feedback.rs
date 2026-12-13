@@ -1,4 +1,6 @@
 use super::*;
+use crate::capture_fixtures::object_definitions::memory_feedback::MemoryFeedbackCase;
+use crate::capture_fixtures::object_definitions::memory_feedback::memory_feedback_evidence;
 use culprit_model::plan::facts::{
     PlanMemoryGrantFeedback, PlanMemoryGrantFeedbackIssue as Issue, PlanMemoryGrantFeedbackState as State,
 };
@@ -7,8 +9,6 @@ use culprit_model::{
     plan::{PayloadUnavailable, PlanKind},
 };
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::capture_fixtures::object_definitions::memory_feedback::MemoryFeedbackCase;
-use culprit_workspace::capture_fixtures::object_definitions::memory_feedback::memory_feedback_evidence;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 

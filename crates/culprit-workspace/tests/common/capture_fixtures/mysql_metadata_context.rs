@@ -15,6 +15,7 @@ use crate::capture_fixtures::{
     activity::activity_observation,
     session_census::{SessionCensusCase, session_census_evidence},
 };
+pub use crate::fixture_admission::cases::MetadataLockContextCase;
 use culprit_core::telemetry::MysqlQuestion;
 use culprit_core::{LockWait, blocking::*};
 use culprit_model::MeasurementScope;
@@ -31,40 +32,7 @@ use culprit_protocol::{
     activity::{ActivityCounters, BlockingClosureDescription, BlockingClosureStatus},
     collector_fleet::ActivityPolicy,
 };
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MetadataLockContextCase {
-    Mysql,
-    Mariadb,
-    MixedTickets,
-    MissingSql,
-    UnknownEvent,
-    UnknownTransaction,
-    Prefix,
-    ChangedTicket,
-    EndedRequest,
-    OtherObject,
-    UnknownMode,
-    Convert,
-}
-impl MetadataLockContextCase {
-    pub const ALL: &'static [Self] = &[
-        Self::Mysql,
-        Self::Mariadb,
-        Self::MixedTickets,
-        Self::MissingSql,
-        Self::UnknownEvent,
-        Self::UnknownTransaction,
-        Self::Prefix,
-        Self::ChangedTicket,
-        Self::EndedRequest,
-        Self::OtherObject,
-        Self::UnknownMode,
-        Self::Convert,
-    ];
-    pub fn has_candidates(self) -> bool {
-        matches!(self, Self::Mysql | Self::Mariadb | Self::MixedTickets | Self::MissingSql | Self::UnknownTransaction)
-    }
-}
+
 pub struct MetadataLockOriginal {
     pub source: CollectionDescription,
     pub original: ExportedRecord,

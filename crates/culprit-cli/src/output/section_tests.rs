@@ -1,7 +1,7 @@
 use culprit_model::presentation::section::Section;
 use culprit_model::{format, t};
-use culprit_workspace::capture_fixtures::suspect_pages::{
-    SuspectPageHistoryCase, suspect_page_history_section as report,
+use culprit_workspace::fixture_admission::{
+    cases::SuspectPageHistoryCase, recorded::suspect_page_history_section as report,
 };
 
 #[test]

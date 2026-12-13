@@ -144,9 +144,9 @@ pub(super) fn snapshot_with(
     })
 }
 
-fn database_properties(report: &culprit_core::reports::mssql::DatabasePropertiesReport) -> Value {
+fn database_properties(report: &crate::reports::mssql::DatabasePropertiesReport) -> Value {
     let origin_fields_available = report.origin_fields().count();
-    let origin_limit = culprit_core::reports::mssql::DatabasePropertiesReport::MAX_ORIGIN_FIELDS;
+    let origin_limit = crate::reports::mssql::DatabasePropertiesReport::MAX_ORIGIN_FIELDS;
     json!({
         "title":report.title,"summary":report.summary,"source_state":report.source_state,
         "read_complete":report.read_complete,"observed_at":report.observed_at,"limitations":report.limitations,
@@ -160,7 +160,7 @@ fn database_properties(report: &culprit_core::reports::mssql::DatabaseProperties
     })
 }
 
-fn database_property_field(field: &culprit_core::reports::mssql::DatabasePropertyField) -> Value {
+fn database_property_field(field: &culprit_mssql_portable::reports::catalog::DatabasePropertyField) -> Value {
     json!({"key":field.key,"label":field.label,"value":field.value,
         "native_code":field.native_code,"native_description":field.native_description})
 }

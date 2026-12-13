@@ -7,9 +7,8 @@ use culprit_protocol::TelemetryStream;
 async fn object_definitions_reconstruct_exact_native_versions_contexts_and_payload_availability() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    for (source, records) in culprit_workspace::capture_fixtures::object_definitions::object_definition_evidence_cases()
-    {
-        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+    for (source, records) in crate::capture_fixtures::object_definitions::object_definition_evidence_cases() {
+        let recovery = crate::capture_fixtures::Recovery::capture(
             "fixture:test",
             catalog.digest(),
             source,
@@ -71,14 +70,13 @@ fn generic_object_definitions_refuse_the_old_foreign_dataset() {
     let full = culprit_portable_roster::builtin_roster();
     for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::MYSQL] {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
-        let (source, records) =
-            culprit_workspace::capture_fixtures::object_definitions::object_definition_evidence_cases()
-                .into_iter()
-                .find(|(source, _)| {
-                    source.target.engine() == id
-                        && source.observation.snapshot().unwrap().dataset == SnapshotDataset::RetainedPlans
-                })
-                .unwrap();
+        let (source, records) = crate::capture_fixtures::object_definitions::object_definition_evidence_cases()
+            .into_iter()
+            .find(|(source, _)| {
+                source.target.engine() == id
+                    && source.observation.snapshot().unwrap().dataset == SnapshotDataset::RetainedPlans
+            })
+            .unwrap();
         assert_eq!(records.len(), 3);
         let mut foreign = source.clone();
         let SourceObservation::Snapshot { snapshot, .. } = &mut foreign.observation else { unreachable!() };
@@ -100,9 +98,9 @@ async fn current_table_type_context_survives_shared_projection_and_recovery_with
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (source, records) in
-        culprit_workspace::capture_fixtures::object_definitions::bound_joins::object_definition_bound_join_evidence()
+        crate::capture_fixtures::object_definitions::bound_joins::object_definition_bound_join_evidence()
     {
-        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        let recovery = crate::capture_fixtures::Recovery::capture(
             "fixture:test",
             catalog.digest(),
             source,

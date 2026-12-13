@@ -18,20 +18,8 @@ use culprit_model::{
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ResourceGovernorCounterCase {
-    Exact,
-    Zero,
-    Unmapped,
-    Partial,
-    UnknownNativeType,
-    Denied,
-    NoRows,
-}
-impl ResourceGovernorCounterCase {
-    pub const ALL: [Self; 7] =
-        [Self::Exact, Self::Zero, Self::Unmapped, Self::Partial, Self::UnknownNativeType, Self::Denied, Self::NoRows];
-}
+pub use crate::fixture_admission::cases::ResourceGovernorCounterCase;
+
 pub fn resource_governor_counter_evidence(
     case: ResourceGovernorCounterCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {

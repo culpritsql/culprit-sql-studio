@@ -3,9 +3,7 @@ use super::{
     MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
     SourceObservation, SourcePartition, managed_instance_observation,
 };
-use crate::telemetry::{
-    CapturedSnapshotPosition, ExportedRecord, MssqlCatalogAvailability, ResourceSampleRecord, TelemetryRecord,
-};
+use crate::telemetry::{CapturedSnapshotPosition, ExportedRecord, ResourceSampleRecord, TelemetryRecord};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,
@@ -15,6 +13,7 @@ use culprit_model::{
     plan::digest,
     resources::{ResourceLimitBasis, ResourceStatistic},
 };
+use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_protocol::SampleHistoryHeader;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,

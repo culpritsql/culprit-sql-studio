@@ -18,18 +18,7 @@ use culprit_model::{
 };
 use culprit_protocol::{ActivityWaitOwner, SourcePartition};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MaintenanceBlockingCase {
-    Matched,
-    UnverifiedOriginal,
-    LaterDifferentOwner,
-    SamePidNewGeneration,
-    ProgressUnavailable,
-    BlockingUnavailable,
-    BlockingLimited,
-    MismatchedOriginal,
-    ChangedCurrentEpoch,
-}
+pub use crate::fixture_admission::cases::MaintenanceBlockingCase;
 
 pub struct MaintenanceBlockingFixture {
     pub maintenance_source: CollectionDescription,

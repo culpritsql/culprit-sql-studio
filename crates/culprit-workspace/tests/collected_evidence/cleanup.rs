@@ -1,4 +1,8 @@
 use super::*;
+use crate::capture_fixtures::cleanup::CleanupCase;
+use crate::capture_fixtures::cleanup::assert_cleanup_capture;
+use crate::capture_fixtures::cleanup::cleanup_evidence;
+use crate::capture_fixtures::cleanup::cleanup_evidence_cases;
 use culprit_core::{collected_resource_analysis::CollectedCleanupAnalysis, source_id};
 use culprit_model::{
     cleanup_report::{CleanupMechanism, CleanupReport},
@@ -9,10 +13,6 @@ use culprit_model::{
     native_counters::CounterUnit, runtime_measurement::MeasurementValue,
 };
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
-use culprit_workspace::capture_fixtures::cleanup::CleanupCase;
-use culprit_workspace::capture_fixtures::cleanup::assert_cleanup_capture;
-use culprit_workspace::capture_fixtures::cleanup::cleanup_evidence;
-use culprit_workspace::capture_fixtures::cleanup::cleanup_evidence_cases;
 use culprit_workspace::collected_resources;
 
 async fn analyze_case(case: CleanupCase) -> CollectedCleanupAnalysis {
@@ -439,7 +439,7 @@ async fn losing_the_pg_metadata_row_in_the_warehouse_keeps_holder_prose_without_
 
 #[tokio::test]
 async fn cleanup_rejects_unrelated_datasets_and_operational_populations_without_a_declared_cleanup_family() {
-    let (source, records) = culprit_workspace::capture_fixtures::queries::query_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
     assert_eq!(

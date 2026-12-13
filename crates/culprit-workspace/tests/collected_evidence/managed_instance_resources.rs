@@ -2,9 +2,9 @@ use culprit_protocol::TelemetryStream;
 mod interpretation;
 use super::fixture::Fixture;
 use super::*;
+use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
+use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_workspace::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
-use culprit_workspace::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
 #[tokio::test]
 async fn original_mi_history_reuses_one_report_without_current_member_or_operational_pressure() {
     for case in ManagedInstanceResourceCase::ALL {

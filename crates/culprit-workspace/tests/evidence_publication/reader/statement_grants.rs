@@ -5,9 +5,8 @@ use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION};
 async fn cached_grant_facts_use_the_shared_payload_inventory_decoder_and_original_native_receipts() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    for (_, source, records) in culprit_workspace::capture_fixtures::statement_grants::statement_grant_evidence_cases()
-    {
-        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+    for (_, source, records) in crate::capture_fixtures::statement_grants::statement_grant_evidence_cases() {
+        let recovery = crate::capture_fixtures::Recovery::capture(
             "fixture:test",
             catalog.digest(),
             source,
@@ -51,8 +50,8 @@ async fn cached_grant_facts_use_the_shared_payload_inventory_decoder_and_origina
 async fn cached_grant_text_is_redacted_at_export_and_utf8_previews_cannot_masquerade_as_complete_native_sql() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let (source, mut records) = culprit_workspace::capture_fixtures::statement_grants::statement_grant_evidence(
-        culprit_workspace::capture_fixtures::statement_grants::StatementGrantCase::Complete,
+    let (source, mut records) = crate::capture_fixtures::statement_grants::statement_grant_evidence(
+        crate::capture_fixtures::statement_grants::StatementGrantCase::Complete,
     );
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -68,13 +67,8 @@ async fn cached_grant_text_is_redacted_at_export_and_utf8_previews_cannot_masque
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
     };
-    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
-        "fixture:test",
-        catalog.digest(),
-        source,
-        records.clone(),
-        190_001,
-    );
+    let recovery =
+        crate::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 190_001);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let row = ExportedRecord::new_in(
         &range.manifest().source,
@@ -84,16 +78,11 @@ async fn cached_grant_text_is_redacted_at_export_and_utf8_previews_cannot_masque
     )
     .unwrap();
     assert!(!serde_json::to_string(&row.record).unwrap().contains("9264"));
-    let (source, records) = culprit_workspace::capture_fixtures::statement_grants::statement_grant_evidence(
-        culprit_workspace::capture_fixtures::statement_grants::StatementGrantCase::LargeStatement,
+    let (source, records) = crate::capture_fixtures::statement_grants::statement_grant_evidence(
+        crate::capture_fixtures::statement_grants::StatementGrantCase::LargeStatement,
     );
-    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
-        "fixture:test",
-        catalog.digest(),
-        source,
-        records.clone(),
-        190_002,
-    );
+    let recovery =
+        crate::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 190_002);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let batch = &range.manifest().batches[0];
     let row = ExportedRecord::new_in(

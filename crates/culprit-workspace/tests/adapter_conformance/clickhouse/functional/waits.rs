@@ -16,7 +16,7 @@ async fn authenticated_wait_meanings_preserve_empty_unknown_and_missing_native_e
     let families = [EvidenceFamily::QueryWaits];
     let budget = EvidenceReadBudget::default();
     for (index, (source, records)) in
-        culprit_workspace::capture_fixtures::queries::query_wait_evidence_cases().into_iter().enumerate()
+        crate::capture_fixtures::queries::query_wait_evidence_cases().into_iter().enumerate()
     {
         let scenario = Scenario::new(
             &server,

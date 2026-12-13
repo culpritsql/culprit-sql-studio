@@ -11,14 +11,14 @@ pub struct CollectedBackupHistoryAnalysis {
 #[ts(export)]
 pub struct CollectedTableTemporalAnalysis {
     pub context: crate::collected_analysis::CollectedEvidenceContext,
-    pub report: Box<crate::TableTemporalReport>,
+    pub report: Box<culprit_mssql_portable::reports::catalog::TableTemporalReport>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]
 #[ts(export)]
 pub struct CollectedTableFullTextAnalysis {
     pub context: crate::collected_analysis::CollectedEvidenceContext,
-    pub report: Box<crate::TableFullTextReport>,
+    pub report: Box<culprit_mssql_portable::reports::catalog::TableFullTextReport>,
 }
 
 use crate::{
@@ -366,7 +366,7 @@ pub struct CollectedIndexConfigurationAnalysis {
 #[ts(export)]
 pub struct CollectedIndexedViewsAnalysis {
     pub context: crate::collected_analysis::CollectedEvidenceContext,
-    pub report: Box<crate::IndexedViewsReport>,
+    pub report: Box<culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]

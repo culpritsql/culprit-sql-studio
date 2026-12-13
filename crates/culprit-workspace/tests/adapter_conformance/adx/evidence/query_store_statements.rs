@@ -59,9 +59,7 @@ async fn runtime_and_companion_cases_preserve_separate_original_rows_scopes_and_
                 assert!(!capture.is_read_complete());
                 assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::DetailInRecovery));
             } else {
-                culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture(
-                    &capture, &source, &records,
-                );
+                crate::capture_fixtures::query_cohorts::assert_query_cohort_capture(&capture, &source, &records);
             }
             assert_eq!(capture.source(), &source, "{}", case.name);
             assert_eq!(capture.metrics().selected_rows, 1);
@@ -87,7 +85,7 @@ async fn explicit_same_capture_family_selection_keeps_both_original_streams_with
     let fixture = fixture(source.clone(), records.clone(), &[RUNTIME, DEFINITIONS]).await;
     let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let capture = read(&fixture, &[RUNTIME, DEFINITIONS], None).await;
-    culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture(&capture, &source, &records);
+    crate::capture_fixtures::query_cohorts::assert_query_cohort_capture(&capture, &source, &records);
     assert_eq!(capture.metrics().selected_rows, 2);
     assert_eq!(capture.captured_rows(TelemetryStream::QueryRuntime), Some(1));
     assert_eq!(capture.captured_rows(TelemetryStream::QueryDefinitions), Some(1));
@@ -181,7 +179,7 @@ async fn short_unicode_sql_keeps_an_explicit_gap_until_the_exact_original_object
     );
     let hydrated =
         read(&fixture, &[DEFINITIONS], Some(RecoveryPayloadBudget { max_objects: 1, max_bytes: bytes })).await;
-    culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture(&hydrated, &source, &records);
+    crate::capture_fixtures::query_cohorts::assert_query_cohort_capture(&hydrated, &source, &records);
     let TelemetryRecord::QueryDefinition(native) = &hydrated.records()[0].row().record else { panic!() };
     let DefinitionPayload::Available { text, .. } = &native.sql else { panic!() };
     assert!(text.chars().count() < 512 && text.len() > 1024);

@@ -1,6 +1,6 @@
 use super::*;
-use culprit_workspace::capture_fixtures::wait_counters::PoolWaitCounterCase;
-use culprit_workspace::capture_fixtures::wait_counters::pool_wait_counter_evidence;
+use culprit_workspace::fixture_admission::cases::PoolWaitCounterCase;
+use culprit_workspace::fixture_admission::recorded::pool_wait_counter_evidence;
 #[tokio::test]
 async fn actual_mcp_startup_pool_wait_analysis_uses_original_references_and_never_constructs_native_sources() {
     for case in PoolWaitCounterCase::ALL {

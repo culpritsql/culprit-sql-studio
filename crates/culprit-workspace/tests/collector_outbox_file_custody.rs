@@ -106,11 +106,11 @@ fn empty_capture_headers_cannot_publish_a_foreign_dataset() {
 
 #[test]
 fn foreign_rows_are_refused_during_append_and_record_reopen() {
+    use crate::capture_fixtures::statement_work::node_statement_work_evidence_cases;
     use crate::common::runtime_distributions::runtime_distribution_evidence_cases;
     use culprit_core::telemetry::*;
     use culprit_model::plan::digest;
     use culprit_protocol::{CollectionSubject, DiagnosticEvidenceRef};
-    use culprit_workspace::capture_fixtures::statement_work::node_statement_work_evidence_cases;
 
     let (source, rows) = runtime_distribution_evidence_cases().remove(0);
     let (_, mut other) = node_statement_work_evidence_cases().remove(0);
@@ -203,7 +203,7 @@ fn final_header_verification_rejects_clock_member_source_byte_hash_and_count_tam
         let temporary = tempfile::tempdir().unwrap();
         let directory = temporary.path().join("observation");
         let (completed, records) =
-            culprit_workspace::capture_fixtures::statement_work::node_statement_work_evidence_cases().remove(0);
+            crate::capture_fixtures::statement_work::node_statement_work_evidence_cases().remove(0);
         let snapshot = completed.observation.snapshot().unwrap().clone();
         let mut provisional = completed.clone();
         provisional.observation = SourceObservation::paged(PagedSnapshotDescription {
