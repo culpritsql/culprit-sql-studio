@@ -4,7 +4,7 @@ use culprit_core::{
     ComponentVersion, ConnectionSpec, EngineId, Error, Provider, ProviderOperationObservation, Result,
     telemetry::{
         CollectionDescription, ExportedRecord, RecipeAdmission, RecipeCostReceipt, RecipeDescriptor,
-        qualification_component_is_valid, recipe_catalog_is_valid,
+        recipe_catalog_is_valid,
     },
 };
 use std::sync::Arc;
@@ -218,7 +218,7 @@ impl ProviderRegistration {
         let Some(component) = self.qualification_component() else {
             return Ok(false);
         };
-        if !qualification_component_is_valid(component) || !receipt.is_valid() || &receipt.component != component {
+        if !component.identifies_build() || !receipt.is_valid() || &receipt.component != component {
             return Ok(false);
         }
         let Some(recipe) = self
@@ -269,7 +269,7 @@ impl ProviderRegistration {
             else {
                 return Ok(false);
             };
-            if !qualification_component_is_valid(component)
+            if !component.identifies_build()
                 || !receipt.is_valid()
                 || &receipt.component != component
                 || !receipt.matches_recipe(recipe)
@@ -329,8 +329,7 @@ impl ProviderRegistration {
 
     #[cfg(feature = "collector")]
     pub(crate) fn with_installed(mut self, receipts: impl IntoIterator<Item = RecipeCostReceipt>) -> Result<Self> {
-        let Some(component) =
-            self.qualification_component().filter(|component| qualification_component_is_valid(component)).cloned()
+        let Some(component) = self.qualification_component().filter(|component| component.identifies_build()).cloned()
         else {
             return Ok(self);
         };

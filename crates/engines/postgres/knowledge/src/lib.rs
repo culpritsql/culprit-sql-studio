@@ -9,6 +9,7 @@ const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[ID];
 
 pub use family_knowledge as family;
 pub mod settings;
+pub mod sql_lint;
 pub mod statements;
 
 pub mod backend_activity;

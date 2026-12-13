@@ -15,6 +15,7 @@ pub mod maintenance_progress;
 pub mod retries;
 pub mod retry_check;
 pub mod settings;
+pub mod sql_lint;
 pub mod statement_metrics;
 pub mod statements;
 

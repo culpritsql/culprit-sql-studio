@@ -6,10 +6,11 @@ import type { DerivedIncident } from "./DerivedIncident";
 import type { DiagnosticAncestryRole } from "./DiagnosticAncestryRole";
 import type { IncidentHistoryReport } from "./IncidentHistoryReport";
 import type { IncidentReadReport } from "./IncidentReadReport";
+import type { SnapshotDataset } from "./SnapshotDataset";
 import type { TelemetryCollection } from "./TelemetryCollection";
 import type { WarehouseAnalysisLimitations } from "./WarehouseAnalysisLimitations";
 import type { WindowPublishedAnalysis } from "./WindowPublishedAnalysis";
 import type { WindowTelemetry } from "./WindowTelemetry";
 import type { WarehouseWindowReportFields } from "./protocol/WarehouseWindowReportFields";
 
-export type WarehouseWindowReport = WarehouseWindowReportFields<TelemetryCollection, CollectedQueryWindowAnalysis, IncidentReadReport<DerivedIncident, DerivedDiagnosisDescription, IncidentHistoryReport, DiagnosticAncestryRole, DerivedCatalogProvenance>, WarehouseAnalysisLimitations, WindowPublishedAnalysis, WindowTelemetry>;
+export type WarehouseWindowReport = WarehouseWindowReportFields<TelemetryCollection<SnapshotDataset>, CollectedQueryWindowAnalysis, IncidentReadReport<DerivedIncident, DerivedDiagnosisDescription, IncidentHistoryReport, DiagnosticAncestryRole, DerivedCatalogProvenance>, WarehouseAnalysisLimitations, WindowPublishedAnalysis, WindowTelemetry>;

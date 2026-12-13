@@ -1,8 +1,7 @@
 use super::*;
-use crate::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_core::{
     engine_ids,
-    evidence::test_support::baseline_profile_expectation,
+    evidence::test_support::{baseline_profile_expectation, replica_activity_evidence_cases},
     telemetry::{CollectionBudget, CollectionSelection, CollectionStop, CollectionSubject, NativeReadContext},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,10 +33,8 @@ fn census_request() -> CollectionRequest {
 }
 
 fn census_context() -> NativeReadContext {
-    QualificationFixture::baseline_activity(QualificationFixtureCase::Unconfirmed)
-        .source
-        .activity_read_context()
-        .unwrap()
+    let (source, _) = replica_activity_evidence_cases().remove(0);
+    source.activity_read_context().unwrap()
 }
 
 #[tokio::test]

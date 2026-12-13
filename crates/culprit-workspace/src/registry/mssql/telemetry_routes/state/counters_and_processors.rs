@@ -1,5 +1,6 @@
 use super::super::*;
 use super::fixtures::*;
+use culprit_core::telemetry::WaitCounterBinding;
 use culprit_mssql::resources::numa_nodes::MssqlNumaNodeKind;
 
 #[tokio::test]

@@ -446,7 +446,6 @@ pub struct CapabilityProfile {
     pub advisor_strips_database_prefix: bool,
     pub foreign_key_requires_backing_index: bool,
     pub requires_native_index_definition: bool,
-    pub online_index_ddl: OnlineIndexDdlKind,
     pub supports_vacuum_and_not_valid_constraints: bool,
     pub refusals: &'static [(Ability, RefusalKeys)],
     pub refusal_fallback: RefusalKeys,
@@ -1244,7 +1243,7 @@ impl Profile {
     }
 
     pub fn online_index_ddl(&self) -> OnlineIndexDdlKind {
-        self.capabilities.online_index_ddl
+        self.dialect().online_index_ddl()
     }
 
     pub fn supports_vacuum_and_not_valid_constraints(&self) -> bool {

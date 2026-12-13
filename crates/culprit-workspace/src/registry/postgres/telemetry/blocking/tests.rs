@@ -5,6 +5,7 @@ use culprit_pgwire::rows::Row;
 use culprit_postgres_provider::native_test_support::inspection::{self as native_activity, Context};
 use std::collections::VecDeque;
 
+#[cfg(feature = "collector")]
 mod maintenance;
 
 const PROCESS: &str = "2026-11-14T00:00:00Z";
@@ -397,7 +398,9 @@ fn lazy_recipe_and_every_caller_dimension_remain_stricter_without_a_runtime_or_c
     assert_eq!(bounded_budget(&strict), strict);
 }
 
+#[cfg(feature = "collector")]
 struct Factory(std::sync::Mutex<Option<NativeReader>>);
+#[cfg(feature = "collector")]
 #[async_trait::async_trait]
 impl crate::collector::capture::SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
@@ -412,6 +415,7 @@ impl crate::collector::capture::SourceFactory<culprit_core::telemetry::BuiltinCa
     }
 }
 
+#[cfg(feature = "collector")]
 #[tokio::test]
 async fn the_generic_capture_owner_requires_confirmed_close_and_never_publishes_a_failed_provisional_closure() {
     use crate::collector::capture::collect_once;

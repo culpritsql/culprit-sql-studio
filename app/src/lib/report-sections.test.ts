@@ -43,9 +43,6 @@ test("Agent and Event Scheduler rows retain their own source and observation key
   ];
   for (const { report, engine, source, key } of receipts) {
     const { snapshot } = report;
-    for (const section of report.sections) {
-      if ("detail" in section) expect(section.detail.kind).toBe(section.header.id);
-    }
     const jobs = report.sections.filter((section) => section.kind === "jobs");
     expect(jobs).toHaveLength(1);
     const section = jobs[0]!;
@@ -82,6 +79,9 @@ test("section lookup keeps measured empty details separate from missing and gene
     sharedSection({ kind: "source_acquisitions", body: [] }),
     { kind: "generic", header: { id: "change_feed" } },
   ] });
+  for (const section of report.sections) {
+    if ("detail" in section) expect(section.header.id).toBe(section.detail.kind);
+  }
   expect(sectionBody(report, "native", "cdc")).toEqual([]);
   expect(sectionBody(report, "shared", "source_acquisitions")).toEqual([]);
   expect(sectionBody(report, "native", "change_feed")).toBeUndefined();

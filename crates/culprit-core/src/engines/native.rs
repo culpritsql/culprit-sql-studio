@@ -13,13 +13,8 @@ pub struct ReplicaStatuses {
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
     /// Engine-declared DDL lint syntax facts, type aliases, and single-engine rules.
-    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
-        &culprit_checks::sql_lint::SqlLintContribution::EMPTY
-    }
-
-    /// Engine-declared predicate recognizing engine-native maintenance fixes that already refresh statistics.
-    fn fix_refreshes_statistics(&self) -> Option<fn(&str, &culprit_model::dialect::GrammarProfile) -> bool> {
-        None
+    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
+        &culprit_check_kit::sql_lint::SqlLintContribution::EMPTY
     }
 
     fn replica_statuses(&self, _role: crate::ReplicaRole) -> ReplicaStatuses {

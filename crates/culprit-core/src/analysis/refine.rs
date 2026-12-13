@@ -220,8 +220,10 @@ pub(super) fn with_context<R>(
             rebuild_plan_insights: Some(&rebuild),
             title_with_cost: Some(&title_with_cost),
             fix_refreshes_statistics: engine
-                .map(|access| crate::engines::native_spec(access.resolved()).fix_refreshes_statistics())
-                .unwrap_or_else(|| crate::engines::native_spec_for_id(profile.id).fix_refreshes_statistics()),
+                .map(|access| crate::engines::native_spec(access.resolved()))
+                .unwrap_or_else(|| crate::engines::native_spec_for_id(profile.id))
+                .sql_lint_contribution()
+                .fix_refreshes_statistics,
         },
     };
     f(&cx)

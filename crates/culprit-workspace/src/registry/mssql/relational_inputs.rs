@@ -1,16 +1,18 @@
 //! A source-owned proof may honestly lack runtime values. Its canonical XML preserves attribute presence
 //! after value redaction; STATISTICS XML from another acquisition never fills those absent attributes.
+#[cfg(feature = "collector")]
 use crate::collector::{
     analytical::test_support::LocalCaptureFixture,
     outbox::{CompletedCaptureBudget, CompletedCaptureLookup},
 };
+#[cfg(feature = "collector")]
+use culprit_core::{Plan, Result, limits::OperationGuard};
 use culprit_core::{
-    Plan, Result,
     evidence::test_support::{TvpLoopCase, tvp_loop_evidence},
-    limits::OperationGuard,
     plan_facts::{PlanParameterComparison, PlanParameterValueState},
     telemetry::*,
 };
+#[cfg(feature = "collector")]
 use std::time::Duration;
 
 #[cfg(feature = "mssql-native-tests")]
@@ -123,6 +125,7 @@ fn original(values: NativeValues) -> (CollectionDescription, MssqlRetainedPlanDe
     (source, definition)
 }
 
+#[cfg(feature = "collector")]
 async fn seal(source: &CollectionDescription, definition: &MssqlRetainedPlanDefinition) -> LocalCaptureFixture {
     let record = ObjectDefinitionRecord::new(
         "native-object-definitions".into(),
@@ -134,6 +137,7 @@ async fn seal(source: &CollectionDescription, definition: &MssqlRetainedPlanDefi
     LocalCaptureFixture::snapshot(source.clone(), vec![TelemetryRecord::ObjectDefinition(record)]).await
 }
 
+#[cfg(feature = "collector")]
 async fn replay(fixture: &LocalCaptureFixture) -> Result<Plan> {
     let operation = OperationGuard::new(Duration::from_secs(5))?;
     fixture
@@ -166,6 +170,7 @@ async fn replay(fixture: &LocalCaptureFixture) -> Result<Plan> {
         .await
 }
 
+#[cfg(feature = "collector")]
 #[tokio::test]
 async fn absent_retained_runtime_stays_unavailable_through_canonical_payload_and_safe_proof_restore() {
     let (source, definition) = original(NativeValues::CompiledOnly);
@@ -181,6 +186,7 @@ async fn absent_retained_runtime_stays_unavailable_through_canonical_payload_and
     let again = replay(&fixture).await.unwrap();
     assert_eq!(plan.facts().parameter_context, again.facts().parameter_context);
 }
+#[cfg(feature = "collector")]
 #[tokio::test]
 async fn retained_runtime_present_preserves_its_own_comparison_without_an_executed_companion() {
     let (source, definition) = original(NativeValues::Both);
@@ -248,6 +254,7 @@ fn a_false_absence_claim_cannot_hide_either_present_native_value_attribute() {
     }
 }
 
+#[cfg(feature = "collector")]
 #[tokio::test]
 async fn sealed_scalar_blocking_projection_requires_the_original_blocker_generation() {
     use culprit_core::blocking::{HeadKind, analyze_activity_in};

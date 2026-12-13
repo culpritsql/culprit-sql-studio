@@ -43,7 +43,7 @@ fn frozen<R: culprit_pgwire_host::NativeRead + 'static>(
         request,
     )?))
 }
-#[cfg(test)]
+#[cfg(all(test, feature = "collector"))]
 pub(crate) fn fixture_source(
     io: crate::registry::postgres::fixtures::Reader,
     request: &CollectionRequest,

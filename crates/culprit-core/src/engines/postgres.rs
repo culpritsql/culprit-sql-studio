@@ -9,8 +9,6 @@ use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_postgres_portable as portable;
 pub(super) use portable::PRIMARY_PRODUCT;
 
-pub(super) mod sql_lint;
-
 pub(super) struct Postgres;
 
 const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
@@ -64,12 +62,8 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     };
 
 impl NativeEngineSpec for Postgres {
-    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
-        &sql_lint::CONTRIBUTION
-    }
-
-    fn fix_refreshes_statistics(&self) -> Option<fn(&str, &culprit_model::dialect::GrammarProfile) -> bool> {
-        Some(sql_lint::vacuum_refreshes_statistics)
+    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
+        &culprit_postgres_knowledge::sql_lint::CONTRIBUTION
     }
 
     fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {

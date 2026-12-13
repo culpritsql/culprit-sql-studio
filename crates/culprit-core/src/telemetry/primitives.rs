@@ -12,13 +12,9 @@ pub(crate) fn exact_counter(value: &str) -> bool {
     culprit_model::Counter::parse(value).is_ok()
 }
 
-pub(crate) fn valid_counter(value: &str) -> bool {
-    culprit_model::Counter::from_native_decimal(value).is_some()
-}
-
 pub(crate) use culprit_model::ids::valid_evidence_key as valid_key;
 
-pub(crate) use culprit_model::time::{valid_local_time, valid_reset};
+pub(crate) use culprit_model::time::valid_local_time;
 
 /// Destination keys are derived in the telemetry owner.
 pub trait DatabaseIdentityExt {

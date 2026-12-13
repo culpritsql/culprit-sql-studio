@@ -6,12 +6,12 @@ use culprit_model::{
     Ability, CapabilityProfile, CatalogProfile, CheckSupport, CleanupEvidence, ConnectValues, ConnectionChurnDetail,
     ConnectionChurnFix, ConnectionChurnSpec, ConnectionProfile, ConnectionSignalInput, ConstraintValidation,
     CounterResetBasis, DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix, GrammarProfile,
-    IndexWriteAccounting, LockCapture, LockHistory, OnlineIndexDdlKind, ParallelWorkerRows, ParallelWorkerUnit,
-    PartitionTail, PlanCatalogNumbers, PlanCostInput, PlanCoverageWording, PlanPolicy, PlanProfile, PlanningStep,
-    ProductDescriptor, Profile, QueryFamilyGrouping, ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind, RefusalKeys,
-    ReplicaLagKind, ReportingProfile, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange,
-    StatementMetricValues, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
-    UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows, catalog_key,
+    IndexWriteAccounting, LockCapture, LockHistory, ParallelWorkerRows, ParallelWorkerUnit, PartitionTail,
+    PlanCatalogNumbers, PlanCostInput, PlanCoverageWording, PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor,
+    Profile, QueryFamilyGrouping, ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind,
+    ReportingProfile, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatementMetricValues,
+    StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage,
+    WaitSampling, WriteLog, WriteRows, catalog_key,
     dialect::{
         Backslash::{Escapes, Literal},
         DashCommentRule,
@@ -439,7 +439,6 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     advisor_strips_database_prefix: false,
     foreign_key_requires_backing_index: false,
     requires_native_index_definition: false,
-    online_index_ddl: OnlineIndexDdlKind::Concurrently,
     supports_vacuum_and_not_valid_constraints: true,
     refusals: &[
         (

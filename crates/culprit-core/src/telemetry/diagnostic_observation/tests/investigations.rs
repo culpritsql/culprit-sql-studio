@@ -14,7 +14,6 @@ use crate::telemetry::{
     MssqlSessionReadWork, NativeCounterSample, NativeCounterSet, NativeReadSettlement, NativeReadWorkIssue,
     ReadQueryMetrics, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
     RecipeExecutionAdmission, RecipePurpose, RecipeSelector, RecipeSubject, SnapshotSelectionFocus,
-    qualification_component_is_valid,
 };
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{
@@ -208,7 +207,7 @@ fn package_version_alone_and_unqualified_routes_cannot_construct_investigation_i
     );
     let mut scenario = scenario();
     scenario.component.revision = None;
-    assert!(!qualification_component_is_valid(&scenario.component));
+    assert!(!scenario.component.identifies_build());
     let component = scenario.component.clone();
     scenario.receipt().component = component;
     assert!(!scenario.recipe.is_valid());
@@ -721,7 +720,7 @@ fn task_holder_cost_receipts_share_the_existing_scoped_identity_and_settled_acco
 fn builtin_admission_retains_the_exact_original_scope_and_caller_limits_without_measured_cost_evidence() {
     let mut scenario = scenario();
     scenario.component.revision = None;
-    assert!(!qualification_component_is_valid(&scenario.component), "measured receipts still require build identity");
+    assert!(!scenario.component.identifies_build(), "measured receipts still require build identity");
     let policy = BuiltinRecipeSafety {
         id: "fixture.reader-safety".into(),
         version: 1,

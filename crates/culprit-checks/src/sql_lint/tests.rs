@@ -8,9 +8,9 @@ use culprit_model::profile::{
 };
 use culprit_model::{
     CheckId, CheckSupport, CleanupEvidence, ConstraintValidation, CounterResetBasis, Dialect, EngineAbilities,
-    EngineId, IndexState, IndexWriteAccounting, MeasurementScope, OnlineIndexDdlKind, PartitionTail, PlanningStep,
-    Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, ServerInfo, SessionIdFormat, StatisticsFreshness,
-    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
+    EngineId, IndexState, IndexWriteAccounting, MeasurementScope, PartitionTail, PlanningStep, Profile, ReadUnit,
+    ReferencedKeyLockKind, ReplicaLagKind, ServerInfo, SessionIdFormat, StatisticsFreshness, StorageFileGrouping,
+    StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
     dialect::{
         Backslash, DashCommentRule, DollarQuote, DoubleQuote, GrammarProfile, HashLineComment, IdentifierQuote,
         IndexKeys, LineCommentEnd, MaintenanceGrammar, NewIndex, PredicateCase, PreviewLimit, ReadSafetyProfile,
@@ -20,11 +20,14 @@ use culprit_model::{
 };
 
 use super::{
-    LintStatementContext, LintSubject, LintTable, MAX_LINT_SQL_BYTES, MAX_SUBJECT_KEY_BYTES, SqlLintCatalog,
-    SqlLintContribution, SqlLintLimitation, SqlLintOutcome, SqlLintRefusal, SqlLintWorkload, confirmed_statement_spans,
-    contains_identifier, lint_finding, lint_sql_outcome_with, normalized_base_type, normalized_base_type_with,
-    split_statements, table_size_label, try_apply_sql_fixes_with, try_confirmed_statement_spans, try_lint_sql_with,
-    try_split_statement_spans, unquote_ident_for_grammar,
+    lint_sql_outcome_with, normalized_base_type, normalized_base_type_with, try_apply_sql_fixes_with, try_lint_sql_with,
+};
+use culprit_check_kit::sql_lint::{
+    LintStatementContext, LintSubject, LintTable, MAX_LINT_SQL_BYTES, MAX_LINT_STATEMENTS,
+    MAX_LINT_TOKENS_PER_STATEMENT, MAX_SUBJECT_KEY_BYTES, SqlLintCatalog, SqlLintContribution, SqlLintLimitation,
+    SqlLintOutcome, SqlLintRefusal, SqlLintWorkload, TokenizeError, confirmed_statement_spans, contains_identifier,
+    lint_finding, split_statements, table_size_label, try_confirmed_statement_spans, try_split_statement_spans,
+    try_tokenize, unquote_ident_for_grammar,
 };
 
 const FIXTURE_ID: EngineId = EngineId::from_static("fixture-lint");
@@ -232,7 +235,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     advisor_strips_database_prefix: false,
     foreign_key_requires_backing_index: false,
     requires_native_index_definition: false,
-    online_index_ddl: OnlineIndexDdlKind::None,
     supports_vacuum_and_not_valid_constraints: false,
     refusals: &[],
     refusal_fallback: RefusalKeys { message: FIXTURE_KEY, hint: None },
@@ -696,12 +698,12 @@ fn script_over_statement_cap_and_statement_over_token_cap_are_bounded() {
     let many_statements = "SELECT 1;".repeat(2_049);
     assert_eq!(
         try_split_statement_spans(&many_statements, &GRAMMAR).err(),
-        Some(SqlLintRefusal::TooManyStatements { max_statements: super::MAX_LINT_STATEMENTS }),
+        Some(SqlLintRefusal::TooManyStatements { max_statements: MAX_LINT_STATEMENTS }),
         "scripts over the statement cap must be refused before unbounded allocation"
     );
     assert_eq!(
         try_confirmed_statement_spans(&many_statements, &GRAMMAR),
-        Err(SqlLintRefusal::TooManyStatements { max_statements: super::MAX_LINT_STATEMENTS }),
+        Err(SqlLintRefusal::TooManyStatements { max_statements: MAX_LINT_STATEMENTS }),
     );
 
     let wide_statement = format!("SELECT {};", "1, ".repeat(9_000));
@@ -709,7 +711,7 @@ fn script_over_statement_cap_and_statement_over_token_cap_are_bounded() {
     let outcome = lint(&wide_statement);
     assert_eq!(
         outcome.limitations,
-        vec![SqlLintLimitation::TooManyTokens { max_tokens: super::MAX_LINT_TOKENS_PER_STATEMENT }],
+        vec![SqlLintLimitation::TooManyTokens { max_tokens: MAX_LINT_TOKENS_PER_STATEMENT }],
         "statements over the token cap must record a typed limitation instead of allocating unbounded tokens"
     );
 }
@@ -789,7 +791,7 @@ fn an_opaque_name_anywhere_withholds_all_script_edits() {
     let editable =
         "ALTER TABLE public.orders ADD CONSTRAINT fk_cust FOREIGN KEY (customer_id) REFERENCES public.customers(id);";
     let opaque = "SELECT “customer_id” FROM public.orders;";
-    assert!(matches!(super::try_tokenize(opaque, &UNICODE_GRAMMAR), Err(super::TokenizeError::OpaqueIdentifier)));
+    assert!(matches!(try_tokenize(opaque, &UNICODE_GRAMMAR), Err(TokenizeError::OpaqueIdentifier)));
     let apply = |script: &str| {
         try_apply_sql_fixes_with(&check_id, &catalog, script, &profile, &FIXTURE_CONTRIBUTION, &NoWorkload).unwrap()
     };
@@ -841,7 +843,7 @@ fn script_limitation_keeps_findings_but_withholds_all_edits() {
             .expect("limited script returns findings with limitations");
     assert_eq!(
         limited.limitations,
-        vec![SqlLintLimitation::TooManyTokens { max_tokens: super::MAX_LINT_TOKENS_PER_STATEMENT }]
+        vec![SqlLintLimitation::TooManyTokens { max_tokens: MAX_LINT_TOKENS_PER_STATEMENT }]
     );
     assert!(
         limited.findings.iter().any(|f| f.id.as_str() == "sql-lint:unindexed-fk:public.orders.customer_id"),

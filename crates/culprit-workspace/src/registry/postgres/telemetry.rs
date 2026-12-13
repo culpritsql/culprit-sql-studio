@@ -92,12 +92,37 @@ pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest)
 }
 
 #[cfg(test)]
+mod admission_tests {
+    use super::*;
+    use culprit_core::{ConnectionSpec, TelemetryProvider, telemetry::MssqlDataset};
+
+    #[test]
+    fn task_space_is_explicitly_unsupported_without_connecting_or_starting_a_runtime() {
+        let provider = crate::registry::postgres::PostgresBinding::new(&ConnectionSpec {
+            engine: Some(culprit_core::engine_ids::POSTGRES),
+            host: "fixture.invalid".into(),
+            port: Some(9),
+            database: Some("fixture".into()),
+            user: Some("monitor".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let request = CollectionRequest {
+            subject: CollectionSubject::Database,
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
+            budget: CollectionBudget::default(),
+        };
+        assert_eq!(provider.telemetry_source(&request).err().unwrap().code, culprit_core::ErrorCode::Unsupported);
+    }
+}
+
+#[cfg(all(test, feature = "collector"))]
 mod native_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "collector"))]
 mod profile_native_tests;
 #[cfg(test)]
 mod settings_profile;
-#[cfg(test)]
+#[cfg(all(test, feature = "collector"))]
 mod statement_profile;
 #[cfg(test)]
 use culprit_pgwire::rows::Row;

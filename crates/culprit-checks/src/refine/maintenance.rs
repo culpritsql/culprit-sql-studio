@@ -9,8 +9,8 @@ use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
 use culprit_model::resources::CleanupHorizon;
 use culprit_model::sql::maintenance_statement_for_grammar;
 
-use crate::sql_lint::split_statements;
 use crate::stale_statistics::CHANGES_SINCE_UPDATE;
+use culprit_check_kit::sql_lint::split_statements;
 
 use super::{
     MAX_REFINE_SQL_BYTES, PortableFacts, RefinableFinding, RefineContext, RefinePlan, RefineTable, RetentionSlotProof,

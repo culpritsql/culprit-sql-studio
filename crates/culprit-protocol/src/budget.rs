@@ -74,6 +74,11 @@ impl CollectionBudget {
     }
 }
 impl CollectionBudget {
+    /// Neither an invalid request nor a malformed ceiling can establish budget admission.
+    pub fn fits_within(&self, ceiling: &Self) -> bool {
+        self.validate().is_ok() && ceiling.validate().is_ok() && self.intersection(ceiling) == *self
+    }
+
     /// Native profile envelopes and caller limits both apply; intersect every independently enforced dimension.
     pub fn intersection(&self, other: &Self) -> Self {
         Self {
@@ -88,5 +93,25 @@ impl CollectionBudget {
             statement_timeout_ms: self.statement_timeout_ms.min(other.statement_timeout_ms),
             total_timeout_ms: self.total_timeout_ms.min(other.total_timeout_ms),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admission_requires_two_valid_budgets_and_observes_each_limit() {
+        let requested = CollectionBudget::default();
+        let ceiling = CollectionBudget::upper_limits();
+        assert!(requested.fits_within(&ceiling));
+        assert!(requested.fits_within(&requested));
+        assert!(!ceiling.fits_within(&requested));
+        let narrower = CollectionBudget { max_queries: requested.max_queries - 1, ..ceiling.clone() };
+        assert!(!requested.fits_within(&narrower));
+        let invalid = CollectionBudget { total_timeout_ms: 0, ..requested.clone() };
+        assert!(!invalid.fits_within(&ceiling));
+        assert!(!requested.fits_within(&invalid));
+        assert!(!invalid.fits_within(&invalid));
     }
 }

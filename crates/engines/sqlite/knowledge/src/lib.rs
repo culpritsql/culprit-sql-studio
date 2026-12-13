@@ -19,6 +19,7 @@ pub mod retained_catalog;
 pub mod scan;
 pub mod selected;
 pub mod session;
+pub mod sql_lint;
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()

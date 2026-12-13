@@ -1,7 +1,7 @@
 //! Point observations retain native facts and per-source coverage, independently of displayed wording.
 #[cfg(test)]
 use super::{
-    CollectionBudget, CollectionSelection, ErrorCode, NativeIdentity, NativeReadContext, SharedResourceIdentity,
+    CollectionBudget, CollectionSelection, NativeIdentity, NativeReadContext, SharedResourceIdentity,
     SharedResourceKind, SourceCompletion, SourceContinuity, digest,
 };
 use super::{
@@ -10,7 +10,7 @@ use super::{
 };
 mod mssql;
 #[cfg(test)]
-use crate::SourceState;
+use crate::{ErrorCode, SourceState};
 pub use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 pub use culprit_postgres_knowledge::source_question::PostgresDataset;
 pub use mssql::MssqlDataset;

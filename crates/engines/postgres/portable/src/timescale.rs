@@ -127,6 +127,15 @@ mod tests {
     use crate::PROFILE;
 
     #[test]
+    fn only_ordinary_tables_admit_concurrent_index_edits() {
+        use culprit_model::OnlineIndexDdlKind;
+        assert_eq!(PROFILE.online_index_ddl(), OnlineIndexDdlKind::Concurrently);
+        for kind in ["hypertable", "timescale-chunk", "timescale-unresolved"] {
+            assert_eq!(PROFILE.table_dialect(Some(kind)).online_index_ddl(), OnlineIndexDdlKind::None, "{kind}");
+        }
+    }
+
+    #[test]
     fn hypertable_index_policy_preserves_per_chunk_and_concurrency_rules() {
         let keys = vec!["device_id".into()];
         let index = NewIndex {

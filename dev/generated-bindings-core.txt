@@ -1,6 +1,6 @@
 # Published Core bindings, including types reached by its report and capture compositions.
 # Add or remove an export here with its Rust definition. The UI tree is never the inventory.
-Actionability.ts ActivityBlockingFocusResult.ts ActivityCaptureHeader.ts
+Actionability.ts ActivityBlockingFocusResult.ts
 ActivityCensusRead.ts ActivityCompilationAdmissionFocusResult.ts
 ActivityEvent.ts ActivityHistory.ts
 ActivityObservation.ts ActivityPeriod.ts
@@ -70,12 +70,12 @@ DerivedDiagnosis.ts
 DerivedFinding.ts
 DerivedIncident.ts DerivedIncidentMessages.ts DerivedIncidentQuery.ts
 DerivedQueryIdentity.ts
-DiagnosticAnalysisIssue.ts DiagnosticAnalysisStatus.ts DiagnosticAttemptReceipt.ts
-DiagnosticCaptureDescription.ts DiagnosticCaptureRef.ts DiagnosticCheckpoint.ts DiagnosticCheckpointPart.ts
+DiagnosticAnalysisIssue.ts DiagnosticAttemptReceipt.ts
+DiagnosticCaptureRef.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticExecutionBinding.ts DiagnosticFocus.ts
 DiagnosticInputIneligibility.ts DiagnosticInputQualification.ts DiagnosticInvestigationEvent.ts
 DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts DiagnosticInvestigationOutcome.ts
-DiagnosticLifecycle.ts DiagnosticOriginalCondition.ts DiagnosticPopulation.ts DiagnosticRecoveryProof.ts
+DiagnosticOriginalCondition.ts DiagnosticPopulation.ts DiagnosticRecoveryProof.ts
 DiagnosticReport.ts DiagnosticRevision.ts DiagnosticScope.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
 Digest.ts DigestChanges.ts DigestCounts.ts DigestDay.ts DigestDeadlockPattern.ts DigestDeadlocks.ts
 DigestDetail.ts DigestFinding.ts DigestIndexAdvice.ts DigestIndexCreate.ts DigestIndexDrop.ts DigestMetric.ts
@@ -86,7 +86,7 @@ ExportedRecord.ts FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
 FindingRuntimeVariation.ts FixActionKind.ts FocusSourceState.ts FocusedRecipeKind.ts
-FocusedRequestResult.ts FocusedSnapshotHeader.ts
+FocusedRequestResult.ts
 ForcedPlan.ts ForeignKeyIndex.ts
 HistoricalSourceOverhead.ts
 HyperscaleLogComponentRead.ts Impact.ts
@@ -148,7 +148,6 @@ PageWaitRecordedRequest.ts PageWaitReport.ts
 PageWaitTaskReference.ts
 PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
 PageWaitWriterRequest.ts
-PagedCaptureHeader.ts PagedSnapshotDescription.ts
 ParallelWorkerCounts.ts PartitionConfigurationEntry.ts
 PerformanceCounterAvailability.ts PerformanceCounterEntry.ts
 PerformanceCounterPopulation.ts PerformanceCounterReport.ts PlanBaseline.ts
@@ -165,8 +164,8 @@ ProviderIncident.ts ProviderIncidentSource.ts ProviderReadCoverage.ts ProviderRe
 ProviderReadFailure.ts ProviderReadGap.ts ProviderReadKind.ts ProviderReaderDisposition.ts
 ProviderReaderSummary.ts ProviderSetupAccounting.ts
 QueryCosts.ts QueryDefinition.ts
-QueryHint.ts QueryHistoryDescription.ts QueryHistoryFragment.ts QueryHistoryPopulationBinding.ts
-QueryHistoryPopulationBindingEntry.ts QueryProgress.ts QueryRef.ts QueryRuntimeFragmentEntry.ts
+QueryHint.ts QueryHistoryFragment.ts
+QueryProgress.ts QueryRef.ts QueryRuntimeFragmentEntry.ts
 QueryRuntimeFragmentMetric.ts QueryRuntimeFragmentReport.ts QueryStat.ts
 QueryStoreDefinitionNamespace.ts QueryStoreDefinitionRead.ts QueryStoreScope.ts QueryStoreStatementBinding.ts QueryStoreStatementExplanation.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts QueryWaitFragmentEntry.ts
@@ -195,20 +194,19 @@ ReviewedTlsMode.ts RunsSaid.ts RuntimeDistribution.ts
 RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
 RuntimeDuration.ts RuntimeHistogramBucket.ts
 RuntimePopulation.ts RuntimePopulationCatalog.ts
-RuntimePopulationMembership.ts RuntimeQuantile.ts SampleHistoryHeader.ts
+RuntimePopulationMembership.ts RuntimeQuantile.ts
 SaveWarehouseConnection.ts SchedulerEntry.ts SchedulerField.ts SchedulerFieldAvailability.ts SchedulerReport.ts
 SchedulerUnqualifiedValue.ts SessionActionRequest.ts
 SessionActionRoute.ts
 SessionNativeContext.ts
 SettingDefaultSource.ts SettingNature.ts
 SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
-SizeBaseline.ts Snapshot.ts SnapshotCaptureHeader.ts SnapshotDataset.ts
+SizeBaseline.ts Snapshot.ts SnapshotDataset.ts
 SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts
 SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
-SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHeader.ts
+SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
 SpacePart.ts SpaceUsage.ts
-StateSnapshotDescription.ts
 StatementCounterSnapshot.ts StatementEvidence.ts
 StatementGrantReference.ts StatementGrantSnapshot.ts
 StatementProblem.ts StatementQuote.ts
@@ -220,7 +218,7 @@ TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts
 TableStat.ts TableStorage.ts
 TaskAllocationActivity.ts
 TaskSpaceCurrentRequest.ts TaskSpaceExplanation.ts
-TaskSpaceReport.ts TelemetryCollection.ts
+TaskSpaceReport.ts
 TelemetryRange.ts TelemetryRecord.ts TempdbMetadataMemoryEntry.ts TempdbMetadataMemoryReport.ts
 TemporaryWorkExplanation.ts
 Tile.ts TileItem.ts TileKey.ts TileMetric.ts TileStatus.ts TimescaleContinuousAggregate.ts

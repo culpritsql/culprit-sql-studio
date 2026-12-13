@@ -2,7 +2,6 @@
 import type { FileFeedRange } from "./FileFeedRange";
 import type { FocusedSnapshotHeader } from "./FocusedSnapshotHeader";
 import type { NativeReadContext } from "./NativeReadContext";
-import type { NativeSettingsContext } from "./NativeSettingsContext";
 import type { SourceReadHeader } from "./SourceReadHeader";
 
-export type SnapshotCaptureHeader = { "kind": "file-feed", "data": FileFeedRange } | { "kind": "acquisition", "data": { execution: NativeReadContext, settings_context: NativeSettingsContext | null, } } | { "kind": "local-resource", "data": { database_writable: boolean, } } | { "kind": "source-read", "data": SourceReadHeader } | { "kind": "focused-request", "data": FocusedSnapshotHeader };
+export type SnapshotCaptureHeader<Settings, Profile, Request> = { "kind": "file-feed", "data": FileFeedRange } | { "kind": "acquisition", "data": { execution: NativeReadContext, settings_context: Settings | null, } } | { "kind": "local-resource", "data": { database_writable: boolean, } } | { "kind": "source-read", "data": SourceReadHeader } | { "kind": "focused-request", "data": FocusedSnapshotHeader<Profile, Request> };
