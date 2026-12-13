@@ -1,103 +1,64 @@
 //! Exact original runtime fragments retain native endpoints independently of any workload aggregation.
+use super::fragments::{self, FragmentRead, MAX_FRAGMENT_ENTRIES};
+use crate::query_store::{RuntimeMeasurement, page_server_reads::report::explain_statistics};
 use culprit_model::{
     Metric, Result, SourceState, format,
     i18n::{self, Message},
     key,
     native_counters::MeasurementValue,
-    runtime_measurement::{NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit},
+    runtime_measurement::{RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit},
     t,
 };
-use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-use crate::query_store::{
-    RuntimeMeasurement,
-    page_server_reads::report::{PageServerReadExplanation, explain_statistics},
+use culprit_mssql_portable::reports::fragments::{
+    QueryRuntimeFragmentEntry, QueryRuntimeFragmentMetric, QueryRuntimeFragmentReport,
 };
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.runtime_fragments.title"));
 
-pub const MAX_QUERY_RUNTIME_DETAIL_ENTRIES: usize = 256;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct QueryRuntimeFragmentMetric {
-    pub key: RuntimeMetricKey,
-    pub unit: RuntimeMetricUnit,
-    pub title: String,
-    pub statistics: Vec<Metric>,
-}
-
-pub struct RuntimeFragmentEntryData<Ref> {
-    pub reference: Ref,
-    pub native: NativeMeasurementKey,
-    pub executions: String,
-    pub first_execution_at: Option<String>,
-    pub last_execution_at: Option<String>,
-    pub metrics: Vec<QueryRuntimeFragmentMetric>,
-    pub page_server_reads: Option<Box<PageServerReadStatistics>>,
-    pub page_server_explanation: Option<Box<PageServerReadExplanation>>,
-}
-
-pub struct RuntimeFragmentsPresentation<Ref> {
-    pub source_state: SourceState,
-    pub source_reason: Option<culprit_model::i18n::ReportText>,
-    pub title: culprit_model::i18n::ReportText,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub presentation_limited: bool,
-    pub entries: Vec<RuntimeFragmentEntryData<Ref>>,
-}
-
-pub fn render_entries<Ref: Clone>(
-    rows: &[(&Ref, &RuntimeMeasurement)],
-    selected_rows: u32,
-    read_complete: bool,
-    references_complete: bool,
-) -> Result<RuntimeFragmentsPresentation<Ref>> {
+pub fn render<'a, Ref: Clone + 'a, Read, Description>(
+    read: FragmentRead<Read, Description>,
+    rows: impl ExactSizeIterator<Item = Result<(&'a Ref, &'a RuntimeMeasurement)>>,
+) -> Result<QueryRuntimeFragmentReport<Ref, Read, Description>> {
     let observed = rows.len();
-    let limited = observed > MAX_QUERY_RUNTIME_DETAIL_ENTRIES;
+    let source_state = read.source_state(observed)?;
+    let limited = observed > MAX_FRAGMENT_ENTRIES;
     let mut limitations = vec![
         t!("view.runtime_fragments.limit.fragments"),
         t!("view.runtime_fragments.limit.scope"),
         t!("view.runtime_fragments.limit.memory"),
         t!("view.runtime_fragments.limit.timestamps"),
     ];
-    if !references_complete {
+    if !read.references_complete {
         limitations.push(t!("view.runtime_fragments.limit.references"));
     }
-    if !read_complete {
+    if !read.read_complete {
         limitations.push(t!("view.runtime_fragments.limit.partial"));
     }
     if limited {
         limitations.push(t!(
             "view.runtime_fragments.limit.presentation",
-            count = format::digits(MAX_QUERY_RUNTIME_DETAIL_ENTRIES.to_string())
+            count = format::digits(MAX_FRAGMENT_ENTRIES.to_string())
         ));
     }
-    let entries = rows
-        .iter()
-        .take(MAX_QUERY_RUNTIME_DETAIL_ENTRIES)
-        .map(|&(reference, runtime)| entry(reference, runtime))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(RuntimeFragmentsPresentation {
-        source_state: if !read_complete || !references_complete {
-            SourceState::Partial
-        } else if observed == 0 {
-            SourceState::Empty
-        } else {
-            SourceState::Collected
-        },
+    let entries = fragments::entries(rows, |(reference, row)| entry(reference, row))?;
+    Ok(QueryRuntimeFragmentReport {
+        source: read.source,
+        selected_rows: Some(read.selected_rows),
+        observed_rows: observed as u32,
+        read_complete: read.read_complete,
+        references_complete: Some(read.references_complete),
+        read: Some(read.read),
+        description: Some(read.description),
+        collected_from: Some(read.collected_from),
+        collected_until: Some(read.collected_until),
+        source_state,
         source_reason: None,
         title: REPORT_TITLE.display(),
         summary: t!(
             "view.runtime_fragments.summary",
             observed = format::digits(observed.to_string()),
-            selected = format::digits(selected_rows.to_string())
+            selected = format::digits(read.selected_rows.to_string())
         ),
         limitations,
         presentation_limited: limited,
@@ -105,9 +66,18 @@ pub fn render_entries<Ref: Clone>(
     })
 }
 
-pub fn unavailable_presentation<Ref>(reason: &Message) -> RuntimeFragmentsPresentation<Ref> {
+pub fn unavailable<Ref, Read, Description>(reason: &Message) -> QueryRuntimeFragmentReport<Ref, Read, Description> {
     let rendered = reason.render();
-    RuntimeFragmentsPresentation {
+    QueryRuntimeFragmentReport {
+        source: super::QUERY_STORE.name.into(),
+        selected_rows: None,
+        observed_rows: 0,
+        read_complete: false,
+        references_complete: None,
+        read: None,
+        description: None,
+        collected_from: None,
+        collected_until: None,
         source_state: SourceState::Unavailable,
         source_reason: Some(reason.clone().into()),
         title: REPORT_TITLE.display(),
@@ -118,8 +88,8 @@ pub fn unavailable_presentation<Ref>(reason: &Message) -> RuntimeFragmentsPresen
     }
 }
 
-fn entry<Ref: Clone>(reference: &Ref, runtime: &RuntimeMeasurement) -> Result<RuntimeFragmentEntryData<Ref>> {
-    Ok(RuntimeFragmentEntryData {
+fn entry<Ref: Clone>(reference: &Ref, runtime: &RuntimeMeasurement) -> Result<QueryRuntimeFragmentEntry<Ref>> {
+    Ok(QueryRuntimeFragmentEntry {
         reference: reference.clone(),
         native: runtime.key.clone(),
         executions: runtime.executions.clone(),
@@ -212,12 +182,12 @@ mod tests {
     #[test]
     fn formats_clr_metric_and_unavailable_presentation() {
         assert_eq!(title(&RuntimeMetricKey::Native("mssql.clr-time".into())), t!("view.runtime_fragments.metric.clr"));
-        let unavail = unavailable_presentation::<()>(&message!("view.runtime_fragments.unavailable"));
+        let unavail = unavailable::<(), (), ()>(&message!("view.runtime_fragments.unavailable"));
         assert_eq!(unavail.source_state, SourceState::Unavailable);
         assert!(unavail.entries.is_empty());
-        let empty = render_entries::<()>(&[], 0, true, true).unwrap();
+        let empty = render::<(), _, _>(fragments::recorded(0, true, true), std::iter::empty()).unwrap();
         assert_eq!(empty.source_state, SourceState::Empty);
-        let partial = render_entries::<()>(&[], 3, false, false).unwrap();
+        let partial = render::<(), _, _>(fragments::recorded(3, false, false), std::iter::empty()).unwrap();
         assert_eq!(partial.source_state, SourceState::Partial);
         assert!(partial.limitations.contains(&t!("view.runtime_fragments.limit.references")));
         assert!(partial.limitations.contains(&t!("view.runtime_fragments.limit.partial")));

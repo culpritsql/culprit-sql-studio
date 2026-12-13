@@ -1,5 +1,5 @@
-use super::{explain, unavailable};
-use crate::{query_wait_report::QueryWaitFragmentEntry, telemetry::*};
+use super::{QueryWaitFragmentReport, explain};
+use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
@@ -11,7 +11,9 @@ use culprit_model::{
     time::{SourceContinuity, TelemetryInterval},
 };
 use culprit_model::{format, t};
-use culprit_mssql::query_store::wait_fragments::MAX_QUERY_WAIT_DETAIL_ENTRIES;
+use culprit_mssql::query_store::fragments::MAX_FRAGMENT_ENTRIES;
+use culprit_mssql::query_store::wait_fragments::unavailable;
+use culprit_mssql_portable::reports::fragments::QueryWaitFragmentEntry;
 use culprit_protocol::{
     QueryHistoryDescription, QueryHistoryPopulationBinding, ReferenceCoverage, SourcePartition, TelemetryStream,
 };
@@ -101,7 +103,7 @@ fn original(count: usize) -> CapturedQueryHistoryRead {
     )
     .unwrap()
 }
-fn metric<'a>(entry: &'a QueryWaitFragmentEntry, key: &str) -> &'a str {
+fn metric<'a>(entry: &'a QueryWaitFragmentEntry<CapturedRecordReference>, key: &str) -> &'a str {
     entry.metrics.iter().find(|metric| metric.is(key)).unwrap().text.as_deref().unwrap()
 }
 #[test]
@@ -170,7 +172,8 @@ fn native_null_partial_and_empty_are_distinct_from_missing_or_withdrawn_original
     assert_eq!(empty.selected_rows, Some(0));
     assert!(empty.entries.is_empty());
     assert!(empty.read.is_some());
-    let missing = unavailable(&culprit_model::message!("view.query_wait_fragments.sharing_withheld"));
+    let missing: QueryWaitFragmentReport =
+        unavailable(&culprit_model::message!("view.query_wait_fragments.sharing_withheld"));
     assert_eq!(missing.selected_rows, None);
     assert_eq!(missing.source_state, SourceState::Unavailable);
     assert!(missing.read.is_none() && missing.description.is_none());
@@ -200,7 +203,7 @@ fn source_clocks_original_positions_and_changed_fragment_bytes_cannot_be_repaire
 }
 #[test]
 fn bounded_presentation_validates_the_whole_original_including_a_malformed_suffix() {
-    let mut read = original(MAX_QUERY_WAIT_DETAIL_ENTRIES + 1);
+    let mut read = original(MAX_FRAGMENT_ENTRIES + 1);
     let report = explain(&read).unwrap();
     assert_eq!(report.observed_rows, 257);
     assert_eq!(report.entries.len(), 256);
