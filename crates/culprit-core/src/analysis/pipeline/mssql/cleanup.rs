@@ -42,7 +42,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<CleanupReport> {
     };
     if !invalid.is_empty() {
         if let Some(report) = &mut report {
-            report.limitations.push(crate::t!("view.cleanup.invalid"));
+            report.limitations.push(culprit_model::message!("view.cleanup.invalid").into());
         }
         record_invalid_inputs(snapshot, invalid);
     }
