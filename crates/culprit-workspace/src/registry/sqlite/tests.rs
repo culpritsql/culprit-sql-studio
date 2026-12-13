@@ -77,6 +77,44 @@ fn generous_metadata_budget() -> CollectionBudget {
 }
 
 #[tokio::test]
+async fn run_refuses_to_explain_a_pragma_without_changing_temp_directory() {
+    use rusqlite::OptionalExtension;
+
+    // Isolate SQLite's process-wide setting even if the boundary regresses.
+    const CHILD: &str = "CULPRIT_SQLITE_EXPLAIN_PRAGMA_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut command = culprit_process::fixture::test_process_command(
+            "registry::sqlite::tests::run_refuses_to_explain_a_pragma_without_changing_temp_directory",
+        );
+        command.env(CHILD, "1");
+        let output = culprit_process::run_output(command).await.unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
+        return;
+    }
+
+    let temp_directory = || {
+        Connection::open_in_memory()
+            .unwrap()
+            .query_row("PRAGMA temp_store_directory", [], |row| row.get::<_, String>(0))
+            .optional()
+            .unwrap()
+    };
+    let file = Fixture::new("DELETE");
+    let path = &file.0;
+    let directory = path.parent().unwrap().to_str().unwrap().replace('\'', "''");
+    let provider =
+        open(&ConnectionSpec { database: Some(path.to_str().unwrap().into()), ..Default::default() }).unwrap();
+    let before = temp_directory();
+    let result = provider.run(&format!("EXPLAIN PRAGMA temp_store_directory = '{directory}'"), 1).await;
+    let after = temp_directory();
+    assert_eq!(before, after);
+    let error = result.unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(error.message, culprit_model::t!("engine.execution.reads_only"));
+}
+
+#[tokio::test]
 async fn file_scan_and_retained_settings_keep_the_same_verified_owner() {
     let fixture = Fixture::new("WAL");
     let roster = culprit_portable_roster::builtin_subset(&[

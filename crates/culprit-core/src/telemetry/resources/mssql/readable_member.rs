@@ -10,9 +10,12 @@ pub fn readable_resource_observation(history: MssqlReadableResourceHistory) -> S
     )
 }
 
-pub(crate) fn readable_resource_accepts(history: &MssqlReadableResourceHistory, sample: &ResourceMeasurement) -> bool {
-    let role = sample.replica_role.map(|NativeResourceReplicaRole::MssqlDbResourceStats(role)| role);
-    sample.is_valid() && history.accepts_point(&sample.at, sample.replica_id.as_deref(), role, &sample.metrics)
+impl ResourceMeasurement {
+    /// Project the observed role from the union. The native history decides whether it owns this point.
+    pub(crate) fn belongs_to_readable_history(&self, history: &MssqlReadableResourceHistory) -> bool {
+        let role = self.replica_role.map(|NativeResourceReplicaRole::MssqlDbResourceStats(role)| role);
+        history.accepts_point(&self.at, self.replica_id.as_deref(), role, &self.metrics)
+    }
 }
 
 #[cfg(test)]

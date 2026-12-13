@@ -1,7 +1,7 @@
 //! Some native conditions need the rest of their capture to qualify an individual row.
 use super::{
     CollectionDescription, DiagnosticOriginalCondition, DiagnosticSourceKind, NativeActivityIdentity, ProviderIncident,
-    ProviderIncidentSource, Result, TelemetryRecord, provider::postgres,
+    ProviderIncidentSource, Result, TelemetryRecord,
 };
 use crate::telemetry::{ActivityEvidence, DiagnosticOriginalRow};
 use culprit_clickhouse_knowledge::evidence::ClickHouseInsertFailures;
@@ -28,9 +28,11 @@ impl<'a> OriginalCaptureClassifier<'a> {
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> Result<Self> {
         let context = match kind {
-            DiagnosticSourceKind::Provider(ProviderIncidentSource::PostgresCleanup) => {
-                CaptureContext::Cleanup(postgres::cleanup_roster(source, rows))
-            }
+            DiagnosticSourceKind::Provider(ProviderIncidentSource::PostgresCleanup) => CaptureContext::Cleanup(
+                source
+                    .cleanup_capture()
+                    .and_then(|capture| capture.qualify(rows.iter().map(|row| row.record.cleanup_row()))),
+            ),
             DiagnosticSourceKind::ClickHouseOperational => {
                 CaptureContext::AsyncInserts(culprit_clickhouse_knowledge::health::original::repeated_insert_context(
                     &source.source,
@@ -51,7 +53,7 @@ impl<'a> OriginalCaptureClassifier<'a> {
     pub(in crate::telemetry) fn condition(&self, row: &TelemetryRecord) -> Option<DiagnosticOriginalCondition> {
         match &self.context {
             CaptureContext::Cleanup(roster) => {
-                let pin = roster.as_ref()?.pin(postgres::cleanup_row(row)?)?;
+                let pin = roster.as_ref()?.pin(row.cleanup_row()?)?;
                 return Some(DiagnosticOriginalCondition::Provider {
                     incident: ProviderIncident::PostgresCleanupHorizon { pin: Box::new(pin) },
                 });

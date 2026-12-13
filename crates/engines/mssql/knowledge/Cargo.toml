@@ -11,6 +11,8 @@ doctest = false
 
 [features]
 native-test-support = []
+# Only the installed provider reads scheduler-monitor records and assembles the guarded read catalog.
+native-reads = ["plan-codecs", "dep:roxmltree"]
 # Cached native plans replay authenticated evidence in addition to decoding XML.
 plan-codecs = ["culprit-mssql-portable/plan-codecs", "culprit-mssql-portable/native-profile", "dep:culprit-plans"]
 
@@ -22,7 +24,7 @@ culprit-check-kit.workspace = true
 culprit-model.workspace = true
 culprit-protocol.workspace = true
 culprit-mssql-portable = { path = "../portable", default-features = false }
-roxmltree.workspace = true
+roxmltree = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true

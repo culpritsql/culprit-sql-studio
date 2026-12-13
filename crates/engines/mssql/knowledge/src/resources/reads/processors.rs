@@ -1,4 +1,5 @@
 //! Host processors and SQL user schedulers are distinct server-scoped measurements.
+#[cfg(feature = "native-reads")]
 pub mod capture;
 use crate::resources::processor::Topology;
 use crate::row::{integer, invalid_data};
@@ -6,6 +7,7 @@ use crate::session::{ReadError, SqlServerSession};
 use culprit_model::Result;
 
 pub mod cpu;
+#[cfg(feature = "native-reads")]
 pub use cpu::{read_history as read_cpu_history, read_pools as read_cpu_pools};
 pub fn topology_sql(include_process_cpu: bool) -> String {
     let cpu = if include_process_cpu { cpu::columns() } else { String::new() };

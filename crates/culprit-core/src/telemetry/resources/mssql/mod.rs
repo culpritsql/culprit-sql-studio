@@ -6,7 +6,6 @@ pub use managed_instance::{
     managed_instance_observation,
 };
 mod readable_member;
-pub(crate) use readable_member::readable_resource_accepts;
 pub use readable_member::readable_resource_observation;
 
 #[cfg(test)]
@@ -19,6 +18,14 @@ fn assert_history_binding(source: &CollectionDescription, expected: bool) {
     assert!(header.is_valid());
     assert_eq!(source.observation.range().is_ok(), expected);
     assert_eq!(source.observation.native_coverage_state().is_ok(), expected);
-    assert_eq!(source.is_partition_qualified(), expected);
+    // Mutating the header leaves the member identity intact. Admission also checks the native history.
+    assert!(source.is_partition_qualified());
+    assert_eq!(source.partition_is_consistent(), expected);
+    let completed = source.completed(crate::telemetry::SourceCompletion::Verified);
+    if expected {
+        assert_eq!(completed.unwrap().as_ref(), Some(source));
+    } else {
+        assert!(completed.is_err());
+    }
     assert_eq!(fact.published_history(header).is_ok(), expected);
 }

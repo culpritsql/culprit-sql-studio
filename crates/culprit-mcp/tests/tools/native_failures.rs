@@ -510,6 +510,7 @@ async fn sql_server_rejection_uses_sql_received_by_the_tds_peer() {
 mod mysql_wire {
     use super::*;
 
+    pub(super) const SERVER_VERSION: &str = "8.0.40";
     const PROTOCOL_41: u32 = 1 << 9;
     const TRANSACTIONS: u32 = 1 << 13;
     const SECURE_CONNECTION: u32 = 1 << 15;
@@ -534,7 +535,9 @@ mod mysql_wire {
     }
 
     pub(super) async fn login(socket: &mut TcpStream) {
-        let mut greeting = b"\x0a8.0.40\0\x01\0\0\0abcdefgh\0".to_vec();
+        let mut greeting = vec![0x0a];
+        greeting.extend_from_slice(SERVER_VERSION.as_bytes());
+        greeting.extend_from_slice(b"\0\x01\0\0\0abcdefgh\0");
         let flags = (PROTOCOL_41 | TRANSACTIONS | SECURE_CONNECTION | PLUGIN_AUTH).to_le_bytes();
         greeting.extend_from_slice(&flags[..2]);
         greeting.extend([45, 2, 0]);
@@ -591,10 +594,25 @@ mod mysql_wire {
             assert_eq!(sequence, 0);
             let (&command, args) = payload.split_first().unwrap();
             let sql = std::str::from_utf8(args).unwrap();
+            let statement = sql.strip_prefix("/* culprit */ ").unwrap_or(sql);
             match command {
-                // Initial connection variables are queried using COM_QUERY. The settings probe is
-                // allowed to report no rows, then each SET/USE succeeds.
-                0x03 if !sql.contains("EXPLAIN FORMAT=JSON SELECT") => reply(&mut socket, 1, OK).await,
+                // The driver loads settings first. Culprit then requires an observed version
+                // before it can select the session policy and issue the statement.
+                0x03 if sql == "SELECT @@max_allowed_packet,@@wait_timeout" => {
+                    result(
+                        &mut socket,
+                        &["@@max_allowed_packet", "@@wait_timeout"],
+                        &[&[Some("67108864"), Some("28800")]],
+                        false,
+                    )
+                    .await;
+                }
+                0x03 if statement.starts_with("SELECT VERSION() AS version") => {
+                    result(&mut socket, &["version"], &[&[Some(SERVER_VERSION)]], false).await;
+                }
+                0x03 if statement.starts_with("SET SESSION ") || statement.starts_with("USE ") => {
+                    reply(&mut socket, 1, OK).await
+                }
                 // Code 1295 makes the real reader use its supported text-protocol fallback.
                 0x16 if bad_plan.is_some() => {
                     assert!(sql.contains("EXPLAIN FORMAT=JSON SELECT 1"), "{sql}");

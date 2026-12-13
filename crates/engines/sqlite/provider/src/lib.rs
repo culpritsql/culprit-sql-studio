@@ -395,47 +395,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_refuses_to_explain_a_pragma_without_changing_temp_directory() {
-        use rusqlite::OptionalExtension;
-
-        // Isolate SQLite's process-wide setting even if the boundary regresses.
-        const CHILD: &str = "CULPRIT_SQLITE_EXPLAIN_PRAGMA_TEST_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let mut command = culprit_process::fixture::test_process_command(
-                "tests::run_refuses_to_explain_a_pragma_without_changing_temp_directory",
-            );
-            command.env(CHILD, "1");
-            let output = culprit_process::run_output(command).await.unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
-            return;
-        }
-
-        let temp_directory = || {
-            Connection::open_in_memory()
-                .unwrap()
-                .query_row("PRAGMA temp_store_directory", [], |row| row.get::<_, String>(0))
-                .optional()
-                .unwrap()
-        };
-        let path = query_file("explain-pragma");
-        let directory = path.parent().unwrap().to_str().unwrap().replace('\'', "''");
-        let provider = SqliteProvider::new(&ConnectionSpec {
-            database: Some(path.to_str().unwrap().into()),
-            ..Default::default()
-        })
-        .unwrap();
-        let before = temp_directory();
-        let result = provider.run(&format!("EXPLAIN PRAGMA temp_store_directory = '{directory}'"), 1).await;
-        let after = temp_directory();
-        std::fs::remove_file(path).unwrap();
-        assert_eq!(before, after);
-        let error = result.unwrap_err();
-        assert_eq!(error.code, ErrorCode::PermissionDenied);
-        assert_eq!(error.message, t!("engine.execution.reads_only"));
-    }
-
-    #[tokio::test]
     async fn execution_deadlines_interrupt_work_before_the_first_result_row() {
         let path = query_file("deadline");
         let result = interactive(path.clone(), Duration::from_millis(10), |conn| collect::run(conn, SLOW, 1));

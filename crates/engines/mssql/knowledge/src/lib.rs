@@ -52,7 +52,7 @@ pub mod replication;
 pub mod request_work;
 pub mod resources;
 pub mod row;
-#[cfg(feature = "plan-codecs")]
+#[cfg(feature = "native-reads")]
 pub mod safety;
 pub mod scan;
 pub mod secondary_recovery;

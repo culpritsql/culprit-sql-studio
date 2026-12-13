@@ -820,7 +820,7 @@ pub struct StatementMetricValues {
 }
 
 impl StatementMetricValues {
-    fn to_wire(&self) -> StatementMetrics {
+    fn to_wire(self) -> StatementMetrics {
         StatementMetrics {
             planning: self.planning,
             planning_label: Cow::Borrowed(self.planning_label),

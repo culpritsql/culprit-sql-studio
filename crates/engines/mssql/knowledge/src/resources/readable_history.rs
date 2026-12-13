@@ -80,6 +80,7 @@ impl MssqlReadableResourceHistory {
         metrics: &[ResourceMetricSample],
     ) -> bool {
         self.is_valid()
+            && culprit_model::resources::valid_resource_measurement(at, replica_id, metrics)
             && replica_id.is_none()
             && observed_role == self.observed_role
             && self.observed_role.is_some()

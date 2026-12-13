@@ -19,14 +19,15 @@ use std::{
 const COMMAND_LIMIT: Duration = Duration::from_secs(10);
 const WORKLOAD_CALLS: usize = 2;
 const CACHE_ROWS: usize = 128;
-const FIXTURE_ROWS: i64 = 8192;
+const FIXTURE_ROWS: i64 = 32_768;
 const PAYLOAD_BYTES: i64 = 512;
 
-// Fixed 4 MiB input. Independent hashes avoid a repeated-character payload whose compressibility hides spills.
+// Use a 16 MiB sort because the percentage grant can cover 4 MiB on larger hosts.
+// Independent hashes keep a compressible payload from hiding spills.
 const SETUP: &str = r#"SET NOCOUNT ON;
 CREATE TABLE dbo.cached_spill_fixture(id int NOT NULL PRIMARY KEY,payload char(512) NOT NULL);
 WITH d AS(SELECT v FROM(VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11),(12),(13),(14),(15))x(v)),
-n AS(SELECT 1+a.v+16*b.v+256*c.v+4096*e.v AS id FROM d a CROSS JOIN d b CROSS JOIN d c CROSS JOIN(VALUES(0),(1))e(v))
+n AS(SELECT 1+a.v+16*b.v+256*c.v+4096*e.v AS id FROM d a CROSS JOIN d b CROSS JOIN d c CROSS JOIN(VALUES(0),(1),(2),(3),(4),(5),(6),(7))e(v))
 INSERT dbo.cached_spill_fixture SELECT id,
 CONVERT(varchar(64),HASHBYTES('SHA2_256',CONCAT(id,':0')),2)+
 CONVERT(varchar(64),HASHBYTES('SHA2_256',CONCAT(id,':1')),2)+

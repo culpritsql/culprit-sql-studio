@@ -38,7 +38,9 @@ pub struct PreparedPopulation<W> {
     pub limitations: Vec<CollectedAnalysisLimitation>,
 }
 
-type Population<P, C, R, W> = PreparedPopulation<Workload<P, C, PlanVariant<R>, W>>;
+type MeasuredWorkload<P, C, R, W> = Workload<P, C, PlanVariant<R>, W>;
+type Population<P, C, R, W> = PreparedPopulation<MeasuredWorkload<P, C, R, W>>;
+type NativeQuery<F, C, R, W> = Query<culprit_model::plan::PlanWire<F>, C, R, W>;
 type Query<P, C, R, W> = QueryStat<P, C, PlanVariant<R>, W>;
 
 fn time(value: &str) -> Result<DateTime<FixedOffset>> {

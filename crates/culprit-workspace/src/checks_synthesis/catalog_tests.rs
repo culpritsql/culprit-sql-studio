@@ -1393,6 +1393,7 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
             ("valid".into(), "true".into()),
             ("key_numbers".into(), keys.into()),
             ("key_count".into(), "1".into()),
+            ("attribute_count".into(), "1".into()),
             ("options".into(), "0".into()),
         ]);
         if let Some(opc) = key_opc {

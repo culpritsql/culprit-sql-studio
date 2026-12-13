@@ -202,9 +202,10 @@ async fn native_tempdb_comparable_interventions_distinguish_internal_sort_user_t
         temp_actor
     });
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-    let provider = crate::test_support::scan_provider(pool.clone(), "127.0.0.1", port);
-    let (task_snap, _) =
-        culprit_mssql_knowledge::scan::areas::task_space::collect(&crate::collect::Scan(&provider), true).await;
+    let (task_snap, _) = {
+        let provider = crate::test_support::scan_provider(pool.clone(), "127.0.0.1", port);
+        culprit_mssql_knowledge::scan::areas::task_space::collect(&crate::collect::Scan(&provider), true).await
+    };
     let snap = task_snap.expect("bounded task space snapshot");
     if let Some(obs) = snap.observations.iter().find(|row| row.task.session_id == temp_spid) {
         assert_eq!(obs.request_context(), TaskRequestContext::CheckedAtBounds);
@@ -217,9 +218,9 @@ async fn native_tempdb_comparable_interventions_distinguish_internal_sort_user_t
 
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     drop(reader);
-    drop(temp_actor);
-    drop(updater);
-    drop(protector);
     drop(pool);
+    temp_actor.close().await.unwrap();
+    updater.close().await.unwrap();
+    protector.close().await.unwrap();
     batch(&mut admin, &format!("DROP DATABASE [{database}]")).await;
 }

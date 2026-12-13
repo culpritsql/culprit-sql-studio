@@ -526,7 +526,7 @@ impl EngineFact {
         row: &crate::telemetry::ResourceMeasurement,
     ) -> bool {
         matches!(self.source_history(source, header), Some(ScopedHistory::Readable(reader))
-            if crate::telemetry::readable_resource_accepts(reader, row))
+            if row.belongs_to_readable_history(reader))
     }
 
     pub(crate) fn is_valid_focused_blocking_scope(

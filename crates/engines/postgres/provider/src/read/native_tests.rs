@@ -159,12 +159,47 @@ async fn native_row_and_byte_limits_never_accept_a_truncated_response_as_a_compl
         ("SELECT i, repeat('x', 1024) AS text FROM pg_catalog.generate_series(1,10000) i", 2, CollectionStop::RowLimit),
         ("SELECT repeat('x', 5000) AS text", 10, CollectionStop::ByteLimit),
     ] {
-        let mut reader = session(CollectionBudget { page_bytes: 4096, ..Default::default() });
+        let connection = connector();
+        let mut reader =
+            ReadSession::new(connection.clone(), CollectionBudget { page_bytes: 4096, ..Default::default() });
+        let pid = reader.query("SELECT pg_catalog.pg_backend_pid() AS pid", 1).await.unwrap()[0].string("pid");
+        assert!(!pid.is_empty());
+        assert_eq!(reader.connection_generation(), Some(1));
         let error = reader.query(sql, rows).await.expect_err("bounded read");
         assert_eq!(CollectionStop::from_error(&error), reason);
-        assert_eq!(reader.query("SELECT 42 AS n", 1).await.unwrap()[0].string("n"), "42");
+        assert_limited_session(&mut reader, &pid).await;
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        assert!(!reader.metrics().unwrap().has_unconfirmed_work());
+        let metrics = reader.metrics().unwrap();
+        assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
+        let mut stops = metrics.templates.iter().flat_map(|metric| &metric.stop_causes);
+        let stop = stops.next().expect("native limit recorded");
+        assert_eq!((stop.reason, stop.tasks), (reason, 1));
+        assert!(stops.next().is_none());
+
+        // The confirmed stop must leave the connector ready for a new, independently owned read.
+        let mut next = ReadSession::new(connection, CollectionBudget::default());
+        assert_eq!(next.query("SELECT 42 AS n", 1).await.unwrap()[0].string("n"), "42");
+        assert_eq!(next.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+async fn assert_limited_session(reader: &mut ReadSession, original_pid: &str) {
+    // ReadyForQuery can arrive in the same poll as the limit. Only that fully drained,
+    // uninterrupted connection may be reused. A pending response forces cancellation and retirement.
+    let held = reader.connection_generation();
+    let dispatched = reader.queries();
+    let probe = reader.query("SELECT pg_catalog.pg_backend_pid() AS pid, 42 AS n", 1).await;
+    if held.is_some() {
+        let rows = probe.unwrap();
+        assert_eq!(rows[0].string("n"), "42");
+        assert_eq!(rows[0].string("pid"), original_pid);
+        assert_eq!(reader.connection_generation(), Some(1));
+        assert_eq!(reader.queries(), dispatched + 1);
+    } else {
+        let error = probe.expect_err("an interrupted reader cannot open a replacement connection");
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+        assert_eq!(reader.connection_generation(), None);
+        assert_eq!(reader.queries(), dispatched);
     }
 }
 #[tokio::test]

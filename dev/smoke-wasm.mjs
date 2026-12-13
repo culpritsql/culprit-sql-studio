@@ -6,7 +6,9 @@ import { createServer } from "node:http";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "../app/node_modules/playwright/index.mjs";
+import { createRequire } from "node:module";
+
+const { chromium } = createRequire(new URL("../app/package.json", import.meta.url))("@playwright/test");
 
 const screenshotFlagIndex = process.argv.indexOf("--screenshots");
 const screenshotDir = screenshotFlagIndex >= 0 ? path.resolve(process.argv[screenshotFlagIndex + 1]) : null;

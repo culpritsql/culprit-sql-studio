@@ -20,7 +20,6 @@ use {
 
 pub(in crate::telemetry) mod mssql;
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
-pub(crate) use mssql::readable_resource_accepts;
 pub use mssql::{
     CapturedManagedInstanceResourceRead, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, RecordedManagedInstanceResourceRead,
     managed_instance_observation, readable_resource_observation,

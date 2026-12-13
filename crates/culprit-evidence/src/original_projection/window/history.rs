@@ -1,8 +1,8 @@
 //! A measured history keeps its full denominator even when some application statements
 //! cannot be shown. Only an authenticated native binding may identify a statement or plan.
 use super::{
-    OriginalProjection, OriginalProjectionTypes, Population, PreparedPopulation, hours, invalid,
-    populations::NativeRows,
+    MeasuredWorkload, OriginalProjection, OriginalProjectionTypes, Population, PreparedPopulation, Query, hours,
+    invalid, populations::NativeRows,
 };
 use crate::original_projection::waits::WaitProjection;
 use culprit_model::{
@@ -250,9 +250,9 @@ fn workload<P, C, R, W>(
     interval: &TelemetryInterval,
     population: &CollectedQueryPopulation,
     totals: Option<&CapturedTotals>,
-    queries: Vec<QueryStat<P, C, PlanVariant<R>, W>>,
+    queries: Vec<Query<P, C, R, W>>,
     limitations: &mut Vec<Limitation>,
-) -> Result<Option<Workload<P, C, PlanVariant<R>, W>>> {
+) -> Result<Option<MeasuredWorkload<P, C, R, W>>> {
     if queries.is_empty() {
         return Ok(None);
     }
