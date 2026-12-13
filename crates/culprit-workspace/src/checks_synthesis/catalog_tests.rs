@@ -340,6 +340,53 @@ async fn native_filter_versions_are_distinct_after_redaction_and_unavailable_fil
     assert!(projected[2].is_empty());
 }
 #[tokio::test]
+async fn two_configuration_reads_in_one_millisecond_keep_the_change_and_both_exact_originals() {
+    async fn read(
+        primary: &dyn OriginalProjection<NativeProjection>,
+        from: &str,
+        until: &str,
+        sequence: u64,
+        value: &str,
+    ) -> EvidenceCapture {
+        let (mut source, rows) = settings_rows(primary, from, Some(value), false);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        snapshot.observed_until = until.into();
+        let fixture = Fixture::with_collector_bounds_and_sequence(source, rows, sequence, from, until).await.unwrap();
+        fixture
+            .read_families_with_recovery(&[EvidenceFamily::SettingObservations], RecoveryPayloadBudget::default())
+            .await
+    }
+
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let from = "2020-01-01T10:00:00.000001000Z";
+    let boundary = "2020-01-01T10:00:00.000002000Z";
+    let until = "2020-01-01T10:00:00.000003000Z";
+    let first = read(&primary, from, boundary, 7040, "0").await;
+    let next = read(&primary, boundary, until, 7041, "8").await;
+    let before = first.verified_original().unwrap();
+    let after = next.verified_original().unwrap();
+    let diagnosis =
+        policy().analyze_originals(&[&primary, &after, &before], "2020-01-01T12:02:00Z", &display(), vec![]).unwrap();
+    diagnosis.validate().unwrap();
+    assert_eq!(
+        diagnosis.description.change_evaluations,
+        vec![DerivedChangeEvaluation::Settings {
+            previous_input: 2,
+            current_input: 1,
+            observed_after: from.into(),
+            observed_until: until.into(),
+        }]
+    );
+    assert_eq!(diagnosis.changes.len(), 1);
+    let change = &diagnosis.changes[0];
+    assert_eq!(change.change.object.as_deref(), Some("MAXDOP"));
+    assert_eq!(change.change.after.as_deref(), Some(from));
+    assert_eq!(change.change.at, until);
+    assert_eq!(change.inputs, [before.reference(0).unwrap(), after.reference(0).unwrap()]);
+}
+
+#[tokio::test]
 async fn actual_settings_comparison_uses_existing_events_and_keeps_zero_rows_scoped_to_the_same_known_roster() {
     let query = query().await;
     let primary = query.verified_original().unwrap();
