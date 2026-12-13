@@ -325,7 +325,12 @@ fn lookup_advice(
     if unknown {
         fix.push(t!("view.plan_advice.lookup.unknown_columns"));
     }
-    if !unknown && !wide && !include.is_empty() && index_work_is_material(snapshot, &[query]) {
+    if !unknown
+        && !wide
+        && !include.is_empty()
+        && index_work_is_material(snapshot, &[query])
+        && let Some(access) = engine
+    {
         let index = i
             .nodes
             .iter()
@@ -337,11 +342,10 @@ fn lookup_advice(
                     ix.schema.eq_ignore_ascii_case(&schema)
                         && ix.table.eq_ignore_ascii_case(&table)
                         && ix.name.eq_ignore_ascii_case(name)
-                        && fits_index_filter(policy.grammar(), ix, &[query])
+                        && fits_index_filter(access.grammar(), ix, &[query])
                 })
             });
         if let Some(index) = index
-            && let Some(access) = engine
             && let Widening::Applicable(widened) =
                 crate::analysis::indexes::widen_index_in(snapshot, access, index, &include)
         {
