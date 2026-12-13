@@ -7,7 +7,6 @@ use super::{
     DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, Error,
     ExecutionGrantObservation, ExportedRecord, FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus, Result,
     Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS, TelemetryRecord,
-    replication_scope_complete,
 };
 use crate::telemetry::RequestFocusPolicy;
 use culprit_model::coverage::SourceState;
@@ -18,6 +17,7 @@ use culprit_model::{
     time::ObservationBounds,
     valid_digest,
 };
+use culprit_protocol::replication_pressure::replication_scope_complete;
 pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;

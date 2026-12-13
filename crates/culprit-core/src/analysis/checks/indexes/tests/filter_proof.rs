@@ -12,7 +12,8 @@ fn uses_filtered_index(source: crate::ResolvedSnapshot<'_>, query: &QueryStat) -
         inequality: &[],
         include: &[],
     };
-    let choice = catalog::fix(source, shape, snapshot.workload.as_ref(), &[query]);
+    let choice =
+        catalog::fix(snapshot, shape, snapshot.workload.as_ref(), &[query], source.access(), source.policies());
     choice.widens.as_deref() == Some(index.name.as_str())
 }
 

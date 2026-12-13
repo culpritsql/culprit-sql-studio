@@ -11,6 +11,7 @@ use culprit_core::telemetry::*;
 use culprit_model::time::SourceContinuity;
 use culprit_mysql_knowledge::reads::Flavor;
 use culprit_mysql_provider::native_test_support as support;
+use culprit_protocol::replication_pressure::ReplicationSource;
 use culprit_protocol::{CollectionBudget, CollectionStatus, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use fixture::Topology;
@@ -101,12 +102,12 @@ async fn observe(
     assert_eq!(context.has_qualified_local_owner(), source.observation.snapshot_acquisition_context().is_some());
     assert_eq!(source.continuity, SourceContinuity::Unverified);
     if source.observation.snapshot_acquisition_context().is_some() {
-        assert!(replication_trend_context(source).is_some());
+        assert!(source.replication_trend_context().is_some());
         assert!(
             captured
                 .records
                 .iter()
-                .flat_map(|row| ReplicationGaugeSample::from_record(source, &row.record))
+                .flat_map(|row| source.replication_samples(&row.record))
                 .any(|sample| sample.gauge == ReplicationGauge::Mysql(MysqlReplicationGauge::ChannelLag)
                     && sample.subject == topology.channel)
         );

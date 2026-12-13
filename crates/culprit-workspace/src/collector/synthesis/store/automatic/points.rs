@@ -4,6 +4,7 @@ use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use culprit_model::locate_error;
 use culprit_model::{ActivityScopeBasis, time::ObservationBounds};
+use culprit_protocol::replication_pressure::{ReplicationSource, replication_history};
 use culprit_protocol::{
     ActivityWaitClass, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
     RetainedPointFamily, SourcePartition,
@@ -53,7 +54,7 @@ fn family(source: &CollectionDescription) -> Result<String> {
     ))
 }
 fn native(source: &CollectionDescription) -> Option<NativeReadContext> {
-    if let Some(context) = replication_trend_context(source) {
+    if let Some(context) = source.replication_trend_context() {
         return Some(context);
     }
     let context = match source.observation.snapshot_acquisition_context() {
@@ -187,7 +188,7 @@ impl FrozenPoint {
                 capture_anchor(original, Purpose::StatementWorkload)?
             }
             PointWitness::ReplicationHistory => {
-                let history = ReplicationHistory::select(original.source(), [(0, point.source())])?;
+                let history = replication_history(original.source(), [(0, point.source())])?;
                 return Ok(history.preceding.contains(&0));
             }
         };
@@ -323,7 +324,7 @@ pub(crate) fn pin_diagnostic_history(
     if counter_history_source(source) || counter_history_barrier(source) {
         return counter_history::pin_and_retain(tx, capture, source, from, until);
     }
-    let Some(context) = replication_trend_context(source) else { return Ok(()) };
+    let Some(context) = source.replication_trend_context() else { return Ok(()) };
     let selection = replication::select(tx, source, capture, &context)?;
     for hint in selection.hints {
         capture_journal::pin(
@@ -350,7 +351,7 @@ pub(super) fn select(
     capture: &SynthesisCapture,
     owner: culprit_model::ResolvedEngine,
 ) -> Result<FrozenPointSelection> {
-    let replication = replication_trend_context(capture.source());
+    let replication = capture.source().replication_trend_context();
     let chosen = if let Some(context) = &replication {
         replication::select(conn, capture.source(), capture.original(), context)?
     } else {

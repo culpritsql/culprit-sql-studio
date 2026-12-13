@@ -42,7 +42,7 @@ pub use failure_capture::NativeFailureWindow;
 pub mod collector_diagnostics;
 pub mod collector_outbox;
 pub mod connection_outcomes;
-mod counter_history;
+pub mod counter_history;
 mod credentials;
 mod custody;
 mod delivery;

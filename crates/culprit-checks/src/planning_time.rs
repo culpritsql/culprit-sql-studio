@@ -14,20 +14,11 @@ use culprit_model::finding::{
 };
 use culprit_model::resources::CompilationMemory;
 use culprit_model::workload::{QueryStat, Workload};
-use culprit_model::{
-    CheckId, Engine, EngineOwners, EngineRefusal, Fix, PlanningStep, Result, ServerInfo, Severity, Unit, format, key, t,
-};
-
-#[derive(Clone, Copy, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct QueryPlanningInput {
-    pub has_recompile_directive: bool,
-    pub memory: Option<CompilationMemory>,
-}
+use culprit_model::{CheckId, Engine, Fix, PlanningStep, Result, ServerInfo, Severity, Unit, format, key, t};
 
 pub struct PlanningTimeDiagnosis {
     declaration: CheckDecl,
-    queries: Contributed<BTreeMap<usize, QueryPlanningInput>>,
+    memory: Contributed<BTreeMap<usize, CompilationMemory>>,
     handle: fn(&QueryStat) -> Handle,
     history: IntervalHistoryPolicy,
 }
@@ -35,7 +26,7 @@ pub struct PlanningTimeDiagnosis {
 impl PlanningTimeDiagnosis {
     pub fn bind(
         id: CheckId,
-        queries: Contributed<BTreeMap<usize, QueryPlanningInput>>,
+        memory: Contributed<BTreeMap<usize, CompilationMemory>>,
         handle: fn(&QueryStat) -> Handle,
         history: IntervalHistoryPolicy,
     ) -> Self {
@@ -48,7 +39,7 @@ impl PlanningTimeDiagnosis {
                 query.costs.as_ref().and_then(|costs| costs.plan_ms).is_some_and(|ms| ms.is_finite() && ms >= 0.0)
             })
         })];
-        Self { declaration, queries, handle, history }
+        Self { declaration, memory, handle, history }
     }
 }
 
@@ -60,20 +51,12 @@ impl Diagnosis for PlanningTimeDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let queries = scan.contribution(&self.queries)?;
+        let memory = scan.statement_contributions(&self.memory)?;
         let fields = scan.base().fields();
-        let Some(workload) = fields.workload.as_ref() else {
-            return if queries.is_empty() { Ok(Vec::new()) } else { Err(EngineRefusal::InvalidSource.into()) };
-        };
-        let observed = queries
-            .iter()
-            .map(|(position, input)| {
-                let query = workload.queries.get(*position).ok_or(EngineRefusal::InvalidSource)?;
-                Ok((query, *input))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
+        let observed = scan.application_queries().map(|(position, query)| (query, memory.get(&position).copied()));
         let complete = complete_workload(workload, &fields.sources);
-        Ok(cases(workload, scan.server(), scan.engine(), observed.into_iter(), |query| {
+        Ok(cases(workload, scan.server(), scan.engine(), observed, |query| {
             query_stopped(workload, query, complete).is_some()
         })
         .into_iter()
@@ -119,17 +102,17 @@ fn cases<'s>(
     workload: &'s Workload,
     server: &ServerInfo,
     engine: Engine,
-    queries: impl Iterator<Item = (&'s QueryStat, QueryPlanningInput)>,
+    queries: impl Iterator<Item = (&'s QueryStat, Option<CompilationMemory>)>,
     stopped: impl Fn(&QueryStat) -> bool,
 ) -> Vec<PlanningTime<'s>> {
     let step = engine.spec().statement_metrics().planning;
     let mut cases: Vec<_> = queries
-        .filter_map(|(q, input)| {
+        .filter_map(|(q, memory)| {
             let costs = q.costs.as_ref()?;
             let measured = comparable_planning_time(q.executions, q.total_time_ms, costs.plan_ms, costs.plans)?;
-            Some((q, input, measured.plan_ms, measured.events, measured.share))
+            Some((q, memory, measured.plan_ms, measured.events, measured.share))
         })
-        .map(|(q, input, plan_ms, events, share)| {
+        .map(|(q, memory, plan_ms, events, share)| {
             let severity = if share >= 0.5 && workload_at_least(workload, server, engine.spec(), q, plan_ms, 60_000.0) {
                 Severity::Medium
             } else {
@@ -149,13 +132,13 @@ fn cases<'s>(
                 step,
                 investigation: if step == PlanningStep::Planning {
                     PlanningInvestigation::PreparationAndPlanChoice
-                } else if input.has_recompile_directive {
+                } else if q.recompile_on_execution == Some(true) {
                     PlanningInvestigation::StatementRecompileDirective
                 } else {
                     PlanningInvestigation::CompilationCauseUnknown
                 },
                 severity,
-                memory: input.memory,
+                memory,
             };
             (
                 case,

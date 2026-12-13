@@ -26,9 +26,9 @@ mod recorded;
 mod writes;
 use recorded::Recorded;
 
-/// An entry for every selected application statement. Only an independently admitted plan
-/// with the same owner at the same workload position can supply write evidence.
-type PlanOwners = BTreeMap<usize, Option<EngineId>>;
+/// Only an independently admitted plan with the same owner at the same
+/// workload position can supply write evidence.
+type PlanOwners = BTreeMap<usize, EngineId>;
 
 pub struct UnstableDiagnosis {
     decl: CheckDecl,
@@ -65,7 +65,10 @@ impl Diagnosis for UnstableDiagnosis {
         &self.decl
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        Ok(cases(scan, scan.contribution(&self.plan_owners)?, self.history)?.into_iter().map(decision).collect())
+        Ok(cases(scan, scan.statement_contributions(&self.plan_owners)?, self.history)?
+            .into_iter()
+            .map(decision)
+            .collect())
     }
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         Verdict {
@@ -202,23 +205,22 @@ fn cases<'s>(
         return Ok(Vec::new());
     };
     let complete = complete_workload(workload, &fields.sources);
-    let inputs = plan_owners
+    if plan_owners
         .iter()
-        .map(|(&position, owner)| {
-            let q = workload.queries.get(position).ok_or(EngineRefusal::InvalidSource)?;
-            let plan = owner
-                .as_ref()
-                .map(|owner| q.plan.as_ref().filter(|plan| &plan.engine == owner).ok_or(EngineRefusal::InvalidSource))
-                .transpose()?;
-            Ok((position, q, plan))
+        .any(|(&position, owner)| workload.queries[position].plan.as_ref().is_none_or(|plan| &plan.engine != owner))
+    {
+        return Err(EngineRefusal::InvalidSource.into());
+    }
+    let inputs = || {
+        scan.application_queries().map(|(position, query)| {
+            let plan = query.plan.as_ref().filter(|_| plan_owners.contains_key(&position));
+            (position, query, plan)
         })
-        .collect::<Result<Vec<_>>>()?;
+    };
     let profile = scan.engine().spec();
     let catalog = OnceCell::new();
     let active = OnceCell::new();
-    Ok(inputs
-        .iter()
-        .copied()
+    Ok(inputs()
         .filter_map(|(_, q, plan)| {
             if q.workload_plans().len() > 1 {
                 return None;
@@ -240,9 +242,7 @@ fn cases<'s>(
                     let target = catalog.write_target(q, Some(plan), grammar).ok().flatten();
                     let successor = target.filter(|_| stopped).and_then(|target| {
                         active
-                            .get_or_init(|| {
-                                WriteSuccessorIndex::build(catalog, grammar, workload, complete, inputs.iter().copied())
-                            })
+                            .get_or_init(|| WriteSuccessorIndex::build(catalog, grammar, workload, complete, inputs()))
                             .find_for(target, q, workload)
                     });
                     WriteWaits::read(scan.base(), grammar, target, q, stopped, excess, successor)

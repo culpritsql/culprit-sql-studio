@@ -1,11 +1,15 @@
-use super::{ReplicationGauge, ReplicationGaugeSample};
+use super::ReplicationGauge;
 use crate::telemetry::{CollectionDescription, ReplicationFact, ReplicationObservation};
 use crate::telemetry::{MysqlReplicationGauge, PostgresReplicationGauge};
 use culprit_check_kit::replication::{ChannelMeasurement, ChannelObservation};
 use culprit_model::ObservationBounds;
 use culprit_model::native_counters::CounterNature;
+use culprit_protocol::replication_pressure::ReplicationGaugeSample;
 
-pub(super) fn sample(source: &CollectionDescription, row: &ReplicationObservation) -> Option<ReplicationGaugeSample> {
+pub(super) fn sample(
+    source: &CollectionDescription,
+    row: &ReplicationObservation,
+) -> Option<ReplicationGaugeSample<ReplicationGauge>> {
     let policy = crate::engines::native_spec_for_id(&source.target.engine()).replication_channel()?;
     if source.source.as_str() != policy.source {
         return None;

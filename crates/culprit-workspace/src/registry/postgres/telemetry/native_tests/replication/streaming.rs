@@ -3,6 +3,7 @@ use culprit_core::telemetry::PostgresReplicationGauge;
 use culprit_core::telemetry::*;
 use culprit_model::resources::ReplicaRole;
 use culprit_model::{replication::NativeReplicationSample, runtime_measurement::MeasurementValue};
+use culprit_protocol::replication_pressure::ReplicationSource;
 use futures_util::FutureExt;
 use std::{collections::BTreeMap, time::Duration};
 
@@ -99,11 +100,9 @@ async fn real_streaming_sender_receiver_and_slot_share_native_identity_across_sc
             let (manifest, records) = fixture.capture(&primary_spec).await;
             let description = manifest.description.as_ref().unwrap();
             if description.observation.snapshot_acquisition_context().is_some() {
-                assert!(replication_trend_context(description).is_some());
-                let gauges = records
-                    .iter()
-                    .flat_map(|row| ReplicationGaugeSample::from_record(description, &row.record))
-                    .collect::<Vec<_>>();
+                assert!(description.replication_trend_context().is_some());
+                let gauges =
+                    records.iter().flat_map(|row| description.replication_samples(&row.record)).collect::<Vec<_>>();
                 assert!(
                     gauges.iter().any(|sample| sample.gauge
                         == ReplicationGauge::Postgres(PostgresReplicationGauge::RetainedWal)

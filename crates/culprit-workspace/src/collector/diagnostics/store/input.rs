@@ -5,6 +5,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
 };
 use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
+use culprit_protocol::replication_pressure::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationSource};
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
     TelemetryStream,
@@ -225,7 +226,7 @@ impl CaptureStore {
                 0 => Vec::new(),
                 depth => self.counter_predecessors(&parent, depth)?,
             },
-            replication_predecessors: if replication_trend_context(&source).is_some() {
+            replication_predecessors: if source.replication_trend_context().is_some() {
                 self.replication_predecessors(&parent)?
             } else {
                 vec![]
