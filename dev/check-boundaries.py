@@ -2174,7 +2174,7 @@ PROFILE_SURFACE_TYPES = {
     "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail", "PlanSpillAdvice",
     "StatisticsAdviceFn", "StatisticsAdviceInput", "ValidateSessionGeneration", "AllowsRedirectTarget", "BlockingLockKind",
     "PlanCatalogNumbers", "PlanCoverageWording", "PlanFlavorLabel", "PlanQueryWork", "QueryFamilyGrouping", "Refusal",
-    "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionIdFormat", "SettingChange", "SettingValue",
+    "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionActivity", "SessionIdFormat", "SettingChange", "SettingValue",
     "SignalScope", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage", "WaitScope",
     "WaitSampling",
 }

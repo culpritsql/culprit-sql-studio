@@ -2758,7 +2758,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
             }
             pub type AllowsRedirectTarget = fn(&str, &str, u16, &[(&str, &str)]) -> bool;
             pub struct PlanProfile { callback: fn(TypeParameters) -> Option<CheckSupport>, redirect: AllowsRedirectTarget }
-            pub struct ReportingProfile {}
+            pub struct ReportingProfile { activity: fn(&str, bool) -> SessionActivity }
+            pub enum SessionActivity { Idle, Running }
             pub struct ServerPolicyInput<'a> { name: &'a str }
             pub type TypeParameters = Option<(u32, Option<u32>)>;
             pub struct CheckSupport { detail: Choice }
@@ -2778,6 +2779,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
             ("fn(&str, &str, u16,", "fn(crate::Snapshot, &str, u16,", "profile type graph reaches crate::Snapshot"),
             ("Option<CheckSupport> { None }",
              "([u8; { 2 }], Option<crate::Snapshot>) { ([0; 2], None) }", "Profile::check:.*Snapshot"),
+            ("-> SessionActivity", "-> crate::Snapshot", "ReportingProfile:.*Snapshot"),
             ("detail: Choice", "detail: crate::Snapshot", "profile type graph reaches crate::Snapshot"),
             ("detail: Choice", "detail: Missing", "unresolved spec result type Missing"),
             ("pub reporting: ReportingProfile", "pub reporting: ServerInfo", "Profile:.*ServerInfo"),
