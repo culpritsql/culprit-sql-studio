@@ -1,5 +1,6 @@
 //! Query Store projections for the original page-server availability and runtime columns.
-pub use crate::query_store::page_server_reads::{PageServerReadAvailability as Availability, decode_summary};
+pub use crate::query_store::page_server_reads::decode_summary;
+pub use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability as Availability;
 
 // The exact system-view object and five fixed names bound catalog work; no application objects are enumerated.
 macro_rules! availability {

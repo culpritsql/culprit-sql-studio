@@ -69,7 +69,7 @@ fn native_labels_are_bounded_escaped_and_unavailable_history_is_not_zero_measure
     assert!(!text.contains('\u{1b}'));
     assert!(!text.contains("native\nlabel"));
     assert!(text.contains(&statement::preview(report.entries[0].category_description.as_deref().unwrap())));
-    let unavailable = culprit_core::analysis::query_wait_fragments::unavailable(&culprit_model::message!(
+    let unavailable = culprit_mssql::query_store::wait_fragments::unavailable(&culprit_model::message!(
         "view.query_wait_fragments.sharing_withheld"
     ));
     let text = query_wait_fragments(&unavailable);

@@ -1,7 +1,9 @@
 //! Source-declared native Settings interpretation; public labels never establish its private read owner.
-use super::{Deserialize, Serialize, SettingObservation, TS};
+use super::{Deserialize, Serialize, TS};
 use crate::engines::retained_settings_product_id;
 use culprit_model::{EngineId, ServerInfo, catalog::Setting};
+use culprit_postgres_knowledge::settings::cohort::PostgresSettingRow;
+use culprit_protocol::settings::SettingObservation;
 
 const MAX_NATIVE_VERSION_BYTES: usize = 128;
 
@@ -46,10 +48,10 @@ impl NativeSettingsContext {
         match self.format {
             NativeSettingsFormat::PostgresSettings => observation.to_postgres_setting(),
             NativeSettingsFormat::MysqlGlobalVariables | NativeSettingsFormat::MariaDbGlobalVariables => {
-                observation.mysql_global_setting(self.format.mysql_flavor()?)
+                culprit_mysql_knowledge::settings::project(self.format.mysql_flavor()?, observation)
             }
             NativeSettingsFormat::MssqlSettings | NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
-                observation.to_mssql_setting()
+                culprit_mssql::catalog::settings::project_observation(observation)
             }
         }
     }

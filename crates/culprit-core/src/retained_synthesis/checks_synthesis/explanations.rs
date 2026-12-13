@@ -13,6 +13,7 @@ pub(crate) use mssql::MssqlRetainedExplanation;
 mod postgres;
 use mssql::agent_steps;
 mod job_history;
+use super::IncidentReferences;
 use super::{
     ActivityFrameRow, Blocking, CapturedOperationalRead, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode,
     DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, IncidentHistoryEvidence, ResolvedEngine, Result,
@@ -21,7 +22,6 @@ use super::{
 use crate::blocking::{BlockNode, BlockingChain};
 use crate::retained_synthesis::collected_evidence::native_operations::declared_meaning;
 use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
-use culprit_evidence::original_projection::references::resolve;
 use culprit_evidence::original_projection::{OriginalProjection, admit_originals_in};
 use culprit_model::{ActivityKey, locate_error};
 use culprit_model::{
@@ -40,47 +40,39 @@ pub(super) mod source_answers;
 #[cfg(test)]
 mod tests;
 
-/// Bound to the exact selection and roster that passed the replay's owner walk.
-/// Individual revisions still resolve their own originals and match their bodies.
-pub(super) struct PreparedExplanations<'a> {
-    selected: IncidentExplanations<'a>,
-    roster: &'a Roster,
-}
-
-impl<'a> PreparedExplanations<'a> {
-    pub(super) fn new(replay: &super::NativeReplay<'a>) -> Self {
-        Self { selected: IncidentExplanations::new(replay.selection.all()), roster: replay.engine.roster() }
-    }
-
-    pub(super) fn for_episode(&self, episode: &DiagnosticEpisode) -> Result<Explanation> {
-        self.selected.validate_selection(episode)?;
-        self.selected.for_episode_impl(episode, self.roster)
-    }
-}
-
 pub struct IncidentExplanations<'a> {
-    originals: &'a [&'a dyn OriginalProjection<NativeProjection>],
+    pub(super) originals: IncidentReferences<'a>,
     jobs: std::sync::OnceLock<job_history::JobHistory<'a>>,
 }
 
 impl<'a> IncidentExplanations<'a> {
     pub fn new(originals: &'a [&'a dyn OriginalProjection<NativeProjection>]) -> Self {
-        Self { originals, jobs: std::sync::OnceLock::new() }
+        Self { originals: IncidentReferences::new(originals), jobs: std::sync::OnceLock::new() }
     }
 
     pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
         self.validate_selection(episode)?;
         // Job history and commit context may read beyond the report and the first basis.
-        admit_originals_in(self.originals, roster)?;
+        admit_originals_in(self.originals.all(), roster)?;
         self.for_episode_impl(episode, roster)
+    }
+
+    /// The batch has already checked engine ownership for this selection before running any checks.
+    pub(super) fn for_replay(
+        &self,
+        replay: &super::NativeReplay<'_>,
+        episode: &DiagnosticEpisode,
+    ) -> Result<Explanation> {
+        self.validate_selection(episode)?;
+        self.for_episode_impl(episode, replay.engine.roster())
     }
 
     fn validate_selection(&self, episode: &DiagnosticEpisode) -> Result<()> {
         if let Some(report) = &episode.report {
             for reference in report.references() {
-                resolve(self.originals, reference)?;
+                self.originals.resolve(reference)?;
             }
-            if let Some((original, position)) = resolve(self.originals, report.evidence())? {
+            if let Some((original, position)) = self.originals.resolve(report.evidence())? {
                 if !report.matches_observation(episode, original.source(), original.records()[position].row()) {
                     return Err(locate_error!(invalid()));
                 }
@@ -105,23 +97,23 @@ impl<'a> IncidentExplanations<'a> {
                 }
             }
         }
-        resolve(self.originals, &episode.first)?;
+        self.originals.resolve(&episode.first)?;
         for (focus, answer) in source_answers::selected(episode) {
-            source_answers::has_original(self.originals, focus, answer)?;
+            source_answers::has_original(&self.originals, focus, answer)?;
             for reference in answer.references() {
-                resolve(self.originals, reference)?;
+                self.originals.resolve(reference)?;
             }
         }
         Ok(())
     }
 
     fn for_episode_impl(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
-        let jobs = self.jobs.get_or_init(|| job_history::JobHistory::new(self.originals));
-        let mut explanation = from_report(self.originals, episode, jobs, roster)?;
-        source_answers::append(self.originals, episode, roster, &mut explanation)?;
-        if let Some((basis, _)) = resolve(self.originals, &episode.first)? {
+        let jobs = self.jobs.get_or_init(|| job_history::JobHistory::new(self.originals.all()));
+        let mut explanation = from_report(&self.originals, episode, jobs, roster)?;
+        source_answers::append(&self.originals, episode, roster, &mut explanation)?;
+        if let Some((basis, _)) = self.originals.resolve(&episode.first)? {
             let owner = roster.require(&basis.source().target.engine())?;
-            commit_pipeline::append_in(self.originals, episode, owner, &mut explanation)?;
+            commit_pipeline::append_in(&self.originals, episode, owner, &mut explanation)?;
         }
         deduplicate(&mut explanation.candidates)?;
         Ok(explanation)
@@ -129,14 +121,14 @@ impl<'a> IncidentExplanations<'a> {
 }
 
 fn from_report(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
     episode: &DiagnosticEpisode,
     jobs: &job_history::JobHistory<'_>,
     roster: &Roster,
 ) -> Result<Explanation> {
     let Some(report) = &episode.report else { return Ok(Explanation::default()) };
     let reference = report.evidence();
-    let Some((original, position)) = resolve(originals, reference)? else { return Ok(Explanation::default()) };
+    let Some((original, position)) = originals.resolve(reference)? else { return Ok(Explanation::default()) };
     let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
     if !report.matches_observation(episode, original.source(), original.records()[position].row()) {
         return Err(locate_error!(invalid()));
@@ -485,7 +477,7 @@ fn deadlock_observation(
     else {
         return Err(locate_error!(invalid()));
     };
-    let graph = crate::deadlock::from_capture(original.source(), event, engine.owner())?;
+    let graph = crate::deadlock::retained(original.source(), engine.owner())?.graph(event)?;
     let mut actions = Vec::new();
     let target = culprit_model::AdvicePresentation::redacted_for(engine.owner());
     for (fix, sql) in graph.present_fixes(target)? {

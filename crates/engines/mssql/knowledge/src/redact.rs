@@ -11,11 +11,11 @@ use culprit_protocol::{CollectionStop, ObservationReadContext};
 
 use crate::memory_failures::MemoryFailureSnapshot;
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
-use crate::query_store::page_server_reads::PageServerReadSummary;
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample};
 use crate::request_work::page_waits::{MappedPageTarget, PageTargetIdentityBasis, PageTargetScope};
 use crate::resources::instance::InstanceResourceRead;
 use crate::resources::log_rates::ConfiguredLogRateRead;
+use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
 
 /// An unavailable source retains only its own fixed, argument-free reason after publication.
 pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
@@ -272,9 +272,9 @@ mod tests {
     use culprit_protocol::{NativeReadContext, SourcePartition};
 
     use super::*;
-    use crate::query_store::page_server_reads::{PageServerReadAvailability, PageServerReadStatistics};
     use crate::replication::samples::{AvailabilityGroupContext, AvailabilityReplicaContext};
     use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits};
+    use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
 
     fn stamps_for(visit_fn: impl FnOnce(&mut dyn FnMut(SensitiveKind, &str))) -> RedactionStamps {
         let mut entries = BTreeMap::new();

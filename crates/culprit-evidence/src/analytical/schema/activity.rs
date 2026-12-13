@@ -1,6 +1,8 @@
 //! Native session/request observations keep blocker relationships in the same authenticated row.
 use super::*;
 
+mod point;
+
 columns! {
     Activity {
         activity_facts => "ActivityFacts": required JsonContainer,

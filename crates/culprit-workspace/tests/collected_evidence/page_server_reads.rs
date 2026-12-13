@@ -6,7 +6,7 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::coverage::SourceState;
 use culprit_model::identity::NativeIdentity;
 use culprit_mssql::query_store::page_server_reads::PageServerProperty;
-use culprit_mssql::query_store::page_server_reads::{PageServerReadAvailability, PageServerReadStatistics};
+use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
 use culprit_protocol::TelemetryStream;
 use culprit_workspace::collected_resources;
 

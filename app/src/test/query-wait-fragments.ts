@@ -1,5 +1,5 @@
 // Controlled presentation data; native acquisition and original-record proofs are tested in Rust.
-import type { QueryWaitFragmentReport } from "../gen/QueryWaitFragmentReport";
+import type { QueryWaitFragmentReport } from "../views/mssql/reports";
 import { t } from "../lib/i18n";
 
 export function queryWaitFragmentReport(count = 12): QueryWaitFragmentReport {

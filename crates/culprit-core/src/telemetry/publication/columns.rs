@@ -1,21 +1,22 @@
 //! Project from authenticated Rust records. Only opaque native details use the recovery wire.
-use culprit_protocol::connection_control::CollectorConnectionObservation;
+#[cfg(test)]
 mod activity;
 mod derived;
-mod queries;
 mod samples;
 
 use super::prepared;
 use crate::telemetry::{CollectionDescription, TelemetryRecord};
 use culprit_evidence::analytical::schema::{
-    ProjectedRow, cell, control,
+    ProjectedRow,
+    activity::Activity,
+    cell,
+    control::Connection,
+    definitions::{PlanDefinition, QueryDefinition},
     facts::{Deadlock, ObjectVersion},
     queries::{Runtime, Waits},
-    samples::WaitCounter,
+    samples::{Setting, WaitCounter},
 };
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
-use culprit_protocol::{CollectionStatus, CollectionTarget};
-use serde_json::{Value, json};
 
 /// Project just the stream columns and payload inventory. Envelope receipts
 /// are authenticated and supplied separately by the batch reader.
@@ -34,18 +35,12 @@ pub(crate) fn project_into(
     match record {
         TelemetryRecord::QueryRuntime(row) => Runtime::project(row, output),
         TelemetryRecord::QueryWaits(row) => Waits::project(row, output),
-        TelemetryRecord::QueryDefinition(row) => queries::query(row, output),
-        TelemetryRecord::PlanDefinition(row) => queries::plan(row, output),
-        TelemetryRecord::Setting(row) => samples::settings(row, output),
+        TelemetryRecord::QueryDefinition(row) => QueryDefinition::project(row, output),
+        TelemetryRecord::PlanDefinition(row) => PlanDefinition::project(row, output),
+        TelemetryRecord::Setting(row) => Setting::from_observation(row)?.append_to(output),
         TelemetryRecord::WaitCounter(row) => WaitCounter::from_observation(row)?.append_to(output),
         TelemetryRecord::ResourceSample(row) => samples::resources(row, &source.target, output),
-        TelemetryRecord::Activity(row) => {
-            let facts = native.document["record"]["data"].take();
-            if !facts.is_object() {
-                return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.activity"));
-            }
-            activity::project(row, facts, output)
-        }
+        TelemetryRecord::Activity(row) => Activity::project(row, &native.payloads, output),
         TelemetryRecord::Operational(row) => prepared::operational(&mut native, row, output),
         TelemetryRecord::Deadlock(row) => Deadlock::from_event(row)?.append_to(output),
         TelemetryRecord::Tuning(row) => native.fact(&row.source, &row.fact.key(), output),
@@ -57,47 +52,10 @@ pub(crate) fn project_into(
         TelemetryRecord::DerivedIncident(_)
         | TelemetryRecord::DerivedFinding(_)
         | TelemetryRecord::DerivedChange(_) => derived::project(record, source, output),
-        TelemetryRecord::CollectorConnection(row) => connection(row, &source.target, output),
+        TelemetryRecord::CollectorConnection(row) => Connection::project(row, &source.target, output),
         TelemetryRecord::DiagnosticCheckpoint(_) => {
             Err(locate_error!(DeliveryProblem::UnsupportedSchema.error(), "evidence.projection.checkpoint"))
         }
     }?;
     native.payloads.append_to(output)
-}
-
-fn connection(
-    row: &CollectorConnectionObservation,
-    target: &CollectionTarget,
-    output: &mut ProjectedRow,
-) -> Result<()> {
-    let CollectionTarget::ConfiguredConnection(connection) = target else {
-        return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.connection_target"));
-    };
-    let (status, stop) = match &row.original_status {
-        Some(CollectionStatus::Complete) => (json!("complete"), Value::Null),
-        Some(CollectionStatus::Incomplete(stop)) => (json!("incomplete"), cell(stop)?),
-        None => (Value::Null, Value::Null),
-    };
-    control::Connection {
-        connection_id: cell(&connection.id)?,
-        route_revision: cell(&connection.route_revision)?,
-        connection_name: cell(&connection.name)?,
-        original_attempt: cell(&row.original)?,
-        original_state: cell(&row.original_state)?,
-        original_status: status,
-        original_stop: stop,
-        original_evidence: cell(&row.original_evidence)?,
-        source_work: cell(&row.source_work)?,
-        collector_outcome: cell(&row.collector_outcome)?,
-        collector_started_at: cell(&row.collector_started_at)?,
-        collector_finished_at: cell(&row.collector_finished_at)?,
-        collector_elapsed_ms: cell(&row.collector_elapsed_ms)?,
-        connection_outcome: cell(&row.connection_outcome())?,
-        ordered_collector_clocks: cell(&row.ordered_collector_clocks())?,
-        connection_phases: cell(&row.connections)?,
-        original_source_queries: cell(&row.original_source_queries)?,
-        native_target_link: cell(&row.native)?,
-        details: cell(row)?,
-    }
-    .append_to(output)
 }

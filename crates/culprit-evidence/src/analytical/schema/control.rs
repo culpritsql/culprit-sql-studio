@@ -1,5 +1,7 @@
 //! One nonrecursive completion row per verified capture, including explicit successful-empty coverage.
 use super::*;
+use culprit_protocol::{CollectionStatus, CollectionTarget, connection_control::CollectorConnectionObservation};
+use serde_json::{Map, json};
 
 const PUBLICATION_ID: &str = "PublicationId";
 
@@ -75,6 +77,49 @@ columns! {
         original_source_queries => "OriginalSourceQueries": optional Long,
         native_target_link => "NativeTargetLink": optional JsonContainer,
         details => "Details": required JsonContainer,
+    }
+}
+
+impl Connection {
+    pub fn project(
+        row: &CollectorConnectionObservation,
+        target: &CollectionTarget,
+        output: &mut ProjectedRow,
+    ) -> Result<()> {
+        let CollectionTarget::ConfiguredConnection(connection) = target else {
+            return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.connection_target"));
+        };
+        let (status, stop) = match &row.original_status {
+            Some(CollectionStatus::Complete) => (json!("complete"), Value::Null),
+            Some(CollectionStatus::Incomplete(stop)) => (json!("incomplete"), cell(stop)?),
+            None => (Value::Null, Value::Null),
+        };
+        Self {
+            connection_id: cell(&connection.id)?,
+            route_revision: cell(&connection.route_revision)?,
+            connection_name: cell(&connection.name)?,
+            original_attempt: cell(&row.original)?,
+            original_state: cell(&row.original_state)?,
+            original_status: status,
+            original_stop: stop,
+            original_evidence: cell(&row.original_evidence)?,
+            source_work: cell(&row.source_work)?,
+            collector_outcome: cell(&row.collector_outcome)?,
+            collector_started_at: cell(&row.collector_started_at)?,
+            collector_finished_at: cell(&row.collector_finished_at)?,
+            collector_elapsed_ms: cell(&row.collector_elapsed_ms)?,
+            connection_outcome: cell(&row.connection_outcome())?,
+            ordered_collector_clocks: cell(&row.ordered_collector_clocks())?,
+            connection_phases: cell(&row.connections)?,
+            original_source_queries: cell(&row.original_source_queries)?,
+            native_target_link: cell(&row.native)?,
+            details: cell(row)?,
+        }
+        .append_to(output)
+    }
+
+    pub fn decode(values: &Map<String, Value>) -> Result<CollectorConnectionObservation> {
+        Self::read(values).details.decode()
     }
 }
 

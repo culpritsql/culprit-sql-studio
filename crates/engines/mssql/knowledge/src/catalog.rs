@@ -9,6 +9,7 @@ pub mod expression;
 pub mod foreign_keys;
 pub mod index_operations;
 pub mod indexes;
+pub mod interpretation;
 pub mod missing_indexes;
 pub mod objects;
 pub mod partitions;

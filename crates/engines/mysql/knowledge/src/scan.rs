@@ -130,12 +130,7 @@ impl MysqlAcquisition {
                 .as_ref()
                 .is_some_and(|request| request.population == culprit_model::resources::PopulationIntent::Explicit)
             || originals.statement_work.context().is_some_and(|context| context.target.database() != Some(identity))
-            || originals.wait_categories.iter().any(|(position, label)| {
-                fields
-                    .waits
-                    .get(*position)
-                    .is_none_or(|wait| culprit_model::waits::WaitClass::from_recorded_category(label) != wait.category)
-            })
+            || !culprit_model::waits::WaitStat::labels_match(&fields.waits, &originals.wait_categories)
             || fields.pressure.is_none() && (originals.channels.is_some() || originals.connections.is_some())
             || originals.channels.as_ref().is_some_and(|read| !read.is_valid())
             || originals

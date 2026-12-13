@@ -41,12 +41,20 @@ impl RetainedHistory {
             runtime: selected(
                 crate::query_runtime_fragments::explain_snapshot(original),
                 wire.sections.runtime_fragments().is_some(),
-                || crate::query_runtime_fragments::unavailable(&message!("view.runtime_fragments.invalid")),
+                || {
+                    culprit_mssql::query_store::runtime_fragments::unavailable(&message!(
+                        "view.runtime_fragments.invalid"
+                    ))
+                },
             ),
             waits: selected(
                 crate::query_wait_fragments::explain_snapshot(original),
                 wire.sections.query_wait_fragments().is_some(),
-                || crate::query_wait_fragments::unavailable(&message!("view.query_wait_fragments.invalid")),
+                || {
+                    culprit_mssql::query_store::wait_fragments::unavailable(&message!(
+                        "view.query_wait_fragments.invalid"
+                    ))
+                },
             ),
         }
     }

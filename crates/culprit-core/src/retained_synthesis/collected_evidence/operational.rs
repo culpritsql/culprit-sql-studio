@@ -3,7 +3,6 @@
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::NativeDataset;
-use culprit_protocol::EventHistoryDescription;
 mod mssql;
 use super::{
     AnalysisOrigin, AnalysisPolicy, OriginalProjection, Result, RetainedAccess, Roster, SourceOutcome, SourceState,
@@ -12,8 +11,6 @@ use super::{
 use crate::{Pressure, Report, WaitStat, telemetry::*};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::{
-    MeasurementScope,
-    deadlock::DeadlockReport,
     locate_error,
     resources::{CleanupHolder, OpenTransaction, TransactionActivity},
 };
@@ -131,8 +128,8 @@ pub(crate) fn analyze_operational_original_registered(
             )?,
             _ => return Err(locate_error!(invalid())),
         }
-    } else if let Some(events) = source.observation.events() {
-        populate_deadlocks(original, events, &mut snapshot, engine)?;
+    } else if source.observation.events().is_some() {
+        populate_deadlocks(original, &mut snapshot, engine)?;
     } else {
         return Err(locate_error!(invalid()));
     }
@@ -192,42 +189,22 @@ fn populate_cleanup(original: &dyn OriginalProjection<NativeProjection>, snapsho
 
 fn populate_deadlocks(
     original: &dyn OriginalProjection<NativeProjection>,
-    events: &EventHistoryDescription,
     snapshot: &mut Snapshot,
     engine: RetainedAccess<'_>,
 ) -> Result<()> {
-    let from = chrono::DateTime::parse_from_rfc3339(&events.from).map_err(|_| locate_error!(invalid()))?;
-    let until = chrono::DateTime::parse_from_rfc3339(&events.until).map_err(|_| locate_error!(invalid()))?;
-    let seconds = (until - from).num_seconds();
-    if seconds <= 0 {
-        return Err(locate_error!(invalid()));
-    }
-    if events.unavailable_error.is_some() {
-        if !original.records().is_empty() {
-            return Err(locate_error!(invalid()));
-        }
-        set_source_state(snapshot, culprit_model::coverage::sources::DEADLOCKS, SourceState::Unavailable, false);
-        snapshot.deadlocks = None;
-        return Ok(());
-    }
-    let since_hours = (seconds as f64 / 3600.0).max(1.0 / 3600.0);
-    let mut deadlocks = Vec::new();
-    for row in original.records() {
-        let TelemetryRecord::Deadlock(event) = &row.row().record else { return Err(locate_error!(invalid())) };
-        let graph = crate::deadlock::from_capture(original.source(), event, engine.owner())?;
-        deadlocks.push(graph);
-    }
-    deadlocks.sort_by(|a, b| b.at.cmp(&a.at));
-    let state = if deadlocks.is_empty() { SourceState::Empty } else { SourceState::Collected };
-    set_source_state(snapshot, culprit_model::coverage::sources::DEADLOCKS, state, original.is_read_complete());
-    snapshot.deadlocks = Some(DeadlockReport {
-        scope: Some(MeasurementScope::Database),
-        deadlocks,
-        source: original.source().source.clone(),
-        since_hours,
-        recent_only: !events.history_complete,
-        ..Default::default()
+    let history = crate::deadlock::retained(original.source(), engine.owner())?;
+    let events = original.records().iter().map(|row| match &row.row().record {
+        TelemetryRecord::Deadlock(event) => Ok(event),
+        _ => Err(locate_error!(invalid())),
     });
+    let complete = original.is_read_complete();
+    snapshot.deadlocks = history.report(events, complete)?;
+    let state = match &snapshot.deadlocks {
+        None => SourceState::Unavailable,
+        Some(report) if report.deadlocks.is_empty() => SourceState::Empty,
+        Some(_) => SourceState::Collected,
+    };
+    set_source_state(snapshot, culprit_model::coverage::sources::DEADLOCKS, state, complete);
     Ok(())
 }
 

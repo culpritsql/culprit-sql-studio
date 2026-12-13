@@ -9,14 +9,15 @@ use serde_json::{Map, Value, json};
 use culprit_evidence::analytical::{
     payloads::PayloadInventory,
     schema::{
+        activity::Activity,
         control::Connection,
+        definitions::{PlanDefinition, QueryDefinition},
         derived::Diagnosis,
         facts::NativeFact,
         queries::{Runtime, Waits},
         samples::{Resource, Setting, WaitCounter},
     },
 };
-mod queries;
 
 pub fn decode_record(
     source: &CollectionDescription,
@@ -29,8 +30,10 @@ pub fn decode_record(
         TelemetryStream::WaitCounterSamples => {
             Decoded::Record(Box::new(TelemetryRecord::WaitCounter(WaitCounter::decode(values)?)))
         }
-        TelemetryStream::SettingObservations => Decoded::Record(Box::new(setting(values)?)),
-        TelemetryStream::ActivityObservations => activity(&payloads)?,
+        TelemetryStream::SettingObservations => {
+            Decoded::Record(Box::new(TelemetryRecord::Setting(Setting::decode(values)?)))
+        }
+        TelemetryStream::ActivityObservations => Activity::decode(&payloads)?.map(TelemetryRecord::from),
         TelemetryStream::OperationalSamples
         | TelemetryStream::ObjectDefinitions
         | TelemetryStream::ReplicationSamples
@@ -51,13 +54,13 @@ pub fn decode_record(
             Decoded::Record(Box::new(record))
         }
         TelemetryStream::CollectorConnections => {
-            let connection = Connection::read(values).details.decode()?;
+            let connection = Connection::decode(values)?;
             Decoded::Record(Box::new(TelemetryRecord::CollectorConnection(connection)))
         }
         TelemetryStream::QueryRuntime => Runtime::decode(values)?.map(TelemetryRecord::QueryRuntime),
         TelemetryStream::QueryWaits => Waits::decode(values)?.map(TelemetryRecord::QueryWaits),
-        TelemetryStream::QueryDefinitions => queries::query(values, &payloads)?,
-        TelemetryStream::PlanDefinitions => queries::plan(values, &payloads)?,
+        TelemetryStream::QueryDefinitions => QueryDefinition::decode(&payloads)?.map(TelemetryRecord::QueryDefinition),
+        TelemetryStream::PlanDefinitions => PlanDefinition::decode(&payloads)?.map(TelemetryRecord::PlanDefinition),
         _ => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
     };
     let record = match native {
@@ -135,36 +138,6 @@ fn resources(source: &CollectionDescription, values: &Map<String, Value>) -> Res
     Ok(TelemetryRecord::ResourceSample(row))
 }
 
-fn activity(references: &PayloadInventory<'_>) -> Result<Decoded<TelemetryRecord>> {
-    let facts = match references.activity_facts()? {
-        Decoded::Record(facts) => *facts,
-        Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
-    };
-    let row: ActivityObservation = serde_json::from_value(facts).map_err(|_| locate_error!(invalid()))?;
-    Ok(Decoded::Record(Box::new(TelemetryRecord::from(row))))
-}
-
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
-}
-
-fn setting(values: &Map<String, Value>) -> Result<TelemetryRecord> {
-    let row = Setting::read(values);
-    Ok(TelemetryRecord::Setting(SettingObservation {
-        source: row.native_source.text()?.into(),
-        namespace: row.setting_namespace.text()?.into(),
-        name: row.setting_name.text()?.into(),
-        scope: row.measurement_scope.decode_text()?,
-        nature: row.setting_nature.decode_text()?,
-        value: row.configured_value.optional_text()?.map(str::to_owned),
-        value_in_use: row.active_value.optional_text()?.map(str::to_owned),
-        value_for_secondary: row.secondary_value.optional_text()?.map(str::to_owned),
-        unit: row.native_unit.optional_text()?.map(str::to_owned),
-        native_context: row.native_context.optional_text()?.map(str::to_owned),
-        native_source: row.native_value_source.optional_text()?.map(str::to_owned),
-        pending_restart: row.pending_restart.decode()?,
-        native_is_default: row.native_is_default.decode()?,
-        default_value: row.default_value.optional_text()?.map(str::to_owned),
-        default_source: row.default_source.decode_text()?,
-    }))
 }

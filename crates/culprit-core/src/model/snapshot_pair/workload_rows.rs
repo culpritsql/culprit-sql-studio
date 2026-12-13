@@ -1,4 +1,4 @@
-use super::{Result, WorkloadNative, WorkloadPlanSlot, join_waits, split_waits};
+use super::{Result, WorkloadNative, WorkloadPlanSlot, join_waits};
 use crate::{PlanAttachment, QueryCosts, QueryCostsNative, QueryNative, QueryStat, Workload};
 use culprit_model::workload as portable_workload;
 use culprit_model::{Counter, workload::QueryEvidence};
@@ -108,7 +108,7 @@ fn split_query(position: usize, row: QueryStat) -> Result<(portable_workload::Qu
         let BoundPlans { direct: plan, history: plan_history, attachments: mut native } =
             split_plans(row.plan, row.plan_history, Ok, position, id, plan_id)?;
         let plans = split_variants(row.plans, &mut native);
-        let (waits, categories) = split_waits(row.waits);
+        let (waits, categories) = crate::WaitStat::split(row.waits);
         native.wait_categories = categories;
         let costs = row
             .costs

@@ -3,6 +3,7 @@ use crate::telemetry::*;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::pool::settings::report::PoolSettingsReport;
 use culprit_mssql::resources::pool::settings::report::{self as owner, PoolSettingInput};
+use culprit_protocol::settings::SettingObservation;
 
 pub struct PoolSettingsEvidence<'a> {
     pub source: &'a CollectionDescription,

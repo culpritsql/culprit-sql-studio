@@ -27,6 +27,7 @@ use culprit_model::{
     waits::WaitClass,
 };
 use culprit_protocol::CollectedWindowGap;
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{CollectionTarget, MAX_COLLECTED_WINDOW_INPUTS, PublishedResourceWindow};
 
 mod comparison;

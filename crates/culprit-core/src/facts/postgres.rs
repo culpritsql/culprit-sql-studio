@@ -4,6 +4,7 @@ use crate::telemetry::NativeDataset;
 use culprit_postgres_knowledge::{
     maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
 };
+use culprit_protocol::settings::SettingObservation;
 
 use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
@@ -593,7 +594,7 @@ pub fn bind_settings_read(
     let observations = read
         .observations
         .into_iter()
-        .map(|row| crate::telemetry::SettingObservation::from_family_setting(row, None))
+        .map(|row| row.into_observation(None))
         .collect::<culprit_model::error::Result<_>>()?;
     Ok(crate::telemetry::PostgresSettingsRead {
         settings_context: read.settings_context,

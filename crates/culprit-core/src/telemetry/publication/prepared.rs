@@ -29,8 +29,7 @@ pub(crate) struct PreparedNative {
 impl PreparedNative {
     pub(super) fn from_record(record: &TelemetryRecord) -> Result<Self> {
         let mut document = match record {
-            TelemetryRecord::Activity(_)
-            | TelemetryRecord::Operational(_)
+            TelemetryRecord::Operational(_)
             | TelemetryRecord::Replication(_)
             | TelemetryRecord::Tuning(_)
             | TelemetryRecord::ObjectDefinition(_) => json!({"record": cell(record)?}),

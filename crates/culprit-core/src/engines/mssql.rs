@@ -268,7 +268,7 @@ impl NativeEngineSpec for Mssql {
     }
 
     fn plain_setting_projection(&self) -> Option<super::PlainSettingProjection> {
-        Some(crate::telemetry::SettingObservation::to_mssql_setting)
+        Some(culprit_mssql::catalog::settings::project_observation)
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
@@ -355,8 +355,12 @@ impl NativeEngineSpec for Mssql {
         )
     }
 
-    fn supplies_setting_evidence(&self, setting: &crate::telemetry::SettingObservation, subject: &str) -> bool {
-        setting.mssql_settings_catalog().is_some_and(|catalog| {
+    fn supplies_setting_evidence(
+        &self,
+        setting: &culprit_protocol::settings::SettingObservation,
+        subject: &str,
+    ) -> bool {
+        culprit_mssql::catalog::settings::SettingsCatalog::recorded(setting).is_some_and(|catalog| {
             culprit_mssql::config_check::subjects::includes_field(subject, catalog, &setting.name)
         })
     }

@@ -1,10 +1,11 @@
 //! Preserve exact identity, units and native fragments across both analytical projection directions.
 use super::{ProjectedRow, Runtime, StatementIdentity, Waits, cell};
+use crate::analytical::schema::decode_native;
 use culprit_model::{
     Result,
     runtime_measurement::{NativeMeasurementKey, RuntimeMeasurement, RuntimeMetricUnit, WaitMeasurement},
 };
-use culprit_protocol::{DecodedProjection as Decoded, EvidenceGapReason};
+use culprit_protocol::DecodedProjection as Decoded;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
@@ -38,7 +39,7 @@ impl Runtime {
         RuntimeMeasurement<PageStatistics>: DeserializeOwned,
     {
         let row = Self::read(values);
-        Ok(measurement(json!({
+        Ok(decode_native(json!({
             "key": measurement_key(values)?,
             "executions": row.executions.value()?,
             "metrics": row.metrics.value()?,
@@ -68,7 +69,7 @@ impl Waits {
 
     pub fn decode(values: &Map<String, Value>) -> Result<Decoded<WaitMeasurement>> {
         let row = Self::read(values);
-        Ok(measurement(json!({
+        Ok(decode_native(json!({
             "key": measurement_key(values)?,
             "category": row.wait_category.value()?,
             "unit": {"kind": row.time_unit.text()?},
@@ -104,13 +105,6 @@ fn measurement_key(values: &Map<String, Value>) -> Result<Value> {
         "references": row.native_references.value()?,
         "cohort": row.native_cohort.value()?,
     }))
-}
-
-fn measurement<T: DeserializeOwned>(data: Value) -> Decoded<T> {
-    match serde_json::from_value(data) {
-        Ok(value) => Decoded::Record(Box::new(value)),
-        Err(_) => Decoded::Unavailable(EvidenceGapReason::NativeRepresentationRequired),
-    }
 }
 
 #[cfg(test)]

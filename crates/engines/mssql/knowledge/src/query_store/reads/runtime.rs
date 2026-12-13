@@ -45,7 +45,7 @@ pub struct PlanSummary {
     pub plan_id: String,
     pub moments: Moments,
     pub costs: ExecutionCosts,
-    pub page_server_reads: crate::query_store::page_server_reads::PageServerReadSummary,
+    pub page_server_reads: culprit_mssql_portable::reports::page_reads::PageServerReadSummary,
     pub first_seen: Option<String>,
     pub last_seen: Option<String>,
     pub forced: Option<bool>,

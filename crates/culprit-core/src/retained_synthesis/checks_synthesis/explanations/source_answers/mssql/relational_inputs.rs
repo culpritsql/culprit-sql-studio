@@ -1,6 +1,6 @@
 //! A later retained plan supplies context and candidates, never the affected request's executing plan.
-use super::super::{Explanation, OriginalProjection, Result, Roster, TelemetryRecord, invalid, resolve};
-use crate::evidence::NativeProjection;
+use super::super::{Explanation, Result, Roster, TelemetryRecord, invalid};
+use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 use crate::telemetry::{ObjectDefinitionFact, SnapshotDataset};
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::locate_error;
@@ -9,7 +9,7 @@ use culprit_mssql::synthesis::relational_inputs::{MssqlParameterMechanism, expla
 use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mechanism_in};
 
 pub fn append(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
     answer: &RelationalInputAnswer,
     roster: &Roster,
     explanation: &mut Explanation,
@@ -18,7 +18,7 @@ pub fn append(
         return Err(locate_error!(invalid()));
     }
     let RelationalInputSelection::Observed { observation, input_proof, .. } = &answer.selection else { return Ok(()) };
-    let Some((original, position)) = resolve(originals, observation)? else { return Ok(()) };
+    let Some((original, position)) = originals.resolve(observation)? else { return Ok(()) };
     if original.original() != &answer.result
         || original.source().observation.execution_context() != Some(&answer.result_context)
     {

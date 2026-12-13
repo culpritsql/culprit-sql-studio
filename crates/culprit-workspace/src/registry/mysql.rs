@@ -103,7 +103,7 @@ impl ProviderReads for MysqlBinding {
         self.0.recorded_changes(since).await.map(|changes| changes.into_iter().map(Into::into).collect())
     }
     async fn wait_sample(&self, seconds: u32) -> Result<WaitSample> {
-        self.0.wait_sample(seconds).await.map(Into::into)
+        self.0.wait_sample(seconds).await.map(|sample| sample.map_categories(Into::into))
     }
     async fn period_stats(
         &self,

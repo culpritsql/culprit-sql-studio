@@ -1,0 +1,244 @@
+//! Interpret one catalog observation with its original source, database and native keys.
+use super::{
+    capture::CatalogRead,
+    indexes::{
+        MssqlIndexSnapshot,
+        configuration_report::{self as configuration, IndexConfigurationReport, invalid},
+        consistent_index_rows,
+        indexed_views_report::{self as indexed_views, IndexedViewsReport},
+    },
+    tables::{
+        MssqlTableSnapshot, TableCatalogOriginal, TableFullTextReport, TableTemporalReport, full_text_report,
+        temporal_report,
+    },
+};
+use culprit_model::{
+    ErrorCode, Result, SourceOutcome, StateSourceCoverage, coverage::read_outcome, i18n::Message, locate_error,
+};
+use culprit_mssql_portable::reports::catalog::MssqlIndexParentKind;
+use culprit_protocol::{DatasetFields, NativeReadContext, ObservedSample, SourcePartition, StateSnapshotDescription};
+use std::collections::BTreeSet;
+
+pub mod scan;
+
+pub enum CatalogObservation<'a> {
+    Table(ObservedSample<'a>, &'a MssqlTableSnapshot),
+    Index(ObservedSample<'a>, &'a MssqlIndexSnapshot),
+}
+
+/// A warehouse selection supplies an outcome. A retained capture derives it from the original coverage.
+pub enum CatalogSource<'a> {
+    Archive(&'a SourceOutcome),
+    Capture { partial: fn() -> Message, error: fn(ErrorCode) -> Message },
+}
+
+impl CatalogSource<'_> {
+    fn resolve(self, coverage: &StateSourceCoverage, count: usize, complete: bool) -> Result<SourceOutcome> {
+        let mut outcome = read_outcome(coverage, count, complete)?;
+        match self {
+            Self::Archive(claim) => {
+                if outcome.source != claim.source || outcome.state != claim.state {
+                    return Err(locate_error!(invalid()));
+                }
+                outcome.reason.clone_from(&claim.reason);
+            }
+            Self::Capture { partial, error } => {
+                let reason = outcome.reason.map(|_| partial()).or_else(|| coverage.failure_message(error));
+                outcome.reason = reason.map(culprit_model::LocalizedText::new);
+            }
+        }
+        Ok(outcome)
+    }
+}
+
+enum CatalogRows<'a> {
+    Tables(Vec<(&'a str, &'a MssqlTableSnapshot)>),
+    Indexes(Vec<(&'a str, &'a MssqlIndexSnapshot)>),
+}
+
+pub struct CatalogOriginal<'a> {
+    context: NativeReadContext,
+    native_rows: u32,
+    read_complete: bool,
+    source: SourceOutcome,
+    rows: CatalogRows<'a>,
+}
+
+impl<'a> CatalogOriginal<'a> {
+    pub fn bind<D>(
+        snapshot: &StateSnapshotDescription<DatasetFields<D>>,
+        context: NativeReadContext,
+        source: CatalogSource<'_>,
+        read_complete: bool,
+        observations: impl ExactSizeIterator<Item = Result<CatalogObservation<'a>>>,
+    ) -> Result<Self> {
+        let [coverage] = snapshot.sources.as_slice() else { return Err(locate_error!(invalid())) };
+        let count = observations.len();
+        if !context.is_valid()
+            || !snapshot.is_valid()
+            || context.observed_from != snapshot.observed_from
+            || context.observed_until != snapshot.observed_until
+            || context.target.engine() != crate::ID
+            || context.target.database().is_none()
+            || !matches!(context.partition, SourcePartition::Target)
+            || count > coverage.records as usize
+            || read_complete && count != coverage.records as usize
+        {
+            return Err(locate_error!(invalid()));
+        }
+        let source = source.resolve(coverage, count, read_complete)?;
+        let matches = |read: CatalogRead| coverage.source == read.source();
+        let rows = match &snapshot.dataset {
+            DatasetFields::Tables if matches(CatalogRead::Tables) => CatalogRows::Tables(tables(observations)?),
+            DatasetFields::Indexes if matches(CatalogRead::Indexes) => CatalogRows::Indexes(indexes(observations)?),
+            _ => return Err(locate_error!(invalid())),
+        };
+        Ok(Self { context, native_rows: coverage.records, source, read_complete, rows })
+    }
+
+    pub fn full_text(self) -> Result<TableFullTextReport> {
+        self.table_report(
+            |table, key| full_text_report::entry(&table.schema, &table.name, Some(key), &table.full_text),
+            full_text_report::report,
+        )
+    }
+
+    pub fn temporal(self) -> Result<TableTemporalReport> {
+        self.table_report(
+            |table, key| temporal_report::entry(&table.schema, &table.name, Some(key), &table.temporal_configuration),
+            temporal_report::report,
+        )
+    }
+
+    fn table_report<E, R>(
+        self,
+        entry: impl Fn(&MssqlTableSnapshot, String) -> Result<E>,
+        report: impl FnOnce(Vec<E>, Option<&SourceOutcome>, Option<TableCatalogOriginal<'_>>) -> R,
+    ) -> Result<R> {
+        let CatalogRows::Tables(rows) = self.rows else { return Err(locate_error!(invalid())) };
+        let entries = rows.into_iter().map(|(key, table)| entry(table, key.to_owned())).collect::<Result<Vec<_>>>()?;
+        let original = TableCatalogOriginal {
+            context: &self.context,
+            native_rows: self.native_rows,
+            read_complete: self.read_complete,
+        };
+        Ok(report(entries, Some(&self.source), Some(original)))
+    }
+
+    pub fn indexed_views(self) -> Result<IndexedViewsReport> {
+        let CatalogRows::Indexes(rows) = self.rows else { return Err(locate_error!(invalid())) };
+        let count = rows.len();
+        let indexes = rows
+            .into_iter()
+            .filter(|(_, index)| index.parent_kind == MssqlIndexParentKind::IndexedView)
+            .map(|(key, index)| (index, Some(key)))
+            .collect::<Vec<_>>();
+        let mut report = indexed_views::render_entries(&indexes, self.source, Some(self.read_complete))?;
+        report.context = Some(self.context);
+        report.native_index_rows = Some(self.native_rows);
+        report.observed_index_rows = count as u32;
+        Ok(report)
+    }
+
+    pub fn configurations<D>(self) -> Result<IndexConfigurationReport<D>> {
+        let mut configurations = Vec::new();
+        let mut missing = 0;
+        let mut add = |key, configuration| match configuration {
+            Some(value) => configurations.push((value, Some(key))),
+            None => missing += 1,
+        };
+        let (dataset, observed) = match self.rows {
+            CatalogRows::Indexes(rows) => {
+                let observed = rows.len();
+                for (key, index) in rows {
+                    add(key, index.configuration.as_deref());
+                }
+                (DatasetFields::Indexes, observed)
+            }
+            CatalogRows::Tables(rows) => {
+                let observed = rows.len();
+                for (key, table) in rows {
+                    if table.is_heap != Some(false) {
+                        add(key, table.heap_configuration.as_deref());
+                    }
+                }
+                (DatasetFields::Tables, observed)
+            }
+        };
+        let source = configuration::apply_missing_configurations(self.source, configurations.len(), missing);
+        let mut report = configuration::render(dataset, &configurations, Some(&source), Some(self.read_complete))?;
+        report.context = Some(self.context);
+        report.native_rows = Some(self.native_rows);
+        report.observed_rows = observed as u32;
+        Ok(report)
+    }
+}
+
+fn tables<'a>(
+    observations: impl ExactSizeIterator<Item = Result<CatalogObservation<'a>>>,
+) -> Result<Vec<(&'a str, &'a MssqlTableSnapshot)>> {
+    let mut rows = Vec::with_capacity(observations.len());
+    let mut keys = BTreeSet::new();
+    let mut database = None;
+    for row in observations {
+        let CatalogObservation::Table(observed, table) = row? else { return Err(locate_error!(invalid())) };
+        if !observed.is_valid()
+            || observed.source.as_str() != CatalogRead::Tables.source()
+            || !table.is_valid()
+            || !table.identity.key().is_ok_and(|key| key == observed.key)
+            || !keys.insert(observed.key)
+            || database.replace(table.identity.database_id).is_some_and(|earlier| earlier != table.identity.database_id)
+        {
+            return Err(locate_error!(invalid()));
+        }
+        rows.push((observed.key, table));
+    }
+    Ok(rows)
+}
+
+fn indexes<'a>(
+    observations: impl ExactSizeIterator<Item = Result<CatalogObservation<'a>>>,
+) -> Result<Vec<(&'a str, &'a MssqlIndexSnapshot)>> {
+    let mut rows = Vec::with_capacity(observations.len());
+    for row in observations {
+        let CatalogObservation::Index(observed, index) = row? else { return Err(locate_error!(invalid())) };
+        if !observed.is_valid() || observed.source.as_str() != CatalogRead::Indexes.source() {
+            return Err(locate_error!(invalid()));
+        }
+        rows.push((observed.key, index));
+    }
+    if !consistent_index_rows(rows.iter().map(|(key, index)| (*index, Some(*key)))) {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{SourceState, message};
+
+    #[test]
+    fn retained_gaps_preserve_denied_sources_and_qualify_readable_ones() {
+        let indexes = CatalogRead::Indexes.source();
+        let unavailable = StateSourceCoverage::unavailable(indexes.into(), ErrorCode::PermissionDenied, None);
+        let point = StateSourceCoverage::collected(indexes.into(), 1);
+        for (capture, expected) in [
+            (configuration::CAPTURE, message!("view.index_configuration.partial")),
+            (indexed_views::CAPTURE, message!("view.indexed_views.partial")),
+        ] {
+            let partial = capture.resolve(&point, 0, false).unwrap();
+            assert_eq!(partial.state, SourceState::Partial);
+            assert_eq!(partial.reason.as_ref().unwrap().source(), Some(&expected));
+        }
+        let denied = indexed_views::CAPTURE.resolve(&unavailable, 0, false).unwrap();
+        assert_eq!(denied.state, SourceState::Unavailable);
+        assert_eq!(
+            denied.reason.as_ref().unwrap().source(),
+            Some(&message!(
+                "view.indexed_views.source_error",
+                reason = culprit_model::i18n::MessageValue::keyword("permission")
+            ))
+        );
+    }
+}

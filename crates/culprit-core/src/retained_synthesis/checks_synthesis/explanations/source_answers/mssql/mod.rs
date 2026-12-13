@@ -1,4 +1,4 @@
-use crate::evidence::NativeProjection;
+use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 mod execution_profiles;
 mod output_grant;
 mod query_compilation;
@@ -6,13 +6,13 @@ mod relational_inputs;
 mod workers;
 
 use super::super::mssql::{task_space_report, task_space_request};
-use super::{Explanation, MssqlAnswer, OriginalProjection, Result, Roster, TelemetryRecord, invalid, resolve};
+use super::{Explanation, MssqlAnswer, Result, Roster, TelemetryRecord, invalid};
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use culprit_model::locate_error;
 use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
 
 fn temporary(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
     answer: &TemporaryResourceAnswer,
     roster: &Roster,
     explanation: &mut Explanation,
@@ -20,19 +20,15 @@ fn temporary(
     if !answer.is_valid() {
         return Err(locate_error!(invalid()));
     }
-    let Some(original) = originals.iter().copied().find(|original| original.capture() == &answer.result.capture) else {
-        return Ok(());
-    };
-    if original.original() != &answer.result
-        // SourceRead keeps its logical data namespace separate from this source-owned native execution.
-        || original.source().observation.execution_context() != Some(&answer.result_context)
-    {
+    let Some(original) = originals.capture(&answer.result)? else { return Ok(()) };
+    // The logical data namespace is distinct from this source-owned native execution.
+    if original.source().observation.execution_context() != Some(&answer.result_context) {
         return Err(locate_error!(invalid()));
     }
     let access = RetainedAccess::resolve(roster, original.source().target.engine())?;
     let report = task_space_report(original, access)?;
     for reference in &answer.checked_task_contexts {
-        let Some((selected, position)) = resolve(originals, reference)? else { continue };
+        let Some((selected, position)) = originals.resolve(reference)? else { continue };
         if selected.original() != original.original() {
             return Err(locate_error!(invalid()));
         }
@@ -64,7 +60,7 @@ fn temporary(
 impl MssqlAnswer {
     pub(super) fn append_retained(
         &self,
-        originals: &[&dyn OriginalProjection<NativeProjection>],
+        originals: &IncidentReferences<'_>,
         roster: &Roster,
         followup: &mut Explanation,
     ) -> Result<()> {

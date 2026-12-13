@@ -16,9 +16,9 @@ use culprit_model::{
     identity::{NativeIdentity, NativePlanIdentity},
     runtime_measurement::NativeMeasurementKey,
 };
-use culprit_mssql::query_store::page_server_reads::PageServerReadAvailability;
 use culprit_mssql::query_store::statement_report::QueryStoreStatementExplanation;
 use culprit_mssql_portable::reports::compilation::QueryStoreDefinitionRead;
+use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability;
 use culprit_protocol::ReferenceCoverage;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

@@ -6,10 +6,10 @@ use super::{
     require_rule, unscoped_operational_row_fits,
 };
 use crate::telemetry::NativeDataset;
-use crate::telemetry::RuntimeMeasurementExt;
 use crate::telemetry::WaitCounterBinding;
 use culprit_model::locate_error;
 use culprit_model::{plan::DefinitionPayload, time::canonical_time};
+use culprit_mssql::query_store::page_server_reads::matches_declaration;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{IncidentDatabaseSelector, TelemetryStream};
 
@@ -110,7 +110,7 @@ impl TelemetryRecord {
                     source.observation.accepts_snapshot_record(TelemetryStream::SettingObservations, &row.source),
                     || locate_error!(invalid_page(), "telemetry.export.setting_stream_and_source_match"),
                 )?;
-                require_rule(row.fits_source(source), || {
+                require_rule(source.accepts_setting(row), || {
                     locate_error!(invalid_page(), "telemetry.export.setting_matches_source")
                 })?;
             }
@@ -127,7 +127,7 @@ impl TelemetryRecord {
                 require_rule(source.accepts_measurement(&row.key), || {
                     locate_error!(invalid_page(), "telemetry.export.runtime_measurement_matches")
                 })?;
-                require_rule(row.page_server_reads_match_source(source), || {
+                require_rule(matches_declaration(row, source.query_history()), || {
                     locate_error!(invalid_page(), "telemetry.export.runtime_page_reads_match")
                 })?;
             }

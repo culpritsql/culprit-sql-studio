@@ -1,8 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { Signal } from "../gen/Signal";
 import type { WaitClass } from "../gen/WaitClass";
-import type { WaitSample } from "../gen/WaitSample";
-import type { WaitStat } from "../gen/WaitStat";
+import type { WaitSample } from "./api/activity";
 import { api, operationError, type ApiError } from "./api";
 import { bytes, count, duration, percentValue } from "./format";
 import { t } from "./i18n";
@@ -116,7 +115,7 @@ export function waitColor(key: string): string {
 export type FoldedWait = { key: WaitClass; label: string; ms: number; share: number; top: string | null };
 
 /** Raw waits folded into the shared categories, biggest first, with shares of the total. */
-export function foldWaits(waits: WaitStat[]): FoldedWait[] {
+export function foldWaits(waits: WaitSample["categories"]): FoldedWait[] {
   const by = new Map<WaitClass, { ms: number; top: string | null; topMs: number }>();
   for (const w of waits) {
     if (w.wait_ms == null) continue;

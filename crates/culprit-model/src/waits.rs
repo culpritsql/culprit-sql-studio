@@ -7,14 +7,88 @@ pub use crate::{SignalScope, WaitClass, WaitScope};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
-pub struct WaitStat {
+pub struct WaitStat<Category = Option<WaitClass>> {
     pub mechanism: Option<WaitMechanism>,
     /// A source's unclassified wait remains unknown, even when it has a measured duration.
-    pub category: Option<WaitClass>,
+    pub category: Category,
     pub wait_type: Option<String>,
     /// Cumulative recorded waiting. A task count alone supplies no measured duration.
     pub wait_ms: Option<f64>,
     pub tasks: Option<f64>,
+}
+
+/// A native row retains the exact category spelling alongside the analytical class.
+pub type NamedWait = WaitStat<String>;
+
+impl<Category> WaitStat<Category> {
+    pub fn measured_wait_ms(&self) -> Option<f64> {
+        self.wait_ms.filter(|ms| ms.is_finite() && *ms >= 0.0)
+    }
+
+    pub fn compare_duration(&self, other: &Self) -> std::cmp::Ordering {
+        compare_wait_duration(self.measured_wait_ms(), other.measured_wait_ms())
+    }
+
+    fn map_category<T>(self, project: impl FnOnce(Category) -> T) -> WaitStat<T> {
+        WaitStat {
+            mechanism: self.mechanism,
+            category: project(self.category),
+            wait_type: self.wait_type,
+            wait_ms: self.wait_ms,
+            tasks: self.tasks,
+        }
+    }
+}
+
+impl NamedWait {
+    /// Keep a spelling only when the portable class cannot reproduce it.
+    pub fn split(rows: impl IntoIterator<Item = Self>) -> (Vec<WaitStat>, std::collections::BTreeMap<usize, String>) {
+        let mut labels = std::collections::BTreeMap::new();
+        let portable = rows
+            .into_iter()
+            .enumerate()
+            .map(|(slot, row)| {
+                row.map_category(|label| {
+                    let class = WaitClass::from_label(&label);
+                    if class.is_none_or(|class| class.category() != label) {
+                        labels.insert(slot, label);
+                    }
+                    class
+                })
+            })
+            .collect();
+        (portable, labels)
+    }
+}
+
+impl WaitStat {
+    /// A native label may restore spelling, but cannot supply a different measurement class.
+    pub fn labels_match(rows: &[Self], labels: &std::collections::BTreeMap<usize, String>) -> bool {
+        labels
+            .iter()
+            .all(|(slot, label)| rows.get(*slot).is_some_and(|row| row.category == WaitClass::from_label(label)))
+    }
+
+    pub fn with_recorded_label(self, label: Option<String>) -> NamedWait {
+        self.map_category(|category| {
+            label.unwrap_or_else(|| category.map_or_else(String::new, |class| class.category().to_owned()))
+        })
+    }
+}
+
+impl From<WaitStat> for NamedWait {
+    fn from(row: WaitStat) -> Self {
+        row.with_recorded_label(None)
+    }
+}
+
+impl RecordedWait for NamedWait {
+    fn class(&self) -> Option<WaitClass> {
+        WaitClass::from_label(&self.category)
+    }
+    fn duration_ms(&self) -> Option<f64> {
+        self.measured_wait_ms()
+    }
 }
 
 /// A source-native reason for log-rate governance. These historical waits do not identify a current component,
@@ -254,6 +328,29 @@ pub struct WaitSample<W = WaitStat> {
     /// Sessions doing work on average during the sample, when the engine samples sessions.
     pub active_sessions: Option<f64>,
     pub notes: Vec<String>,
+}
+
+impl<W> WaitSample<W> {
+    pub fn map_categories<T>(self, convert: impl FnMut(W) -> T) -> WaitSample<T> {
+        WaitSample {
+            engine: self.engine,
+            taken_at: self.taken_at,
+            seconds: self.seconds,
+            method: self.method,
+            total_ms: self.total_ms,
+            categories: self.categories.into_iter().map(convert).collect(),
+            signals: self.signals,
+            active_sessions: self.active_sessions,
+            notes: self.notes,
+        }
+    }
+}
+
+impl WaitSample {
+    /// A live chart keeps unclassified time in the catch-all display group.
+    pub fn for_display(self) -> WaitSample<NamedWait> {
+        self.map_categories(|row| row.map_category(|class| class.unwrap_or(WaitClass::Other).category().to_owned()))
+    }
 }
 
 /// Only a sum that still represents both positive observations can establish a measured wait.

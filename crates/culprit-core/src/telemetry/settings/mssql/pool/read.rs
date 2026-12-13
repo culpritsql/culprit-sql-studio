@@ -1,11 +1,10 @@
 //! Saved Settings keep their original stream and use the common immutable snapshot receipt owner.
+use culprit_protocol::settings::SettingObservation;
 #[cfg(test)]
 export_bindings!(CapturedPoolSettingsRead, RecordedPoolSettingsRead,);
 
 use super::mssql_pool_settings_membership;
-use crate::telemetry::{
-    CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, SettingObservation, TelemetryRecord,
-};
+use crate::telemetry::{CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, TelemetryRecord};
 use culprit_model::error::Error;
 use culprit_model::error::Result;
 use culprit_mssql::resources::pool::settings::{MSSQL_POOL_SETTING_NAMES, MssqlPoolSettingsMembership};
@@ -27,7 +26,7 @@ pub fn validate_mssql_pool_settings_read<'a>(
     }
     let native = source.observation.snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     let mut names = std::collections::BTreeSet::new();
-    if rows.iter().any(|row| !row.fits_source(source) || !names.insert(row.name.as_str()))
+    if rows.iter().any(|row| !super::setting_fits_membership(row, Some(membership)) || !names.insert(row.name.as_str()))
         || rows.len() > native.records as usize
         || read_complete && rows.len() != native.records as usize
     {

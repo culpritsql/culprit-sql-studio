@@ -2,6 +2,7 @@
 
 use culprit_evidence::original_projection::state::complete_catalog;
 use culprit_postgres_knowledge::settings::cohort::{PostgresSettingsAcquisition, PostgresSettingsContext};
+use culprit_protocol::settings::SettingObservation;
 
 use super::{
     AnalysisOrigin, OriginalProjection, Result, RetainedAccess, Roster, SourceState, finish_retained_report, invalid,

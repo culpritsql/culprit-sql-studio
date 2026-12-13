@@ -1,7 +1,7 @@
 use super::{
     CollectionDescription, DerivedIncident, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition,
-    DiagnosticPopulation, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, NativeReplay,
-    OutputBudget, Result, TelemetryRecord, explanations, invalid, queries,
+    DiagnosticPopulation, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, IncidentReferences,
+    NativeReplay, OutputBudget, Result, TelemetryRecord, explanations, invalid, queries,
 };
 use crate::evidence::NativeProjection;
 use crate::telemetry::DiagnosticRevision;
@@ -10,21 +10,34 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector, TelemetryRange, derived_diagnosis::DerivedDiagnosisDescription,
 };
 
-use culprit_evidence::original_projection::{
-    OriginalProjection,
-    references::{ReferencedRows, resolve},
-};
+use culprit_evidence::original_projection::{OriginalProjection, references::ReferencedRows};
 use culprit_model::locate_error;
 use culprit_protocol::derived_diagnosis::explanation::ExplainedIncident;
 
-pub(super) fn validate_contributing_originals(
+pub(super) struct Batch<'a> {
+    revisions: ReferencedRows<'a, DiagnosticRevision>,
+    explanations: explanations::IncidentExplanations<'a>,
+}
+
+impl<'a> Batch<'a> {
+    pub(super) fn prepare(
+        revisions: ReferencedRows<'a, DiagnosticRevision>,
+        originals: &'a [&'a dyn OriginalProjection<NativeProjection>],
+    ) -> Result<Self> {
+        let explanations = explanations::IncidentExplanations::new(originals);
+        validate_contributing_originals(&revisions, &explanations.originals)?;
+        Ok(Self { revisions, explanations })
+    }
+}
+
+fn validate_contributing_originals(
     revisions: &ReferencedRows<'_, DiagnosticRevision>,
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
 ) -> Result<()> {
     for (revision, _) in revisions.entries() {
         let episode = &revision.episode;
         if let Some(report) = &episode.report
-            && let Some((original, position)) = resolve(originals, report.evidence())?
+            && let Some((original, position)) = originals.resolve(report.evidence())?
             && !report.matches_observation(episode, original.source(), original.records()[position].row())
         {
             return Err(locate_error!(invalid()));
@@ -34,7 +47,7 @@ pub(super) fn validate_contributing_originals(
         }
         let references = revision.inputs.iter().chain([&episode.first, &episode.latest]).chain(episode.peak.iter());
         for reference in references {
-            let Some((original, position)) = resolve(originals, reference)? else { continue };
+            let Some((original, position)) = originals.resolve(reference)? else { continue };
             let row = original.records()[position].row();
             if !contributes_to_episode(episode, reference, original.source(), row, originals)? {
                 return Err(locate_error!(invalid()));
@@ -54,7 +67,7 @@ fn contributes_to_episode(
     reference: &DiagnosticEvidenceRef,
     source: &CollectionDescription,
     row: &ExportedRecord,
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
 ) -> Result<bool> {
     let scope = &episode.scope;
     if source.target.engine() != scope.target.engine() {
@@ -102,26 +115,25 @@ fn contributes_to_episode(
 
 pub(super) fn project(
     replay: &NativeReplay<'_>,
-    revisions: &ReferencedRows<'_, DiagnosticRevision>,
+    batch: &Batch<'_>,
     description: &DerivedDiagnosisDescription,
     budget: &mut OutputBudget,
 ) -> Result<Vec<DerivedIncident>> {
-    let originals = replay.selection.all();
-    let primary = *originals.first().ok_or_else(|| locate_error!(invalid()))?;
+    let Batch { revisions, explanations } = batch;
+    let primary = replay.selection.primary();
     let history = crate::retained_synthesis::incident_history::explain_revisions(
         revisions.entries(),
         revisions.is_read_complete(),
     )?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut output = Vec::with_capacity(history.entries.len());
-    let explanations = explanations::PreparedExplanations::new(replay);
     for entry in history.entries {
         let original = entry.original.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         let revision = revisions.resolve(original)?;
         let revision_reference = original.clone();
         let episode = &revision.episode;
-        let affected_queries = affected(originals, episode)?;
-        let explanation = explanations.for_episode(episode)?;
+        let affected_queries = affected(&explanations.originals, episode)?;
+        let explanation = explanations.for_replay(replay, episode)?;
         let original_interval = match (&episode.signal, &episode.scope.population) {
             (
                 DiagnosticSignal::OriginalObservation {
@@ -166,17 +178,14 @@ pub(super) fn project(
     Ok(output)
 }
 
-fn affected(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
-    episode: &DiagnosticEpisode,
-) -> Result<Vec<DerivedIncidentQuery>> {
+fn affected(originals: &IncidentReferences<'_>, episode: &DiagnosticEpisode) -> Result<Vec<DerivedIncidentQuery>> {
     // A task-point episode starts at the page receipt. Its explicit Activity parent owns the affected
     // historical statement; no later request or SQL-by-name join can substitute for that parent.
     let reference = match &episode.signal {
         DiagnosticSignal::PageTaskWait { parent, .. } => parent.as_ref(),
         _ => &episode.first,
     };
-    let Some((original, position)) = resolve(originals, reference)? else { return Ok(vec![]) };
+    let Some((original, position)) = originals.resolve(reference)? else { return Ok(vec![]) };
     let row = &original.records()[position].row().record;
     if let TelemetryRecord::Activity(observation) = row
         && (episode.signal.activity_key() != Some(&observation.key)

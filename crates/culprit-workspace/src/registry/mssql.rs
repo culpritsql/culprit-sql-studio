@@ -449,7 +449,7 @@ impl ProviderReads for MssqlBinding {
             .map(|changes| changes.into_iter().map(culprit_core::facts::mssql::bind_catalog_change).collect())
     }
     async fn wait_sample(&self, seconds: u32) -> Result<WaitSample> {
-        self.0.wait_sample(seconds).await.map(WaitSample::from)
+        self.0.wait_sample(seconds).await.map(|sample| sample.map_categories(Into::into))
     }
     async fn period_stats(
         &self,

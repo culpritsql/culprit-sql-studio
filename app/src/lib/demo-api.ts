@@ -22,7 +22,7 @@ import type { Report } from "../gen/Report";
 import type { CheckInfo } from "../gen/CheckInfo";
 import type { SavedQuery } from "../gen/SavedQuery";
 import type { SaveQuery } from "../gen/SaveQuery";
-import type { WaitSample } from "../gen/WaitSample";
+import type { WaitSample } from "./api/activity";
 import type { WaitsReport } from "../gen/WaitsReport";
 import type { Api, UpdateProgress } from "./api";
 import { demoConnectionPreview } from "./demo-connection-previews";

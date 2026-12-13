@@ -1,31 +1,10 @@
 //! Sample fields are taken from the admitted measurements, including explicit unknowns.
 use super::cell;
-use crate::telemetry::{ResourceSampleRecord, SettingObservation};
+use crate::telemetry::ResourceSampleRecord;
 use culprit_evidence::analytical::schema::{ProjectedRow, samples};
 use culprit_model::Result;
 use culprit_protocol::CollectionTarget;
 use serde_json::Value;
-
-pub(super) fn settings(row: &SettingObservation, output: &mut ProjectedRow) -> Result<()> {
-    samples::Setting {
-        native_source: cell(&row.source)?,
-        setting_namespace: cell(&row.namespace)?,
-        setting_name: cell(&row.name)?,
-        measurement_scope: cell(&row.scope)?,
-        setting_nature: cell(&row.nature)?,
-        configured_value: cell(&row.value)?,
-        active_value: cell(&row.value_in_use)?,
-        secondary_value: cell(&row.value_for_secondary)?,
-        native_unit: cell(&row.unit)?,
-        native_context: cell(&row.native_context)?,
-        native_value_source: cell(&row.native_source)?,
-        pending_restart: cell(&row.pending_restart)?,
-        native_is_default: cell(&row.native_is_default)?,
-        default_value: cell(&row.default_value)?,
-        default_source: cell(&row.default_source)?,
-    }
-    .append_to(output)
-}
 
 pub(super) fn resources(
     row: &ResourceSampleRecord,

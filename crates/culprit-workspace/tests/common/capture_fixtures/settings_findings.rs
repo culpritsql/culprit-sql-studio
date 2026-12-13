@@ -1,7 +1,7 @@
 //! Controlled native Settings originals, shared across pure/Gold and physical canonical reader controls.
 use super::{
-    CollectionDescription, NativeSettingsContext, NativeSettingsFormat, SettingDefaultSource, SettingNature,
-    SettingObservation, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, NativeSettingsContext, NativeSettingsFormat, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{DatabaseIdentity, MeasurementScope};
 use culprit_model::{
@@ -10,6 +10,7 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_postgres_knowledge::secondary_recovery::postgres_activity_epoch;
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

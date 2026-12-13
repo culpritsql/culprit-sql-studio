@@ -35,7 +35,7 @@ impl ProviderReads for YugabyteBinding {
         self.0.stored_plan(query_id, plan_id).await?.map(bind_plan).transpose()
     }
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
-        self.0.wait_sample(seconds).await.map(culprit_core::waits::bind_wait_sample)
+        self.0.wait_sample(seconds).await.map(culprit_model::waits::WaitSample::for_display)
     }
     async fn query_progress(&self, id: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
         self.0.query_progress(id, with_plan).await.map(bind_progress)

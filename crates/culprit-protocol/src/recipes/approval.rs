@@ -23,6 +23,28 @@ pub struct BuiltinRecipeSafety<S> {
     pub budget: CollectionBudget,
 }
 impl<S: RecipeSelection> BuiltinRecipeSafety<S> {
+    /// Bind the native fingerprint to the exact public declaration. The native owner decides
+    /// which reads have a bounded profile and which product versions the policy covers.
+    pub fn for_recipe(
+        recipe: &RecipeDescriptor<S, S::Scope, S::Work>,
+        id: String,
+        version: u32,
+        component: culprit_model::ComponentVersion,
+        templates_sha256: String,
+    ) -> Self {
+        Self {
+            id,
+            version,
+            component,
+            templates_sha256,
+            recipe_id: recipe.id.clone(),
+            recipe_version: recipe.version,
+            purpose: recipe.purpose,
+            selector: recipe.selector.clone(),
+            budget: recipe.budget.clone(),
+        }
+    }
+
     /// The exact compiled template fingerprint binds a built-in reader even when its build has no Git revision.
     /// Target-bound measured receipts retain their separate, stricter component requirement.
     pub fn component_is_valid(component: &culprit_model::ComponentVersion) -> bool {

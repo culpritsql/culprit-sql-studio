@@ -23,7 +23,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Vec<crate::IndexConfigurationR
     if let Some(originals) = super::recorded_operational::explain(
         crate::facts::mssql::INDEX_CONFIGURATIONS.iter(snapshot),
         crate::analysis::index_configuration::explain_recorded,
-        crate::analysis::index_configuration::unavailable,
+        culprit_mssql::catalog::indexes::configuration_report::unavailable,
         culprit_model::message!("view.index_configuration.invalid"),
         |shown, total| {
             culprit_model::message!("view.index_configuration.presentation_limited", shown = shown, total = total)
