@@ -28,6 +28,11 @@ fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
     budget.total_timeout_ms = budget.total_timeout_ms.min(TOTAL_TIMEOUT_MS);
     budget
 }
+/// The selected root consumes one slot. Native edge reads use one extra lookahead.
+pub(crate) fn edge_limit(cap: u32) -> usize {
+    cap.saturating_sub(1) as usize
+}
+
 pub fn ticket_limit(budget: &CollectionBudget) -> u32 {
     budget.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS).saturating_sub(2)
 }

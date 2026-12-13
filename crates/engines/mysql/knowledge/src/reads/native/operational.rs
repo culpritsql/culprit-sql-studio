@@ -1,14 +1,14 @@
 //! Server totals, InnoDB trouble and native I/O. Shared scope and reset uncertainty remain explicit.
 use super::*;
 use crate::reads::Flavor;
+use crate::{
+    operations as owner,
+    reads::{self, DeclaredRead, Read},
+};
 use culprit_model::{
     Counter, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SharedResourceIdentity,
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     time::canonical_time,
-};
-use crate::{
-    operations as owner,
-    reads::{self, DeclaredRead, Read},
 };
 use std::collections::BTreeMap;
 

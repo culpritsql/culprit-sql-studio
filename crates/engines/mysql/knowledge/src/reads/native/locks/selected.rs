@@ -1,4 +1,8 @@
 //! One selected projection over the existing lock layouts/decoder. No sys TEMPTABLE or formatted-query work.
+pub use crate::lock_capture::{
+    METADATA_INSTRUMENT_SQL, SelectedLockEdge as Edge, SelectedLockFamily as Family, decode_instrument_enabled,
+    decode_selected_edge, selected_lock_query,
+};
 use crate::reads::session::Value;
 use crate::{
     reads::Flavor,
@@ -6,10 +10,6 @@ use crate::{
     reads::session::QueryRead,
 };
 use culprit_model::Result;
-pub use crate::lock_capture::{
-    METADATA_INSTRUMENT_SQL, SelectedLockEdge as Edge, SelectedLockFamily as Family, decode_instrument_enabled,
-    decode_selected_edge, selected_lock_query,
-};
 
 pub struct Edges {
     pub edges: Vec<Edge>,

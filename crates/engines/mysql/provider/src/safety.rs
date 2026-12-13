@@ -3,7 +3,6 @@ mod drivers;
 use crate::{
     connect::{Flavor, SESSION_SETUP, session_timeout_sql},
     read::{AUTOCOMMIT, VERSION},
-    rows::tagged,
 };
 use culprit_model::Result;
 use culprit_mysql_knowledge::read_request::ReadDeclaration;
@@ -15,12 +14,13 @@ use crate::native_profile::supported;
 
 pub fn compiled_read_signature(declaration: &ReadDeclaration) -> Result<String> {
     let timeout = Duration::from_millis(declaration.budget.statement_timeout_ms.into());
-    let mut statements = vec![tagged(VERSION), tagged(AUTOCOMMIT)];
-    statements.extend(SESSION_SETUP.iter().map(|(sql, _)| tagged(sql)));
+    // Hash the request SQL, before the driver adds per-session cancellation markers.
+    let mut statements = vec![VERSION.to_owned(), AUTOCOMMIT.to_owned()];
+    statements.extend(SESSION_SETUP.iter().map(|(sql, _)| (*sql).to_owned()));
     for flavor in [Flavor::Mysql, Flavor::Mariadb] {
-        statements.push(tagged(&session_timeout_sql(flavor, timeout)));
+        statements.push(session_timeout_sql(flavor, timeout));
     }
-    statements.extend(declaration.guarded_templates()?.iter().map(|sql| tagged(sql)));
+    statements.extend(declaration.guarded_templates()?);
     Ok(declared_read_fingerprint(drivers::DRIVERS, &[], statements.iter().map(String::as_str)))
 }
 

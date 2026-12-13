@@ -232,7 +232,7 @@ impl LiveRows {
             host: r.text("host"),
             database: r.text("db"),
             command: active.then(|| command.to_uppercase()),
-            waiting_on_lock: waiting_on_lock,
+            waiting_on_lock,
             wait: wait.map(|w| with_progress(w, r)),
             wait_ms: None,
             wait_resources: blocking.resources.get(&id).cloned(),
@@ -287,6 +287,34 @@ fn unresolved_metadata_lock() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_wait_state_drives_lock_counts_before_progress_is_rendered() {
+        let live = LiveRows {
+            rows: vec![
+                Rec::from_values(vec![
+                    ("id", "7".into()),
+                    ("command", "Query".into()),
+                    ("state", "Waiting for table metadata lock".into()),
+                    ("progress", 25.0_f64.into()),
+                ]),
+                Rec::from_values(vec![("id", "8".into()), ("command", "Sleep".into()), ("trx_ms", 1_000.0_f64.into())]),
+            ],
+            context: None,
+            instrumented: false,
+        };
+        let blocking =
+            BlockingEvidence { blockers: HashMap::new(), locks: vec![], resources: HashMap::new(), notes: vec![] };
+        let latest = HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]);
+        let result =
+            live.project("2026-01-01T00:00:00Z".into(), blocking, latest, culprit_mysql_portable::PROFILE.grammar());
+        assert_eq!(result.wait_counts, vec![("Lock".into(), 1)]);
+        assert_eq!(result.notes, vec![unresolved_metadata_lock()]);
+        assert_eq!(result.sessions[0].waiting_on_lock, Some(true));
+        assert_eq!(result.sessions[0].wait.as_deref(), Some("Waiting for table metadata lock · 25%"));
+        assert_eq!(result.sessions[1].state, "idle in transaction");
+        assert_eq!(result.sessions[1].sql.as_deref(), Some("SELECT 42"));
+        assert!(result.session_actions.is_empty());
+    }
     #[test]
     fn native_progress_and_unresolved_metadata_are_rendered_in_english() {
         assert_eq!(progress_label("altering table".into(), None, None, None), "altering table");

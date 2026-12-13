@@ -2,11 +2,11 @@
 use super::{instance, invalid, one};
 use crate::reads::session::QueryRead;
 use crate::reads::session::Value;
-use culprit_model::Result;
 pub use crate::session_memory::{
     Availability, CONSUMERS_SQL, Consumers, CurrentEvent, EVENT_QUERY, MAX_ROWS, SERVER_UUID_SQL, Session,
     availability, decode_consumers, decode_current_events, decode_sessions, thread_query, unavailable,
 };
+use culprit_model::Result;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

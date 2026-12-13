@@ -1,7 +1,7 @@
 use crate::{
-    reads::{session::Target, Flavor},
     reads::native::{self, instance, metadata},
     reads::session::QueryRead,
+    reads::{Flavor, session::Target},
 };
 use culprit_model::{ErrorCode, Result, SharedResourceIdentity, plan::digest, time::canonical_time};
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};

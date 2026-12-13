@@ -34,50 +34,50 @@ pub fn endpoint(at: &str) -> Vec<Rec> {
 #[test]
 fn one_selected_endpoint_keeps_requesting_event_distinct_and_preserves_native_nulls_and_unknowns() {
     crate::reads::testing::complete(async {
-    let mut rows = endpoint("2020-01-01T06:00:01.150000Z");
-    rows[3] = rows[3].with_fields(&[]).with_fields(&[
-        ("owner_event_id", Value::Null),
-        ("transaction_timer_start", Value::Null),
-        ("lock_status", "CONVERT".into()),
-    ]);
-    let mut reader = Read::with(vec![Ok(rows)]).with_native_phases();
-    let result = read(&mut reader, "shop", 101, 63).await.unwrap();
-    assert_eq!(result.rows, 3);
-    assert!(result.complete());
-    assert_eq!(result.tickets[0].owner_event_id.as_deref(), Some("8"));
-    assert_eq!(result.tickets[2].owner_event_id, None);
-    assert_eq!(result.tickets[2].transaction.as_ref().unwrap().timer_start, None);
-    assert_eq!(result.tickets[2].status, "CONVERT");
-    assert_eq!(reader.queries[0].1, vec![Value::UInt(101), Value::from("shop")]);
-    assert_eq!(reader.queries[0].2, 65);
-});
+        let mut rows = endpoint("2020-01-01T06:00:01.150000Z");
+        rows[3] = rows[3].with_fields(&[]).with_fields(&[
+            ("owner_event_id", Value::Null),
+            ("transaction_timer_start", Value::Null),
+            ("lock_status", "CONVERT".into()),
+        ]);
+        let mut reader = Read::with(vec![Ok(rows)]).with_native_phases();
+        let result = read(&mut reader, "shop", 101, 63).await.unwrap();
+        assert_eq!(result.rows, 3);
+        assert!(result.complete());
+        assert_eq!(result.tickets[0].owner_event_id.as_deref(), Some("8"));
+        assert_eq!(result.tickets[2].owner_event_id, None);
+        assert_eq!(result.tickets[2].transaction.as_ref().unwrap().timer_start, None);
+        assert_eq!(result.tickets[2].status, "CONVERT");
+        assert_eq!(reader.queries[0].1, vec![Value::UInt(101), Value::from("shop")]);
+        assert_eq!(reader.queries[0].2, 65);
+    });
 }
 #[cfg(test)]
 #[test]
 fn duplicate_tickets_missing_guard_and_excess_prefix_cannot_be_accepted_as_a_complete_endpoint() {
     crate::reads::testing::complete(async {
-    for defect in ["duplicate", "guard", "excess"] {
-        let mut rows = endpoint("2020-01-01T06:00:01.150000Z");
-        match defect {
-            "duplicate" => rows[2] = rows[1].with_fields(&[]),
-            "guard" => {
-                rows.remove(0);
+        for defect in ["duplicate", "guard", "excess"] {
+            let mut rows = endpoint("2020-01-01T06:00:01.150000Z");
+            match defect {
+                "duplicate" => rows[2] = rows[1].with_fields(&[]),
+                "guard" => {
+                    rows.remove(0);
+                }
+                _ => rows.push(ticket(4, 4, "SHARED_READ", "GRANTED")),
             }
-            _ => rows.push(ticket(4, 4, "SHARED_READ", "GRANTED")),
+            let mut reader = Read::with(vec![Ok(rows)]);
+            assert_eq!(
+                CollectionStop::from_error(&read(&mut reader, "shop", 101, 2).await.err().unwrap()),
+                CollectionStop::InvalidPage,
+                "{defect}"
+            );
         }
-        let mut reader = Read::with(vec![Ok(rows)]);
-        assert_eq!(
-            CollectionStop::from_error(&read(&mut reader, "shop", 101, 2).await.err().unwrap()),
-            CollectionStop::InvalidPage,
-            "{defect}"
-        );
-    }
-    let mut reader = Read::with(vec![Ok(endpoint("2020-01-01T06:00:01.150000Z"))]);
-    let prefix = read(&mut reader, "shop", 101, 2).await.unwrap();
-    assert!(!prefix.complete());
-    assert_eq!(prefix.rows, 3);
-    assert_eq!(prefix.tickets.len(), 2);
-});
+        let mut reader = Read::with(vec![Ok(endpoint("2020-01-01T06:00:01.150000Z"))]);
+        let prefix = read(&mut reader, "shop", 101, 2).await.unwrap();
+        assert!(!prefix.complete());
+        assert_eq!(prefix.rows, 3);
+        assert_eq!(prefix.tickets.len(), 2);
+    });
 }
 #[cfg(test)]
 #[test]

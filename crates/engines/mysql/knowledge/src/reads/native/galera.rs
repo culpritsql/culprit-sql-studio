@@ -2,13 +2,13 @@
 //! SHOW reads native metadata/counters only. No FLUSH, configuration change or cluster-address collection.
 //! https://mariadb.com/docs/galera-cluster/reference/galera-cluster-status-variables
 use super::{instance, one, text};
-use crate::{reads::session::QueryRead, reads::session::Rec};
-use culprit_model::Result;
 use crate::galera::{
     CONTEXT_SQL, ClusterHealth, GaleraRead, MariadbGaleraMetadata, MariadbGaleraPoint, Status as DeclaredStatus,
     decode_metadata,
 };
 pub use crate::galera::{supported, unsupported};
+use crate::{reads::session::QueryRead, reads::session::Rec};
+use culprit_model::Result;
 
 #[derive(Clone, Debug)]
 pub struct Context {

@@ -1,13 +1,13 @@
 //! Current foreground metadata only. No SQL text, transaction scan or lock-manager walk precedes baseline persistence.
 use super::*;
 use crate::reads::session::Value;
+use crate::{activity::ActivityRow, session_context::MysqlSessionContext};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, Error, ErrorCode, NativeActivityIdentity, StateSourceCoverage,
     UtcInstant,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
 };
-use crate::{activity::ActivityRow, session_context::MysqlSessionContext};
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
     activity::{ActivityBlockingStatus, ActivityCounters, ActivityFrameParticipant, ActivityIndex, ActivityWait},
@@ -152,9 +152,8 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
         None
     };
     let session = NativeActivityIdentity { id: session_id.to_string(), generation: thread_id.to_string() };
-    let statement_identity = request
-        .as_ref()
-        .and_then(|request| crate::activity::activity_statement_identity(&session, request));
+    let statement_identity =
+        request.as_ref().and_then(|request| crate::activity::activity_statement_identity(&session, request));
     let state = row.native_text("state")?.filter(|value| !value.is_empty()).unwrap_or_else(|| command.clone());
     let lock_wait = waiting_on_lock(Some(&state), false);
     let wait_elapsed = if lock_wait.is_some() {

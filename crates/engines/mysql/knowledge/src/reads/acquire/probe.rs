@@ -1,12 +1,12 @@
 //! Server identity, flavor, capabilities and source availability before collection.
+use crate::probe as declared;
 use crate::reads::session::Value;
 use crate::{
-    reads::{session::Target, Flavor},
     reads::session::{query_one, query_with},
     reads::variables as vars,
+    reads::{Flavor, session::Target},
 };
 use culprit_model::Result;
-use crate::probe as declared;
 
 pub use declared::{Probe, resolved_database};
 
@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn connector_without_database_reports_missing_database_error() {
-        let target = Target{host: "db.example.com", port: 3306, database: None };
+        let target = Target { host: "db.example.com", port: 3306, database: None };
         let e = target.requested_database().unwrap_err();
         assert_eq!(
             (e.message.as_str(), e.hint.as_deref()),

@@ -3,6 +3,7 @@ use culprit_model::{Result, limits::MAX_RESULT_ROWS as APPLICATION_ROWS};
 use std::future::Future;
 
 pub const TAG: &str = "/* culprit */";
+pub const VERSION_SQL: &str = "SELECT VERSION() AS version";
 mod same_connection;
 pub use same_connection::SameConnection;
 

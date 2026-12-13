@@ -17,7 +17,7 @@ use crate::{
 };
 
 pub const LATEST_INNODB_STATUS_SQL: &str = "SHOW ENGINE INNODB STATUS";
-pub const VERSION_SQL: &str = "SELECT VERSION() AS version";
+pub use crate::reads::session::VERSION_SQL;
 
 pub const METADATA_INSTRUMENT_SQL: &str =
     "SELECT ENABLED AS enabled FROM performance_schema.setup_instruments WHERE NAME='wait/lock/metadata/sql/mdl'";

@@ -152,6 +152,43 @@ mod tests {
     use crate::reads::session::Rec;
 
     #[test]
+    fn one_version_observation_selects_the_correct_native_lock_layout() {
+        use crate::{
+            lock_capture::{INNODB_LOCK_WAITS_SQL, LOCK_WAITS_SQL},
+            reads::testing::{Read, complete},
+        };
+        complete(async {
+            for (version, sql) in [
+                ("8.4.0", LOCK_WAITS_SQL),
+                ("5.7.44", INNODB_LOCK_WAITS_SQL),
+                ("11.8.2-MariaDB", INNODB_LOCK_WAITS_SQL),
+            ] {
+                let mut reader = Read::with(vec![
+                    Ok(vec![Rec::from_values(vec![("version", version.into())])]),
+                    Ok(vec![]),
+                    Ok(vec![]),
+                    Ok(vec![]),
+                ]);
+                assert!(lock_waits(&mut reader).await.unwrap().is_empty());
+                let issued = reader.queries.iter().map(|(sql, _, _)| sql.as_str()).collect::<Vec<_>>();
+                assert_eq!(issued, [VERSION_SQL, sql, locks::METADATA_LOCK_WAITS_SQL, METADATA_INSTRUMENT_SQL]);
+            }
+        });
+    }
+
+    #[test]
+    fn failed_version_read_stops_direct_lock_inspection() {
+        use crate::reads::testing::{Read, complete};
+        use culprit_protocol::CollectionStop;
+        complete(async {
+            let mut reader = Read::with(vec![Err(CollectionStop::TimedOut.error())]);
+            let error = lock_waits(&mut reader).await.err().unwrap();
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+            assert_eq!(reader.queries.len(), 1);
+        });
+    }
+
+    #[test]
     fn failed_or_missing_native_status_has_no_measurement_scope_or_followup_read() {
         crate::reads::testing::complete(async {
             use crate::reads::testing::Read;

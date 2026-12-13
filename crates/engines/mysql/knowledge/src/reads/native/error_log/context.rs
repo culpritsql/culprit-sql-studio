@@ -1,7 +1,7 @@
 use super::{Availability, availability};
+pub use crate::native_failures::error_log::unavailable;
 use crate::{reads::native, reads::native::instance, reads::session::QueryRead};
 use culprit_model::Result;
-pub use crate::native_failures::error_log::unavailable;
 
 /// The route's verified native hosting instance. Process and session qualifiers remain private to this read;
 /// retained diagnostics can come from a previous run and cannot acquire the current process generation.
@@ -17,8 +17,7 @@ pub async fn read<R: QueryRead>(reader: &mut R) -> Result<(Context, String)> {
     if support != Availability::Available {
         return Err(unavailable(support));
     }
-    let configuration =
-        native::one(reader, crate::native_failures::error_log::CONTEXT_SQL, vec![]).await?;
+    let configuration = native::one(reader, crate::native_failures::error_log::CONTEXT_SQL, vec![]).await?;
     let context = Context {
         instance: platform.identify(reader, &configuration).await?,
         // An empty current pipeline must not erase diagnostics retained from an earlier configuration.

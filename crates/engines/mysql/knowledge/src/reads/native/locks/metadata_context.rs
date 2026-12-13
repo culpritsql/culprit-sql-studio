@@ -1,8 +1,8 @@
 //! Execute one bounded metadata ticket endpoint.
 use super::*;
+use crate::metadata_locks::{decode_tickets, ticket_query};
 use crate::reads::session::Value;
 use crate::{reads::native::invalid, reads::session::QueryRead};
-use crate::metadata_locks::{decode_tickets, ticket_query};
 use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 
 pub async fn read<R: QueryRead>(
