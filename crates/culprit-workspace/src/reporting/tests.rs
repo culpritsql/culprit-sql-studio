@@ -729,6 +729,33 @@ fn timescale_replay_event() -> (Snapshot, culprit_core::ChangeEvent) {
 }
 
 #[test]
+fn timeline_replay_requires_one_untampered_scheduler_envelope() {
+    use culprit_core::analysis::jobs::{execution_events_snapshot, recorded_executions_match};
+    let (snapshot, event) = timescale_replay_event();
+    let position = snapshot
+        .observations
+        .iter()
+        .position(|row| row.body.engine_fact().is_some_and(|fact| fact.is_jobs_fact()))
+        .unwrap();
+    let rejects = |scan: &Snapshot| {
+        assert!(execution_events_snapshot(scan).is_err());
+        assert!(!recorded_executions_match(scan, &[&event]).unwrap());
+    };
+    let mut duplicated = snapshot.clone();
+    duplicated.observations.push(snapshot.observations[position].clone());
+    rejects(&duplicated);
+    let mut misplaced = snapshot.clone();
+    misplaced.observations[position].scope = culprit_model::MeasurementScope::Server;
+    rejects(&misplaced);
+    let mut renamed = snapshot.clone();
+    renamed.observations[position].source = "different-capture".to_owned().into();
+    rejects(&renamed);
+    let mut keyed = snapshot;
+    keyed.observations[position].key = event.id.clone();
+    rejects(&keyed);
+}
+
+#[test]
 fn an_exact_job_reference_cannot_authorize_an_unrelated_timeline_claim() {
     use culprit_core::analysis::jobs::recorded_executions_match;
 
