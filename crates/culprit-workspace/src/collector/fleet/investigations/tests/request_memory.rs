@@ -65,7 +65,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
             partition: focus.partition.clone(),
             source: row.source.to_string(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::focused_request_memory(
+            observation: culprit_core::facts::mssql::focused_request_memory(
                 StateSnapshotDescription {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                     observed_from: at.clone(),
@@ -151,7 +151,7 @@ async fn an_admitted_memory_question_is_captured_consumed_and_replayed_without_r
         .await
         .unwrap();
     assert_eq!(input.rows.len(), 1);
-    let (_, result) = input.source.observation.focused_request_memory_result().unwrap();
+    let (_, result) = input.source.focused_request_memory_result().unwrap();
     assert_eq!(result.focus, *intent.focus.activity_participant().unwrap());
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:

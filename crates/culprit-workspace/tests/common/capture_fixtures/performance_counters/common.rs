@@ -11,11 +11,12 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
 };
 use culprit_mssql::resources::performance::{
-    MSSQL_COMMON_COUNTER_PROFILE, PerformanceCounterFamily, PerformanceCounterInstances, resource_governor_counter_set,
+    MSSQL_COMMON_COUNTER_PROFILE, PerformanceCounterInstances, resource_governor_counter_set,
 };
 use culprit_mssql::resources::performance::{
     PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
 };
+use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommonPerformanceCounterCase {

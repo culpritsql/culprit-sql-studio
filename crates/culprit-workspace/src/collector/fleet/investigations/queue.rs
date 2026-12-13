@@ -12,6 +12,7 @@ use crate::collector::fleet::storage::CaptureStorage;
 use crate::collector::outbox::DiagnosticInputState;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
+use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticCaptureRef, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
 };

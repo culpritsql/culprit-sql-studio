@@ -1,18 +1,15 @@
 //! Provider-neutral activity facts and bounded selection of persistent issues and their blocker context.
-use culprit_protocol::activity::{BlockingContextSelection, selection::ActivityTiming};
-use culprit_protocol::{ActivityBlockingStatus, ActivityCondition, ActivityWaitOwner, BlockingObservation};
+use culprit_protocol::activity::{BlockingContextSelection, RequestPoint, RequestSession};
+use culprit_protocol::{ActivityCondition, BlockingObservation};
 
 use super::{ActivityFrameEvidence, CollectionDescription, Deserialize, Result, Serialize, TS};
-use culprit_model::{
-    identity::NativeIdentity,
-    plan::{ActivityClient, DefinitionPayload},
-};
-use culprit_protocol::activity::ActivityCounters;
+#[cfg(test)]
+use culprit_model::plan::DefinitionPayload;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod context;
 mod session_context;
-pub use session_context::{ActivitySessionContext, PostgresSessionContext, SessionNativeContext};
+pub use session_context::{ActivitySessionContext, SessionNativeContext};
 
 use culprit_protocol::collector_fleet::ActivityPolicy;
 
@@ -20,231 +17,81 @@ use culprit_model::{ActivityKey, NativeActivityIdentity};
 
 pub type ActivityWait = culprit_protocol::activity::ActivityWait<crate::blocking::NativeLockEvidence>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct ActivityObservation {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub session_context: Option<Box<ActivitySessionContext>>,
-    pub blocking_status: ActivityBlockingStatus,
-    /// Native current lock-wait verdict, independent of owner visibility or measured wait duration.
-    /// None means the source could not establish whether this actor is waiting on a lock.
-    pub waiting_on_lock: Option<bool>,
-    pub key: ActivityKey,
-    pub idle: bool,
-    pub scope: ActivityScopeBasis,
-    pub state: String,
-    pub database: Option<String>,
-    pub command: Option<String>,
-    /// Age of the previous request start, separate from current request execution time.
-    pub last_request_age_ms: Option<String>,
-    /// None means the metadata source did not measure transaction state.
-    pub open_transactions: Option<u32>,
-    pub elapsed_ms: Option<String>,
-    pub transaction_age_ms: Option<String>,
-    /// These are running totals for different native lifetimes. Never add them or infer a rate from one poll.
-    pub session_counters: ActivityCounters,
-    pub request_counters: Option<ActivityCounters>,
-    pub wait: Option<ActivityWait>,
-    pub query_hash: Option<String>,
-    /// Source-owned current-statement identity, independent of query hash or SQL text. Native qualification and
-    /// observation bounds remain necessary before using it for a later, focused read.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub statement_identity: Option<NativeIdentity>,
-    pub client: Option<ActivityClient>,
-    pub statement: DefinitionPayload,
-    /// Typed maintenance classification derived once at ingress from the original statement text
-    /// before S5 cuts maintenance statements. Carries only a closed enum, never SQL text or relation names.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub statement_maintenance: Option<culprit_model::StatementMaintenance>,
-}
-// The owner decides what a joined request can qualify without owning the cross-engine activity graph.
-impl culprit_mssql::request_work::participant::RequestObservation for ActivityObservation {
-    fn is_valid(&self) -> bool {
-        self.is_valid()
-    }
+/// A captured activity row binds the native session and lock unions exactly once.
+///
+/// The engine is selected by the capture and may not be inferred from a missing session.
+/// ```compile_fail
+/// use culprit_core::telemetry::ActivityObservation;
+/// use culprit_protocol::activity::ActivityFrameParticipant;
+/// fn accepts_only_native<T: ActivityFrameParticipant>() {}
+/// accepts_only_native::<ActivityObservation>();
+/// ```
+pub type ActivityObservation = RequestPoint<SessionNativeContext, crate::blocking::NativeLockEvidence>;
 
-    fn key(&self) -> &ActivityKey {
-        &self.key
-    }
-
-    fn scope(&self) -> ActivityScopeBasis {
-        self.scope
-    }
-
-    fn statement(&self) -> &DefinitionPayload {
-        &self.statement
-    }
-
-    fn statement_identity(&self) -> Option<&NativeIdentity> {
-        self.statement_identity.as_ref()
-    }
-
-    fn fits_database(&self, database: &str) -> bool {
-        self.database_context_is_consistent(database)
-    }
-
-    fn redact_for_grammar(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
-        self.redact_for_grammar(grammar);
-    }
-
-    fn mssql_session_context(&self) -> culprit_mssql::request_work::participant::MssqlSessionContextRef<'_> {
-        use culprit_mssql::request_work::participant::MssqlSessionContextRef;
-        match self.session_context.as_deref() {
-            None => MssqlSessionContextRef::Absent { lifecycle: None },
-            Some(context) => match context.native.as_deref() {
-                None => MssqlSessionContextRef::Absent { lifecycle: Some(context.lifecycle) },
-                Some(SessionNativeContext::Mssql(details)) => {
-                    MssqlSessionContextRef::Native { lifecycle: context.lifecycle, details }
-                }
-                Some(_) => MssqlSessionContextRef::ForeignEngine,
-            },
-        }
+impl RequestSession for SessionNativeContext {
+    fn profile_for_engine(engine: &culprit_model::EngineId) -> Option<&'static culprit_model::Profile> {
+        culprit_portable_roster::profile_for_id(engine)
     }
 }
 
-impl ActivityObservation {
-    pub(crate) fn from_point<Session, Lock>(
-        point: culprit_protocol::activity::ActivityPoint<Session, Lock>,
-        session: impl FnOnce(Session) -> Option<Box<ActivitySessionContext>>,
-        lock: impl FnMut(Lock) -> crate::blocking::NativeLockEvidence,
-    ) -> Self {
-        Self {
-            session_context: session(point.session),
-            blocking_status: point.blocking_status,
-            waiting_on_lock: point.waiting_on_lock,
-            key: point.key,
-            idle: point.idle,
-            scope: point.scope,
-            state: point.state,
-            database: point.database,
-            command: point.command,
-            last_request_age_ms: point.last_request_age_ms,
-            open_transactions: point.open_transactions,
-            elapsed_ms: point.elapsed_ms,
-            transaction_age_ms: point.transaction_age_ms,
-            session_counters: point.session_counters,
-            request_counters: point.request_counters,
-            wait: point.wait.map(|wait| wait.map_native(lock)),
-            query_hash: point.query_hash,
-            statement_identity: point.statement_identity,
-            client: point.client,
-            statement: point.statement,
-            statement_maintenance: point.statement_maintenance,
-        }
-    }
+/// The host supplies the owner when inspecting a row read back from heterogeneous storage.
+pub trait CapturedActivity {
+    fn has_session_generation_authority_for_engine(&self, engine: &culprit_model::EngineId) -> bool;
+    fn conditions_for_engine(
+        &self,
+        policy: &ActivityPolicy,
+        engine: &culprit_model::EngineId,
+    ) -> Vec<ActivityCondition>;
+    #[cfg(test)]
+    fn has_session_generation_authority(&self) -> bool;
+    #[cfg(test)]
+    fn conditions(&self, policy: &ActivityPolicy) -> Vec<ActivityCondition>;
+}
 
+impl CapturedActivity for ActivityObservation {
     /// Unscoped session-generation authority is test-only and deny-by-default: an absent session context or absent
     /// native details never grants authority. Production consumers must use the engine-scoped checks below.
     #[cfg(test)]
-    pub fn has_session_generation_authority(&self) -> bool {
+    fn has_session_generation_authority(&self) -> bool {
         if !self.key.is_valid() {
             return false;
         }
         culprit_protocol::activity::ActivitySession::has_session_generation_authority(&self.session_context, &self.key)
     }
 
-    /// Engine-scoped session-generation authority: present native details enforce their stricter owner contract;
-    /// when native details are absent, the owning profile's declared generation rule decides (refusing if none).
-    pub fn has_session_generation_authority_for_profile(&self, profile: &culprit_model::Profile) -> bool {
-        ActivitySessionContext::has_authority_for_profile(
-            self.session_context.as_deref(),
-            &self.key,
-            profile,
-            SessionNativeContext::fits_engine,
-        )
-    }
-
     /// Resolve a built-in engine ID's declared generation rule; unknown engines and engines with no rule refuse.
-    pub fn has_session_generation_authority_for_engine(&self, engine: &culprit_model::EngineId) -> bool {
-        culprit_portable_roster::profile_for_id(engine)
+    fn has_session_generation_authority_for_engine(&self, engine: &culprit_model::EngineId) -> bool {
+        SessionNativeContext::profile_for_engine(engine)
             .is_some_and(|profile| self.has_session_generation_authority_for_profile(profile))
     }
 
-    /// Reject a conflicting label on claimed request-database context. Other scope bases remain unowned context;
-    /// accepting them here does not establish membership in the selected database.
-    pub fn database_context_is_consistent(&self, database: &str) -> bool {
-        self.scope != ActivityScopeBasis::RequestDatabase
-            || self.database.as_deref().is_none_or(|observed| observed == database)
-    }
-
-    pub(crate) fn fits_source_scope(&self, source: &CollectionDescription) -> bool {
-        let instance =
-            source.observation.activity().is_some_and(|frame| frame.scope == culprit_model::MeasurementScope::Server);
-        if instance || self.scope == ActivityScopeBasis::InstanceMember {
-            return self.scope == ActivityScopeBasis::InstanceMember && source.has_qualified_instance_activity();
-        }
-        source.target.database().is_none_or(|database| self.database_context_is_consistent(&database.database))
-    }
-    pub(crate) fn activity_identity(&self) -> culprit_protocol::activity::ActivityIdentity<'_> {
-        culprit_protocol::activity::ActivityIdentity {
-            key: &self.key,
-            idle: self.idle,
-            state: &self.state,
-            database: self.database.as_deref(),
-            command: self.command.as_deref(),
-            last_request_age_ms: self.last_request_age_ms.as_deref(),
-            transaction_age_ms: self.transaction_age_ms.as_deref(),
-            session_counters: &self.session_counters,
-            request_counters: self.request_counters.as_ref(),
-            elapsed_ms: self.elapsed_ms.as_deref(),
-            query_hash: self.query_hash.as_deref(),
-            statement_identity: self.statement_identity.as_ref(),
-            client: self.client.as_ref(),
-            statement: &self.statement,
-        }
-    }
-
-    pub fn is_valid(&self) -> bool {
-        self.activity_identity().is_valid()
-            && self.session_context.as_deref().is_none_or(|context| context.is_valid_for(&self.key, self.idle))
-            && self.wait.as_ref().is_none_or(|wait| wait.is_valid_for(&self.key))
-    }
-    /// Canonical publication and retained frames use the same source/clock guard for optional native points.
-    pub(crate) fn native_locks_fit_source(&self, source: &CollectionDescription) -> bool {
-        self.wait.as_ref().and_then(|wait| wait.resources.as_ref()).is_none_or(|resources| {
-            resources
-                .iter()
-                .all(|resource| resource.native.as_deref().is_none_or(|native| native.accepts_source(source)))
-        })
-    }
-
-    pub fn redact_for_grammar(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
-        self.statement.redact_for_grammar(grammar);
-        if !self.statement.is_available() {
-            self.statement_maintenance = None;
-        }
-    }
-    pub fn counters(&self) -> &ActivityCounters {
-        self.request_counters.as_ref().unwrap_or(&self.session_counters)
-    }
-    fn timing(&self) -> ActivityTiming<'_> {
-        ActivityTiming {
-            scope: self.scope,
-            blocking_status: self.blocking_status,
-            idle: self.idle,
-            open_transactions: self.open_transactions,
-            elapsed_ms: self.elapsed_ms.as_deref(),
-            waiting_on_lock: self.waiting_on_lock,
-            wait_elapsed_ms: self.wait.as_ref().and_then(|wait| wait.elapsed_ms.as_deref()),
-        }
-    }
-    pub fn blocking_uncertain(&self, policy: &ActivityPolicy) -> bool {
-        self.timing().blocking_uncertain(&self.key, policy, false)
-    }
     #[cfg(test)]
-    pub fn conditions(&self, policy: &ActivityPolicy) -> Vec<ActivityCondition> {
+    fn conditions(&self, policy: &ActivityPolicy) -> Vec<ActivityCondition> {
         self.timing().conditions(self, policy, false, self.has_session_generation_authority())
     }
-    pub fn conditions_for_engine(
+    fn conditions_for_engine(
         &self,
         policy: &ActivityPolicy,
         engine: &culprit_model::EngineId,
     ) -> Vec<ActivityCondition> {
         self.timing().conditions(self, policy, false, self.has_session_generation_authority_for_engine(engine))
+    }
+}
+
+impl CollectionDescription {
+    pub(crate) fn accepts_activity_scope(&self, row: &ActivityObservation) -> bool {
+        let instance =
+            self.observation.activity().is_some_and(|frame| frame.scope == culprit_model::MeasurementScope::Server);
+        if instance || row.scope == ActivityScopeBasis::InstanceMember {
+            return row.scope == ActivityScopeBasis::InstanceMember && self.has_qualified_instance_activity();
+        }
+        self.target.database().is_none_or(|database| row.database_context_is_consistent(&database.database))
+    }
+    /// Canonical publication and retained frames use the same source/clock guard for optional native points.
+    pub(crate) fn accepts_activity_locks(&self, row: &ActivityObservation) -> bool {
+        row.wait.as_ref().and_then(|wait| wait.resources.as_ref()).is_none_or(|resources| {
+            resources.iter().all(|resource| resource.native.as_deref().is_none_or(|native| native.accepts_source(self)))
+        })
     }
 }
 
@@ -387,24 +234,6 @@ impl ActivityEvidence {
 }
 
 pub(super) type ActivityIndex<'a> = culprit_protocol::activity::ActivityIndex<'a, ActivityObservation>;
-
-impl culprit_protocol::activity::ActivityFrameEntry for ActivityObservation {
-    fn activity_key(&self) -> &ActivityKey {
-        &self.key
-    }
-
-    fn blocking_owners(&self) -> &[ActivityWaitOwner] {
-        self.wait.as_ref().map_or_else(|| &[][..], |wait| wait.owners.as_slice())
-    }
-
-    fn current_statement_identity(&self) -> Option<&NativeIdentity> {
-        self.statement_identity.as_ref()
-    }
-
-    fn entry_is_valid(&self) -> bool {
-        ActivityObservation::is_valid(self)
-    }
-}
 
 #[cfg(test)]
 mod baseline_tests;

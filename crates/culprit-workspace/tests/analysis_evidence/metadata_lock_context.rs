@@ -74,7 +74,7 @@ fn a_candidate_cohort_cannot_be_laundered_into_the_existing_reachable_blocking_f
         })
         .collect::<Vec<_>>();
     let (snapshot, result) = {
-        let (snapshot, _, result) = source.observation.metadata_lock_context().unwrap();
+        let (snapshot, _, result) = source.metadata_lock_context().unwrap();
         (snapshot.clone(), result.clone())
     };
     for actor in &mut actors {

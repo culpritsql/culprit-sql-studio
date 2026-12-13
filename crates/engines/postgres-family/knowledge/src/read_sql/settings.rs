@@ -1,6 +1,7 @@
 //! Settings interpreted from the original session and server scope.
 
 use culprit_model::{MeasurementScope, Result, catalog::Setting, ids::valid_evidence_key};
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{CollectionStop, NativeRow};
 
 pub const SOURCE: &str = "pg_settings";
@@ -20,6 +21,33 @@ pub struct SettingRow {
 }
 
 impl SettingRow {
+    /// Bind an owner-decoded row to the shared settings observation envelope.
+    pub fn into_observation(self, node: Option<&str>) -> Result<SettingObservation> {
+        let scope = self.scope(if node.is_some() { MeasurementScope::Node } else { MeasurementScope::Server });
+        let observation = SettingObservation {
+            source: SOURCE.into(),
+            namespace: namespace(node),
+            name: self.name,
+            scope,
+            nature: SettingNature::Configuration,
+            value: None,
+            value_in_use: self.setting,
+            value_for_secondary: None,
+            unit: self.unit,
+            native_context: Some(self.context),
+            pending_restart: Some(self.pending_restart),
+            native_is_default: Some(self.source == "default"),
+            native_source: Some(self.source),
+            default_source: if self.boot_value.is_some() {
+                SettingDefaultSource::NativeValue
+            } else {
+                SettingDefaultSource::Unknown
+            },
+            default_value: self.boot_value,
+        };
+        observation.is_valid().then_some(observation).ok_or_else(|| CollectionStop::InvalidPage.error())
+    }
+
     pub fn scope(&self, server_scope: MeasurementScope) -> MeasurementScope {
         scope(&self.source, &self.context, server_scope)
     }

@@ -40,6 +40,27 @@ async fn read_capture(
 }
 
 #[tokio::test]
+async fn activity_window_counts_one_session_for_two_concurrent_requests_but_keeps_both_timings() {
+    let (source, mut rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
+    let mut second = rows[0].activity_observation().unwrap().clone();
+    second.key.request.as_mut().unwrap().id = "1".into();
+    second.elapsed_ms = Some("5".into());
+    second.wait.as_mut().unwrap().elapsed_ms = Some(u64::MAX.to_string());
+    rows[1] = second.into();
+    let capture = read_capture(source, rows, 970_010, &[EvidenceFamily::ActivityObservations]).await;
+    let roster = culprit_portable_roster::builtin_roster();
+    let telemetry = EvidenceService::project_telemetry_for_test(&[&capture], &roster).unwrap().unwrap();
+    let [point] = telemetry.activity.as_slice() else { panic!("expected one activity capture") };
+    assert_eq!(point.active_sessions, 1);
+    assert_eq!(point.blocked_sessions, 1);
+    assert_eq!(point.waiting_on_lock_sessions, 1);
+    assert_eq!(point.idle_in_transaction_sessions, 1);
+    assert_eq!(point.max_elapsed_ms, Some(9_007_199_254_740_993));
+    assert_eq!(point.max_wait_ms, Some(u64::MAX));
+    assert_eq!(point.max_transaction_age_ms, Some(u64::MAX));
+}
+
+#[tokio::test]
 async fn window_blocking_refuses_an_excluded_capture_before_projecting_activity() {
     let (source, rows) =
         crate::capture_fixtures::blocking::blocking_evidence(crate::capture_fixtures::blocking::BlockingCase::Matched);

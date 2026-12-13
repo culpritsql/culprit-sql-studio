@@ -22,10 +22,10 @@ mod tests {
         let mysql = decode(&row, Flavor::Mysql).unwrap();
         let maria = decode(&row, Flavor::Mariadb).unwrap();
         assert_eq!(mysql.project().unwrap().default_value.as_deref(), Some("262144"));
-        let (field, effective) = mysql.into_parts();
+        let field = mysql.into_observation().unwrap();
         assert_eq!(field.name, "sort_buffer_size");
-        assert_eq!(field.unit, Some("B"));
-        assert_eq!(effective.as_deref(), Some("262144"));
+        assert_eq!(field.unit.as_deref(), Some("B"));
+        assert_eq!(field.value_in_use.as_deref(), Some("262144"));
         assert_eq!(maria.project().unwrap().default_value.as_deref(), Some("2097152"));
         let missing = Rec::from_values(vec![
             ("variable_name", "sort_buffer_size".into()),
@@ -33,7 +33,7 @@ mod tests {
         ]);
         let missing = decode(&missing, Flavor::Mysql).unwrap();
         assert!(missing.project().is_none());
-        assert!(missing.into_parts().1.is_none());
+        assert!(missing.into_observation().unwrap().value_in_use.is_none());
     }
     #[test]
     fn existing_tagged_allowlist_shape_never_reads_credential_variables_or_repairs_foreign_rows() {

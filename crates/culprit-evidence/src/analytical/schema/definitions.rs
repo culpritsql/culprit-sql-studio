@@ -1,6 +1,10 @@
 //! The target retains native qualifiers without interpreting a database engine's definition keys.
 use super::*;
 
+mod codec;
+#[cfg(test)]
+mod tests;
+
 columns! {
     QueryDefinition {
         definition_id => "DefinitionId": required String,

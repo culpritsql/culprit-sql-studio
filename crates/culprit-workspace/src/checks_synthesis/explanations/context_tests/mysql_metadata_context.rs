@@ -251,7 +251,7 @@ async fn the_existing_local_capture_owner_seals_the_selected_cohort_and_reopens_
     assert_eq!(fixture.manifest.source_queries, 0);
     // This canonical-file fixture has no database/provider and adds no synthesis reread.
     let source = fixture.manifest.description.as_ref().unwrap();
-    assert!(source.observation.metadata_lock_context().is_some());
+    assert!(source.metadata_lock_context().is_some());
 }
 
 #[tokio::test]

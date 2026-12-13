@@ -34,6 +34,28 @@ pub fn same_table(a_schema: &str, a_table: &str, b_schema: &str, b_table: &str) 
     a_schema.eq_ignore_ascii_case(b_schema) && a_table.eq_ignore_ascii_case(b_table)
 }
 
+/// Link to the exact finding emitted by the selected rule, including out-of-tree owners.
+/// A table with conflicting findings has no unambiguous link.
+pub fn engine_built_finding_links(
+    findings: &[impl crate::refine::RefinableFinding],
+) -> impl Fn(&str) -> Option<String> + '_ {
+    use culprit_model::finding::{FindingCause, FindingRole, SubjectKind};
+    let mut by_table = std::collections::HashMap::new();
+    for item in findings {
+        let finding = item.finding();
+        if item.facts().refine_role == Some(FindingRole::PlanInsights)
+            && item.facts().cause == Some(FindingCause::AutomaticIndex)
+            && finding.subject.kind == SubjectKind::Table
+        {
+            by_table
+                .entry(finding.subject.name.to_ascii_lowercase())
+                .and_modify(|link| *link = None)
+                .or_insert(Some(&finding.id));
+        }
+    }
+    move |table| by_table.get(&table.to_ascii_lowercase()).copied().flatten().map(ToString::to_string)
+}
+
 /// Resolve and group engine-built index hints across application statements against catalog table names.
 pub fn group_engine_built<'a, P, C, V, W>(
     tables: &[(&str, &str)],

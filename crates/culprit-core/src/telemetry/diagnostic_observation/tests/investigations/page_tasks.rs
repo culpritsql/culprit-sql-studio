@@ -230,7 +230,7 @@ fn paired_lineage_restores_the_admitted_question_with_no_native_header_or_no_nat
     manifest.investigation = Some(lineage.clone());
     assert_eq!(manifest.investigation_intent().unwrap(), Some(intent.clone()));
     let source = case.result(&intent);
-    assert!(source.observation.diagnostic_focus().is_none(), "header cannot supply a lost trigger");
+    assert!(source.diagnostic_focus().is_none(), "header cannot supply a lost trigger");
     assert_eq!(lineage.intent_for_source(&source).unwrap(), intent);
     manifest.description = Some(source);
     assert_eq!(manifest.investigation_intent().unwrap(), Some(intent.clone()));

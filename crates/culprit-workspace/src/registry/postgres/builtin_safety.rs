@@ -73,7 +73,7 @@ pub(crate) fn policy(
     })
 }
 pub fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {
-    Ok(super::recipes::declarations().iter().any(|recipe| policy.matches_registered_recipe(recipe)))
+    Ok(policy.is_registered_in(&super::recipes::declarations()))
 }
 pub(crate) fn validated_major(policy: &BuiltinRecipeSafety) -> Result<u32> {
     verify(policy)?.then_some(safety::TESTED_MAJOR).ok_or_else(|| CollectionStop::SourceChanged.error())

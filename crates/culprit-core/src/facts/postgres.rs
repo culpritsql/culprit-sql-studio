@@ -4,6 +4,7 @@ use crate::telemetry::NativeDataset;
 use culprit_postgres_knowledge::{
     maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
 };
+use culprit_protocol::settings::SettingObservation;
 
 use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
@@ -532,15 +533,9 @@ pub fn focused_blocking_with_maintenance_progress(
     )
 }
 
-pub fn blocking_maintenance_progress(
-    observation: &SourceObservation,
-) -> Option<&PostgresMaintenanceProgressObservation> {
-    observation.maintenance_progress_in_blocking()
-}
-
-impl SourceObservation {
-    pub(crate) fn maintenance_progress_in_blocking(&self) -> Option<&PostgresMaintenanceProgressObservation> {
-        match self {
+impl CollectionDescription {
+    pub fn maintenance_progress_in_blocking(&self) -> Option<&PostgresMaintenanceProgressObservation> {
+        match &self.observation {
             SourceObservation::Activity {
                 header: Some(ActivityCaptureHeader::FocusedBlocking { .. }),
                 scope: Some(EngineFact::Postgres(PostgresFact::BlockingMaintenanceProgress(point))),
@@ -599,7 +594,7 @@ pub fn bind_settings_read(
     let observations = read
         .observations
         .into_iter()
-        .map(|row| crate::telemetry::SettingObservation::from_family_setting(row, None))
+        .map(|row| row.into_observation(None))
         .collect::<culprit_model::error::Result<_>>()?;
     Ok(crate::telemetry::PostgresSettingsRead {
         settings_context: read.settings_context,

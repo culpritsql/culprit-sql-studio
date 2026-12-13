@@ -60,7 +60,7 @@ fn selected(request: &CollectionRequest) -> Result<BlockingRequest> {
     culprit_postgres_provider::capture::blocking_pid(&focus.original.key.session.id)?;
     Ok(BlockingRequest {
         origin: focus.request_origin().into_owned(),
-        original_database_oid: PostgresSessionContext::client_database_oid(&focus.original).map(str::to_owned),
+        original_database_oid: SessionNativeContext::client_database_oid(&focus.original).map(str::to_owned),
     })
 }
 #[cfg(test)]
@@ -98,7 +98,7 @@ async fn capture_with_profile<R: NativeRead>(
     };
     let selection = native_capture::BlockingSelection {
         origin: focus.request_origin(),
-        original_database_oid: PostgresSessionContext::client_database_oid(&focus.original),
+        original_database_oid: SessionNativeContext::client_database_oid(&focus.original),
         budget: &request.budget,
         grammar,
     };

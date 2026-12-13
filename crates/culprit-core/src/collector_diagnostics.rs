@@ -34,7 +34,7 @@ impl DiagnosticDomain for NativeDiagnostics {
     }
 
     fn retained_route(source: &CollectionDescription) -> Option<RetainedRoute<'_>> {
-        Some(match source.observation.retained_diagnostic_route()? {
+        Some(match source.retained_diagnostic_route()? {
             RetainedDiagnosticRoute::VerifyPageParents => RetainedRoute::VerifyParents,
             RetainedDiagnosticRoute::AnalyzePageTasks(parent) => RetainedRoute::AnalyzeTasks(parent),
             RetainedDiagnosticRoute::AttachPageContext => RetainedRoute::AttachContext,
@@ -74,7 +74,7 @@ impl<'a> DiagnosticAnalysis<'a> for NativeDiagnostics {
                 )?;
                 (update.revisions, update.checkpoint)
             }
-            observation if let Some(analysis) = observation.focused_analysis() => {
+            _ if let Some(analysis) = input.source.focused_analysis() => {
                 let update = analysis.interpret(
                     &FocusedAnalysisInput {
                         source: input.source,

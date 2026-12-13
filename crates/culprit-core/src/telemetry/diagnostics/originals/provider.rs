@@ -1,8 +1,7 @@
 //! Positive provider verdicts from a sealed source. Classification never opens a connection.
 use crate::telemetry::valid_key;
-use culprit_mssql::agent_jobs::HISTORY as MSSQL_AGENT_HISTORY_SOURCE;
+use culprit_mssql::agent_jobs::MssqlAgentHistory;
 use culprit_mysql_knowledge::{galera::MARIADB_GALERA_SOURCE, group_replication::MYSQL_GROUP_MEMBERS_SOURCE};
-mod mssql;
 pub(super) mod postgres;
 mod recovery;
 mod replication;
@@ -14,8 +13,8 @@ use super::{
 use crate::telemetry::StorageWaitObservation;
 use crate::telemetry::diagnostics::positive;
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
+use culprit_model::MeasurementScope;
 use culprit_model::valid_digest;
-use culprit_model::{EngineId, MeasurementScope};
 use culprit_mysql_knowledge::{
     admission_history::MysqlConnectionRefusalInterval,
     digest_history::{MYSQL_DIGEST_SOURCE, MysqlDigestRegression},
@@ -143,31 +142,10 @@ pub enum ProviderIncident {
 
 impl ProviderIncident {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
+        // A replication problem carries its own owner in the nested union.
         match self {
-            Self::MysqlDigestRegression { .. }
-            | Self::ConnectionRefusals { .. }
-            | Self::InnodbPurgeBacklog { .. }
-            | Self::InnodbWaits { .. }
-            | Self::ReplicationMemberChange { .. }
-            | Self::AutoIncrementBoundary { .. }
-            | Self::ThreadPoolGroupStalled { .. }
-            | Self::GaleraNonPrimary
-            | Self::GaleraDisconnected
-            | Self::GroupMemberUnreachable { .. }
-            | Self::GroupMemberError { .. } => Some(crate::engines::admission_ids::MYSQL),
-            Self::PostgresCleanupHorizon { .. }
-            | Self::PostgresReplicationErrors { .. }
-            | Self::SequenceBoundary { .. }
-            | Self::ChecksumFailure { .. }
-            | Self::ArchiveFailure { .. }
-            | Self::TimescaleMaterializationLate { .. }
-            | Self::TimescaleJobFailed { .. } => Some(crate::engines::admission_ids::POSTGRES),
-            Self::YsqlStorageWait { .. } | Self::TserverMemoryLimit { .. } | Self::YsqlTermination { .. } => {
-                Some(crate::engines::admission_ids::YUGABYTE)
-            }
-            Self::AgentJobFailed { .. } => Some(crate::engines::admission_ids::MSSQL),
-            Self::ReplicationPressure { trigger } => trigger.gauge.incident_source().admission_owner(),
             Self::Replication { .. } => None,
+            _ => self.source().admission_owner(),
         }
     }
 
@@ -186,7 +164,7 @@ impl ProviderIncident {
     /// Match the original row at readback. Deriving a condition that depends on a complete roster
     /// or a predecessor still requires the authenticated capture or pair of captures.
     pub(super) fn matches_point(&self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
-        if ProviderIncidentSource::classify(source) != Some(self.source()) {
+        if ProviderIncidentSource::classify(source).is_none_or(|(kind, _)| kind != self.source()) {
             return false;
         }
         if let Some(interval) = self.counter_interval() {
@@ -269,9 +247,7 @@ impl ProviderIncident {
                         .as_deref()
                         .is_none_or(|s| s.len() == 5 && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
             }
-            Self::AgentJobFailed { job, run } => {
-                crate::telemetry::replication::native_guid(job) && positive(run).is_some()
-            }
+            Self::AgentJobFailed { job, run } => MssqlAgentHistory::valid_run(job, run),
             Self::GroupMemberError { member } | Self::GroupMemberUnreachable { member } => valid_key(member),
         }
     }
@@ -280,22 +256,22 @@ impl ProviderIncident {
             return trigger.gauge.accepts_identity(identity);
         }
         if let Self::Replication { problem } = self {
-            return matches!(identity, NativeRecordIdentity::Replication { source,.. } if source==problem.native_source());
+            return problem.accepts_identity(identity);
         }
         let NativeRecordIdentity::Operational { source, .. } = identity else { return false };
         source
             == match self {
                 Self::MysqlDigestRegression { .. } => MYSQL_DIGEST_SOURCE,
-                Self::SequenceBoundary { .. } => "pg_sequences",
-                Self::AutoIncrementBoundary { .. } => "information_schema.tables",
+                Self::SequenceBoundary { .. } => culprit_postgres_knowledge::catalog_scan::SEQUENCES_SOURCE,
+                Self::AutoIncrementBoundary { .. } => culprit_mysql_knowledge::incidents::ALLOCATOR_SOURCE,
                 Self::ThreadPoolGroupStalled { .. } => MARIADB_THREAD_POOL_GROUPS,
-                Self::ChecksumFailure { .. } => "pg_stat_database",
+                Self::ChecksumFailure { .. } => culprit_postgres_knowledge::operational::SESSIONS_SOURCE,
                 Self::PostgresCleanupHorizon { pin } => pin.native_source(),
                 Self::InnodbWaits { .. } | Self::InnodbPurgeBacklog { .. } => INNODB_METRICS,
                 Self::ReplicationMemberChange { interval } => interval.native_source(),
-                Self::ConnectionRefusals { .. } => "global-status",
+                Self::ConnectionRefusals { .. } => culprit_mysql_knowledge::operations::GLOBAL_STATUS,
                 Self::PostgresReplicationErrors { interval } => interval.error.native_source(),
-                Self::ArchiveFailure { .. } => "pg_stat_archiver",
+                Self::ArchiveFailure { .. } => culprit_postgres_knowledge::operational::ARCHIVER_SOURCE,
                 Self::Replication { .. } | Self::ReplicationPressure { .. } => return false,
                 Self::YsqlStorageWait { .. } => YSQL_ASH_SOURCE,
                 Self::YsqlTermination { .. } => YB_TERMINATED_QUERIES_SOURCE,
@@ -303,7 +279,7 @@ impl ProviderIncident {
                 Self::GaleraNonPrimary | Self::GaleraDisconnected => MARIADB_GALERA_SOURCE,
                 Self::TimescaleMaterializationLate { .. } => TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
                 Self::TimescaleJobFailed { .. } => TIMESCALE_JOB_RUNS_SOURCE,
-                Self::AgentJobFailed { .. } => MSSQL_AGENT_HISTORY_SOURCE,
+                Self::AgentJobFailed { run, .. } => return MssqlAgentHistory::matches_run(run, identity),
                 Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => MYSQL_GROUP_MEMBERS_SOURCE,
             }
     }
@@ -342,10 +318,8 @@ impl ProviderIncident {
                     native_run_id: run.native_run_id.clone(),
                 },
             },
-            (ProviderIncidentSource::PostgresSequences, crate::ObservationBody::CatalogCounters(point))
-                if row.source == "pg_sequences" && point.catalog.object_type == "sequence" =>
-            {
-                let sequence = qualified_sequence(&point.catalog.identity, &point.catalog.properties)?;
+            (ProviderIncidentSource::PostgresSequences, crate::ObservationBody::CatalogCounters(point)) => {
+                let sequence = qualified_sequence(&row.source, point)?;
                 let steps = sequences::capacity_steps(row, point, &sequence)?;
                 Self::SequenceBoundary { sequence: sequence.name, remaining_steps: std::num::NonZeroU16::new(steps) }
             }

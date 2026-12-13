@@ -12,19 +12,19 @@ pub struct PageWaitTargetCapture<'a> {
     pub original_activity: Option<&'a DiagnosticCaptureRef>,
 }
 
-impl SourceObservation {
-    pub fn focused_request_memory(
-        snapshot: StateSnapshotDescription,
-        result: impl Into<Box<ActivityRequestMemoryFocusResult>>,
-    ) -> Self {
-        Self::engine_snapshot(snapshot, MssqlFact::FocusedRequestMemoryScope { result: result.into() })
-    }
+pub fn focused_request_memory(
+    snapshot: StateSnapshotDescription,
+    result: impl Into<Box<ActivityRequestMemoryFocusResult>>,
+) -> SourceObservation {
+    SourceObservation::engine_snapshot(snapshot, MssqlFact::FocusedRequestMemoryScope { result: result.into() })
+}
 
+impl CollectionDescription {
     pub fn focused_request_memory_result(
         &self,
     ) -> Option<(&StateSnapshotDescription, &ActivityRequestMemoryFocusResult)> {
-        match self {
-            Self::Snapshot {
+        match &self.observation {
+            SourceObservation::Snapshot {
                 snapshot,
                 header: None,
                 scope: Some(EngineFact::Mssql(MssqlFact::FocusedRequestMemoryScope { result })),
@@ -34,8 +34,8 @@ impl SourceObservation {
     }
 
     fn investigation_snapshot(&self) -> Option<&MssqlFact> {
-        match self {
-            Self::Snapshot { header: None, scope: Some(EngineFact::Mssql(fact)), .. } => Some(fact),
+        match &self.observation {
+            SourceObservation::Snapshot { header: None, scope: Some(EngineFact::Mssql(fact)), .. } => Some(fact),
             _ => None,
         }
     }
@@ -50,10 +50,9 @@ impl SourceObservation {
     }
 
     pub fn focused_page_wait(&self) -> Option<&ActivityWaitFocusResult> {
-        match self.investigation_snapshot()? {
-            MssqlFact::FocusedPageWaitScope { result } => Some(result),
-            _ => None,
-        }
+        let fact = self.investigation_snapshot()?;
+        let MssqlFact::FocusedPageWaitScope { result } = fact else { return None };
+        fact.snapshot_scope_covers_request(self.observation.snapshot()?).then_some(result)
     }
 
     pub fn page_wait_writer_focus(&self) -> Option<&PageWaitWriterFocus> {
@@ -135,7 +134,7 @@ impl PageTaskHolderFocus {
         record: &TelemetryRecord,
         frame: &ActivityFrameEvidence<'_>,
     ) -> bool {
-        source.observation.page_wait_targets().is_some_and(|parent| {
+        source.page_wait_targets().is_some_and(|parent| {
             parent.original_activity.is_none_or(|activity| *activity == self.participant.parent.capture_ref())
         }) && self.matches_activity_frame(frame)
             && record

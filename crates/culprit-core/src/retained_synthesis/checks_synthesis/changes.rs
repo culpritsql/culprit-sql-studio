@@ -1,7 +1,5 @@
 //! Bind the selected configuration originals to the installed native history evaluator.
-use super::{
-    DerivedChange, EngineAccess, EngineId, OutputBudget, Result, RetainedAccess, SettingNature, TelemetryRecord,
-};
+use super::{DerivedChange, EngineAccess, EngineId, OutputBudget, Result, RetainedAccess, TelemetryRecord};
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_evidence::original_projection::references::verified_range;
@@ -11,6 +9,7 @@ use culprit_evidence::original_projection::{
     settings::{Comparison, ComparisonPlan, Configurations, Selection},
 };
 use culprit_model::derived_diagnosis::DerivedContextIssue;
+use culprit_protocol::settings::SettingNature;
 use culprit_protocol::{IncidentDatabaseSelector, derived_diagnosis::DerivedDiagnosisDescription};
 
 pub(super) fn select<'a>(

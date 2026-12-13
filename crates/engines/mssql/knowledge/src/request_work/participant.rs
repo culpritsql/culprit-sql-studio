@@ -1,19 +1,13 @@
 //! Evidence shared by the SQL Server participant and its published activity observation.
-use crate::activity::session_context::MssqlSessionContext;
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeIdentity, dialect::GrammarProfile, identity::SessionLifecycle,
-    plan::DefinitionPayload,
+    ActivityKey, ActivityScopeBasis, NativeIdentity, dialect::GrammarProfile, plan::DefinitionPayload,
 };
 
-/// Native SQL Server session context carried by a request observation for owner-enforced generation authority.
-pub enum MssqlSessionContextRef<'a> {
-    /// Session context or native SQL Server details were absent.
-    Absent { lifecycle: Option<SessionLifecycle> },
-    /// Captured SQL Server native session details.
-    Native { lifecycle: SessionLifecycle, details: &'a MssqlSessionContext },
-    /// Native session details belong to another engine and never establish SQL Server authority.
-    ForeignEngine,
-}
+use culprit_model::ObservationBounds;
+use culprit_protocol::activity::{
+    ActivityLock, ActivityRequestFocus, NativeSessionDetails, RequestPoint, RequestSession,
+};
+use culprit_protocol::{ActivityWaitClass, NativeReadContext};
 
 pub trait RequestObservation {
     fn is_valid(&self) -> bool;
@@ -27,12 +21,12 @@ pub trait RequestObservation {
     fn statement_identity(&self) -> Option<&NativeIdentity>;
     fn fits_database(&self, database: &str) -> bool;
     fn redact_for_grammar(&mut self, grammar: &GrammarProfile);
-    fn mssql_session_context(&self) -> MssqlSessionContextRef<'_>;
+    fn has_established_session(&self) -> bool;
 }
 
-impl RequestObservation for crate::activity::MssqlActivityPoint {
+impl<N: NativeSessionDetails, L: ActivityLock> RequestObservation for RequestPoint<N, L> {
     fn is_valid(&self) -> bool {
-        culprit_protocol::activity::ActivityFrameParticipant::is_valid(self)
+        self.is_valid()
     }
     fn key(&self) -> &ActivityKey {
         &self.key
@@ -47,19 +41,59 @@ impl RequestObservation for crate::activity::MssqlActivityPoint {
         self.statement_identity.as_ref()
     }
     fn fits_database(&self, database: &str) -> bool {
-        self.scope != ActivityScopeBasis::RequestDatabase
-            || self.database.as_deref().is_none_or(|observed| observed == database)
+        self.database_context_is_consistent(database)
     }
     fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        culprit_protocol::request_work::redact_request_statement(&mut self.statement, grammar);
+        self.redact_for_grammar(grammar);
     }
-    fn mssql_session_context(&self) -> MssqlSessionContextRef<'_> {
-        match self.session.as_deref() {
-            None => MssqlSessionContextRef::Absent { lifecycle: None },
-            Some(context) => match context.native.as_deref() {
-                Some(details) => MssqlSessionContextRef::Native { lifecycle: context.lifecycle, details },
-                None => MssqlSessionContextRef::Absent { lifecycle: Some(context.lifecycle) },
-            },
-        }
+    fn has_established_session(&self) -> bool {
+        self.has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE)
     }
+}
+
+/// Native work must qualify the original request before issuing a bounded follow-up.
+pub trait MssqlRequestFocus {
+    fn is_page_wait_tasks_focus(&self, context: &NativeReadContext) -> bool;
+    fn is_compilation_admission_focus(&self) -> bool;
+    fn is_execution_grant_focus(&self) -> bool;
+    fn output_memory_wait(&self) -> Option<&str>;
+}
+
+impl<N: RequestSession, L: ActivityLock> MssqlRequestFocus for ActivityRequestFocus<RequestPoint<N, L>> {
+    fn is_page_wait_tasks_focus(&self, context: &NativeReadContext) -> bool {
+        self.is_valid()
+            && self.original.scope == ActivityScopeBasis::RequestDatabase
+            && context.has_qualified_local_owner()
+            && context.target.database().is_some()
+            && context.database_writable.is_some()
+            && context.target == self.target
+            && context.partition == self.partition
+            && context.database_writable == self.database_writable
+            && ObservationBounds::new(&context.observed_from, &context.observed_until)
+                .is_some_and(|bounds| bounds.contains(&self.original_observed_at))
+    }
+
+    fn is_compilation_admission_focus(&self) -> bool {
+        local_wait(self).is_some_and(|wait| wait.class == Some(ActivityWaitClass::CompilationAdmission))
+    }
+
+    fn is_execution_grant_focus(&self) -> bool {
+        local_wait(self).is_some_and(|wait| wait.class == Some(ActivityWaitClass::ExecutionGrant))
+    }
+
+    fn output_memory_wait(&self) -> Option<&str> {
+        local_wait(self)?.native_type.as_deref().filter(|wait| !wait.is_empty())
+    }
+}
+
+fn local_wait<N: RequestSession, L: ActivityLock>(
+    focus: &ActivityRequestFocus<RequestPoint<N, L>>,
+) -> Option<&culprit_protocol::activity::ActivityWait<L>> {
+    if !focus.is_valid()
+        || focus.original.scope != ActivityScopeBasis::RequestDatabase
+        || focus.partition.native_epoch().is_none()
+    {
+        return None;
+    }
+    focus.original.wait.as_ref()
 }

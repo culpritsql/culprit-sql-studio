@@ -41,8 +41,6 @@ fn export_engine_declarations() {
     crate::activity::session_context::MssqlSessionContext::export(&config).unwrap();
     crate::activity::session_context::MssqlSessionTimeTokens::export(&config).unwrap();
     crate::activity::session_context::MssqlIdleSessionConnection::export(&config).unwrap();
-    crate::query_store::page_server_reads::PageServerReadStatistics::export(&config).unwrap();
-    crate::query_store::page_server_reads::PageServerReadSummary::export(&config).unwrap();
     crate::operations::change_capture::ChangeCaptureReports::export(&config).unwrap();
     crate::plan_cache::retained::RetainedPlanProvenance::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlCachedDefinition::export(&config).unwrap();
@@ -93,6 +91,7 @@ fn export_engine_declarations() {
     crate::request_work::page_waits::writers::PageWriteOperation::export(&config).unwrap();
     crate::request_work::page_waits::writers::PageWaitWriterCandidate::<()>::export(&config).unwrap();
     crate::request_work::page_waits::writers::PageWaitWriterObservation::<()>::export(&config).unwrap();
+    crate::request_work::page_waits::writers::PageWaitWriterRequest::export(&config).unwrap();
     crate::request_work::page_waits::writers::PageWriterRelation::export(&config).unwrap();
     crate::request_work::execution_profile::CurrentExecutionProfileEvidence::export(&config).unwrap();
     crate::request_work::execution_profile::ExecutionInputRows::export(&config).unwrap();
@@ -180,8 +179,6 @@ fn export_engine_declarations() {
     crate::resources::pool::MssqlPoolNativeAuthority::export(&config).unwrap();
     crate::resources::pool::settings::MssqlPoolSettingsMembership::export(&config).unwrap();
     crate::resources::pool::settings::MssqlPoolSettingsPoint::export(&config).unwrap();
-    crate::resources::performance::PerformanceCounterFamily::export(&config).unwrap();
-    crate::resources::performance::MssqlResourceGovernorCounterContext::export(&config).unwrap();
     crate::resources::files::MssqlDatabaseFile::export(&config).unwrap();
     crate::resources::space::OperationalSpace::export(&config).unwrap();
     crate::resources::space::SpaceAllocation::export(&config).unwrap();

@@ -1,27 +1,16 @@
 //! One original-input scope policy serves the queue and its source-free qualification disclosure.
 use super::{
-    CollectionDescription, CollectionTarget, Deserialize, DiagnosticSourceKind, ProviderIncidentSource, Serialize,
-    SharedResourceKind, SnapshotDataset, SourcePartition, TS,
+    CollectionDescription, CollectionTarget, Deserialize, DiagnosticOriginalCondition, DiagnosticPopulation,
+    DiagnosticScope, DiagnosticSourceKind, ProviderIncidentSource, Serialize, SnapshotDataset, SourcePartition, TS,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SourceObservation;
 use culprit_clickhouse_knowledge::health::original::{owns_operational_source, qualifies_diagnostic_target};
-use culprit_model::t;
+use culprit_model::{EngineId, MeasurementScope, SharedResourceKind, t};
+use culprit_mssql::dataset::IncidentFamily;
+use culprit_mssql::query_store::identity::{qualify_query_history_namespace, qualify_query_history_owner};
+use culprit_protocol::DiagnosticInputIneligibility;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum DiagnosticInputIneligibility {
-    OriginalSourceUnavailable,
-    SharedOwnershipUnavailable,
-    SharedOwnerMismatch,
-    NativeEpochUnavailable,
-    DatabaseReadOwnerUnavailable,
-    HistoricalNamespaceUnavailable,
-    UnsupportedSource,
-    InvalidSource,
-}
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
@@ -64,172 +53,160 @@ impl DiagnosticInputQualification {
 pub fn diagnostic_original_input_qualification(source: Option<&CollectionDescription>) -> DiagnosticInputQualification {
     let result = source.ok_or(DiagnosticInputIneligibility::OriginalSourceUnavailable).and_then(qualify);
     match result {
-        Ok(source) => DiagnosticInputQualification::Qualified { source },
+        Ok((source, _)) => DiagnosticInputQualification::Qualified { source },
         Err(reason) => DiagnosticInputQualification::Ineligible { reason },
     }
 }
-fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSourceKind, DiagnosticInputIneligibility> {
-    use DiagnosticInputIneligibility as Issue;
-    if !source.target.is_valid() {
-        return Err(Issue::InvalidSource);
+
+type QualifiedInput = Result<(DiagnosticSourceKind, MeasurementScope), DiagnosticInputIneligibility>;
+
+pub(super) fn qualify(source: &CollectionDescription) -> QualifiedInput {
+    let target = &source.target;
+    let partition = &source.partition;
+    let name = &source.source;
+    if !target.is_valid() {
+        return Err(DiagnosticInputIneligibility::InvalidSource);
     }
-    if let SourceObservation::QueryHistory(history) = &source.observation {
-        use culprit_mssql::query_store::identity::{QueryHistoryOwnerGap, qualify_query_history_owner};
-        qualify_query_history_owner(
-            &source.source,
-            &source.target,
-            &source.partition,
-            history.acquisition_owner.as_deref(),
-        )
-        .map_err(|gap| match gap {
-            QueryHistoryOwnerGap::UnsupportedSource => Issue::UnsupportedSource,
-            QueryHistoryOwnerGap::HistoricalNamespaceUnavailable => Issue::HistoricalNamespaceUnavailable,
-            QueryHistoryOwnerGap::ReadOwnerUnavailable => Issue::DatabaseReadOwnerUnavailable,
-        })?;
-        return (history.is_valid() && source.partition_is_consistent())
-            .then_some(DiagnosticSourceKind::QueryHistory)
-            .ok_or(Issue::InvalidSource);
-    }
-    if let SourceObservation::EventHistory { history: events, scope: None } = &source.observation {
-        if events.unavailable_error.is_some() {
-            return Err(Issue::OriginalSourceUnavailable);
-        }
-        let engine = source.target.engine();
-        if !(culprit_mssql::native_failures::owns_failure_history(&engine)
-            || culprit_mysql_knowledge::native_failures::owns_failure_history(&engine)
-            || culprit_postgres_knowledge::native_failures::owns_failure_history(&engine))
-        {
-            return Err(Issue::UnsupportedSource);
-        }
-        if !events.is_valid() || !source.partition.is_valid_for(&source.target) {
-            return Err(Issue::InvalidSource);
-        }
-        match &source.target {
-            CollectionTarget::Shared(owner) => {
-                if owner.kind != SharedResourceKind::Instance {
-                    return Err(Issue::SharedOwnershipUnavailable);
-                }
-                let SourcePartition::InstanceLocal { member, epoch } = &source.partition else {
-                    return Err(Issue::SharedOwnershipUnavailable);
-                };
-                let member = member.as_ref().ok_or(Issue::SharedOwnershipUnavailable)?;
-                if member != owner {
-                    return Err(Issue::SharedOwnerMismatch);
-                }
-                if epoch.is_none() {
-                    return Err(Issue::NativeEpochUnavailable);
-                }
+    let engine = target.engine();
+    let input = match &source.observation {
+        SourceObservation::QueryHistory(history) => {
+            qualify_query_history_owner(name, target, partition, history.acquisition_owner.as_deref())?;
+            if !history.is_valid() {
+                return Err(DiagnosticInputIneligibility::InvalidSource);
             }
-            CollectionTarget::Database(_) => {
-                if source.partition != SourcePartition::Target || !source.is_partition_qualified() {
-                    return Err(Issue::DatabaseReadOwnerUnavailable);
-                }
-            }
-            CollectionTarget::ConfiguredConnection(_) => return Err(Issue::UnsupportedSource),
+            (DiagnosticSourceKind::QueryHistory, MeasurementScope::Database)
         }
-        return source.partition_is_consistent().then_some(DiagnosticSourceKind::Deadlocks).ok_or(Issue::InvalidSource);
-    }
-    if let Some(input) = ProviderIncidentSource::classify(source) {
-        return Ok(DiagnosticSourceKind::Provider(input));
-    }
-    let snapshot = source.observation.snapshot().ok_or(Issue::UnsupportedSource)?;
-    let engine = source.target.engine();
-    let kind = if snapshot.dataset == SnapshotDataset::Operational
-        && matches!(source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
-        && owns_operational_source(&engine, &source.source)
-    {
-        DiagnosticSourceKind::ClickHouseOperational
-    } else if snapshot.dataset == SnapshotDataset::NativeFailures
-        && (culprit_mssql::native_failures::owns_failure_history(&engine)
-            || culprit_mysql_knowledge::native_failures::owns_failure_history(&engine)
-            || culprit_postgres_knowledge::native_failures::owns_failure_history(&engine))
-    {
-        DiagnosticSourceKind::NativeFailures
-    } else if let Some(kind) = incident_family(snapshot.dataset, &engine) {
-        kind
-    } else {
-        return Err(Issue::UnsupportedSource);
+        SourceObservation::EventHistory { history: events, scope: None } => {
+            if events.unavailable_error.is_some() {
+                return Err(DiagnosticInputIneligibility::OriginalSourceUnavailable);
+            }
+            if !owns_failure_history(&engine) {
+                return Err(DiagnosticInputIneligibility::UnsupportedSource);
+            }
+            if !events.is_valid() || !partition.is_valid_for(target) {
+                return Err(DiagnosticInputIneligibility::InvalidSource);
+            }
+            deadlock_scope(target, partition)?
+        }
+        _ => {
+            if let Some((input, measurement)) = ProviderIncidentSource::classify(source) {
+                return Ok((DiagnosticSourceKind::Provider(input), measurement));
+            }
+            qualify_snapshot(source)?
+        }
     };
-    if !snapshot.is_valid() || !source.partition.is_valid_for(&source.target) {
-        return Err(Issue::InvalidSource);
-    }
-    match (&source.target, kind) {
-        (_, DiagnosticSourceKind::ClickHouseOperational)
-            if qualifies_diagnostic_target(&source.target, &source.partition, &source.source) => {}
-        (
-            CollectionTarget::Shared(owner),
-            DiagnosticSourceKind::MemoryFailures
-            | DiagnosticSourceKind::NativeFailures
-            | DiagnosticSourceKind::WorkerQueues,
-        ) => {
-            // The existing pool header has no member/process binding. Its native rows remain useful, but a pool
-            // name, target-only namespace or instance member does not fill that missing pool authority.
-            if owner.kind != SharedResourceKind::Instance
-                && !(kind == DiagnosticSourceKind::WorkerQueues && owner.kind == SharedResourceKind::Node)
-            {
-                return Err(Issue::SharedOwnershipUnavailable);
-            }
-            let SourcePartition::InstanceLocal { member, epoch } = &source.partition else {
-                return Err(Issue::SharedOwnershipUnavailable);
-            };
-            let member = member.as_ref().ok_or(Issue::SharedOwnershipUnavailable)?;
-            if member != owner {
-                return Err(Issue::SharedOwnerMismatch);
-            }
-            if epoch.is_none() {
-                return Err(Issue::NativeEpochUnavailable);
-            }
-        }
-        (
-            CollectionTarget::Database(_),
-            DiagnosticSourceKind::Cleanup | DiagnosticSourceKind::TaskSpace | DiagnosticSourceKind::WorkerQueues,
-        ) => {
-            let SourcePartition::InstanceLocal { member: Some(member), epoch } = &source.partition else {
-                return Err(Issue::DatabaseReadOwnerUnavailable);
-            };
-            if member.kind != SharedResourceKind::Instance
-                && !(kind == DiagnosticSourceKind::WorkerQueues && member.kind == SharedResourceKind::Node)
-            {
-                return Err(Issue::DatabaseReadOwnerUnavailable);
-            }
-            if epoch.is_none() {
-                return Err(Issue::NativeEpochUnavailable);
-            }
-        }
-        (CollectionTarget::Database(database), DiagnosticSourceKind::NativeFailures)
-            if culprit_mssql::native_failures::extended_events::owns_database_events(database, &source.source) =>
-        {
-            if database.incarnation.is_none() {
-                return Err(Issue::DatabaseReadOwnerUnavailable);
-            }
-            let SourcePartition::InstanceLocal { member: None, epoch } = &source.partition else {
-                return Err(Issue::DatabaseReadOwnerUnavailable);
-            };
-            if epoch.is_none() {
-                return Err(Issue::NativeEpochUnavailable);
-            }
-        }
-        (_, DiagnosticSourceKind::MemoryFailures | DiagnosticSourceKind::NativeFailures) => {
-            return Err(Issue::SharedOwnershipUnavailable);
-        }
-        _ => return Err(Issue::DatabaseReadOwnerUnavailable),
-    }
-    source.partition_is_consistent().then_some(kind).ok_or(Issue::InvalidSource)
+    source.partition_is_consistent().then_some(input).ok_or(DiagnosticInputIneligibility::InvalidSource)
 }
 
-fn incident_family(snapshot: SnapshotDataset, engine: &culprit_model::EngineId) -> Option<DiagnosticSourceKind> {
-    use culprit_mssql::dataset::{IncidentDataset, IncidentFamily};
-
-    let dataset = match snapshot {
-        SnapshotDataset::Operational => IncidentDataset::Operational,
-        SnapshotDataset::Cleanup => IncidentDataset::Cleanup,
-        SnapshotDataset::Native(NativeDataset::Mssql(native)) => IncidentDataset::Native(native),
-        _ => return None,
+fn qualify_snapshot(source: &CollectionDescription) -> QualifiedInput {
+    let snapshot = source.observation.snapshot().ok_or(DiagnosticInputIneligibility::UnsupportedSource)?;
+    let target = &source.target;
+    let partition = &source.partition;
+    let engine = target.engine();
+    let validate = || {
+        (snapshot.is_valid() && partition.is_valid_for(target))
+            .then_some(())
+            .ok_or(DiagnosticInputIneligibility::InvalidSource)
     };
-    Some(match dataset.incident_family(engine)? {
+    match snapshot.dataset {
+        SnapshotDataset::Operational
+            if matches!(source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
+                && owns_operational_source(&engine, &source.source) =>
+        {
+            validate()?;
+            qualifies_diagnostic_target(target, partition, &source.source)
+                .then(|| (DiagnosticSourceKind::ClickHouseOperational, target.measurement_scope()))
+                .ok_or(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)
+        }
+        SnapshotDataset::NativeFailures if owns_failure_history(&engine) => {
+            validate()?;
+            failure_scope(target, partition, &source.source)
+        }
+        dataset => {
+            let family = dataset
+                .try_map_native(NativeDataset::mssql)
+                .and_then(|dataset| IncidentFamily::for_dataset(dataset, &engine))
+                .ok_or(DiagnosticInputIneligibility::UnsupportedSource)?;
+            validate()?;
+            resource_scope(family, target, partition)
+        }
+    }
+}
+
+fn owns_failure_history(engine: &EngineId) -> bool {
+    culprit_mssql::native_failures::owns_failure_history(engine)
+        || culprit_mysql_knowledge::native_failures::owns_failure_history(engine)
+        || culprit_postgres_knowledge::native_failures::owns_failure_history(engine)
+}
+
+fn deadlock_scope(target: &CollectionTarget, partition: &SourcePartition) -> QualifiedInput {
+    let measurement = match target {
+        CollectionTarget::Shared(_) => {
+            partition.diagnostic_member(target, |kind| kind == SharedResourceKind::Instance)?;
+            MeasurementScope::Server
+        }
+        CollectionTarget::Database(_) if *partition == SourcePartition::Target => MeasurementScope::Database,
+        CollectionTarget::Database(_) => return Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable),
+        CollectionTarget::ConfiguredConnection(_) => return Err(DiagnosticInputIneligibility::UnsupportedSource),
+    };
+    Ok((DiagnosticSourceKind::Deadlocks, measurement))
+}
+
+fn failure_scope(target: &CollectionTarget, partition: &SourcePartition, source: &str) -> QualifiedInput {
+    let measurement = if matches!(target, CollectionTarget::Shared(_)) {
+        partition.diagnostic_member(target, |kind| kind == SharedResourceKind::Instance)?;
+        MeasurementScope::Server
+    } else {
+        culprit_mssql::native_failures::extended_events::qualify_database_events(target, partition, source)?;
+        MeasurementScope::Database
+    };
+    Ok((DiagnosticSourceKind::NativeFailures, measurement))
+}
+
+fn resource_scope(family: IncidentFamily, target: &CollectionTarget, partition: &SourcePartition) -> QualifiedInput {
+    let kind = match family {
         IncidentFamily::WorkerQueues => DiagnosticSourceKind::WorkerQueues,
         IncidentFamily::Cleanup => DiagnosticSourceKind::Cleanup,
         IncidentFamily::MemoryFailures => DiagnosticSourceKind::MemoryFailures,
         IncidentFamily::TaskSpace => DiagnosticSourceKind::TaskSpace,
-    })
+    };
+    Ok((kind, family.qualify(target, partition)?))
+}
+
+impl DiagnosticOriginalCondition {
+    /// A retained condition keeps its original owner, measurement and process epoch.
+    /// Reopening evidence still authenticates the source header and row separately.
+    pub(super) fn fits_original_scope(&self, scope: &DiagnosticScope) -> bool {
+        let DiagnosticPopulation::Source { source, .. } = &scope.population else { return false };
+        let target = &scope.target;
+        let partition = &scope.partition;
+        let engine = target.engine();
+        if scope.native_epoch.as_deref() != partition.native_epoch()
+            || self.admission_owner().is_some_and(|owner| owner != engine)
+        {
+            return false;
+        }
+        let qualified = match self {
+            Self::Provider { incident } => {
+                let input = incident.source();
+                return *source == DiagnosticSourceKind::Provider(input) && input.fits_scope(scope);
+            }
+            Self::ClickHouse(condition) => {
+                return *source == DiagnosticSourceKind::ClickHouseOperational
+                    && condition.fits_scope(target, partition, &scope.source, scope.measurement_scope);
+            }
+            Self::MssqlOutOfMemory => resource_scope(IncidentFamily::MemoryFailures, target, partition),
+            Self::MssqlWorkerQueue => resource_scope(IncidentFamily::WorkerQueues, target, partition),
+            Self::MssqlCleanupBoundary { .. } => resource_scope(IncidentFamily::Cleanup, target, partition),
+            Self::MssqlTemporarySpace { .. } => resource_scope(IncidentFamily::TaskSpace, target, partition),
+            Self::MysqlError | Self::PostgresFailure | Self::MssqlExtendedEvent => {
+                failure_scope(target, partition, &scope.source)
+            }
+            Self::DeadlockEvent if owns_failure_history(&engine) => deadlock_scope(target, partition),
+            Self::DeadlockEvent => return false,
+            Self::MssqlQueryHistory { .. } => qualify_query_history_namespace(&scope.source, target, partition)
+                .map(|()| (DiagnosticSourceKind::QueryHistory, MeasurementScope::Database)),
+        };
+        qualified == Ok((*source, scope.measurement_scope))
+    }
 }

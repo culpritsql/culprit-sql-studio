@@ -95,8 +95,11 @@ fn repeated_historical_sources_keep_their_own_title_and_message_positions() {
     let first = message!("view.performance_counters.summary.unavailable");
     let second = message!("view.performance_counters.sharing_withheld");
     let reports = vec![
-        crate::analysis::performance_counters::unavailable(PerformanceCounterPopulation::SharedServer, &first),
-        crate::analysis::performance_counters::unavailable(PerformanceCounterPopulation::SelectedDatabase, &second),
+        culprit_mssql::resources::performance::report::unavailable(PerformanceCounterPopulation::SharedServer, &first),
+        culprit_mssql::resources::performance::report::unavailable(
+            PerformanceCounterPopulation::SelectedDatabase,
+            &second,
+        ),
     ];
     let section = NativeDetail::PerformanceCounters(reports).bind(origin()).unwrap();
     let mut wire = serde_json::to_value(section).unwrap();

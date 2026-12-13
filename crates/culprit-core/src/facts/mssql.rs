@@ -12,6 +12,7 @@ use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 use culprit_model::{ActivityKey, identity::NativeIdentity};
 use culprit_protocol::NativeReadContext;
 
+mod focus;
 mod logical_capture;
 pub(super) mod sharing;
 pub use logical_capture::LogicalBinding;
@@ -111,7 +112,7 @@ pub use census::{
 mod live;
 pub use live::bind_live;
 mod replication;
-pub use investigations::PageWaitTargetCapture;
+pub use investigations::{PageWaitTargetCapture, focused_request_memory};
 mod populations;
 mod retained_history_source;
 pub use retained_history_source::{RetainedHistorySource, deadlock_record_size};
@@ -370,8 +371,7 @@ fn bind_keyed_compilation(
 }
 
 pub fn bind_activity_point(point: culprit_mssql::activity::MssqlActivityPoint) -> ActivityObservation {
-    ActivityObservation::from_point(
-        point,
+    point.map_native(
         |context| context.map(|context| Box::new(context.map_native(SessionNativeContext::Mssql))),
         |lock| match lock {
             culprit_mssql::activity::locks::MssqlActivityLock::BlockingSession(point) => {

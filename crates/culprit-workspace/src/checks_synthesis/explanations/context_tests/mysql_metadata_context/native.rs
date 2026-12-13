@@ -248,7 +248,7 @@ fn require_native_context(
         return Err(invalid());
     }
     capture.with_activity_frame(|frame| {
-        let Some((_, _, result)) = frame.source().observation.metadata_lock_context() else {
+        let Some((_, _, result)) = frame.source().metadata_lock_context() else {
             return Err(invalid());
         };
         let point = result.point(frame).ok_or_else(invalid)?;

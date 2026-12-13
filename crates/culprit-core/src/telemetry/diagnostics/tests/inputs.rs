@@ -43,6 +43,79 @@ fn the_revision_requires_the_exact_latest_row_and_native_scope() {
 }
 
 #[test]
+fn revision_roles_can_repeat_an_original_but_cannot_disagree_on_its_payload_or_manifest() {
+    let mut revision = revision_with_distinct_observations();
+    revision.episode.peak = Some(revision.episode.first.clone());
+    revision.inputs.push(revision.episode.first.clone());
+    let saved = replay(revision);
+    assert!(saved.is_valid());
+    assert!(saved.referenced_evidence().is_ok());
+
+    let mut replaced = saved.clone();
+    replaced.episode.peak.as_mut().unwrap().payload_sha256 = digest(b"a different row at the same position");
+    let restored = replay(replaced);
+    assert!(!restored.is_valid());
+    assert!(restored.referenced_evidence().is_err());
+
+    let mut supplemental = saved;
+    supplemental.inputs[1].manifest_sha256 = digest(b"a conflicting capture manifest");
+    assert!(supplemental.inputs[1].is_valid());
+    let restored = replay(supplemental);
+    assert!(!restored.is_valid());
+    assert!(restored.referenced_evidence().is_err());
+}
+
+#[test]
+fn checkpoints_and_parts_reconcile_original_roles_before_restoring_an_episode() {
+    use crate::telemetry::{DiagnosticCheckpoint, DiagnosticCheckpointPart};
+
+    let mut episode = revision_with_distinct_observations().episode;
+    episode.peak = Some(episode.first.clone());
+    let saved = DiagnosticCheckpoint {
+        controller_version: 1,
+        target: episode.scope.target.clone(),
+        input: episode.latest.capture_ref(),
+        episodes: vec![episode],
+    };
+    let part = |checkpoint: &DiagnosticCheckpoint| {
+        let mut part = DiagnosticCheckpointPart {
+            id: String::new(),
+            controller_version: checkpoint.controller_version,
+            target: checkpoint.target.clone(),
+            input: checkpoint.input.clone(),
+            part: 0,
+            parts: 1,
+            episodes: checkpoint.episodes.clone(),
+        };
+        part.id = part.expected_id().unwrap();
+        part
+    };
+    assert!(saved.is_valid());
+    assert_eq!(DiagnosticCheckpointPart::assemble(vec![part(&saved)]).unwrap(), saved);
+
+    let mut unchanged = saved.clone();
+    unchanged.input = reference("another-capture").capture_ref();
+    assert!(unchanged.is_valid(), "a fresh checkpoint can retain an earlier episode");
+
+    for conflict in ["row", "manifest", "scope"] {
+        let mut changed = saved.clone();
+        match conflict {
+            "row" => changed.episodes[0].peak.as_mut().unwrap().payload_sha256 = digest(b"other body"),
+            "manifest" => changed.input.manifest_sha256 = digest(b"other manifest"),
+            _ => changed.input.source_scope_id = digest(b"other source scope"),
+        }
+        let restored: DiagnosticCheckpoint = serde_json::from_slice(&serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert!(restored.input.is_valid());
+        assert!(restored.episodes[0].is_valid());
+        assert!(!restored.is_valid(), "{conflict}");
+        assert!(restored.key().is_err(), "{conflict}");
+        let piece = part(&restored);
+        assert!(!piece.is_valid(), "{conflict}");
+        assert!(DiagnosticCheckpointPart::assemble(vec![piece]).is_err(), "{conflict}");
+    }
+}
+
+#[test]
 fn supplemental_receipts_preserve_recorded_order_but_must_be_unique_and_canonical() {
     let mut revision = revision_with_distinct_observations();
     assert_eq!(revision.inputs, std::slice::from_ref(&revision.episode.latest));

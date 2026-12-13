@@ -2,7 +2,7 @@ use super::*;
 use crate::capture_fixtures::{
     baseline_profile::baseline_profile_expectation, source_partitions::replica_activity_evidence_cases,
 };
-use culprit_core::telemetry::CollectionSelection;
+use culprit_core::telemetry::{CollectionSelection, RecipeCostScope};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_portable_roster::engine_ids;
@@ -100,7 +100,9 @@ async fn safety_profile_guard_enforces_exact_budget_and_refuses_revoked_executio
     let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
     let recipe =
         registration.telemetry_recipes().iter().find(|recipe| recipe.id == "mssql.current-execution-profile").unwrap();
-    let admission = RecipeExecutionAdmission::for_source_read(recipe, &execution, &recipe.budget).unwrap();
+    let admission =
+        RecipeExecutionAdmission::for_scope(recipe, RecipeCostScope::NativeRead(execution.clone()), &recipe.budget)
+            .unwrap();
     let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else {
         panic!("registered execution profile safety")
     };

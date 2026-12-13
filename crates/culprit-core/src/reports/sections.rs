@@ -258,7 +258,7 @@ details! {
         table_temporal => TableTemporal(Box<culprit_mssql_portable::reports::catalog::TableTemporalReport>),
         instance_resources => InstanceResources(Box<culprit_mssql::resources::instance::report::InstanceResourceReport>),
         storage => Storage(Box<culprit_mssql::resources::space::report::StorageReport>),
-        performance_counters => PerformanceCounters(Vec<crate::PerformanceCounterReport>),
+        performance_counters => PerformanceCounters(Vec<culprit_mssql::resources::performance::report::PerformanceCounterReport>),
         memory_clerks => MemoryClerks(Box<culprit_mssql::resources::memory_clerks::report::MemoryClerkReport>),
         tempdb_metadata_memory => TempdbMetadataMemory(Box<culprit_mssql::resources::tempdb_metadata_memory::report::TempdbMetadataMemoryReport>),
         table_memory => TableMemory(Vec<culprit_mssql::operations::table_memory::TableMemoryReport>),

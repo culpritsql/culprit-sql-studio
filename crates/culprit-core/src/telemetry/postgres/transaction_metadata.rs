@@ -1,11 +1,9 @@
 //! Original native transaction metadata keeps cache state, shared counters and retention sources independent.
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
-    ActivityObservation, CollectionDescription, SessionNativeContext, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, SourceReadQuestion,
+    ActivityObservation, CollectionDescription, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    SourceReadQuestion,
 };
-use culprit_model::ActivityScopeBasis;
-use culprit_postgres_knowledge::transaction_metadata::{ActorWitness, TransactionActor};
 use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::SourcePartition;
@@ -14,29 +12,6 @@ pub type PostgresSubtransactionCache =
     culprit_postgres_knowledge::transaction_metadata::PostgresSubtransactionCache<ActivityObservation>;
 pub type PostgresTransactionMetadata =
     culprit_postgres_knowledge::transaction_metadata::PostgresTransactionMetadata<ActivityObservation>;
-
-impl TransactionActor for ActivityObservation {
-    fn transaction_witness(&self) -> Option<ActorWitness<'_>> {
-        let native = match self.session_context.as_deref()?.native.as_deref()? {
-            SessionNativeContext::Postgres(native) => native,
-            _ => return None,
-        };
-        (self.is_valid()
-            && self.has_session_generation_authority_for_profile(crate::engines::native_policy::postgres())
-            && matches!(self.scope, ActivityScopeBasis::SessionDatabase | ActivityScopeBasis::RequestDatabase))
-        .then_some(ActorWitness {
-            key: &self.key,
-            database_oid: native.database_oid.as_deref(),
-            backend_type: native.backend_type.as_deref(),
-            idle: self.idle,
-            statement_available: self.statement.is_available(),
-        })
-    }
-
-    fn transaction_database_matches(&self, database: &str) -> bool {
-        self.database_context_is_consistent(database)
-    }
-}
 
 pub fn transaction_metadata_fits_source(point: &PostgresTransactionMetadata, source: &CollectionDescription) -> bool {
     let SourceObservation::Snapshot {

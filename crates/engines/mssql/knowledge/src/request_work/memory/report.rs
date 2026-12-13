@@ -659,7 +659,7 @@ mod tests {
                 client: None,
                 statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
                 statement_maintenance: None,
-                session: None,
+                session_context: None,
             };
             ExecutionGrantObservation {
                 source: "current-request-memory".into(),

@@ -223,7 +223,7 @@ async fn settings_uses_eighteen_actual_phases_with_native_member_and_no_instrume
                 let settings = complete.settings_context.unwrap();
                 assert!(settings.flavor == if maria { crate::Flavor::Mariadb } else { crate::Flavor::Mysql });
                 let MysqlSnapshotRow::Setting(missing) = &rows[1].record else { panic!("native setting") };
-                assert!(missing.clone().into_parts().1.is_none());
+                assert!(missing.clone().into_observation().unwrap().value_in_use.is_none());
                 assert!(missing.project().is_none());
                 assert_eq!(reader.io.native.queries.len(), 7);
                 assert!(

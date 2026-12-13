@@ -1,11 +1,11 @@
 use super::PostgresSettingsRead;
 use crate::SnapshotDraft as Snapshot;
-use crate::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{MeasurementScope, catalog::Setting, identity::DatabaseIdentity};
 use culprit_postgres_knowledge::settings::cohort::{
     PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit, PostgresSettingsContext,
 };
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn database() -> DatabaseIdentity {

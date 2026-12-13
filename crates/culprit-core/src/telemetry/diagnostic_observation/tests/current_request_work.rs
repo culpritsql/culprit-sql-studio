@@ -6,6 +6,7 @@ use super::{
     PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
 };
+use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{
     ActivityRequestFocus, CurrentRequestWorkProfile, DiagnosticCurrentRequestWorkRow, DiagnosticFocus,
     FocusedRecipeKind, FocusedRequestResult, RecipeSelector, analyze_diagnostic_current_request_work,

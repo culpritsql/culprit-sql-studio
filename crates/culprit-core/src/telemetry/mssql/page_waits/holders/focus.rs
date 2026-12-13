@@ -1,17 +1,12 @@
-use super::{MssqlPageTaskHolderPoint, PageTaskHolderObservation};
+use super::PageTaskHolderObservation;
 use crate::telemetry::{ActivityFrameEvidence, ActivityRequestFocus, SourceObservation};
 use crate::telemetry::{CollectionDescription, PageWaitObservation};
 use culprit_model::error::Result;
 use culprit_model::plan::digest;
-use culprit_model::{ActivityScopeBasis, ObservationBounds};
-use culprit_mssql::request_work::page_waits::MappedPageIdentity;
-use culprit_mssql::request_work::page_waits::MappedPageTarget;
 use culprit_mssql::request_work::page_waits::{
-    MssqlPageTaskWait, PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
-    writers::PageWriterTargetState,
+    MappedPageTarget, MssqlPageTaskWait, PageWaitAddress, focus::TaskSelection,
 };
-use culprit_protocol::NativeReadContext;
-use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream};
+use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -30,28 +25,32 @@ pub struct PageTaskHolderFocus {
 }
 
 impl PageTaskHolderFocus {
+    fn native_selection(&self) -> Option<TaskSelection<'_>> {
+        if !self.participant.is_valid()
+            || !TaskSelection::accepts_participant(&self.participant.source, self.participant.original.scope)
+        {
+            return None;
+        }
+        TaskSelection::new(
+            self.participant.request_origin(),
+            &self.page,
+            self.address,
+            &self.target,
+            &self.task,
+            &self.original_observed_until,
+        )
+    }
+
     pub fn is_valid(&self) -> bool {
-        self.participant.is_valid()
-            && self.participant.target.engine() == culprit_portable_roster::engine_ids::MSSQL
-            && self.participant.original.scope == ActivityScopeBasis::RequestDatabase
-            && self.participant.source == crate::source_id::SESSIONS
-            && matches!(self.participant.partition, SourcePartition::InstanceLocal { .. })
-            && self.participant.partition.is_qualified()
-            && self.participant.database_writable.is_some()
-            && self.page.is_valid()
-            && self.page.stream == TelemetryStream::OperationalSamples
-            && matches!(self.page.native_key, NativeRecordIdentity::Operational { .. })
-            && self.task.is_valid()
-            && self.address.matches_focused_target(&self.task.resource, &self.target)
-            && self.task.matches_activity_key(&self.participant.original.key)
-            && ObservationBounds::new(&self.participant.original_observed_at, &self.task.observed_at).is_some()
-            && ObservationBounds::new(&self.task.observed_at, &self.original_observed_until).is_some()
+        self.native_selection().is_some()
     }
 
     pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
+        self.native_selection().ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
+        self.encoded_key()
+    }
+
+    fn encoded_key(&self) -> Result<String> {
         serde_json::to_vec(&("page-task-holder-focus-v1", self))
             .map(|bytes| digest(&bytes))
             .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
@@ -65,8 +64,7 @@ impl PageTaskHolderFocus {
         row: &PageWaitObservation,
         reference: &DiagnosticEvidenceRef,
     ) -> bool {
-        self.is_valid()
-            && &self.page == reference
+        &self.page == reference
             && crate::telemetry::page_wait_fits_source(row, source)
             && source.target == self.participant.target
             && source.partition == self.participant.partition
@@ -86,94 +84,16 @@ impl PageTaskHolderFocus {
                 .snapshot_read_context()
                 .is_ok_and(|context| context.database_writable == self.participant.database_writable)
             && source.captured_range().is_ok_and(|range| range.scope_id == reference.source_scope_id)
-            && row.request.key == self.participant.original.key
-            && row.statement_identity.as_ref() == Some(&self.participant.statement_identity)
-            && row.task_wait.as_ref() == Some(&self.task)
-            && row.observed_until == self.original_observed_until
-            && row.observed_address == Some(self.address)
-            && row.target.as_ref() == Some(&self.target)
-            && matches!(&reference.native_key, NativeRecordIdentity::Operational { source, key }
-                if source == &row.source && row.key().is_ok_and(|expected| *key == expected))
+            && self.native_selection().is_some_and(|selected| selected.matches_page(row))
     }
 
     pub fn matches_activity_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
-        let Some(row) = frame.row(&self.participant.original.key) else { return false };
-        self.is_valid()
-            && frame.read_complete()
-            && frame.context().has_qualified_local_owner()
-            && frame.has_session_generation_authority(&self.participant.original.key.session)
-            && row
-                .reference
-                .is_some_and(|reference| self.participant.matches_parent(frame.source(), row.observation, reference))
+        self.is_valid() && frame.matches_page_activity(&self.participant)
     }
 
     pub fn accepts_observation(&self, context: &NativeReadContext, row: &PageTaskHolderObservation) -> bool {
-        let Some(bounds) = ObservationBounds::new(&context.observed_from, &context.observed_until) else {
-            return false;
-        };
-        self.is_valid()
-            && row.is_valid()
-            && context.has_qualified_local_owner()
-            && context.target == self.participant.target
-            && context.partition == self.participant.partition
-            && context.database_writable == self.participant.database_writable
-            && row.before.database_writable == context.database_writable
-            && row.after.database_writable == context.database_writable
-            && self.key().ok().as_deref() == Some(row.focus_key.as_str())
-            && bounds.contains(&row.observed_from)
-            && bounds.contains(&row.observed_until)
-            && ObservationBounds::new(&self.original_observed_until, &row.observed_from).is_some()
-            && self.matches_current_page(row)
-            && (row.target_state != PageWriterTargetState::ChangedTarget
-                || row.page.as_ref().and_then(|page| page.target.as_ref()).is_some_and(|target| {
-                    target.writer_target_key().ok().is_some_and(|key| Some(key) != self.target.writer_target_key().ok())
-                })
-                || row.final_target.as_ref().is_some_and(|check| {
-                    check
-                        .target
-                        .writer_target_key()
-                        .ok()
-                        .is_some_and(|key| Some(key) != self.target.writer_target_key().ok())
-                }))
-            && self.matches_current_task(row.after_task.as_ref(), &row.after)
-            && [&row.before, &row.after].into_iter().all(|point| {
-                point.holder.request.as_ref().is_none_or(|request| {
-                    self.participant
-                        .target
-                        .database()
-                        .is_some_and(|database| request.database_context_is_consistent(&database.database))
-                })
-            })
-    }
-
-    fn matches_current_page(&self, row: &PageTaskHolderObservation) -> bool {
-        let Some(page) = &row.page else {
-            return row.target_state != PageWriterTargetState::CurrentMapped;
-        };
-        page.request.key == self.participant.original.key
-            && self.participant.target.database().is_some_and(|database| page.fits_database_lookup(&database.database))
-            && culprit_mssql::request_work::page_waits::same_sql_server_page(&page.resource, &self.task.resource)
-            && page.observed_address == Some(self.address)
-            && (row.before.request != PageWaitRequestState::SameStatement
-                || page.request.statement_identity.as_ref() == Some(&self.participant.statement_identity))
-            && self.matches_current_task(page.task_wait.as_ref(), &row.before)
-            && (row.target_state != PageWriterTargetState::CurrentMapped
-                || page.resolution == PageWaitResolution::ObservedAtBothBounds
-                    && page.target.as_ref().and_then(|target| target.writer_target_key().ok())
-                        == self.target.writer_target_key().ok())
-    }
-
-    fn matches_current_task(&self, task: Option<&MssqlPageTaskWait>, point: &MssqlPageTaskHolderPoint) -> bool {
-        task.is_none_or(|task| {
-            task.matches_activity_key(&self.participant.original.key)
-                && (point.wait != PageWaitRelation::OriginalObserved
-                    || task.task_address == self.task.task_address
-                        && task.execution_context_id == self.task.execution_context_id
-                        && task.wait_type == self.task.wait_type
-                        && culprit_mssql::request_work::page_waits::same_sql_server_page(
-                            &task.resource,
-                            &self.task.resource,
-                        ))
+        self.native_selection().is_some_and(|selected| {
+            self.encoded_key().is_ok_and(|key| key == row.focus_key) && selected.accepts_observation(context, row)
         })
     }
 }

@@ -1,5 +1,6 @@
 //! Compose original pgwire participants with the authenticated host session and lock types.
-use super::{ActivityObservation, ActivitySessionContext, PostgresSessionContext, SessionNativeContext};
+use super::{ActivityObservation, ActivitySessionContext, SessionNativeContext};
+use culprit_postgres_knowledge::family::activity_point::BackendSample;
 pub fn bind_point(point: culprit_postgres_knowledge::family::activity_point::BackendPoint) -> ActivityObservation {
     bind_backend(point, |never| match never {})
 }
@@ -15,9 +16,8 @@ fn bind_backend<L>(
     >,
     lock: impl FnMut(L) -> crate::blocking::NativeLockEvidence,
 ) -> ActivityObservation {
-    let lifecycle = PostgresSessionContext::lifecycle(point.idle);
-    ActivityObservation::from_point(
-        point,
+    let lifecycle = BackendSample::lifecycle(point.idle);
+    point.map_native(
         |backend| {
             Some(Box::new(ActivitySessionContext {
                 lifecycle,
@@ -25,11 +25,7 @@ fn bind_backend<L>(
                 last_request_end_age_ms: None,
                 client_library: None,
                 client_process_id: None,
-                native: Some(Box::new(SessionNativeContext::Postgres(PostgresSessionContext {
-                    database_oid: backend.database_oid,
-                    database_name: backend.database_name,
-                    backend_type: backend.backend_type,
-                }))),
+                native: Some(Box::new(SessionNativeContext::Postgres(backend))),
             }))
         },
         lock,

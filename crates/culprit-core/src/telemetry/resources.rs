@@ -5,7 +5,7 @@ use culprit_model::error::Result;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::time::canonical_time;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
-use culprit_protocol::SampleHistoryHeader;
+use culprit_protocol::{SampleHistoryHeader, source_observation::SampleScope};
 #[cfg(test)]
 use {
     super::{ExportedRecord, TelemetryRecord},
@@ -121,7 +121,7 @@ impl ResourceSampleRecord {
     pub(super) fn record_id(&self, source: &CollectionDescription, capture: &CaptureIdentity) -> Result<String> {
         match &source.observation {
             SourceObservation::SampleHistory { header, scope: Some(scope) }
-                if scope.scoped_history(header).is_some_and(|history| history.capture_local()) =>
+                if scope.sample_proof(header).is_some_and(|history| history.capture_local()) =>
             {
                 // A captured view of an unknown historical member cannot identify a native execution.
                 source.scoped_id("readable-resource-observation-v1", &(capture, self.at()))

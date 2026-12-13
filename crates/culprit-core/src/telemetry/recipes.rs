@@ -1,34 +1,22 @@
 //! Source providers own one registration catalog. Common scheduling never interprets engine identity as support.
 #[cfg(test)]
-export_bindings!(FocusedRecipeKind, RecipeSelector, RecipeSubject, RecipeAdmission, RecipeDescriptor,);
+export_bindings!(FocusedRecipeKind, RecipeSelector,);
 
-use super::{
-    BuiltinRecipeSafety, CollectionRequest, Deserialize, RecipeCostReceipt, Serialize, SourceReadQuestion, TS,
-    TelemetryCollection,
-};
+use super::{CollectionRequest, Deserialize, Serialize, SourceReadQuestion, TS, TelemetryCollection};
+use super::{ReadWorkMetrics, RecipeCostScope};
 use crate::telemetry::valid_key;
-use culprit_model::identity::SharedResourceKind;
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
-use culprit_protocol::RecipePurpose;
-use culprit_protocol::{CollectionBudget, CollectionSubject};
+use culprit_protocol::recipes::RecipeSelection;
+use culprit_protocol::{CollectionSubject, RecipePurpose};
 
-pub const MAX_TELEMETRY_RECIPES: usize = 128;
-
-/// A selected provider declares one bounded, unambiguous native source per selector and subject.
-/// Empty means undeclared support and never authorizes a source from another provider's catalog.
-pub fn recipe_catalog_is_valid(recipes: &[RecipeDescriptor]) -> bool {
-    let mut ids = std::collections::BTreeSet::new();
-    recipes.len() <= MAX_TELEMETRY_RECIPES
-        && recipes.iter().enumerate().all(|(index, recipe)| {
-            recipe.is_valid()
-                && !matches!(recipe.selector, RecipeSelector::Collection(collection) if collection.is_local_output())
-                && ids.insert(&recipe.id)
-                && recipes[..index].iter().all(|before| {
-                    before.selector != recipe.selector
-                        || before.subjects.iter().all(|subject| !recipe.subjects.contains(subject))
-                })
-        })
-}
+pub type RecipeCostReceipt =
+    culprit_protocol::recipes::RecipeCostReceipt<RecipeSelector, RecipeCostScope, ReadWorkMetrics>;
+pub type RecipeAdmission = culprit_protocol::recipes::RecipeAdmission<RecipeSelector, RecipeCostScope, ReadWorkMetrics>;
+pub type RecipeDescriptor =
+    culprit_protocol::recipes::RecipeDescriptor<RecipeSelector, RecipeCostScope, ReadWorkMetrics>;
+pub type BuiltinRecipeSafety = culprit_protocol::recipes::BuiltinRecipeSafety<RecipeSelector>;
+pub type RecipeExecutionAdmission =
+    culprit_protocol::recipes::RecipeExecutionAdmission<RecipeSelector, RecipeCostScope, ReadWorkMetrics>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -104,78 +92,68 @@ impl RecipeSelector {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "resource", rename_all = "kebab-case")]
-pub enum RecipeSubject {
-    Database,
-    Shared(SharedResourceKind),
-}
+impl RecipeSelection for RecipeSelector {
+    type Request = CollectionRequest;
+    type Scope = RecipeCostScope;
+    type Work = ReadWorkMetrics;
 
-impl RecipeSubject {
-    pub fn accepts(&self, subject: &CollectionSubject) -> bool {
-        match (self, subject) {
-            (Self::Database, CollectionSubject::Database) => true,
-            (Self::Shared(expected), CollectionSubject::Shared { resource }) => *expected == resource.kind,
-            _ => false,
+    fn valid_selector(&self) -> bool {
+        self.is_valid()
+    }
+
+    fn is_local_output(&self) -> bool {
+        matches!(self, Self::Collection(collection) if collection.is_local_output())
+    }
+
+    fn selected_subject<'a>(&self, request: &'a CollectionRequest) -> Option<&'a CollectionSubject> {
+        self.matches(request).then_some(&request.subject)
+    }
+
+    fn permits_policy(&self, purpose: RecipePurpose) -> bool {
+        match purpose {
+            RecipePurpose::Baseline => matches!(self, Self::Collection(collection) if !collection.is_local_output()),
+            RecipePurpose::Investigation => {
+                !matches!(self, Self::Collection(_))
+                    || SourceReadQuestion::all().any(|question| question.selector() == *self)
+            }
         }
     }
-}
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(rename_all = "kebab-case")]
-pub enum RecipeAdmission {
-    /// Bounded rows, read-only SQL and a passing local fixture are not production work-cost qualification.
-    Unqualified,
-    /// Source-owned, versioned native safety policy. This is not measured CPU, grants or work-cost approval.
-    BuiltinSafety(Box<BuiltinRecipeSafety>),
-    /// Source-issued approval for one exact native context. Authentication and the selected source's pure
-    /// native-cost verifier are mandatory; structural receipt/accounting validity never grants native admission.
-    Measured(Box<RecipeCostReceipt>),
-}
-
-impl RecipeAdmission {
-    pub fn matches_component(&self, component: &culprit_model::ComponentVersion) -> bool {
-        match self {
-            Self::Unqualified => false,
-            Self::BuiltinSafety(policy) => policy.is_valid() && policy.component == *component,
-            Self::Measured(receipt) => receipt.is_valid() && receipt.component == *component,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct RecipeDescriptor {
-    pub id: String,
-    pub version: u32,
-    pub purpose: RecipePurpose,
-    pub selector: RecipeSelector,
-    pub subjects: Vec<RecipeSubject>,
-    /// The same source-owned clamp supplies native construction and this declared upper envelope.
-    pub budget: CollectionBudget,
-    /// An implementation declaration does not establish live product/version/permission availability.
-    pub admission: RecipeAdmission,
-}
-
-impl RecipeDescriptor {
-    pub fn is_valid(&self) -> bool {
-        valid_key(&self.id)
-            && self.version > 0
-            && self.selector.is_valid()
-            && !self.subjects.is_empty()
-            && self.subjects.len() <= 8
-            && self.subjects.iter().enumerate().all(|(index, subject)| !self.subjects[..index].contains(subject))
-            && self.budget.validate().is_ok()
-            && match &self.admission {
-                RecipeAdmission::Unqualified => true,
-                RecipeAdmission::BuiltinSafety(policy) => policy.matches_recipe(self),
-                RecipeAdmission::Measured(receipt) => receipt.matches_recipe(self),
+    fn accepts_execution(&self, scope: &RecipeCostScope) -> bool {
+        scope.is_valid()
+            && match scope {
+                RecipeCostScope::RecordedExecution(original) => {
+                    original.recorded_execution_selector().as_ref() == Some(self)
+                }
+                _ if scope.native_epoch().is_none() || !scope.partition().is_qualified() => false,
+                RecipeCostScope::Activity(_) => !matches!(self, Self::Collection(_)),
+                RecipeCostScope::SharedResource { .. } => self.permits_shared_execution(),
+                RecipeCostScope::NativeRead(execution) => self.matches_execution(execution),
             }
     }
 
-    pub fn accepts(&self, request: &CollectionRequest) -> bool {
-        self.is_valid()
-            && self.selector.matches(request)
-            && self.subjects.iter().any(|subject| subject.accepts(&request.subject))
+    fn measured_subject(&self, purpose: RecipePurpose, scope: &RecipeCostScope) -> Option<CollectionSubject> {
+        if !scope.is_valid() || scope.native_epoch().is_none() || !scope.partition().is_qualified() {
+            return None;
+        }
+        let accepted = match (purpose, scope) {
+            (RecipePurpose::Baseline, RecipeCostScope::NativeRead(_) | RecipeCostScope::SharedResource { .. }) => {
+                self.permits_policy(purpose)
+            }
+            (RecipePurpose::Baseline, _) => false,
+            (RecipePurpose::Investigation, RecipeCostScope::NativeRead(execution)) => self.matches_execution(execution),
+            (RecipePurpose::Investigation, _) => matches!(self,Self::Focused(kind) if kind.allows_cost_receipt()),
+        };
+        accepted.then(|| scope.subject())
+    }
+}
+
+impl RecipeSelector {
+    fn matches_execution(&self, execution: &super::SourceReadExecutionScope) -> bool {
+        SourceReadQuestion::all().any(|question| question.selector() == *self && execution.accepts_question(question))
+    }
+
+    pub(super) fn permits_shared_execution(&self) -> bool {
+        matches!(self, Self::Focused(FocusedRecipeKind::Mssql(kind)) if culprit_mssql::focused_recipe::permits_shared_execution(*kind))
     }
 }

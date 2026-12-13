@@ -1,11 +1,12 @@
 //! Observe, settle and present a single provider operation. Historical telemetry stays separate.
 use crate::ProbeRequest;
-use culprit_core::{ObservedProbeAttempt, ProviderAttempt, ProviderReadDisposition};
+use culprit_core::{ObservedProbeAttempt, ProviderAttempt};
 use culprit_model::Roster;
 use culprit_model::{
     ServerInfo,
     reports::provider_acquisition::{OriginalProbeResult, ProbeOutcome},
 };
+use culprit_protocol::provider_observation::ProviderReadDisposition;
 use std::{future::Future, pin::Pin};
 
 /// Scan options and the optional external query log used by file databases.

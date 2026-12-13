@@ -10,15 +10,7 @@ pub(super) async fn follow_up(route: RetainedRoute<'_>, context: FollowUpContext
     let FollowUpContext { outbox, input, policies, recovery, cancellation } = context;
     match route {
         RetainedRoute::VerifyParents => {
-            return if writers::verify_parents(
-                outbox,
-                &input.connection,
-                &input.source.observation,
-                recovery,
-                cancellation,
-            )
-            .await?
-            {
+            return if writers::verify_parents(outbox, &input.connection, &input.source, recovery, cancellation).await? {
                 Ok(FollowUp::Standard)
             } else {
                 Ok(FollowUp::WaitingForParent)
@@ -46,7 +38,7 @@ async fn attach_page_contexts(
     input: &DiagnosticInput,
     update: &mut DiagnosticUpdate,
 ) -> Result<()> {
-    let Some(result) = input.source.observation.focused_page_wait() else {
+    let Some(result) = input.source.focused_page_wait() else {
         return Ok(());
     };
     let original = outbox

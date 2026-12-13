@@ -1063,7 +1063,7 @@ async fn admission_preserves_the_original_route_of_each_probe_kind() {
         assert_eq!(attempt.acquisition().unwrap().route, Some(association));
         assert_eq!(
             attempt.acquisition().unwrap().native_disposition,
-            culprit_core::ProviderReadDisposition::NotStarted
+            culprit_protocol::provider_observation::ProviderReadDisposition::NotStarted
         );
         assert_eq!(attempt.into_result().unwrap(), 42);
         assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
@@ -1088,7 +1088,10 @@ async fn canceled_normal_probe_owner_cannot_claim_quiet_from_a_finished_reader_s
     reader.finish(SourceShutdown::Quiescent);
     drop(operation);
     let attempt = owner.finish::<()>(Err(CollectionStop::Cancelled.error()));
-    assert_eq!(attempt.acquisition().unwrap().native_disposition, culprit_core::ProviderReadDisposition::Unconfirmed);
+    assert_eq!(
+        attempt.acquisition().unwrap().native_disposition,
+        culprit_protocol::provider_observation::ProviderReadDisposition::Unconfirmed
+    );
     assert!(gate.is_closed());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert_eq!(
@@ -1140,7 +1143,10 @@ async fn successful_native_probe_value_is_retained_when_durable_finalization_fai
     std::fs::create_dir(ws.route_admission_path("pilot").join(".state.json.new")).unwrap();
     let attempt = owner.finish_call(Ok(operation.finish_call(Ok(42), SourceShutdown::Quiescent).await));
     assert_eq!(attempt.original().expect("materialized original result").as_ref().unwrap(), &42);
-    assert_eq!(attempt.acquisition().unwrap().native_disposition, culprit_core::ProviderReadDisposition::Quiescent);
+    assert_eq!(
+        attempt.acquisition().unwrap().native_disposition,
+        culprit_protocol::provider_observation::ProviderReadDisposition::Quiescent
+    );
     assert_eq!(attempt.acquisition().unwrap().original_failure, None);
     assert_eq!(
         attempt.acquisition().unwrap().finalization_failure.as_ref().unwrap().stop,

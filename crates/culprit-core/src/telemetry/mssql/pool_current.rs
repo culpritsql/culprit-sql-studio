@@ -1,11 +1,9 @@
 //! Current pool-native visibility and anchor membership. Neither a pool incarnation nor historical membership.
-use super::{CollectionDescription, Result, SnapshotDataset};
-use crate::telemetry::NativeDataset;
-use crate::telemetry::{SourceObservation, StateSnapshotDescription};
+use super::{CollectionDescription, Result};
+use crate::telemetry::SourceObservation;
 #[cfg(test)]
 use culprit_model::identity::SharedResourceKind;
 use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_wait_authority};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 mod native;
@@ -13,28 +11,6 @@ pub use native::MssqlPoolOperationalRead;
 pub(crate) use native::pool_accepts_operational;
 
 use culprit_mssql::resources::pool::MssqlPoolCurrentAuthority;
-pub(crate) fn pool_authority_matches_snapshot(
-    authority: &MssqlPoolCurrentAuthority,
-    snapshot: &StateSnapshotDescription,
-) -> bool {
-    snapshot.is_valid()
-        && snapshot.dataset == pool_dataset(authority)
-        && authority.matches_read(
-            &snapshot.sources,
-            snapshot.records,
-            &snapshot.observed_from,
-            &snapshot.observed_until,
-        )
-}
-
-fn pool_dataset(authority: &MssqlPoolCurrentAuthority) -> SnapshotDataset {
-    if authority.native.is_some() {
-        SnapshotDataset::Operational
-    } else {
-        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))
-    }
-}
-
 pub fn mssql_pool_current_authority(source: &CollectionDescription) -> Result<Option<&MssqlPoolCurrentAuthority>> {
     let SourceObservation::Snapshot {
         snapshot,
@@ -48,7 +24,7 @@ pub fn mssql_pool_current_authority(source: &CollectionDescription) -> Result<Op
         return Ok(None);
     };
     if !authority.matches_original(&source.target, &source.source, &source.partition, &source.continuity)
-        || !pool_authority_matches_snapshot(authority, snapshot)
+        || !authority.matches_snapshot(snapshot)
     {
         return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }

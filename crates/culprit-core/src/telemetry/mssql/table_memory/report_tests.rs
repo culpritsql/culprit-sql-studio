@@ -1,8 +1,5 @@
-use super::{
-    CollectionDescription, Result, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    table_memory_from_original,
-};
-use crate::telemetry::NativeDataset;
+use super::{CollectionDescription, Result, SourceObservation, table_memory_from_original};
+use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::{SourceContinuity, SourceState, StateSourceCoverage};
 use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},

@@ -23,7 +23,7 @@ pub async fn focused_grant_round_trip_keeps_exact_original_context_and_publicati
             fixture.reader().read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None).await.unwrap();
         crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
-        let (_, result) = source.observation.focused_request_memory_result().unwrap();
+        let (_, result) = source.focused_request_memory_result().unwrap();
         let grants = decoded_grants(&capture);
         assert_eq!(grants.len(), peers + 1);
         assert!(result.matches_observations(grants.iter().copied()));
@@ -131,7 +131,7 @@ pub async fn an_omitted_original_or_peer_preserves_the_frozen_roster_and_explici
         assert_eq!(capture.gaps().len(), 1);
         assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::MissingRows);
         assert_eq!(capture.gaps()[0].row_ordinal, Some((missing + 1) as u32));
-        let (snapshot, result) = capture.source().observation.focused_request_memory_result().unwrap();
+        let (snapshot, result) = capture.source().focused_request_memory_result().unwrap();
         assert_eq!(snapshot.records, 4);
         assert_eq!(snapshot.sources[0].state, culprit_model::SourceState::Collected);
         assert_eq!(result.peers.len(), 3);

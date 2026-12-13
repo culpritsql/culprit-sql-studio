@@ -148,10 +148,9 @@ fn bind_row(
             };
             Ok((source.into(), record))
         }
-        PageRow::Setting(row) => Ok((
-            "pg_settings".into(),
-            TelemetryRecord::Setting(SettingObservation::from_family_setting(row.clone(), None)?),
-        )),
+        PageRow::Setting(row) => {
+            Ok(("pg_settings".into(), TelemetryRecord::Setting(row.clone().into_observation(None)?)))
+        }
         PageRow::CatalogCounters(source, row) => Ok((
             (*source).into(),
             TelemetryRecord::Operational(Observation::sample(

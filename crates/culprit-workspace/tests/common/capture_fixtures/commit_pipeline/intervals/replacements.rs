@@ -3,7 +3,7 @@ use super::{
     CommitPipelineFixture, CommitPipelineIntervalCase, CommitPipelineOriginalFixture, SourceObservation, bounds,
     commit_pipeline_interval_fixture, duplicate,
 };
-use culprit_core::MAX_COMMIT_PIPELINE_FACTS;
+use culprit_protocol::reports::commit_pipeline::MAX_COMMIT_PIPELINE_FACTS;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 enum Change {

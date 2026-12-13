@@ -1,6 +1,7 @@
 use super::*;
 use culprit_model::identity::SharedResourceKind;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},

@@ -1,7 +1,9 @@
-use super::{ActivityKey, ActivitySessionContext, PostgresSessionContext, SessionNativeContext};
+use super::{ActivityKey, ActivitySessionContext, SessionNativeContext};
+use crate::telemetry::CapturedActivity;
 use culprit_model::NativeActivityIdentity;
 use culprit_model::identity::SessionLifecycle;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
+use culprit_postgres_knowledge::family::activity_point::BackendSample;
 
 fn fixture_context(native: SessionNativeContext, idle: bool) -> (ActivityKey, ActivitySessionContext) {
     let postgres = matches!(native, SessionNativeContext::Postgres(_));
@@ -28,8 +30,8 @@ fn fixture_context(native: SessionNativeContext, idle: bool) -> (ActivityKey, Ac
         },
     )
 }
-fn postgres() -> PostgresSessionContext {
-    PostgresSessionContext {
+fn postgres() -> BackendSample {
+    BackendSample {
         database_oid: Some("42".into()),
         database_name: Some("db".into()),
         backend_type: Some("client backend".into()),

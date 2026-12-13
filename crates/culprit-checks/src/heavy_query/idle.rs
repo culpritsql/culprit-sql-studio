@@ -286,7 +286,10 @@ pub trait ExaminedWait: culprit_model::waits::RecordedWait {
     fn native_label(&self) -> Option<&str>;
 }
 
-impl ExaminedWait for culprit_model::waits::WaitStat {
+impl<C> ExaminedWait for culprit_model::waits::WaitStat<C>
+where
+    culprit_model::waits::WaitStat<C>: culprit_model::waits::RecordedWait,
+{
     fn native_label(&self) -> Option<&str> {
         self.wait_type.as_deref()
     }

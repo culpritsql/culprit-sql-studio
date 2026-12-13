@@ -3,6 +3,7 @@ use super::{
     ActivityBlockingStatus, ActivityScopeBasis, DiagnosticLifecycle, TelemetryRecord, actor, frame, lock_wait_actor,
     observe,
 };
+use crate::telemetry::CapturedActivity;
 use crate::telemetry::{ActivityFrameEvidence, ActivityFrameRow, ActivitySessionContext};
 use culprit_model::identity::SessionLifecycle;
 use culprit_protocol::ActivityWaitOwner;

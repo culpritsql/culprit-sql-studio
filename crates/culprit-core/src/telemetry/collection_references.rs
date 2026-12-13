@@ -78,8 +78,7 @@ impl ObservationReferences {
     }
 
     fn grants_complete(&self, source: Option<&CollectionDescription>) -> bool {
-        let Some((snapshot, result)) = source.and_then(|source| source.observation.focused_request_memory_result())
-        else {
+        let Some((snapshot, result)) = source.and_then(|source| source.focused_request_memory_result()) else {
             return true;
         };
         result.point().is_some_and(|point| self.memory.complete(&point, snapshot.records))
@@ -120,7 +119,7 @@ impl ObservationReferences {
             && self.diagnostics_complete(source)
             && self.grants_complete(source)
             && source
-                .and_then(|source| source.observation.focused_compilation_admission())
+                .and_then(|source| source.focused_compilation_admission())
                 .is_none_or(|result| result.matches_participants(&self.compiler_admission));
         let observation = source.map(|source| &source.observation);
         let sources =

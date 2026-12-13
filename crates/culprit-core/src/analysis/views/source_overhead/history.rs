@@ -1,24 +1,25 @@
 //! Historical acquisition summaries are reworded without joining any current database/workload identity.
 use crate::{
     HistoricalSourceOverhead, MAX_RECORDED_SOURCE_ACQUISITIONS, RecordedSourceAcquisition, SnapshotDraft as Snapshot,
-    source_acquisition_positions,
+    source_acquisition::original_acquisitions,
 };
 use culprit_model::{i18n::MessageValue, message};
 
 pub(super) fn explain(snapshot: &Snapshot) -> Vec<HistoricalSourceOverhead> {
-    let originals = snapshot.source_acquisitions_vec();
-    let positions = source_acquisition_positions(&originals);
-    let count = positions.len();
-    let mut reports = positions
+    let originals = original_acquisitions(snapshot.source_acquisitions());
+    let count = originals.len();
+    let mut reports = originals
         .into_iter()
         .take(MAX_RECORDED_SOURCE_ACQUISITIONS)
-        .map(|position| {
-            let Ok(position) = position else { return invalid() };
-            match &originals[position] {
+        .map(|record| {
+            let Ok(record) = record else { return invalid() };
+            match record {
                 RecordedSourceAcquisition::Unavailable { reason } => {
                     HistoricalSourceOverhead::Unavailable { reason: reason.render() }
                 }
-                RecordedSourceAcquisition::Captured { original } if original.is_saveable() => {
+                RecordedSourceAcquisition::Captured { original }
+                    if original.seal == crate::SourceAcquisitionSeal::Sealed =>
+                {
                     crate::analysis::source_overhead::explain_recorded(original)
                         .map(|report| HistoricalSourceOverhead::Available {
                             manifest_sha256: original.manifest_sha256.clone(),

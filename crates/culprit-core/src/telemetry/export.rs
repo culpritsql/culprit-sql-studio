@@ -6,10 +6,10 @@ use super::{
     require_rule, unscoped_operational_row_fits,
 };
 use crate::telemetry::NativeDataset;
-use crate::telemetry::RuntimeMeasurementExt;
 use crate::telemetry::WaitCounterBinding;
 use culprit_model::locate_error;
 use culprit_model::{plan::DefinitionPayload, time::canonical_time};
+use culprit_mssql::query_store::page_server_reads::matches_declaration;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{IncidentDatabaseSelector, TelemetryStream};
 
@@ -110,7 +110,7 @@ impl TelemetryRecord {
                     source.observation.accepts_snapshot_record(TelemetryStream::SettingObservations, &row.source),
                     || locate_error!(invalid_page(), "telemetry.export.setting_stream_and_source_match"),
                 )?;
-                require_rule(row.fits_source(source), || {
+                require_rule(source.accepts_setting(row), || {
                     locate_error!(invalid_page(), "telemetry.export.setting_matches_source")
                 })?;
             }
@@ -127,7 +127,7 @@ impl TelemetryRecord {
                 require_rule(source.accepts_measurement(&row.key), || {
                     locate_error!(invalid_page(), "telemetry.export.runtime_measurement_matches")
                 })?;
-                require_rule(row.page_server_reads_match_source(source), || {
+                require_rule(matches_declaration(row, source.query_history()), || {
                     locate_error!(invalid_page(), "telemetry.export.runtime_page_reads_match")
                 })?;
             }
@@ -137,7 +137,7 @@ impl TelemetryRecord {
                 })?;
             }
             Self::CollectorConnection(row) => {
-                require_rule(row.fits_source(source), || {
+                require_rule(source.accepts_connection_attempt(row), || {
                     locate_error!(invalid_page(), "telemetry.export.collector_connection_matches_source")
                 })?;
             }
@@ -201,7 +201,7 @@ fn validate_activity(row: &ActivityObservation, source: &CollectionDescription) 
     require_rule(source.observation.activity().is_some(), || {
         locate_error!(invalid_page(), "telemetry.export.activity_source_present")
     })?;
-    require_rule(row.native_locks_fit_source(source), || {
+    require_rule(source.accepts_activity_locks(row), || {
         locate_error!(invalid_page(), "telemetry.export.activity_locks_match_source")
     })?;
     match &source.observation {
@@ -222,7 +222,7 @@ fn validate_activity(row: &ActivityObservation, source: &CollectionDescription) 
             return Err(locate_error!(invalid_page(), "telemetry.export.activity_source_shape_supported"));
         }
     }
-    require_rule(row.fits_source_scope(source), || {
+    require_rule(source.accepts_activity_scope(row), || {
         locate_error!(invalid_page(), "telemetry.export.activity_row_matches_scope")
     })?;
     Ok(())

@@ -1,7 +1,7 @@
 import type { IndexStat } from "../gen/IndexStat";
 import { partial } from "./fixtures";
 import { healthReportFixture, nativeSection } from "./health-report";
-import type { IndexConfigurationReport } from "../gen/IndexConfigurationReport";
+import type { IndexConfigurationReport } from "../views/mssql/reports";
 import { t } from "../lib/i18n";
 
 /** Presentation-only values; the original Rust interpreter owns evidence admission. */

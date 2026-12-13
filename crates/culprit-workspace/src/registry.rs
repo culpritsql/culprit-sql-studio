@@ -319,7 +319,7 @@ mod tests {
             match registration(engine.clone()) {
                 Ok(registration) => {
                     assert!(!sources(engine.clone()).is_empty(), "{engine:?} has no sources");
-                    assert!(culprit_core::telemetry::recipe_catalog_is_valid(registration.telemetry_recipes()));
+                    assert!(culprit_protocol::recipes::recipe_catalog_is_valid(registration.telemetry_recipes()));
                     #[cfg(feature = "mssql")]
                     if engine == engine_ids::MSSQL {
                         assert_eq!(registration.telemetry_recipes(), mssql::recipes::declarations());

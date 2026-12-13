@@ -97,7 +97,7 @@ mod tests {
                 open_transactions: None,
                 session_counters: ActivityCounters::default(),
                 request_counters: Some(ActivityCounters::default()),
-                session: None,
+                session_context: None,
                 key: ActivityKey {
                     session: NativeActivityIdentity { id: session_id.into(), generation: session_generation.into() },
                     request: Some(NativeActivityIdentity {

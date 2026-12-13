@@ -14,6 +14,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::RecipeQualificationGap;
+use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, NativeSourceReadScope, SourceShutdown, TelemetryStream,
 };

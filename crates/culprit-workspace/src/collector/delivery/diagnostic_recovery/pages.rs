@@ -21,7 +21,7 @@ pub(super) async fn authenticate(
             let rows = input_rows(&original)?;
             let activity = activity_rows(&rows)?;
             let frame = ActivityFrameEvidence::new(source, &activity, true)?;
-            focus.verify_page_population_frame(source, &frame, context, requests, intent)?;
+            frame.verify_page_population_frame(focus, context, requests, intent)?;
         }
     }
     Ok(())

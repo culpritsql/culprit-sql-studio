@@ -21,10 +21,39 @@ pub fn validates_scope_header(
     records == 1 && database_writable.is_some() && database_writable == participant_writable
 }
 
-pub struct WriterRequest {
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct PageWaitWriterRequest {
     pub parent: DiagnosticEvidenceRef,
     pub key: ActivityKey,
     pub statement_identity: NativeIdentity,
+}
+
+impl PageWaitWriterRequest {
+    /// The original waiter may itself be selected. A second participant needs a
+    /// separate row in that same frame, with its own request and statement.
+    pub(super) fn valid_roster(
+        waiter: &DiagnosticEvidenceRef,
+        origin: culprit_protocol::request_work::RequestOrigin<'_>,
+        candidates: &[Self],
+    ) -> bool {
+        let mut keys = BTreeSet::new();
+        let other_rows = candidates.iter().map(|candidate| &candidate.parent).filter(|parent| *parent != waiter);
+        (1..=MAX_PAGE_WAIT_WRITER_CANDIDATES).contains(&candidates.len())
+            && matches!(&waiter.native_key, culprit_protocol::NativeRecordIdentity::Activity(key) if key == origin.actor)
+            && DiagnosticEvidenceRef::are_distinct(std::iter::once(waiter).chain(other_rows))
+            && candidates.iter().all(|candidate| {
+                candidate.parent.capture == waiter.capture
+                    && matches!(&candidate.parent.native_key, culprit_protocol::NativeRecordIdentity::Activity(key) if key == &candidate.key)
+                    && candidate.key.request.is_some()
+                    && candidate.statement_identity.is_valid()
+                    && keys.insert(&candidate.key)
+                    && (&candidate.key != origin.actor
+                        || candidate.parent == *waiter && &candidate.statement_identity == origin.statement_identity)
+            })
+    }
 }
 
 pub struct WriterLookup {
@@ -32,7 +61,7 @@ pub struct WriterLookup {
     pub address: PageWaitAddress,
     pub target: Box<MappedPageTarget>,
     pub key: String,
-    pub candidates: Vec<WriterRequest>,
+    pub candidates: Vec<PageWaitWriterRequest>,
 }
 
 pub type NativeWriterObservation = PageWaitWriterObservation<crate::activity::MssqlActivityPoint>;
@@ -236,7 +265,7 @@ mod tests {
             open_transactions: None,
             session_counters: ActivityCounters::default(),
             request_counters: Some(ActivityCounters::default()),
-            session: None,
+            session_context: None,
             key: ActivityKey {
                 session: NativeActivityIdentity { id: "51".into(), generation: "2026-01-01T00:00:00Z".into() },
                 request: Some(NativeActivityIdentity { id: "0".into(), generation: "2026-01-01T00:00:01Z".into() }),

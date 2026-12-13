@@ -29,7 +29,7 @@ impl ReplicationIncident {
         row: &ReplicationObservation,
     ) -> Option<OriginalObservationVerdict> {
         self.purged_gtid_subject()?;
-        let family = ProviderIncidentSource::classify(source)?;
+        let (family, _) = ProviderIncidentSource::classify(source)?;
         if family != ProviderIncidentSource::MysqlChannels
             || Self::from_record(family, source, row).as_ref() != Some(self)
         {

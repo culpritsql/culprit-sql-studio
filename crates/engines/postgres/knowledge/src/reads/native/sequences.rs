@@ -12,7 +12,7 @@ pub fn decode(row: &Row) -> Result<NativeCatalogCounters> {
     let properties = source.properties;
     let catalog = NativeCatalogDefinition {
         identity: identity.clone(),
-        object_type: "sequence".into(),
+        object_type: crate::catalog_scan::SEQUENCE_OBJECT.into(),
         properties,
         definition: None,
         predicate: None,
@@ -23,7 +23,7 @@ pub fn decode(row: &Row) -> Result<NativeCatalogCounters> {
         identity,
         scope: MeasurementScope::Database,
         counters: vec![],
-        properties: BTreeMap::from([("native_source".into(), "pg_sequences".into())]),
+        properties: BTreeMap::from([("native_source".into(), crate::catalog_scan::SEQUENCES_SOURCE.into())]),
     };
     let reading = NativeCatalogCounters { catalog, counters };
     if !reading.is_valid() {

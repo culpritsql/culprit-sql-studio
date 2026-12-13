@@ -5,21 +5,14 @@ use culprit_mssql::agent_jobs::AgentRowRef;
 use culprit_mssql::agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE;
 use culprit_mssql::agent_jobs::MssqlAgentJobsMetadata;
 
-pub(crate) fn agent_metadata_matches_snapshot(
-    metadata: &MssqlAgentJobsMetadata,
-    snapshot: &StateSnapshotDescription,
-) -> bool {
-    snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::Jobs
-        && metadata.matches_sources(snapshot.records, &snapshot.sources)
-}
-
 pub(crate) fn agent_metadata_matches_source(
     metadata: &MssqlAgentJobsMetadata,
     source: &CollectionDescription,
     snapshot: &StateSnapshotDescription,
 ) -> bool {
-    agent_metadata_matches_snapshot(metadata, snapshot)
+    snapshot.is_valid()
+        && snapshot.dataset == SnapshotDataset::Jobs
+        && metadata.matches_sources(snapshot.records, &snapshot.sources)
         && source.source == MSSQL_AGENT_JOBS_SOURCE
         && metadata.matches_partition(&source.target, &source.partition)
 }

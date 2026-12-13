@@ -1,7 +1,8 @@
 use super::*;
-use culprit_core::{ProviderReadDisposition, ProviderReadKind, ProviderReadObservation};
+use culprit_core::{ProviderReadKind, ProviderReadObservation};
 use culprit_model::t;
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::provider_observation::ProviderReadDisposition;
 use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 fn report(readers: usize, complete: bool) -> ProviderAcquisitionReport {
     let owner =

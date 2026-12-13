@@ -6,7 +6,10 @@ use crate::{
 use culprit_model::{ActivityKey, ActivityScopeBasis, GrammarProfile, Result};
 use culprit_protocol::{
     CollectionStop, NativeRow, Session,
-    activity::{ActivityDetailStatus, ActivityFrameParticipant, ActivityPoint, ActivityWaitOwner, LockWait},
+    activity::{
+        ActivityDetailStatus, ActivityFrameParticipant, ActivityLock, ActivityPoint, ActivitySessionContext,
+        ActivityWaitOwner, LockWait, NativeSessionDetails,
+    },
 };
 use family_knowledge::{
     activity::{self, ActivityRow},
@@ -15,23 +18,50 @@ use family_knowledge::{
 use std::{collections::BTreeSet, future::Future};
 
 pub type BackendPoint = ActivityPoint<BackendSample, PostgresLockPoint>;
+/// Extract an original backend from a captured family session without accepting a foreign arm.
+pub trait CapturedBackend: NativeSessionDetails {
+    fn as_backend(&self) -> Option<&BackendSample>;
+}
+
 impl TransactionActor for BackendPoint {
     fn transaction_witness(&self) -> Option<ActorWitness<'_>> {
-        (self.is_valid()
-            && self.has_session_generation_authority()
-            && matches!(self.scope, ActivityScopeBasis::SessionDatabase | ActivityScopeBasis::RequestDatabase))
-        .then_some(ActorWitness {
-            key: &self.key,
-            database_oid: self.session.database_oid.as_deref(),
-            backend_type: self.session.backend_type.as_deref(),
-            idle: self.idle,
-            statement_available: self.statement.is_available(),
-        })
+        (self.is_valid() && self.has_session_generation_authority()).then_some(())?;
+        transaction_witness(self, &self.session_context)
     }
+
     fn transaction_database_matches(&self, database: &str) -> bool {
-        self.scope != ActivityScopeBasis::RequestDatabase
-            || self.database.as_deref().is_none_or(|name| name == database)
+        self.database_context_is_consistent(database)
     }
+}
+
+impl<N: CapturedBackend, L: ActivityLock> TransactionActor
+    for ActivityPoint<Option<Box<ActivitySessionContext<N>>>, L>
+{
+    fn transaction_witness(&self) -> Option<ActorWitness<'_>> {
+        if !self.is_valid() || !self.has_session_generation_authority_for_profile(&culprit_postgres_portable::PROFILE) {
+            return None;
+        }
+        transaction_witness(self, self.session_context.as_deref()?.native.as_deref()?.as_backend()?)
+    }
+
+    fn transaction_database_matches(&self, database: &str) -> bool {
+        self.database_context_is_consistent(database)
+    }
+}
+
+fn transaction_witness<'a, S, L>(
+    point: &'a ActivityPoint<S, L>,
+    backend: &'a BackendSample,
+) -> Option<ActorWitness<'a>> {
+    matches!(point.scope, ActivityScopeBasis::SessionDatabase | ActivityScopeBasis::RequestDatabase).then_some(
+        ActorWitness {
+            key: &point.key,
+            database_oid: backend.database_oid.as_deref(),
+            backend_type: backend.backend_type.as_deref(),
+            idle: point.idle,
+            statement_available: point.statement.is_available(),
+        },
+    )
 }
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()

@@ -3,7 +3,7 @@
 #[cfg(test)]
 export_bindings!(MssqlPoolOperationalRead,);
 
-use super::{CollectionDescription, mssql_pool_current_authority, pool_authority_matches_snapshot};
+use super::{CollectionDescription, mssql_pool_current_authority};
 use crate::telemetry::StateSnapshotDescription;
 use culprit_model::ObservationBounds;
 use culprit_mssql::resources::pool::MssqlPoolCurrentAuthority;
@@ -20,7 +20,7 @@ pub(crate) fn pool_accepts_operational(
     let Some(native) = authority.native.as_deref() else {
         return false;
     };
-    if native.before.observed().is_none() || !pool_authority_matches_snapshot(authority, snapshot) || !row.is_valid() {
+    if native.before.observed().is_none() || !authority.matches_snapshot(snapshot) || !row.is_valid() {
         return false;
     }
     match (&row.body, row.source.as_str()) {

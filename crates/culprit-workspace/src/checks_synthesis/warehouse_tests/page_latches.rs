@@ -8,6 +8,7 @@
 //! 7. Resolved contention before enrichment/publication and cross-provider wait boundaries (PG, MySQL, Yugabyte).
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution,
     writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterRelation},
@@ -349,14 +350,11 @@ async fn synthesize_focused_page(
     };
     let snapshot = StateSnapshotDescription {
         dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-        observed_from: "2020-01-01T12:00:00.200000000Z".into(),
-        observed_until: "2020-01-01T12:00:00.900000000Z".into(),
+        observed_from: page.observed_from.clone(),
+        observed_until: page.observed_until.clone(),
         records: 1,
-        sources: vec![StateSourceCoverage::observed(
-            page.source.clone(),
-            1,
-            page.resolution == PageWaitResolution::ObservedAtBothBounds,
-        )],
+        // A matched recheck observes one request, never the entire target population.
+        sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
     };
     let focused_source = CollectionDescription {
         target: act_source.target.clone(),
@@ -381,6 +379,7 @@ async fn synthesize_focused_page(
             })),
         },
     };
+    assert!(focused_source.partition_is_consistent());
     let page_key = page.key().unwrap();
     let page_rec = TelemetryRecord::Operational(culprit_core::Observation::sample(
         page.source.clone(),

@@ -6,7 +6,7 @@ use crate::row::{boolean, integer, invalid_data, optional_counter, optional_text
 use crate::sql_time::native_time;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeActivityIdentity, ResolvedEngine, Result};
-use culprit_protocol::activity::{ActivityCounters, ActivityFrameParticipant, ActivityWait};
+use culprit_protocol::activity::{ActivityCounters, ActivityWait};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner, UnknownWaitOwner};
 
 pub use crate::activity::reads::fields::{age, value};
@@ -76,7 +76,7 @@ fn record_using(
     };
     let session_context = super::session_context::decode(row, &key, idle, no_current_request)?.map(Box::new);
     let mut observation = MssqlActivityPoint {
-        session: session_context,
+        session_context,
         waiting_on_lock,
         blocking_status: ActivityBlockingStatus::Known,
         key,

@@ -29,7 +29,7 @@ pub fn unavailable(reason: &Message) -> IndexedViewsReport {
     report(source, Some(false), Vec::new(), 0)
 }
 
-pub fn render(
+fn render(
     indexes: &[MssqlIndexSnapshot],
     source: SourceOutcome,
     read_complete: Option<bool>,
@@ -38,7 +38,7 @@ pub fn render(
     render_entries(&rows, source, read_complete)
 }
 
-pub fn render_entries(
+pub(in crate::catalog) fn render_entries(
     indexes: &[(&MssqlIndexSnapshot, Option<&str>)],
     source: SourceOutcome,
     read_complete: Option<bool>,
@@ -122,7 +122,29 @@ fn entry(index: &MssqlIndexSnapshot, reference: Option<&str>) -> Result<IndexedV
     })
 }
 
-pub fn render_snapshot(
+pub fn current(
+    engine: &culprit_model::EngineId,
+    sources: &[SourceOutcome],
+    catalog: &super::MssqlIndexedViewCatalog,
+) -> Result<IndexedViewsReport> {
+    let mut matched =
+        sources.iter().filter(|source| source.source == crate::catalog::capture::CatalogRead::Indexes.source());
+    if engine != &crate::ID
+        || !catalog.is_valid()
+        || matched.next() != Some(&catalog.source)
+        || matched.next().is_some()
+    {
+        return Err(locate_error!(invalid()));
+    }
+    render_snapshot(
+        &catalog.indexes,
+        catalog.source.clone(),
+        catalog.retained_index_rows,
+        catalog.parent_prefix_complete,
+    )
+}
+
+fn render_snapshot(
     indexes: &[MssqlIndexSnapshot],
     source: SourceOutcome,
     retained_index_rows: Option<u32>,
@@ -138,11 +160,14 @@ pub fn render_snapshot(
     Ok(report)
 }
 
-pub fn partial_message() -> Message {
+pub const CAPTURE: crate::catalog::interpretation::CatalogSource<'static> =
+    crate::catalog::interpretation::CatalogSource::Capture { partial: partial_message, error: source_error_message };
+
+fn partial_message() -> Message {
     message!("view.indexed_views.partial")
 }
 
-pub fn source_error_message(code: ErrorCode) -> Message {
+fn source_error_message(code: ErrorCode) -> Message {
     message!(
         "view.indexed_views.source_error",
         reason = culprit_model::i18n::MessageValue::keyword(match code {

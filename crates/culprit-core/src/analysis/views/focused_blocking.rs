@@ -73,7 +73,7 @@ fn focused_membership<'a>(
         && result.accepts_frame(frame)
     {
         Ok((snapshot, result))
-    } else if let Some((snapshot, _, result)) = source.observation.metadata_lock_context()
+    } else if let Some((snapshot, _, result)) = source.metadata_lock_context()
         && result.accepts_frame(frame)
     {
         Ok((snapshot, &result.request))

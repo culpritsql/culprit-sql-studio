@@ -179,7 +179,7 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: 0,
-                sources: vec![StateSourceCoverage::collected("page wait targets".into(), 0)],
+                sources: vec![StateSourceCoverage::observed("page wait targets".into(), 0, false)],
             },
             culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                 result: Box::new(result),
@@ -219,6 +219,7 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
     let reopened = culprit_evidence::delivery::recovery::reopen(&store, &archived.manifest().range_id).await.unwrap();
     let retained = reopened.manifest().investigation.as_ref().unwrap();
     let SourceObservation::Snapshot {
+        snapshot,
         scope:
             Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                 result,
@@ -229,6 +230,9 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
     else {
         panic!()
     };
+    assert_eq!(snapshot.records, 0);
+    assert!(!snapshot.sources[0].complete_scope);
+    assert_eq!(result.request, PageWaitRequestState::Missing);
     assert_eq!(retained.reconstruct(&result.focus.clone().into()).unwrap().key().unwrap(), intent.key().unwrap());
     let mut wrong_source = reopened.manifest().clone();
     wrong_source.source.target = culprit_model::DatabaseIdentity::server(

@@ -3,13 +3,12 @@
 use super::*;
 use crate::presentation::query_history::{self, Fragment};
 use crate::reports::mssql::IndexedViewsReport;
+use crate::reports::mssql::PerformanceCounterReport;
 use crate::reports::mssql::TableMemoryReport;
 use crate::reports::mssql::{CdcReport, ChangeFeedReport};
 use crate::reports::mssql::{InstanceResourceReport, PoolSettingsReport};
 use culprit_check_kit::replication::MemberReportView;
-use culprit_core::{
-    HistoricalSourceOverhead, IndexConfigurationReport, PerformanceCounterReport, ProviderAcquisitionReport, SectionSet,
-};
+use culprit_core::{HistoricalSourceOverhead, IndexConfigurationReport, ProviderAcquisitionReport, SectionSet};
 use culprit_model::presentation::section::markdown_text_block;
 use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport;
 

@@ -2,6 +2,7 @@ use super::{
     CurrentExecutionPrerequisite, NativeQueryIdentity, TelemetryRecord, cleanup_attention,
     retains_query_compilation_record,
 };
+use crate::telemetry::CapturedActivity;
 use crate::telemetry::mssql::worker_starvation;
 use crate::telemetry::source_read::{basis_is_activity, basis_is_operational};
 use crate::telemetry::{
@@ -13,6 +14,7 @@ use culprit_model::error::Result;
 use culprit_model::i18n::Message;
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
+use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_mssql::{
     plan_cache::runtime::CachedStatementContext,
     query_store::identity::{query_store_query_identity_is_complete, same_query_incarnation},
@@ -184,10 +186,7 @@ impl MssqlPrerequisite {
                     && proof.observation.capture != basis.capture
             }
             Self::ObservedClientOutputWait { request } => {
-                target.engine() == crate::engines::admission_ids::MSSQL
-                    && basis_is_activity(basis)
-                    && request.parent == *basis
-                    && request.target == *target
+                basis_is_activity(basis) && request.parent == *basis && request.target == *target
             }
             Self::ObservedQueryHistoryFailure { .. } => {
                 basis.stream == TelemetryStream::QueryRuntime
@@ -248,11 +247,9 @@ impl MssqlPrerequisite {
             Self::CompilationAdmission { report } => report,
             _ => return false,
         };
-        let (Ok(original), Some(result), TelemetryRecord::Activity(actor)) = (
-            original_source.activity_read_context(),
-            source.observation.focused_compilation_admission(),
-            &original_row.record,
-        ) else {
+        let (Ok(original), Some(result), TelemetryRecord::Activity(actor)) =
+            (original_source.activity_read_context(), source.focused_compilation_admission(), &original_row.record)
+        else {
             return false;
         };
         let Ok(execution) = SourceReadExecutionScope::from_context(focus.question, &original) else { return false };

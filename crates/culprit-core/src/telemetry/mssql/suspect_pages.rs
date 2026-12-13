@@ -1,7 +1,7 @@
 //! Editable native page history is a retained snapshot, never a current integrity assessment or event feed.
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
+use crate::telemetry::CapturedOperationalRead;
 use crate::telemetry::NativeDataset;
-use crate::telemetry::{CapturedOperationalRead, StateSnapshotDescription};
 use crate::{Observation, ObservationBody, observation::DeclaredSample};
 use culprit_mssql::suspect_pages::{READ, SuspectPageSample, SuspectPagesRead, SuspectPagesScope};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -40,11 +40,6 @@ pub(crate) fn retained_suspect_pages_from_captured(read: &CapturedOperationalRea
 }
 
 /// The current selected native ID and process are acquisition provenance, not the history row's incarnation.
-pub fn suspect_pages_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
-    snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::SuspectPages))
-        && culprit_mssql::suspect_pages::valid_coverage(snapshot.records, &snapshot.sources)
-}
 
 pub(crate) fn selected_description(
     source: &CollectionDescription,

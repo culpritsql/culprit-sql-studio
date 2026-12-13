@@ -1,7 +1,8 @@
 use super::PostgresSubtransactionCache;
-use crate::telemetry::{ActivitySessionContext, PostgresSessionContext, SessionNativeContext};
+use crate::telemetry::{ActivitySessionContext, SessionNativeContext};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
+use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use culprit_postgres_knowledge::transaction_metadata::{PostgresSlruCounters, PostgresSlruKind};
 pub(in crate::telemetry) fn cache(count: Option<u32>, overflow: Option<bool>) -> PostgresSubtransactionCache {
     let mut actor = crate::telemetry::activity::tests::request("42");
@@ -13,12 +14,12 @@ pub(in crate::telemetry) fn cache(count: Option<u32>, overflow: Option<bool>) ->
     actor.database = Some("db".into());
     actor.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     actor.session_context = Some(Box::new(ActivitySessionContext {
-        lifecycle: PostgresSessionContext::lifecycle(false),
+        lifecycle: BackendSample::lifecycle(false),
         login_age_ms: None,
         last_request_end_age_ms: None,
         client_library: None,
         client_process_id: None,
-        native: Some(Box::new(SessionNativeContext::Postgres(PostgresSessionContext {
+        native: Some(Box::new(SessionNativeContext::Postgres(BackendSample {
             database_oid: Some("42".into()),
             database_name: Some("db".into()),
             backend_type: Some("client backend".into()),

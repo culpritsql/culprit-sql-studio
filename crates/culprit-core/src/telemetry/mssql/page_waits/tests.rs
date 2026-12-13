@@ -1,6 +1,7 @@
-use super::{ObservedWaitResource, PageWaitObservation, PageWaitSnapshot, WaitResourceKind};
+use super::{PageWaitObservation, PageWaitSnapshot, WaitResourceKind};
 use crate::telemetry::{ActivityWait, TelemetryRecord};
 use culprit_model::plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION, digest};
+use culprit_model::wait_resources::ObservedWaitResource;
 use culprit_model::{ActivityScopeBasis, NativeIdentity};
 use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};

@@ -1,13 +1,6 @@
 //! Durable diagnostic state references immutable native evidence. Lifecycle and analysis are independent facts.
 #[cfg(test)]
-export_bindings!(
-    DiagnosticScope,
-    DiagnosticRecoveryProof,
-    DiagnosticSignal,
-    DiagnosticEpisode,
-    DiagnosticReport,
-    DiagnosticRevision,
-);
+export_bindings!(DiagnosticScope, DiagnosticRecoveryProof, DiagnosticSignal, DiagnosticEpisode, DiagnosticReport,);
 
 use super::captured_snapshot::exported_bytes_end_with_record;
 use super::{
@@ -15,8 +8,9 @@ use super::{
     DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, Error,
     ExecutionGrantObservation, ExportedRecord, FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus,
     ReplicationPressurePoint, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS,
-    TelemetryRecord, exact_counter, replication_scope_complete, valid_utc_instant,
+    TelemetryRecord, exact_counter, replication_scope_complete,
 };
+use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::valid_key;
 use culprit_model::coverage::SourceState;
 use culprit_model::{
@@ -28,6 +22,7 @@ use culprit_model::{
     valid_digest,
 };
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
+use culprit_mssql::request_work::memory::receipts::GrantReceipts;
 use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait, capture::ActivityRequestSelector, writers::MAX_PAGE_WAIT_WRITER_CANDIDATES,
 };
@@ -36,7 +31,6 @@ use culprit_protocol::{
     ActivityCondition, CollectionTarget, MAX_BLOCKING_PARTICIPANTS, NativeReadContext, NativeRecordIdentity,
     SourcePartition, TelemetryStream, collector_fleet::ActivityPolicy,
 };
-use std::collections::BTreeSet;
 mod episode;
 pub use episode::diagnostic_baseline_can_resolve;
 mod mssql;
@@ -46,16 +40,15 @@ mod originals;
 mod tasks;
 pub(super) use originals::OriginalCaptureClassifier;
 pub use originals::{
-    DiagnosticInputIneligibility, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation,
-    DiagnosticSourceKind, OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource,
-    ReplicationIncident, diagnostic_original_input_qualification, diagnostic_original_observed_until,
-    diagnostic_original_source_kind, mysql_purged_gtids_from_observation, original_revision,
+    DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSourceKind,
+    OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource, ReplicationIncident,
+    diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
+    mysql_purged_gtids_from_observation, original_revision,
 };
-mod transition;
 
 pub const MAX_DIAGNOSTIC_INPUTS: usize = 256;
 pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 21;
-pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
+pub use culprit_protocol::source_observation::DIAGNOSTICS_SOURCE;
 
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
@@ -317,13 +310,11 @@ impl DiagnosticRecoveryProof {
                         snapshot.coverage.complete_scope,
                     )
             }),
-            Self::FocusedParticipantGone { parent, .. } => {
-                source.observation.focused_page_wait().is_some_and(|result| {
-                    result.is_valid()
-                        && result.confirms_disappearance(parent, &episode.last_seen_at)
-                        && episode.matches_page_wait_focus(&result.focus)
-                })
-            }
+            Self::FocusedParticipantGone { parent, .. } => source.focused_page_wait().is_some_and(|result| {
+                result.is_valid()
+                    && result.confirms_disappearance(parent, &episode.last_seen_at)
+                    && episode.matches_page_wait_focus(&result.focus)
+            }),
         }
     }
     /// A shared result can establish the original participant's disappearance only through its admitted intent.
@@ -348,7 +339,6 @@ impl DiagnosticRecoveryProof {
             && source.captured_range().ok().map(|range| range.scope_id).as_deref()
                 == Some(capture.source_scope_id.as_str())
             && source
-                .observation
                 .focused_page_wait()
                 .is_some_and(|result| result.confirms_disappearance(parent, &episode.last_seen_at))
     }
@@ -713,28 +703,24 @@ impl DiagnosticReport {
             Self::PageWaitWriters { .. } | Self::PageTaskHolders { .. } => {
                 self.matches_page_result(Some(episode), source, row)
             }
-            Self::CompilationAdmission { .. } => {
-                source.observation.focused_compilation_admission().is_some_and(|result| {
-                    row.body.compiler_waiter().is_some()
-                        && episode.matches_compilation_admission_focus(&result.focus)
-                        && result.focus.matches_capture_scope(source)
-                        && result.accepts_observation(row)
-                })
-            }
-            Self::PageWait { .. } => source.observation.focused_page_wait().is_some_and(|result| {
+            Self::CompilationAdmission { .. } => source.focused_compilation_admission().is_some_and(|result| {
+                row.body.compiler_waiter().is_some()
+                    && episode.matches_compilation_admission_focus(&result.focus)
+                    && result.focus.matches_capture_scope(source)
+                    && result.accepts_observation(row)
+            }),
+            Self::PageWait { .. } => source.focused_page_wait().is_some_and(|result| {
                 let Some(page) = row.body.page_wait() else { return false };
                 episode.matches_page_wait_focus(&result.focus)
                     && result.focus.matches_capture_scope(source)
                     && result.accepts_observation(page)
             }),
-            Self::RequestMemory { .. } => {
-                source.observation.focused_request_memory_result().is_some_and(|(_, result)| {
-                    let Some(grant) = row.body.execution_grant() else { return false };
-                    episode.matches_request_memory_focus(&result.focus)
-                        && result.focus.matches_capture_scope(source)
-                        && result.is_subject(grant)
-                })
-            }
+            Self::RequestMemory { .. } => source.focused_request_memory_result().is_some_and(|(_, result)| {
+                let Some(grant) = row.body.execution_grant() else { return false };
+                episode.matches_request_memory_focus(&result.focus)
+                    && result.focus.matches_capture_scope(source)
+                    && result.is_subject(grant)
+            }),
             _ => false,
         }
     }
@@ -749,9 +735,7 @@ impl DiagnosticReport {
 
         match self {
             Self::PageWaitWriters { page, candidates, .. } => {
-                let (Some(focus), Some(point)) =
-                    (source.observation.page_wait_writer_focus(), row.body.page_wait_writers())
-                else {
+                let (Some(focus), Some(point)) = (source.page_wait_writer_focus(), row.body.page_wait_writers()) else {
                     return false;
                 };
                 episode.is_none_or(|episode| episode.matches_page_wait_writer_focus(focus))
@@ -764,9 +748,7 @@ impl DiagnosticReport {
                     && source.snapshot_read_context().is_ok_and(|context| focus.accepts_observation(&context, point))
             }
             Self::PageTaskHolders { page, parent, .. } => {
-                let (Some(focus), Some(point)) =
-                    (source.observation.page_task_holder_focus(), row.body.page_task_holders())
-                else {
+                let (Some(focus), Some(point)) = (source.page_task_holder_focus(), row.body.page_task_holders()) else {
                     return false;
                 };
                 episode.is_none_or(|episode| episode.matches_page_task_holder_focus(focus))
@@ -903,14 +885,8 @@ impl DiagnosticReport {
                     && parent.as_ref() != self.evidence()
             }
             Self::CompilationAdmission { report } => report.is_valid(),
-            Self::RequestMemory { peers, .. } => {
-                peers.len() < MAX_DIAGNOSTIC_INPUTS
-                    && DiagnosticEvidenceRef::are_distinct(peers)
-                    && !peers.contains(self.evidence())
-                    && peers.iter().all(|reference| {
-                        reference.capture_ref() == self.evidence().capture_ref()
-                            && matches!(reference.native_key, NativeRecordIdentity::Operational { .. })
-                    })
+            Self::RequestMemory { observation, peers } => {
+                peers.len() < MAX_DIAGNOSTIC_INPUTS && GrantReceipts::valid_report(observation, peers)
             }
         }
     }
@@ -941,7 +917,7 @@ impl DiagnosticReport {
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
         let Self::CompilationAdmission { report } = self else { return false };
-        source.observation.focused_compilation_admission().is_some_and(|result| result.matches_report(report, rows))
+        source.focused_compilation_admission().is_some_and(|result| result.matches_report(report, rows))
     }
 
     /// A focused grant report retains every declared raw participant from the same authenticated input.
@@ -951,16 +927,10 @@ impl DiagnosticReport {
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a ExecutionGrantObservation)>,
     ) -> bool {
         let Self::RequestMemory { observation, peers } = self else { return false };
-        let Some((_, result)) = source.observation.focused_request_memory_result() else { return false };
-        let rows = rows.into_iter().collect::<Vec<_>>();
-        let mut references = BTreeSet::new();
         self.is_valid()
-            && rows.len() == peers.len() + 1
-            && result.matches_observations(rows.iter().map(|(_, row)| *row))
-            && rows.iter().all(|(reference, row)| {
-                reference.key().is_ok_and(|key| references.insert(key))
-                    && if result.is_subject(row) { *reference == observation } else { peers.contains(reference) }
-            })
+            && source
+                .request_memory_input(rows)
+                .is_ok_and(|(_, receipts)| receipts.is_some_and(|receipts| receipts.matches(observation, peers)))
     }
 
     pub fn matches_current_request_work_input<'a>(
@@ -985,56 +955,8 @@ impl DiagnosticReport {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub struct DiagnosticRevision {
-    pub id: String,
-    pub controller_version: u32,
-    pub episode: DiagnosticEpisode,
-    pub previous_revision: Option<String>,
-    pub inputs: Vec<DiagnosticEvidenceRef>,
-    pub analyzed_at: String,
-    /// Present only when this transition installs a new immutable investigation event.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub investigation: Option<Box<DiagnosticInvestigationEvent>>,
-}
-impl DiagnosticRevision {
-    pub fn is_valid(&self) -> bool {
-        let revision = positive(&self.episode.revision);
-        let previous = self.previous_revision.as_deref().and_then(positive);
-        let ordered = match (revision, previous, &self.previous_revision) {
-            (Some(1), None, None) => true,
-            (Some(now), Some(before), Some(_)) => before.checked_add(1) == Some(now),
-            _ => false,
-        };
-        self.controller_version > 0
-            && self.episode.is_valid()
-            && ordered
-            && valid_utc_instant(&self.analyzed_at)
-            && self.investigation.as_ref().is_none_or(|event| {
-                event.matches_episode(&self.episode)
-                    && event.key().ok().as_deref() == self.episode.investigation_event.as_deref()
-            })
-            && (self.previous_revision.is_some()
-                || self.investigation.is_some()
-                || self.episode.investigation_event.is_none())
-            && self.inputs_are_valid()
-            && self.expected_id().is_ok_and(|expected| expected == self.id)
-    }
-    pub fn expected_id(&self) -> Result<String> {
-        digest_value(&(
-            "diagnostic-revision-v1",
-            self.controller_version,
-            &self.episode,
-            &self.previous_revision,
-            &self.inputs,
-            &self.investigation,
-        ))
-    }
-}
-
+pub type DiagnosticRevision =
+    culprit_protocol::diagnostic_revision::DiagnosticRevision<DiagnosticEpisode, DiagnosticInvestigationEvent>;
 pub type DiagnosticCheckpoint = culprit_protocol::DiagnosticCheckpoint<DiagnosticEpisode>;
 pub type DiagnosticCheckpointPart = culprit_protocol::DiagnosticCheckpointPart<DiagnosticEpisode>;
 

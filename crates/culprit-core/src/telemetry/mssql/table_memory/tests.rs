@@ -1,11 +1,11 @@
-use super::{CollectionDescription, SnapshotDataset, table_memory_context, table_memory_point_fits_source};
+use super::{CollectionDescription, table_memory_context, table_memory_point_fits_source};
 use crate::telemetry::CollectionSelection;
-use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CapturedOperationalRead, CapturedSnapshotPosition, CollectionRequest, ExportedRecord, FocusedRecipeKind,
     MAX_RECORDED_OPERATIONAL_READS, RecipeSelector, RecordedOperationalRead, SourceObservation,
     StateSnapshotDescription, TelemetryRecord, append_recorded_operational_read,
 };
+use crate::telemetry::{NativeDataset, SnapshotDataset};
 use culprit_model::SharedResourceKind;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage,

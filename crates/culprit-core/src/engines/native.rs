@@ -66,11 +66,6 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    /// Engine-declared display labels for engine-specific plan rules.
-    fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
-        &[]
-    }
-
     /// Node table kinds preserved across plan catalog enrichment when no catalog override applies.
     fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
         &[]
@@ -102,7 +97,11 @@ pub trait NativeEngineSpec: Send + Sync {
 
     /// Bind one finding to its original measurement. Engines whose checks
     /// combine several fields declare those inputs with the check.
-    fn supplies_setting_evidence(&self, setting: &crate::telemetry::SettingObservation, subject: &str) -> bool {
+    fn supplies_setting_evidence(
+        &self,
+        setting: &culprit_protocol::settings::SettingObservation,
+        subject: &str,
+    ) -> bool {
         use culprit_model::MeasurementScope;
         setting.name == subject
             && matches!(setting.scope, MeasurementScope::Server | MeasurementScope::Node | MeasurementScope::Database)
@@ -275,12 +274,6 @@ pub trait NativeEngineSpec: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// Optimizer diagnoses supplied by the owner of the prepared scan.
-    /// Owner diagnoses whose witnesses borrow from the prepared scan and its admitted base.
-    fn key_lookup_rule(&self) -> Option<culprit_model::plan::PlanRuleId> {
-        None
-    }
-
     fn check_plan_warnings(
         &self,
         _plan: culprit_plans::insights::PlanInput<'_>,
@@ -383,10 +376,15 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// Exact native commit-stage meaning, separate from historical wait-counter classification.
-    fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
+    fn commit_wait_stage(
+        &self,
+        native_type: &str,
+    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineStage> {
         match self.native_wait_mechanism(native_type) {
             Some(culprit_model::waits::WaitMechanism::LogRateGovernance(component)) => {
-                Some(crate::CommitPipelineStage::RateGovernance { component: Some(component) })
+                Some(culprit_protocol::reports::commit_pipeline::CommitPipelineStage::RateGovernance {
+                    component: Some(component),
+                })
             }
             _ => None,
         }
@@ -398,7 +396,7 @@ pub trait NativeEngineSpec: Send + Sync {
         _source: &str,
         _set: &culprit_model::native_counters::NativeCounterSet,
         _counter: &culprit_model::native_counters::NativeCounterSample,
-    ) -> Option<crate::CommitPipelineCounterKind> {
+    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineCounterKind> {
         None
     }
 

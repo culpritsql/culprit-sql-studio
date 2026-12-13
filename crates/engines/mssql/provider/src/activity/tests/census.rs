@@ -63,7 +63,7 @@ async fn quiet_user_sessions_keep_library_lifetimes_and_exact_counters_without_a
     assert_eq!(point.session_counters.logical_reads.as_deref(), Some("9007199254740993"));
     assert!(point.request_counters.is_none());
     assert_eq!(point.blocking_status, ActivityBlockingStatus::Known);
-    let context = point.session.as_ref().unwrap();
+    let context = point.session_context.as_ref().unwrap();
     assert_eq!(context.lifecycle, SessionLifecycle::Idle);
     assert_eq!(context.client_library.as_deref(), Some("owned driver library"));
     assert_eq!(context.client_process_id.as_deref(), Some("0"));
@@ -123,7 +123,7 @@ async fn mars_retains_each_exact_current_request_connection_without_a_representa
     let ids = rows
         .iter()
         .map(|row| {
-            let native = row.session.as_ref().unwrap().native.as_deref().unwrap();
+            let native = row.session_context.as_ref().unwrap().native.as_deref().unwrap();
             assert_eq!(native.session_database_id.as_deref(), Some("4"));
             assert_eq!(native.session_database_name.as_deref(), Some("session-default"));
             assert_eq!(native.request_database_id.as_deref(), Some("7"));
@@ -144,7 +144,7 @@ async fn prelogin_sentinels_and_malformed_details_cannot_authorize_current_reque
     assert!(!point.can_identify_session());
     assert!(frame.sql_context_keys().is_empty());
     assert!(point.facts.idle && point.facts.key.request.is_none());
-    assert!(point.facts.session.as_ref().unwrap().login_age_ms.is_none());
+    assert!(point.facts.session_context.as_ref().unwrap().login_age_ms.is_none());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     for (column, value) in [
         ("client_version", Val::Float(1.5)),
@@ -201,7 +201,7 @@ fn current_request_database_context_survives_an_unavailable_sql_locator_and_diff
         let record = rows::record(&row).unwrap().unwrap();
         assert!(record.current_locator().is_none());
         assert!(record.facts.statement_identity.is_none());
-        let native = record.facts.session.as_ref().unwrap().native.as_deref().unwrap();
+        let native = record.facts.session_context.as_ref().unwrap().native.as_deref().unwrap();
         assert_eq!(native.session_database_id.as_deref(), Some("4"));
         assert_eq!(native.session_database_name.as_deref(), Some("session-default"));
         assert_eq!(native.request_database_id.as_deref(), expected);
@@ -220,7 +220,7 @@ fn null_zero_and_hidden_native_session_database_names_are_retained_without_reque
             &[("session_database_id", id), ("session_database_name", Val::Null)],
         );
         let record = rows::record(&row).unwrap().unwrap();
-        let native = record.facts.session.as_ref().unwrap().native.as_deref().unwrap();
+        let native = record.facts.session_context.as_ref().unwrap().native.as_deref().unwrap();
         assert_eq!(native.session_database_id.as_deref(), expected);
         assert!(native.session_database_name.is_none());
         assert!(native.request_database_id.is_none());
@@ -262,7 +262,7 @@ async fn same_session_projection_preserves_signed_native_elapsed_zero_unknown_an
         let result = crate::live::collect_native_from(&mut reader, false).await;
         assert_eq!(reader.session().closed, 1);
         let (live, _) = result.unwrap();
-        let native = live.census.rows[0].point.session.as_ref().unwrap().native.as_deref().unwrap();
+        let native = live.census.rows[0].point.session_context.as_ref().unwrap().native.as_deref().unwrap();
         assert_eq!(native.elapsed_ms.as_deref(), expected);
         assert_eq!(reader.query_count(), 1);
     }
@@ -305,7 +305,7 @@ fn idle_connection_row(visible: Val, count: Val, id: Val, connected: Val) -> Rec
     Rec::of(&columns)
 }
 fn connection(row: &MssqlActivityPoint) -> Option<&MssqlIdleSessionConnection> {
-    row.session.as_deref()?.native.as_deref()?.idle_connection.as_ref()
+    row.session_context.as_deref()?.native.as_deref()?.idle_connection.as_ref()
 }
 #[tokio::test]
 async fn explicit_census_adds_idle_primary_connection_without_changing_live_or_request_selection() {
@@ -438,7 +438,7 @@ async fn same_census_reader_retains_unrelated_idle_pool_sessions_and_native_comp
     assert!(row.facts.idle && row.facts.key.request.is_none());
     assert_eq!(row.facts.open_transactions, Some(0));
     assert!(row.facts.wait.is_none());
-    let context = row.facts.session.as_deref().unwrap();
+    let context = row.facts.session_context.as_deref().unwrap();
     assert_eq!(context.last_request_end_age_ms.as_deref(), Some("60000"));
     assert_eq!(row.facts.session_counters.physical_reads.as_deref(), Some("100"));
     assert_eq!(row.facts.session_counters.logical_reads.as_deref(), Some("9007199254740993"));

@@ -13,7 +13,7 @@ use crate::{
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::heavy_query::{
-    self as portable, ExaminedWait, HeavyDiagnosis, Observations, QueryProof, RewriteCatalog, TriggerEvent,
+    self as portable, HeavyDiagnosis, Observations, QueryProof, RewriteCatalog, TriggerEvent,
 };
 use culprit_model::{
     ReadUnit,
@@ -108,7 +108,8 @@ impl Readings<'_> {
         if let Some(input) = plan {
             proof.indexable_scans =
                 crate::analysis::indexes::indexable_scans_for(snapshot, engine, position, query, input);
-            proof.key_lookups = key_lookups(snapshot, query, input, engine, self.plans, self.policies);
+            proof.key_lookups =
+                crate::analysis::plan_advice::working_lookup(snapshot, query, input, engine, self.policies);
             proof.material_index_work = index_work_is_material(snapshot, &[query]);
         }
         if kind == StatementKind::Write {
@@ -144,27 +145,6 @@ impl Observations for Readings<'_> {
     }
 }
 
-fn key_lookups(
-    snapshot: &Snapshot,
-    query: &QueryStat,
-    input: PlanInput<'_>,
-    engine: EngineAccess,
-    plans: CheckPlans<'_>,
-    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
-) -> Option<culprit_model::plan::PlanInsight> {
-    let owner = plans.roster().require(&input.admitted_view().id()).ok()?;
-    let rule = crate::native_spec(owner).key_lookup_rule()?;
-    let working = culprit_plans::insights::working_step_in(input.portable())?;
-    if !crate::analysis::plan_presentation::insights_in(input)
-        .is_ok_and(|insights| insights.items.iter().any(|item| item.rule == rule && item.nodes.contains(&working.id)))
-    {
-        return None;
-    }
-    crate::analysis::plan_advice::catalog_insights_with_policies(snapshot, query, input, Some(engine), policies)
-        .into_iter()
-        .find(|item| item.rule == rule && item.nodes.contains(&working.id))
-}
-
 pub(crate) fn statement_kind(text: &str) -> StatementKind {
     let lower = squeeze(culprit_model::sql::without_parameter_list(text));
     portable::statement_kind(&lower, main_statement(&lower))
@@ -177,12 +157,6 @@ pub(crate) fn kind_of_with_plan(q: &QueryStat, plan: Option<&Plan>) -> Statement
         StatementKind::Locking
     } else {
         kind
-    }
-}
-
-impl ExaminedWait for crate::WaitStat {
-    fn native_label(&self) -> Option<&str> {
-        self.wait_type.as_deref()
     }
 }
 

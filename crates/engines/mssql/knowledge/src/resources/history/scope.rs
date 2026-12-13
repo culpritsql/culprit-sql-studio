@@ -27,20 +27,6 @@ impl<'a> ScopedHistory<'a> {
         }
     }
 
-    pub fn is_valid(self) -> bool {
-        match self {
-            Self::Readable(history) => history.is_valid(),
-            Self::Managed(history) => history.is_valid(),
-        }
-    }
-
-    pub fn covers_request(self) -> bool {
-        match self {
-            Self::Readable(history) => history.is_valid() && history.history.covers_request(),
-            Self::Managed(history) => history.is_valid(),
-        }
-    }
-
     pub fn capture_local(self) -> bool {
         matches!(self, Self::Readable(_))
     }
@@ -62,13 +48,6 @@ impl<'a> ScopedHistory<'a> {
         }
     }
 
-    pub fn coverage_state(self) -> culprit_model::Result<SourceState> {
-        match self {
-            Self::Readable(history) => history.coverage_state(),
-            Self::Managed(history) => Ok(history.coverage.state),
-        }
-    }
-
     pub(crate) fn published(self) -> PublishedHistory<'a> {
         match self {
             Self::Readable(value) => PublishedHistory::MssqlReadableResourcesContext {
@@ -85,6 +64,27 @@ impl<'a> ScopedHistory<'a> {
                 native_rows: history.native_rows,
                 layout: &history.layout,
             },
+        }
+    }
+}
+
+impl culprit_protocol::source_observation::SampleProof for ScopedHistory<'_> {
+    fn is_valid(self) -> bool {
+        match self {
+            Self::Readable(history) => history.is_valid(),
+            Self::Managed(history) => history.is_valid(),
+        }
+    }
+    fn covers_request(self) -> bool {
+        match self {
+            Self::Readable(history) => history.is_valid() && history.history.covers_request(),
+            Self::Managed(history) => history.is_valid(),
+        }
+    }
+    fn coverage_state(self) -> culprit_model::Result<SourceState> {
+        match self {
+            Self::Readable(history) => history.coverage_state(),
+            Self::Managed(history) => Ok(history.coverage.state),
         }
     }
 }

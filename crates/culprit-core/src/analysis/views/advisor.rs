@@ -16,7 +16,6 @@ use culprit_model::{FindingId, engine_access::EngineAccess};
 use crate::analysis::indexes::{
     IndexCatalogRows, diagnosis, filtered_scan_finding_id, unindexed_fk_finding_id, writes_per_day,
 };
-use crate::analysis::queries::automatic_index_finding_id;
 use crate::analysis::support::*;
 
 /// Every index the application's statements make the engine build for itself, by table and keys.
@@ -233,6 +232,7 @@ fn collect_engine_built_inputs(
     plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<EngineBuiltCandidateInput> {
     let s = scope.snapshot;
+    let links = portable::engine_built_finding_links(&scope.report.findings);
     engine_built(s, scope.profile, plans)
         .into_iter()
         .filter(|g| {
@@ -245,7 +245,7 @@ fn collect_engine_built_inputs(
             let table_rows = scope.catalog.rows(&g.schema, &g.table);
             let writes = writes_per_day(s, &g.schema, &g.table);
             let write_cost = scope.write_cost(&g.schema, &g.table);
-            let finding_id = scope.link(automatic_index_finding_id(&g.plan_table));
+            let finding_id = links(&g.plan_table);
             let queries = g.queries.iter().map(|q| portable::advice_query(s.workload.as_ref(), q)).collect();
             EngineBuiltCandidateInput {
                 schema: g.schema,
@@ -370,6 +370,29 @@ fn uses_foreign_key(engine: culprit_model::EngineId, text: &str, fk: &culprit_mo
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn engine_built_links_require_one_matching_finding_from_the_plan_check() {
+        use culprit_checks::views::advisor::engine_built_finding_links;
+        use culprit_model::finding::{FindingCause, FindingRole, SubjectKind};
+        let mut findings = report("mssql-demo.report.json").findings;
+        findings.truncate(2);
+        for finding in &mut findings {
+            finding.subject.kind = SubjectKind::Table;
+            finding.subject.name = "main.Orders".into();
+            finding.facts.refine_role = Some(FindingRole::PlanInsights);
+            finding.facts.cause = Some(FindingCause::AutomaticIndex);
+        }
+        assert_eq!(engine_built_finding_links(&findings)("main.orders"), None);
+        findings[1].facts.cause = Some(FindingCause::Sort);
+        assert_eq!(engine_built_finding_links(&findings)("main.orders").as_deref(), Some(findings[0].id.as_str()));
+        assert_eq!(engine_built_finding_links(&findings)("archive.orders"), None);
+        findings[0].facts.refine_role = Some(FindingRole::MissingIndex);
+        assert_eq!(engine_built_finding_links(&findings)("main.orders"), None);
+        findings[0].facts.refine_role = Some(FindingRole::PlanInsights);
+        findings[0].subject.kind = SubjectKind::Query;
+        assert_eq!(engine_built_finding_links(&findings)("main.orders"), None);
+    }
 
     #[test]
     fn refused_plan_advisor_matches_missing_plan() {

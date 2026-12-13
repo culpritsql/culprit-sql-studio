@@ -36,7 +36,9 @@ impl CompilerRead {
     }
 }
 
-impl CompilationWaitRequest for crate::activity::MssqlActivityPoint {
+impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::activity::ActivityLock>
+    CompilationWaitRequest for culprit_protocol::activity::RequestPoint<N, L>
+{
     fn waiting_for_compilation(&self) -> bool {
         use culprit_protocol::activity::ActivityWaitClass;
         self.wait.as_ref().is_some_and(|wait| wait.class == Some(ActivityWaitClass::CompilationAdmission))

@@ -1,10 +1,9 @@
 //! One source-free corpus for native cache/SLRU/xmin evidence. These controlled rows are not native qualification.
 use super::{
     ActivityObservation, ActivitySessionContext, ActivityWait, CollectionDescription, DiagnosticActivityRow,
-    DiagnosticEpisode, ExportedRecord, PostgresSessionContext, PostgresSubtransactionCache,
-    PostgresTransactionMetadata, SessionNativeContext, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
-    observe_diagnostic_activity,
+    DiagnosticEpisode, ExportedRecord, PostgresSubtransactionCache, PostgresTransactionMetadata, SessionNativeContext,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadQuestion, StateSnapshotDescription, TelemetryRecord, observe_diagnostic_activity,
 };
 use crate::capture_fixtures::{activity::activity_observation, observations::retention_evidence};
 use culprit_core::telemetry::NativeDataset;
@@ -17,6 +16,7 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_model::{MeasurementScope, SourceState};
+use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use culprit_postgres_knowledge::{
     retention::{CleanupHorizon, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage},
     transaction_metadata::{
@@ -103,12 +103,12 @@ fn actor(pid: &str, mechanism: Option<TransactionMetadataWait>) -> ActivityObser
     actor.session_counters = ActivityCounters::default();
     actor.request_counters = Some(ActivityCounters::default());
     actor.session_context = Some(Box::new(ActivitySessionContext {
-        lifecycle: PostgresSessionContext::lifecycle(false),
+        lifecycle: BackendSample::lifecycle(false),
         login_age_ms: None,
         last_request_end_age_ms: None,
         client_library: None,
         client_process_id: None,
-        native: Some(Box::new(SessionNativeContext::Postgres(PostgresSessionContext {
+        native: Some(Box::new(SessionNativeContext::Postgres(BackendSample {
             database_oid: Some("16384".into()),
             database_name: Some("db".into()),
             backend_type: Some("client backend".into()),

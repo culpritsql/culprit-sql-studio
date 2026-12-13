@@ -5,8 +5,9 @@ use culprit_model::{
 use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
 use culprit_mssql::resources::performance::{
     DATABASE_PERFORMANCE_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE,
-    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterFamily, PerformanceCounterInstances,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterInstances,
 };
+use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
 
 fn sample() -> NativeCounterSet {
     let profile = &culprit_mssql::resources::performance::PROFILE;

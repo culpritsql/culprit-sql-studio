@@ -1,11 +1,13 @@
 use super::{
     Error, ErrorCode, MAX_PROVIDER_READERS, ProviderAcquisitionSummary, ProviderCall, ProviderFactoryOutcome,
-    ProviderReadCoverage, ProviderReadDisposition, ProviderReadFailure, ProviderReadGap, ProviderReadKind,
-    ProviderReadObservation, ProviderReaderDisposition, ProviderSetupAccounting, ReadWorkMetrics, Result,
+    ProviderReadFailure, ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition, ReadWorkMetrics, Result,
 };
 use culprit_model::{
     error_detail::CollectionStop,
     plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::provider_observation::{
+    ProviderReadCoverage, ProviderReadDisposition, ProviderReadGap, ProviderSetupAccounting,
 };
 use culprit_protocol::{
     ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, SourceAdmissionRoute, SourceShutdown,

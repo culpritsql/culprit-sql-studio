@@ -3,14 +3,14 @@ use culprit_model::i18n::MessageValue;
 use culprit_model::{i18n::Message, message};
 use std::collections::BTreeMap;
 
-use culprit_model::SharedResourceKind;
+use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_model::{NativeIdentity, ids::valid_evidence_key as valid_key, resources::SequenceCapacity};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 use crate::{
     galera::{MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE, MariadbGaleraPoint},
     group_replication::{MYSQL_GROUP_REPLICATION_SOURCE, MysqlGroupMember},
-    replication_trends::{CHANNEL_CAPTURE, ChannelMeasurements, ChannelUnit, channel_name},
+    replication_trends::{ChannelMeasurements, ChannelUnit, channel_name, owns_channel_capture},
 };
 
 pub const SOURCE_PREFIX: &str = "mysql-";
@@ -36,35 +36,46 @@ pub enum IncidentFamily {
 }
 
 impl IncidentFamily {
-    pub fn accepts(self, target: &CollectionTarget, partition: &SourcePartition, source: &str) -> bool {
-        let database = target.database().is_some() && target.engine() == crate::ID;
-        let instance = match partition {
-            SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }
-                if member.kind == SharedResourceKind::Instance =>
+    pub fn measurement(
+        self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+    ) -> Option<MeasurementScope> {
+        use MeasurementScope::{Database, Server};
+        if target.engine() != crate::ID {
+            return None;
+        }
+        let instance = || partition.diagnostic_member(target, |kind| kind == SharedResourceKind::Instance).ok();
+        match (self, target) {
+            (Self::Allocators, CollectionTarget::Database(_))
+                if source == ALLOCATOR_CAPTURE && *partition == SourcePartition::Target =>
             {
-                Some(member)
+                Some(Database)
+            }
+            (Self::GlobalStatus, CollectionTarget::Database(_))
+                if source == GLOBAL_STATUS_CAPTURE && *partition == SourcePartition::Target =>
+            {
+                Some(Server)
+            }
+            (Self::Channels, CollectionTarget::Database(_)) if owns_channel_capture(&target.engine(), source) => {
+                instance().map(|_| Server)
+            }
+            (Self::Digests, _) if crate::digest_history::is_capture_origin(target, source) => {
+                instance().map(|_| Database)
+            }
+            (Self::ThreadPool, CollectionTarget::Shared(_))
+                if source == crate::thread_pool::MARIADB_THREAD_POOL_GROUPS =>
+            {
+                (instance()?.namespace == NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE)).then_some(Server)
+            }
+            (Self::Galera, CollectionTarget::Shared(_)) if source == MARIADB_GALERA_SOURCE => {
+                instance().map(|_| Server)
+            }
+            (Self::Group, CollectionTarget::Shared(_)) if source == MYSQL_GROUP_REPLICATION_SOURCE => {
+                instance().map(|_| Server)
             }
             _ => None,
-        };
-        let database_on_instance = database && instance.is_some_and(|member| member.engine == crate::ID);
-        let shared_instance = matches!(target, CollectionTarget::Shared(resource) if Some(resource) == instance && resource.engine == crate::ID);
-        let database_target = database && *partition == SourcePartition::Target;
-        match self {
-            Self::Allocators => source == ALLOCATOR_CAPTURE && database_target,
-            Self::Channels => source == CHANNEL_CAPTURE && database_on_instance,
-            Self::Digests => {
-                crate::digest_history::is_capture_origin(target, source)
-                    && instance.is_some_and(|member| member.engine == target.engine())
-            }
-            Self::GlobalStatus => source == GLOBAL_STATUS_CAPTURE && database_target,
-            Self::ThreadPool => {
-                source == crate::thread_pool::MARIADB_THREAD_POOL_GROUPS
-                    && shared_instance
-                    && instance
-                        .is_some_and(|resource| resource.namespace == NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE))
-            }
-            Self::Galera => source == MARIADB_GALERA_SOURCE && shared_instance,
-            Self::Group => source == MYSQL_GROUP_REPLICATION_SOURCE && shared_instance,
         }
     }
 }

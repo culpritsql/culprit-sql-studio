@@ -1,4 +1,4 @@
-use super::{explain, unavailable};
+use super::{QueryRuntimeFragmentReport, explain};
 use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{
@@ -12,7 +12,8 @@ use culprit_model::{
 };
 use culprit_model::{format, t};
 use culprit_mssql::query_store::page_server_reads::PageServerProperty;
-use culprit_mssql::query_store::page_server_reads::{PageServerReadAvailability, PageServerReadStatistics};
+use culprit_mssql::query_store::runtime_fragments::unavailable;
+use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
 use culprit_protocol::{
     QueryHistoryDescription, QueryHistoryPopulationBinding, ReferenceCoverage, SourcePartition, TelemetryStream,
 };
@@ -162,7 +163,8 @@ fn missing_partial_and_withdrawn_originals_have_independent_unknown_counts_and_n
     assert_eq!(partial.source_state, SourceState::Partial);
     read.read_complete = true;
     assert!(explain(&read).is_err());
-    let missing = unavailable(&culprit_model::message!("view.runtime_fragments.sharing_withheld"));
+    let missing: QueryRuntimeFragmentReport =
+        unavailable(&culprit_model::message!("view.runtime_fragments.sharing_withheld"));
     assert_eq!(missing.selected_rows, None);
     assert!(missing.entries.is_empty() && missing.read.is_none() && missing.description.is_none());
 }

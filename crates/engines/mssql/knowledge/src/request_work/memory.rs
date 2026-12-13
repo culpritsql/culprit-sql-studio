@@ -19,6 +19,7 @@ pub mod capture;
 pub mod focus;
 pub mod output_retention;
 pub mod participants;
+pub mod receipts;
 pub mod report;
 mod workload_group_tempdb;
 pub use workload_group_tempdb::{MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation};

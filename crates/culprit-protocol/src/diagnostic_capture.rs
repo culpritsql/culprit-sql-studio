@@ -1,13 +1,13 @@
 //! Durable diagnostic frames. The analysis owner qualifies scopes and decides which episodes can be retained.
 use std::collections::{BTreeMap, BTreeSet};
 
-use culprit_model::{Result, valid_digest};
+use culprit_model::{Result, SharedResourceIdentity, SharedResourceKind, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    CollectionTarget, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, canonical_time, custody::digest_value,
-    invalid_page,
+    CollectionTarget, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, SourcePartition, canonical_time,
+    custody::digest_value, diagnostic_revision::RevisionEvidence, invalid_page,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +35,55 @@ pub enum DiagnosticAnalysisStatus {
 impl DiagnosticAnalysisStatus {
     pub fn needs_work(self) -> bool {
         matches!(self, Self::Pending | Self::Deferred | Self::Collecting | Self::Partial)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum DiagnosticInputIneligibility {
+    OriginalSourceUnavailable,
+    SharedOwnershipUnavailable,
+    SharedOwnerMismatch,
+    NativeEpochUnavailable,
+    DatabaseReadOwnerUnavailable,
+    HistoricalNamespaceUnavailable,
+    UnsupportedSource,
+    InvalidSource,
+}
+
+impl SourcePartition {
+    /// A shared resource must be the same member that served the read.
+    /// A database target alone never establishes which process read the data.
+    pub fn diagnostic_member(
+        &self,
+        target: &CollectionTarget,
+        accepts: impl FnOnce(SharedResourceKind) -> bool,
+    ) -> std::result::Result<&SharedResourceIdentity, DiagnosticInputIneligibility> {
+        use DiagnosticInputIneligibility as Issue;
+        if !self.is_valid_for(target) {
+            return Err(Issue::InvalidSource);
+        }
+        let unavailable = match target {
+            CollectionTarget::Shared(_) => Issue::SharedOwnershipUnavailable,
+            CollectionTarget::Database(_) => Issue::DatabaseReadOwnerUnavailable,
+            CollectionTarget::ConfiguredConnection(_) => return Err(Issue::UnsupportedSource),
+        };
+        let Self::InstanceLocal { member: Some(member), epoch } = self else {
+            return Err(unavailable);
+        };
+        let owner = match target {
+            CollectionTarget::Shared(owner) => owner,
+            _ => member,
+        };
+        if !accepts(owner.kind) {
+            return Err(unavailable);
+        }
+        if owner != member {
+            return Err(Issue::SharedOwnerMismatch);
+        }
+        epoch.as_ref().map(|_| member).ok_or(Issue::NativeEpochUnavailable)
     }
 }
 
@@ -82,6 +131,7 @@ impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
 /// Only validated, retained episodes can supply their checkpoint identity.
 pub trait CheckpointEpisode {
     fn checkpoint_identity(&self) -> Option<(&str, &CollectionTarget)>;
+    fn visit_checkpoint_originals<'a>(&'a self, receipts: &mut RevisionEvidence<'a>) -> Result<()>;
 }
 
 fn valid_checkpoint<Episode: CheckpointEpisode>(
@@ -97,7 +147,12 @@ fn valid_checkpoint<Episode: CheckpointEpisode>(
     let mut ids = BTreeSet::new();
     episodes.iter().all(|episode| {
         let Some((id, target)) = episode.checkpoint_identity() else { return false };
-        ids.insert(id) && target.telemetry_id().is_ok_and(|candidate| candidate == owner)
+        // Each retained episode can span many earlier captures. Bound the inventory to one episode
+        // while checking every role that names the checkpoint input against that exact receipt.
+        let Some(mut receipts) = RevisionEvidence::for_checkpoint(input) else { return false };
+        ids.insert(id)
+            && target.telemetry_id().is_ok_and(|candidate| candidate == owner)
+            && episode.visit_checkpoint_originals(&mut receipts).is_ok()
     })
 }
 

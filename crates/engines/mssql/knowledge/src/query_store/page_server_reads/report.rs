@@ -11,10 +11,12 @@ use culprit_model::{
 };
 use culprit_protocol::ReferenceCoverage;
 
-use super::{PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary};
 use crate::query_store::statement_report::{
     QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
     QueryStoreStatementExplanation, StatementEvidence,
+};
+use culprit_mssql_portable::reports::page_reads::{
+    PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
 };
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =

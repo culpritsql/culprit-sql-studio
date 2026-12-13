@@ -47,16 +47,14 @@ impl NativeLockEvidence {
     }
     pub fn accepts_source(&self, source: &CollectionDescription) -> bool {
         match self {
-            Self::MysqlMetadata(point) => {
-                source.observation.metadata_lock_context().is_some_and(|(snapshot, _, context)| {
-                    point.fits_activity_capture(
-                        &source.target,
-                        &context.request.focus.original.key,
-                        &snapshot.observed_from,
-                        &snapshot.observed_until,
-                    )
-                })
-            }
+            Self::MysqlMetadata(point) => source.metadata_lock_context().is_some_and(|(snapshot, _, context)| {
+                point.fits_activity_capture(
+                    &source.target,
+                    &context.request.focus.original.key,
+                    &snapshot.observed_from,
+                    &snapshot.observed_until,
+                )
+            }),
             Self::MssqlObject(point) => {
                 mssql_focus(source).is_some_and(|(focus, bounds)| point.fits_focus(focus, &bounds))
             }

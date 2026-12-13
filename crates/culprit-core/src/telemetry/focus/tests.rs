@@ -1,11 +1,11 @@
 use super::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityScopeBasis, ActivityWaitFocus,
-    ActivityWaitFocusResult, CollectionDescription, CollectionSubject, CollectionTarget,
-    CompilationAdmissionMembership, DiagnosticEvidenceRef, FocusSourceState, NativeIdentity, NativeRecordIdentity,
-    ObservedWaitResource, PageWaitObservation, PageWaitRelation, PageWaitRequestState, SourcePartition,
-    TelemetryStream, WaitResourceKind, digest,
+    ActivityWaitFocusResult, CollectionDescription, CollectionTarget, CompilationAdmissionMembership,
+    DiagnosticEvidenceRef, FocusSourceState, NativeIdentity, PageWaitObservation, PageWaitRelation,
+    PageWaitRequestState, SourcePartition, TelemetryStream,
 };
 use crate::telemetry::NativeDataset;
+use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{
     ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset,
     SourceObservation, StateSnapshotDescription,
@@ -14,11 +14,17 @@ use culprit_model::identity::SessionLifecycle;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_model::{
+    plan::digest,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, PageWaitResolution};
+use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::{CollectionBudget, REPRESENTATION_VERSION, batch_id};
+use culprit_protocol::{CollectionSubject, NativeRecordIdentity};
 
 fn focus() -> ActivityWaitFocus {
     let mut original = super::super::activity::tests::request("42");
@@ -95,6 +101,41 @@ fn one_original_row_and_native_token_are_required_without_interpreting_provider_
             }
         }
         assert!(!changed.is_valid(), "{field}");
+    }
+}
+
+#[test]
+fn original_request_and_wait_require_the_same_snapshot_clock_role_and_scope_receipt() {
+    use crate::telemetry::activity_frame::tests::{references, source};
+
+    let original = source(1);
+    let snapshot = original.observation.activity().unwrap();
+    let mut wait = focus();
+    let row = wait.participant.original.clone();
+    let receipt = references(&original, std::slice::from_ref(&row)).remove(0);
+    wait.participant.parent = receipt.clone();
+    wait.participant.source = original.source.clone();
+    wait.participant.epoch = snapshot.epoch.clone().unwrap();
+    wait.participant.database_writable = snapshot.database_writable;
+    wait.participant.original_observed_at = snapshot.at.clone();
+    assert!(wait.participant.matches_parent(&original, &row, &receipt));
+    assert!(wait.matches_parent(&original, &row, &receipt));
+
+    for field in ["clock", "role", "epoch", "receipt"] {
+        let mut changed = wait.clone();
+        let mut reference = receipt.clone();
+        match field {
+            "clock" => changed.participant.original_observed_at = snapshot.observed_from.clone(),
+            "role" => changed.participant.database_writable = None,
+            "epoch" => changed.participant.epoch = "different-epoch".into(),
+            _ => {
+                reference.source_scope_id = digest(b"different scope");
+                changed.participant.parent = reference.clone();
+            }
+        }
+        assert!(changed.is_valid(), "{field}");
+        assert!(!changed.participant.matches_parent(&original, &row, &reference), "{field}");
+        assert!(!changed.matches_parent(&original, &row, &reference), "{field}");
     }
 }
 

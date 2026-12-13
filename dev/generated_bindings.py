@@ -35,6 +35,9 @@ PLANS = frozenset(name + ".ts" for name in """
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
         PageServerReadAvailability PageServerReadExplanation
+        PageServerReadStatistics PageServerReadSummary
+        QueryRuntimeFragmentEntry QueryRuntimeFragmentReport QueryWaitFragmentEntry
+        QueryWaitFragmentReport QueryRuntimeFragmentMetric
         ActivityRequestSelector MssqlPageTaskIdentity PageTaskHolderBound PageTaskHolderExplanation
         PageTaskHolderRelation PageTaskHolderReport PageWaitRelation PageWaitRequestState PageWriterTargetState
         QueryStoreScope TuningExplanation TuningReport
@@ -59,6 +62,8 @@ NATIVE_PLAN = {
         MssqlDataset MssqlFocusedRecipeKind MssqlQuestion
         StorageEntry StorageReport
         CounterRatioEntry CounterRatioReport MssqlResourceGovernorCounterKind PerformanceCounterPopulation
+        PerformanceCounterFamily MssqlResourceGovernorCounterContext
+        PerformanceCounterAvailability PerformanceCounterEntry PerformanceCounterReport
         MemoryClerkEntry MemoryClerkField MemoryClerkReport TempdbMetadataMemoryEntry TempdbMetadataMemoryReport
         InstanceResourceField InstanceResourceGroup InstanceResourceReport MssqlNumaNodeKind NumaNodeEntry
         NumaNodeField NumaNodeFieldAvailability NumaNodePopulationReport NumaNodeReport ProcessCpuIntervalReport
@@ -74,6 +79,7 @@ NATIVE_PLAN = {
         CacheEntryPopulationComparison CacheEntryRetainedChange
         CompilerAdmissionReport CompilerGatewayExplanation CompilerWaiterExplanation GrantStatementRelationship
         DatabasePropertiesReport DatabasePropertyField IndexConfigurationEntry IndexConfigurationField
+        IndexConfigurationReport
         IndexedViewIndexEntry IndexedViewsReport MssqlCatalogAvailability MssqlIndexParentKind MssqlIndexUsage
         MssqlIndexUsageCounters PartitionConfigurationEntry TableFullTextEntry TableFullTextReport
         TableTemporalEntry TableTemporalField TableTemporalReport
@@ -140,6 +146,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ConnectionOutcomeRate CompilationMemory
     ResourceLimitBasis ResourceMetricSample ResourceStatistic ResourceUnit
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
+    WaitStat WaitSample
     DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure StorageCode
     CloudLimitKind CloudPoint CloudSeries CloudSignals CloudUnit ThrottleEpisode ThrottleKind
     PreparedEditorSql CapturedEditorQuery EditorPreview
@@ -152,7 +159,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     MetadataQueueExplanation OutputBlockingExplanation SourceNativeIntervalExplanation SourceConnectionExplanation
     ReadWorkExplanation ProviderReaderExplanation OriginalProbeResult ProbeOutcome
     JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment
-    ChangeEvent JobExecutionReference JobExecutionEvent JobExecution JobExecutionProjection
+    ChangeEvent Changes JobExecutionReference JobExecutionEvent JobExecution JobExecutionProjection
     StatementOutcomeCounts
     CollectedAnalysisLimit CollectedAnalysisLimitation CollectedQueryPopulation
     CollectedQueryInput CollectedQueryRuntimeTotals CollectedRuntimeTimeTotal
@@ -177,7 +184,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ActivityBlockingStatus ActivityCondition ActivityDetailStatus ActivityPopulation ActivityProgress ActivitySnapshotDescription
     ActivityWaitClass ActivityWaitOwner BlockingObservation TransactionWaitOwner UnknownWaitOwner
     BlockingClosureDescription BlockingClosureStatus
-    ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge SessionProgressContext ActivityWait ActivityCounters RequestResourceCounters LockWait RetainedActualPlanRequest
+    ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge SessionProgressContext ActivityPoint ActivityWait ActivityCounters RequestResourceCounters LockWait RetainedActualPlanRequest
     ReadConnectionAttempt ReadConnectionOutcome ReadConnectionPhase ReadConnectionStage ReadConnectionUse ReadConnectionWork
     ReadQueryMetrics ReadStopCount
     SampleHistoryDescription Session SessionActionOutcome SessionActionTarget SessionResourceUsage SessionStatementContext
@@ -206,7 +213,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ActivityMonitorEvent ActivityMonitorOptions ActivityMonitorSummary
     IncidentHistoryEntry IncidentHistoryEvidence IncidentHistoryProvenance IncidentHistoryReport
     WaitCounterEntry WaitCounterIssue WaitCounterReport
-    WaitCounterObservation
+    WaitCounterObservation WindowWaitDelta WindowWaitInterval
     ActivityPolicy IntervalDiscoveryRequest MonitoringPolicy protocol/FleetInventoryFields protocol/FleetScheduleFields
     protocol/FleetTargetFields IntervalDiscoveryPage protocol/ScheduledCollectionFields
     ConnectionOutcomeReference ConnectionOutcomeMetric ConnectionOutcomeEntry ConnectionOutcomeReport
@@ -214,8 +221,25 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     SessionCensusField SessionCensusEntry SessionCensusReport SessionClientGroupKey SessionCensusClientGroup
     SessionCensusClientGroups SessionClientDatabase RecentClientPopulationCoverage SessionCensusRecentClients
     DerivedDiagnosisDescription DerivedFindingAssessment DerivedFindingEvaluations DerivedFindingScope
-    DerivedInputReference DerivedChangeEvaluation DerivedQuery DerivedCause
-    DerivedIncidentMessages IncidentEvidenceMessages
+    DerivedInputReference DerivedChangeEvaluation DerivedChange DerivedQuery DerivedCause
+    DerivedIncidentMessages IncidentEvidenceMessages DiagnosticInputIneligibility
+    CommitPipelineContextBinding CommitPipelineCounter CommitPipelineCounterKind CommitPipelineCoverage
+    CommitPipelineIncrease CommitPipelineInterval CommitPipelineIntervalGap CommitPipelineIntervalIssue
+    CommitPipelineIntervalMechanism CommitPipelineIntervalScope CommitPipelineIntervalValue
+    CommitPipelineOriginal CommitPipelineProducerActor CommitPipelineReport CommitPipelineStage
+    WindowActivityPoint
+    PlanDefinition QueryDefinition
+    SourceReadStageState SourceReadStage SourceReadStages
+    CollectedWindowComparison
+    BuiltinRecipeSafety RecipeAdmission RecipeCostReceipt RecipeDescriptor RecipeExecutionAdmission
+    RecipeSubject
+    CollectorCaptureOutcome CollectorConnectionDescription CollectorConnectionNativeLink
+    CollectorConnectionObservation CollectorConnectionOriginalEvidence
+    DiagnosticRevision
+    ProviderReadCoverage ProviderReadDisposition ProviderReadGap ProviderSetupAccounting
+    SourceObservation
+    ActivityRequestFocus ActivityWaitFocus
+    SettingObservation SettingNature SettingDefaultSource
     HeadKind
 """.split())
 
@@ -298,7 +322,7 @@ def binding_owners():
     return {
         "core": frozenset(names),
         "postgres-family-knowledge": frozenset(name + ".ts" for name in """
-            MaintenanceCommand MaintenanceProgressSnapshot
+            BackendSample MaintenanceCommand MaintenanceProgressSnapshot
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
             HypertableChunk HypertableStorage PostgresCleanupPin PostgresFact
@@ -349,7 +373,7 @@ def binding_owners():
             MssqlPageTaskHolder MssqlPageTaskHolderPoint PageTaskHolderObservation
             MssqlPageWriteAccess MssqlPageWritePlanProof PageWriteOperation PageWaitWriterCandidate PageWaitWriterObservation PageWriterRelation
             CurrentExecutionProfileEvidence ExecutionInputRows ExecutionInputRowsUnavailable ExecutionProfileAvailability ExecutionProfileNodeEvidence ExecutionProfileThreadEvidence ExecutionTaskContext ExecutionTaskWaitKind ExecutionThreadRange MssqlCurrentExecutionProfilePoint MssqlExecutionOperator MssqlExecutionOperators MssqlExecutionOperatorsUnavailable MssqlExecutionProfiles MssqlExecutionProfilesUnavailable MssqlExecutionRelationalInputs MssqlOperatorThreadCounters MssqlOperatorThreadProfile MssqlParallelExchangeWait MssqlSelectedWorkerPoint OutputRowsSoFar ParallelOperatorContext ParallelOperatorContextGap ParallelOperatorObservation
-            CompilationBaseline CompilationCounterPoint CompilationAdmissionReport
+            CompilationBaseline CompilationCounterPoint CompilationAdmissionReport PageWaitWriterRequest
             MssqlReadableResourceHistory MssqlReadableResourceLimitation MssqlResourceReplicaRole
             MssqlCurrentPlanUnavailable MssqlCurrentRequestPlan MssqlCurrentRequestWork MssqlCurrentRequestWorkObservation
             MssqlSessionReadWork
@@ -361,7 +385,6 @@ def binding_owners():
             CacheEntryMemoryFocus CacheEntryStatement CacheKeyAttribute MssqlCacheEntryMemory
             CachedStatementContext CachedRuntimeMetric CachedCounterDistribution CachedStatementRuntime
             MssqlPoolCurrentAuthority MssqlPoolCurrentPoint MssqlPoolNativeMember MssqlPoolNativeLimitation MssqlPoolNativeScope MssqlPoolNativeAuthority MssqlPoolSettingsMembership MssqlPoolSettingsPoint
-            PerformanceCounterFamily MssqlResourceGovernorCounterContext
             MssqlDatabaseFile StorageFileSizeBasis
             OperationalSpace SpaceAllocation SpaceAllocationKind StoragePopulation PlanCacheUse
             NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
@@ -379,7 +402,6 @@ def binding_owners():
 
             MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
             MssqlBlockingSessionPoint MssqlLockTransaction MssqlObjectLockAvailability MssqlObjectLockBlocker MssqlObjectLockMode MssqlObjectLockPoint MssqlObjectLockResource MssqlObjectLockWaitEdge
-            PageServerReadStatistics PageServerReadSummary
             IndexContention IndexEscalationCounts IndexLockCounts MssqlIndexExt MssqlTableExt
             DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn
             MssqlColumnstoreConfiguration MssqlDmlTrigger MssqlForeignKey MssqlForeignKeyAction MssqlForeignKeyColumn

@@ -6,6 +6,7 @@ use crate::collector::{
     diagnostics::{DiagnosticPolicies, analyze_pending},
     outbox::Outbox,
 };
+use culprit_core::telemetry::CapturedActivity;
 use culprit_core::telemetry::*;
 use culprit_model::NativeActivityIdentity;
 use culprit_postgres_provider::native_test_support::{actor::Actor, owner, specification};

@@ -9,6 +9,7 @@ use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem};
+use culprit_protocol::connection_control::CollectorCaptureOutcome;
 use culprit_protocol::{ArchiveCandidate, ArchiveOutbox, ArchivePage, SourceShutdown};
 use culprit_protocol::{
     CapturedRange, OutboxLimits, OutboxRecovery, OutboxReplay, SourceWorkState,

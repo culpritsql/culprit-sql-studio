@@ -6,8 +6,8 @@ pub(crate) mod fixture;
 use std::sync::Arc;
 
 use culprit_core::{
-    ChangeEvent, LiveState, LockWait, Provider, ProviderReadContext, ProviderReadGap, ProviderReads, QueryProgress,
-    SnapshotAcquisition, TelemetryProvider, WaitSample, WaitStat,
+    ChangeEvent, LiveState, LockWait, Provider, ProviderReadContext, ProviderReads, QueryProgress, SnapshotAcquisition,
+    TelemetryProvider, WaitSample, WaitStat,
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
 use culprit_model::{
@@ -25,6 +25,7 @@ use culprit_mysql_provider::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::provider_observation::ProviderReadGap;
 use culprit_protocol::{RecordedStatement, SessionActionOutcome, SessionActionTarget, connection::ConnectionSpec};
 use culprit_read::{ReaderObservation, ReaderObserver};
 
@@ -35,7 +36,7 @@ pub(super) fn recipe_catalog() -> Vec<culprit_core::telemetry::RecipeDescriptor>
 }
 
 pub(super) fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
-    Ok(culprit_core::read_adapter::mysql_catalog_verifies(policy, &recipe_catalog()))
+    Ok(policy.is_registered_in(&recipe_catalog()))
 }
 
 #[cfg(feature = "collector")]
@@ -102,7 +103,7 @@ impl ProviderReads for MysqlBinding {
         self.0.recorded_changes(since).await.map(|changes| changes.into_iter().map(Into::into).collect())
     }
     async fn wait_sample(&self, seconds: u32) -> Result<WaitSample> {
-        self.0.wait_sample(seconds).await.map(Into::into)
+        self.0.wait_sample(seconds).await.map(|sample| sample.map_categories(Into::into))
     }
     async fn period_stats(
         &self,
@@ -270,9 +271,9 @@ fn bind_live(owner: ResolvedEngine, reply: LiveReply) -> LiveState {
 mod tests {
     use super::{LiveLockWait, LiveReply, ReadObservation, ReaderObserver, SourceShutdown, bind_live};
     use culprit_core::telemetry::NativeDataset;
-    use culprit_core::{
-        ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation,
-        ProviderReaderDisposition, ProviderSetupAccounting,
+    use culprit_core::{ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition};
+    use culprit_protocol::provider_observation::{
+        ProviderReadCoverage, ProviderReadDisposition, ProviderSetupAccounting,
     };
 
     #[test]

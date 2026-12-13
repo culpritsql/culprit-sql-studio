@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::CapturedActivity;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, NativeActivityIdentity,
     coverage::StateSourceCoverage,
@@ -11,6 +12,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, CollectionBudget,
     CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,

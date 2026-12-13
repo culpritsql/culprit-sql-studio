@@ -3,20 +3,19 @@
 Actionability.ts ActivityBlockingFocusResult.ts
 ActivityCensusRead.ts ActivityCompilationAdmissionFocusResult.ts
 ActivityEvent.ts ActivityHistory.ts
-ActivityObservation.ts ActivityPeriod.ts
-ActivityReferenceCoverage.ts ActivityRequestFocus.ts ActivityRequestMemoryFocusResult.ts
-ActivityWaitFocus.ts ActivityWaitFocusResult.ts
+ActivityPeriod.ts
+ActivityReferenceCoverage.ts ActivityRequestMemoryFocusResult.ts
+ActivityWaitFocusResult.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
 BlockNode.ts Blocking.ts BlockingChain.ts
-BlockingReport.ts BuiltinRecipeSafety.ts
+BlockingReport.ts
 CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
 CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
 CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSettingsRead.ts
 CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
 CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
 CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
-Changes.ts
 CleanupHolder.ts
 CleanupSnapshot.ts
 CollectedBackupHistoryAnalysis.ts
@@ -40,16 +39,10 @@ CollectedSourceOverheadAnalysis.ts CollectedStatementGrantAnalysis.ts CollectedS
 CollectedStorageAnalysis.ts CollectedSuspectPageHistoryAnalysis.ts CollectedTableFullTextAnalysis.ts
 CollectedTableMemoryAnalysis.ts CollectedTableTemporalAnalysis.ts CollectedTaskSpaceAnalysis.ts
 CollectedTempdbMetadataMemoryAnalysis.ts CollectedTuningAnalysis.ts CollectedWaitCounterAnalysis.ts
-CollectedWindowComparison.ts CollectedWindowSection.ts
+CollectedWindowSection.ts
 CollectionDescription.ts CollectionRequest.ts
 CollectionResource.ts CollectionSelection.ts CollectionStatus.ts
-CollectorCaptureOutcome.ts CollectorConnectionDescription.ts
-CollectorConnectionNativeLink.ts CollectorConnectionObservation.ts CollectorConnectionOriginalEvidence.ts
-CommitPipelineContextBinding.ts
-CommitPipelineCounter.ts CommitPipelineCounterKind.ts CommitPipelineCoverage.ts CommitPipelineFact.ts
-CommitPipelineIncrease.ts CommitPipelineInterval.ts CommitPipelineIntervalGap.ts CommitPipelineIntervalIssue.ts
-CommitPipelineIntervalMechanism.ts CommitPipelineIntervalScope.ts CommitPipelineIntervalValue.ts
-CommitPipelineOriginal.ts CommitPipelineProducerActor.ts CommitPipelineReport.ts CommitPipelineStage.ts
+CommitPipelineFact.ts
 CompilationAdmissionMembership.ts
 CompilationSnapshot.ts
 CompilerAdmissionSnapshot.ts
@@ -62,7 +55,6 @@ CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
 DeclaredSample.ts
 DefinitionCoverage.ts
 DerivedCaller.ts
-DerivedChange.ts
 DerivedDiagnosis.ts
 DerivedFinding.ts
 DerivedIncident.ts DerivedIncidentQuery.ts
@@ -70,10 +62,10 @@ DerivedQueryIdentity.ts
 DiagnosticAnalysisIssue.ts DiagnosticAttemptReceipt.ts
 DiagnosticCaptureRef.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticExecutionBinding.ts DiagnosticFocus.ts
-DiagnosticInputIneligibility.ts DiagnosticInputQualification.ts DiagnosticInvestigationEvent.ts
+DiagnosticInputQualification.ts DiagnosticInvestigationEvent.ts
 DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts DiagnosticInvestigationOutcome.ts
 DiagnosticOriginalCondition.ts DiagnosticPopulation.ts DiagnosticRecoveryProof.ts
-DiagnosticReport.ts DiagnosticRevision.ts DiagnosticScope.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
+DiagnosticReport.ts DiagnosticScope.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
 DistributionPopulation.ts
 ElapsedTimeExplanation.ts EngineFact.ts
 EscalationBaseline.ts
@@ -88,7 +80,6 @@ HyperscaleLogComponentRead.ts Impact.ts
 ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts IncidentEvidenceAvailability.ts
 IncidentEvidenceRelationship.ts
 IncidentReadGap.ts IncidentReadReport.ts
-IndexConfigurationReport.ts
 IndexFilterFacts.ts IndexNote.ts IndexStat.ts
 IndexUsageScope.ts
 JobEntry.ts JobEntryKind.ts
@@ -123,31 +114,26 @@ PageServerReadEntry.ts PageServerReadEntryIdentity.ts
 PageServerReadReport.ts
 PageTaskHolderFocus.ts
 PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
-PageWaitWriterRequest.ts
 ParallelWorkerCounts.ts
-PerformanceCounterAvailability.ts PerformanceCounterEntry.ts
-PerformanceCounterReport.ts
-PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts
+PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCopyWorkObservation.ts
 PostgresPrerequisite.ts
-PostgresSessionContext.ts
 Pressure.ts
 ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts
-ProviderIncident.ts ProviderIncidentSource.ts ProviderReadCoverage.ts ProviderReadDisposition.ts
-ProviderReadFailure.ts ProviderReadGap.ts ProviderReadKind.ts ProviderReaderDisposition.ts
-ProviderReaderSummary.ts ProviderSetupAccounting.ts
-QueryCosts.ts QueryDefinition.ts
+ProviderIncident.ts ProviderIncidentSource.ts
+ProviderReadFailure.ts ProviderReadKind.ts ProviderReaderDisposition.ts
+ProviderReaderSummary.ts
+QueryCosts.ts
 QueryHint.ts QueryHistoryFragment.ts
-QueryProgress.ts QueryRef.ts QueryRuntimeFragmentEntry.ts
-QueryRuntimeFragmentMetric.ts QueryRuntimeFragmentReport.ts QueryStat.ts
-QueryVariantFamily.ts QueryWaitCoverage.ts QueryWaitFragmentEntry.ts
-QueryWaitFragmentReport.ts
+QueryProgress.ts QueryRef.ts
+QueryStat.ts
+QueryVariantFamily.ts QueryWaitCoverage.ts
 ReadPhaseAccounting.ts
 ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts ReadableSecondaryRecoveryReport.ts
-RecipeAdmission.ts RecipeCostReceipt.ts RecipeCostScope.ts RecipeDescriptor.ts
-RecipeExecutionAdmission.ts RecipeQualificationState.ts
-RecipeQualificationSummary.ts RecipeSelector.ts RecipeSubject.ts RecommendedIndex.ts
+RecipeCostScope.ts
+RecipeQualificationState.ts
+RecipeQualificationSummary.ts RecipeSelector.ts RecommendedIndex.ts
 RecordedChangeCaptureHistories.ts RecordedExecutionFocus.ts RecordedExecutionLookup.ts
 RecordedManagedInstanceResourceRead.ts RecordedOperationalRead.ts RecordedPerformanceCounters.ts
 RecordedPoolSettingsRead.ts RecordedProviderAcquisition.ts RecordedQueryHistoryRead.ts
@@ -172,13 +158,12 @@ SaveWarehouseConnection.ts
 SessionActionRequest.ts
 SessionActionRoute.ts
 SessionNativeContext.ts
-SettingDefaultSource.ts SettingNature.ts
-SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
+SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 Snapshot.ts NativeDataset.ts
 SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts
-SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
+SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts
-SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
+SourceReadPrerequisite.ts SourceReadQuestion.ts
 SpacePart.ts SpaceUsage.ts
 StatementCounterSnapshot.ts StatementEvidence.ts
 StatementGrantReference.ts StatementGrantSnapshot.ts
@@ -203,14 +188,14 @@ TuningAdvice.ts TuningFact.ts TuningObservation.ts
 TuningRecommendation.ts
 VerificationBasis.ts WaitClass.ts
 WaitCounterSnapshot.ts
-WaitMechanism.ts WaitSample.ts WaitStat.ts
+WaitMechanism.ts
 WarehouseAnalysisLimitations.ts WarehouseAwsProfile.ts WarehouseAzureProfile.ts WarehouseConnectionInfo.ts
 WarehouseConnectionRef.ts WarehouseConnectionSettings.ts WarehouseEndpoint.ts WarehouseIncidentView.ts
-WarehouseRecovery.ts WindowActivityPoint.ts WindowJobsPoint.ts
+WarehouseRecovery.ts WindowJobsPoint.ts
 WindowMemoryClerkPoint.ts WindowMemoryGrantKind.ts WindowMemoryGrantPoint.ts
 WindowPublishedAnalysis.ts WindowPublishedChange.ts WindowPublishedFinding.ts
 WindowReplicationPoint.ts WindowResourceCapture.ts WindowSchemaCatalog.ts
-WindowSpillPoint.ts WindowStoragePoint.ts WindowTelemetry.ts WindowWaitDelta.ts WindowWaitInterval.ts
+WindowSpillPoint.ts WindowStoragePoint.ts WindowTelemetry.ts
 Workload.ts WorkloadDependency.ts
 clickhouse-observation-sources.json
 source-ids.json

@@ -8,8 +8,7 @@ use crate::telemetry::{
     SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{
-    CollectionDescription, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
-    PageWaitWriterRequest, SnapshotDataset,
+    CollectionDescription, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, SnapshotDataset,
 };
 use culprit_model::SharedResourceKind;
 use culprit_model::{
@@ -21,6 +20,7 @@ use culprit_model::{
 };
 use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql::request_work::page_waits::PageScopeAdmission;
+use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait,
     writers::{
@@ -200,6 +200,40 @@ pub(in crate::telemetry::mssql::page_waits) fn fixture()
     assert!(focus.is_valid());
     assert!(focus.accepts_observation(&context, &row));
     (focus, context, row)
+}
+
+#[test]
+fn a_writer_candidate_can_share_the_waiter_position_only_as_the_exact_original_request() {
+    let (focus, _, _) = fixture();
+    let waiter = focus.waiter.participant();
+    let mut same_slot = focus.clone();
+    same_slot.candidates[0].parent.row_ordinal = waiter.parent.row_ordinal;
+    assert!(same_slot.candidates[0].parent.is_valid());
+    assert!(!same_slot.is_valid());
+
+    let mut same_record = focus.clone();
+    same_record.candidates[0].parent.record_id = waiter.parent.record_id.clone();
+    assert!(!same_record.is_valid());
+
+    let mut selected = focus.clone();
+    selected.candidates[0] = PageWaitWriterRequest {
+        parent: waiter.parent.clone(),
+        key: waiter.original.key.clone(),
+        statement_identity: waiter.statement_identity.clone(),
+    };
+    assert!(selected.is_valid());
+    selected.candidates[0].statement_identity = NativeIdentity::new("other-statement");
+    assert!(!selected.is_valid());
+}
+
+#[test]
+fn a_writer_focus_cannot_reopen_an_unrelated_mapped_page_key() {
+    let (mut focus, _, _) = fixture();
+    let NativeRecordIdentity::Operational { key, .. } = &mut focus.page.native_key else { panic!() };
+    *key = digest(b"another mapped page");
+    assert!(focus.page.is_valid());
+    assert!(!focus.is_valid());
+    assert!(focus.key().is_err());
 }
 
 #[test]

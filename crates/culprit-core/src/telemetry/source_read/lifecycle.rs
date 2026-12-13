@@ -1,12 +1,11 @@
 //! Each question retains its own answer while the episode keeps one original identity.
 use super::{
-    CollectionDescription, ExportedRecord, Result, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, invalid,
-    postgres::PostgresQuestionReceipts,
+    CollectionDescription, ExportedRecord, Result, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
+    SourceReadQuestion, SourceReadStage, SourceReadStageState, invalid, postgres::PostgresQuestionReceipts,
 };
 use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticReport,
-    DiagnosticSignal,
+    DiagnosticSignal, SnapshotCaptureHeader, SourceObservation,
 };
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::{

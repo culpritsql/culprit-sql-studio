@@ -11,16 +11,17 @@ use crate::telemetry::{
     MetadataLockContextDescription, SourceObservation, SourceReadExecutionScope, SourceReadPrerequisite,
     SourceReadQuestion, TelemetryRecord,
 };
+use culprit_mysql_knowledge::source_question::MysqlMetadataLockFocus;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::{ActivitySnapshotDescription, SourceReadHeader};
 use culprit_protocol::{DiagnosticCaptureRef, MAX_BLOCKING_PARTICIPANTS};
 
-impl SourceObservation {
+impl CollectionDescription {
     pub fn metadata_lock_context(
         &self,
     ) -> Option<(&ActivitySnapshotDescription, &SourceReadHeader, &MetadataLockContextDescription)> {
-        match self {
-            Self::Activity {
+        match &self.observation {
+            SourceObservation::Activity {
                 snapshot,
                 header: Some(ActivityCaptureHeader::SourceRead(header)),
                 scope: Some(scope),
@@ -30,18 +31,6 @@ impl SourceObservation {
     }
 }
 
-impl ActivityRequestFocus {
-    pub fn is_metadata_lock_focus(&self) -> bool {
-        self.is_blocking_focus()
-            && culprit_mysql_knowledge::source_question::is_selected_metadata_wait(
-                &self.target.engine(),
-                &self.source,
-                &self.original.key,
-                &self.statement_identity,
-                self.original.wait.as_ref().and_then(|wait| wait.native_type.as_deref()),
-            )
-    }
-}
 impl SourceReadFocus {
     pub fn for_metadata_lock_request(request: ActivityRequestFocus) -> Result<Self> {
         let focus = Self {
@@ -103,7 +92,7 @@ pub fn reopen_mysql_metadata_lock_answer(
     rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
 ) -> Result<MetadataLockContextAnswer> {
     let request = focus.metadata_lock_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-    let Some((snapshot, header, result)) = source.observation.metadata_lock_context() else {
+    let Some((snapshot, header, result)) = source.metadata_lock_context() else {
         return Err(culprit_model::locate_error!(invalid()));
     };
     let focus_key = &header.focus_key;

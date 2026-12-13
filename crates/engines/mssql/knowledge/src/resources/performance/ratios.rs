@@ -17,8 +17,7 @@ pub fn explain<'a>(
     read_complete: bool,
 ) -> Result<CounterRatioReport> {
     let mut keys = std::collections::BTreeSet::new();
-    let mut entries = Vec::new();
-    let mut observed = 0;
+    let mut ratios = RatioSummary::default();
     for sample in samples {
         if keys.len() == culprit_protocol::CollectionBudget::upper_limits().max_snapshot_rows as usize
             || !sample.is_valid()
@@ -26,10 +25,7 @@ pub fn explain<'a>(
             return Err(locate_error!(invalid()));
         }
         let key = sample.key()?;
-        observed += sample.ratios.len();
-        for ratio in sample.ratios.iter().take(MAX_COUNTER_RATIO_ENTRIES - entries.len()) {
-            entries.push(entry(sample, ratio, &key));
-        }
+        ratios.observe(sample, &key);
         if !keys.insert(key) {
             return Err(locate_error!(invalid()));
         }
@@ -38,38 +34,67 @@ pub fn explain<'a>(
     if !culprit_model::coverage::consistent_source(source, native_source) {
         return Err(locate_error!(invalid()));
     }
-    let limited = observed > entries.len();
-    let mut limitations = vec![
-        t!("view.counter_ratios.limit.scope"),
-        t!("view.counter_ratios.limit.aggregate"),
-        t!("view.counter_ratios.limit.cause"),
-    ];
-    if !read_complete {
-        limitations.push(t!("view.counter_ratios.limit.read"));
+    Ok(ratios.report(source, read_complete))
+}
+
+/// Both ratio-only reads and counter reports validate their complete input before publishing.
+#[derive(Default)]
+pub(super) struct RatioSummary {
+    entries: Vec<CounterRatioEntry>,
+    observed: usize,
+}
+
+impl RatioSummary {
+    pub(super) fn observe(&mut self, sample: &NativeCounterSet, key: &str) {
+        self.observed += sample.ratios.len();
+        for ratio in sample.ratios.iter().take(MAX_COUNTER_RATIO_ENTRIES - self.entries.len()) {
+            self.entries.push(entry(sample, ratio, key));
+        }
     }
-    if limited {
-        limitations.push(t!("view.counter_ratios.limit.presentation"));
+
+    pub(super) fn embedded(
+        self,
+        source: Option<&SourceOutcome>,
+        read_complete: bool,
+    ) -> Option<Box<CounterRatioReport>> {
+        (self.observed != 0).then(|| Box::new(self.report(source, read_complete)))
     }
-    Ok(CounterRatioReport {
-        source_state: source.map(|source| source.state),
-        source_reason: source.and_then(SourceOutcome::report_reason),
-        read_complete,
-        declared_ratios: observed as u32,
-        presented_ratios: entries.len() as u32,
-        entries_limited: limited,
-        title: REPORT_TITLE.display(),
-        summary: if !read_complete
-            || source.is_some_and(|source| matches!(source.state, SourceState::Partial | SourceState::Unavailable))
-        {
-            t!("view.counter_ratios.summary.partial")
-        } else if entries.is_empty() {
-            t!("view.counter_ratios.summary.absent")
-        } else {
-            t!("view.counter_ratios.summary.observed")
-        },
-        limitations,
-        entries,
-    })
+
+    fn report(self, source: Option<&SourceOutcome>, read_complete: bool) -> CounterRatioReport {
+        let Self { observed, entries } = self;
+        let limited = observed > entries.len();
+        let mut limitations = vec![
+            t!("view.counter_ratios.limit.scope"),
+            t!("view.counter_ratios.limit.aggregate"),
+            t!("view.counter_ratios.limit.cause"),
+        ];
+        if !read_complete {
+            limitations.push(t!("view.counter_ratios.limit.read"));
+        }
+        if limited {
+            limitations.push(t!("view.counter_ratios.limit.presentation"));
+        }
+        CounterRatioReport {
+            source_state: source.map(|source| source.state),
+            source_reason: source.and_then(SourceOutcome::report_reason),
+            read_complete,
+            declared_ratios: observed as u32,
+            presented_ratios: entries.len() as u32,
+            entries_limited: limited,
+            title: REPORT_TITLE.display(),
+            summary: if !read_complete
+                || source.is_some_and(|source| matches!(source.state, SourceState::Partial | SourceState::Unavailable))
+            {
+                t!("view.counter_ratios.summary.partial")
+            } else if entries.is_empty() {
+                t!("view.counter_ratios.summary.absent")
+            } else {
+                t!("view.counter_ratios.summary.observed")
+            },
+            limitations,
+            entries,
+        }
+    }
 }
 
 fn invalid() -> culprit_model::Error {

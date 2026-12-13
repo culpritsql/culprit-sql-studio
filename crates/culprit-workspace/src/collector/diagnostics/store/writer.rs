@@ -261,13 +261,12 @@ impl Files {
                 known.insert(reference.key()?);
             }
         }
-        let paired_original = if let Some(activity) =
-            current.source.observation.page_wait_targets().and_then(|capture| capture.original_activity)
-        {
-            Some(self.verified_page_task_activity(activity)?.0)
-        } else {
-            None
-        };
+        let paired_original =
+            if let Some(activity) = current.source.page_wait_targets().and_then(|capture| capture.original_activity) {
+                Some(self.verified_page_task_activity(activity)?.0)
+            } else {
+                None
+            };
         let original_frame = paired_original.as_ref().map(DiagnosticInput::activity_frame).transpose()?;
         let original_rows = current
             .rows
@@ -341,20 +340,16 @@ impl Files {
                     if !report.matches_observation(&revision.episode, &source, &row) {
                         return Err(locate_error!(integrity()));
                     }
-                    let focus = source.observation.focus();
+                    let focus = source.focus();
                     if !matches!(report, DiagnosticReport::OriginalObservation { .. }) && focus.is_none() {
                         return Err(locate_error!(integrity()));
                     }
-                    match &source.observation {
-                        obs if obs.page_wait_writer_focus().is_some() => (),
-                        obs if let Some(focus) = obs.page_task_holder_focus() => {
-                            self.verify_page_task_holder_focus(focus)?
-                        }
-                        _ => {
-                            if let Some(focus) = focus {
-                                self.verify_focus_parent(focus)?;
-                            }
-                        }
+                    if let Some(holders) = source.page_task_holder_focus() {
+                        self.verify_page_task_holder_focus(holders)?;
+                    } else if source.page_wait_writer_focus().is_none()
+                        && let Some(focus) = focus
+                    {
+                        self.verify_focus_parent(focus)?;
                     }
                     let report_input =
                         originals.input(self, &report.evidence().capture_ref(), input.controller_version)?;
@@ -416,7 +411,7 @@ impl Files {
                     return Err(locate_error!(integrity()));
                 }
                 if let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof {
-                    let Some(result) = current.source.observation.focused_page_wait() else {
+                    let Some(result) = current.source.focused_page_wait() else {
                         return Err(locate_error!(integrity()));
                     };
                     self.verify_focus_parent(&result.focus.participant)?;

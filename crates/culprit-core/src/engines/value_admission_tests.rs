@@ -246,7 +246,8 @@ mod fixtures {
 
     #[test]
     fn postgres_session_format_requires_its_own_records_compatible_owner() {
-        use crate::telemetry::{PostgresSessionContext, SessionNativeContext};
+        use crate::telemetry::SessionNativeContext;
+        use culprit_postgres_knowledge::family::activity_point::BackendSample;
 
         #[derive(culprit_model::EngineOwners)]
         #[engine_owners(owner = Self::record_owner)]
@@ -260,7 +261,7 @@ mod fixtures {
             }
         }
 
-        let context = SessionNativeContext::Postgres(PostgresSessionContext {
+        let context = SessionNativeContext::Postgres(BackendSample {
             database_oid: Some("481".into()),
             database_name: Some("shop".into()),
             backend_type: Some("client backend".into()),

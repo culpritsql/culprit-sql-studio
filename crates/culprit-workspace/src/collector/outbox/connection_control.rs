@@ -9,6 +9,10 @@ use culprit_model::{
     identity::ConfiguredConnectionIdentity,
     time::canonical_time,
 };
+use culprit_protocol::connection_control::{
+    CollectorCaptureOutcome, CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
+    MAX_CONNECTION_CONTROL_BYTES,
+};
 use culprit_protocol::{OutboxCaptureState, OutboxLimits, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt};
 use serde::{Deserialize, Serialize};
 
@@ -154,7 +158,7 @@ pub(super) fn seal(
     let native = if state == OutboxCaptureState::Ready {
         original
             .and_then(|(manifest, _, _)| manifest.description.as_ref())
-            .map(CollectorConnectionNativeLink::from_original)
+            .map(CollectionDescription::native_connection_link)
             .transpose()?
             .flatten()
     } else {

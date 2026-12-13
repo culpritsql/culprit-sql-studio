@@ -3,6 +3,7 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql_provider::capture_budgets as budgets;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown};
 mod profiles;
 mod selections;

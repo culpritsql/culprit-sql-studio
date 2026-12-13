@@ -151,8 +151,11 @@ async fn pool_settings_reuse_state_owner_with_nine_total_dispatches_original_hea
     assert_eq!(rows.len(), 6);
     for row in rows {
         let TelemetryRecord::Setting(value) = &row else { panic!() };
-        assert!(value.fits_source(&original));
-        assert!(value.to_mssql_setting().is_none(), "a pool configuration cannot grade the routed database");
+        assert!(original.accepts_setting(value));
+        assert!(
+            culprit_mssql::catalog::settings::project_observation(value).is_none(),
+            "a pool configuration cannot grade the routed database"
+        );
         export_roundtrip(&original, "pool-original", row);
     }
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);

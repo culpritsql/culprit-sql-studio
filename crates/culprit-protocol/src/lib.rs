@@ -45,9 +45,10 @@ mod delivery;
 mod diagnostic_capture;
 pub use diagnostic_capture::{
     CheckpointEpisode, DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCheckpoint,
-    DiagnosticCheckpointPart, DiagnosticLifecycle, DiagnosticScopeKey,
+    DiagnosticCheckpointPart, DiagnosticInputIneligibility, DiagnosticLifecycle, DiagnosticScopeKey,
 };
 mod diagnostic_restore;
+pub mod diagnostic_revision;
 mod file_feed;
 mod fleet_lifecycle;
 mod incident_read;
@@ -87,11 +88,16 @@ pub use query_history::{
 };
 mod dataset;
 pub use dataset::{DatasetFields, DeclaredDataset, NativeDatasetRules};
+pub mod connection_control;
+pub mod recipes;
 mod request;
 pub mod request_work;
 pub mod secondary_recovery;
 mod session;
+pub mod settings;
 mod snapshot;
+pub mod source_observation;
+pub mod source_read;
 pub use snapshot::{
     PagedSnapshotDescription, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotStreams,
     StateSnapshotDescription, TelemetryCollection,
@@ -113,6 +119,7 @@ pub mod collector_fleet;
 pub mod derived_diagnosis;
 pub mod editor;
 pub mod monitor;
+pub mod provider_observation;
 pub mod reports;
 
 pub use admission::{

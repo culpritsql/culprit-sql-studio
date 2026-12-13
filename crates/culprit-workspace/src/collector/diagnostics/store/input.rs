@@ -598,7 +598,7 @@ fn pin_restored_input(tx: &CaptureTx<'_>, input: &RestoredInput, installation: I
     }
 
     let owner = format!("focus:{id}");
-    if let Some(activity) = input.source.observation.page_wait_targets().and_then(|capture| capture.original_activity) {
+    if let Some(activity) = input.source.page_wait_targets().and_then(|capture| capture.original_activity) {
         capture_journal::pin(tx, &owner, &activity.capture.observation_id)?;
     }
     let focus = if let Some(intent) = investigation_intent(&input.source, input.investigation.as_ref())? {
@@ -607,7 +607,7 @@ fn pin_restored_input(tx: &CaptureTx<'_>, input: &RestoredInput, installation: I
         }
         Some(intent.focus)
     } else {
-        input.source.observation.diagnostic_focus()
+        input.source.diagnostic_focus()
     };
     if let Some(focus) = focus {
         for reference in focus.references() {

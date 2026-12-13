@@ -7,6 +7,9 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// Location of the original statement in a captured activity record.
+pub const ACTIVITY_STATEMENT_POINTER: &str = "/record/data/statement";
+
 /// Source identifier for a native census of active database sessions.
 pub const ACTIVITY_SESSIONS_SOURCE: &str = "sessions";
 
@@ -22,6 +25,10 @@ pub use context::{
     BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, MAX_BLOCKING_DEPTH, all_observed,
     bounded_context_for, bounded_context_for_index,
 };
+mod focus;
+pub use focus::{
+    ActivityFocusSource, ActivityRequestFocus, ActivityWaitFocus, OriginalActivity, RequestPoint, RequestSession,
+};
 mod index;
 pub use index::{ActivityFrameEntry, ActivityFrameParticipant, ActivityIndex};
 pub mod selection;
@@ -32,7 +39,7 @@ pub use session_progress::SessionProgressContext;
 mod wait;
 pub use wait::{ActivityLock, ActivityWait};
 mod point;
-pub use point::{ActivityIdentity, ActivityPoint, ActivitySession, valid_activity_counter};
+pub use point::{ActivityIdentity, ActivityPoint, ActivitySession, SingleEngineSession, valid_activity_counter};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]

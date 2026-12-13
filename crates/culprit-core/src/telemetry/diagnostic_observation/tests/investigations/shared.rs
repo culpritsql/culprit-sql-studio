@@ -4,9 +4,9 @@ use super::{
     CollectionSubject, CounterUnit, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEvidenceRef,
     DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticLifecycle, ExportedRecord,
     MeasurementScope, NativeCounterSample, NativeCounterSet, NativeIdentity, PageWaitRelation, PageWaitRequestState,
-    RecipeAdmission, RecipeCostScope, RecipeSubject, Scenario, SharedResourceIdentity, SharedResourceKind,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe, scenario,
+    RecipeAdmission, RecipeCostScope, Scenario, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
+    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
+    TelemetryRecord, actor, digest, frame, observe, scenario,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::analyze_diagnostic_focus_with_intent;
@@ -17,6 +17,7 @@ use crate::telemetry::{
     PageWaitFocusPlan, analyze_diagnostic_focus,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourceWorkState};
 
 struct SharedScenario {

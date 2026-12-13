@@ -2,7 +2,6 @@
 //! SQL Server (`mssql`), PostgreSQL (`postgres`), MySQL and MariaDB (`mysql`), and SQLite (`sqlite`).
 
 use crate::analysis::evidence::Requirement as Evidence;
-pub(crate) use crate::analysis::support::{app_queries_in, query_handle};
 use crate::analysis::support::{check_query_plan, statement_handle_of};
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::statement_handle::Handle;

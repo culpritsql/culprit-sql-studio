@@ -164,7 +164,7 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
         partition: focus.partition.clone(),
         source: grant.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::focused_request_memory(
+        observation: culprit_core::facts::mssql::focused_request_memory(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                 observed_from: at.clone(),

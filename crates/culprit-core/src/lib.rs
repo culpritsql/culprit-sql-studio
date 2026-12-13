@@ -113,13 +113,7 @@ mod warehouse_window;
 pub use crate::blocking::{BlockNode, Blocking, BlockingChain, LockWait};
 pub use crate::check::{Check, CheckEngines, Diagnosis};
 pub use crate::collected_window::{CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection};
-pub use crate::commit_pipeline::{
-    CommitPipelineContextBinding, CommitPipelineCounter, CommitPipelineCounterKind, CommitPipelineCoverage,
-    CommitPipelineFact, CommitPipelineIncrease, CommitPipelineInterval, CommitPipelineIntervalGap,
-    CommitPipelineIntervalIssue, CommitPipelineIntervalMechanism, CommitPipelineIntervalScope,
-    CommitPipelineIntervalValue, CommitPipelineOriginal, CommitPipelineProducerActor, CommitPipelineReport,
-    CommitPipelineStage, MAX_COMMIT_PIPELINE_FACTS,
-};
+pub use crate::commit_pipeline::{CommitPipelineFact, CommitPipelineReport};
 pub use crate::connection_outcomes::ConnectionOutcomeSnapshot;
 pub use crate::coverage::source_id;
 pub use crate::dashboard::DashboardLive;
@@ -140,9 +134,8 @@ pub use crate::provider::{
 pub use crate::provider_observation::{
     MAX_PROVIDER_ACQUISITION_BYTES, MAX_PROVIDER_READERS, ProviderAcquisitionSummary, ProviderAttempt, ProviderCall,
     ProviderFactoryObservation, ProviderFactoryOutcome, ProviderFactorySpan, ProviderOperationObservation,
-    ProviderReadContext, ProviderReadCoverage, ProviderReadDisposition, ProviderReadFailure, ProviderReadGap,
-    ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition, ProviderReaderObservation,
-    ProviderReaderObserver, ProviderReaderSummary, ProviderSetupAccounting,
+    ProviderReadContext, ProviderReadFailure, ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition,
+    ProviderReaderObservation, ProviderReaderObserver, ProviderReaderSummary,
 };
 pub use crate::published_resources::{PublishedDatabaseResource, PublishedResources};
 pub use crate::recipe_qualification::{
@@ -153,7 +146,8 @@ pub use crate::reports::cached_plan_report::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
     CollectedCachedPlanAnalysis,
 };
-pub use crate::reports::index_configuration_report::IndexConfigurationReport;
+pub type IndexConfigurationReport =
+    culprit_mssql::catalog::indexes::configuration_report::IndexConfigurationReport<crate::telemetry::NativeDataset>;
 pub use crate::reports::jobs_report::{
     JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionEvent, JobExecutionIdentity,
     JobExecutionProjection, JobExecutionReference, JobExecutionTime, JobsReport,
@@ -163,7 +157,6 @@ pub use crate::reports::maintenance_progress_report::{MaintenanceProgressEntry, 
 pub use crate::reports::page_wait_report::{
     PageWaitActivityEvidence, PageWaitWriterExplanation, PageWaitWriterReport, page_wait_blocking_participation,
 };
-pub use crate::reports::performance_counter_report::PerformanceCounterReport;
 pub use crate::reports::provider_acquisition_report::{
     ObservedProbeAttempt, ObservedScanAttempt, ProviderAcquisitionReport, RecordedProviderAcquisition,
 };
@@ -183,7 +176,7 @@ pub use crate::reports::{
 pub use crate::runtime_population::{PopulationAcquisition, PopulationSnapshots};
 pub use crate::source_acquisition::{
     CapturedSourceAcquisition, HistoricalSourceOverhead, MAX_RECORDED_SOURCE_ACQUISITIONS, RecordedSourceAcquisition,
-    SourceAcquisitionSeal, append_source_acquisition, source_acquisition_positions,
+    SourceAcquisitionSeal, append_source_acquisition,
 };
 pub use crate::verification::compare_reports;
 pub use crate::waits::{Pressure, WaitSample};

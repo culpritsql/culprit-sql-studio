@@ -57,6 +57,9 @@ pub struct QueryDefinition {
 }
 
 impl QueryDefinition {
+    /// Canonical field in a captured telemetry record and its analytical payload inventory.
+    pub const PAYLOAD_POINTER: &'static str = "/record/data/sql";
+
     /// Exact native definition namespace only. Payload availability and wrapper hashes cannot repair a foreign ID.
     pub fn matches_source(&self, source: &impl DefinitionSource) -> Result<bool> {
         Ok(self.id == self.identity.definition_id(source)?)
@@ -88,6 +91,9 @@ pub struct PlanDefinition {
 }
 
 impl PlanDefinition {
+    /// Canonical field in a captured telemetry record and its analytical payload inventory.
+    pub const PAYLOAD_POINTER: &'static str = "/record/data/plan";
+
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.id)
             && self.query_definition_id.as_deref().is_none_or(valid_digest)

@@ -1,8 +1,8 @@
 //! One canonical retained lock closure for warehouse, offline-consumer and privacy conformance.
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus,
-    ActivitySessionContext, ActivityWait, CollectionDescription, ExportedRecord, PostgresSessionContext,
-    SessionNativeContext, SourceObservation, TelemetryRecord,
+    ActivitySessionContext, ActivityWait, CollectionDescription, ExportedRecord, SessionNativeContext,
+    SourceObservation, TelemetryRecord,
 };
 use crate::capture_fixtures::{
     Recovery,
@@ -22,6 +22,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef, MAX_BLOCKING_LOOKUPS,
     MAX_BLOCKING_PARTICIPANTS, SourcePartition, TransactionWaitOwner,
@@ -59,12 +60,12 @@ pub fn blocking_evidence_with_backend_context() -> (CollectionDescription, Vec<T
     for row in &mut rows {
         let TelemetryRecord::Activity(observation) = row else { unreachable!() };
         observation.session_context = Some(Box::new(ActivitySessionContext {
-            lifecycle: PostgresSessionContext::lifecycle(observation.idle),
+            lifecycle: BackendSample::lifecycle(observation.idle),
             login_age_ms: None,
             last_request_end_age_ms: None,
             client_library: None,
             client_process_id: None,
-            native: Some(Box::new(SessionNativeContext::Postgres(PostgresSessionContext {
+            native: Some(Box::new(SessionNativeContext::Postgres(BackendSample {
                 database_oid: Some("42".into()),
                 database_name: observation.database.clone(),
                 backend_type: Some("client backend".into()),

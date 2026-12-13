@@ -1,6 +1,8 @@
-use super::{PageServerReadAvailability as Availability, PageServerReadStatistics, PageServerReadSummary};
 use crate::row::{NativeRow, integer, invalid_data, optional_counter, optional_nonnegative_number};
 use culprit_model::{NativeIdentity, Result};
+use culprit_mssql_portable::reports::page_reads::{
+    PageServerReadAvailability as Availability, PageServerReadStatistics, PageServerReadSummary,
+};
 
 pub fn decode_availability(row: &NativeRow) -> Result<Availability> {
     match integer(row, "page_server_read_availability")? {

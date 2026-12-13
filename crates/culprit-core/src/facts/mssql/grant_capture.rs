@@ -1,6 +1,7 @@
 //! Qualify the retained parent before a grant lookup, and bind its exact native participant closure on return.
 
 use crate::telemetry::NativeDataset;
+use crate::telemetry::RequestFocusPolicy;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::bind_execution_grant;
@@ -117,7 +118,7 @@ fn bind_grant_read(read: GrantRead, request: &CollectionRequest) -> Result<Froze
                 participants,
                 &grants,
             )?;
-            SourceObservation::focused_request_memory(snapshot, Box::new(result))
+            crate::facts::mssql::focused_request_memory(snapshot, Box::new(result))
         }
         (CollectionSelection::SourceRead { focus, execution }, Some(participants)) => {
             if !execution.matches_context(&context) {

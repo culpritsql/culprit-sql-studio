@@ -11,4 +11,4 @@ pub type QueryStat = culprit_model::workload::QueryStat<Plan, QueryCosts, PlanVa
 pub type PlanHistory = culprit_model::workload::PlanHistory<Plan>;
 
 pub type PlanVariant =
-    culprit_model::workload::PlanVariant<culprit_mssql::query_store::page_server_reads::PageServerReadSummary>;
+    culprit_model::workload::PlanVariant<culprit_mssql_portable::reports::page_reads::PageServerReadSummary>;

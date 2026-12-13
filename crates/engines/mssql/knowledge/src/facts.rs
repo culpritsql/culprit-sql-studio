@@ -284,6 +284,20 @@ pub enum MssqlFact<
     PageTaskHoldersSelection(Box<PageTaskHolderFocus>),
 }
 
+/// A focused result has a native row count and a bounded acquisition clock.
+pub trait FocusedResult {
+    fn matches_snapshot<D>(&self, snapshot: &culprit_protocol::StateSnapshotDescription<D>) -> bool;
+}
+
+/// A page follow-up also has to agree with its participant's original writability.
+pub trait PageRole {
+    fn matches_snapshot<D>(
+        &self,
+        snapshot: &culprit_protocol::StateSnapshotDescription<D>,
+        database_writable: Option<bool>,
+    ) -> bool;
+}
+
 impl<
     Request,
     ExecutionFocus,
@@ -333,6 +347,141 @@ impl<
         ActivityRequestSelector,
     >
 {
+    pub fn retained_catalog_dataset<D>(&self) -> Option<culprit_protocol::DatasetFields<D>> {
+        match self {
+            Self::MssqlColumn(_) => Some(culprit_protocol::DatasetFields::Columns),
+            Self::MssqlForeignKey(_) => Some(culprit_protocol::DatasetFields::ForeignKeys),
+            Self::MssqlCheckConstraint(_) => Some(culprit_protocol::DatasetFields::CheckConstraints),
+            Self::MssqlDmlTrigger(_) => Some(culprit_protocol::DatasetFields::Triggers),
+            Self::MssqlPartitionBoundary(_) => Some(culprit_protocol::DatasetFields::Partitions),
+            Self::MssqlObject(_) => Some(culprit_protocol::DatasetFields::Objects),
+            _ => None,
+        }
+    }
+
+    /// The scope supplies the authoritative dataset even when a restored header claims another one.
+    pub fn snapshot_dataset<D: From<crate::dataset::MssqlDataset>>(
+        &self,
+    ) -> Option<culprit_protocol::DatasetFields<D>> {
+        use crate::dataset::MssqlDataset;
+        use culprit_protocol::DatasetFields;
+        let native = |dataset| DatasetFields::Native(D::from(dataset));
+        Some(match self {
+            Self::FocusedRequestMemoryScope { .. } => native(MssqlDataset::CurrentRequestMemory),
+            Self::CacheEntryMemoryScope { .. } => native(MssqlDataset::CacheEntryMemory),
+            Self::BackupHistoryScope { .. } => native(MssqlDataset::BackupHistory),
+            Self::SuspectPagesScope { .. } => native(MssqlDataset::SuspectPages),
+            Self::TableMemoryScope { .. } => native(MssqlDataset::TableMemory),
+            Self::MssqlPoolCurrentScope { authority } => authority.snapshot_dataset(),
+            Self::MssqlPoolSettingsScope { .. } => DatasetFields::Settings,
+            Self::MssqlReplicationScope { .. } => DatasetFields::Replication,
+            Self::ColumnstoreRowgroupsScope { .. } => native(MssqlDataset::ColumnstoreRowgroups),
+            Self::FullTextPopulationsScope { .. } => native(MssqlDataset::FullTextPopulations),
+            Self::MssqlAgentJobsScope { .. } => DatasetFields::Jobs,
+            Self::DatabasePerformanceCountersScope { .. } => native(MssqlDataset::DatabasePerformanceCounters),
+            Self::PageWaitTargetsScope { .. } | Self::FocusedPageWaitScope { .. } => {
+                native(MssqlDataset::PageWaitTargets)
+            }
+            Self::PageWaitWritersScope { .. } => native(MssqlDataset::PageWaitWriters),
+            Self::PageTaskHoldersScope { .. } => native(MssqlDataset::PageTaskHolders),
+            Self::FocusedCompilationAdmissionScope { .. } => native(MssqlDataset::CompilerAdmission),
+            _ => return None,
+        })
+    }
+
+    /// Admit the header and its exact native population under the same dataset as the request.
+    pub fn snapshot_scope_covers_request<D: From<crate::dataset::MssqlDataset> + PartialEq>(
+        &self,
+        snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
+    ) -> bool
+    where
+        ActivityRequestMemoryFocusResult: FocusedResult,
+        ActivityWaitFocusResult: FocusedResult,
+        ActivityCompilationAdmissionFocusResult: FocusedResult,
+        PageTaskHolderFocus: PageRole,
+        PageWaitWriterFocus: PageRole,
+    {
+        use crate::columnstore_rowgroups::ColumnstoreSelection;
+        use crate::operations::{
+            full_text_populations::{FullTextSelection, MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE},
+            table_memory::{MSSQL_TABLE_MEMORY_SOURCE, TableMemoryCoverage},
+        };
+        use crate::resources::performance::{DatabaseCounterRead, validate_database_performance_identity};
+
+        if self.snapshot_dataset().as_ref() != Some(&snapshot.dataset) || !snapshot.is_valid() {
+            return false;
+        }
+        match self {
+            Self::FocusedRequestMemoryScope { result } => result.matches_snapshot(snapshot),
+            Self::BackupHistoryScope { .. } => {
+                matches!(snapshot.sources.as_slice(), [source] if crate::backup_history::valid_coverage(source, snapshot.records))
+            }
+            Self::SuspectPagesScope { native_database, .. } => {
+                crate::suspect_pages::valid_coverage(snapshot.records, &snapshot.sources)
+                    && validate_database_performance_identity(native_database)
+            }
+            Self::MssqlAgentJobsScope { metadata } => metadata.matches_sources(snapshot.records, &snapshot.sources),
+            Self::MssqlPoolCurrentScope { authority } => authority.matches_snapshot(snapshot),
+            Self::MssqlPoolSettingsScope { membership } => membership.matches_snapshot(snapshot),
+            Self::MssqlReplicationScope { scope, .. } => scope.validates_coverage(&snapshot.sources),
+            Self::TableMemoryScope { target, metadata, .. } => {
+                snapshot.records <= 1
+                    && matches!(snapshot.sources.as_slice(), [source] if source.source == MSSQL_TABLE_MEMORY_SOURCE && source.records == snapshot.records)
+                    && target.is_valid()
+                    && metadata.is_valid()
+            }
+            Self::ColumnstoreRowgroupsScope { target, index_type, .. } => {
+                matches!(snapshot.sources.as_slice(), [coverage] if crate::columnstore_rowgroups::valid_coverage(coverage, snapshot.records))
+                    && target.is_valid()
+                    && crate::columnstore_rowgroups::is_columnstore_index_type(*index_type)
+            }
+            Self::FullTextPopulationsScope { target, metadata, .. } => {
+                metadata.is_valid()
+                    && culprit_model::ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
+                        .is_some_and(|bounds| bounds.contains(&metadata.observed_at))
+                    && snapshot.records <= MAX_FULL_TEXT_POPULATIONS
+                    && matches!(snapshot.sources.as_slice(), [coverage] if coverage.source == MSSQL_FULL_TEXT_POPULATIONS_SOURCE)
+                    && target.is_valid()
+            }
+            Self::CacheEntryMemoryScope { focus } => focus.is_valid(),
+            Self::DatabasePerformanceCountersScope { native_database, .. } => {
+                DatabaseCounterRead::population(&snapshot.sources).is_some()
+                    && validate_database_performance_identity(native_database)
+            }
+            Self::PageWaitTargetsScope { original_activity, .. } => {
+                original_activity.as_ref().is_none_or(DiagnosticCaptureRef::is_valid)
+                    && crate::request_work::page_waits::validates_target_coverage(&snapshot.sources)
+            }
+            Self::FocusedPageWaitScope { result } => result.matches_snapshot(snapshot),
+            Self::PageTaskHoldersScope { focus, database_writable } => {
+                focus.matches_snapshot(snapshot, *database_writable)
+            }
+            Self::PageWaitWritersScope { focus, database_writable } => {
+                focus.matches_snapshot(snapshot, *database_writable)
+            }
+            Self::FocusedCompilationAdmissionScope { result } => result.matches_snapshot(snapshot),
+            _ => false,
+        }
+    }
+
+    pub fn scope_database_writable(&self) -> Option<bool> {
+        match self {
+            Self::MssqlPoolCurrentScope { authority } => Some(authority.before.database_writable),
+            Self::MssqlPoolSettingsScope { membership } => Some(membership.database_writable),
+            Self::MssqlReplicationScope { database_writable, .. }
+            | Self::SuspectPagesScope { database_writable, .. }
+            | Self::DatabasePerformanceCountersScope { database_writable, .. }
+            | Self::BackupHistoryScope { database_writable, .. }
+            | Self::ColumnstoreRowgroupsScope { database_writable, .. }
+            | Self::FullTextPopulationsScope { database_writable, .. }
+            | Self::TableMemoryScope { database_writable, .. } => Some(*database_writable),
+            Self::PageWaitTargetsScope { database_writable, .. }
+            | Self::PageWaitWritersScope { database_writable, .. }
+            | Self::PageTaskHoldersScope { database_writable, .. } => *database_writable,
+            _ => None,
+        }
+    }
+
     pub fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)> {
         use crate::read_sources::{activity, query_store, resources};
         use crate::{

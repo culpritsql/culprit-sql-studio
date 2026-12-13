@@ -1,5 +1,6 @@
 //! Original pg_stat_activity participants shared by PostgreSQL and YSQL, before host lock evidence is attached.
 use crate::activity::ActivityRow;
+use culprit_model::identity::SessionLifecycle;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Result,
     identity::valid_activity_label,
@@ -8,19 +9,49 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionStop,
-    activity::{
-        ActivityBlockingStatus, ActivityCounters, ActivityFrameParticipant, ActivityPoint, ActivitySession,
-        ActivityWait,
-    },
+    activity::{ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySession, ActivityWait},
 };
 
-pub type BackendPoint = ActivityPoint<BackendSample>;
+pub type BackendPoint = ActivityPoint<BackendSample, std::convert::Infallible>;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Backend metadata bound to the exact observed session. Owner admission belongs
+/// to the host's session union, where the member of this family is known.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct BackendSample {
+    #[serde(deserialize_with = "Option::deserialize")]
     pub database_oid: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub database_name: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub backend_type: Option<String>,
+}
+
+impl BackendSample {
+    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+        culprit_model::redact::visit_database_name(self.database_name.as_deref(), visit);
+    }
+
+    pub fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
+        culprit_model::redact::redact_database_name(&mut self.database_name, lookup);
+    }
+
+    pub fn lifecycle(idle: bool) -> SessionLifecycle {
+        if idle { SessionLifecycle::Idle } else { SessionLifecycle::Running }
+    }
+
+    pub fn is_client_backend(&self) -> bool {
+        is_client_backend(self.backend_type.as_deref())
+    }
+
+    pub fn client_database_oid(&self) -> Option<&str> {
+        self.database_oid.as_deref().filter(|_| self.is_client_backend())
+    }
+
+    pub fn fits_session(&self, lifecycle: SessionLifecycle, key: &ActivityKey, idle: bool) -> bool {
+        lifecycle == Self::lifecycle(idle) && self.is_valid(key, idle)
+    }
 }
 
 pub fn key_has_established_generation(key: &ActivityKey) -> bool {
@@ -79,6 +110,8 @@ pub fn valid_backend(
             .is_none_or(|request| request.id == "statement" && parse_utc_instant(&request.generation).is_ok())
 }
 
+impl culprit_protocol::activity::SingleEngineSession for BackendSample {}
+
 impl ActivitySession for BackendSample {
     fn is_valid(&self, key: &ActivityKey, _: bool) -> bool {
         valid_backend(self.database_oid.as_deref(), self.database_name.as_deref(), self.backend_type.as_deref(), key)
@@ -99,7 +132,7 @@ impl ActivityRow {
         let idle = self.key.request.is_none();
         let (elapsed_ms, last_request_age_ms) = if idle { (None, self.elapsed_ms) } else { (self.elapsed_ms, None) };
         let point = ActivityPoint {
-            session: BackendSample {
+            session_context: BackendSample {
                 database_oid: self.database_oid,
                 database_name: self.database.clone(),
                 backend_type: self.backend_type,

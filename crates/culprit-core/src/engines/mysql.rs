@@ -48,6 +48,7 @@ const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
 
 static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
     culprit_check_kit::engine_policy::PlanAnalysisPolicy {
+        insight_rules: culprit_mysql_knowledge::plan_labels::PLAN_RULES,
         expands_possible_keys: true,
         ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
     };
@@ -97,10 +98,6 @@ impl NativeEngineSpec for Mysql {
 
     fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
         Some(culprit_mysql_portable::REQUIRED_FOREIGN_KEY_NOTE)
-    }
-
-    fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
-        culprit_mysql_portable::plan::PLAN_RULE_LABELS
     }
 
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
@@ -205,15 +202,8 @@ impl NativeEngineSpec for Mysql {
         source: &str,
         _set: &culprit_model::native_counters::NativeCounterSet,
         counter: &culprit_model::native_counters::NativeCounterSample,
-    ) -> Option<crate::CommitPipelineCounterKind> {
-        culprit_mysql_knowledge::operations::redo_counter(source, counter).map(|meaning| {
-            use crate::CommitPipelineCounterKind as Kind;
-            use culprit_mysql_knowledge::operations::RedoCounter;
-            match meaning {
-                RedoCounter::WrittenBytes => Kind::WrittenBytes,
-                RedoCounter::BufferWaits => Kind::LogBufferWaits,
-            }
-        })
+    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineCounterKind> {
+        culprit_mysql_knowledge::operations::redo_counter(source, counter)
     }
 
     fn operational_dashboard(&self) -> OperationalDashboard {

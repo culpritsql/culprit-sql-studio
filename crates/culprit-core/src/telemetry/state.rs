@@ -57,7 +57,26 @@ pub(super) fn local_resource_read(snapshot: &StateSnapshotDescription) -> Option
     }
 }
 
+impl From<MysqlDataset> for NativeDataset {
+    fn from(dataset: MysqlDataset) -> Self {
+        Self::Mysql(dataset)
+    }
+}
+
+impl From<MssqlDataset> for NativeDataset {
+    fn from(dataset: MssqlDataset) -> Self {
+        Self::Mssql(dataset)
+    }
+}
+
 impl NativeDataset {
+    pub fn mssql(self) -> Option<MssqlDataset> {
+        match self {
+            Self::Mssql(dataset) => Some(dataset),
+            _ => None,
+        }
+    }
+
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(match self {
             Self::Mssql(_) => crate::engines::admission_ids::MSSQL,
@@ -98,6 +117,21 @@ pub type StateSnapshotDescription = culprit_protocol::StateSnapshotDescription<S
 #[cfg(test)]
 mod dataset_tests {
     use super::{MssqlDataset, NativeDataset, SnapshotDataset};
+
+    #[test]
+    fn narrowing_a_dataset_keeps_shared_and_own_native_selections_only() {
+        let own = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters));
+        let other = SnapshotDataset::Native(NativeDataset::Mysql(super::MysqlDataset::RuntimeDistributions));
+        assert_eq!(
+            own.try_map_native(NativeDataset::mssql),
+            Some(culprit_protocol::DatasetFields::Native(MssqlDataset::WaitCounters))
+        );
+        assert_eq!(
+            SnapshotDataset::Jobs.try_map_native(NativeDataset::mssql),
+            Some(culprit_protocol::DatasetFields::Jobs)
+        );
+        assert_eq!(other.try_map_native(NativeDataset::mssql), None);
+    }
 
     #[test]
     fn stored_dataset_names_remain_distinct_from_declared_read_namespaces() {

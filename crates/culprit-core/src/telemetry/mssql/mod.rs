@@ -36,7 +36,7 @@ mod suspect_pages;
 mod table_memory;
 pub(in crate::telemetry) mod worker_starvation;
 
-pub use backup_history::{backup_history_context, backup_history_header_is_valid};
+pub use backup_history::backup_history_context;
 pub(crate) use backup_history::{backup_history_point_fits_source, qualified_backup_original};
 pub use cached_definitions::{
     bind_retained_parameter_context, parameter_context_matches_source, source_supports_parameter_context,
@@ -53,9 +53,7 @@ pub use change_capture::{
 pub use change_feed::change_feed_point_fits_source;
 pub use cleanup::{CleanupSnapshot, MAX_CLEANUP_OBSERVATIONS};
 pub(crate) use columnstore_rowgroups::qualified_columnstore_original;
-pub use columnstore_rowgroups::{
-    columnstore_point_fits_source, columnstore_rowgroup_context, columnstore_rowgroup_header_is_valid,
-};
+pub use columnstore_rowgroups::{columnstore_point_fits_source, columnstore_rowgroup_context};
 pub use compilation::{
     CompilationSnapshot, compilation_baseline_from_observations, compilation_baseline_from_snapshot,
     compilation_counter_point,
@@ -67,8 +65,7 @@ pub(crate) use database_properties::database_properties_point_fits_source;
 pub use database_properties::database_properties_read;
 pub use full_text_populations::full_text_point_fits_source;
 pub use full_text_populations::{
-    full_text_population_context, full_text_population_header_is_valid, full_text_populations_from_capture,
-    full_text_populations_from_original,
+    full_text_population_context, full_text_populations_from_capture, full_text_populations_from_original,
 };
 pub use hyperscale_log_components::HyperscaleLogComponentRead;
 pub(crate) use hyperscale_log_components::{component_fits_source, component_read};
@@ -76,11 +73,10 @@ pub(crate) use instance_resources::instance_resource_point_fits_source;
 pub use instance_resources::instance_resource_read;
 pub use page_waits::{
     MssqlPageTaskHolder, MssqlPageTaskHolderPoint, PageTaskHolderFocus, PageTaskHolderObservation, PageWaitObservation,
-    PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest,
-    page_wait_fits_source,
+    PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, page_wait_fits_source,
 };
+pub(crate) use pool_current::pool_accepts_operational;
 pub use pool_current::{MssqlPoolOperationalRead, mssql_pool_current_authority};
-pub(crate) use pool_current::{pool_accepts_operational, pool_authority_matches_snapshot};
 pub use relational_input_proof::{
     bind_cached_relational_inputs, bind_retained_relational_inputs, cached_plan_proofs_match,
     cached_relational_inputs_match, retained_plan_proofs_match, retained_relational_inputs_match,
@@ -89,17 +85,12 @@ pub use relational_input_proof::{
 pub(crate) use request_resources::request_grant_fits_source;
 pub use request_resources::{ExecutionGrantObservation, RequestMemorySnapshot, request_memory_acquisition_context};
 pub(crate) use storage::database_file_fits_source;
-pub use suspect_pages::{
-    retained_suspect_pages, suspect_page_context, suspect_page_observation, suspect_page_sample,
-    suspect_pages_header_is_valid,
-};
+pub use suspect_pages::{retained_suspect_pages, suspect_page_context, suspect_page_observation, suspect_page_sample};
 pub(crate) use suspect_pages::{
     retained_suspect_pages_from_captured, selected_description as selected_suspect_pages_description,
 };
 pub use table_memory::table_memory_point_fits_source;
-pub use table_memory::{
-    table_memory_context, table_memory_from_capture, table_memory_from_original, table_memory_header_is_valid,
-};
+pub use table_memory::{table_memory_context, table_memory_from_capture, table_memory_from_original};
 pub use worker_starvation::{MssqlWorkerRequest, MssqlWorkerStarvationPoint, worker_point_fits_source};
 
 pub(in crate::telemetry) fn page_wait_tasks_selection(

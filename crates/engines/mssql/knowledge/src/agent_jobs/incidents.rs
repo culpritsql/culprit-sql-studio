@@ -1,10 +1,17 @@
 //! SQL Agent retains separate history rows for a job outcome and each executed step.
 use super::MssqlAgentHistory;
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
-use culprit_model::JobExecutionStatus;
+use culprit_model::{JobExecutionStatus, MeasurementScope, SharedResourceKind};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 use std::collections::BTreeMap;
 
-use culprit_model::plan::digest;
+pub fn measurement(target: &CollectionTarget, partition: &SourcePartition, source: &str) -> Option<MeasurementScope> {
+    if source != super::JOBS || !matches!(target, CollectionTarget::Shared(owner) if owner.engine == crate::ID) {
+        return None;
+    }
+    partition.diagnostic_member(target, |kind| kind == SharedResourceKind::Instance).ok()?;
+    Some(MeasurementScope::Server)
+}
 
 pub struct FailedAgentRun<'a> {
     pub job: &'a str,
@@ -19,7 +26,11 @@ pub fn failed_summary<'a>(
     step: &str,
     status: i32,
 ) -> Option<FailedAgentRun<'a>> {
-    (step == "0" && status == 0 && key == digest(instance.as_bytes())).then_some(FailedAgentRun { job, run: instance })
+    (step == "0"
+        && status == 0
+        && MssqlAgentHistory::valid_run(job, instance)
+        && key == MssqlAgentHistory::instance_key(instance))
+    .then_some(FailedAgentRun { job, run: instance })
 }
 
 /// Positions refer to the same complete history read. A gap in native row IDs can hide an intervening attempt.

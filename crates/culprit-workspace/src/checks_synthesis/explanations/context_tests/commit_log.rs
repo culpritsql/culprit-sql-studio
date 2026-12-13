@@ -3,9 +3,7 @@ use crate::capture_fixtures::commit_pipeline::{CommitPipelineCase as Case, commi
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::StorageRead;
-use culprit_core::{
-    CommitPipelineCounterKind, CommitPipelineFact, CommitPipelineIncrease, CommitPipelineReport, CommitPipelineStage,
-};
+use culprit_core::{CommitPipelineFact, CommitPipelineReport};
 use culprit_model::plan::digest;
 use culprit_model::time::ResetMarker;
 use culprit_model::{
@@ -18,6 +16,9 @@ use culprit_model::{
     time::ObservationBounds,
 };
 use culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;
+use culprit_protocol::reports::commit_pipeline::{
+    CommitPipelineContextBinding, CommitPipelineCounterKind, CommitPipelineIncrease, CommitPipelineStage,
+};
 use culprit_protocol::{
     ActivityCondition, ActivityWaitClass, CollectionTarget, DiagnosticLifecycle, LocalResourceReadScope,
     NativeSourceReadScope, collector_fleet::ActivityPolicy,
@@ -179,9 +180,7 @@ async fn partial_denied_foreign_restart_and_single_points_withhold_increases_wit
             );
         }
         if matches!(case, Case::ForeignMember | Case::Restart) {
-            assert!(
-                report.inputs.iter().any(|input| input.binding == culprit_core::CommitPipelineContextBinding::Foreign)
-            );
+            assert!(report.inputs.iter().any(|input| input.binding == CommitPipelineContextBinding::Foreign));
         }
     }
 }

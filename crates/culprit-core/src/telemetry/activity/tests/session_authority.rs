@@ -2,10 +2,12 @@ use super::{
     ActivityEvidence, ActivityObservation, ActivityPolicy, ActivitySessionContext, ActivityWaitOwner, blocked, idle,
     native_session_context, owner, request,
 };
+use crate::telemetry::CapturedActivity;
 use crate::telemetry::{ActivityFrameEvidence, ActivityFrameRow, SourceObservation};
 use crate::{blocking, telemetry::activity_frame::tests as frames};
 use culprit_model::NativeIdentity;
 use culprit_model::identity::SessionLifecycle;
+use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use std::collections::BTreeSet;
 
 const LOGIN: &str = "2020-01-01T07:00:00.1533333";
@@ -439,7 +441,7 @@ fn postgres_and_yugabyte_session_generation_requires_canonical_utc_z() {
 
 #[test]
 fn invalid_activity_key_refuses_session_generation_authority_even_with_native_context() {
-    use crate::telemetry::activity::session_context::{PostgresSessionContext, SessionNativeContext};
+    use crate::telemetry::activity::session_context::SessionNativeContext;
     use culprit_model::NativeActivityIdentity;
     use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 
@@ -455,7 +457,7 @@ fn invalid_activity_key_refuses_session_generation_authority_even_with_native_co
         last_request_end_age_ms: None,
         client_library: None,
         client_process_id: None,
-        native: Some(Box::new(SessionNativeContext::Postgres(PostgresSessionContext {
+        native: Some(Box::new(SessionNativeContext::Postgres(BackendSample {
             database_oid: Some("16384".into()),
             database_name: Some("shop".into()),
             backend_type: Some("client backend".into()),

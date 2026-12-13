@@ -1,5 +1,6 @@
-use super::{CollectionDescription, SharedResourceKind, SnapshotDataset};
+use super::{CollectionDescription, SharedResourceKind};
 use crate::telemetry::NativeDataset;
+use crate::telemetry::SnapshotDataset;
 use crate::telemetry::WaitCounterBinding;
 use crate::telemetry::{CollectionRequest, SourceObservation, StateSnapshotDescription};
 use crate::telemetry::{CollectionSelection, WaitCounterSnapshot};

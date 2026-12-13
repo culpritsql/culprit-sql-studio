@@ -31,8 +31,8 @@ pub fn target<Lock>(
     context: &NativeReadContext,
     original: &ActivityPoint<BackendSample, Lock>,
 ) -> Option<SessionActionTarget> {
-    if original.session.database_oid.is_none()
-        || original.session.backend_type.as_deref() != Some("client backend")
+    if original.session_context.database_oid.is_none()
+        || original.session_context.backend_type.as_deref() != Some("client backend")
         || original.client.as_ref().and_then(|client| client.application.as_deref()) == Some("culprit")
         || original.scope != ActivityScopeBasis::SessionDatabase
     {

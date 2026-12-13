@@ -6,12 +6,12 @@ use crate::capture_fixtures::commit_pipeline::intervals::{
 };
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::{
-    CommitPipelineIntervalIssue as Issue, CommitPipelineIntervalMechanism as Mechanism, CommitPipelineIntervalScope,
-};
 use culprit_model::MeasurementScope;
 use culprit_model::derived_diagnosis::DerivedAttributionStatus;
 use culprit_model::plan::digest;
+use culprit_protocol::reports::commit_pipeline::{
+    CommitPipelineIntervalIssue as Issue, CommitPipelineIntervalMechanism as Mechanism, CommitPipelineIntervalScope,
+};
 use culprit_protocol::{CollectionTarget, DiagnosticLifecycle};
 
 async fn originals(case: Case, sequence: u64) -> Vec<EvidenceCapture> {

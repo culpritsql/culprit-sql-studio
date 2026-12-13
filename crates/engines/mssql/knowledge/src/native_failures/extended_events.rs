@@ -2,7 +2,7 @@
 
 use culprit_model::{DatabaseIdentity, Result, SharedResourceIdentity};
 pub use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -13,12 +13,28 @@ pub fn owns_database_events(database: &DatabaseIdentity, source: &str) -> bool {
     super::owns_failure_history(&database.engine) && source == MSSQL_DATABASE_EVENTS_SOURCE
 }
 
+/// Database-scoped Extended Events attest the database incarnation and native
+/// process epoch but cannot name a member of the shared server.
+pub fn qualify_database_events(
+    target: &CollectionTarget,
+    partition: &SourcePartition,
+    source: &str,
+) -> std::result::Result<(), DiagnosticInputIneligibility> {
+    use DiagnosticInputIneligibility as Issue;
+    let Some(database) = target.database().filter(|database| owns_database_events(database, source)) else {
+        return Err(Issue::SharedOwnershipUnavailable);
+    };
+    let SourcePartition::InstanceLocal { member: None, epoch } = partition else {
+        return Err(Issue::DatabaseReadOwnerUnavailable);
+    };
+    if database.incarnation.is_none() {
+        return Err(Issue::DatabaseReadOwnerUnavailable);
+    }
+    epoch.as_ref().map(|_| ()).ok_or(Issue::NativeEpochUnavailable)
+}
+
 pub fn permits_unidentified_member(target: &CollectionTarget, partition: &SourcePartition, source: &str) -> bool {
-    matches!(
-        (target, partition),
-        (CollectionTarget::Database(database), SourcePartition::InstanceLocal { member: None, epoch: Some(_) })
-            if owns_database_events(database, source) && database.incarnation.is_some()
-    )
+    qualify_database_events(target, partition, source).is_ok()
 }
 
 /// Distinguish resource, deadlock and cancellation events from routine handled user errors.

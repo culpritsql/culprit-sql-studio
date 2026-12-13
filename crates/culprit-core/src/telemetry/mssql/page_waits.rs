@@ -1,36 +1,19 @@
 //! Bind the native page evidence to the exact host capture.
 use super::{CollectionDescription, SnapshotDataset};
-use crate::telemetry::ActivityObservation;
 use crate::telemetry::NativeDataset;
+use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus};
 use culprit_model::ObservationBounds;
-use culprit_model::wait_resources::ObservedWaitResource;
 #[cfg(test)]
 use culprit_model::wait_resources::WaitResourceKind;
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::CollectionTarget;
 
 mod holders;
 mod writers;
 pub use holders::{MssqlPageTaskHolder, MssqlPageTaskHolderPoint, PageTaskHolderFocus, PageTaskHolderObservation};
-pub use writers::{PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest};
+pub use writers::{PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation};
 
-use culprit_mssql::request_work::page_waits::PageTargetScope;
 pub type PageWaitObservation = culprit_mssql::request_work::page_waits::PageWaitObservation<ActivityObservation>;
 pub type PageWaitSnapshot = culprit_mssql::request_work::page_waits::PageWaitSnapshot<ActivityObservation>;
-
-impl culprit_mssql::request_work::page_waits::PageWaitRequest for ActivityObservation {
-    fn native_wait_type(&self) -> Option<&str> {
-        self.wait.as_ref().and_then(|wait| wait.native_type.as_deref())
-    }
-
-    fn native_wait_elapsed_ms(&self) -> Option<&str> {
-        self.wait.as_ref().and_then(|wait| wait.elapsed_ms.as_deref())
-    }
-
-    fn observed_wait_resources(&self) -> &[ObservedWaitResource] {
-        self.wait.as_ref().map_or(&[], |wait| wait.identified_resources.as_slice())
-    }
-}
 
 /// The shared target must come from this exact capture. It cannot change the affected request's database.
 pub fn page_wait_fits_source(page: &PageWaitObservation, source: &CollectionDescription) -> bool {
@@ -38,29 +21,19 @@ pub fn page_wait_fits_source(page: &PageWaitObservation, source: &CollectionDesc
     let Some(bounds) = ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until) else {
         return false;
     };
-    if !page.is_valid()
-        || !source.partition_is_consistent()
-        || snapshot.dataset != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))
-        || !bounds.contains(&page.observed_from)
-        || !bounds.contains(&page.observed_until)
-    {
-        return false;
-    }
-    match page.target.as_ref().map(|target| &target.scope) {
-        Some(PageTargetScope::SharedResource { context }) => {
-            context.target == source.target
-                && context.partition == source.partition
-                && bounds.contains(&context.observed_from)
-                && bounds.contains(&context.observed_until)
-        }
-        Some(PageTargetScope::RequestDatabase) => {
-            source.target.database().is_some_and(|database| page.fits_database_capture(&database.database))
-        }
-        None => match &source.target {
-            CollectionTarget::Database(database) => page.fits_database_capture(&database.database),
-            CollectionTarget::Shared(_) => source.is_partition_qualified(),
-            CollectionTarget::ConfiguredConnection(_) => false,
-        },
+    snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))
+        && source.partition_is_consistent()
+        && page.fits_capture(&source.target, &source.partition, &bounds)
+}
+
+impl ActivityFrameEvidence<'_> {
+    fn matches_page_activity(&self, focus: &ActivityRequestFocus) -> bool {
+        self.read_complete()
+            && self.context().has_qualified_local_owner()
+            && self.has_session_generation_authority(&focus.original.key.session)
+            && self.row(&focus.original.key).is_some_and(|row| {
+                row.reference.is_some_and(|reference| focus.matches_parent(self.source(), row.observation, reference))
+            })
     }
 }
 

@@ -304,10 +304,9 @@ fn enrich_blocking_root_cause(
         return;
     }
     let observation = &original.source().observation;
-    let Some((snapshot, result)) = observation
-        .focused_blocking_result()
-        .or_else(|| observation.metadata_lock_context().map(|(snapshot, _, context)| (snapshot, &context.request)))
-    else {
+    let Some((snapshot, result)) = observation.focused_blocking_result().or_else(|| {
+        original.source().metadata_lock_context().map(|(snapshot, _, context)| (snapshot, &context.request))
+    }) else {
         return;
     };
     if snapshot.coverage.error_code == Some(culprit_model::error::ErrorCode::PermissionDenied)

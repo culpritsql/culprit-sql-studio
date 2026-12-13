@@ -4,10 +4,7 @@ export_bindings!(RecordedPerformanceCounters,);
 
 use super::{CapturedOperationalRead, Deserialize, Serialize, TS};
 mod mssql;
-pub use mssql::{
-    database_performance_context, database_performance_header_is_valid, database_performance_sample_fits_source,
-    resource_governor_fits_source,
-};
+pub use mssql::{database_performance_context, database_performance_sample_fits_source, resource_governor_fits_source};
 
 /// A saved scan retains the indivisible original or an explicit population-specific evidence gap.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

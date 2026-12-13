@@ -1,11 +1,8 @@
 //! Bind the PostgreSQL facts in the observation union to their native owner.
-use super::EngineId;
 use crate::ObservationBody;
 use crate::facts::{EngineFact, PostgresFact};
 use crate::telemetry::{CollectionDescription, TelemetryRecord};
 use culprit_postgres_knowledge::retention::cleanup::{CleanupCapture, CleanupRow};
-
-pub(super) const ENGINE: EngineId = culprit_portable_roster::engine_ids::POSTGRES;
 
 impl CollectionDescription {
     pub(in crate::telemetry::diagnostics::originals) fn cleanup_capture(&self) -> Option<CleanupCapture<'_>> {

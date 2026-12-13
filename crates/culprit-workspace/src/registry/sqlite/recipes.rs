@@ -2,6 +2,7 @@
 
 use culprit_core::telemetry::*;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 use culprit_sqlite_provider::sources::{FileDataset, RECIPES};
 

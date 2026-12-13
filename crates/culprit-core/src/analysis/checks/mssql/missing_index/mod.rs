@@ -14,6 +14,7 @@ use culprit_model::engine_access::EngineAccess;
 use culprit_model::t;
 use culprit_model::workload::QueryStat as PortableQuery;
 use culprit_mssql::optimizer_index_check as optimizer;
+use culprit_mssql::optimizer_requests::Candidate;
 use std::sync::LazyLock;
 
 const ID: &str = "missing-index";
@@ -25,13 +26,8 @@ fn declared_id() -> culprit_model::CheckId {
 static MISSING_INDEX_DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| optimizer::declaration(declared_id()));
 
 pub(crate) mod advisor;
-mod candidates;
+pub(crate) mod candidates;
 mod parameterized;
-
-#[cfg(test)]
-pub(crate) use candidates::merge_candidates;
-pub(crate) use candidates::{asking_queries, merge_candidates_in};
-pub(crate) use culprit_mssql::optimizer_requests::Candidate;
 
 pub fn missing_index_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     let crate::CheckEngines::Admitted(roster) = engines;
@@ -73,7 +69,7 @@ pub(crate) fn bind<'a>(
             access,
             plans: crate::CheckEngines::Admitted(source.roster()).plans(),
             base,
-            requests: candidates::admitted_requests(snapshot, access.id()).collect(),
+            requests: candidates::admitted_requests(snapshot).collect(),
         },
         declared_id(),
     )
@@ -87,44 +83,25 @@ struct Measurements<'a> {
     requests: Vec<&'a MissingIndex>,
 }
 
-impl<'a> Measurements<'a> {
-    fn portable_index(&self, index: &IndexStat) -> Option<&'a PortableIndex> {
-        let n = self.snapshot.indexes.iter().position(|row| std::ptr::eq(row, index))?;
-        self.base.fields().indexes.get(n)
-    }
-
-    fn native_queries(&self, queries: &[&PortableQuery]) -> Vec<&'a QueryStat> {
-        queries
-            .iter()
-            .filter_map(|query| {
-                let n = self.base.queries().iter().position(|row| std::ptr::eq(row, *query))?;
-                self.snapshot.queries().get(n)
-            })
-            .collect()
-    }
-}
-
 impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     fn requests(&self) -> &[&'a MissingIndex] {
         &self.requests
     }
 
     fn linked(&self, candidate: &Candidate) -> Vec<&'a PortableQuery> {
-        asking_queries(self.snapshot.queries(), candidate, Some(self.plans))
-            .into_iter()
-            .filter_map(|query| {
-                let n = self.snapshot.queries().iter().position(|row| std::ptr::eq(row, query))?;
-                self.base.queries().get(n)
-            })
-            .collect()
+        candidates::asking_queries(self.base.queries(), self.snapshot, candidate, self.plans)
     }
 
     fn parameterized(&self, candidate: &Candidate, linked: &[&PortableQuery]) -> Option<optimizer::FilteredIndex<'a>> {
-        parameterized::parameterized_filter(self.snapshot, candidate, &self.native_queries(linked))
+        parameterized::parameterized_filter(self.snapshot, candidate, linked)
     }
 
     fn all_stopped(&self, linked: &[&PortableQuery]) -> bool {
-        crate::analysis::all_stopped(self.snapshot, &self.native_queries(linked))
+        culprit_checks::refine::all_stopped(
+            self.base.fields().workload.as_ref(),
+            self.snapshot.workload_absence_problem().is_some(),
+            linked,
+        )
     }
 
     fn tuning(&self) -> Option<&culprit_mssql::workload_advice::TuningAdvice> {
@@ -136,8 +113,8 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     }
 
     fn serving(&self, candidate: &Candidate) -> Option<(&'a PortableIndex, Vec<String>)> {
-        let (index, keys) = catalog::serving_index(self.snapshot, candidate.shape(), self.access)?;
-        Some((self.portable_index(index)?, keys))
+        let (position, keys) = catalog::serving_index(self.snapshot, candidate.shape(), self.access)?;
+        Some((self.base.fields().indexes.get(position)?, keys))
     }
 
     fn candidate_fix(
@@ -145,7 +122,7 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
         candidate: &Candidate,
         linked: &[&PortableQuery],
     ) -> culprit_check_kit::index_remedy::IndexFix {
-        catalog::fix(self.snapshot, candidate.shape(), &self.native_queries(linked), self.access)
+        catalog::fix(self.snapshot, candidate.shape(), self.base.fields().workload.as_ref(), linked, self.access)
     }
 
     fn remainder_sql(
@@ -173,9 +150,5 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
             culprit_model::key!("common.noun.write"),
             per_day,
         )
-    }
-
-    fn readable_filter(&self, filter: &str) -> String {
-        culprit_check_kit::index_filter::readable_filter(filter)
     }
 }

@@ -1,5 +1,5 @@
 import type { IndexConfigurationEntry } from "../../gen/IndexConfigurationEntry";
-import type { IndexConfigurationReport } from "../../gen/IndexConfigurationReport";
+import type { IndexConfigurationReport } from "./reports";
 import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";

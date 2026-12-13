@@ -50,12 +50,10 @@ impl WorkerReadScope {
 pub type NativeWorkerRequest = MssqlWorkerRequest<crate::activity::MssqlActivityPoint>;
 pub type NativeWorkerStarvationPoint = MssqlWorkerStarvationPoint<crate::activity::MssqlActivityPoint>;
 
-impl WorkerRequestObservation for crate::activity::MssqlActivityPoint {
+impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::activity::ActivityLock>
+    WorkerRequestObservation for culprit_protocol::activity::RequestPoint<N, L>
+{
     type BlockingOwner = culprit_protocol::ActivityWaitOwner;
-
-    fn has_session_generation_authority(&self) -> bool {
-        culprit_protocol::activity::ActivityFrameParticipant::has_session_generation_authority(self)
-    }
 
     fn is_worker_queue_wait(&self) -> bool {
         use culprit_protocol::activity::ActivityWaitClass;
@@ -74,7 +72,6 @@ impl WorkerRequestObservation for crate::activity::MssqlActivityPoint {
 pub trait WorkerRequestObservation: RequestObservation + ActivityFrameEntry + Sized {
     type BlockingOwner: WorkerBlockingOwner;
 
-    fn has_session_generation_authority(&self) -> bool;
     fn is_worker_queue_wait(&self) -> bool;
     fn lock_owners(&self) -> &[Self::BlockingOwner];
 }
@@ -264,7 +261,7 @@ impl<Request: WorkerRequestObservation> MssqlWorkerRequest<Request> {
     }
     pub fn is_qualified(&self) -> bool {
         self.context() == TaskRequestContext::CheckedAtBounds
-            && self.observation.has_session_generation_authority()
+            && self.observation.has_established_session()
             && self.observation.key().request.is_some()
             && self.observation.statement_identity().is_some()
     }
@@ -413,7 +410,7 @@ mod tests {
                 open_transactions: None,
                 session_counters: ActivityCounters::default(),
                 request_counters: Some(ActivityCounters::default()),
-                session: None,
+                session_context: None,
                 key: ActivityKey {
                     session: NativeActivityIdentity {
                         id: "42".into(),

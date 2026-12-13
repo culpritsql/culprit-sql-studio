@@ -446,7 +446,7 @@ async fn metadata_baseline_retains_waiter_generation_and_idle_context_without_a_
         .expect("retain the idle connection without pretending its transaction count was queried");
     assert!(owner.open_transactions.is_none());
     for original in [owner, waiter] {
-        let native = &original.session;
+        let native = &original.session_context;
         assert_eq!(native.default_database.as_deref(), Some("culprit_smoke"));
         assert_eq!(native.thread_type.as_deref(), Some("FOREGROUND"));
         assert!(native.is_client_thread(original.command.as_deref()));
@@ -557,8 +557,8 @@ async fn native_settings_use_shared_pages_and_preserve_global_scope_after_sessio
         .iter()
         .find_map(|setting| {
             let MysqlSnapshotRow::Setting(row) = &setting.record else { panic!("native global variable") };
-            let (policy, value) = row.clone().into_parts();
-            matches!(policy.name, "max_execution_time" | "max_statement_time").then_some(value)
+            let setting = row.clone().into_observation().unwrap();
+            matches!(setting.name.as_str(), "max_execution_time" | "max_statement_time").then_some(setting.value_in_use)
         })
         .unwrap()
         .unwrap();

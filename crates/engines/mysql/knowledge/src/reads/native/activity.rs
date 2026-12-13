@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
-    activity::{ActivityBlockingStatus, ActivityCounters, ActivityFrameParticipant, ActivityIndex, ActivityWait},
+    activity::{ActivityBlockingStatus, ActivityCounters, ActivityIndex, ActivityWait},
 };
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod test_support;
@@ -165,7 +165,7 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
     let request_db = native_context.request_schema.clone();
     let default_database = native_context.default_database.clone();
     let observation = MysqlActivityPoint {
-        session: native_context,
+        session_context: native_context,
         blocking_status: ActivityBlockingStatus::Unknown,
         last_request_age_ms: None,
         transaction_age_ms: None,

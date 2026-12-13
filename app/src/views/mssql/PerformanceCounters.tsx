@@ -1,7 +1,7 @@
 import { CounterRatios } from "../../components/CounterRatios";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
-import type { PerformanceCounterReport } from "../../gen/PerformanceCounterReport";
+import type { PerformanceCounterReport } from "./reports";
 import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
 

@@ -1,12 +1,10 @@
 //! Selected current catalog rows. Rowgroup numbers and HoBTs establish neither continuity nor reclaimable bytes.
 
-use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
-use crate::telemetry::NativeDataset;
-use crate::telemetry::{SourceObservation, StateSnapshotDescription};
+use super::{CollectionDescription, NativeReadContext, Result};
+use crate::telemetry::SourceObservation;
 use culprit_model::error::Error;
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_mssql::columnstore_rowgroups::ColumnstoreSelection;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 
 use culprit_mssql::columnstore_rowgroups::{MssqlColumnstoreRowgroup, SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE};
@@ -15,13 +13,6 @@ use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
 pub fn columnstore_point_fits_source(point: &MssqlColumnstoreRowgroup, source: &CollectionDescription) -> bool {
     let Ok((context, target, index_type, _)) = qualified_columnstore_original(source) else { return false };
     point.fits_original(&context, target, index_type)
-}
-
-pub fn columnstore_rowgroup_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
-    snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ColumnstoreRowgroups))
-        && matches!(snapshot.sources.as_slice(), [coverage]
-            if culprit_mssql::columnstore_rowgroups::valid_coverage(coverage, snapshot.records))
 }
 
 /// No recursive call into CollectionDescription validation; the common partition owner uses this same guard.
@@ -56,7 +47,7 @@ pub(crate) fn qualified_columnstore_original(
         || source.continuity != SourceContinuity::Unverified
         || !target.is_valid()
         || !matches!(*index_type, 5 | 6)
-        || !columnstore_rowgroup_header_is_valid(snapshot)
+        || !source.observation.covers_request()
         || !culprit_mssql::columnstore_rowgroups::rowgroup_owner_is_qualified(&context)
     {
         return Err(culprit_model::locate_error!(invalid()));

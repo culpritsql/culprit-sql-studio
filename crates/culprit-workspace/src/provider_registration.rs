@@ -2,16 +2,14 @@
 use crate::ProviderFactory;
 use culprit_core::{
     Provider, ProviderOperationObservation,
-    telemetry::{
-        CollectionDescription, ExportedRecord, RecipeAdmission, RecipeCostReceipt, RecipeDescriptor,
-        recipe_catalog_is_valid,
-    },
+    telemetry::{CollectionDescription, ExportedRecord, RecipeAdmission, RecipeCostReceipt, RecipeDescriptor},
 };
 use culprit_model::{
     ComponentVersion, EngineId,
     error::{Error, Result},
 };
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::recipes::recipe_catalog_is_valid;
 use std::sync::Arc;
 #[cfg(feature = "collector")]
 mod profile;

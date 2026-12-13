@@ -68,7 +68,7 @@ async fn graph_participants_keep_later_client_context_separate_from_the_exact_or
 #[tokio::test]
 async fn genuine_two_capture_blocking_analysis_retains_exact_original_binding_and_native_gaps_without_live_work() {
     for (source, rows) in blocking_evidence_cases() {
-        let original_focus = source.observation.focus().unwrap().clone();
+        let original_focus = source.focus().unwrap().clone();
         let current_rows = rows.clone();
         let mut fixture = LocalCaptureFixture::activity(source, rows).await;
         let (snapshot, result) =

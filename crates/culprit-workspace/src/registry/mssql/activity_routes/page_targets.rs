@@ -1,6 +1,7 @@
 //! Composed SQL Server page-target, holder and writer binding tests over `MssqlBinding`.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::registry::mssql::MssqlBinding;

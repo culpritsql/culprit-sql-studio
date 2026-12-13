@@ -64,6 +64,9 @@ fn terminal_sibling_cannot_hide_or_rewind_another_admitted_question_after_roundt
     let capture = result_capture(&compiler);
     stages.transition(&compiler.focus, SourceReadStageState::Captured { capture: capture.clone() }).unwrap();
     let terminal = stages.get(compiler.focus.question).unwrap().clone();
+    let mut empty = SourceReadStages::new();
+    assert!(empty.enroll(terminal.clone()).is_err());
+    assert!(empty.is_empty());
     stages.transition(&log.focus, SourceReadStageState::Collecting).unwrap();
     let mut stored: SourceReadStages = serde_json::from_slice(&serde_json::to_vec(&stages).unwrap()).unwrap();
     assert_eq!(stored.get(compiler.focus.question), Some(&terminal));

@@ -1,11 +1,11 @@
 use super::{
-    Decoded, EvidenceGapReason, NativeMeasurementKey, ProjectedRow, Runtime, RuntimeMeasurement, RuntimeMetricUnit,
-    WaitMeasurement, Waits,
+    Decoded, NativeMeasurementKey, ProjectedRow, Runtime, RuntimeMeasurement, RuntimeMetricUnit, WaitMeasurement, Waits,
 };
 use culprit_model::{
     NativeIdentity,
     runtime_measurement::{MeasurementValue, StatementReferences},
 };
+use culprit_protocol::EvidenceGapReason;
 use serde_json::{Value, json};
 
 fn key() -> NativeMeasurementKey {

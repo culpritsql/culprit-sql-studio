@@ -1,5 +1,6 @@
 use super::*;
 use super::{self as progress, test_support::*};
+use culprit_core::telemetry::RequestFocusPolicy;
 use culprit_core::telemetry::{ActivityRequestFocus, CurrentRequestWorkSnapshot, SourceObservation};
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, plan::DefinitionPayload};
 use culprit_model::{

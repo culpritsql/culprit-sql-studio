@@ -101,24 +101,7 @@ pub struct WindowResourceCapture {
     pub samples: Vec<crate::ResourceSample>,
 }
 
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct WindowActivityPoint {
-    pub original: DiagnosticCaptureRef,
-    pub native_clock: WindowNativeClock,
-    pub read_complete: bool,
-    pub active_sessions: u32,
-    pub blocked_sessions: u32,
-    pub idle_in_transaction_sessions: u32,
-    pub waiting_on_lock_sessions: u32,
-    pub max_elapsed_ms: Option<u64>,
-    pub max_wait_ms: Option<u64>,
-    pub max_transaction_age_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub blocking: Option<crate::BlockingReport>,
-}
+pub type WindowActivityPoint = culprit_protocol::WindowActivityPoint<crate::BlockingReport>;
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]

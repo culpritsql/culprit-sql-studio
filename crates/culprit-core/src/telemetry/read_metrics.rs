@@ -53,6 +53,19 @@ impl From<culprit_read::ClientReadMetrics> for ReadWorkMetrics {
     }
 }
 
+impl culprit_protocol::recipes::RecipeAccounting for ReadWorkMetrics {
+    fn settled_within(&self, budget: &culprit_protocol::CollectionBudget) -> bool {
+        self.native_session_work.as_deref().is_none_or(NativeSessionReadWork::is_settled)
+            && culprit_read::client_cost_fits(
+                self.connection_work.as_deref(),
+                self.active_tasks,
+                self.untracked_tasks,
+                &self.templates,
+                budget,
+            )
+    }
+}
+
 impl ReadWorkMetrics {
     pub fn from_mssql_session(
         client: culprit_read::ClientReadMetrics,

@@ -334,9 +334,9 @@ fn an_episode_focus_binding_requires_the_same_native_actor_statement_resource_sc
     }
 }
 
-#[test]
-fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete_inventory() {
-    let (mut episode, focus) = focused_episode();
+fn recorded_disappearance()
+-> (DiagnosticEpisode, CollectionDescription, culprit_protocol::DiagnosticCaptureRef, DiagnosticRecoveryProof) {
+    let (episode, focus) = focused_episode();
     let result = ActivityWaitFocusResult {
         focus,
         observed_from: "2026-11-14T08:01:00Z".into(),
@@ -367,6 +367,44 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
         capture: capture.clone(),
         parent: Box::new(episode.first.clone()),
     };
+    (episode, source, capture, proof)
+}
+
+#[test]
+fn focused_recovery_requires_the_original_page_dataset_and_exact_native_window() {
+    let (episode, source, capture, proof) = recorded_disappearance();
+    assert!(source.observation.covers_request());
+    assert!(source.focused_page_wait().is_some());
+    assert!(proof.matches_source(&episode, &source, &capture));
+    // A coordinator can disappear during the second check, leaving its one recorded point.
+    let mut rechecked = source.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut rechecked.observation else { panic!() };
+    snapshot.records = 1;
+    snapshot.sources = vec![StateSourceCoverage::observed("page wait targets".into(), 1, false)];
+    assert!(rechecked.observation.covers_request());
+    for field in ["dataset", "from", "until", "multiple-rows"] {
+        let mut changed = source.clone();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut changed.observation else { panic!() };
+        match field {
+            "dataset" => snapshot.dataset = SnapshotDataset::Operational,
+            "from" => snapshot.observed_from = "2026-11-14T08:00:59Z".into(),
+            "until" => snapshot.observed_until = "2026-11-14T08:01:02Z".into(),
+            "multiple-rows" => {
+                snapshot.records = 2;
+                snapshot.sources = vec![StateSourceCoverage::observed("page wait targets".into(), 2, false)];
+            }
+            _ => unreachable!(),
+        }
+        assert!(snapshot.is_valid(), "{field}");
+        assert!(!changed.observation.covers_request(), "{field}");
+        assert!(changed.focused_page_wait().is_none(), "{field}");
+        assert!(!proof.matches_source(&episode, &changed, &capture), "{field}");
+    }
+}
+
+#[test]
+fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete_inventory() {
+    let (mut episode, source, capture, proof) = recorded_disappearance();
     assert!(proof.matches_source(&episode, &source, &capture));
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.recovery = Some(proof.clone());
@@ -400,3 +438,4 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
 
 mod ancestry;
 mod inputs;
+mod originals;

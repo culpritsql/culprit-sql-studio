@@ -19,6 +19,7 @@ use culprit_postgres_provider::{
     },
 };
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
 #[derive(Clone, Copy)]

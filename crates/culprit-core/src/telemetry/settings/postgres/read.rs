@@ -4,7 +4,7 @@ use crate::SnapshotDraft as Snapshot;
 use culprit_postgres_knowledge::settings::cohort::{PostgresConfigurationAdvice, PostgresSettingsAdviceLimit};
 
 pub type PostgresSettingsRead =
-    culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead<super::SettingObservation>;
+    culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead<culprit_protocol::settings::SettingObservation>;
 
 impl Snapshot {
     /// Only this provider's explicit cohort can qualify primary-maintenance settings. The display list,

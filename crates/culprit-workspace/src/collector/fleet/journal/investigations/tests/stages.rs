@@ -6,6 +6,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::digest,
 };
+use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
     CollectionBudget, CollectionTarget, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, SourcePartition,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},

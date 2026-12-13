@@ -1,38 +1,91 @@
-//! Missing-index candidate merging, existing index overlap/widening analysis, table size/history checks, and INCLUDE
-//! trimming shared by the `missing-index` check and the index advisor.
-
-use super::{QueryStat, check_query_plan, permits_table_index_advice_in};
+//! Project current SQL Server catalog parents and admitted statement plans into the optimizer's checks.
+use super::check_query_plan;
 use crate::SnapshotDraft as Snapshot;
-use culprit_model::{EngineId, catalog::MissingIndex};
-
+use culprit_model::{catalog::MissingIndex, engine_access::CheckPlans, workload::QueryStat};
 use culprit_mssql::optimizer_requests::Candidate;
 
-#[cfg(test)]
-pub(crate) fn merge_candidates(snapshot: &Snapshot) -> Vec<Candidate> {
-    merge_candidates_in(snapshot, snapshot.server.engine.clone())
+pub(crate) fn permits_table_advice(snapshot: &Snapshot, schema: &str, name: &str) -> bool {
+    culprit_mssql::optimizer_requests::permits_table_advice(
+        &snapshot.sources,
+        crate::facts::mssql::indexed_views(snapshot),
+        snapshot.tables.iter().map(|table| (table.schema.as_str(), table.name.as_str())),
+        schema,
+        name,
+    )
 }
 
-pub(crate) fn admitted_requests(snapshot: &Snapshot, engine: EngineId) -> impl Iterator<Item = &MissingIndex> {
+pub(super) fn admitted_requests(snapshot: &Snapshot) -> impl Iterator<Item = &MissingIndex> {
     snapshot
         .missing_indexes
         .iter()
-        .filter(move |request| permits_table_index_advice_in(snapshot, engine.clone(), &request.schema, &request.table))
+        .filter(move |request| permits_table_advice(snapshot, &request.schema, &request.table))
 }
 
-pub(crate) fn merge_candidates_in(snapshot: &Snapshot, engine: EngineId) -> Vec<Candidate> {
-    culprit_mssql::optimizer_requests::merge_candidates(admitted_requests(snapshot, engine))
+pub(crate) fn merge_candidates(snapshot: &Snapshot) -> Vec<Candidate> {
+    culprit_mssql::optimizer_requests::merge_candidates(admitted_requests(snapshot))
 }
 
-/// Link only plans admitted at the same boundary as the rest of the check.
-pub(crate) fn asking_queries<'a>(
-    queries: &'a [QueryStat],
+/// Keep the position of each query from the paired workload when consulting native plans.
+pub(super) fn asking_queries<'a, P, C, V, W>(
+    queries: &'a [QueryStat<P, C, V, W>],
+    snapshot: &'a Snapshot,
     candidate: &Candidate,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
-) -> Vec<&'a QueryStat> {
-    candidate.linked_queries(
-        queries,
-        |query| &query.id,
-        |query| query.query_hash.as_deref(),
-        |query| Some(check_query_plan(query, plans)?.wire().index_hints.as_slice()),
-    )
+    plans: CheckPlans<'_>,
+) -> Vec<&'a QueryStat<P, C, V, W>> {
+    candidate.linked_queries(queries, |position| {
+        let query = snapshot.queries().get(position)?;
+        Some(check_query_plan(query, Some(plans))?.wire().index_hints.as_slice())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::plan::PlanIndexHint;
+    use culprit_portable_roster::engine_ids;
+
+    #[test]
+    fn native_and_paired_rows_link_hashes_first_and_only_admitted_plan_hints_once() {
+        let mut snapshot = crate::analysis::waits::snapshot_with(engine_ids::MSSQL);
+        let mut request = snapshot.missing_indexes[0].clone();
+        request.schema = "shop".into();
+        request.table = "orders".into();
+        request.equality = vec!["channel".into()];
+        request.inequality.clear();
+        request.query_hashes = vec!["abc".into()];
+        request.seeks = 40.0;
+        request.avg_impact_pct = 80.0;
+        let candidate = culprit_mssql::optimizer_requests::merge_candidates([&request]).pop().unwrap();
+
+        let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+        let mut plan = queries.iter().find_map(|query| query.plan.clone()).unwrap();
+        crate::analysis::plan_fixture::edit(&mut plan, |plan| {
+            plan.index_hints = vec![PlanIndexHint {
+                target: crate::analysis::plan_fixture::relation("shop.orders"),
+                equality: vec![culprit_model::SqlIdent::new("channel").unwrap()],
+                inequality: Vec::new(),
+                include: Vec::new(),
+                impact_pct: 80.0,
+            }];
+        });
+        for (position, query) in queries.iter_mut().enumerate() {
+            query.query_hash = (position == 2).then(|| "ABC".into());
+            query.plan = matches!(position, 0 | 2).then(|| plan.clone());
+        }
+
+        let pair = snapshot.checked_pair().unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let native = asking_queries(snapshot.queries(), &snapshot, &candidate, plans);
+        let portable = asking_queries(pair.base().queries(), &snapshot, &candidate, plans);
+        let expected = [&snapshot.queries()[2].id, &snapshot.queries()[0].id];
+        assert_eq!(native.iter().map(|query| &query.id).collect::<Vec<_>>(), expected);
+        assert_eq!(portable.iter().map(|query| &query.id).collect::<Vec<_>>(), expected);
+
+        let other = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+        let excluded = crate::CheckEngines::Admitted(&other).plans();
+        let linked = asking_queries(pair.base().queries(), &snapshot, &candidate, excluded);
+        assert_eq!(linked.len(), 1);
+        assert_eq!(linked[0].id, snapshot.queries()[2].id);
+    }
 }

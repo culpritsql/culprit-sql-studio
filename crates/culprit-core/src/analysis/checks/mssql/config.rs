@@ -5,15 +5,9 @@ use culprit_model::finding::Finding;
 use culprit_mssql::config_check::{CandidateRead, MssqlConfigInput};
 
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::checks::config::{app_queries_in, kit::Bound, query_handle};
+use crate::analysis::checks::config::{kit::Bound, row_versioning_candidate};
+use crate::analysis::support::{indexed_app_queries, query_handle};
 use culprit_model::engine_access::EngineAccess;
-
-pub(crate) fn row_versioning_candidate(
-    q: &crate::QueryStat,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
-) -> bool {
-    crate::analysis::config::row_versioning_candidate(q, plans)
-}
 
 pub struct MssqlConfigDiagnosis(culprit_mssql::config_check::MssqlConfigDiagnosis);
 
@@ -25,17 +19,13 @@ impl MssqlConfigDiagnosis {
     ) -> culprit_model::Result<Self> {
         access.require_owner(&snapshot.server.engine)?;
         access.require_owner(culprit_portable_roster::engine_ids::MSSQL)?;
-        let queries = snapshot.queries();
-        let candidates = app_queries_in(snapshot, access)
-            .filter(|q| row_versioning_candidate(q, Some(plans)))
-            .filter_map(|q| {
-                let query_index = queries.iter().position(|row| std::ptr::eq(row, q))?;
-                Some(CandidateRead {
-                    query_index,
-                    handle: query_handle(q),
-                    lock_wait_ms: q.observed_wait_ms(culprit_model::waits::WaitClass::Lock),
-                    lock_measured: q.measured_wait_ms(culprit_model::waits::WaitClass::Lock).is_some(),
-                })
+        let candidates = indexed_app_queries(snapshot, access.profile())
+            .filter(|(_, query)| row_versioning_candidate(query, Some(plans)))
+            .map(|(query_index, query)| CandidateRead {
+                query_index,
+                handle: query_handle(query),
+                lock_wait_ms: query.observed_wait_ms(culprit_model::waits::WaitClass::Lock),
+                lock_measured: query.measured_wait_ms(culprit_model::waits::WaitClass::Lock).is_some(),
             })
             .collect();
         let bound = Bound::from_snapshot(

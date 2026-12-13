@@ -12,7 +12,7 @@ fn uses_filtered_index(snapshot: &Snapshot, query: &QueryStat, engine: EngineAcc
         inequality: &[],
         include: &[],
     };
-    let choice = catalog::fix(snapshot, shape, &[query], engine);
+    let choice = catalog::fix(snapshot, shape, snapshot.workload.as_ref(), &[query], engine);
     choice.widens.as_deref() == Some(index.name.as_str())
 }
 

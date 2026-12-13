@@ -9,6 +9,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan};
+use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{CollectionSubject, SourceShutdown, TelemetryStream, connection::ConnectionSpec};
 use std::collections::BTreeSet;
 
@@ -405,7 +406,8 @@ async fn verify_interrupted_read(provider: &ClickHouseBinding) {
 
 #[test]
 fn statement_observer_preserves_settlement_and_abandonment() {
-    use culprit_core::{ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition, ProviderSetupAccounting};
+    use culprit_core::{ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition};
+    use culprit_protocol::provider_observation::ProviderSetupAccounting;
 
     let observation =
         ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Probe).unwrap();

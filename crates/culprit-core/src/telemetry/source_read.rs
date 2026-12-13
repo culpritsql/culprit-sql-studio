@@ -1,7 +1,7 @@
 //! Finite source questions keep logical data identity separate from the qualified execution/cost owner.
 use super::{
-    ActivityCaptureHeader, ActivityRequestFocus, CollectionDescription, Deserialize, Error, ExportedRecord, Result,
-    Serialize, SnapshotCaptureHeader, SourceObservation, TS, TelemetryRecord,
+    ActivityRequestFocus, CollectionDescription, Deserialize, Error, ExportedRecord, RequestFocusPolicy, Result,
+    Serialize, TS, TelemetryRecord,
 };
 use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, plan::digest, time::canonical_time};
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
@@ -16,10 +16,15 @@ mod answer;
 pub use answer::SourceReadAnswer;
 use answer::SourceReadOriginals;
 mod stage;
-pub(in crate::telemetry) use stage::ObservationOrdinal;
-pub use stage::{SourceReadStage, SourceReadStageState};
-mod stages;
-pub use stages::{MAX_SOURCE_READ_STAGES, MAX_TRANSACTION_METADATA_OBSERVATIONS, SourceReadStages};
+pub(in crate::telemetry) use culprit_protocol::source_read::ObservationOrdinal;
+
+pub type SourceReadStageState = culprit_protocol::source_read::SourceReadStageState<SourceReadAnswer>;
+pub type SourceReadStage = culprit_protocol::source_read::SourceReadStage<SourceReadFocus, SourceReadAnswer>;
+pub type SourceReadStages = culprit_protocol::source_read::SourceReadStages<SourceReadFocus, SourceReadAnswer>;
+
+pub const MAX_TRANSACTION_METADATA_OBSERVATIONS: usize = 2;
+pub const MAX_SOURCE_READ_STAGES: usize = SourceReadQuestion::COUNT + MAX_TRANSACTION_METADATA_OBSERVATIONS - 1;
+
 mod followup;
 mod lifecycle;
 mod scope;
@@ -87,7 +92,7 @@ impl SourceReadPrerequisite {
     ) -> Result<Option<&'a ActivityRequestFocus>> {
         match self {
             Self::Postgres(proof) => proof.activity_participant(source),
-            _ => source.observation.focus().map(Some).ok_or_else(|| culprit_model::locate_error!(invalid())),
+            _ => source.focus().map(Some).ok_or_else(|| culprit_model::locate_error!(invalid())),
         }
     }
 
@@ -144,6 +149,7 @@ impl SourceReadFocus {
     pub fn is_valid(&self) -> bool {
         self.basis.is_valid()
             && self.target.is_valid()
+            && self.question.admission_owner().is_none_or(|owner| owner == self.target.engine())
             && self.prerequisite.is_valid_for(self.question)
             && (self.target.database().is_some()
                 || self.question.authority() == question::ReadAuthority::LocalOrShared
@@ -227,7 +233,7 @@ impl SourceReadFocus {
     /// Bind the exact original row without classifying its native wait.
     pub fn matches_original_structure(&self, source: &CollectionDescription, row: &ExportedRecord) -> bool {
         self.is_valid()
-            && source.target.telemetry_id().ok() == self.target.telemetry_id().ok()
+            && self.target.same_resource(&source.target)
             && self.original_condition_matches(source, &row.record)
             && receipts::verify_export(source, &self.basis, row).is_ok()
     }
@@ -288,18 +294,7 @@ impl SourceReadFocus {
 
 /// The completed waiter/gateway answer stays immutable. This separately owed question transitions only through
 /// revision/event history, and retains one successful capture rather than a per-row compiler roster.
-impl SourceObservation {
-    pub fn is_source_read_result(&self) -> bool {
-        matches!(
-            self,
-            Self::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
-                | Self::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), .. }
-        )
-    }
-    pub fn execution_context(&self) -> Option<&NativeReadContext> {
-        self.source_read_header().map(|header| header.execution.as_ref())
-    }
-}
+
 pub(in crate::telemetry) fn same_time(left: &str, right: &str) -> bool {
     canonical_time(left).ok().zip(canonical_time(right).ok()).is_some_and(|(left, right)| left == right)
 }

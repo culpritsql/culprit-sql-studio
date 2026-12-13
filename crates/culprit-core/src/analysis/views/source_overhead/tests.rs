@@ -1,11 +1,13 @@
-use super::{CollectionStatus, DeliveryProblem, SourceOverheadEvidence, explain, format, t};
+use super::{DeliveryProblem, SourceOverheadEvidence, explain, t};
 use crate::telemetry::ReadWorkMetrics;
 use culprit_model::ErrorDetail;
+use culprit_model::format;
 use culprit_model::{
     CaptureIdentity,
     error_detail::CollectionStop,
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest},
 };
+use culprit_protocol::CollectionStatus;
 use culprit_protocol::{MAX_READ_TEMPLATES, ReadQueryMetrics};
 
 fn metric(seed: &str, elapsed: f64) -> ReadQueryMetrics {

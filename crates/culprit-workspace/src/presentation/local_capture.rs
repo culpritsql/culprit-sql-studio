@@ -1,6 +1,7 @@
 //! Public projections of authenticated local captures. Tool transports keep their own authorization and limits.
 use super::{mask::IdentityMasker, query_history::Fragment};
 use crate::{LocalCapturedAnalysis, LocalSnapshotAnalysis, LocalSnapshotReport};
+use culprit_core::telemetry::CapturedActivity;
 use culprit_core::telemetry::{ActivityObservation, CollectionDescription, FocusSourceState};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use culprit_model::{
@@ -249,7 +250,7 @@ pub fn focused_original(source: &CollectionDescription) -> Option<Value> {
             return None;
         }
         result.focus.as_deref()?
-    } else if let Some((_, result)) = source.observation.focused_request_memory_result() {
+    } else if let Some((_, result)) = source.focused_request_memory_result() {
         if result.source != FocusSourceState::Matched {
             return None;
         }

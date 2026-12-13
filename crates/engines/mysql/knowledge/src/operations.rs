@@ -1,5 +1,6 @@
 //! Native metric meanings. Server totals and database measurements keep separate scopes.
 
+use culprit_protocol::reports::commit_pipeline::CommitPipelineCounterKind;
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
@@ -633,15 +634,10 @@ pub fn range_upper_literal(bound: &str) -> Option<&str> {
 }
 
 /// Server-wide redo counters without an inferred transaction, database or worker owner.
-pub enum RedoCounter {
-    WrittenBytes,
-    BufferWaits,
-}
-
 pub fn redo_counter(
     source: &str,
     counter: &culprit_model::native_counters::NativeCounterSample,
-) -> Option<RedoCounter> {
+) -> Option<CommitPipelineCounterKind> {
     use culprit_model::{measurement::CounterUnit, native_counters::CounterNature};
     if counter.native_object != source
         || counter.native_name != counter.key
@@ -650,9 +646,11 @@ pub fn redo_counter(
         return None;
     }
     match (source, counter.key.as_str(), counter.unit) {
-        ("global-status", "Innodb_os_log_written", CounterUnit::Bytes) => Some(RedoCounter::WrittenBytes),
+        ("global-status", "Innodb_os_log_written", CounterUnit::Bytes) => Some(CommitPipelineCounterKind::WrittenBytes),
         ("global-status", "Innodb_log_waits", CounterUnit::Count)
-        | ("information_schema.innodb_metrics", "log_waits", CounterUnit::Count) => Some(RedoCounter::BufferWaits),
+        | ("information_schema.innodb_metrics", "log_waits", CounterUnit::Count) => {
+            Some(CommitPipelineCounterKind::LogBufferWaits)
+        }
         _ => None,
     }
 }
@@ -664,7 +662,7 @@ pub fn merged_redo_log_label(name: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod redo_tests {
-    use super::{RedoCounter, merged_redo_log_label, redo_counter};
+    use super::{CommitPipelineCounterKind, merged_redo_log_label, redo_counter};
     use culprit_model::{
         FileKind, MeasurementScope,
         measurement::CounterUnit,
@@ -720,9 +718,9 @@ mod redo_tests {
             point.nature = CounterNature::Cumulative;
             match name {
                 "Innodb_os_log_written" => {
-                    assert!(matches!(redo_counter(source, &point), Some(RedoCounter::WrittenBytes)))
+                    assert!(matches!(redo_counter(source, &point), Some(CommitPipelineCounterKind::WrittenBytes)))
                 }
-                _ => assert!(matches!(redo_counter(source, &point), Some(RedoCounter::BufferWaits))),
+                _ => assert!(matches!(redo_counter(source, &point), Some(CommitPipelineCounterKind::LogBufferWaits))),
             }
             assert!(redo_counter("session-status", &point).is_none());
             point.native_name = "unrelated".into();

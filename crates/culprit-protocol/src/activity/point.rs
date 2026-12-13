@@ -1,18 +1,32 @@
-//! A typed native participant before host-side lock and session evidence are attached.
+//! One activity row before and after the host binds its session and lock evidence.
 
+use super::selection::ActivityTiming;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeIdentity, StatementMaintenance,
     identity::valid_activity_label,
     plan::{ActivityClient, DefinitionPayload},
 };
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use super::{
     ActivityBlockingStatus, ActivityCounters, ActivityFrameEntry, ActivityFrameParticipant, ActivityLock, ActivityWait,
     ActivityWaitOwner,
 };
 
+/// Only native sessions whose engine is fixed by their type grant unscoped generation authority.
+/// A heterogeneous capture must instead supply its selected profile to the frame index.
+pub trait SingleEngineSession {}
+impl<S: SingleEngineSession> SingleEngineSession for Option<Box<S>> {}
+impl<N: SingleEngineSession> SingleEngineSession for super::ActivitySessionContext<N> {}
+
 /// Native validation for a session in this reader's own engine.
 pub trait ActivitySession {
+    /// Captured session details may be absent from an otherwise valid row.
+    fn is_absent(&self) -> bool {
+        false
+    }
+
     fn is_valid(&self, key: &ActivityKey, idle: bool) -> bool;
     fn has_session_generation_authority(&self, key: &ActivityKey) -> bool;
     /// Absent session context never grants generation authority by default; engines whose key carries
@@ -22,38 +36,150 @@ pub trait ActivitySession {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ActivityPoint<Session, Lock = std::convert::Infallible> {
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct ActivityPoint<Session, Lock> {
+    #[serde(default, skip_serializing_if = "ActivitySession::is_absent")]
+    #[serde(bound(serialize = "Session: Serialize + ActivitySession"))]
+    pub session_context: Session,
     pub blocking_status: ActivityBlockingStatus,
-    pub last_request_age_ms: Option<String>,
-    pub transaction_age_ms: Option<String>,
-    pub open_transactions: Option<u32>,
-    pub session_counters: ActivityCounters,
-    pub request_counters: Option<ActivityCounters>,
-    pub session: Session,
+    /// Native current lock-wait verdict, independent of owner visibility or measured wait duration.
+    /// None means the source could not establish whether this actor is waiting on a lock.
+    pub waiting_on_lock: Option<bool>,
     pub key: ActivityKey,
     pub idle: bool,
     pub scope: ActivityScopeBasis,
     pub state: String,
     pub database: Option<String>,
     pub command: Option<String>,
+    /// Age of the previous request start, separate from current request execution time.
+    pub last_request_age_ms: Option<String>,
+    /// None means the metadata source did not measure transaction state.
+    pub open_transactions: Option<u32>,
     pub elapsed_ms: Option<String>,
-    pub waiting_on_lock: Option<bool>,
+    pub transaction_age_ms: Option<String>,
+    /// These are running totals for different native lifetimes. Never add them or infer a rate from one poll.
+    pub session_counters: ActivityCounters,
+    pub request_counters: Option<ActivityCounters>,
     pub wait: Option<ActivityWait<Lock>>,
     pub query_hash: Option<String>,
+    /// Source-owned current-statement identity, independent of query hash or SQL text. Native qualification and
+    /// observation bounds remain necessary before using it for a later, focused read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub statement_identity: Option<NativeIdentity>,
     pub client: Option<ActivityClient>,
     pub statement: DefinitionPayload,
+    /// Typed maintenance classification derived once at ingress from the original statement text
+    /// before S5 cuts maintenance statements. Carries only a closed enum, never SQL text or relation names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub statement_maintenance: Option<StatementMaintenance>,
 }
 
+impl<Session, Lock> crate::StatementPayload for ActivityPoint<Session, Lock> {
+    fn recorded_statement(&self) -> &DefinitionPayload {
+        &self.statement
+    }
+}
+
 impl<Session, Lock> ActivityPoint<Session, Lock> {
+    /// Bind native context and locks without decoding, cloning or reinterpreting a row.
+    pub fn map_native<BoundSession, BoundLock>(
+        self,
+        session: impl FnOnce(Session) -> BoundSession,
+        lock: impl FnMut(Lock) -> BoundLock,
+    ) -> ActivityPoint<BoundSession, BoundLock> {
+        ActivityPoint {
+            session_context: session(self.session_context),
+            blocking_status: self.blocking_status,
+            waiting_on_lock: self.waiting_on_lock,
+            key: self.key,
+            idle: self.idle,
+            scope: self.scope,
+            state: self.state,
+            database: self.database,
+            command: self.command,
+            last_request_age_ms: self.last_request_age_ms,
+            open_transactions: self.open_transactions,
+            elapsed_ms: self.elapsed_ms,
+            transaction_age_ms: self.transaction_age_ms,
+            session_counters: self.session_counters,
+            request_counters: self.request_counters,
+            wait: self.wait.map(|wait| wait.map_native(lock)),
+            query_hash: self.query_hash,
+            statement_identity: self.statement_identity,
+            client: self.client,
+            statement: self.statement,
+            statement_maintenance: self.statement_maintenance,
+        }
+    }
+
+    pub fn activity_identity(&self) -> ActivityIdentity<'_> {
+        ActivityIdentity {
+            key: &self.key,
+            idle: self.idle,
+            state: &self.state,
+            database: self.database.as_deref(),
+            command: self.command.as_deref(),
+            last_request_age_ms: self.last_request_age_ms.as_deref(),
+            transaction_age_ms: self.transaction_age_ms.as_deref(),
+            session_counters: &self.session_counters,
+            request_counters: self.request_counters.as_ref(),
+            elapsed_ms: self.elapsed_ms.as_deref(),
+            query_hash: self.query_hash.as_deref(),
+            statement_identity: self.statement_identity.as_ref(),
+            client: self.client.as_ref(),
+            statement: &self.statement,
+        }
+    }
+
+    /// Reject a conflicting label on claimed request-database context. Other scope bases remain unowned context;
+    /// accepting them here does not establish membership in the selected database.
+    pub fn database_context_is_consistent(&self, database: &str) -> bool {
+        self.scope != ActivityScopeBasis::RequestDatabase
+            || self.database.as_deref().is_none_or(|observed| observed == database)
+    }
+
+    pub fn redact_for_grammar(&mut self, grammar: &culprit_model::GrammarProfile) {
+        self.statement.redact_for_grammar(grammar);
+        if !self.statement.is_available() {
+            self.statement_maintenance = None;
+        }
+    }
+    pub fn timing(&self) -> ActivityTiming<'_> {
+        ActivityTiming {
+            scope: self.scope,
+            blocking_status: self.blocking_status,
+            idle: self.idle,
+            open_transactions: self.open_transactions,
+            elapsed_ms: self.elapsed_ms.as_deref(),
+            waiting_on_lock: self.waiting_on_lock,
+            wait_elapsed_ms: self.wait.as_ref().and_then(|wait| wait.elapsed_ms.as_deref()),
+        }
+    }
+    pub fn blocking_uncertain(&self, policy: &crate::collector_fleet::ActivityPolicy) -> bool {
+        self.timing().blocking_uncertain(&self.key, policy, false)
+    }
+
     pub fn counters(&self) -> &ActivityCounters {
         self.request_counters.as_ref().unwrap_or(&self.session_counters)
     }
 }
 
+/// Session details may be missing on captured rows. Only the selected profile
+/// can determine whether a key alone proves a generation in that case.
+impl<N: super::NativeSessionDetails, L> ActivityPoint<Option<Box<super::ActivitySessionContext<N>>>, L> {
+    pub fn has_session_generation_authority_for_profile(&self, profile: &culprit_model::Profile) -> bool {
+        super::ActivitySessionContext::has_authority_for_profile(self.session_context.as_deref(), &self.key, profile)
+    }
+}
+
 impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
+    fn is_absent(&self) -> bool {
+        self.is_none()
+    }
+
     fn is_valid(&self, key: &ActivityKey, idle: bool) -> bool {
         self.as_deref().is_none_or(|session| session.is_valid(key, idle))
     }
@@ -79,31 +205,23 @@ impl<Session: ActivitySession, Lock: ActivityLock> ActivityFrameEntry for Activi
     }
 
     fn entry_is_valid(&self) -> bool {
-        ActivityIdentity {
-            key: &self.key,
-            idle: self.idle,
-            state: &self.state,
-            database: self.database.as_deref(),
-            command: self.command.as_deref(),
-            last_request_age_ms: self.last_request_age_ms.as_deref(),
-            transaction_age_ms: self.transaction_age_ms.as_deref(),
-            session_counters: &self.session_counters,
-            request_counters: self.request_counters.as_ref(),
-            elapsed_ms: self.elapsed_ms.as_deref(),
-            query_hash: self.query_hash.as_deref(),
-            statement_identity: self.statement_identity.as_ref(),
-            client: self.client.as_ref(),
-            statement: &self.statement,
-        }
-        .is_valid()
-            && self.session.is_valid(&self.key, self.idle)
+        self.activity_identity().is_valid()
+            && self.session_context.is_valid(&self.key, self.idle)
             && self.wait.as_ref().is_none_or(|wait| wait.is_valid_for(&self.key))
     }
 }
 
-impl<Session: ActivitySession, Lock: ActivityLock> ActivityFrameParticipant for ActivityPoint<Session, Lock> {
+impl<Session: ActivitySession, Lock: ActivityLock> ActivityPoint<Session, Lock> {
+    pub fn is_valid(&self) -> bool {
+        self.entry_is_valid()
+    }
+}
+
+impl<Session: ActivitySession + SingleEngineSession, Lock: ActivityLock> ActivityFrameParticipant
+    for ActivityPoint<Session, Lock>
+{
     fn has_session_generation_authority(&self) -> bool {
-        self.key.is_valid() && self.session.has_session_generation_authority(&self.key)
+        self.key.is_valid() && self.session_context.has_session_generation_authority(&self.key)
     }
 }
 
@@ -172,6 +290,9 @@ mod tests {
     struct StrictNative(bool);
 
     impl NativeSessionDetails for StrictNative {
+        fn fits_engine(&self, _: &culprit_model::EngineId) -> bool {
+            false
+        }
         fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
             true
         }
@@ -183,6 +304,9 @@ mod tests {
     struct DefaultNative;
 
     impl NativeSessionDetails for DefaultNative {
+        fn fits_engine(&self, _: &culprit_model::EngineId) -> bool {
+            false
+        }
         fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
             true
         }

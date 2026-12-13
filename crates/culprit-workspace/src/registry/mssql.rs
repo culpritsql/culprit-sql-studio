@@ -21,6 +21,7 @@ mod scan;
 mod scripted;
 #[cfg(all(test, debug_assertions))]
 mod telemetry_routes;
+use culprit_core::ProviderReadContext;
 use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
     ChangeEvent, LiveState, LockWait, PopulationAcquisition, Provider, ProviderReads, QueryProgress, ServerStatement,
@@ -31,7 +32,6 @@ use culprit_core::{
         TelemetryCollection, TelemetrySource,
     },
 };
-use culprit_core::{ProviderReadContext, ProviderReadGap};
 use culprit_model::{ComponentVersion, DatabaseIdentity, NativeIdentity};
 use culprit_model::{
     ResolvedEngine, ServerInfo, SessionAction,
@@ -47,6 +47,7 @@ use culprit_mssql_provider::{MssqlProvider, component_version};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::provider_observation::ProviderReadGap;
 use culprit_protocol::{RetainedActualPlanRequest, SessionActionOutcome, SessionActionTarget};
 use culprit_read::{ReaderObservation, ReaderObserver};
 use std::sync::Arc;
@@ -448,7 +449,7 @@ impl ProviderReads for MssqlBinding {
             .map(|changes| changes.into_iter().map(culprit_core::facts::mssql::bind_catalog_change).collect())
     }
     async fn wait_sample(&self, seconds: u32) -> Result<WaitSample> {
-        self.0.wait_sample(seconds).await.map(WaitSample::from)
+        self.0.wait_sample(seconds).await.map(|sample| sample.map_categories(Into::into))
     }
     async fn period_stats(
         &self,
@@ -828,9 +829,9 @@ mod tests {
     use culprit_protocol::SourceShutdown;
 
     use super::*;
-    use culprit_core::{
-        ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation,
-        ProviderReaderDisposition, ProviderSetupAccounting,
+    use culprit_core::{ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition};
+    use culprit_protocol::provider_observation::{
+        ProviderReadCoverage, ProviderReadDisposition, ProviderSetupAccounting,
     };
 
     #[test]

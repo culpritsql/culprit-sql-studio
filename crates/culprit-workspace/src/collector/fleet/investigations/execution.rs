@@ -16,6 +16,7 @@ use culprit_model::{
     CaptureIdentity,
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
 };
+use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{
     CollectionStatus, DiagnosticAnalysisStatus, DiagnosticCaptureRef, FleetWork, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},

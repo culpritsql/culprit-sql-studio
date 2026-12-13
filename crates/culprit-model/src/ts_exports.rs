@@ -160,6 +160,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::waits::ActivityCategory::export(&config)?;
     crate::waits::ActivityQuery::export(&config)?;
     crate::waits::ActivityReport::export(&config)?;
+    crate::waits::WaitStat::<String>::export(&config)?;
+    crate::waits::WaitSample::<crate::waits::NamedWait>::export(&config)?;
     crate::waits::WaitCategory::export(&config)?;
     crate::waits::WaitMechanismSummary::export(&config)?;
     crate::waits::WaitQuery::export(&config)?;

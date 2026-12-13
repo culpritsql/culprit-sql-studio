@@ -47,7 +47,12 @@ pub(super) fn append_in(
         projected.affected.push(query);
     }
     for increase in &report.increases {
-        let crate::CommitPipelineIncrease::TransactionLogBytes { before, after, actor: Some(producer), .. } = increase
+        let culprit_protocol::reports::commit_pipeline::CommitPipelineIncrease::TransactionLogBytes {
+            before,
+            after,
+            actor: Some(producer),
+            ..
+        } = increase
         else {
             continue;
         };

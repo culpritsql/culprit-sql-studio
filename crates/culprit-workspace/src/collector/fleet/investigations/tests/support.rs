@@ -4,6 +4,7 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::page_waits::{
     PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
+use culprit_protocol::recipes::RecipeSubject;
 
 use super::super::{
     RouteBindings,

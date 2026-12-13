@@ -1,6 +1,6 @@
 //! Merge captured index requests and qualify their query links.
 use culprit_check_kit::index_remedy::IndexShape;
-use culprit_model::{SqlIdent, catalog::MissingIndex, plan::PlanIndexHint};
+use culprit_model::{SqlIdent, catalog::MissingIndex, plan::PlanIndexHint, workload::QueryStat};
 use std::collections::BTreeSet;
 
 const MIN_LOOKUPS: f64 = 10.0;
@@ -143,30 +143,24 @@ fn lower_set(columns: &[String]) -> BTreeSet<String> {
 }
 
 impl Candidate {
-    pub fn linked_queries<'a, Q: 'a>(
+    /// Hash matches come first. Plan matches retain the original workload order
+    /// and never contribute a second copy of an already matched statement.
+    pub fn linked_queries<'a, P, C, V, W>(
         &self,
-        queries: &'a [Q],
-        id: impl Fn(&Q) -> &str,
-        query_hash: impl Fn(&Q) -> Option<&str>,
-        hints: impl Fn(&'a Q) -> Option<&'a [PlanIndexHint]>,
-    ) -> Vec<&'a Q> {
-        queries
-            .iter()
-            .filter(|query| {
-                query_hash(query)
-                    .is_some_and(|hash| self.query_hashes.iter().any(|candidate| candidate.eq_ignore_ascii_case(hash)))
-            })
-            .chain(
-                queries
-                    .iter()
-                    .filter(|query| hints(query).is_some_and(|hints| hints.iter().any(|hint| self.matches_hint(hint)))),
-            )
-            .fold(Vec::<&'a Q>::new(), |mut linked, query| {
-                if !linked.iter().any(|prior| id(prior) == id(query)) {
-                    linked.push(query);
-                }
-                linked
-            })
+        queries: &'a [QueryStat<P, C, V, W>],
+        hints: impl Fn(usize) -> Option<&'a [PlanIndexHint]>,
+    ) -> Vec<&'a QueryStat<P, C, V, W>> {
+        let hashes = queries.iter().filter(|query| {
+            query
+                .query_hash
+                .as_deref()
+                .is_some_and(|hash| self.query_hashes.iter().any(|candidate| candidate.eq_ignore_ascii_case(hash)))
+        });
+        let plans = queries.iter().enumerate().filter_map(|(position, query)| {
+            hints(position)?.iter().any(|hint| self.matches_hint(hint)).then_some(query)
+        });
+        let mut seen = BTreeSet::new();
+        hashes.chain(plans).filter(|&query| seen.insert(query.id.as_str())).collect()
     }
 
     fn matches_hint(&self, hint: &PlanIndexHint) -> bool {
@@ -186,12 +180,29 @@ impl Candidate {
     }
 }
 
-pub fn permits_table_advice(
-    table_source_unreadable: bool,
-    indexed_view_or_unreadable: impl FnOnce() -> bool,
-    matching_tables: impl FnOnce() -> usize,
+/// Index creation requires one current table. An indexed view with the same
+/// identity, conflicting rows, or an unreadable catalog cannot establish that.
+pub fn permits_table_advice<'a>(
+    sources: &[culprit_model::SourceOutcome],
+    views: Option<&crate::catalog::indexes::MssqlIndexedViewCatalog>,
+    tables: impl Iterator<Item = (&'a str, &'a str)>,
+    schema: &str,
+    name: &str,
 ) -> bool {
-    !table_source_unreadable && !indexed_view_or_unreadable() && matching_tables() == 1
+    use culprit_model::SourceState::{NotApplicable, Unavailable};
+    let same_parent = |parent_schema: &str, parent_name: &str| {
+        parent_schema.eq_ignore_ascii_case(schema) && parent_name.eq_ignore_ascii_case(name)
+    };
+    if sources.iter().any(|source| {
+        source.source == culprit_model::coverage::sources::TABLES && matches!(source.state, Unavailable | NotApplicable)
+    }) || views.is_some_and(|catalog| {
+        !catalog.is_valid()
+            || matches!(catalog.source.state, Unavailable | NotApplicable)
+            || catalog.indexes.iter().any(|index| same_parent(&index.parent_schema, &index.parent_name))
+    }) {
+        return false;
+    }
+    tables.filter(|&(schema, name)| same_parent(schema, name)).take(2).count() == 1
 }
 
 /// An absent setting is unknown and supplies no reason to recommend row versioning.
@@ -244,6 +255,23 @@ mod tests {
             avg_impact_pct: 50.0,
             last_used: None,
             query_hashes: vec!["a".into()],
+        }
+    }
+
+    #[test]
+    fn unreadable_source_overrides_an_apparently_matching_table() {
+        use culprit_model::{SourceId, SourceOutcome, SourceState};
+        let permits = |sources: &[SourceOutcome]| {
+            permits_table_advice(sources, None, [("Shop", "Orders")].into_iter(), "shop", "orders")
+        };
+        assert!(permits(&[]));
+        for state in [SourceState::Unavailable, SourceState::NotApplicable] {
+            let tables = SourceOutcome {
+                source: SourceId::parse(culprit_model::coverage::sources::TABLES).unwrap(),
+                state,
+                reason: None,
+            };
+            assert!(!permits(&[tables]));
         }
     }
 

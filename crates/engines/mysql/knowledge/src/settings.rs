@@ -1,5 +1,6 @@
 //! Native SHOW GLOBAL VARIABLES metadata and projection for live and retained reads.
 
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use std::collections::HashMap;
 
 use culprit_model::{
@@ -136,52 +137,56 @@ impl GlobalVariableReading {
         project_effective_value(&self.field, self.effective.as_deref())
     }
 
-    pub fn into_parts(self) -> (GlobalVariable, Option<String>) {
-        (self.field, self.effective)
+    pub fn into_observation(self) -> Option<SettingObservation> {
+        let Self { field, effective } = self;
+        let observation = SettingObservation {
+            source: SOURCE.into(),
+            namespace: NAMESPACE.into(),
+            name: field.name.into(),
+            scope: MeasurementScope::Server,
+            nature: SettingNature::Configuration,
+            value: None,
+            value_in_use: effective,
+            value_for_secondary: None,
+            unit: field.unit.map(str::to_owned),
+            native_context: Some(NAMESPACE.into()),
+            native_source: None,
+            pending_restart: None,
+            native_is_default: None,
+            default_source: default_source(&field),
+            default_value: field.compiled_default.map(str::to_owned),
+        };
+        observation.is_valid().then_some(observation)
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum DefaultProvenance {
-    Compiled,
-    Unknown,
-    Native,
+fn default_source(field: &GlobalVariable) -> SettingDefaultSource {
+    if field.compiled_default.is_some() { SettingDefaultSource::EngineSpec } else { SettingDefaultSource::Unknown }
 }
 
-/// Original fields lent by the authenticated host row, with its common envelope already validated.
-pub struct GlobalVariableFields<'a> {
-    pub source: &'a str,
-    pub namespace: &'a str,
-    pub name: &'a str,
-    pub scope: MeasurementScope,
-    pub configuration: bool,
-    pub effective: Option<&'a str>,
-    pub unit: Option<&'a str>,
-    pub context: Option<&'a str>,
-    pub separate_values: bool,
-    pub native_verdict: bool,
-    pub default_value: Option<&'a str>,
-    pub default_provenance: DefaultProvenance,
-}
-
-pub fn project(flavor: Flavor, row: GlobalVariableFields<'_>) -> Option<Setting> {
+/// An admitted native reading has one effective value and may carry its product's declared default.
+pub fn project(flavor: Flavor, row: &SettingObservation) -> Option<Setting> {
+    if !row.is_valid() {
+        return None;
+    }
     let field = global_variables(flavor).find(|field| field.name == row.name)?;
-    let provenance =
-        if field.compiled_default.is_some() { DefaultProvenance::Compiled } else { DefaultProvenance::Unknown };
     if row.source != SOURCE
         || row.namespace != NAMESPACE
         || row.scope != MeasurementScope::Server
-        || !row.configuration
-        || row.context != Some(NAMESPACE)
-        || row.separate_values
-        || row.native_verdict
-        || row.unit != field.unit
-        || row.default_value != field.compiled_default
-        || row.default_provenance != provenance
+        || row.nature != SettingNature::Configuration
+        || row.native_context.as_deref() != Some(NAMESPACE)
+        || row.native_source.is_some()
+        || row.value.is_some()
+        || row.value_for_secondary.is_some()
+        || row.pending_restart.is_some()
+        || row.native_is_default.is_some()
+        || row.unit.as_deref() != field.unit
+        || row.default_value.as_deref() != field.compiled_default
+        || row.default_source != default_source(&field)
     {
         return None;
     }
-    project_effective_value(&field, row.effective)
+    project_effective_value(&field, row.value_in_use.as_deref())
 }
 
 fn project_effective_value(field: &GlobalVariable, effective: Option<&str>) -> Option<Setting> {
@@ -327,3 +332,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod observations;

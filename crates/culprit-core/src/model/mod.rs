@@ -255,36 +255,7 @@ mod telemetry_model {
 
     use culprit_model::catalog::MissingIndex;
 
-    #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-    #[ts(export)]
-    #[derive(culprit_model::EngineOwners)]
-    pub struct WaitStat {
-        pub mechanism: Option<culprit_model::waits::WaitMechanism>,
-        pub category: String,
-        pub wait_type: Option<String>,
-        pub wait_ms: Option<f64>,
-        pub tasks: Option<f64>,
-    }
-
-    impl WaitStat {
-        pub fn measured_wait_ms(&self) -> Option<f64> {
-            self.wait_ms.filter(|ms| ms.is_finite() && *ms >= 0.0)
-        }
-
-        pub fn compare_duration(&self, other: &Self) -> std::cmp::Ordering {
-            culprit_model::waits::compare_wait_duration(self.measured_wait_ms(), other.measured_wait_ms())
-        }
-    }
-
-    impl culprit_model::waits::RecordedWait for WaitStat {
-        fn class(&self) -> Option<culprit_model::waits::WaitClass> {
-            culprit_model::waits::WaitClass::from_label(&self.category)
-        }
-
-        fn duration_ms(&self) -> Option<f64> {
-            self.measured_wait_ms()
-        }
-    }
+    pub use culprit_model::waits::NamedWait as WaitStat;
 
     /// The setting a provider adds when the connection reached a replica (a readable secondary, a standby, a replicating
     /// MySQL): its value says which kind. A replica's usage counters count only the reads run on it, so they say nothing

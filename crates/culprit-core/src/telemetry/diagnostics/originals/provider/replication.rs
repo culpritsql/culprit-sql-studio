@@ -1,26 +1,25 @@
 //! A current failure requires the native verdict and the identity of the resource that reported it.
-use super::{
-    CollectionDescription, Deserialize, MeasurementScope, ObservationBounds, ProviderIncidentSource, Serialize, TS,
-};
+use super::{CollectionDescription, Deserialize, ObservationBounds, ProviderIncidentSource, Serialize, TS};
 #[cfg(test)]
 use super::{ProviderIncident, TelemetryRecord};
 use crate::telemetry::valid_key;
 use crate::telemetry::{ReplicationFact, ReplicationObservation};
+use culprit_model::i18n::Message;
 #[cfg(test)]
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
-use culprit_model::{i18n::Message, message};
-use culprit_mssql::replication::samples::{AVAILABILITY_STATE_SOURCE, AvailabilityMovement};
+use culprit_mssql::replication::samples::{AvailabilityMovement, AvailabilityReplicaSample};
+use culprit_postgres_knowledge::replication::slot::SlotLoss;
 #[cfg(test)]
 use culprit_protocol::SourcePartition;
-use culprit_protocol::TelemetryStream;
+use culprit_protocol::{NativeRecordIdentity, TelemetryStream};
 #[cfg(test)]
 use {
     crate::telemetry::{DiagnosticOriginalCondition, SnapshotDataset, SourceObservation, StateSnapshotDescription},
     culprit_mssql::replication::{
         MSSQL_REPLICATION_STATE_SOURCE,
-        samples::{AvailabilityReplicaSample, MssqlReplicaDatabaseProgress},
+        samples::{AVAILABILITY_STATE_SOURCE, MssqlReplicaDatabaseProgress},
     },
 };
 mod gtids;
@@ -39,11 +38,7 @@ pub enum ReplicationIncident {
 
 impl ReplicationIncident {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        match self {
-            Self::SlotLost { .. } => Some(crate::engines::admission_ids::POSTGRES),
-            Self::ChannelStopped { .. } => Some(crate::engines::admission_ids::MYSQL),
-            Self::MovementSuspended { .. } => Some(crate::engines::admission_ids::MSSQL),
-        }
+        self.source().admission_owner()
     }
 
     pub(super) fn from_record(
@@ -56,22 +51,10 @@ impl ReplicationIncident {
             return None;
         }
         match (family, &row.fact) {
-            (ProviderIncidentSource::PostgresSlots, ReplicationFact::Native(point))
-                if row.source == "pg_replication_slots" =>
-            {
-                let data = &point.measurements;
-                let slot = point.slot_name.as_ref()?;
-                let properties = &data.properties;
+            (ProviderIncidentSource::PostgresSlots, ReplicationFact::Native(point)) => {
                 let bounds = ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)?;
-                (data.scope == MeasurementScope::Server
-                    && data.identity.id == row.source
-                    && data.identity.qualifiers.get("native_id") == Some(slot)
-                    && properties.get("name") == Some(slot)
-                    && properties.get("slot_name") == Some(slot)
-                    && properties.get("kind")? == "slot"
-                    && properties.get("wal_status")? == "lost"
-                    && bounds.contains(properties.get("observed_at")?))
-                .then(|| Self::SlotLost { slot: slot.clone(), reason: properties.get("invalidation_reason").cloned() })
+                let loss = SlotLoss::from_record(&row.source, point, &bounds)?;
+                Some(Self::SlotLost { slot: loss.slot.to_owned(), reason: loss.reason.map(str::to_owned) })
             }
             (ProviderIncidentSource::MysqlChannels, ReplicationFact::Native(point))
                 if row.source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE =>
@@ -106,31 +89,32 @@ impl ReplicationIncident {
             Self::MovementSuspended { .. } => ProviderIncidentSource::AvailabilityGroups,
         }
     }
-    pub(super) fn native_source(&self) -> &'static str {
+    pub(super) fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        let NativeRecordIdentity::Replication { source, .. } = identity else { return false };
         match self {
-            Self::SlotLost { .. } => "pg_replication_slots",
-            Self::ChannelStopped { .. } => culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE,
-            Self::MovementSuspended { .. } => AVAILABILITY_STATE_SOURCE,
+            Self::SlotLost { .. } => source == culprit_postgres_knowledge::replication::slot_source(),
+            Self::ChannelStopped { .. } => source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE,
+            Self::MovementSuspended { group, database, replica, .. } => {
+                AvailabilityReplicaSample::matches_replica(group, database, replica, identity)
+            }
         }
     }
+
     pub(super) fn valid(&self) -> bool {
         match self {
-            Self::SlotLost { slot, reason } => valid_key(slot) && reason.as_deref().is_none_or(valid_key),
+            Self::SlotLost { slot, reason } => SlotLoss { slot, reason: reason.as_deref() }.is_valid(),
             Self::ChannelStopped { channel, receiver, applier } => {
                 culprit_mysql_knowledge::incidents::valid_channel_failure(channel, *receiver, *applier)
             }
             Self::MovementSuspended { group, database, replica, reason } => {
-                [group, database, replica].into_iter().all(|s| crate::telemetry::replication::native_guid(s))
+                AvailabilityReplicaSample::valid_replica(group, database, replica)
                     && reason.as_deref().is_none_or(valid_key)
             }
         }
     }
     pub(super) fn title(&self) -> Message {
         match self {
-            Self::SlotLost { slot, reason: Some(reason) } => {
-                message!("incident.native.slot.reason", slot = slot, reason = reason)
-            }
-            Self::SlotLost { slot, .. } => message!("incident.native.slot.lost", slot = slot),
+            Self::SlotLost { slot, reason } => SlotLoss { slot, reason: reason.as_deref() }.title(),
             Self::ChannelStopped { channel, receiver, applier } => {
                 culprit_mysql_knowledge::incidents::channel_failure_title(channel, *receiver, *applier)
             }
@@ -141,7 +125,7 @@ impl ReplicationIncident {
     }
     pub(super) fn guidance(&self) -> Message {
         match self {
-            Self::SlotLost { .. } => message!("incident.native.slot.next"),
+            Self::SlotLost { .. } => SlotLoss::guidance(),
             Self::ChannelStopped { receiver, applier, .. } => {
                 culprit_mysql_knowledge::incidents::channel_failure_guidance(*receiver, *applier)
             }
@@ -191,7 +175,7 @@ mod tests {
                 sources: vec![StateSourceCoverage::collected(AVAILABILITY_STATE_SOURCE.into(), 1)],
             }),
         };
-        assert_eq!(ProviderIncidentSource::classify(&source), Some(scope));
+        assert_eq!(ProviderIncidentSource::classify(&source), Some((scope, culprit_model::MeasurementScope::Database)));
         for (is_local, is_suspended, problem, recovery) in [
             (Some(true), Some(true), true, false),
             (Some(true), Some(false), false, true),

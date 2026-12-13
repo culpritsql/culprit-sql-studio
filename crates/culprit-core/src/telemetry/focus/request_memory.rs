@@ -2,12 +2,8 @@
 #[cfg(test)]
 export_bindings!(RequestMemoryMembership, ActivityRequestMemoryFocusResult,);
 
-use super::{
-    ActivityRequestFocus, ActivityScopeBasis, Deserialize, FocusSourceState, NativeIdentity, ObservationBounds,
-    Serialize, TS,
-};
-use culprit_model::waits::WaitMechanism;
-use culprit_protocol::ActivityWaitClass;
+use super::{ActivityRequestFocus, Deserialize, FocusSourceState, NativeIdentity, ObservationBounds, Serialize, TS};
+use crate::telemetry::RequestFocusPolicy;
 
 use culprit_mssql::request_work::{
     memory::{
@@ -42,40 +38,6 @@ pub struct ActivityRequestMemoryFocusResult {
     pub resource: Option<NativeIdentity>,
     /// Exact native roster only; original generations, tokens and metrics remain in authenticated raw rows.
     pub peers: Vec<NativeIdentity>,
-}
-
-impl ActivityRequestFocus {
-    pub(in crate::telemetry) fn output_memory_wait(&self) -> Option<&str> {
-        if !self.is_valid()
-            || self.original.scope != ActivityScopeBasis::RequestDatabase
-            || self.partition.native_epoch().is_none()
-        {
-            return None;
-        }
-        self.original.wait.as_ref()?.native_type.as_deref().filter(|wait| !wait.is_empty())
-    }
-
-    /// Exact source-owned result-output meaning; elapsed time and generic long-running state confer no admission.
-    pub fn is_output_memory_focus(&self) -> bool {
-        self.output_memory_wait().is_some_and(|wait| {
-            crate::engines::native_spec_for_id(&self.target.engine()).native_wait_mechanism(wait)
-                == Some(WaitMechanism::ClientResultOutput)
-        })
-    }
-
-    pub(in crate::telemetry) fn is_output_memory_focus_in(&self, owner: culprit_model::ResolvedEngine) -> bool {
-        self.output_memory_wait().is_some_and(|wait| {
-            crate::native_spec(owner).native_wait_mechanism(wait) == Some(WaitMechanism::ClientResultOutput)
-        })
-    }
-    /// A grant follow-up requires the original connected compute member and generation, not a target namespace.
-    pub fn is_request_memory_focus(&self) -> bool {
-        self.is_valid()
-            && self.original.scope == ActivityScopeBasis::RequestDatabase
-            && self.partition.native_epoch().is_some()
-            && (self.original.wait.as_ref().is_some_and(|wait| wait.class == Some(ActivityWaitClass::ExecutionGrant))
-                || self.is_output_memory_focus())
-    }
 }
 
 impl ActivityRequestMemoryFocusResult {

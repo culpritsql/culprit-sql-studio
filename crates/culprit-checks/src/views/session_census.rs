@@ -31,12 +31,9 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a>(
     let sessions = frame.index.by_session();
     let observed_sessions = sessions.len() as u32;
     let observed_requests = rows.keys().filter(|key| key.request.is_some()).count() as u32;
-    let observed_active_sessions =
-        sessions.values().filter(|actors| actors.iter().any(|row| !idle(row))).count() as u32;
-    let observed_blocked_sessions = sessions
-        .values()
-        .filter(|actors| actors.iter().any(|row| row.blocking_owners().iter().any(ActivityWaitOwner::is_blocker)))
-        .count() as u32;
+    let observed_active_sessions = frame.index.sessions_with(|row| !idle(row));
+    let observed_blocked_sessions =
+        frame.index.sessions_with(|row| row.blocking_owners().iter().any(ActivityWaitOwner::is_blocker));
     let entries = rows
         .iter()
         .take(MAX_CENSUS_PRESENTED_ROWS)

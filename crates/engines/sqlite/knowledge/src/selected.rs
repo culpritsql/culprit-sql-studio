@@ -1,4 +1,5 @@
 //! The selected file read owns its native row meaning. Core only binds these values into its envelopes.
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use std::collections::BTreeMap;
 
 use culprit_model::{
@@ -63,67 +64,53 @@ pub const SETTINGS_NAMESPACE: &str = "main.file";
 pub const SETTINGS_CONTEXT: &str = "file";
 const CATALOG_OBJECT_TYPE_PROPERTY: &str = "object_type";
 
-pub fn setting_is_measurement(pragma: FilePragma) -> bool {
-    matches!(pragma, FilePragma::PageCount | FilePragma::FreelistCount)
+impl From<PragmaRow> for SettingObservation {
+    fn from(row: PragmaRow) -> Self {
+        Self {
+            source: FILE_SOURCE.into(),
+            namespace: SETTINGS_NAMESPACE.into(),
+            name: row.pragma.name().into(),
+            scope: MeasurementScope::Database,
+            nature: if matches!(row.pragma, FilePragma::PageCount | FilePragma::FreelistCount) {
+                SettingNature::Measurement
+            } else {
+                SettingNature::Configuration
+            },
+            value: Some(row.raw),
+            value_in_use: None,
+            value_for_secondary: None,
+            unit: None,
+            native_context: Some(SETTINGS_CONTEXT.into()),
+            native_source: None,
+            pending_restart: None,
+            native_is_default: None,
+            default_value: None,
+            default_source: SettingDefaultSource::Unknown,
+        }
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RetainedSettingNature {
-    Configuration,
-    State,
-    Measurement,
-    Unknown,
-}
-
-pub struct RetainedSetting<'a> {
-    pub source: &'a str,
-    pub namespace: &'a str,
-    pub name: &'a str,
-    pub scope: MeasurementScope,
-    pub nature: RetainedSettingNature,
-    pub value: Option<&'a str>,
-    pub native_context: Option<&'a str>,
-    pub has_default: bool,
-}
-
-/// Validate a retained SQLite setting observation and project it into a check/report setting.
-/// Measurement pragmas return `Ok(None)` when admitted for checks and fail when requested as configuration.
+/// A file pragma supplies one raw value. A saved observation must match that exact shape,
+/// including its native context and absence of separate effective or default values.
 pub fn project_retained_setting(
-    row: RetainedSetting<'_>,
+    row: &SettingObservation,
     for_checks: bool,
 ) -> Result<Option<culprit_model::catalog::Setting>> {
-    let raw = row.value.ok_or_else(invalid)?;
-    let mut setting = project_setting(row.name, raw, row.namespace, row.native_context)?;
-    let pragma = FilePragma::from_name(row.name).ok_or_else(invalid)?;
-    let expected_nature = if setting_is_measurement(pragma) {
-        RetainedSettingNature::Measurement
-    } else {
-        RetainedSettingNature::Configuration
-    };
-    if row.source != FILE_SOURCE
-        || row.scope != MeasurementScope::Database
-        || row.nature != expected_nature
-        || row.has_default
-    {
+    if !row.is_valid() {
         return Err(invalid());
     }
-    if expected_nature == RetainedSettingNature::Measurement {
+    let pragma = FilePragma::from_name(&row.name).ok_or_else(invalid)?;
+    let raw = row.value.clone().ok_or_else(invalid)?;
+    let original = SettingObservation::from(PragmaRow { pragma, raw });
+    if *row != original {
+        return Err(invalid());
+    }
+    let mut setting = pragma.setting(original.value.ok_or_else(invalid)?)?;
+    if row.nature == SettingNature::Measurement {
         return if for_checks { Ok(None) } else { Err(invalid()) };
     }
     setting.scope = "database".into();
     Ok(Some(setting))
-}
-
-pub fn project_setting(
-    name: &str,
-    value: &str,
-    namespace: &str,
-    context: Option<&str>,
-) -> Result<culprit_model::catalog::Setting> {
-    if namespace != SETTINGS_NAMESPACE || context != Some(SETTINGS_CONTEXT) {
-        return Err(invalid());
-    }
-    FilePragma::from_name(name).ok_or_else(invalid)?.setting(value.into())
 }
 
 pub fn accepts_catalog_kind(dataset: FileDataset, object_type: &str) -> bool {
@@ -596,37 +583,50 @@ mod tests {
         plan::{DefinitionPayload, PayloadUnavailable},
     };
 
-    fn retained<'a>(name: &'a str, value: &'a str, nature: RetainedSettingNature) -> RetainedSetting<'a> {
-        RetainedSetting {
-            source: FILE_SOURCE,
-            namespace: SETTINGS_NAMESPACE,
-            name,
-            scope: MeasurementScope::Database,
-            nature,
-            value: Some(value),
-            native_context: Some(SETTINGS_CONTEXT),
-            has_default: false,
+    fn retained(name: &str, value: &str, nature: SettingNature) -> SettingObservation {
+        let row = PragmaRow { pragma: FilePragma::from_name(name).unwrap(), raw: value.into() };
+        SettingObservation { nature, ..row.into() }
+    }
+
+    #[test]
+    fn every_selected_pragma_round_trips_without_promoting_measurements_to_configuration() {
+        for pragma in FilePragma::ALL {
+            let (raw, measurement) = match pragma {
+                FilePragma::JournalMode => ("wal", false),
+                FilePragma::AutoVacuum => ("2", false),
+                FilePragma::PageSize => ("4096", false),
+                FilePragma::PageCount => ("128", true),
+                FilePragma::FreelistCount => ("0", true),
+                FilePragma::Encoding => ("UTF-8", false),
+            };
+            let saved = SettingObservation::from(PragmaRow { pragma, raw: raw.into() });
+            let projection = project_retained_setting(&saved, true).unwrap();
+            if measurement {
+                assert!(projection.is_none());
+                assert!(project_retained_setting(&saved, false).is_err());
+            } else {
+                let setting = projection.unwrap();
+                assert_eq!(setting.name, pragma.name());
+                assert_eq!(setting.value, raw);
+                assert_eq!(project_retained_setting(&saved, false).unwrap(), Some(setting));
+            }
         }
     }
 
     #[test]
     fn retained_setting_distinguishes_all_setting_natures_for_configuration_and_measurement_pragmas() {
         for for_checks in [true, false] {
-            let config = project_retained_setting(
-                retained("journal_mode", "wal", RetainedSettingNature::Configuration),
-                for_checks,
-            )
-            .unwrap()
-            .unwrap();
+            let config =
+                project_retained_setting(&retained("journal_mode", "wal", SettingNature::Configuration), for_checks)
+                    .unwrap()
+                    .unwrap();
             assert_eq!(config.name, "journal_mode");
             assert_eq!(config.value, "wal");
             assert_eq!(config.scope, "database");
 
-            for rejected in
-                [RetainedSettingNature::State, RetainedSettingNature::Measurement, RetainedSettingNature::Unknown]
-            {
+            for rejected in [SettingNature::State, SettingNature::Measurement, SettingNature::Unknown] {
                 let error =
-                    project_retained_setting(retained("journal_mode", "wal", rejected), for_checks).unwrap_err();
+                    project_retained_setting(&retained("journal_mode", "wal", rejected), for_checks).unwrap_err();
                 assert_eq!(
                     culprit_protocol::CollectionStop::from_error(&error),
                     culprit_protocol::CollectionStop::InvalidPage,
@@ -634,10 +634,8 @@ mod tests {
                 );
             }
 
-            for rejected in
-                [RetainedSettingNature::Configuration, RetainedSettingNature::State, RetainedSettingNature::Unknown]
-            {
-                let error = project_retained_setting(retained("page_count", "128", rejected), for_checks).unwrap_err();
+            for rejected in [SettingNature::Configuration, SettingNature::State, SettingNature::Unknown] {
+                let error = project_retained_setting(&retained("page_count", "128", rejected), for_checks).unwrap_err();
                 assert_eq!(
                     culprit_protocol::CollectionStop::from_error(&error),
                     culprit_protocol::CollectionStop::InvalidPage,
@@ -647,21 +645,23 @@ mod tests {
         }
 
         assert!(
-            project_retained_setting(retained("page_count", "128", RetainedSettingNature::Measurement), true)
+            project_retained_setting(&retained("page_count", "128", SettingNature::Measurement), true)
                 .unwrap()
                 .is_none()
         );
-        let error = project_retained_setting(retained("page_count", "128", RetainedSettingNature::Measurement), false)
-            .unwrap_err();
+        let error =
+            project_retained_setting(&retained("page_count", "128", SettingNature::Measurement), false).unwrap_err();
         assert_eq!(culprit_protocol::CollectionStop::from_error(&error), culprit_protocol::CollectionStop::InvalidPage);
 
-        let mut wrong_source = retained("journal_mode", "wal", RetainedSettingNature::Configuration);
-        wrong_source.source = "other";
-        assert!(project_retained_setting(wrong_source, true).is_err());
+        let mut wrong_source = retained("journal_mode", "wal", SettingNature::Configuration);
+        wrong_source.source = "other".into();
+        assert!(project_retained_setting(&wrong_source, true).is_err());
 
-        let mut with_default = retained("journal_mode", "wal", RetainedSettingNature::Configuration);
-        with_default.has_default = true;
-        assert!(project_retained_setting(with_default, true).is_err());
+        let mut with_default = retained("journal_mode", "wal", SettingNature::Configuration);
+        with_default.default_source = SettingDefaultSource::NativeValue;
+        with_default.default_value = Some("delete".into());
+        assert!(with_default.is_valid());
+        assert!(project_retained_setting(&with_default, true).is_err());
     }
 
     #[test]

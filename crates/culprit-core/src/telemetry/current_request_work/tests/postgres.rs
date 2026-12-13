@@ -3,6 +3,7 @@ use super::{
     CurrentRequestWorkSnapshot, DefinitionPayload, ExportedRecord, FocusedRequestMembership, NativeActivityIdentity,
     NativeIdentity, SourceObservation, SourcePartition, TelemetryRecord, focus, snapshot, source,
 };
+use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{FocusedSnapshotHeader, SnapshotCaptureHeader, bind_postgres_copy, postgres_copy_fits_source};
 use culprit_model::plan::PayloadUnavailable;
 use culprit_postgres_knowledge::request_work::{
