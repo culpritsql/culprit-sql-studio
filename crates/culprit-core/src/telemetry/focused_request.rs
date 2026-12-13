@@ -16,7 +16,7 @@ impl culprit_protocol::request_work::RequestCapture<NativeDataset, ActivityObser
                 };
                 header == snapshot
                     && recorded == result
-                    && profile.accepts_receipt(self.target.engine(), &self.source, header, recorded)
+                    && profile.accepts_receipt(self.target.engine(), &self.source, &header.sources, recorded)
             }
             _ => false,
         }
