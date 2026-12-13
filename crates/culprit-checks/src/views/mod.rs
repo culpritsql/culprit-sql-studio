@@ -10,5 +10,6 @@ pub mod digest;
 pub mod drift;
 pub mod history_diff;
 pub mod maintenance;
+pub mod session_census;
 pub mod wait_counters;
 pub mod waits;

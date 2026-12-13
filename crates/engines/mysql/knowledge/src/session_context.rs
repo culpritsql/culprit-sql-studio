@@ -27,6 +27,28 @@ pub struct MysqlSessionContext {
     pub thread_name: Option<String>,
 }
 impl MysqlSessionContext {
+    pub fn append_census_fields(
+        &self,
+        fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
+    ) {
+        use culprit_model::t;
+        use culprit_protocol::reports::session_census_report::SessionCensusField as Field;
+        fields.extend([
+            Field::text("thread_type", t!("view.session_census.field.thread_type"), self.thread_type.clone()),
+            Field::text("thread_name", t!("view.session_census.field.thread_name"), self.thread_name.clone()),
+            Field::text(
+                "session_default_schema",
+                t!("view.session_census.field.default_schema"),
+                self.default_database.clone(),
+            ),
+            Field::text(
+                "current_statement_schema",
+                t!("view.session_census.field.request_schema"),
+                self.request_schema.clone(),
+            ),
+        ]);
+    }
+
     pub fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
         culprit_model::redact::visit_database_name(self.default_database.as_deref(), visit);
         culprit_model::redact::visit_database_name(self.request_schema.as_deref(), visit);

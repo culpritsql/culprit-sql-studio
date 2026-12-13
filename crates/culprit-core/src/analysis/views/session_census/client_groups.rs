@@ -8,15 +8,12 @@ use culprit_protocol::reports::session_census_report::{
     SessionCensusClientGroup, SessionCensusClientGroups, SessionCensusField as Field, SessionClientDatabase,
     SessionClientGroupKey,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const MAX_PRESENTED_CLIENT_GROUPS: usize = 64;
 mod recent;
 
-pub(super) struct ClientReports {
-    pub captured: SessionCensusClientGroups,
-    pub recent: culprit_protocol::reports::session_census_report::SessionCensusRecentClients,
-}
+use culprit_checks::views::session_census::ClientReports;
 struct ClientSession<'a> {
     facts: SessionFacts<'a>,
     requests: u32,
@@ -94,10 +91,10 @@ enum GroupDetails {
 }
 
 pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> culprit_model::error::Result<ClientReports> {
-    let identities = frame.rows().map(|row| &row.observation.key.session).collect::<BTreeSet<_>>();
+    let identities = frame.index().by_session();
     let verified = frame.is_qualified() && frame.read_complete();
     let sessions = if verified {
-        identities.iter().filter_map(|identity| consistent_session(frame, identity)).collect::<Vec<_>>()
+        identities.keys().filter_map(|identity| consistent_session(frame, identity)).collect::<Vec<_>>()
     } else {
         Vec::new()
     };

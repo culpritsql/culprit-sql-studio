@@ -14,6 +14,10 @@ impl MssqlSessionContext {
         })
     }
 
+    pub fn idle_connection_limitation(&self) -> Option<culprit_model::i18n::Message> {
+        self.idle_connection.as_ref().map(|_| culprit_model::message!("view.session_census.idle_connection.limit"))
+    }
+
     pub fn append_census_fields(&self, fields: &mut Vec<Field>) {
         if let Some(connection) = &self.idle_connection {
             fields.extend(connection.census_fields());
