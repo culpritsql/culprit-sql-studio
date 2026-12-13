@@ -1,5 +1,9 @@
 //! Bind the protocol's native admission rules to the installed capture types.
-use super::*;
+use crate::telemetry::{
+    ActivityRequestFocus, CurrentRequestWorkProfile, FocusedRequestResult, NativeDataset, NativeSettingsContext,
+    SnapshotDataset, SourceReadExecutionScope, SourceReadQuestion, StateSnapshotDescription,
+};
+use culprit_model::Result;
 use culprit_protocol::{
     NativeReadContext,
     source_observation::{AcquisitionPolicy, ReadQuestion, RequestReceipt},

@@ -4,7 +4,6 @@ export_bindings!(CurrentRequestWorkSnapshot,);
 
 use super::{
     CollectionDescription, Deserialize, FocusedRequestResult, Serialize, SnapshotDataset, StateSnapshotDescription, TS,
-    focused_request_coverage_fits_context,
 };
 use culprit_model::EngineId;
 use culprit_model::{ActivityKey, coverage::StateSourceCoverage, identity::NativeIdentity};
@@ -46,6 +45,21 @@ pub struct CurrentRequestWorkSnapshot {
     pub observations: Vec<crate::Observation>,
 }
 
+impl CurrentRequestWorkProfile {
+    pub(super) fn accepts_receipt(
+        self,
+        engine: EngineId,
+        source: &str,
+        header: &StateSnapshotDescription,
+        result: &FocusedRequestResult,
+    ) -> bool {
+        engine == self.engine()
+            && source == self.source()
+            && header.sources.iter().all(|coverage| coverage.source == source)
+            && result.focus.as_deref().is_none_or(|focus| self.accepts_focus(focus))
+    }
+}
+
 impl CurrentRequestWorkSnapshot {
     pub fn is_valid(&self) -> bool {
         self.is_valid_read(true)
@@ -59,16 +73,12 @@ impl CurrentRequestWorkSnapshot {
             records: self.coverage.records,
             sources: vec![self.coverage.clone()],
         };
-        self.source == self.profile.source()
-            && self.context.target.engine() == self.profile.engine()
-            && self.result.focus.as_deref().is_none_or(|focus| self.profile.accepts_focus(focus))
+        self.profile.accepts_receipt(self.context.target.engine(), &self.source, &header, &self.result)
             && self.result.is_valid_header(&header)
-            && self.result.is_valid_for(&self.context)
-            && self.coverage.source == self.source
+            && self.result.accepts_read(&self.context, &self.coverage)
             && self.observations.len() <= self.coverage.records as usize
             && (!read_complete || self.coverage.records as usize == self.observations.len())
             && self.observations.len() <= MAX_FOCUSED_REQUEST_OBSERVATIONS
-            && focused_request_coverage_fits_context(&self.context, &self.coverage)
             && self.observations.iter().all(|row| {
                 row.is_valid()
                     && row.source == self.source

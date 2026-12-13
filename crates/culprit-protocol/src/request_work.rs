@@ -7,6 +7,9 @@ use culprit_model::{
     time::canonical_time,
 };
 
+mod capture;
+pub use capture::{FocusedRequestResult, RequestCapture};
+
 pub const MAX_CURRENT_REQUEST_WORK_SQL_BYTES: usize = 16 * 1024;
 
 pub fn valid_request_work_fields(
