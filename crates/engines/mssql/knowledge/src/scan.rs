@@ -1,4 +1,7 @@
 //! Settled native originals from the common scan shared by every selected Query Store population.
+mod sessions;
+pub use sessions::{ScanSessions, application_budget, query_store_budget};
+
 use crate::{
     catalog::{database_properties::DatabasePropertiesRead, indexes::MssqlIndexedViewCatalog, projection::CatalogRows},
     memory_failures::MemoryFailureSnapshot,

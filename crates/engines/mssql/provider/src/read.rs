@@ -122,8 +122,6 @@ pub(crate) trait NativeStreamRead: NativeRead {
     async fn next_batch(&mut self) -> ReadResult<ReadBatch>;
 }
 
-const APPLICATION_PAGE_BYTES: u32 = 8 * 1024 * 1024;
-
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub(crate) mod scripted;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -189,7 +187,7 @@ impl ReadSession {
         Self::new(pool, Self::application_budget())
     }
     pub(crate) fn application_budget() -> CollectionBudget {
-        CollectionBudget { page_bytes: APPLICATION_PAGE_BYTES, ..Default::default() }
+        culprit_mssql_knowledge::scan::application_budget()
     }
     pub(crate) fn new(pool: Arc<Pool>, budget: CollectionBudget) -> Self {
         let deadline = Instant::now() + Duration::from_millis(budget.total_timeout_ms.into());

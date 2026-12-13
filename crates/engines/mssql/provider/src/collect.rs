@@ -21,11 +21,26 @@ use culprit_mssql_knowledge::catalog::{
     projection::{CatalogRows, ProjectedIndex},
     reads::{database_properties::collect_posture, indexes::lifetime::usage_counted_since},
 };
-use culprit_mssql_knowledge::scan::MssqlAcquisition;
+use culprit_mssql_knowledge::scan::{MssqlAcquisition, ScanSessions};
 use culprit_mssql_knowledge::scan_workload::Workload;
 
 /// What a part of the scan's sources could read: the shared account every provider keeps (`culprit_model::Coverage`).
 type Outcome = Coverage;
+
+pub(crate) struct Scan<'a>(pub(crate) &'a MssqlProvider);
+
+impl culprit_mssql_knowledge::scan::ScanSessions for Scan<'_> {
+    type Session = ReadSession;
+    fn open(&self, budget: culprit_protocol::CollectionBudget) -> Self::Session {
+        ReadSession::new(self.0.pool.clone(), budget)
+    }
+    fn endpoint(&self) -> (&str, u16) {
+        (&self.0.endpoint_host, self.0.endpoint_port)
+    }
+    fn observation_identity(&self) -> Result<culprit_model::CaptureIdentity> {
+        culprit_admission::observation_identity()
+    }
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct WorkloadPart {
@@ -504,7 +519,7 @@ impl MssqlProvider {
         F: FnOnce(ReadSession) -> Fut,
         Fut: Future<Output = (T, ReadSession)>,
     {
-        let (value, mut reader) = f(ReadSession::application(self.pool.clone())).await;
+        let (value, mut reader) = f(Scan(self).application()).await;
         reader.finish(Ok(value)).await
     }
 }
