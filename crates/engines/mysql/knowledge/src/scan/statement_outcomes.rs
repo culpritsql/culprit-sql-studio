@@ -117,3 +117,36 @@ impl StatementOutcomeRead {
         (self.context, self.source, self.points)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statement_bounds_order_native_instants_across_offsets_and_precision() {
+        let start = "2026-03-01T12:30:00+01:00";
+        let middle = "2026-03-01T12:00:00Z";
+        let end = "2026-03-01T12:00:00.000000001Z";
+        for times in [[start, middle, end], [end, middle, start]] {
+            let points = times
+                .into_iter()
+                .enumerate()
+                .map(|(index, at)| DigestPoint {
+                    identity: NativeQueryIdentity {
+                        query_id: format!("{index:032x}"),
+                        qualifiers: [("schema".into(), "shop".into())].into(),
+                    },
+                    observed_at: culprit_model::UtcInstant::parse(at).unwrap().into(),
+                    executions: Counter::new(1),
+                    errors: None,
+                    warnings: None,
+                })
+                .collect();
+            let target = DatabaseIdentity::server(crate::ID, "shop", "fixture.invalid", 3306, None);
+            let read = StatementOutcomeRead::new(target, points).unwrap();
+            let context = read.context().unwrap();
+            assert_eq!(context.observed_from, start);
+            assert_eq!(context.observed_until, end);
+        }
+    }
+}
