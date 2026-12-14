@@ -1,11 +1,14 @@
 mod execution_profiles;
-pub(super) mod output_grant;
-pub(super) mod query_compilation;
+mod output_grant;
+mod query_compilation;
 mod relational_inputs;
 mod workers;
 
 use super::super::mssql::task_space_report;
-use super::{AnswerCapture, Explanation, MssqlAnswer, Result, Roster, invalid};
+use super::{
+    AnswerCapture, Explanation, MssqlAnswer, NativeProjection, OriginalProjection, Result, Roster, SourceReadFocus,
+    invalid, response_rows,
+};
 use crate::retained_synthesis::checks_synthesis::causal_actors::mssql::bind_request;
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use culprit_model::locate_error;
@@ -35,6 +38,29 @@ fn temporary(
 }
 
 impl MssqlAnswer {
+    /// Some native decisions can be checked against the response even if the trigger
+    /// or part of the result roster was not reopened.
+    pub(super) fn verify_reopened_selection(
+        &self,
+        focus: &SourceReadFocus,
+        result: &dyn OriginalProjection<NativeProjection>,
+    ) -> Result<()> {
+        match self {
+            Self::QueryCompilation(answer) => {
+                if let Some(rows) = response_rows(result, focus)? {
+                    query_compilation::verify_selection(answer, result.source(), &rows)?;
+                }
+            }
+            Self::OutputGrantRetention(answer) => {
+                if let Some(rows) = response_rows(result, focus)? {
+                    output_grant::verify_selection(answer, focus, result.source(), &rows)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(super) fn append_retained(
         &self,
         result: &AnswerCapture<'_>,
