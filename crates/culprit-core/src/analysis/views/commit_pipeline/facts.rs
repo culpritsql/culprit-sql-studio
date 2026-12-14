@@ -1,11 +1,13 @@
 //! Open native operational and replication unions against validated original receipts.
 use super::{
-    CommitPipelineFact, CommitPipelineReport, Original, ReplicationSnapshot, SnapshotDataset, TelemetryRecord, invalid,
+    ActivityFrameEvidence, CommitPipelineFact, CommitPipelineReport, Inputs, NativeProjection, ReplicationObservation,
+    ReplicationSnapshot, invalid,
 };
 use culprit_checks::views::commit_pipeline::{Capture, CounterFrames, OperationalSample, admit, examine};
+use culprit_evidence::original_projection::commit_pipeline::{CommitSnapshot, SnapshotRows};
 use culprit_model::{Result, locate_error, native_counters::NativeCounterSet, time::ResetMarker};
 use culprit_protocol::{
-    NativeReadContext, TelemetryStream,
+    DiagnosticEvidenceRef, NativeReadContext,
     reports::commit_pipeline::{CommitPipelineCounter, CommitPipelineOriginal},
 };
 
@@ -38,85 +40,79 @@ impl OperationalSample for crate::ObservationBody {
     }
 }
 
-pub(super) fn observe<'a>(
-    originals: &'a [Original<'a>],
+pub(super) fn observe(
+    inputs: &Inputs<'_>,
+    activity: &ActivityFrameEvidence<'_>,
     report: &mut CommitPipelineReport,
     id: culprit_model::ResolvedEngine,
-) -> Result<CounterFrames<'a>> {
+) -> Result<()> {
     let owner = crate::native_spec(id);
     let mut samples = culprit_mssql::commit_evidence::increases::LogSamples::new(&report.context, &report.observed_at);
     let mut frames = CounterFrames::default();
-    for original in originals {
-        if !examine(report, &original.source.target, original.rows.len())? {
+    let primary = inputs.primary();
+    examine(report, &primary.source().target, primary.records().len())?;
+    for CommitSnapshot { original, rows } in inputs.snapshots() {
+        let source = original.source();
+        if !examine(report, &source.target, original.records().len())? {
             continue;
         }
-        let Some(header) = original.source.observation.snapshot() else { continue };
+        let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
         let capture = Capture {
-            original: original.original,
-            source: &original.source.source,
-            target: &original.source.target,
-            context: original.context().ok(),
-            read_complete: original.read_complete,
+            original: original.original(),
+            source: &source.source,
+            target: &source.target,
+            context: source.source_read_context().ok(),
+            read_complete: original.is_read_complete(),
             sources: &header.sources,
             observed_from: &header.observed_from,
             observed_until: &header.observed_until,
         };
         capture.record_coverage(report);
         let context = capture.admitted_context(&report.context);
-        if header.dataset == SnapshotDataset::Replication {
-            if let Some(context) = context {
-                replica(original, context, report)?;
+        match rows {
+            SnapshotRows::Replication(points) => {
+                if let Some(context) = context {
+                    replica(original, points.entries(), context, report)?;
+                }
             }
-        } else if header.dataset.stream() == TelemetryStream::OperationalSamples
-            && (context.is_some() || report.stage.is_some())
-        {
-            // Validate native scope and completeness once. Original::validate already checked every supplied
-            // reference against the exact canonical body, including ordinal, scope and digest.
-            let read = original.operational()?;
-            let rows = original.rows.iter().map(|row| match row.record {
-                TelemetryRecord::Operational(point) => Ok((&row.reference, point.source.as_str(), &point.body)),
-                _ => Err(locate_error!(invalid())),
-            });
-            frames.observe(
-                &capture,
-                rows,
-                |source, set, sample| owner.wait_rules().commit_counter(source, set, sample),
-                report,
-            )?;
-            if let (Some(samples), Some(context)) = (&mut samples, context)
-                && let Some(capture) = samples.capture(original.original, context, original.read_complete)
-            {
-                super::increases::record(capture, original, read)?;
+            SnapshotRows::Operational(points) => {
+                if context.is_none() && report.stage.is_none() {
+                    continue;
+                }
+                frames.observe(
+                    &capture,
+                    points.iter().map(|(receipt, point)| (receipt, point.source.as_str(), &point.body)),
+                    |source, set, sample| owner.wait_rules().commit_counter(source, set, sample),
+                    report,
+                )?;
+                if let (Some(samples), Some(context)) = (&mut samples, context)
+                    && let Some(capture) = samples.capture(original.original(), context, original.is_read_complete())
+                {
+                    super::increases::record(capture, original, points)?;
+                }
             }
         }
     }
     if let Some(samples) = samples {
-        super::increases::append(originals, report, &samples)?;
+        super::increases::append(activity, report, &samples)?;
     }
-    Ok(frames)
+    frames.finish(report)
 }
 
-fn replica(original: &Original<'_>, context: &NativeReadContext, report: &mut CommitPipelineReport) -> Result<()> {
-    let observations = original
-        .rows
-        .iter()
-        .map(|row| match row.record {
-            TelemetryRecord::Replication(point) => Ok(point.clone()),
-            _ => Err(locate_error!(invalid())),
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let snapshot = ReplicationSnapshot::from_source(original.source, observations)?;
-    let interpreted = super::super::replication::explain(&snapshot, original.read_complete)?;
+fn replica(
+    original: &NativeProjection<'_>,
+    points: &[(&ReplicationObservation, DiagnosticEvidenceRef)],
+    context: &NativeReadContext,
+    report: &mut CommitPipelineReport,
+) -> Result<()> {
+    let observations = points.iter().map(|(point, _)| (*point).clone()).collect();
+    let snapshot = ReplicationSnapshot::from_source(original.source(), observations)?;
+    let interpreted = super::super::replication::explain(&snapshot, original.is_read_complete())?;
     for entry in interpreted.entries {
-        let row = original
-            .rows
+        let (_, receipt) = points
             .iter()
-            .find(|row| {
-                matches!(
-                    row.record,
-                    TelemetryRecord::Replication(point)
-                        if point.source == entry.reference.source && point.fact.key() == entry.reference.observation_key
-                )
+            .find(|(point, _)| {
+                point.source == entry.reference.source && point.fact.key() == entry.reference.observation_key
             })
             .ok_or_else(|| locate_error!(invalid()))?;
         let coverage = snapshot
@@ -128,11 +124,11 @@ fn replica(original: &Original<'_>, context: &NativeReadContext, report: &mut Co
             report,
             CommitPipelineFact::Replica {
                 original: CommitPipelineOriginal {
-                    reference: row.reference.clone(),
+                    reference: receipt.clone(),
                     context: context.clone(),
                     source_state: coverage.state,
                     complete_source_scope: coverage.complete_scope,
-                    read_complete: original.read_complete,
+                    read_complete: original.is_read_complete(),
                 },
                 entry: Box::new(entry),
             },

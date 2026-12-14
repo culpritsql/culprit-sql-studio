@@ -23,7 +23,7 @@ use culprit_protocol::DiagnosticLifecycle;
 /// The host supplies the query identity union used by the registered engine interpreters.
 pub type Explanation = culprit_protocol::derived_diagnosis::explanation::IncidentExplanation<DerivedIncidentQuery>;
 
-pub mod commit_pipeline;
+mod commit_pipeline;
 pub(super) mod source_answers;
 #[cfg(test)]
 mod tests;

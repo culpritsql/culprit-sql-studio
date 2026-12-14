@@ -4,14 +4,11 @@ use super::{
     ResolvedEngine, Result, TelemetryRecord, invalid,
 };
 use crate::DerivedQueryIdentity;
-use crate::analysis::commit_pipeline::{Original, OriginalRow};
-use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::queries;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::locate_error;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_protocol::ActivityWaitClass;
-use culprit_protocol::{DiagnosticCaptureRef, TelemetryStream};
 
 pub(super) fn append_in(
     originals: &IncidentReferences<'_>,
@@ -34,8 +31,7 @@ pub(super) fn append_in(
     if !supported {
         return Ok(());
     };
-    let inputs = inputs(originals.all(), basis.original())?;
-    let report = culprit_core::analysis::commit_pipeline::explain_in(&inputs, &episode.first, access)?;
+    let report = culprit_core::analysis::commit_pipeline::explain_in(originals.all(), &episode.first, access)?;
     let Some(mechanism) = &report.mechanism else {
         explanation.limitations.push(report.summary.into_message());
         explanation.add_limits(report.limitations);
@@ -76,36 +72,4 @@ pub(super) fn append_in(
     projected.add_limits(report.limitations);
     explanation.merge_followup(projected);
     Ok(())
-}
-
-// Keep the production and canonical-control inventory identical; unrelated catalogs are not commit context.
-pub fn inputs<'a>(originals: &[&'a NativeProjection<'a>], primary: &DiagnosticCaptureRef) -> Result<Vec<Original<'a>>> {
-    originals
-        .iter()
-        .copied()
-        .filter(|original| {
-            original.original() == primary
-                || original.source().observation.snapshot().is_some_and(|header| {
-                    matches!(
-                        header.dataset.stream(),
-                        TelemetryStream::OperationalSamples | TelemetryStream::ReplicationSamples
-                    )
-                })
-        })
-        .map(|original| {
-            Ok(Original {
-                source: original.source(),
-                original: original.original(),
-                read_complete: original.is_read_complete(),
-                rows: original
-                    .records()
-                    .iter()
-                    .enumerate()
-                    .map(|(position, row)| {
-                        Ok(OriginalRow { record: &row.row().record, reference: original.reference(position)? })
-                    })
-                    .collect::<Result<Vec<_>>>()?,
-            })
-        })
-        .collect()
 }
