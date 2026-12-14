@@ -22,6 +22,11 @@ pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<Connec
     }
 }
 
+pub(crate) fn explain_recorded(input: crate::evidence::OperationalRows<'_>) -> Result<ConnectionOutcomeReport> {
+    let snapshot = ConnectionOutcomeSnapshot::from_source(input.source, input.observations.iter().copied())?;
+    explain(&snapshot, input.read_complete)
+}
+
 pub fn explain(snapshot: &ConnectionOutcomeSnapshot, read_complete: bool) -> Result<ConnectionOutcomeReport> {
     culprit_checks::views::connection_outcomes::explain(
         snapshot.originals(),

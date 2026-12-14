@@ -3,11 +3,11 @@
 mod mssql;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::native_operations::{DeclaredCapture, NativeMeaning};
-use crate::{ConnectionOutcomeSnapshot, LocalCaptureAnalysisKind, LocalSnapshotReport, telemetry::*};
+use crate::{LocalCaptureAnalysisKind, LocalSnapshotReport, telemetry::*};
 use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_evidence::original_projection::{
     admit_originals_in,
-    state::{CapturedRows, SnapshotEnvelope},
+    state::{CapturedRows, SnapshotEnvelope, reports::SnapshotSources},
 };
 use culprit_model::{OwnerVisitor, ResolvedEngine, engine_access::EngineAccess, error::Error, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
@@ -47,13 +47,10 @@ pub fn explain_in(
         return Ok(report);
     }
     match kind {
-        LocalCaptureAnalysisKind::ConnectionOutcomes => {
-            let native = ConnectionOutcomeSnapshot::from_source(source, &read.observations)?;
-            Ok(LocalSnapshotReport::ConnectionOutcomes(Box::new(culprit_core::analysis::connection_outcomes::explain(
-                &native,
-                read.read_complete,
-            )?)))
-        }
+        LocalCaptureAnalysisKind::ConnectionOutcomes => SnapshotSources::All
+            .interpret_local(read, crate::analysis::connection_outcomes::explain_recorded)
+            .map(Box::new)
+            .map(LocalSnapshotReport::ConnectionOutcomes),
         LocalCaptureAnalysisKind::Jobs => {
             let native =
                 crate::facts::EngineFact::jobs_from_source(source, read.observations.clone(), read.read_complete)?;
@@ -61,16 +58,10 @@ pub fn explain_in(
             let section = culprit_core::analysis::jobs::retained_section(owner, &report)?;
             Ok(LocalSnapshotReport::Jobs { report: Box::new(report), section: Box::new(section) })
         }
-        LocalCaptureAnalysisKind::StatementWork => {
-            let native = SourceObservation::statement_counter_read(
-                source,
-                read.observations.iter().map(Some),
-                read.read_complete,
-            )?;
-            Ok(LocalSnapshotReport::StatementWork(Box::new(crate::analysis::statement_work::explain_read(
-                &native, access,
-            )?)))
-        }
+        LocalCaptureAnalysisKind::StatementWork => SnapshotSources::SoleDatabase
+            .interpret_local(read, |input| crate::analysis::statement_work::explain_recorded(input, access))
+            .map(Box::new)
+            .map(LocalSnapshotReport::StatementWork),
         LocalCaptureAnalysisKind::CurrentRequestWork => Ok(LocalSnapshotReport::CurrentRequestWork(Box::new(
             culprit_core::analysis::current_request_work::explain_recorded(
                 source,

@@ -48,8 +48,8 @@ pub use jobs::jobs_in;
 mod replication;
 pub use replication::explain_read as explain_replication_read;
 pub use replication::{replication, replication_in};
-mod connection_outcomes;
-pub use connection_outcomes::connection_outcomes;
+mod counters;
+pub use counters::{connection_outcomes, statement_work_in};
 pub use mssql::hyperscale_log_components::hyperscale_log_components;
 mod maintenance;
 pub use maintenance::maintenance;
@@ -62,12 +62,10 @@ pub mod query_wait_fragments;
 pub use query_wait_fragments::query_wait_fragments;
 mod query_runtime_fragments;
 pub use mssql::page_followup::{page_task_holders, page_wait_writers};
-pub use query_runtime_fragments::query_runtime_fragments;
-mod statement_work;
 pub use mssql::statement_grants::statement_grants;
 pub use mssql::task_space::task_space_in;
 pub use mysql::runtime_distributions::runtime_distributions;
-pub use statement_work::statement_work_in;
+pub use query_runtime_fragments::query_runtime_fragments;
 
 /// Catalog details from the same verified original used for historical analysis.
 pub fn catalog_section_in(capture: &EvidenceCapture, roster: &Roster) -> Result<culprit_model::GenericSection> {
