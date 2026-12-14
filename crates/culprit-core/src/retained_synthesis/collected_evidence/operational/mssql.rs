@@ -108,21 +108,23 @@ impl Snapshot {
         measured: &mut OperationalEvidence,
     ) -> Result<()> {
         let points = CapturedRows::<crate::Observation>::verified_points(original)?;
+        // Source names are local to the admitted engine, including on an empty read.
+        if self.server.engine != culprit_mssql::ID {
+            return Ok(());
+        }
         let complete = original.is_read_complete();
         let rows = || points.iter().map(|&(_, row)| row);
-        if self.server.engine == culprit_portable_roster::engine_ids::MSSQL {
-            let cleanup = original.source().retained_cleanup(rows())?;
-            if let Some(oldest) = cleanup.oldest() {
-                self.pressure.get_or_insert_with(Pressure::default).oldest_transaction = Some(oldest);
-            }
-            if header.dataset == SnapshotDataset::Cleanup {
-                culprit_evidence::original_projection::state::record_sources(
-                    &mut self.sources,
-                    &header.sources,
-                    rows().map(|row| row.source.as_str()),
-                    complete,
-                )?;
-            }
+        let cleanup = original.source().retained_cleanup(rows())?;
+        if let Some(oldest) = cleanup.oldest() {
+            self.pressure.get_or_insert_with(Pressure::default).oldest_transaction = Some(oldest);
+        }
+        if header.dataset == SnapshotDataset::Cleanup {
+            return culprit_evidence::original_projection::state::record_sources(
+                &mut self.sources,
+                &header.sources,
+                rows().map(|row| row.source.as_str()),
+                complete,
+            );
         }
         if header.dataset != SnapshotDataset::Operational {
             return Ok(());
