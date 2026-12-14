@@ -1,5 +1,6 @@
 //! Sealed synthetic evidence for planner and runtime admission tests; it is never a production cost qualification.
 
+use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_mssql::request_work::page_waits::{
@@ -915,7 +916,7 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
                 culprit_core::facts::mssql::page_wait_tasks_selection(
                     activity.clone(),
                     Box::new(frame.context().clone()),
-                    frame.page_wait_task_requests().unwrap(),
+                    MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap(),
                 )
             }
             SourceObservation::Snapshot {

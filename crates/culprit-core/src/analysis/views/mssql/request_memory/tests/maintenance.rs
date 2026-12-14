@@ -1,5 +1,5 @@
 use super::{associated, context, observation};
-use crate::analysis::views::request_memory::{RequestMemoryEvidence, explain_in};
+use crate::analysis::views::request_memory::RequestMemoryEvidence;
 use crate::telemetry::*;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::reports::memory_participants::{
@@ -60,16 +60,16 @@ fn rows() -> Vec<ExecutionGrantObservation> {
 }
 
 fn report(rows: &[ExecutionGrantObservation], state: SourceState) -> MemoryParticipantsReport {
-    explain_in(
-        RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
-        Some(&SourceOutcome {
-            source: culprit_model::SourceId::parse("current request memory").expect("a valid source identifier"),
-            state,
-            reason: None,
-        }),
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-    )
-    .unwrap()
+    RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() }
+        .explain_in(
+            Some(&SourceOutcome {
+                source: culprit_model::SourceId::parse("current request memory").expect("a valid source identifier"),
+                state,
+                reason: None,
+            }),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+        )
+        .unwrap()
 }
 
 fn entry<'a>(
@@ -190,12 +190,9 @@ fn another_resource_or_missing_shared_owner_cannot_lend_maintenance_context_to_a
             }
             _ => unreachable!(),
         }
-        let report = explain_in(
-            RequestMemoryEvidence { context: &native, observations: &rows.iter().collect::<Vec<_>>() },
-            None,
-            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-        )
-        .unwrap();
+        let report = RequestMemoryEvidence { context: &native, observations: &rows.iter().collect::<Vec<_>>() }
+            .explain_in(None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+            .unwrap();
         assert!(
             report
                 .entries
@@ -263,12 +260,9 @@ fn native_scope_clock_and_negative_generation_evidence_cannot_be_repaired_by_mai
             _ => unreachable!(),
         }
         assert!(
-            explain_in(
-                RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
-                None,
-                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
-            )
-            .is_err(),
+            RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() }
+                .explain_in(None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+                .is_err(),
             "{changed}"
         );
     }

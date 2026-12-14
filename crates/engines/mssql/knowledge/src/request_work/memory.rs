@@ -189,7 +189,7 @@ impl<Request> ExecutionGrantObservation<Request> {
         self.granted_kibibytes.as_deref()?.parse::<u64>().ok().filter(|amount| *amount > 0)
     }
 
-    fn has_positive_reservation(&self) -> bool {
+    pub(crate) fn has_positive_reservation(&self) -> bool {
         self.state == ExecutionGrantState::Granted && self.positive_granted_kibibytes().is_some()
     }
 

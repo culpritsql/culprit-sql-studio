@@ -10,7 +10,7 @@ use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 
 use super::*;
 use culprit_core::{
-    analysis::request_memory::{RequestMemoryEvidence, explain_in},
+    analysis::request_memory::RequestMemoryEvidence,
     facts::{EngineFact, MssqlFact},
 };
 use culprit_model::reports::memory_participants::MemoryParticipantMechanism;
@@ -84,9 +84,9 @@ async fn bound_ungranted_native_null_and_zero_keep_distinct_granted_metrics_in_r
         assert_eq!(grant.granted_kibibytes.as_deref(), expected);
         let original = grant.clone();
         let context = description.snapshot_read_context().unwrap();
-        let report =
-            explain_in(RequestMemoryEvidence { context: &context, observations: &[grant] }, None, mssql_access())
-                .unwrap();
+        let report = RequestMemoryEvidence { context: &context, observations: &[grant] }
+            .explain_in(None, mssql_access())
+            .unwrap();
         let [entry] = report.entries.as_slice() else { panic!("one explained waiter") };
         assert_eq!(entry.qualified_request.as_ref(), grant.request.as_ref().map(|request| &request.key));
         assert_eq!(entry.observation_identity, grant.identity);
@@ -124,9 +124,9 @@ async fn bound_decoded_output_wait_explains_reservation_during_client_output_wai
         let [grant] = grants.as_slice() else { panic!("one output-wait grant") };
         let original = grant.clone();
         let context = description.snapshot_read_context().unwrap();
-        let report =
-            explain_in(RequestMemoryEvidence { context: &context, observations: &[grant] }, None, mssql_access())
-                .unwrap();
+        let report = RequestMemoryEvidence { context: &context, observations: &[grant] }
+            .explain_in(None, mssql_access())
+            .unwrap();
         let entry = &report.entries[0];
         assert_eq!(entry.qualified_request.as_ref(), grant.request.as_ref().map(|request| &request.key));
         assert_eq!(entry.mechanism, Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait));
@@ -196,16 +196,16 @@ async fn bound_native_shortfall_accepts_composed_reservation_advice_without_losi
     let waiter = grants.iter().find(|row| row.state == ExecutionGrantState::Waiting).unwrap();
     let rows = grants.iter().collect::<Vec<_>>();
     let context = description.snapshot_read_context().unwrap();
-    let report = explain_in(
-        RequestMemoryEvidence { context: &context, observations: &rows },
-        Some(&SourceOutcome {
-            source: SourceId::parse(&waiter.source).expect("valid source identifier"),
-            state: SourceState::Collected,
-            reason: None,
-        }),
-        mssql_access(),
-    )
-    .unwrap();
+    let report = RequestMemoryEvidence { context: &context, observations: &rows }
+        .explain_in(
+            Some(&SourceOutcome {
+                source: SourceId::parse(&waiter.source).expect("valid source identifier"),
+                state: SourceState::Collected,
+                reason: None,
+            }),
+            mssql_access(),
+        )
+        .unwrap();
     let entry = report.entries.iter().find(|entry| entry.observation_key == waiter.key().unwrap()).unwrap();
     assert!(entry.investigation.contains(&culprit_model::t!("view.request_memory.demand.larger_investigation")));
     assert!(entry.investigation.contains(&culprit_model::t!("view.request_memory.resource.investigation")));

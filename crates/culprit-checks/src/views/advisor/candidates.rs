@@ -8,11 +8,11 @@ use crate::indexes::{
     foreign_keys::{Measurements, parent_quiet, quiet_parent_sentence},
     wording::IndexWriteCost,
 };
-use crate::refine::RefinableFinding;
+use crate::refine::{RefinableFinding, RefineTable};
 use crate::workload_evidence::RecordedStatements;
 use culprit_check_kit::{
     IndexTarget,
-    index_findings::{enforced_foreign_keys, lower_set, table_writes_per_day},
+    index_findings::{enforced_foreign_keys, lower_set, table_row_writes, table_writes_per_day},
     workload_finding::query_impact,
 };
 use culprit_model::{
@@ -24,13 +24,13 @@ use culprit_model::{
     t,
 };
 
-impl<F, P, C, V, W> ScanCatalog for Advisor<'_, F, P, C, V, W> {
+impl<F, P, C, V, W, T: RefineTable> ScanCatalog for Advisor<'_, F, P, C, V, W, T> {
     fn database(&self) -> &str {
         &self.server.wire().database
     }
 
     fn table_rows(&self, schema: &str, table: &str) -> Option<f64> {
-        self.tables.unique(schema, table)?.table.rows()
+        self.tables.unique(schema, table)?.rows
     }
 
     fn indexes(&self) -> impl Iterator<Item = SearchIndex<'_>> {
@@ -54,15 +54,15 @@ fn covered(candidate: &IndexCandidate, schema: &str, table: &str, keys: &[String
         && lower_set(&candidate.keys[..keys.len()]) == lower_set(keys)
 }
 
-impl<'a, F: RefinableFinding, P, C, V, W> Advisor<'a, F, P, C, V, W> {
+impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V, W, T> {
     fn create_index(&self, schema: &str, table: &str, keys: &[String]) -> Option<SuggestedSql> {
-        let kind = self.tables.unique(schema, table).and_then(|row| row.kind);
+        let kind = self.tables.unique(schema, table).and_then(|row| row.kind.as_deref());
         IndexTarget { schema, table, kind }.create(self.server, keys, &[], None).map(Into::into)
     }
 
     fn writes(&self, schema: &str, table: &str) -> (Option<f64>, Option<String>) {
         let Some(days) = self.reading.days else { return (None, None) };
-        let row_writes = self.tables.unique(schema, table).and_then(|row| row.row_writes);
+        let row_writes = self.tables.unique(schema, table).and_then(table_row_writes);
         let Some(total) = self.catalog.indexes_on(schema, table, row_writes).total_writes else {
             return (None, None);
         };
@@ -227,7 +227,7 @@ impl<'a, F: RefinableFinding, P, C, V, W> Advisor<'a, F, P, C, V, W> {
         let missing = self.catalog.unindexed_keys(
             enforced_foreign_keys(self.catalog.foreign_keys, constraints),
             |key| measurements.catalog_for_key(key),
-            |key| self.tables.unique(&key.schema, &key.table).map(|row| (row.partition, row.table.rows())),
+            |key| self.tables.unique(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows)),
         );
         let small = missing.iter().filter_map(|lookup| lookup.small_table()).count();
         let workload = self.workload.map_or(&[][..], |w| w.queries.as_slice());
@@ -275,8 +275,7 @@ impl<'a, F: RefinableFinding, P, C, V, W> Advisor<'a, F, P, C, V, W> {
                 }
                 continue;
             }
-            let parent =
-                self.tables.unique(&fk.ref_schema, &fk.ref_table).map(|row| (row.deletes, row.table.updates()));
+            let parent = self.tables.unique(&fk.ref_schema, &fk.ref_table).map(|row| (row.deletes, row.updates));
             let quiet = parent_quiet(parent, fk, self.catalog.usage.covers_week())
                 .map(|quiet| quiet_parent_sentence(&quiet, self.reading.period.say()));
             let (writes_per_day, write_cost) = self.writes(&fk.schema, &fk.table);

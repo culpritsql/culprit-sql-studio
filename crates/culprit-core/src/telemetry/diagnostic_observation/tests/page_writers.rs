@@ -520,6 +520,37 @@ fn a_native_diagnostic_report_keeps_its_original_wire_shape_and_requires_its_eng
 }
 
 #[test]
+fn a_focused_page_report_requires_its_single_exact_reopened_observation() {
+    use crate::{
+        facts::{EngineFact, MssqlFact},
+        telemetry::DiagnosticOriginalRow,
+    };
+
+    let scenario = scenario(2);
+    let episode = &scenario.mapped.checkpoint.episodes[0];
+    let report = episode.report.as_ref().unwrap();
+    let page = &scenario.page;
+    let record = TelemetryRecord::Operational(crate::Observation::engine_sample(
+        page.source.clone(),
+        page.key().unwrap(),
+        EngineFact::Mssql(MssqlFact::PageWait(Box::new(page.clone()))),
+    ));
+    let row = || DiagnosticOriginalRow { reference: &scenario.page_ref, record: &record };
+    let verify = |rows: &[DiagnosticOriginalRow<'_>]| report.verify_focused_rows(episode, &scenario.page_source, rows);
+    verify(&[row()]).unwrap();
+    assert!(verify(&[]).is_err());
+    assert!(verify(&[row(), row()]).is_err());
+    let mut substituted = scenario.page_ref.clone();
+    substituted.payload_sha256 = digest(b"a different mapped page");
+    assert!(substituted.is_valid());
+    assert!(verify(&[DiagnosticOriginalRow { reference: &substituted, record: &record }]).is_err());
+    let mut different = record.clone();
+    let TelemetryRecord::Operational(point) = &mut different else { panic!() };
+    point.key = digest(b"another native row");
+    assert!(verify(&[DiagnosticOriginalRow { reference: &scenario.page_ref, record: &different }]).is_err());
+}
+
+#[test]
 fn a_page_report_cannot_answer_a_grant_question_for_the_same_request() {
     use crate::telemetry::{DiagnosticSignal, MssqlDiagnosticSignal};
     let scenario = scenario(2);

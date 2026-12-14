@@ -57,14 +57,11 @@ pub(super) fn request_memory(read: &CapturedOperationalRead, access: EngineAcces
     let (coverage, rows) = single_source(read)?;
     let observations = execution_grants(rows)?;
     let source = culprit_model::coverage::read_outcome(coverage, observations.len(), read.read_complete)?;
-    let report = culprit_core::analysis::request_memory::explain_in(
-        culprit_core::analysis::request_memory::RequestMemoryEvidence {
-            context: &context,
-            observations: &observations,
-        },
-        Some(&source),
-        access,
-    )?;
+    let report = culprit_core::analysis::request_memory::RequestMemoryEvidence {
+        context: &context,
+        observations: &observations,
+    }
+    .explain_in(Some(&source), access)?;
     Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(Box::new(report))))
 }
 

@@ -1,5 +1,6 @@
 //! Authenticate the actual paired page-task original and its exact native holder request.
 
+use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_mssql::request_work::page_waits::PageWaitResolution;
 
 use super::{Captured, OwnedCaptures, require_readable_capture};
@@ -71,7 +72,8 @@ async fn observe_owned_holder(fixture: &mut PageFixture<'_>) -> Result<NativeHol
     let (original, mut query_count) = capture_gated_original(&mut captures).await?;
     let activity = original.capture_ref()?;
     let original_context = Box::new(original.activity_context()?);
-    let original_requests = original.with_activity_frame(|frame| frame.page_wait_task_requests())?;
+    let original_requests =
+        original.with_activity_frame(|frame| MssqlDiagnosticFocus::page_wait_task_requests(frame))?;
     captures.verify_retained(&original).await?;
     let selection = culprit_core::facts::mssql::page_wait_tasks_selection(
         activity.clone(),
@@ -220,7 +222,7 @@ fn contains_all_gated_inserts(original: &Captured) -> Result<bool> {
     if !context.has_qualified_local_owner() || context.database_writable.is_none() {
         return Err(invalid("owned original Activity did not qualify its actual member/process/role"));
     }
-    let selected = original.with_activity_frame(|frame| frame.page_wait_task_requests())?;
+    let selected = original.with_activity_frame(|frame| MssqlDiagnosticFocus::page_wait_task_requests(frame))?;
     let mut counts = [0; WRITER_APPLICATIONS.len()];
     let mut identities = BTreeSet::new();
     for row in &original.records {
@@ -351,9 +353,7 @@ fn original_focus(
     original.with_activity_frame(|frame| {
         match plan_page_task_holder_focus(pages.source()?, page, &pages.reference(ordinal)?, frame)? {
             DiagnosticFocusPlan::Ready(focus) => match *focus {
-                DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) => {
-                    Ok(Some(*focus))
-                }
+                DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus }) => Ok(Some(*focus)),
                 _ => Err(invalid("native page planner selected a different question")),
             },
             DiagnosticFocusPlan::NotRequired => {

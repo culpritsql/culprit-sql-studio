@@ -7,6 +7,7 @@ use super::{
     owner_manifest, scenario,
 };
 use crate::telemetry::DiagnosticFocusPlan;
+use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotInput;
 use crate::telemetry::{
@@ -183,11 +184,8 @@ impl PopulationCase {
 fn paired_question_retains_the_full_native_frame_context_without_fabricating_a_coordinator_wait() {
     let case = PopulationCase::new();
     let question = case.question(0);
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
-        focus,
-        original_context,
-        original_requests,
-    }) = &question
+    let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { focus, original_context, original_requests }) =
+        &question
     else {
         panic!()
     };
@@ -389,10 +387,8 @@ fn population_evidence<'a>(
 fn the_population_roster_contains_every_eligible_first_frame_request_without_statement_bodies() {
     let case = PopulationCase::new();
     let frame = population_evidence(&case.source, &case.rows);
-    let expected = frame.page_wait_task_requests().unwrap();
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitTasks { original_requests, .. }) =
-        case.question(0)
-    else {
+    let expected = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap();
+    let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_requests, .. }) = case.question(0) else {
         panic!()
     };
     assert_eq!(original_requests, expected);
@@ -426,13 +422,14 @@ fn only_native_request_database_rows_with_original_tokens_enter_the_roster() {
     .unwrap();
     row.0 =
         DiagnosticEvidenceRef::from_export(&case.source, &row.0.manifest_sha256, &exported, row.0.row_ordinal).unwrap();
-    let requests = population_evidence(&case.source, &case.rows).page_wait_task_requests().unwrap();
+    let requests =
+        MssqlDiagnosticFocus::page_wait_task_requests(&population_evidence(&case.source, &case.rows)).unwrap();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].key, case.rows[0].1.key);
     let rows =
         case.rows.iter().map(|(_, observation)| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
     let unreceipted = ActivityFrameEvidence::new(&case.source, &rows, true).unwrap();
-    assert!(unreceipted.page_wait_task_requests().is_err());
+    assert!(MssqlDiagnosticFocus::page_wait_task_requests(&unreceipted).is_err());
 }
 
 #[test]
@@ -447,7 +444,6 @@ fn the_page_task_owner_cannot_borrow_the_name_of_an_unrelated_session_capture() 
     let admitted = ActivityFrameEvidence::new(&sessions, &rows, true).unwrap();
     let other = ActivityFrameEvidence::new(&case.source, &rows, true).unwrap();
     assert_eq!(admitted.context(), other.context());
-    assert!(admitted.supports_page_task_population(&sessions));
-    assert!(!other.supports_page_task_population(&case.source));
-    assert!(!other.supports_page_task_population(&sessions));
+    assert!(MssqlDiagnosticFocus::supports_page_task_population(&admitted));
+    assert!(!MssqlDiagnosticFocus::supports_page_task_population(&other));
 }

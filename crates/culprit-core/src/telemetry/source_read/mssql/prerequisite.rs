@@ -120,7 +120,7 @@ impl SourceReadFocus {
         let Ok(execution) = SourceReadExecutionScope::from_context(self.question, &original) else { return false };
         self.matches_basis(original_source, original_row, &execution)
             && result.matches_original_request(&original_source.source, &original, actor)
-            && result.matches_report(prerequisite, rows)
+            && source.matches_compiler_report(prerequisite, rows)
     }
 
     pub(in crate::telemetry::source_read) fn matches_mssql_original(

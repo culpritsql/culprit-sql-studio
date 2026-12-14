@@ -4,6 +4,7 @@ use super::{
     observe,
 };
 use crate::telemetry::CapturedActivity;
+use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::{ActivityFrameEvidence, ActivityFrameRow, ActivitySessionContext};
 use culprit_model::identity::SessionLifecycle;
 use culprit_protocol::ActivityWaitOwner;
@@ -36,7 +37,7 @@ fn a_canonical_negative_peer_prevents_a_positive_mars_row_from_creating_an_episo
         let negative = lifecycle != SessionLifecycle::Unknown;
         assert_eq!(update.checkpoint.episodes.is_empty(), negative);
         assert_eq!(update.focuses.is_empty(), negative);
-        assert_eq!(full.page_wait_task_requests().unwrap().is_empty(), negative);
+        assert_eq!(MssqlDiagnosticFocus::page_wait_task_requests(&full).unwrap().is_empty(), negative);
         if negative {
             let previous = observe(&frame(1, vec![positive], true), None);
             let later = observe(&original, Some(&previous.checkpoint));
@@ -104,7 +105,7 @@ fn canonical_mars_rows_with_known_prelogin_lifecycle_cannot_enroll_requests_or_p
         let known_negative = lifecycle != SessionLifecycle::Unknown;
         assert_eq!(update.checkpoint.episodes.is_empty(), known_negative);
         assert_eq!(update.focuses.is_empty(), known_negative);
-        assert_eq!(retained.page_wait_task_requests().unwrap().is_empty(), known_negative);
+        assert_eq!(MssqlDiagnosticFocus::page_wait_task_requests(&retained).unwrap().is_empty(), known_negative);
     }
 }
 

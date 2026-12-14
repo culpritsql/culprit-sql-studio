@@ -58,14 +58,16 @@ fn normal(name: &str, grammar: &culprit_model::dialect::GrammarProfile) -> Strin
 
 pub fn same_table<Tb: RefineTable>(tables: &[Tb], a: &str, b: &str) -> bool {
     let resolve = |name: &str| {
-        let mut found =
-            tables.iter().filter(|t| culprit_plans::insights::catalog_table_matches(name, t.schema(), t.name()));
+        let mut found = tables
+            .iter()
+            .map(RefineTable::table_stat)
+            .filter(|t| culprit_plans::insights::catalog_table_matches(name, &t.schema, &t.name));
         let first = found.next();
         (first, found.next().is_none())
     };
     match (resolve(a), resolve(b)) {
         ((Some(a), true), (Some(b), true)) => {
-            a.schema().eq_ignore_ascii_case(b.schema()) && a.name().eq_ignore_ascii_case(b.name())
+            a.schema.eq_ignore_ascii_case(&b.schema) && a.name.eq_ignore_ascii_case(&b.name)
         }
         ((None, true), (None, true)) => a.eq_ignore_ascii_case(b) && a.contains('.') && b.contains('.'),
         _ => false,
@@ -143,15 +145,8 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                 let serves = |g: &F, position: &usize, keys: &[String]| {
                     let g_facts = g.facts();
                     let row = &tables[*position];
-                    let mut owners = g_facts.catalog_refs.iter().filter_map(|owner| match owner {
-                        culprit_model::finding::CatalogObjectRef::Table { schema, table } => {
-                            Some((schema.as_str(), table.as_str()))
-                        }
-                        _ => None,
-                    });
                     !g_facts.index_keys.is_empty()
-                        && owners.next() == Some((row.schema(), row.name()))
-                        && owners.next().is_none()
+                        && crate::table_catalog::table_reference(&g_facts.catalog_refs) == Some(row.identity())
                         && keys.len() >= g_facts.index_keys.len()
                         && keys.iter().zip(&g_facts.index_keys).all(|(a, b)| a.eq_ignore_ascii_case(b))
                 };

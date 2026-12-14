@@ -1,7 +1,8 @@
-use super::{MemoryParticipantsReport, RequestMemoryEvidence, Result, SourceOutcome};
+use super::RequestMemoryEvidence;
 use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{MeasurementScope, t};
+use culprit_model::{Result, SourceOutcome, reports::memory_participants::MemoryParticipantsReport};
 use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -81,11 +82,8 @@ fn explain_read(
     rows: &[&ExecutionGrantObservation],
     source: Option<&SourceOutcome>,
 ) -> Result<MemoryParticipantsReport> {
-    super::explain_in(
-        RequestMemoryEvidence { context: &context(), observations: rows },
-        source,
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-    )
+    RequestMemoryEvidence { context: &context(), observations: rows }
+        .explain_in(source, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
 }
 
 fn coverage(state: SourceState) -> SourceOutcome {
@@ -256,12 +254,9 @@ fn missing_owner_resource_or_request_proof_keeps_native_positives_but_cannot_lin
             _ => unreachable!(),
         }
         let rows = [&row];
-        let explained = super::explain_in(
-            RequestMemoryEvidence { context: &native, observations: &rows },
-            None,
-            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-        )
-        .unwrap();
+        let explained = RequestMemoryEvidence { context: &native, observations: &rows }
+            .explain_in(None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+            .unwrap();
         assert!(explained.admission_resources.is_empty(), "{missing}");
         assert!(explained.entries[0].grant_admission.is_none());
         assert!(explained.entries[0].title.contains("9007199254740993"));
@@ -284,12 +279,9 @@ fn admission_context_rejects_cross_database_cross_point_or_nonlocal_reads() {
         }
         let rows = [&changed];
         assert!(
-            super::explain_in(
-                RequestMemoryEvidence { context: &native, observations: &rows },
-                None,
-                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
-            )
-            .is_err(),
+            RequestMemoryEvidence { context: &native, observations: &rows }
+                .explain_in(None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+                .is_err(),
             "{mutation}"
         );
     }

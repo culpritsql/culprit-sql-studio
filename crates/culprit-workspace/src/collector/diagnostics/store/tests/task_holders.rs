@@ -2,6 +2,7 @@ use super::shared::seal;
 use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
+use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_model::{
     coverage::StateSourceCoverage,
     error_detail::{CollectionStop, OutboxProblem},
@@ -84,7 +85,7 @@ fn paired_population_authenticates_actual_original_manifest_and_native_scope_bef
             &request(
                 reference,
                 input.activity_frame().unwrap().context().clone(),
-                input.activity_frame().unwrap().page_wait_task_requests().unwrap(),
+                MssqlDiagnosticFocus::page_wait_task_requests(&input.activity_frame().unwrap()).unwrap(),
             ),
         ) {
             Err(error) => error,
@@ -107,7 +108,7 @@ fn paired_population_pins_its_original_before_native_start_and_keeps_the_pin_for
     let request = request(
         input.parent.clone(),
         input.activity_frame().unwrap().context().clone(),
-        input.activity_frame().unwrap().page_wait_task_requests().unwrap(),
+        MssqlDiagnosticFocus::page_wait_task_requests(&input.activity_frame().unwrap()).unwrap(),
     );
     let reservation = files.reserve("fixture", &request).unwrap();
     let capture = reservation.entry.identity.clone();
@@ -160,7 +161,7 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
         request(
             input.parent.clone(),
             input.activity_frame().unwrap().context().clone(),
-            input.activity_frame().unwrap().page_wait_task_requests().unwrap(),
+            MssqlDiagnosticFocus::page_wait_task_requests(&input.activity_frame().unwrap()).unwrap(),
         ),
         fixture.page_source,
         fixture.page_rows,
@@ -183,10 +184,7 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
     else {
         panic!()
     };
-    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) = *question
-    else {
-        panic!()
-    };
+    let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus }) = *question else { panic!() };
     let mut forged = focus.clone();
     forged.page.payload_sha256 = digest(b"substituted-page");
     let before = files.journal.ids().unwrap();
@@ -257,8 +255,11 @@ fn paired_population_cannot_substitute_original_context_even_when_every_field_is
             "from" => changed.observed_from = "2020-01-01T00:00:00Z".into(),
             _ => changed.observed_until = "2030-01-01T00:00:00Z".into(),
         }
-        let request =
-            request(input.parent.clone(), changed, input.activity_frame().unwrap().page_wait_task_requests().unwrap());
+        let request = request(
+            input.parent.clone(),
+            changed,
+            MssqlDiagnosticFocus::page_wait_task_requests(&input.activity_frame().unwrap()).unwrap(),
+        );
         request.validate().unwrap();
         let before = files.journal.ids().unwrap();
         assert!(files.reserve("fixture", &request).is_err(), "{field}");
@@ -277,7 +278,7 @@ fn paired_reservation_rejects_omitted_injected_or_changed_original_requests_befo
     .unwrap();
     let input = original(&mut files, None);
     let frame = input.activity_frame().unwrap();
-    let expected = frame.page_wait_task_requests().unwrap();
+    let expected = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap();
     assert!(expected.len() > 1, "the authentic original fixture includes multiple requests");
     for change in ["omitted", "injected", "token", "generation"] {
         let mut requests = expected.clone();
@@ -351,7 +352,7 @@ fn an_oversized_complete_original_roster_is_refused_before_reservation_without_t
     );
     let input = files.diagnostic_input(&parent.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let frame = input.activity_frame().unwrap();
-    let requests = frame.page_wait_task_requests().unwrap();
+    let requests = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap();
     assert_eq!(requests.len(), original_rows);
     assert!(ActivityRequestSelector::is_canonical(&requests));
     let request = request(input.parent.clone(), frame.context().clone(), requests);

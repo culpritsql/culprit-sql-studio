@@ -547,7 +547,7 @@ impl DiagnosticReport {
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
         let Self::Native(NativeDiagnosticReport::CompilationAdmission { report }) = self else { return false };
-        source.focused_compilation_admission().is_some_and(|result| result.matches_report(report, rows))
+        source.matches_compiler_report(report, rows)
     }
 
     /// A focused grant report retains every declared raw participant from the same authenticated input.

@@ -14,14 +14,14 @@ pub(super) async fn authenticate(
         PagePrerequisite::Holders(focus) => {
             task_holders::authenticate_focus(store, contract, focus).await?;
         }
-        PagePrerequisite::Tasks { activity: focus, context, requests } => {
+        PagePrerequisite::Tasks { activity: focus, .. } => {
             let original = load_diagnostic_input(store, &range_id_for(contract, &focus.parent.capture)?).await?;
             verify_reference(original.range().manifest(), &focus.parent)?;
             let source = &original.range().manifest().source;
             let rows = input_rows(&original)?;
             let activity = activity_rows(&rows)?;
             let frame = ActivityFrameEvidence::new(source, &activity, true)?;
-            frame.verify_page_population_frame(focus, context, requests, intent)?;
+            intent.focus.verify_page_population_frame(&frame)?;
         }
     }
     Ok(())

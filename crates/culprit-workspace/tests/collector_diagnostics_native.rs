@@ -1,3 +1,4 @@
+use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_model::{
@@ -209,7 +210,7 @@ impl Harness {
                 culprit_core::facts::mssql::page_wait_tasks_selection(
                     activity.clone(),
                     Box::new(frame.context().clone()),
-                    frame.page_wait_task_requests().unwrap(),
+                    MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap(),
                 )
             }
             SourceObservation::Snapshot {

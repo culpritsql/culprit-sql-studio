@@ -61,6 +61,7 @@ pub(super) fn decide<'s>(o: OverIndexed<'s>) -> Decision<IndexCase<OverIndexed<'
     let writes = total / days;
     let table_name = t.qualified();
     let mut decision = IndexDecision::new(&table_name, subject(SubjectKind::Table, &table_name));
+    decision.facts.catalog_refs = vec![t.into()];
     decision.severity = o.severity;
     decision.confidence = o.confidence;
     decision.evidence.impact.score = ScoreBasis::Explicit(o.score);
@@ -234,8 +235,7 @@ pub(super) fn cases<'a>(
     let measured = reading.say_per_day;
     let mut cases = Vec::new();
     for table in fields.tables.iter().filter(|table| table.partition_of.is_none()) {
-        let row_writes =
-            culprit_check_kit::index_findings::table_row_writes(table.inserts, table.updates, table.deletes);
+        let row_writes = culprit_check_kit::index_findings::table_row_writes(table);
         let indexes = catalog.indexes_on(&table.schema, &table.name, row_writes);
         let hot_updates = table.storage.as_ref().and_then(|storage| storage.hot_updates);
         let Some(writes) = indexes.heavy_upkeep(days, hot_updates, table.updates, accounting) else { continue };
