@@ -1,8 +1,29 @@
-//! Bind the observed request while preserving the original native page and task evidence.
-use super::bind_activity_point;
-use crate::telemetry::{PageWaitObservation, PageWaitSnapshot};
-use culprit_mssql::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
+//! Bind SQL Server page and task evidence to the host's session and lock unions.
+use super::{
+    MssqlFact, bind_activity_point,
+    operational_capture::{native_sample, scoped_snapshot},
+};
+use crate::{
+    facts::EngineFact,
+    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    telemetry::{
+        ActivityObservation, CollectionRequest, CollectionSelection, NativeDataset, PageWaitObservation,
+        PageWaitSnapshot, SnapshotDataset, SnapshotInput, TelemetryRecord,
+    },
+};
+use culprit_model::{Result, StateSourceCoverage};
+use culprit_mssql::{
+    facts::pages::PageSelection,
+    request_work::page_waits::{
+        NativePageWait, NativePageWaitSnapshot,
+        capture::{PagePopulation, PagePopulationRead},
+        holders::{HolderLookup, HolderRead, NativeHolderObservation},
+        writers::{NativeWriterObservation, WriterLookup, WriterRead},
+    },
+    resources::session_read::qualification::SourceReadMetrics,
+    row::invalid_data,
+};
+use culprit_protocol::{CollectionStop, NativeReadContext};
 
 pub fn bind_page_wait(row: NativePageWait) -> PageWaitObservation {
     row.map_request(bind_activity_point)
@@ -17,116 +38,121 @@ pub fn bind_page_wait_snapshot(read: NativePageWaitSnapshot) -> PageWaitSnapshot
     }
 }
 
-pub fn page_population_request(
-    request: &crate::telemetry::CollectionRequest,
-) -> culprit_model::error::Result<PagePopulation> {
-    use crate::{facts::EngineFact, telemetry::*};
-    use culprit_mssql_portable::capture::MssqlDataset;
-    request.validate()?;
-    let CollectionSelection::Snapshot {
-        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-        input,
-    } = &request.selection
+fn selected_page(request: &CollectionRequest) -> Option<PageSelection<'_, ActivityObservation>> {
+    let CollectionSelection::Snapshot { dataset: SnapshotDataset::Native(NativeDataset::Mssql(dataset)), input } =
+        &request.selection
     else {
-        return Err(culprit_mssql::row::invalid_data());
+        return None;
     };
     match input {
-        None => PagePopulation::admit(&request.subject, None, PagePopulationSelection::None),
         Some(SnapshotInput::Target(target)) => {
-            let EngineFact::Mssql(super::MssqlFact::PageWaitTasksSelection {
-                original_context, original_requests, ..
-            }) = target.as_ref()
-            else {
-                return Err(culprit_mssql::row::invalid_data());
-            };
-            PagePopulation::admit(
-                &request.subject,
-                None,
-                PagePopulationSelection::Paired { original: original_context, requests: original_requests },
-            )
+            let EngineFact::Mssql(target) = target.as_ref() else { return None };
+            target.page_target(*dataset)
         }
-        Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(focus), partition }) => {
-            PagePopulation::focused(&request.subject, partition.as_ref(), focus)
+        Some(SnapshotInput::Focused { focus, partition }) => {
+            PageSelection::population_target(*dataset, Some((focus, partition.as_ref())))
         }
-        _ => Err(culprit_mssql::row::invalid_data()),
+        None => PageSelection::population_target(*dataset, None),
+        _ => None,
     }
 }
-use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
-    telemetry::CollectionRequest,
-};
-use culprit_mssql::request_work::page_waits::capture::{PagePopulation, PagePopulationRead, PagePopulationSelection};
+
+pub fn page_population_request(request: &CollectionRequest) -> Result<PagePopulation> {
+    request.validate()?;
+    selected_page(request).ok_or_else(invalid_data)?.population(&request.subject)
+}
+
 pub fn bind_page_population_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = PagePopulationRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> culprit_model::error::Result<FrozenSource<BoundFrozenReader<PagePopulationRead, SourceReadMetrics>>> {
+) -> Result<FrozenSource<BoundFrozenReader<PagePopulationRead, SourceReadMetrics>>> {
     FrozenSource::new(BoundFrozenReader::new(reader, bind_page_population), request)
 }
-fn bind_page_population(
-    mut read: PagePopulationRead,
-    request: &CollectionRequest,
-) -> culprit_model::error::Result<FrozenObservation> {
-    use crate::{facts::EngineFact, telemetry::*};
-    use culprit_model::error_detail::CollectionStop;
-    use culprit_mssql_portable::capture::MssqlDataset;
 
-    let focus = match (&request.selection, read.focus.take()) {
-        (
-            CollectionSelection::Snapshot {
-                input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(focus), .. }),
-                ..
-            },
-            Some(check),
-        ) => Some(check.bind(focus)?),
-        (CollectionSelection::Snapshot { input: None | Some(SnapshotInput::Target(_)), .. }, None) => None,
-        _ => return Err(culprit_mssql::row::invalid_data()),
-    };
-    let original_activity = match &request.selection {
-        CollectionSelection::Snapshot { input: Some(SnapshotInput::Target(target)), .. } => {
-            let EngineFact::Mssql(super::MssqlFact::PageWaitTasksSelection { activity, original_context, .. }) =
-                target.as_ref()
-            else {
-                return Err(culprit_mssql::row::invalid_data());
-            };
-            if !read.context.matches_earlier_scope(original_context) {
-                return Err(CollectionStop::SourceChanged.error());
-            }
-            Some(activity.clone())
-        }
-        CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-            input: None | Some(SnapshotInput::Focused { .. }),
-        } => None,
-        _ => return Err(culprit_mssql::row::invalid_data()),
-    };
-    bind_page_read(read, focus, original_activity)
-}
-
-fn bind_page_read(
-    read: PagePopulationRead,
-    focus: Option<crate::telemetry::ActivityWaitFocusResult>,
-    original_activity: Option<culprit_protocol::DiagnosticCaptureRef>,
-) -> culprit_model::error::Result<FrozenObservation> {
-    use crate::telemetry::*;
+fn bind_page_population(read: PagePopulationRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let coverage = read.coverage()?;
-    let PagePopulationRead { context, snapshot, .. } = read;
-    let scope = match focus {
-        Some(result) => super::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
-        None => {
-            super::MssqlFact::PageWaitTargetsScope { database_writable: context.database_writable, original_activity }
-        }
-    };
-    let description = super::operational_capture::scoped_snapshot(context, coverage, scope)?;
+    let PagePopulationRead { context, snapshot, focus, .. } = read;
+    let scope = selected_page(request).ok_or_else(invalid_data)?.population_scope(&context, focus)?;
+    let description = scoped_snapshot(context, coverage, scope)?;
     let records = snapshot
         .observations
         .into_iter()
         .map(|row| {
-            super::operational_capture::native_sample(
-                crate::source_id::PAGE_WAIT_TARGETS,
-                super::MssqlFact::PageWait(Box::new(bind_page_wait(row))),
-            )
-            .map(TelemetryRecord::Operational)
+            native_sample(&description.source, MssqlFact::PageWait(Box::new(bind_page_wait(row))))
+                .map(TelemetryRecord::Operational)
         })
-        .collect::<culprit_model::error::Result<_>>()?;
+        .collect::<Result<_>>()?;
     Ok(FrozenObservation { description, records })
+}
+
+fn bind_followup(
+    context: NativeReadContext,
+    coverage: StateSourceCoverage,
+    point: MssqlFact,
+    request: &CollectionRequest,
+) -> Result<FrozenObservation> {
+    let scope = selected_page(request).ok_or_else(|| CollectionStop::InvalidPage.error())?.followup_scope(
+        &context,
+        &point,
+        &request.budget,
+    )?;
+    let record = TelemetryRecord::Operational(native_sample(&coverage.source, point)?);
+    let description = scoped_snapshot(context, coverage, scope)?;
+    Ok(FrozenObservation { description, records: vec![record] })
+}
+
+pub fn holder_request(request: &CollectionRequest) -> Result<HolderLookup> {
+    request.validate()?;
+    request.subject.require_database()?;
+    let Some(PageSelection::Holders(focus)) = selected_page(request) else {
+        return Err(CollectionStop::InvalidPage.error());
+    };
+    focus.lookup()
+}
+
+/// Size the exact projected activity representation before retaining optional native text.
+pub fn holder_wire_size(row: &NativeHolderObservation, limit: usize) -> Result<usize> {
+    let observation = row.clone().map_requests(bind_activity_point);
+    culprit_model::serialization::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())
+}
+
+fn bind_holder_read(read: HolderRead, request: &CollectionRequest) -> Result<FrozenObservation> {
+    let coverage = read.coverage();
+    let point = MssqlFact::PageTaskHolders(Box::new(read.observation.map_requests(bind_activity_point)));
+    bind_followup(read.context, coverage, point, request)
+}
+
+pub fn bind_holder_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = HolderRead, Work = SourceReadMetrics>>,
+    request: &CollectionRequest,
+) -> Result<FrozenSource<BoundFrozenReader<HolderRead, SourceReadMetrics>>> {
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_holder_read), request)
+}
+
+pub fn writer_request(request: &CollectionRequest) -> Result<WriterLookup> {
+    request.validate()?;
+    request.subject.require_database()?;
+    let Some(PageSelection::Writers(focus)) = selected_page(request) else {
+        return Err(CollectionStop::InvalidPage.error());
+    };
+    focus.lookup()
+}
+
+/// Size the exact projected activity representation before retaining optional native text.
+pub fn writer_wire_size(row: &NativeWriterObservation, limit: usize) -> Result<usize> {
+    let observation = row.clone().map_requests(bind_activity_point);
+    culprit_model::serialization::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())
+}
+
+fn bind_writer_read(read: WriterRead, request: &CollectionRequest) -> Result<FrozenObservation> {
+    let coverage = read.coverage();
+    let point = MssqlFact::PageWaitWriters(Box::new(read.observation.map_requests(bind_activity_point)));
+    bind_followup(read.context, coverage, point, request)
+}
+
+pub fn bind_writer_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = WriterRead, Work = SourceReadMetrics>>,
+    request: &CollectionRequest,
+) -> Result<FrozenSource<BoundFrozenReader<WriterRead, SourceReadMetrics>>> {
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_writer_read), request)
 }
