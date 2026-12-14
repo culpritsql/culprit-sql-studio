@@ -23,8 +23,7 @@ pub(super) async fn collect(
     options: &SnapshotOptions,
     coverage: &mut Coverage,
 ) -> Option<ActivityHistory> {
-    let result =
-        driver.within(culprit_model::limits::OBSERVE_TIMEOUT, read_from(session, probe, options, MAX_SAMPLES)).await;
+    let result = driver.observe_substep(read_from(session, probe, options, MAX_SAMPLES)).await;
     let history = coverage.read(&DocdbRead::ActivityHistory.source(), result)?;
     coverage.completed(&DocdbRead::ActivityHistory.source(), history.period.observations as usize);
     if history.period.partial {

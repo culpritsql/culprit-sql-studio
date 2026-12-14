@@ -233,6 +233,7 @@ fn scan_checks_every_row_before_dropping_the_truncation_sentinel() {
 #[test]
 fn live_processes_keep_native_order_units_and_scope_through_the_limit() {
     let owner = fixture();
+    let preview_bytes = 768_u32;
     let rows = (0..=200)
         .map(|position| LiveProcessRow {
             node: owner.node.clone(),
@@ -251,12 +252,12 @@ fn live_processes_keep_native_order_units_and_scope_through_the_limit() {
     let reply = |rows| {
         ExpectedQuery::new(
             include_str!("../sql/live.sql"),
-            vec![("row_limit", "201".into()), ("text_bytes", "4096".into())],
+            vec![("row_limit", "201".into()), ("text_bytes", preview_bytes.to_string())],
             rows,
         )
     };
     let accepted = Script::new([reply(rows.clone())]);
-    let result = complete(LiveProcesses::capture(&accepted, &owner)).unwrap();
+    let result = complete(LiveProcesses::capture(&accepted, &owner, preview_bytes)).unwrap();
     assert_eq!(result.taken_at, "2026-01-02T03:04:00.000000Z");
     assert_eq!(result.notes, [t!("provider.clickhouse.live"), t!("provider.clickhouse.truncated")]);
     assert_eq!(result.processes.len(), 200);
@@ -272,7 +273,7 @@ fn live_processes_keep_native_order_units_and_scope_through_the_limit() {
     let mut foreign = rows;
     foreign[200].current_database = "another".into();
     let rejected = Script::new([reply(foreign)]);
-    let error = complete(LiveProcesses::capture(&rejected, &owner)).err().unwrap();
+    let error = complete(LiveProcesses::capture(&rejected, &owner, preview_bytes)).err().unwrap();
     assert_eq!(error.message_source(), invalid_response().message_source());
     rejected.assert_drained();
 }

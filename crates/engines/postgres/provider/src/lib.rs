@@ -2,6 +2,7 @@
 
 pub mod capture;
 mod collect;
+mod execution;
 pub(crate) use culprit_pgwire_host::connect;
 pub(crate) use culprit_pgwire_host::generic;
 use culprit_postgres_knowledge::reads::locks;

@@ -5,10 +5,7 @@ use culprit_yugabyte_knowledge::{
     reads::{ScanDriver, Target, observe},
     scan::YugabyteAcquisition,
 };
-use std::{
-    future::Future,
-    time::{Duration, Instant},
-};
+use std::{future::Future, time::Instant};
 
 impl ScanDriver for YugabyteProvider {
     type Elapsed = tokio::time::error::Elapsed;
@@ -22,12 +19,12 @@ impl ScanDriver for YugabyteProvider {
         }
     }
 
-    fn now(&self) -> Instant {
-        tokio::time::Instant::now().into_std()
+    fn plan_deadline(&self) -> Instant {
+        (tokio::time::Instant::now() + culprit_pgwire_host::COLLECTOR.statement_timeout).into_std()
     }
 
-    fn plan_timeout(&self) -> Duration {
-        culprit_pgwire_host::COLLECTOR.statement_timeout
+    async fn observe_substep<T: Send>(&self, work: impl Future<Output = Result<T>> + Send) -> Result<T> {
+        crate::read::substep_deadline(culprit_model::limits::OBSERVE_TIMEOUT, work).await
     }
 
     async fn estimate(&self, sql: &str) -> Result<YugabytePlan> {

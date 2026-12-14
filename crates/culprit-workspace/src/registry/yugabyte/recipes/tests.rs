@@ -139,6 +139,17 @@ fn activity_uses_its_existing_native_profile_while_generic_recipes_keep_larger_v
 }
 
 #[test]
+fn invalid_activity_deadlines_are_rejected_before_profile_intersection() {
+    let driver = driver();
+    let activity = REGISTRATIONS.iter().find(|registration| matches!(registration.route, Route::Activity)).unwrap();
+    // A one-second profile would hide this inversion if it ran before request validation.
+    let budget = CollectionBudget { statement_timeout_ms: 2_001, total_timeout_ms: 2_000, ..Default::default() };
+    let invalid = request(activity, budget);
+    assert_eq!(open(&driver, &invalid).err().unwrap().code, ErrorCode::InvalidInput);
+    assert_eq!(driver.source_shutdown(), SourceShutdown::Quiescent);
+}
+
+#[test]
 fn every_stricter_caller_dimension_survives_catalog_and_source_construction() {
     let strict = CollectionBudget {
         page_rows: 1,

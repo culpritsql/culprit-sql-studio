@@ -1,7 +1,6 @@
 //! Every YSQL telemetry source has one declaration, shared by listing, admission and dispatch.
-use super::{activity, progress};
 use crate::paged_capture::{PageRead as Recipe, SchemaRead};
-use culprit_protocol::{CatalogDefinitionKind, CollectionBudget, RecipePurpose};
+use culprit_protocol::{CatalogDefinitionKind, RecipePurpose};
 
 #[derive(Clone, Copy)]
 pub enum Route {
@@ -9,16 +8,6 @@ pub enum Route {
     MaintenanceProgress,
     Operational,
     Snapshot(Recipe),
-}
-
-impl Route {
-    fn bounded_budget(self, requested: &CollectionBudget) -> CollectionBudget {
-        match self {
-            Self::Activity => activity::bounded_budget(requested),
-            Self::MaintenanceProgress => progress::bounded_budget(requested),
-            Self::Operational | Self::Snapshot(_) => requested.clone(),
-        }
-    }
 }
 
 pub struct Registration {
@@ -34,9 +23,6 @@ impl Registration {
     const fn baseline(mut self) -> Self {
         self.purpose = RecipePurpose::Baseline;
         self
-    }
-    pub fn native_budget(&self) -> CollectionBudget {
-        self.route.bounded_budget(&CollectionBudget::upper_limits())
     }
 }
 

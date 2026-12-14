@@ -18,7 +18,7 @@ pub const DBSTAT: &str = "/* culprit */ SELECT name, sum(pgsize),
     sum(CASE WHEN pagetype <> 'overflow' THEN ncell ELSE 0 END) FROM dbstat GROUP BY name";
 /// Explicitly requested only, with the same file deadline and interruption handling as other large reads.
 pub const INTEGRITY: &str = "/* culprit */ PRAGMA main.quick_check(1)";
-pub const METADATA_TIMEOUT_MS: u32 = 250;
+pub(crate) const WHOLE_FILE_TIMEOUT_MS: u32 = 3_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(rename_all = "kebab-case")]
@@ -171,7 +171,8 @@ pub fn full_file_budget_ms(
         return Err(message!("provider.sqlite.sizes.no_dbstat"));
     }
     let bytes = bytes.ok_or_else(|| message!("provider.sqlite.sizes.file_size_unknown"))?.get();
-    let (cap, timeout) = if mode == JournalMode::Wal { (4_u64 << 30, 3_000) } else { (128_u64 << 20, 500) };
+    let (cap, timeout) =
+        if mode == JournalMode::Wal { (4_u64 << 30, WHOLE_FILE_TIMEOUT_MS) } else { (128_u64 << 20, 500) };
     if bytes > cap {
         let size = MessageValue::Bytes(bytes as f64);
         return Err(if mode == JournalMode::Wal {

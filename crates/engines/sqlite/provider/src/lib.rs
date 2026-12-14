@@ -4,6 +4,7 @@
 
 mod capture;
 mod collect;
+mod execution;
 mod file;
 mod native;
 mod plan;

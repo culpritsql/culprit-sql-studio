@@ -20,29 +20,25 @@ const MAX_LIVE_PROGRESS_QUERIES: u32 = MAX_PROGRESS_QUERIES + 1;
 // One setup, two native metadata/member bounds, two actor points and one selected COPY read.
 const MAX_CURRENT_WORK_QUERIES: u32 = 8;
 const MAX_PROGRESS_ROWS: u32 = 1;
-const PROGRESS_STATEMENT_TIMEOUT_MS: u32 = 1_000;
-const PROGRESS_TOTAL_TIMEOUT_MS: u32 = 5_000;
 
 /// State, waits, elapsed time and command progress. The caller adds the estimated plan when asked for it.
-pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
     budget.max_queries = budget.max_queries.min(MAX_PROGRESS_QUERIES);
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_PROGRESS_ROWS);
     budget.page_rows = budget.page_rows.min(MAX_PROGRESS_ROWS);
-    budget.statement_timeout_ms = budget.statement_timeout_ms.min(PROGRESS_STATEMENT_TIMEOUT_MS);
-    budget.total_timeout_ms = budget.total_timeout_ms.min(PROGRESS_TOTAL_TIMEOUT_MS);
     budget
 }
 
-pub fn current_work_budget(requested: &CollectionBudget) -> CollectionBudget {
-    let mut budget = bounded_budget(requested);
+pub fn current_work_limits(requested: &CollectionBudget) -> CollectionBudget {
+    let mut budget = data_limits(requested);
     budget.max_queries = budget.max_queries.min(MAX_CURRENT_WORK_QUERIES);
     budget.max_sql_bytes = budget.max_sql_bytes.min(MAX_CURRENT_REQUEST_WORK_SQL_BYTES as u32);
     budget
 }
 
-pub fn live_progress_budget() -> CollectionBudget {
-    let mut budget = bounded_budget(&CollectionBudget::default());
+pub fn live_progress_limits() -> CollectionBudget {
+    let mut budget = data_limits(&CollectionBudget::default());
     budget.max_queries = MAX_LIVE_PROGRESS_QUERIES;
     budget
 }

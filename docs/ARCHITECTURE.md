@@ -1651,16 +1651,21 @@ separately by the [final architecture gate](#native-service-graph).
 
 ### Combined architecture measurements
 
-The merged tree at `f9e3baf62` has 61 workspace packages and 305 direct normal or build dependency
-pairs, including 33 pairs available only through optional features. With all features enabled, Cargo
-resolved 690 packages and 2,641 normal or build dependency pairs. See the [dependency guide](DEPENDENCIES.md)
-and [measurement commands](../dev/architecture-metrics.md).
+At `4314ae1ee`, the 61 workspace packages have 306 direct runtime or build dependency pairs,
+including 33 optional pairs. Cargo resolved 690 packages and 2,643 runtime or build pairs with
+all features enabled. The [dependency guide](DEPENDENCIES.md) lists the direct edges. The
+[measurement commands](../dev/architecture-metrics.md) describe how to reproduce these results.
 
-| Measurement | Result on the merged tree |
+| Measurement | Result and scope |
 |---|---|
-| Engine names | The same production walk found zero occurrences in CLI, MCP, desktop, Archive Web and Plans. It counted 8,702 in 627 Core files, 1,467 in 122 Workspace files and 13 in two Model files. This inventory includes catalog keys and names used in registration. A match needs an ownership review before it can establish a misplaced decision. |
-| Core size | 94,547 nonblank production code lines in 939 reachable files after excluding tests, comments, documentation and literal contents. This historical count includes engine bindings and shared policy. The ownership review below distinguishes their responsibilities. |
-| One-line SQLite edit | The unchanged check reused all 403 compiler artifacts. The metadata timeout edit rebuilt seven packages in the ordinary development profile. SQLite Knowledge, its provider, Core, Workspace, CLI, MCP and Archive Web rebuilt. The five other providers, Cloud and Query Log stayed fresh. The experiment restored the source immediately. |
+| Engine names | The production walk found no engine spellings in CLI, MCP, desktop, Archive Web, Plans or WASM. It found 5,961 in 509 Core files, 1,478 in 124 Workspace files and 13 in two Model files. A spelling can refer to a catalog key, a registration or a decision. Review what the code does before moving it. |
+| Core size | The same walk counted 47,176 nonblank production code lines in 770 files, excluding tests, comments, documentation and literal contents. This includes engine bindings. The review below distinguishes those bindings from decisions that belong elsewhere. |
+| SQLite read policy | Changing the metadata timeout made a warm workspace `cargo check` recheck SQLite Knowledge, its provider, Core, Workspace, CLI, MCP and Archive Web. The other five providers stayed fresh. Knowledge applies this bound to both the native read and its published budget. |
+| SQLite driver | Changing the private busy wait rechecked the SQLite provider, Workspace, CLI and MCP. Core and Archive Web consume the engine's knowledge independently of its driver. |
+
+Both SQLite probes ran on `13f5a4923` with the same Rust sources and manifests as `4314ae1ee`.
+Each workspace baseline reused 403 compiler artifacts. These measurements describe compiler work.
+Use the targeted tests for behavior and the combined workspace checks for integration.
 
 ### Reviewing a change that crosses engines
 

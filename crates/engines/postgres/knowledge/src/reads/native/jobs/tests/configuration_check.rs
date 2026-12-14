@@ -23,7 +23,7 @@ fn state_point(captured: &JobRead) -> &TimescaleJobState {
 #[tokio::test]
 async fn configuration_validation_labels_use_the_same_bounded_select_without_reading_or_executing_config() {
     let mut io = reader();
-    let snapshot = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
+    let snapshot = capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.unwrap();
     assert_eq!(
         state_point(&snapshot).configuration_check,
         Some(TimescaleJobProcedure { schema: "public".into(), name: "validate_owned_configuration".into() })
@@ -63,7 +63,7 @@ async fn older_supported_views_and_native_null_keep_the_function_unknown_without
         }
         io.replies[2] = Ok(vec![state_with_configuration_check(None, None)]);
         let snapshot =
-            capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
+            capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.unwrap();
         assert!(state_point(&snapshot).configuration_check.is_none());
         assert_eq!(io.calls.len(), 6);
         assert_eq!(snapshot.metadata.view(TimescaleJobViewKind::Jobs).unwrap().state, TimescaleJobViewState::Available);
@@ -95,7 +95,7 @@ async fn denied_wrong_type_or_half_column_capability_never_starts_the_job_state_
         io.replies[5] = Ok(catalog);
         io.replies.remove(2);
         let snapshot =
-            capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
+            capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.unwrap();
         assert_eq!(io.calls.len(), 5);
         assert!(io.calls.iter().all(|sql| !sql.contains("FROM timescaledb_information.jobs j")));
         assert_eq!(snapshot.sources[0].state, culprit_model::SourceState::Unavailable);
@@ -123,7 +123,7 @@ async fn incomplete_or_oversized_native_labels_fail_before_history_or_final_foll
     ] {
         let mut io = reader();
         io.replies[2] = Ok(vec![state_with_configuration_check(schema, name)]);
-        assert!(capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.is_err());
+        assert!(capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.is_err());
         assert_eq!(io.calls.len(), 3);
     }
 }
@@ -134,8 +134,7 @@ async fn changed_original_check_column_identity_cannot_seal_provisional_job_meta
     io.replies[5] = Ok(changed_catalog(|columns| {
         columns.iter_mut().find(|column| column["name"] == "check_name").unwrap()["oid"] = serde_json::json!(25)
     }));
-    let error =
-        capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap_err();
+    let error = capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(io.calls.len(), 6);
 }
@@ -145,7 +144,7 @@ async fn a_partial_job_population_keeps_the_recorded_check_without_enlarging_the
     let mut io = reader();
     io.replies[2] = Ok(vec![state(), state()]);
     io.replies.remove(3);
-    let budget = CollectionBudget { max_snapshot_rows: 1, ..bounded_budget(&CollectionBudget::default()) };
+    let budget = CollectionBudget { max_snapshot_rows: 1, ..data_limits(&CollectionBudget::default()) };
     let snapshot = capture(&mut io, "fixture.invalid", 9, &budget).await.unwrap();
     assert!(state_point(&snapshot).configuration_check.is_some());
     assert_eq!(snapshot.sources[0].stopped, Some(CollectionStop::RowLimit));

@@ -727,6 +727,29 @@ pub(crate) use culprit_mssql_knowledge::row::{
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_scan_sessions_share_query_store_limits_and_bound_resource_history_independently() {
+        use culprit_mssql_knowledge::{resources::reads::history::MAX_RETAINED_SAMPLES, scan::ScanSessions};
+
+        let pool = Arc::new(Pool::new(tiberius::Config::new(), None));
+        let provider = crate::test_support::scan_provider(pool.clone(), "fixture.invalid", 1433);
+        let scan = crate::collect::Scan(&provider);
+        let interactive = crate::query_store::reader::open(pool.clone());
+        let expected = CollectionBudget { total_timeout_ms: 120_000, ..scan.application().budget.clone() };
+        expected.validate().unwrap();
+        assert_eq!(scan.query_store().session().budget, expected);
+        assert_eq!(interactive.session().budget, expected);
+        assert_eq!(scan.operations().budget, expected);
+
+        let history = scan.resource_history();
+        history.budget.validate().unwrap();
+        assert_eq!(history.budget.max_queries, 1);
+        assert_eq!(history.budget.max_snapshot_rows, MAX_RETAINED_SAMPLES);
+        assert_eq!(history.budget.total_timeout_ms, 10_000);
+        assert_eq!(pool.source_shutdown(), culprit_protocol::SourceShutdown::Quiescent);
+    }
+
     struct StalledLogin {
         pool: Arc<Pool>,
         accepted: tokio::sync::oneshot::Receiver<()>,

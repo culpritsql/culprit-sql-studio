@@ -191,37 +191,29 @@ pub fn retained_wal(point: &NativeCounterSet) -> Option<crate::file::SqliteFileH
     Some(crate::file::SqliteFileHealth { wal_bytes: Some(gauge.value.integer()? as f64), before: None })
 }
 
-/// One registered file read. The driver accounts for all native rows, including clock
-/// and metadata reads. The declaration separately caps the rows that can be published.
+/// Admission to a registered selected dataset. Scan-only declarations cannot be captured here.
 pub struct SelectedRead {
     declaration: &'static reads::Read,
-    native_budget: CollectionBudget,
 }
 
 impl SelectedRead {
-    pub fn new(dataset: FileDataset, caller: &CollectionBudget) -> Result<Self> {
-        caller.validate()?;
+    pub fn new(dataset: FileDataset) -> Result<Self> {
         let declaration = reads::selected_read(dataset).ok_or_else(invalid)?;
-        let native_budget =
-            CollectionBudget { statement_timeout_ms: declaration.statement_timeout_ms(caller), ..caller.clone() };
-        Ok(Self { declaration, native_budget })
+        Ok(Self { declaration })
     }
 
     pub fn source(&self) -> &'static str {
         self.declaration.source
     }
 
-    pub fn budget(&self) -> &CollectionBudget {
-        &self.native_budget
-    }
-
     pub fn capture(
         &self,
         reader: &mut impl Session,
         database: &DatabaseIdentity,
+        budget: &CollectionBudget,
         wal_bytes: impl FnOnce() -> Result<Counter>,
     ) -> Result<Selection> {
-        let budget = self.budget();
+        budget.validate()?;
         let dataset = self.declaration.dataset;
         let from = UtcInstant::parse(&scalar(reader, CLOCK_SQL)?)?;
         let mut rows = Vec::new();

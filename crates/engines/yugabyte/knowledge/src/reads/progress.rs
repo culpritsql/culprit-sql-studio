@@ -14,16 +14,12 @@ pub const SOURCE: &str = "yugabyte-maintenance-progress";
 
 const MAX_PROGRESS_QUERIES: u32 = 10; // Owned setup, two three-query identity bounds, two actor points and progress.
 const MAX_PROGRESS_ROWS: u32 = 1;
-const PROGRESS_STATEMENT_TIMEOUT_MS: u32 = 1_000;
-const PROGRESS_TOTAL_TIMEOUT_MS: u32 = 5_000;
 
-pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
     budget.max_queries = budget.max_queries.min(MAX_PROGRESS_QUERIES);
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_PROGRESS_ROWS);
     budget.page_rows = budget.page_rows.min(MAX_PROGRESS_ROWS);
-    budget.statement_timeout_ms = budget.statement_timeout_ms.min(PROGRESS_STATEMENT_TIMEOUT_MS);
-    budget.total_timeout_ms = budget.total_timeout_ms.min(PROGRESS_TOTAL_TIMEOUT_MS);
     budget
 }
 

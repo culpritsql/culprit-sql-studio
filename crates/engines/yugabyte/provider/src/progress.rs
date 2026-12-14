@@ -3,7 +3,6 @@ use culprit_model::Result;
 #[cfg(feature = "native-test-support")]
 use culprit_pgwire::ObservedSession;
 use culprit_pgwire_host::Connector;
-pub use culprit_yugabyte_knowledge::reads::progress::bounded_budget;
 use culprit_yugabyte_knowledge::{interactive::YsqlProgress, reads::progress::Request};
 
 mod source;

@@ -22,11 +22,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         CheckId::parse(ID).expect("declared check ID"),
         Category::Queries,
-        &[Requirement::Pressure {
-            signal: Some(culprit_model::resources::signal_id::COMPILATION_WAITING),
-            timed_files: false,
-            complete: true,
-        }],
+        &[Requirement::CurrentDatabaseQueue(signal_id::COMPILATION_WAITING)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.compile_queue.info.title"),
             description: culprit_model::t!("check.compile_queue.info.description"),

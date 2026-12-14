@@ -9,7 +9,7 @@ pub mod sources;
 pub use culprit_clickhouse_knowledge::evidence::{CapturedFact, ClickHouseInvestigation};
 use culprit_clickhouse_knowledge::{
     evidence::{ClickHouseAcquisition, ClickHouseQueryResources},
-    reads::{self, ComparedPeriods, Identity, LiveProcesses, LiveProcessesRead, Session, WorkloadLog},
+    reads::{self, ComparedPeriods, Identity, LiveProcessesRead, Session, WorkloadLog},
 };
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
 use culprit_model::{
@@ -111,7 +111,7 @@ impl ClickHouseProvider {
     }
 
     pub async fn live(&self) -> Result<LiveProcessesRead> {
-        LiveProcesses::read(&self.client.session()?).await
+        execution::live(&self.client.session()?).await
     }
 
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<EstimatedPlan> {
