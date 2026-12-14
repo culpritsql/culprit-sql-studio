@@ -41,8 +41,8 @@ where
                     ObservationBody::StatementCounters(Box::new(sample)),
                 ))
             }
-            PageRow::StatementDefinition(id, row) => {
-                object(source, ObjectDefinitionFact::Statement(Box::new(header.statement(id, row, description)?)))?
+            PageRow::StatementDefinition(row) => {
+                object(source, ObjectDefinitionFact::Statement(Box::new(header.statement(row, description)?)))?
             }
             PageRow::RetainedPlan(row) => {
                 object(source, ObjectDefinitionFact::RetainedPlan(Box::new(header.retained(row, description)?)))?

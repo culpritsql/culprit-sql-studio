@@ -233,9 +233,9 @@ fn absent_statement_text_has_unknown_origin_and_no_template() {
     let owner = crate::reads::fixture_owner();
     for (bytes, reason) in [(None, PayloadUnavailable::Missing), (Some("1025"), PayloadUnavailable::Oversized)] {
         let native = row(&[("sql", None), ("source_text_bytes", bytes)]);
-        let (_, original) = definition(&native, &metadata).unwrap();
-        let bounded = original.bounded_text(1024).unwrap();
-        assert_eq!(bounded.origin(owner.grammar()), (StatementOrigin::Unknown, None));
-        assert_eq!(bounded.payload(owner.grammar()), DefinitionPayload::Unavailable { reason });
+        let original = definition(&native, &metadata).unwrap();
+        let bound = original.bind(&crate::paged_capture::tests::Capture, 1024, owner.grammar()).unwrap();
+        assert_eq!((bound.origin, bound.monitoring_template_id), (StatementOrigin::Unknown, None));
+        assert_eq!(bound.sql, DefinitionPayload::Unavailable { reason });
     }
 }

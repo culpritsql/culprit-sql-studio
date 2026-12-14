@@ -543,16 +543,15 @@ pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounte
     Ok(sample)
 }
 
-pub fn definition(row: &impl NativeRow, meta: &Metadata) -> Result<(NativeQueryIdentity, family::StatementDefinition)> {
-    let statement = family::identity(row)?;
+pub fn definition(row: &impl NativeRow, meta: &Metadata) -> Result<family::CapturedStatement> {
+    let statement = family::definition(row, family::DefinitionColumn::Query.alias())?;
     let identity = entry_identity(
-        statement,
+        statement.identity,
         &meta.database_oid.to_string(),
         &meta.started_at,
         row.value("stats_since").flatten(),
     )?;
-    let native = family::definition(row, statement, family::DefinitionColumn::Query.alias())?;
-    Ok((identity, native))
+    statement.capture("dbid", identity)
 }
 
 /// A PostgreSQL `pg_stat_statements` aggregation subquery constructed solely from a [`QuotedRelation`].

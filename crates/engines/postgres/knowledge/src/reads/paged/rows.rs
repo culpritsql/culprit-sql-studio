@@ -103,16 +103,16 @@ pub(super) fn decode(
             PageRow::StatementCounters(Box::new(sample))
         }
         Recipe::Definitions => {
-            let (identity, original) = native::statements::definition(row, meta)?;
+            let original = native::statements::definition(row, meta)?;
             if qualified {
                 native::statements::validate_guarded_definition(
-                    &identity,
+                    original.identity(),
                     &native::text(row, "observed_at")?,
                     meta,
                     Some(&meta.at),
                 )?;
             }
-            PageRow::StatementDefinition(identity, original)
+            PageRow::StatementDefinition(original)
         }
         Recipe::Settings => PageRow::Setting(native::settings::decode(row)?.into_observation(None)?),
         Recipe::Catalog(kind) => {

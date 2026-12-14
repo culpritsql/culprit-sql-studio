@@ -1377,6 +1377,12 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
     let original = capture.verified_original().unwrap();
     let stream = TelemetryStream::OperationalSamples;
     let count = original.captured_rows(stream).unwrap();
+    let name = &original.source().source;
+    let (native, observations) = CapturedRows::<crate::Observation>::verified_observations(&original, name).unwrap();
+    assert_eq!(native.state, SourceState::Partial);
+    let point = original.records()[0].row().record.operational().unwrap();
+    assert!(std::ptr::eq(observations[0], point));
+    assert!(CapturedRows::<crate::Observation>::verified_observations(&original, "unrelated").is_err());
     let mut partial = BorrowedProjection::from_proof(&original);
     let omitted = partial.rows.as_mut().unwrap().remove(0);
     partial.gaps.push(EvidenceGap {
@@ -1389,6 +1395,13 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
     assert!(!accepted.read_complete);
     assert_eq!(accepted.description.observation.snapshot().unwrap().records, count);
     assert_eq!(accepted.observations.len() + 1, count as usize);
+    let (sparse, observations) = CapturedRows::<crate::Observation>::verified_observations(&partial, name).unwrap();
+    assert_eq!(sparse.state, SourceState::Partial);
+    assert!(sparse.reason.is_some());
+    assert!(observations.is_empty());
+    partial.receipt.source_scope_id = digest(b"foreign backup database");
+    assert!(CapturedRows::<crate::Observation>::verified_observations(&partial, name).is_err());
+    partial.receipt = original.original().clone();
     let mut wrong = Vec::new();
     for (case, streams) in [
         ("larger", vec![(stream, count + 1)]),
@@ -1397,7 +1410,9 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
         ("unrelated", vec![(stream, count), (TelemetryStream::QueryRuntime, 0)]),
     ] {
         partial.streams = Some(streams);
-        if CapturedRows::<crate::Observation>::reconstruct(&partial).is_ok() {
+        if CapturedRows::<crate::Observation>::reconstruct(&partial).is_ok()
+            || CapturedRows::<crate::Observation>::verified_observations(&partial, name).is_ok()
+        {
             wrong.push(case);
         }
     }
@@ -1435,6 +1450,7 @@ async fn operational_analysis_requires_the_selected_native_scope_and_payload() {
     let row = &original.records()[0];
     input.rows.as_mut().unwrap()[0] =
         crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"another backup"));
+    assert!(CapturedRows::<crate::Observation>::verified_observations(&input, &original.source().source).is_err());
     assert_eq!(analyze(&input).err().unwrap().detail, DeliveryProblem::Integrity.error().detail);
 }
 

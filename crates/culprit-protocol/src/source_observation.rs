@@ -16,6 +16,7 @@ use ts_rs::TS;
 mod admission;
 mod binding;
 mod capture;
+mod partition;
 mod publication;
 mod range;
 mod window;

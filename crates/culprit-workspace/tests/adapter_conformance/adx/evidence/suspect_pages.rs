@@ -7,6 +7,7 @@ use std::{collections::BTreeMap, sync::atomic::Ordering};
 
 use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::analytical::{RowProjection, indexes::IndexKey};
+use culprit_evidence::original_projection::state::CapturedRows;
 
 use super::*;
 
@@ -73,7 +74,7 @@ async fn suspect_page_states_return_the_admitted_original_through_adx() {
         fixture.reply_families(FAMILY, 1);
         let capture = read(&fixture, fixture.reader(), budget).await.unwrap();
         let original = crate::capture_fixtures::suspect_pages::verify_readback(case, &capture, &fixture.range);
-        let replay = culprit_core::retained_synthesis::operational_read_from_original(&original).unwrap();
+        let replay = CapturedRows::<culprit_core::Observation>::reconstruct(&original).unwrap();
         assert_eq!(replay.observations.len(), points, "{case:?}");
         assert_eq!(
             replay.source_coverage("suspect_pages"),
@@ -328,7 +329,7 @@ async fn missing_suspect_page_receipts_and_rows_never_establish_a_measured_zero(
         assert_eq!(capture.metrics().recovery_objects, 0);
         if reason != EvidenceGapReason::NotPublished {
             let original = capture.verified_original().unwrap();
-            let operational = culprit_core::retained_synthesis::operational_read_from_original(&original).unwrap();
+            let operational = CapturedRows::<culprit_core::Observation>::reconstruct(&original).unwrap();
             assert!(operational.observations.is_empty());
             assert!(!operational.read_complete);
             assert!(operational.captured_references().unwrap().is_empty());

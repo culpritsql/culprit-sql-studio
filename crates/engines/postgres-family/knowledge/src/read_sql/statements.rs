@@ -1,7 +1,7 @@
 //! The bounded statement definition and its native row identity.
 
 use culprit_model::{
-    Counter, GrammarProfile, Result,
+    Counter, GrammarProfile, NativeQueryIdentity, Result,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{CollectionStop, NativeRow};
@@ -43,6 +43,15 @@ impl NativeStatementText {
         })
     }
 
+    fn definition(text: Option<String>, bytes: Option<Counter>, limit: usize) -> Result<Self> {
+        match text.as_deref() {
+            Some("<insufficient privilege>") => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Restricted)),
+            Some("<command string not enabled>") => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Missing)),
+            Some(text) if text.trim().is_empty() => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Missing)),
+            _ => Self::bounded(text, bytes, limit),
+        }
+    }
+
     pub fn text(&self) -> Option<&str> {
         match self {
             Self::Present(text) => Some(text),
@@ -66,19 +75,39 @@ impl NativeStatementText {
     }
 }
 
+/// Text and its owner-qualified identity travel together from decode to publication.
+/// This in-memory receipt cannot be deserialized or assigned another key after capture.
+pub struct CapturedStatement {
+    identity: NativeQueryIdentity,
+    text: Option<String>,
+    text_bytes: Option<Counter>,
+}
+
 impl StatementDefinition {
-    /// Bind family-owned text and provenance to this exact captured namespace.
+    pub fn capture(self, database_key: &str, identity: NativeQueryIdentity) -> Result<CapturedStatement> {
+        if !self.identity.matches(&identity, database_key) {
+            return Err(invalid());
+        }
+        Ok(CapturedStatement { identity, text: self.text, text_bytes: self.text_bytes })
+    }
+}
+
+impl CapturedStatement {
+    pub fn identity(&self) -> &NativeQueryIdentity {
+        &self.identity
+    }
+
     pub fn bind(
         self,
-        identity: culprit_model::NativeQueryIdentity,
         source: &impl culprit_protocol::query_definitions::DefinitionSource,
         max_sql_bytes: usize,
         grammar: &GrammarProfile,
     ) -> Result<culprit_protocol::query_definitions::QueryDefinition> {
         use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 
-        let source_text_bytes = self.text_bytes.map(String::from);
-        let text = self.bounded_text(max_sql_bytes)?;
+        let Self { identity, text, text_bytes } = self;
+        let source_text_bytes = text_bytes.map(String::from);
+        let text = NativeStatementText::definition(text, text_bytes, max_sql_bytes)?;
         let (origin, monitoring_template_id) = text.origin(grammar);
         Ok(QueryDefinition {
             id: identity.definition_id(source)?,
@@ -92,27 +121,32 @@ impl StatementDefinition {
             sql: text.payload(grammar),
         })
     }
-
-    pub fn bounded_text(self, limit: usize) -> Result<NativeStatementText> {
-        match self.text.as_deref() {
-            Some("<insufficient privilege>") => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Restricted)),
-            Some("<command string not enabled>") => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Missing)),
-            Some(text) if text.trim().is_empty() => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Missing)),
-            _ => NativeStatementText::bounded(self.text, self.text_bytes, limit),
-        }
-    }
 }
 
 impl StatementIdentity {
-    pub fn qualified(self, database_key: &str) -> culprit_model::NativeQueryIdentity {
-        let mut qualifiers = std::collections::BTreeMap::from([
-            (database_key.into(), self.database_oid.to_string()),
-            ("userid".into(), self.user_oid.to_string()),
-        ]);
-        if let Some(top_level) = self.top_level {
-            qualifiers.insert("toplevel".into(), top_level.to_string());
-        }
-        culprit_model::NativeQueryIdentity { query_id: self.query_id.to_string(), qualifiers }
+    fn qualifiers(self, database_key: &str) -> [(&str, Option<String>); 3] {
+        [
+            (database_key, Some(self.database_oid.to_string())),
+            ("userid", Some(self.user_oid.to_string())),
+            ("toplevel", self.top_level.map(|value| value.to_string())),
+        ]
+    }
+
+    fn matches(self, identity: &NativeQueryIdentity, database_key: &str) -> bool {
+        identity.query_id == self.query_id.to_string()
+            && self
+                .qualifiers(database_key)
+                .into_iter()
+                .all(|(field, value)| identity.qualifiers.get(field) == value.as_ref())
+    }
+
+    pub fn qualified(self, database_key: &str) -> NativeQueryIdentity {
+        let qualifiers = self
+            .qualifiers(database_key)
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value)))
+            .collect();
+        NativeQueryIdentity { query_id: self.query_id.to_string(), qualifiers }
     }
 }
 
@@ -149,10 +183,10 @@ pub fn identity(row: &impl NativeRow) -> Result<StatementIdentity> {
     Ok(StatementIdentity { database_oid: oid("dbid")?, user_oid: oid("userid")?, query_id, top_level })
 }
 
-pub fn definition(row: &impl NativeRow, identity: StatementIdentity, alias: &str) -> Result<StatementDefinition> {
+pub fn definition(row: &impl NativeRow, alias: &str) -> Result<StatementDefinition> {
     let optional = |name| row.value(name).ok_or_else(invalid);
     Ok(StatementDefinition {
-        identity,
+        identity: identity(row)?,
         text: optional(alias)?.map(str::to_owned),
         text_bytes: optional("source_text_bytes")?.map(Counter::parse).transpose()?,
     })
@@ -183,8 +217,8 @@ mod tests {
         assert_eq!(identity.database_oid, 23);
         assert_eq!(identity.user_oid, 7);
         assert_eq!(identity.query_id, -42);
-        assert!(definition(&row, identity, "query").is_err());
-        let definition = definition(&row, identity, "sql").unwrap();
+        assert!(definition(&row, "query").is_err());
+        let definition = definition(&row, "sql").unwrap();
         assert_eq!(definition.text, None);
         assert_eq!(definition.text_bytes.unwrap().get(), 9_007_199_254_740_993);
     }
@@ -205,9 +239,9 @@ mod tests {
                 text_bytes: bytes.map(Counter::new),
             };
             assert_eq!(definition.identity.qualified("dbid").qualifiers["userid"], "7");
-            assert!(
-                matches!(definition.bounded_text(10), Ok(NativeStatementText::Unavailable(reason)) if reason == expected)
-            );
+            let captured = definition.capture("dbid", native.qualified("dbid")).unwrap();
+            let text = NativeStatementText::definition(captured.text, captured.text_bytes, 10);
+            assert!(matches!(text,Ok(NativeStatementText::Unavailable(reason)) if reason == expected));
         }
         let measurements = Row([("calls", Some("9007199254740993")), ("elapsed", Some("NaN")), ("rows", None)]);
         assert_eq!(integer(&measurements, "calls").unwrap(), Some(Counter::new(9_007_199_254_740_993)));

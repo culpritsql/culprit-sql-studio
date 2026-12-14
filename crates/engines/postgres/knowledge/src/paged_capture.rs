@@ -1,6 +1,6 @@
 //! Source-selected PostgreSQL page declarations and their original observations.
 use crate::{
-    family::{catalog::DefinitionIdentity, statements::StatementDefinition},
+    family::{catalog::DefinitionIdentity, statements::CapturedStatement},
     replication::ReplicationPoint,
     retention::{RetentionCoverage, RetentionObservation},
 };
@@ -59,7 +59,7 @@ impl PageRead {
     fn source_for(self, row: &PageRow) -> culprit_model::Result<&str> {
         Ok(match (self, row) {
             (Self::Statements, PageRow::StatementCounters(_))
-            | (Self::Definitions, PageRow::StatementDefinition(..)) => STATEMENTS,
+            | (Self::Definitions, PageRow::StatementDefinition(_)) => STATEMENTS,
             (Self::Catalog(kind), PageRow::Catalog(actual, _)) if kind == *actual => kind.source(),
             (Self::Settings, PageRow::Setting(_)) => crate::family::settings::SOURCE,
             (Self::Tables, PageRow::Table(_)) => TABLES,
@@ -160,7 +160,7 @@ impl PageHeader {
                     && sample.scope == MeasurementScope::Database
                     && self.owns_statement(&sample.identity)
             }
-            PageRow::StatementDefinition(identity, _) => self.owns_statement(identity),
+            PageRow::StatementDefinition(original) => self.owns_statement(original.identity()),
             PageRow::Catalog(kind, evidence) => {
                 let catalog = evidence.catalog();
                 catalog.object_type == kind.object_type() && self.owns_catalog_row(&catalog.identity)
@@ -184,17 +184,19 @@ impl PageHeader {
 
     pub fn statement(
         &self,
-        identity: NativeQueryIdentity,
-        original: StatementDefinition,
+        original: CapturedStatement,
         source: &impl culprit_protocol::query_definitions::DefinitionSource,
     ) -> culprit_model::Result<culprit_protocol::query_definitions::QueryDefinition> {
-        original.bind(identity, source, self.max_sql_bytes, self.owner.grammar())
+        if self.read != PageRead::Definitions || !self.owns_statement(original.identity()) {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        original.bind(source, self.max_sql_bytes, self.owner.grammar())
     }
 }
 
 pub enum PageRow {
     StatementCounters(Box<StatementCounterSample>),
-    StatementDefinition(NativeQueryIdentity, StatementDefinition),
+    StatementDefinition(CapturedStatement),
     Catalog(CatalogDefinitionKind, culprit_model::catalog::CatalogEvidence),
     Retention(Box<RetentionObservation>),
     RetentionCoverage(RetentionCoverage),

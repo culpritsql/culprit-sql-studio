@@ -3,7 +3,7 @@
 use culprit_model::Counter;
 
 pub use crate::read_sql::statements::{
-    StatementDefinition, StatementIdentity, definition, identity, integer, nonnegative,
+    CapturedStatement, StatementDefinition, StatementIdentity, definition, identity, integer, nonnegative,
 };
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
