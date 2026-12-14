@@ -103,6 +103,25 @@ impl NativeEngineSpec for Mssql {
         }
     }
 
+    fn refresh_resource_signals(
+        &self,
+        samples: &[crate::ResourceSample],
+        taken_at: &str,
+        minutes: Option<u32>,
+        pressure: &mut Option<crate::Pressure>,
+    ) {
+        if samples.is_empty() && pressure.is_none() {
+            return;
+        }
+        let pressure = pressure.get_or_insert_with(crate::Pressure::default);
+        culprit_mssql::pressure_checks::utilization::signals::refresh(
+            samples,
+            taken_at,
+            minutes,
+            &mut pressure.signals,
+        );
+    }
+
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         portable::SIGNAL_RULES
     }

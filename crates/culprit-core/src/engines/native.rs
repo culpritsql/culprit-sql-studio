@@ -60,6 +60,16 @@ pub trait NativeEngineSpec: Send + Sync {
         &[]
     }
 
+    /// Only an engine with a known sampling clock can grade a utilization series.
+    fn refresh_resource_signals(
+        &self,
+        _samples: &[crate::ResourceSample],
+        _taken_at: &str,
+        _minutes: Option<u32>,
+        _pressure: &mut Option<crate::Pressure>,
+    ) {
+    }
+
     /// Engine-declared pressure signal normalization rules.
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         &[]
