@@ -4,7 +4,8 @@ pub mod cached;
 use culprit_model::engine_access::PlanView;
 use culprit_model::plan::view::{PlanMeasurementRef, PlanRunContext, PlanView as PresentedPlanView, PlanViewContext};
 use culprit_model::plan::{NativePlanFacts, NoNativePlanFacts, PlanAdmission, PlanNode, PlanRegistration, PlanWire};
-use culprit_model::{EngineId, EngineOwners, EngineRefusal, PlanPolicy, ResolveResult, Result, Roster};
+use culprit_model::workload::{PlanVariant, QueryStat};
+use culprit_model::{EngineId, EngineOwners, EngineRefusal, PlanPolicy, ReadUnit, ResolveResult, Result, Roster};
 use culprit_plans::PlanScope;
 use culprit_plans::insights::{AdmittedInsights, PlanInsights};
 
@@ -91,14 +92,14 @@ pub fn insights_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     .map(culprit_plans::insights::PlanAssessment::into_insights)
 }
 
+/// One observed query and the unit of its measured reads.
+pub type MeasuredPlanQuery<'a, F, C, R, W> = (&'a QueryStat<PlanWire<F>, C, PlanVariant<R>, W>, ReadUnit);
+
 /// Project the query identifier, selected variant timing and read count
 /// together from the same observation.
 pub fn project_query<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static, C, R, W>(
     input: PlanInput<'_, F>,
-    measured: Option<(
-        &culprit_model::workload::QueryStat<PlanWire<F>, C, culprit_model::workload::PlanVariant<R>, W>,
-        culprit_model::ReadUnit,
-    )>,
+    measured: Option<MeasuredPlanQuery<'_, F, C, R, W>>,
     insights: Option<&PlanInsights>,
     registrations: &[PlanRegistration<F, E>],
 ) -> Result<PresentedPlanView> {

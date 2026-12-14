@@ -33,6 +33,7 @@ impl CounterIncidentFrame {
         let Some(header) = source.observation.snapshot() else { return Ok(None) };
         let Some(context) = source.observation.snapshot_acquisition_context() else { return Ok(None) };
         let originals = rows.iter().filter_map(|row| recorded_digest(row, source));
-        MysqlDigestFrame::from_capture(context, &header.sources, originals).map(|frame| Some(Self::MysqlDigests(frame)))
+        MysqlDigestFrame::from_capture(context, &header.sources, originals)
+            .map(|frame| Some(Self::MysqlDigests(Box::new(frame))))
     }
 }

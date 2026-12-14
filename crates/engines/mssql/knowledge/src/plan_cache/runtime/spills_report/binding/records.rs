@@ -12,22 +12,19 @@ use culprit_protocol::{DiagnosticEvidenceRef, RetainedRecord, TelemetryStream};
 
 pub struct SpillRecord<'a, S: StatementSource> {
     pub reference: CompletedSpillReference,
-    original: Original<'a, S>,
+    original: Original<&'a S::Record, &'a S::Runtime>,
 }
 
-enum Original<'a, S: StatementSource> {
-    Captured(&'a S::Record),
-    Native(&'a S::Runtime),
+#[derive(Clone, Copy)]
+enum Original<CapturedRow, NativeRow> {
+    Captured(CapturedRow),
+    Native(NativeRow),
 }
 
 // The record borrows the native row. Copying a reference must not require a clonable reader or payload.
 impl<S: StatementSource> Clone for SpillRecord<'_, S> {
     fn clone(&self) -> Self {
-        let original = match self.original {
-            Original::Captured(row) => Original::Captured(row),
-            Original::Native(row) => Original::Native(row),
-        };
-        Self { reference: self.reference.clone(), original }
+        Self { reference: self.reference.clone(), original: self.original }
     }
 }
 

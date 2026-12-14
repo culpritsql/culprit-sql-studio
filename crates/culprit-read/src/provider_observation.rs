@@ -10,6 +10,10 @@ pub use runtime::{
     ProviderFactoryObservation, ProviderOperationObservation, ProviderReadContext, ProviderReadObservation,
     ProviderReaderObservation, ProviderReaderObserver,
 };
+
+/// The original operation, native finalization, and the acquisition record the caller can publish.
+pub type ProviderOutcomeParts<T, Acquisition> = (Option<Result<T>>, Result<()>, Acquisition);
+
 /// A completed existing SourceOperation, carried through the caller's ordinary cancellable Result envelope.
 /// Its fields stay opaque so a successful provider value cannot bypass a failed native finalization.
 pub struct ProviderCall<T, Summary> {
@@ -59,7 +63,7 @@ impl<T, Summary> ProviderCall<T, Summary> {
     pub fn acquisition(&self) -> Option<&ProviderAcquisitionSummary<Summary>> {
         self.publication_error.is_none().then_some(self.acquisition.as_deref()).flatten()
     }
-    pub fn into_parts(self) -> (Option<Result<T>>, Result<()>, Option<ProviderAcquisitionSummary<Summary>>) {
+    pub fn into_parts(self) -> ProviderOutcomeParts<T, Option<ProviderAcquisitionSummary<Summary>>> {
         if let Some(error) = self.publication_error {
             return (Some(Err(*error)), Ok(()), None);
         }
@@ -103,7 +107,7 @@ impl<T, Summary> ProviderAttempt<T, Summary> {
     pub fn acquisition(&self) -> Option<&ProviderAcquisitionSummary<Summary>> {
         self.publication_error.is_none().then_some(&self.acquisition)
     }
-    pub fn into_parts(self) -> Result<(Option<Result<T>>, Result<()>, ProviderAcquisitionSummary<Summary>)> {
+    pub fn into_parts(self) -> Result<ProviderOutcomeParts<T, ProviderAcquisitionSummary<Summary>>> {
         if let Some(error) = self.publication_error {
             return Err(*error);
         }

@@ -38,7 +38,7 @@ impl CatalogProjection for RetainedCatalog {
         let datasets = originals
             .iter()
             .filter_map(|(_, original)| original.source().observation.snapshot().map(|header| header.dataset));
-        let rows = originals.iter().flat_map(|(_, original)| facts(*original).flatten());
+        let rows = originals.iter().flat_map(|(_, original)| facts(original).flatten());
         if !MssqlFact::coherent_catalog(datasets, rows) {
             selection.withhold_changed_relations();
         }

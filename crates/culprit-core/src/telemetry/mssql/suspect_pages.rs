@@ -40,7 +40,6 @@ pub(crate) fn retained_suspect_pages_from_captured(read: &CapturedOperationalRea
 }
 
 /// The current selected native ID and process are acquisition provenance, not the history row's incarnation.
-
 pub(crate) fn selected_description(
     source: &CollectionDescription,
 ) -> Result<CollectionDescriptionFields<SuspectPagesScope>> {
