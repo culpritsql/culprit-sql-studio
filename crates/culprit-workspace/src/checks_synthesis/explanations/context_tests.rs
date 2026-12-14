@@ -656,6 +656,10 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
         panic!()
     };
     assert!(current_work(&original, original.records().len(), owner, &roster).is_err());
+    let other = culprit_portable_roster::engine_ids::SQLITE;
+    let excluding = culprit_portable_roster::builtin_subset(std::slice::from_ref(&other)).unwrap();
+    assert!(current_work(&original, 0, owner, &excluding).is_err());
+    assert!(current_work(&original, 0, roster.require(&other).unwrap(), &roster).is_err());
     let explanation = current_work(&original, 0, owner, &roster).unwrap();
     assert!(!report.limitations.is_empty());
     assert_eq!(explanation.limitations, report.limitations.iter().map(|text| text.message()).collect::<Vec<_>>());

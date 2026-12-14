@@ -5,7 +5,7 @@ use culprit_model::coverage::StateSourceCoverage;
 mod mssql;
 mod mysql;
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::collected_evidence::native_operations::NativeMeaning;
+use crate::retained_synthesis::collected_evidence::native_operations::{DeclaredCapture, NativeMeaning};
 use crate::{ConnectionOutcomeSnapshot, LocalCaptureAnalysisKind, LocalSnapshotReport, telemetry::*};
 use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_evidence::original_projection::{OriginalProjection, admit_originals_in, state::CapturedRows};
@@ -155,7 +155,20 @@ impl<'a> SingleSource<'a> {
             .map_err(|cause| super::remap_integrity(&cause, |error| locate_error!(error)))?;
         admit_originals_in(&[original], roster)?;
         let access = admitted(description, owner, roster)?;
+        // A registered read keeps its own interpretation and cannot be relabelled
+        // as a request snapshot by one of the direct typed entry points.
+        if DeclaredCapture::admit(description, owner)?.is_some() {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
+        }
         Ok(Self { description, rows, outcome, access })
+    }
+
+    /// The single focused record is also the only addressable host position.
+    pub(super) fn focused_point(self, position: usize) -> Result<&'a crate::Observation> {
+        match (position, self.rows.as_slice()) {
+            (0, [point]) => Ok(*point),
+            _ => Err(locate_error!(invalid())),
+        }
     }
 }
 
