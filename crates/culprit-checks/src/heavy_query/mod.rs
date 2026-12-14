@@ -45,8 +45,8 @@ pub use shape::{StatementKind, rows_labels, squeeze, statement_kind};
 pub use shared::{average_metrics, describe_node, reads_table};
 pub use writes::WriteFacts;
 
-use crate::indexes::filtered_scan::plan_target_in;
 use crate::indexes::{AdmittedCatalog, catalog::SearchIndex};
+use culprit_check_kit::index_findings::plan_target_in;
 use culprit_check_kit::predicate_columns::predicate_columns;
 use fix::*;
 use idle::NOTHING_READS;

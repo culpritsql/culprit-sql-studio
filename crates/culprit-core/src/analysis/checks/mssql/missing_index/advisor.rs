@@ -1,17 +1,14 @@
 //! Bind the advisor to the same admitted catalog and plan handles as the missing-index check.
-use super::{
-    MISSING_INDEX_DECLARATION,
-    candidates::{merge_candidates, request_workload},
-};
+use super::candidates::{merge_candidates, request_workload};
 use crate::analysis::indexes::{catalog, write_cost_in};
 use crate::analysis::support::{since_phrase_in, writes_per_day};
 use culprit_checks::views::advisor::advice_query;
 use culprit_model::FindingId;
 use culprit_model::engine_access::CheckPlans;
 use culprit_model::reports::advice::IndexCandidate;
-use culprit_mssql::optimizer_index_check::FilteredIndex;
 use culprit_mssql::optimizer_index_check::advisor::{Evidence as OptimizerEvidence, Remedy};
 use culprit_mssql::optimizer_index_check::assessment::{Assessment, trim_includes};
+use culprit_mssql::optimizer_index_check::{DECLARATION, FilteredIndex};
 use culprit_mssql::optimizer_requests::Candidate;
 use std::collections::HashSet;
 
@@ -98,7 +95,7 @@ fn bind(
         table_rows,
         writes_per_day: writes_per_day(snapshot, &candidate.schema, &candidate.table),
         write_cost: write_cost_in(snapshot, engine, &candidate.schema, &candidate.table),
-        finding_id: FindingId::new(&MISSING_INDEX_DECLARATION.id, &candidate.subject_key())
+        finding_id: FindingId::new(&DECLARATION.id, &candidate.subject_key())
             .ok()
             .filter(|id| findings.contains(id))
             .map(FindingId::into_string),

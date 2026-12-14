@@ -2,8 +2,9 @@
 use super::AdmittedCatalog;
 use super::catalog::SearchIndex;
 use super::filtered_scan::disabled_leading_index;
-use super::filtered_scan::{leading_index, measured_keeps_few_in, plan_target_in, scan_rows_in};
+use super::filtered_scan::{leading_index, measured_keeps_few_in, scan_rows_in};
 use culprit_check_kit::Scan;
+use culprit_check_kit::index_findings::plan_target_in;
 use culprit_check_kit::index_remedy::{CatalogIndex, IndexShape};
 use culprit_check_kit::predicate_columns::predicate_columns;
 use culprit_model::plan::{

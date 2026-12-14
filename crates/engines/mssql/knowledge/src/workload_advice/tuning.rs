@@ -1,11 +1,13 @@
 //! Automatic tuning, forced plans and Azure index advice from one admitted SQL Server scan.
+use crate::optimizer_requests::observations::{OptimizerInputs, RecordedAdvice};
 use crate::workload_advice::{QueryStorePolicy, handle, native::ScopeManagement};
+use culprit_check_kit::statement_handle::TableTarget;
 use std::collections::BTreeSet;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use culprit_check_kit::{
-    CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words,
-    counter_period::CounterPeriod, evidence::Requirement,
+    CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words, counter_period::CounterPeriod,
+    evidence::Requirement,
 };
 use culprit_model::catalog::IndexStat;
 use culprit_model::finding::{
@@ -16,8 +18,7 @@ use culprit_model::plan::{NodeKind, PlanNode, PortablePlan};
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, SensitiveKind, SuggestedSql};
 use culprit_model::{
-    EngineRefusal, Fix, MetricKey, ResolvedServer, Result, Severity, SnapshotBase, SnapshotBaseFields, Unit,
-    WorkloadKind, format, key, t,
+    Fix, MetricKey, ResolvedServer, Result, Severity, SnapshotBaseFields, Unit, WorkloadKind, format, key, t,
 };
 use culprit_mssql_portable::{PROFILE, advice_fragments as sql};
 
@@ -47,40 +48,24 @@ struct QueryImpact {
 }
 
 /// A statement and only the plan admitted for it on the same scan.
-pub struct TableRead<'a> {
-    pub query: &'a QueryStat,
-    pub plan: Option<&'a PortablePlan>,
+struct TableRead<'a> {
+    query: &'a QueryStat,
+    plan: Option<&'a PortablePlan>,
 }
 
-/// The host pairs native plans, catalog layouts and read scope to this scan.
-pub trait Measurements<'a>: Send + Sync {
-    fn plan(&self, position: usize) -> Option<&'a PortablePlan>;
-    fn plan_target(&self, node: &PlanNode) -> Option<(String, String)>;
-    fn scan_rows(&self, node: &PlanNode, schema: &str, table: &str) -> Option<f64>;
-    fn leading_index(&self, schema: &str, table: &str, equality: &[String], keys: &[String]) -> Option<&'a IndexStat>;
-    fn application_reads(&self, schema: &str, table: &str) -> Vec<TableRead<'a>>;
-    fn covered_drop(&self, position: usize) -> Option<bool>;
-    fn all_index_read_members(&self) -> bool;
-    fn can_change_index(&self, schema: &str, table: &str) -> bool;
-    fn index_counter_period(&self) -> CounterPeriod;
-}
+pub struct TuningCheck<'a>(Arc<OptimizerInputs<'a>>);
 
-pub struct TuningCheck<'a, M> {
-    base: &'a SnapshotBase,
-    tuning: Option<Contributed<&'a TuningAdvice>>,
-    measurements: M,
-}
-
-impl<'a, M: Measurements<'a>> TuningCheck<'a, M> {
-    pub fn bind(base: &'a SnapshotBase, tuning: Option<Contributed<&'a TuningAdvice>>, measurements: M) -> Self {
-        Self { base, tuning, measurements }
+impl<'a> TuningCheck<'a> {
+    pub fn bind(inputs: Arc<OptimizerInputs<'a>>) -> Self {
+        Self(inputs)
     }
 }
 
 struct ScanInput<'a, 'm> {
     fields: &'a SnapshotBaseFields,
     server: ResolvedServer<'a>,
-    evidence: &'m dyn Measurements<'a>,
+    optimizer: &'m OptimizerInputs<'a>,
+    recorded: &'m RecordedAdvice<'a>,
     tuning: &'a TuningAdvice,
     workload: Option<&'a Workload>,
     correcting: Option<bool>,
@@ -88,7 +73,37 @@ struct ScanInput<'a, 'm> {
     manage: Option<&'a QueryStoreScope>,
 }
 
-impl ScanInput<'_, '_> {
+impl<'a> ScanInput<'a, '_> {
+    fn can_change_index(&self, schema: &str, table: &str) -> bool {
+        self.recorded.permits(self.optimizer.catalog.base(), schema, table)
+    }
+
+    fn application_reads(&self, schema: &str, table: &str) -> Vec<TableRead<'a>> {
+        let target = TableTarget::from_catalog(
+            &self.fields.server.database,
+            schema,
+            table,
+            self.fields.tables.iter().map(|row| (row.schema.as_str(), row.name.as_str())),
+        );
+        let engine = self.server.engine();
+        self.optimizer
+            .catalog
+            .base()
+            .queries()
+            .iter()
+            .enumerate()
+            .filter_map(|(position, query)| {
+                let plan = self.optimizer.plan(position);
+                if plan.is_some_and(|plan| plan.engine != engine.id()) || engine.spec().is_monitoring_text(&query.text)
+                {
+                    return None;
+                }
+                target.access(&query.text, plan, engine.grammar())?;
+                Some(TableRead { query, plan })
+            })
+            .collect()
+    }
+
     fn impact(&self, query: &QueryStat) -> Option<QueryImpact> {
         use culprit_check_kit::workload_finding::{query_impact, severity_for_impact};
         let impact = query_impact(self.workload?, &[query])?;
@@ -100,7 +115,7 @@ impl ScanInput<'_, '_> {
     }
 }
 
-impl<'a, M: Measurements<'a>> Diagnosis for TuningCheck<'a, M> {
+impl<'a> Diagnosis for TuningCheck<'a> {
     type Case<'s> = TuningCase<'a>;
 
     fn declaration(&self) -> &CheckDecl {
@@ -108,12 +123,9 @@ impl<'a, M: Measurements<'a>> Diagnosis for TuningCheck<'a, M> {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        if scan.engine().id() != culprit_mssql_portable::ID || !std::ptr::eq(scan.base(), self.base) {
-            return Err(EngineRefusal::InvalidSource.into());
-        }
-        let Some(tuning) = self.tuning.as_ref() else { return Ok(Vec::new()) };
-        let tuning = *scan.contribution(tuning)?;
-        let fields = self.base.fields();
+        let recorded = self.0.recorded(scan)?;
+        let Some(tuning) = recorded.tuning else { return Ok(Vec::new()) };
+        let fields = self.0.catalog.base().fields();
         let workload = fields.workload.as_ref().filter(|work| {
             work.kind() == Some(WorkloadKind::IntervalHistory)
                 && work
@@ -126,7 +138,8 @@ impl<'a, M: Measurements<'a>> Diagnosis for TuningCheck<'a, M> {
         let input = ScanInput {
             fields,
             server: ResolvedServer::open(&fields.server, scan.engine())?,
-            evidence: &self.measurements,
+            optimizer: &self.0,
+            recorded,
             tuning,
             workload,
             read_write,
@@ -150,15 +163,7 @@ impl<'a, M: Measurements<'a>> Diagnosis for TuningCheck<'a, M> {
     }
 }
 
-impl<'a, M: Measurements<'a>> culprit_check_kit::Check for TuningCheck<'a, M> {
-    fn declaration(&self) -> &CheckDecl {
-        &DECLARATION
-    }
-
-    fn run(&self, scan: &Scan<'_>) -> Result<Vec<culprit_check_kit::Finding>> {
-        culprit_check_kit::run_diagnosis(self, scan)
-    }
-}
+culprit_check_kit::diagnose!(TuningCheck<'_>);
 
 fn tuning_decision(key: impl Into<String>, kind: SubjectKind, name: impl Into<String>) -> Decision<()> {
     let mut result = decision((), key, kind, name);
