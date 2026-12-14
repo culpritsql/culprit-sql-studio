@@ -1077,6 +1077,55 @@ async fn referenced_rows_keep_exact_ordinals_across_reordering_and_explicit_gaps
 }
 
 #[tokio::test]
+async fn detached_journal_positions_match_archive_receipts_even_across_gaps_and_reordering() {
+    use culprit_evidence::original_projection::references::ReferencedRows;
+    use culprit_protocol::captured_snapshot::CapturedStreamRows;
+
+    let (source, rows) = captures::orders_history();
+    let capture =
+        ReadOnlyFixture::capture_selected(source, rows, 493, "2020-01-01T12:00:00Z", &[EvidenceFamily::QueryRuntime])
+            .await;
+    let original = capture.verified_original().unwrap();
+    let stream = TelemetryStream::QueryRuntime;
+    let count = original.captured_rows(stream).unwrap();
+    let population = CapturedStreamRows { stream, rows: count };
+    let archive = ReferencedRows::bind(&original, stream, count, |row| Ok(&row.record)).unwrap();
+    let rows = original.records().iter().rev().map(|record| (record.row(), record.row_ordinal())).collect::<Vec<_>>();
+    let journal =
+        ReferencedRows::from_exports(original.source(), original.original(), population.clone(), &rows, true, |row| {
+            Ok(&row.record)
+        })
+        .unwrap();
+    assert_eq!(archive.entries(), journal.entries());
+    let partial = ReferencedRows::from_exports(
+        original.source(),
+        original.original(),
+        population.clone(),
+        &rows[..1],
+        false,
+        |row| Ok(&row.record),
+    )
+    .unwrap();
+    assert!(!partial.is_read_complete());
+    assert_eq!(partial.entries().first(), archive.entries().last());
+
+    let rejected = |receipt: &culprit_protocol::DiagnosticCaptureRef, selected: &[(&ExportedRecord, u32)], complete| {
+        ReferencedRows::from_exports(original.source(), receipt, population.clone(), selected, complete, |row| {
+            Ok(&row.record)
+        })
+        .is_err()
+    };
+    let [(a, first), (b, second), ..] = rows.as_slice() else { panic!("expected multiple runtime observations") };
+    assert!(rejected(original.original(), &[(a, *first), (b, *first)], false));
+    assert!(rejected(original.original(), &[(a, *first), (a, *second)], false));
+    assert!(rejected(original.original(), &[(a, count)], false));
+    assert!(rejected(original.original(), &rows[..1], true));
+    let mut foreign = original.original().clone();
+    foreign.source_scope_id = digest(b"foreign scope");
+    assert!(rejected(&foreign, &[], false));
+}
+
+#[tokio::test]
 async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_position() {
     use culprit_evidence::original_projection::references::ReferenceIndex;
     use culprit_protocol::DiagnosticEvidenceRef;

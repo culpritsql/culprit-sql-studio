@@ -4,7 +4,7 @@ use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, ExportedRecord,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, mssql_request_work_fits_source,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
 };
 use culprit_model::Result;
 use culprit_mssql::source_read::current_work::CurrentWorkSelection;
@@ -21,18 +21,11 @@ fn selected_work<'a>(
     else {
         return Ok(None);
     };
-    let TelemetryRecord::Operational(crate::Observation {
-        body:
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(
-                point,
-            ))),
-        ..
-    }) = record
-    else {
-        return Ok(None);
-    };
+    let TelemetryRecord::Operational(row) = record else { return Ok(None) };
+    let Some(crate::facts::EngineFact::Mssql(fact)) = row.body.engine_fact() else { return Ok(None) };
+    let Some(point) = fact.current_request_work() else { return Ok(None) };
     let Some(request) = result.focus.as_deref() else { return Ok(None) };
-    if !mssql_request_work_fits_source(point, source) {
+    if !row.fits_current_request_work_source(source) {
         return Ok(None);
     }
     let selection = CurrentWorkSelection::from_snapshot(

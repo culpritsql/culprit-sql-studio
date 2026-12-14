@@ -39,62 +39,65 @@ pub fn guidance() -> RequestWorkGuidance {
     guidance
 }
 
-pub fn details(work: &original::MssqlCurrentRequestWork) -> RequestWorkDetails {
-    let mut metrics = counter_metrics([
-        (key!("view.current_request_work.mssql.metric.reads"), &work.reads),
-        (key!("view.current_request_work.mssql.metric.writes"), &work.writes),
-        (key!("view.current_request_work.mssql.metric.logical_reads"), &work.logical_reads),
-        (key!("view.current_request_work.mssql.metric.rows"), &work.rows_returned),
-    ]);
-    for (label, value) in [
-        (key!("view.current_request_work.mssql.metric.elapsed"), work.elapsed_ms),
-        (key!("view.current_request_work.mssql.metric.cpu"), work.cpu_ms),
-    ] {
-        if let Some(value) = value.filter(|value| *value >= 0) {
-            metrics.push(Metric::said_text(label, format::duration(f64::from(value))));
+impl culprit_check_kit::request_work::ExplainRequestWork for original::MssqlCurrentRequestWorkObservation {
+    fn explain_request_work(&self) -> RequestWorkDetails {
+        let work = &self.work;
+        let mut metrics = counter_metrics([
+            (key!("view.current_request_work.mssql.metric.reads"), &work.reads),
+            (key!("view.current_request_work.mssql.metric.writes"), &work.writes),
+            (key!("view.current_request_work.mssql.metric.logical_reads"), &work.logical_reads),
+            (key!("view.current_request_work.mssql.metric.rows"), &work.rows_returned),
+        ]);
+        for (label, value) in [
+            (key!("view.current_request_work.mssql.metric.elapsed"), work.elapsed_ms),
+            (key!("view.current_request_work.mssql.metric.cpu"), work.cpu_ms),
+        ] {
+            if let Some(value) = value.filter(|value| *value >= 0) {
+                metrics.push(Metric::said_text(label, format::duration(f64::from(value))));
+            }
         }
-    }
-    let mut words = vec![message!("view.current_request_work.mssql.observed")];
-    if [work.elapsed_ms, work.cpu_ms].into_iter().flatten().any(|value| value < 0) {
-        words.push(message!("view.current_request_work.mssql.negative_time"));
-    }
-    words.push(match &work.current_plan {
-        original::MssqlCurrentRequestPlan::Observed { observed_from, observed_until, context, plan } => {
-            metrics.extend([
-                Metric::said_text(
-                    key!("view.current_request_work.mssql.metric.plan_generation"),
-                    format::digits(context.identity.plan_generation.clone()),
-                ),
-                Metric::said_text(
-                    key!("view.current_request_work.mssql.metric.compiled"),
-                    &context.identity.created_without_offset,
-                ),
-            ]);
-            message!(
-                "view.current_request_work.mssql.plan",
-                from = MessageValue::Timestamp(observed_from.clone()),
-                until = MessageValue::Timestamp(observed_until.clone()),
-                payload = MessageValue::keyword(if plan.is_available() { "available" } else { "other" })
-            )
+        let mut words = vec![message!("view.current_request_work.mssql.observed")];
+        if [work.elapsed_ms, work.cpu_ms].into_iter().flatten().any(|value| value < 0) {
+            words.push(message!("view.current_request_work.mssql.negative_time"));
         }
-        original::MssqlCurrentRequestPlan::Unavailable { reason } => message!(
-            "view.current_request_work.mssql.plan_unavailable",
-            reason = MessageValue::keyword(match reason {
-                MssqlCurrentPlanUnavailable::NotObserved => "other",
-                MssqlCurrentPlanUnavailable::ChangedDuringRead => "changed",
-                MssqlCurrentPlanUnavailable::Ambiguous => "ambiguous",
-                MssqlCurrentPlanUnavailable::PermissionDenied => "denied",
-                MssqlCurrentPlanUnavailable::Unsupported => "unsupported",
-                MssqlCurrentPlanUnavailable::NotCollected => "not-collected",
-            })
-        ),
-    });
-    RequestWorkDetails {
-        title: None,
-        explanation: Message::paragraph(words).into(),
-        metrics,
-        investigation: ReportText::from(message!("view.current_request_work.mssql.investigate")),
-        verify: ReportText::from(message!("view.current_request_work.mssql.verify")),
+        words.push(match &work.current_plan {
+            original::MssqlCurrentRequestPlan::Observed { observed_from, observed_until, context, plan } => {
+                metrics.extend([
+                    Metric::said_text(
+                        key!("view.current_request_work.mssql.metric.plan_generation"),
+                        format::digits(context.identity.plan_generation.clone()),
+                    ),
+                    Metric::said_text(
+                        key!("view.current_request_work.mssql.metric.compiled"),
+                        &context.identity.created_without_offset,
+                    ),
+                ]);
+                message!(
+                    "view.current_request_work.mssql.plan",
+                    from = MessageValue::Timestamp(observed_from.clone()),
+                    until = MessageValue::Timestamp(observed_until.clone()),
+                    payload = MessageValue::keyword(if plan.is_available() { "available" } else { "other" })
+                )
+            }
+            original::MssqlCurrentRequestPlan::Unavailable { reason } => message!(
+                "view.current_request_work.mssql.plan_unavailable",
+                reason = MessageValue::keyword(match reason {
+                    MssqlCurrentPlanUnavailable::NotObserved => "other",
+                    MssqlCurrentPlanUnavailable::ChangedDuringRead => "changed",
+                    MssqlCurrentPlanUnavailable::Ambiguous => "ambiguous",
+                    MssqlCurrentPlanUnavailable::PermissionDenied => "denied",
+                    MssqlCurrentPlanUnavailable::Unsupported => "unsupported",
+                    MssqlCurrentPlanUnavailable::NotCollected => "not-collected",
+                })
+            ),
+        });
+        RequestWorkDetails {
+            title: None,
+            explanation: Message::paragraph(words).into(),
+            metrics,
+            investigation: ReportText::from(message!("view.current_request_work.mssql.investigate")),
+            verify: ReportText::from(message!("view.current_request_work.mssql.verify")),
+        }
     }
 }
 

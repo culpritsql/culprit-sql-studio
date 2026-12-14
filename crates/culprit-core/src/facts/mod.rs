@@ -702,11 +702,11 @@ impl EngineFact {
 
     pub fn current_request_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload> {
         match self {
-            Self::Mssql(fact) => fact.current_request_statement(),
-            Self::Postgres(fact) => fact.current_request_statement(),
-            Self::Mysql(fact) => fact.current_request_statement(),
+            Self::Mssql(fact) => fact.current_request_work().map(|point| &point.statement),
+            Self::Postgres(fact) => fact.current_request_work().map(|point| &point.statement),
+            Self::Mysql(fact) => fact.statement_event_work().map(|point| &point.statement),
             Self::Yugabyte(_) => None,
-            Self::Clickhouse(fact) => fact.current_request_statement(),
+            Self::Clickhouse(fact) => fact.current_request_work().map(|point| &point.statement),
             Self::Sqlite(_) => None,
         }
     }
@@ -714,58 +714,45 @@ impl EngineFact {
         self.current_request_statement().is_some()
     }
 
-    pub(crate) fn fits_current_request_work_source(&self, source: &crate::telemetry::CollectionDescription) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.fits_current_request_work_source(source),
-            Self::Postgres(fact) => fact.fits_current_request_work_source(source),
-            Self::Mysql(fact) => fact.fits_current_request_work_source(source),
-            Self::Yugabyte(_) => false,
-            Self::Clickhouse(fact) => fact.fits_current_request_work_source(source),
-            Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn matches_current_request_work_snapshot(
-        &self,
-        profile: crate::telemetry::CurrentRequestWorkProfile,
-        context: &culprit_protocol::NativeReadContext,
-        result: &crate::telemetry::FocusedRequestResult,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.matches_current_request_work_snapshot(profile, context, result),
-            Self::Postgres(fact) => fact.matches_current_request_work_snapshot(profile, context, result),
-            Self::Mysql(fact) => fact.matches_current_request_work_snapshot(profile, context, result),
-            Self::Yugabyte(_) => false,
-            Self::Clickhouse(fact) => fact.matches_current_request_work_snapshot(profile, context, result),
-            Self::Sqlite(_) => false,
-        }
-    }
-
     pub(crate) fn is_maintenance_progress_sample(&self) -> bool {
         match self {
-            Self::Postgres(fact) => fact.is_maintenance_progress_sample(),
+            Self::Postgres(fact) => fact.maintenance_point().is_some(),
             Self::Yugabyte(fact) => fact.maintenance_point().is_some(),
             Self::Mssql(_) | Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
-    pub(crate) fn fits_maintenance_progress_source(&self, source: &crate::telemetry::CollectionDescription) -> bool {
-        match self {
-            Self::Postgres(fact) => fact.fits_maintenance_progress_source(source),
-            Self::Yugabyte(fact) => fact.fits_maintenance_progress_source(source),
-            Self::Mssql(_) | Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn matches_maintenance_progress_snapshot(
+    /// Bind the native point of the admitted observation. A missing profile denotes maintenance.
+    pub(crate) fn matches_request_point(
         &self,
         context: &culprit_protocol::NativeReadContext,
+        profile: Option<crate::telemetry::CurrentRequestWorkProfile>,
         result: &crate::telemetry::FocusedRequestResult,
     ) -> bool {
-        match self {
-            Self::Postgres(fact) => fact.matches_maintenance_progress_snapshot(context, result),
-            Self::Yugabyte(fact) => fact.matches_maintenance_progress_snapshot(context, result),
-            Self::Mssql(_) | Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+        use crate::telemetry::CurrentRequestWorkProfile as Profile;
+        if self.engine() != context.target.engine() {
+            return false;
+        }
+        match (profile, self) {
+            (Some(Profile::MssqlRequest), Self::Mssql(fact)) => {
+                fact.current_request_work().is_some_and(|point| result.matches_work(context, point))
+            }
+            (Some(Profile::PostgresCopy), Self::Postgres(fact)) => {
+                fact.current_request_work().is_some_and(|point| result.matches_work(context, point))
+            }
+            (Some(Profile::MysqlStatementEvent), Self::Mysql(fact)) => {
+                fact.statement_event_work().is_some_and(|point| result.matches_work(context, point))
+            }
+            (Some(Profile::ClickHouseProcess), Self::Clickhouse(fact)) => {
+                fact.current_request_work().is_some_and(|point| result.matches_work(context, point))
+            }
+            (None, Self::Postgres(fact)) => fact.maintenance_point().is_some_and(|point| {
+                result.matches_point(context, &point.actor, point.statement.as_ref(), &point.observed_at)
+            }),
+            (None, Self::Yugabyte(fact)) => fact.maintenance_point().is_some_and(|point| {
+                result.matches_point(context, &point.actor, point.statement.as_ref(), &point.observed_at)
+            }),
+            _ => false,
         }
     }
 
@@ -1051,22 +1038,6 @@ impl EngineFact {
             Self::Postgres(fact) => fact.native_failure_buffer(),
             Self::Mssql(fact) => fact.native_failure_buffer(),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
-        }
-    }
-
-    fn request_work_entry(
-        &self,
-        context: &culprit_protocol::NativeReadContext,
-    ) -> culprit_model::error::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>
-    {
-        match self {
-            Self::Clickhouse(fact) => fact.request_work_entry(context),
-            Self::Mysql(fact) => fact.request_work_entry(context),
-            Self::Postgres(fact) => fact.request_work_entry(context),
-            Self::Mssql(fact) => fact.request_work_entry(context),
-            _ => Err(culprit_model::locate_error!(culprit_model::error::Error::invalid(culprit_model::t!(
-                "view.current_request_work.invalid"
-            )))),
         }
     }
 

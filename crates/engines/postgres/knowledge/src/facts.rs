@@ -145,12 +145,16 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         matches!(self, Self::TimescaleJobsScope { .. })
     }
 
-    pub fn is_maintenance_progress_sample(&self) -> bool {
-        matches!(self, Self::MaintenanceProgress(_))
+    pub fn current_request_work(&self) -> Option<&PostgresCopyWorkObservation> {
+        if let Self::CurrentRequestWork(point) = self { Some(point) } else { None }
+    }
+
+    pub fn maintenance_point(&self) -> Option<&PostgresMaintenanceProgressObservation> {
+        if let Self::MaintenanceProgress(point) = self { Some(point) } else { None }
     }
 
     pub fn is_commit_observation(&self) -> bool {
-        self.is_maintenance_progress_sample()
+        self.maintenance_point().is_some()
     }
 
     pub fn collect_maintenance_limitations<'a>(
@@ -167,7 +171,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
     }
 
     pub fn commit_context_summary(&self) -> Option<ReportText> {
-        self.is_maintenance_progress_sample().then(crate::family::maintenance_commit_context)
+        self.maintenance_point().is_some().then(crate::family::maintenance_commit_context)
     }
 
     pub fn native_failure_buffer(&self) -> Option<&dyn culprit_check_kit::sections::failures::NativeFailureBuffer> {

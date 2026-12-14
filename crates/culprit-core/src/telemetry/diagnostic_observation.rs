@@ -128,18 +128,13 @@ pub fn observe_diagnostic_activity(
             batch.record(episode)?;
         }
     }
-    let can_resolve = scope.can_resolve_activity(&native.coverage);
     for episode in batch.unobserved() {
         if !scope.partition.is_qualified() || episode.signal.is_capture_point() || !episode.scope.same_member(&scope) {
             continue;
         }
         // Only a missing actor in a complete native inventory can prove recovery.
-        let gone = can_resolve
-            && episode.scope.same_scope(&scope)
-            && episode
-                .signal
-                .activity_key()
-                .is_some_and(|key| frame.row(key).is_none() && !frame.session_generation_is_disqualified(&key.session));
+        let gone = episode.scope.same_scope(&scope)
+            && episode.signal.activity_key().is_some_and(|key| frame.proves_absence(key));
         let mut next =
             episode.unobserved(gone.then(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }))?;
         if !gone && matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy)

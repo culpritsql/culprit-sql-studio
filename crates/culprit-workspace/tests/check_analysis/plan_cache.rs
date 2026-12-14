@@ -14,7 +14,6 @@ fn snapshot(platform: Option<Platform>) -> Snapshot {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(platform, owner).unwrap()
     };
-    s.settings.retain(|x| x.name != "optimize for ad hoc workloads");
     let gb = 1024.0 * 1024.0 * 1024.0;
     s.plan_cache = Some(PlanCacheUse {
         single_use_plans: 40_000.0,

@@ -217,13 +217,10 @@ impl<'a> StagedDiagnostics<'a> {
         let authenticated = &mut self.authenticated_intents;
         let original_sources = &mut self.original_sources;
         let shared_references = &mut self.shared_references;
-        let episodes = references
-            .diagnostic_revisions
-            .iter()
-            .map(|revision| revision.episode.clone())
-            .chain(checkpoint.episodes.iter().cloned())
-            .collect::<Vec<_>>();
-        for episode in episodes {
+        let mut activity = BTreeMap::<String, Vec<(&DiagnosticEpisode, &DiagnosticRecoveryProof)>>::new();
+        for episode in
+            references.diagnostic_revisions.iter().map(|revision| &revision.episode).chain(&checkpoint.episodes)
+        {
             let Some(proof) = &episode.recovery else {
                 continue;
             };
@@ -237,39 +234,49 @@ impl<'a> StagedDiagnostics<'a> {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_receipt_matches"));
             }
             let intent = native_intent(capture)?;
-            if matches!(capture.source.target, CollectionTarget::Shared(_))
-                && !matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
-            {
-                let recovered = load_diagnostic_input(store, &capture.range_id).await?;
-                if recovered.range().manifest_digest() != capture.digest()? {
-                    return Err(locate_error!(
-                        invalid(),
-                        "delivery.staged_diagnostics.recovery_manifest_digest_matches"
-                    ));
-                }
-                let intent = validate_shared_recovery_intent(intent, &episode)?;
-                authenticate_investigation_intent(store, &capture.contract, intent, authenticated).await?;
-                authorize_shared_owner(shared_references, intent)?;
-            }
-            if !episode.accepts_recovery(proof, &capture.source, proof.capture(), intent) {
-                return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_matches_source"));
-            }
             if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {
                 let original = original_source_evidence(store, capture, original_sources).await?;
-                if original.recovery_proof(&episode).as_ref() != Some(proof) {
+                if intent.is_some_and(|intent| intent.shared_owner.is_some())
+                    || original.recovery_proof(episode).as_ref() != Some(proof)
+                {
                     return Err(locate_error!(
                         invalid(),
                         "delivery.staged_diagnostics.original_recovery_proof_matches"
                     ));
                 }
+                continue;
             }
-            if let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof {
-                let parent_key = range_id_for(&manifest.contract, &parent.capture)?;
-                if !manifests.contains_key(&parent_key) {
-                    ManifestUse::RecoveryParent.check_capacity(manifests.len())?;
-                    manifests.insert(parent_key.clone(), store.load(&parent_key).await?);
-                }
-                verify_reference(ManifestUse::RecoveryParent.cached(manifests, &parent_key)?, parent)?;
+            if matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) && intent.is_none() {
+                activity.entry(key).or_default().push((episode, proof));
+                continue;
+            }
+            if matches!(capture.source.target, CollectionTarget::Shared(_)) {
+                let intent = validate_shared_recovery_intent(intent, episode)?;
+                reopen_recovery(store, capture).await?;
+                authenticate_investigation_intent(store, &capture.contract, intent, authenticated).await?;
+                authorize_shared_owner(shared_references, intent)?;
+            }
+            let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof else {
+                return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_is_focused"));
+            };
+            if !episode.matches_recovery_header(proof, &capture.source, proof.capture(), intent) {
+                return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_matches_source"));
+            }
+            let parent_key = range_id_for(&manifest.contract, &parent.capture)?;
+            if !manifests.contains_key(&parent_key) {
+                ManifestUse::RecoveryParent.check_capacity(manifests.len())?;
+                manifests.insert(parent_key.clone(), store.load(&parent_key).await?);
+            }
+            verify_reference(ManifestUse::RecoveryParent.cached(manifests, &parent_key)?, parent)?;
+        }
+        // A single complete roster can close many episodes. Authenticate and release one at a time.
+        for (key, claims) in activity {
+            let capture = ManifestUse::Recovery.cached(manifests, &key)?;
+            let recovered = reopen_recovery(store, capture).await?;
+            let rows = input_rows(&recovered)?;
+            let frame = ActivityFrameEvidence::new(&capture.source, &activity_rows(&rows)?, true)?;
+            if claims.into_iter().any(|(episode, proof)| !episode.accepts_activity_recovery(proof, &frame)) {
+                return Err(locate_error!(invalid(), "delivery.staged_diagnostics.activity_recovery_matches_roster"));
             }
         }
         Ok(())
@@ -428,6 +435,17 @@ fn validate_original_without_baseline(current: &BTreeMap<String, &DiagnosticRevi
         ));
     }
     Ok(())
+}
+
+async fn reopen_recovery(
+    store: &dyn RecoveryRead<NativeRange>,
+    capture: &RangeManifest,
+) -> Result<RecoveredDiagnosticInput> {
+    let recovered = load_diagnostic_input(store, &capture.range_id).await?;
+    if recovered.range().manifest_digest() != capture.digest()? {
+        return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_manifest_digest_matches"));
+    }
+    Ok(recovered)
 }
 
 fn validate_shared_recovery_intent<'a>(

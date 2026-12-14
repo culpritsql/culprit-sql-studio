@@ -248,13 +248,10 @@ pub fn decide_row_lock_waits(input: &LockInput<'_>) -> Option<RowLockWaits> {
 
 pub struct RowLockWaitsDiagnosis {
     declaration: CheckDecl,
-    handle: fn(&culprit_model::workload::QueryStat) -> culprit_check_kit::statement_handle::Handle,
 }
 
 impl RowLockWaitsDiagnosis {
-    pub fn bind(
-        handle: fn(&culprit_model::workload::QueryStat) -> culprit_check_kit::statement_handle::Handle,
-    ) -> Self {
+    pub fn bind() -> Self {
         use culprit_model::resources::signal_id;
         let mut declaration =
             CheckDecl::new(CheckId::parse("row-lock-waits").expect("declared check ID"), Category::Queries);
@@ -265,7 +262,7 @@ impl RowLockWaitsDiagnosis {
                     p.signal(&culprit_model::MetricKey::from_static(signal_id::ROW_LOCK_AVG)).is_some()
                 })
             })];
-        Self { declaration, handle }
+        Self { declaration }
     }
 }
 
@@ -302,7 +299,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
             if lock_time_ms > 0.0 {
                 queries.push(LockQuery {
                     id: query.id.clone(),
-                    handle: (self.handle)(query),
+                    handle: scan.plan_rules().query_handle_of(query),
                     total_time_ms: query.total_time_ms,
                     lock_time_ms,
                     eligible: true,

@@ -459,7 +459,7 @@ fn focused_recovery_requires_the_original_page_dataset_and_exact_native_window()
     let (episode, source, capture, proof) = recorded_disappearance();
     assert!(source.observation.covers_request());
     assert!(source.focused_page_wait().is_some());
-    assert!(episode.accepts_recovery(&proof, &source, &capture, None));
+    assert!(episode.matches_recovery_header(&proof, &source, &capture, None));
     // A coordinator can disappear during the second check, leaving its one recorded point.
     let mut rechecked = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut rechecked.observation else { panic!() };
@@ -482,14 +482,14 @@ fn focused_recovery_requires_the_original_page_dataset_and_exact_native_window()
         assert!(snapshot.is_valid(), "{field}");
         assert!(!changed.observation.covers_request(), "{field}");
         assert!(changed.focused_page_wait().is_none(), "{field}");
-        assert!(!episode.accepts_recovery(&proof, &changed, &capture, None), "{field}");
+        assert!(!episode.matches_recovery_header(&proof, &changed, &capture, None), "{field}");
     }
 }
 
 #[test]
 fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete_inventory() {
     let (mut episode, source, capture, proof) = recorded_disappearance();
-    assert!(episode.accepts_recovery(&proof, &source, &capture, None));
+    assert!(episode.matches_recovery_header(&proof, &source, &capture, None));
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.recovery = Some(proof.clone());
     assert!(episode.is_valid());
@@ -505,7 +505,7 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
         };
         result.source = state;
         result.request = PageWaitRequestState::Unverified;
-        assert!(!episode.accepts_recovery(&proof, &changed, &capture, None));
+        assert!(!episode.matches_recovery_header(&proof, &changed, &capture, None));
     }
     let mut changed = source.clone();
     let SourceObservation::Snapshot {
@@ -517,7 +517,7 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
         panic!()
     };
     result.focus.participant_mut().epoch = "restarted".into();
-    assert!(!episode.accepts_recovery(&proof, &changed, &capture, None));
+    assert!(!episode.matches_recovery_header(&proof, &changed, &capture, None));
 }
 
 mod ancestry;

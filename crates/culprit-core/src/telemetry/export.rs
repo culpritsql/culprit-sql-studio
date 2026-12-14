@@ -218,15 +218,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
     }
     match (&source.observation, &row.body) {
         (SourceObservation::Diagnostics(description), ObservationBody::DiagnosticRevision(revision)) => {
-            require_rule(revision.controller_version == description.controller_version, || {
-                locate_error!(invalid_page(), "telemetry.export.revision_controller_matches")
-            })?;
-            require_rule(revision.episode.scope.target.telemetry_id()? == source.target.telemetry_id()?, || {
-                locate_error!(invalid_page(), "telemetry.export.revision_target_matches")
-            })?;
-            require_rule(description.accepts_scope(&revision.episode.scope), || {
-                locate_error!(invalid_page(), "telemetry.export.revision_scope_matches")
-            })?;
+            description.validate_revision(&source.target, revision)?;
         }
         (SourceObservation::Diagnostics(_), _) | (_, ObservationBody::DiagnosticRevision(_)) => {
             return Err(locate_error!(invalid_page(), "telemetry.export.diagnostic_revision_matches_source_kind"));
@@ -242,7 +234,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
             require_rule(fact.is_current_request_work(), || {
                 locate_error!(invalid_page(), "telemetry.export.current_request_work_fact_kind")
             })?;
-            require_rule(fact.fits_current_request_work_source(source), || {
+            require_rule(row.fits_current_request_work_source(source), || {
                 locate_error!(invalid_page(), "telemetry.export.current_request_work_matches_source")
             })?;
         }
@@ -266,7 +258,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
             require_rule(fact.is_maintenance_progress_sample(), || {
                 locate_error!(invalid_page(), "telemetry.export.maintenance_progress_fact_kind")
             })?;
-            require_rule(fact.fits_maintenance_progress_source(source), || {
+            require_rule(row.maintenance_progress_fits(source), || {
                 locate_error!(invalid_page(), "telemetry.export.maintenance_progress_matches_source")
             })?;
         }

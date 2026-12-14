@@ -57,6 +57,28 @@ impl SettingsCatalog {
         })
     }
 
+    fn application_scope(self) -> Option<&'static str> {
+        match self.scope() {
+            MeasurementScope::Server => Some("server"),
+            MeasurementScope::Database => Some("database"),
+            _ => None,
+        }
+    }
+
+    /// Configuration changes need a single authoritative reading at the scope
+    /// that owns the option. Contradictions and unsupported values prove neither state.
+    pub(crate) fn switch(self, settings: &[Setting], name: &str) -> Option<bool> {
+        let mut matched = settings.iter().filter(|row| row.name.eq_ignore_ascii_case(name));
+        let option = matched.next()?;
+        if option.scope != self.application_scope()? || matched.next().is_some() {
+            return None;
+        }
+        if option.is_off() {
+            return Some(false);
+        }
+        matches!(option.value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes").then_some(true)
+    }
+
     /// The server catalog reports configured and effective values separately.
     /// Pool measurements have their own context and cannot act as ordinary settings.
     pub fn application(
@@ -67,11 +89,7 @@ impl SettingsCatalog {
         default_value: Option<&str>,
     ) -> Option<Setting> {
         let value = if self == Self::Server { effective? } else { configured? };
-        let scope = match self.scope() {
-            MeasurementScope::Server => "server",
-            MeasurementScope::Database => "database",
-            _ => return None,
-        };
+        let scope = self.application_scope()?;
         Some(Setting {
             name: if self == Self::QueryStore { format!("{QUERY_STORE_PREFIX}{name}") } else { name.to_owned() },
             value: value.to_owned(),
@@ -173,22 +191,8 @@ impl SettingRow {
     }
 }
 
-/// Configuration advice requires a single authoritative reading at database scope.
-/// Contradictory captures and unsupported values do not prove either state.
-pub(crate) fn database_option(settings: &[Setting], name: &str) -> Option<bool> {
-    let mut matched = settings.iter().filter(|row| row.name.eq_ignore_ascii_case(name));
-    let option = matched.next()?;
-    if option.scope != "database" || matched.next().is_some() {
-        return None;
-    }
-    if option.is_off() {
-        return Some(false);
-    }
-    matches!(option.value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes").then_some(true)
-}
-
 pub(crate) fn read_committed_snapshot(settings: &[Setting]) -> Option<bool> {
-    database_option(settings, "is_read_committed_snapshot_on")
+    SettingsCatalog::Database.switch(settings, "is_read_committed_snapshot_on")
 }
 
 /// A database-scoped read can return new settings on a newer server. Publish

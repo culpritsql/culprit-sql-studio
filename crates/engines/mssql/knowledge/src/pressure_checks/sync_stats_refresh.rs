@@ -98,8 +98,9 @@ fn sync_stats_case<'s>(scan: &Scan<'s>) -> Option<SyncStatsCase<'s>> {
     {
         return None;
     }
-    let async_off =
-        crate::catalog::settings::database_option(&snapshot.settings, "is_auto_update_stats_async_on") == Some(false);
+    let async_off = crate::catalog::settings::SettingsCatalog::Database
+        .switch(&snapshot.settings, "is_auto_update_stats_async_on")
+        == Some(false);
     let hourly = hours.map(|h| wait_ms / h);
     let severity = if async_off && hourly.is_some_and(|rate| rate >= HIGH_HOURLY_WAIT_MS) {
         Severity::High

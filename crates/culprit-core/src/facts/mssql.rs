@@ -8,7 +8,6 @@ use culprit_mssql::{
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 
 use culprit_model::{ActivityKey, identity::NativeIdentity};
-use culprit_protocol::NativeReadContext;
 
 mod logical_capture;
 pub(super) mod sharing;
@@ -175,13 +174,6 @@ impl culprit_mssql::facts::snapshot::SnapshotSample for crate::Observation {
 
 pub(crate) trait MssqlHostFact {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
-    fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
-    fn matches_current_request_work_snapshot(
-        &self,
-        profile: CurrentRequestWorkProfile,
-        context: &NativeReadContext,
-        result: &FocusedRequestResult,
-    ) -> bool;
 }
 
 impl MssqlHostFact for MssqlFact {
@@ -190,27 +182,6 @@ impl MssqlHostFact for MssqlFact {
             Self::SourceQuestion(question) => Some(SourceReadQuestion::Mssql(*question)),
             Self::ReadableSecondaryRecoveryScope => Some(SourceReadQuestion::ReadableSecondaryRecovery),
             _ => None,
-        }
-    }
-
-    fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
-        match self {
-            Self::CurrentRequestWork(point) => mssql_request_work_fits_source(point, source),
-            _ => false,
-        }
-    }
-
-    fn matches_current_request_work_snapshot(
-        &self,
-        profile: CurrentRequestWorkProfile,
-        context: &NativeReadContext,
-        result: &FocusedRequestResult,
-    ) -> bool {
-        match self {
-            Self::CurrentRequestWork(point) => {
-                profile == CurrentRequestWorkProfile::MssqlRequest && result.matches_work(context, point.as_ref())
-            }
-            _ => false,
         }
     }
 }

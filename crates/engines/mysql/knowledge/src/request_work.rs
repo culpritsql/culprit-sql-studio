@@ -150,17 +150,20 @@ pub fn guidance<'a>(
     guidance
 }
 
-pub fn details(native: &MysqlCurrentRequestWork) -> RequestWorkDetails {
-    let mut explanation = vec![explain_counters(native), explain_stage(&native.stage)];
-    if matches!(&native.stage, MysqlStageObservation::Observed { event } if event.timer_wait_ps.is_none()) {
-        explanation.push(message!("view.current_request_work.stage.untimed"));
-    }
-    RequestWorkDetails {
-        title: None,
-        explanation: Message::paragraph(explanation).into(),
-        metrics: metrics(native),
-        investigation: message!("view.current_request_work.investigate").into(),
-        verify: message!("view.current_request_work.verify").into(),
+impl culprit_check_kit::request_work::ExplainRequestWork for MysqlCurrentRequestWorkObservation {
+    fn explain_request_work(&self) -> RequestWorkDetails {
+        let native = &self.work;
+        let mut explanation = vec![explain_counters(native), explain_stage(&native.stage)];
+        if matches!(&native.stage, MysqlStageObservation::Observed { event } if event.timer_wait_ps.is_none()) {
+            explanation.push(message!("view.current_request_work.stage.untimed"));
+        }
+        RequestWorkDetails {
+            title: None,
+            explanation: Message::paragraph(explanation).into(),
+            metrics: metrics(native),
+            investigation: message!("view.current_request_work.investigate").into(),
+            verify: message!("view.current_request_work.verify").into(),
+        }
     }
 }
 

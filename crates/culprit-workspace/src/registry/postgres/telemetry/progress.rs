@@ -115,7 +115,8 @@ mod tests {
         else {
             panic!()
         };
-        assert!(culprit_core::telemetry::postgres_copy_fits_source(point, &descriptor));
+        assert!(point.is_valid());
+        records[0].validate_retained_native_row(&descriptor).unwrap();
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(source.query_count(), reads, "paging/finish/close do not reacquire the source");

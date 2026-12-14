@@ -2,7 +2,9 @@
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, Verdict, Wording, Words, evidence::severity_for_workload_time, workload_family::SampleSplit,
+    ScoreBasis, Verdict, Wording, Words,
+    evidence::severity_for_workload_time,
+    workload_family::{FamilyPolicy, SampleSplit},
 };
 use culprit_model::finding::{
     Actionability, ApplicationAdvice, Category, Confidence, ElapsedTimeExplanation, QueryRef, StatementQuote, Subject,
@@ -18,21 +20,13 @@ pub fn declaration(id: CheckId) -> CheckDecl {
     declaration
 }
 
-#[derive(Clone, Copy)]
-pub struct StatementPolicy {
-    pub sample_split: fn(&str) -> Option<SampleSplit>,
-    pub statement_body: fn(&str) -> &str,
-    pub statement_handle: fn(&str) -> String,
-    pub parameterize_database: fn(&Wording<'_>) -> Option<culprit_model::SuggestedSql>,
-}
-
 pub struct QueryFamilyDiagnosis {
     declaration: CheckDecl,
-    policy: StatementPolicy,
+    policy: FamilyPolicy,
 }
 
 impl QueryFamilyDiagnosis {
-    pub fn new(id: CheckId, policy: StatementPolicy) -> Self {
+    pub fn new(id: CheckId, policy: FamilyPolicy) -> Self {
         Self { declaration: declaration(id), policy }
     }
 }
@@ -181,9 +175,9 @@ fn query_family_cases<'a>(scan: &Scan<'a>, sample_split: fn(&str) -> Option<Samp
 
     out
 }
-fn copies_words(wording: &Wording<'_>, copies: &Copies<'_>, policy: StatementPolicy) -> Words {
+fn copies_words(wording: &Wording<'_>, copies: &Copies<'_>, policy: FamilyPolicy) -> Words {
     let Copies { family, differ, inferred, share, .. } = copies;
-    let handle = (policy.statement_handle)((policy.statement_body)(&family.sample));
+    let handle = wording.statement_handle_of((policy.statement_body)(&family.sample)).words();
     let variants = format::count(family.variants);
     let title = match differ {
         Differ::Declarations(_) => {

@@ -28,7 +28,7 @@ check!(
 );
 
 pub(crate) fn bind() -> RowLockWaitsDiagnosis {
-    RowLockWaitsDiagnosis::bind(crate::analysis::support::query_handle_of)
+    RowLockWaitsDiagnosis::bind()
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {

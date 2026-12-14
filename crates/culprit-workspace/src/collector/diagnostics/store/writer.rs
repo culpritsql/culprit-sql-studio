@@ -266,14 +266,10 @@ impl Files {
                 None
             };
         let original_frame = paired_original.as_ref().map(DiagnosticInput::activity_frame).transpose()?;
-        let original_rows = current
-            .rows
-            .iter()
-            .map(|row| DiagnosticOriginalRow { reference: &row.reference, record: &row.row.record })
-            .collect::<Vec<_>>();
+        let mut recovery_frame = None;
         let original_source = if diagnostic_original_source_kind(&current.source).is_some() {
             Some(
-                DiagnosticOriginalEvidence::new(&current.source, &current.parent, &original_rows)?
+                DiagnosticOriginalEvidence::new(&current.source, &current.parent, &current.original_rows())?
                     .with_replication_history(current.checkpoint.as_ref(), &current.replication_predecessors)?
                     .with_counter_predecessors(&current.counter_predecessors)?,
             )
@@ -378,21 +374,22 @@ impl Files {
                 && prior.is_none_or(|episode| episode.lifecycle != DiagnosticLifecycle::Resolved)
             {
                 let proof = revision.episode.recovery.as_ref().ok_or_else(|| locate_error!(integrity()))?;
-                if !revision.episode.accepts_recovery(proof, &current.source, &current.parent, intent) {
-                    return Err(locate_error!(integrity()));
-                }
-                if matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. })
-                    && current.rows.iter().any(|row| {
-                        matches!(&row.row.record, TelemetryRecord::Activity(observation)
-                            if Some(&observation.key) == revision.episode.signal.activity_key())
-                    })
-                {
-                    return Err(locate_error!(integrity()));
-                }
-                if matches!(revision.episode.signal, DiagnosticSignal::OriginalObservation { .. })
-                    && original_source.as_ref().and_then(|original| original.recovery_proof(&revision.episode)).as_ref()
-                        != Some(proof)
-                {
+                let episode = &revision.episode;
+                let verified = if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {
+                    intent.is_none_or(|intent| intent.shared_owner.is_none())
+                        && original_source.as_ref().and_then(|original| original.recovery_proof(episode)).as_ref()
+                            == Some(proof)
+                } else if matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) {
+                    if recovery_frame.is_none() {
+                        recovery_frame = Some(current.activity_frame()?);
+                    }
+                    proof.capture() == &current.parent
+                        && intent.is_none()
+                        && recovery_frame.as_ref().is_some_and(|frame| episode.accepts_activity_recovery(proof, frame))
+                } else {
+                    episode.matches_recovery_header(proof, &current.source, &current.parent, intent)
+                };
+                if !verified {
                     return Err(locate_error!(integrity()));
                 }
                 if let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof {

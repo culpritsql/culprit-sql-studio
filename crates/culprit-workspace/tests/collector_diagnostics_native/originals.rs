@@ -249,7 +249,7 @@ fn only_an_explicit_complete_same_native_cleanup_boundary_negative_resolves_and_
     assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(revision.episode.first, first.checkpoint.episodes[0].first);
     assert_eq!(revision.episode.analysis, DiagnosticAnalysisStatus::Pending);
-    assert!(revision.episode.accepts_recovery(
+    assert!(revision.episode.matches_recovery_header(
         revision.episode.recovery.as_ref().unwrap(),
         &next,
         &recovered.checkpoint.input,
@@ -896,7 +896,7 @@ fn materialization_recovers_only_when_the_same_monitored_view_meets_its_deadline
         if let Some(resolved) = resolved {
             let proof = resolved.recovery.as_ref().unwrap();
             assert_eq!(proof.observation().unwrap().native_key, rows[0].native_identity());
-            assert!(resolved.accepts_recovery(proof, &later, proof.capture(), None));
+            assert!(resolved.matches_recovery_header(proof, &later, proof.capture(), None));
             let mut unverified = resolved.clone();
             unverified.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: proof.capture().clone() });
             assert!(!unverified.is_valid());

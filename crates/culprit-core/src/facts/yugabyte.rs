@@ -3,7 +3,6 @@
 use culprit_yugabyte_knowledge::evidence::YsqlTerminationObservation;
 
 use culprit_model::identity::NativeIdentity;
-use culprit_protocol::NativeReadContext;
 
 use crate::facts::EngineFact;
 use crate::telemetry::*;
@@ -23,9 +22,6 @@ impl ObservationBody {
 // The shared host owns the authenticated description and retained row population.
 pub(super) trait YugabyteEnvelope {
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
-    fn fits_maintenance_progress_source(&self, source: &CollectionDescription) -> bool;
-    fn matches_maintenance_progress_snapshot(&self, context: &NativeReadContext, result: &FocusedRequestResult)
-    -> bool;
     fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity));
     fn maintenance_statement(&self) -> Option<&NativeIdentity>;
     fn maintenance_progress_entry(
@@ -43,26 +39,6 @@ impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
                 &source.source,
                 source.observation.snapshot().map(|snapshot| snapshot.observed_until.as_str()),
             ),
-            _ => false,
-        }
-    }
-
-    fn fits_maintenance_progress_source(&self, source: &CollectionDescription) -> bool {
-        match self {
-            Self::MaintenanceProgress(point) => {
-                maintenance_fits_source(source, |context, result| yugabyte_maintenance_matches(point, context, result))
-            }
-            _ => false,
-        }
-    }
-
-    fn matches_maintenance_progress_snapshot(
-        &self,
-        context: &NativeReadContext,
-        result: &FocusedRequestResult,
-    ) -> bool {
-        match self {
-            Self::MaintenanceProgress(point) => yugabyte_maintenance_matches(point, context, result),
             _ => false,
         }
     }

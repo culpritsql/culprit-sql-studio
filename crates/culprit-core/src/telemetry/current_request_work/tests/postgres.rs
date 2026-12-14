@@ -4,7 +4,7 @@ use super::{
     NativeIdentity, SourceObservation, SourcePartition, TelemetryRecord, focus, snapshot, source,
 };
 use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::{FocusedSnapshotHeader, SnapshotCaptureHeader, bind_postgres_copy, postgres_copy_fits_source};
+use crate::telemetry::{FocusedSnapshotHeader, SnapshotCaptureHeader, bind_postgres_copy};
 use culprit_model::plan::PayloadUnavailable;
 use culprit_postgres_knowledge::request_work::{
     PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, copy::PostgresCopyWorkObservation,
@@ -191,7 +191,7 @@ fn the_authenticated_profile_remains_required_even_when_the_native_body_is_missi
     };
     *profile = Some(CurrentRequestWorkProfile::MysqlStatementEvent);
     assert!(!wrong.partition_is_consistent());
-    assert!(!postgres_copy_fits_source(pg_row(&input), &wrong));
+    assert!(!input.observations[0].fits_current_request_work_source(&wrong));
     input.observations.clear();
     assert!(input.is_valid_read(false));
     input.profile = CurrentRequestWorkProfile::MysqlStatementEvent;
