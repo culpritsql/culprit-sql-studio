@@ -14,7 +14,7 @@ use culprit_mysql_knowledge::{
             live::{LiveReply, live_rows},
             pressure,
         },
-        capture::progress::{bounded, interactive},
+        capture::progress::{MAX_SOURCE_QUERIES, bounded, interactive},
         session::SessionHost,
     },
     request_work::MysqlProgress,
@@ -23,7 +23,7 @@ use culprit_protocol::CollectionBudget;
 use std::{sync::Arc, time::Duration};
 
 /// Interactive acquisition can request one native plan within the observed event bracket.
-pub(crate) const MAX_LIVE_QUERIES: u32 = 25;
+pub(crate) const MAX_LIVE_QUERIES: u32 = MAX_SOURCE_QUERIES + 1;
 
 pub(crate) fn live_budget(requested: &CollectionBudget) -> CollectionBudget {
     bounded(requested, MAX_LIVE_QUERIES)
@@ -91,7 +91,9 @@ mod tests {
         assert_eq!(live.page_rows, 1);
         assert_eq!(live.statement_timeout_ms, 1_000);
         assert_eq!(live.total_timeout_ms, 5_000);
-        assert_eq!(bounded_budget(&limits), CollectionBudget { max_queries: 24, ..live });
+        let recorded = bounded_budget(&limits);
+        assert_eq!(recorded, CollectionBudget { max_queries: 24, ..live });
+        assert_eq!(live_budget(&recorded), recorded);
     }
 
     #[tokio::test]
