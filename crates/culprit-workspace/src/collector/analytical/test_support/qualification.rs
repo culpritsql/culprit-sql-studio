@@ -48,6 +48,7 @@ pub struct QualificationFixture {
 #[derive(Default)]
 struct FixtureState {
     opens: AtomicUsize,
+    finishes: AtomicUsize,
     assessments: AtomicUsize,
     closed: AtomicBool,
 }
@@ -123,10 +124,16 @@ impl QualificationFixture {
     pub fn closed(&self) -> bool {
         self.state.closed.load(Ordering::SeqCst)
     }
+    pub fn finishes(&self) -> usize {
+        self.state.finishes.load(Ordering::SeqCst)
+    }
     pub fn telemetry_source(&self) -> Box<dyn TelemetrySource> {
+        Box::new(self.reader())
+    }
+    pub fn reader(&self) -> impl TelemetrySource + use<> {
         self.state.opens.fetch_add(1, Ordering::SeqCst);
         self.state.closed.store(false, Ordering::SeqCst);
-        Box::new(FixtureRead { fixture: self.clone(), rows: Some(self.records.clone()), queries: 0 })
+        FixtureRead { fixture: self.clone(), rows: Some(self.records.clone()), queries: 0 }
     }
     /// Exact controlled native artifact meaning; neither elapsed time nor a returned-row ceiling grants approval.
     pub fn verifies(&self, receipt: &RecipeCostReceipt, source: &CollectionDescription, row: &ExportedRecord) -> bool {
@@ -211,6 +218,7 @@ impl TelemetrySource for FixtureRead {
         Ok(CollectionRead::Page { records: self.rows.take().unwrap(), next_cursor: None })
     }
     async fn finish(&mut self) -> Result<SourceCompletion> {
+        self.fixture.state.finishes.fetch_add(1, Ordering::SeqCst);
         Ok(SourceCompletion::Verified)
     }
     async fn close(&mut self) -> SourceShutdown {
