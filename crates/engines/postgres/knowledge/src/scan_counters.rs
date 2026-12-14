@@ -31,7 +31,7 @@ pub fn standby_conflicts_query() -> String {
 pub fn checksum_query(version: u32) -> Option<String> {
     (version >= 120_000).then(|| {
         format!(
-            "SELECT checksum_failures::float8 AS count, {} AS since, {} AS last_at
+            "SELECT checksum_failures::text AS count, {} AS since, {} AS last_at
  FROM pg_stat_database
  WHERE datname = current_database() AND checksum_failures IS NOT NULL",
             iso("stats_reset"),
@@ -40,16 +40,21 @@ pub fn checksum_query(version: u32) -> Option<String> {
     })
 }
 
+fn column<'a>(row: &'a impl NativeRow, alias: &str) -> Result<Option<&'a str>> {
+    row.value(alias).ok_or_else(|| CollectionStop::InvalidPage.error())
+}
+
+fn timestamp(row: &impl NativeRow, alias: &str) -> Result<Option<UtcInstant>> {
+    column(row, alias)?.map(UtcInstant::parse).transpose()
+}
+
 pub fn archive_row(row: &impl NativeRow) -> Result<ArchiveCounters> {
-    let invalid = || CollectionStop::InvalidPage.error();
-    let value = |alias| row.value(alias).ok_or_else(invalid);
-    let at = |alias| value(alias)?.map(UtcInstant::parse).transpose();
     Ok(ArchiveCounters {
-        archived_count: value("archived_count")?.map(Counter::parse).transpose()?,
-        failed_count: value("failed_count")?.map(Counter::parse).transpose()?,
-        stats_reset: at("stats_reset")?,
-        last_archived_time: at("last_archived_time")?,
-        last_failed_time: at("last_failed_time")?,
+        archived_count: column(row, "archived_count")?.map(Counter::parse).transpose()?,
+        failed_count: column(row, "failed_count")?.map(Counter::parse).transpose()?,
+        stats_reset: timestamp(row, "stats_reset")?,
+        last_archived_time: timestamp(row, "last_archived_time")?,
+        last_failed_time: timestamp(row, "last_failed_time")?,
     })
 }
 
@@ -70,7 +75,7 @@ fn number(row: &impl NativeRow, alias: &str) -> Option<f64> {
 }
 
 fn database_counter(
-    row: &impl NativeRow,
+    since: Option<&str>,
     kind: Kind,
     subject: &str,
     count: f64,
@@ -81,7 +86,7 @@ fn database_counter(
         subject: subject.into(),
         scope: FileScope::Database,
         count,
-        since: row.value("since").flatten().map(str::to_owned),
+        since: since.map(str::to_owned),
         last_event_at: last_event_at.map(str::to_owned),
         before: None,
     }
@@ -92,7 +97,7 @@ pub fn subscription_failures(row: &impl NativeRow) -> impl Iterator<Item = Opera
         .into_iter()
         .filter_map(|(kind, alias)| {
             Some(database_counter(
-                row,
+                row.value("since").flatten(),
                 kind,
                 row.value("subname").flatten().unwrap_or_default(),
                 number(row, alias)?,
@@ -102,10 +107,20 @@ pub fn subscription_failures(row: &impl NativeRow) -> impl Iterator<Item = Opera
 }
 
 pub fn standby_conflicts(row: &impl NativeRow, database: &str) -> Option<OperationalCounter> {
-    Some(database_counter(row, Kind::StandbyConflicts, database, number(row, "count")?, None))
+    Some(database_counter(row.value("since").flatten(), Kind::StandbyConflicts, database, number(row, "count")?, None))
 }
 
-pub fn checksum_failures(row: &impl NativeRow, database: &str) -> Option<OperationalCounter> {
-    let count = number(row, "count").filter(|count| *count > 0.0)?;
-    Some(database_counter(row, Kind::ChecksumFailures, database, count, row.value("last_at").flatten()))
+pub fn checksum_failures(row: &impl NativeRow, database: &str) -> Result<OperationalCounter> {
+    let count = column(row, "count")?
+        .map(Counter::parse)
+        .transpose()?
+        .and_then(Counter::exact_count)
+        .ok_or_else(|| CollectionStop::InvalidPage.error())?;
+    Ok(database_counter(
+        timestamp(row, "since")?.as_deref(),
+        Kind::ChecksumFailures,
+        database,
+        count as f64,
+        timestamp(row, "last_at")?.as_deref(),
+    ))
 }
