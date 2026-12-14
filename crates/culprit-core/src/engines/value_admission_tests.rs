@@ -216,15 +216,19 @@ mod fixtures {
         );
         let roster = sqlite_only();
         let refusal = roster.resolve(&culprit_portable_roster::engine_ids::POSTGRES).unwrap_err();
-        assert_eq!(roster.admit_value(&observation), Err(ValueAdmissionError::Refused(refusal.clone())));
+        assert_eq!(roster.admit_value(&observation), Err(ValueAdmissionError::Refused(refusal)));
 
         let mut snapshot: Snapshot = serde_json::from_str(fixture!("sqlite-demo")).unwrap();
         snapshot.observations.push(observation.clone());
-        assert_eq!(ResolvedSnapshot::resolve(&snapshot, &roster).err(), Some(refusal.clone()));
+        assert_eq!(ResolvedSnapshot::check_structure(&snapshot), Err(EngineRefusal::InvalidSource));
 
         let mut report: Report = serde_json::from_str(fixture!("sqlite-demo.report")).unwrap();
         report.snapshot.observations.push(observation);
-        assert_eq!(crate::ResolvedReport::resolve(&report, &roster).err(), Some(refusal));
+        // A foreign native value contradicts the enclosing scan even when its engine is installed.
+        for installed in [&roster, &culprit_portable_roster::builtin_roster()] {
+            assert_eq!(ResolvedSnapshot::resolve(&snapshot, installed).err(), Some(EngineRefusal::InvalidSource));
+            assert_eq!(crate::ResolvedReport::resolve(&report, installed).err(), Some(EngineRefusal::InvalidSource));
+        }
     }
 
     #[test]
@@ -476,7 +480,14 @@ mod fixtures {
 
         let mut historical = sqlite;
         historical.workload.as_mut().unwrap().history_inputs.push(mysql_baseline.clone());
-        assert_eq!(roster.admit_value(&historical), expected, "workload history scan database");
+        assert_eq!(roster.admit_value(&mysql_baseline), expected, "independent baseline");
+        for installed in [&roster, &culprit_portable_roster::builtin_roster()] {
+            assert_eq!(
+                installed.admit_value(&historical),
+                Err(ValueAdmissionError::InvalidValue),
+                "workload history scan database"
+            );
+        }
 
         let mut report: Report = serde_json::from_str(fixture!("sqlite-demo.report")).unwrap();
         assert_eq!(roster.admit_value(&report), Ok(()));

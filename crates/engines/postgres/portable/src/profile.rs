@@ -512,12 +512,16 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
 
 #[cfg(feature = "native-profile")]
 static CONSTRAINT_GUIDANCE: culprit_model::profile::ConstraintGuidance = culprit_model::profile::ConstraintGuidance {
+    server_planner_setting: Some(crate::CONSTRAINT_EXCLUSION),
     title: catalog_key!("check.untrusted_constraint.title.not_valid"),
     title_many: catalog_key!("check.untrusted_constraint.title.not_valid_many"),
     summary: |context| {
         if context.inheritance_child {
             catalog_key!("check.untrusted_constraint.summary.planner_child")
-        } else if context.exclusion_on {
+        } else if context
+            .planner_value
+            .is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+        {
             catalog_key!("check.untrusted_constraint.summary.planner_on")
         } else {
             catalog_key!("check.untrusted_constraint.summary.data_only")
@@ -582,7 +586,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     statement_digests_reset_with_table_counters: false,
     per_node_index_usage_resets: false,
     counter_reset_basis: CounterResetBasis::CompareWithServerStart,
-    unknown_counter_start_key,
+    counter_start_override: |_| None,
     many_keys_phrase: family::many_keys_phrase,
     bulk_insert_phrase: family::BULK_INSERT_PHRASE,
     sequence_allocation_advice: family::sequence_allocation_advice,
@@ -816,10 +820,6 @@ fn table_ddl_generated_column_clauses(nullable: bool, default: Option<&str>) -> 
 
 fn mutating_function(_: &str) -> bool {
     false
-}
-
-fn unknown_counter_start_key(_: ServerPolicyInput<'_>) -> Option<&'static str> {
-    None
 }
 
 fn leading_wildcard_wording(named: bool, column: &str) -> Message {

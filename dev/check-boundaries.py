@@ -225,6 +225,15 @@ def adapter_features(graph):
     return result
 
 
+def verify_runtime_features(package):
+    # External crates can activate Tokio features beyond the workspace's direct requests.
+    for line in tree_output(package, ALL_FEATURES, "{p}|{f}", "all"):
+        identity, _, enabled = line.partition("|")
+        if identity.split()[:1] == ["tokio"]:
+            for feature in sorted(feature_names(enabled) & {"net", "rt-multi-thread", "process"}):
+                raise RuntimeError(f"{package} enables tokio/{feature} through its resolved dependencies")
+
+
 def verify_read_features(package, features=None, *, target=None, graph=None):
     if graph is None:
         graph = tree_output(package, features, "{p}|{f}", target)
@@ -445,6 +454,22 @@ FEATURE_OWNED_DEPENDENCIES = {
 }
 
 
+def notification_selections():
+    yield "notify", {"culprit-notify"}
+    for sink in sorted(NOTIFICATIONS - {"culprit-notify"}):
+        yield sink.removeprefix("culprit-"), {"culprit-notify", sink}
+    yield "notify-all", NOTIFICATIONS
+
+
+def verify_notification_selection(selected, actual, expected):
+    stores = {STORE_REGISTRY, "culprit-warehouse", "culprit-synthesis"} | STORES | RECOVERY
+    if leaked := actual & stores:
+        raise RuntimeError(f"culprit-workspace {selected} includes unrequested storage: {sorted(leaked)}")
+    adapters = {name for name in actual if name == "culprit-notify" or name.startswith("culprit-notify-")}
+    if adapters != expected:
+        raise RuntimeError(f"culprit-workspace {selected} notification adapters {sorted(adapters)}, expected {sorted(expected)}")
+
+
 def verify_feature_dependencies(workspace):
     for package, rules in FEATURE_OWNED_DEPENDENCIES.items():
         if package not in workspace.packages:
@@ -458,13 +483,10 @@ def verify_feature_dependencies(workspace):
                 if owner not in enabled and (leaked := dependencies & direct.keys()):
                     raise RuntimeError(f"{package} {selected} directly requests {sorted(leaked)} without {owner}")
 
-    package = "culprit-workspace"
-    if package in workspace.packages:
-        stores = {STORE_REGISTRY, "culprit-warehouse", "culprit-synthesis"} | STORES | RECOVERY
-        for feature in workspace.all_features(package):
-            if feature == "notify" or feature.startswith("notify-"):
-                for selected in ((feature,), ("default", feature)):
-                    workspace.reject_dependencies(package, selected, stores)
+    if "culprit-workspace" in workspace.packages and "notify" in workspace.all_features("culprit-workspace"):
+        for feature, expected in notification_selections():
+            for selected in ((feature,), ("default", feature)):
+                verify_notification_selection(selected, workspace.closure(selected).keys(), expected)
 
 
 def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
@@ -533,6 +555,10 @@ def verify_final_graphs(root=ROOT):
         verify(package, "", {"culprit-core"}, target="all")
         verify_read_features(package, "", target="all")
     verify_warehouse_compositions(workspace_guard)
+    for package in workspace_guard["RUNTIME_CONSUMERS"]:
+        verify_runtime_features(package)
+    for feature, expected in notification_selections():
+        verify_notification_selection(feature, dependencies("culprit-workspace", feature), expected)
     for _, package, allowed, consumers in knowledge_rules:
         for features, target in FINAL_SELECTIONS:
             verify(package, features, KNOWLEDGE_IO | {"culprit-core"}, target=target, allowed_workspace=allowed)
@@ -3004,7 +3030,7 @@ PORTABLE_STD_TYPES = {"Option": "option", "String": "string", "Vec": "vec", "Res
 # Direct record, callback and accessor types on the Profile. Concrete aliases are followed below.
 PROFILE_SURFACE_TYPES = {
     "Ability", "AdviceFragment", "AdviceFragmentSet", "AdviceRelation", "AdviceSql", "AdviceSyntax", "CatalogKey", "CheckSupport", "CleanupEvidence", "Connect", "ConnectionChurnSpec",
-    "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "CoverageInput", "DateCastIndexUse",
+    "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "CounterStartOverride", "CoverageInput", "DateCastIndexUse",
     "Dialect", "EngineAbilities", "EngineId", "DatabaseProduct", "SqlSyntax",
     "EvidencePresentation", "Fix", "FileKind", "IndexState", "IndexWriteAccounting", "LockHistory",
     "LeadingWildcardAdvice", "MeasurementScope", "Message", "NonSargableAdviceInput", "OnlineIndexDdlKind",

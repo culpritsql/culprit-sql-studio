@@ -462,6 +462,7 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
 
 #[cfg(feature = "native-profile")]
 static CONSTRAINT_GUIDANCE: culprit_model::profile::ConstraintGuidance = culprit_model::profile::ConstraintGuidance {
+    server_planner_setting: None,
     title: catalog_key!("check.untrusted_constraint.title.untrusted"),
     title_many: catalog_key!("check.untrusted_constraint.title.untrusted_many"),
     summary: |_| catalog_key!("check.untrusted_constraint.summary.nocheck"),
@@ -524,7 +525,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     statement_digests_reset_with_table_counters: false,
     per_node_index_usage_resets: false,
     counter_reset_basis: CounterResetBasis::ServerRestart,
-    unknown_counter_start_key: no_counter_start_key,
+    counter_start_override: |_| None,
     many_keys_phrase,
     bulk_insert_phrase: TextSpec { key: catalog_key!("queries.bulk_insert.mssql"), args: &[] },
     sequence_allocation_advice,
@@ -648,10 +649,6 @@ fn no_database_setting(
 }
 
 fn no_fk_type_affinity(_: &str) -> Option<&'static str> {
-    None
-}
-
-fn no_counter_start_key(_: ServerPolicyInput<'_>) -> Option<&'static str> {
     None
 }
 

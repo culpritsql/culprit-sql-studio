@@ -347,6 +347,13 @@ impl Setting {
         matches!(self.value.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no")
     }
 
+    /// A server-wide measurement requires one unambiguous server setting.
+    pub fn unique_server<'a>(settings: &'a [Self], name: &str) -> Option<&'a Self> {
+        let mut candidates = settings.iter().filter(|s| s.name.eq_ignore_ascii_case(name));
+        let setting = candidates.next()?;
+        (candidates.next().is_none() && setting.scope.eq_ignore_ascii_case("server")).then_some(setting)
+    }
+
     /// Find a recorded setting by its case-insensitive name.
     pub fn named<'a>(settings: &'a [Self], name: &str) -> Option<&'a Self> {
         settings.iter().find(|setting| setting.name.eq_ignore_ascii_case(name))

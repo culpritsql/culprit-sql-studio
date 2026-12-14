@@ -192,7 +192,7 @@ fn connection_ratio_gaps_keep_their_exact_measurements_without_private_labels() 
 fn invalid_original_identity_is_withheld_with_a_stable_visible_gap_when_sharing() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: crate::SnapshotDraft =
-        serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
     let mut read = sample();
     read.observations[0].counters.identity.id.clear();
     assert!(!read.is_valid_read(false));
@@ -420,7 +420,7 @@ fn masking_collisions_withhold_the_carrier_without_overwriting_evidence_and_keep
             "{kind}"
         );
         let mut snapshot: crate::SnapshotDraft =
-            serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
         snapshot.pressure.get_or_insert_default().native.connection_outcomes = Some(read);
         snapshot.redaction_stamps = Some(stamps);
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();

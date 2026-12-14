@@ -168,23 +168,19 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
     snapshot.pressure.as_mut().unwrap().native.wait_counters = Some(Box::new(foreign));
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    assert_eq!(
-        crate::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
-        Some(culprit_model::EngineRefusal::UnknownEngine { tag: "postgres".into() }),
-    );
-    // The native namespace check still runs independently of the outer roster refusal.
-    assert!(explain_snapshot(&snapshot).is_err());
+    // A cross-engine read is structurally invalid even with both engines installed.
     let full_roster = culprit_portable_roster::builtin_roster();
-    let full_owner = full_roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    let mut baseline = snapshot.clone();
-    baseline.pressure.as_mut().unwrap().native.wait_counters = None;
-    let baseline = crate::analysis::analyze_admitted(baseline, &[], &full_roster, full_owner).unwrap();
-    let foreign_denied = crate::analysis::analyze_admitted(snapshot.clone(), &[], &full_roster, full_owner).unwrap();
-    assert!(foreign_denied.sections.wait_counters().is_none());
-    assert_eq!(
-        serde_json::to_value((&foreign_denied.snapshot.sources, &foreign_denied.snapshot.notes)).unwrap(),
-        serde_json::to_value((&baseline.snapshot.sources, &baseline.snapshot.notes)).unwrap(),
-    );
+    for installed in [&roster, &full_roster] {
+        let admitted = installed.require(&snapshot.server.engine).unwrap();
+        assert_eq!(
+            crate::ResolvedSnapshot::resolve(&snapshot, installed).err(),
+            Some(culprit_model::EngineRefusal::InvalidSource)
+        );
+        let error = crate::analysis::analyze_admitted(snapshot.clone(), &[], installed, admitted).unwrap_err();
+        let refusal = culprit_model::error::Error::from(culprit_model::EngineRefusal::InvalidSource);
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(refusal).unwrap());
+    }
+    assert!(explain_snapshot(&snapshot).is_err());
 
     let read = snapshot.pressure.as_mut().unwrap().native.wait_counters.as_mut().unwrap();
     let Some(ObservationReadContext::Native { context }) = read.context.as_mut() else { panic!() };

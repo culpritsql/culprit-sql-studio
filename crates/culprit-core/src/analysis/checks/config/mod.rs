@@ -22,7 +22,3 @@ pub(crate) fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Ve
     let Some(check) = crate::native_spec(source.engine()).configuration_check(source)? else { return Ok(Vec::new()) };
     context.evaluate(check.as_ref())
 }
-
-pub(crate) fn is_on(v: &str) -> bool {
-    matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
-}

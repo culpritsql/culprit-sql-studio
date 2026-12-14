@@ -11,17 +11,10 @@ pub const STATEMENT_POLICY: StatementPolicy =
 
 const WAL_COMPRESSION: &str = "wal_compression";
 
-/// A server-wide measurement requires one unambiguous server setting.
-pub(crate) fn server_setting<'a>(settings: &'a [Setting], name: &str) -> Option<&'a Setting> {
-    let mut candidates = settings.iter().filter(|s| s.name.eq_ignore_ascii_case(name));
-    let setting = candidates.next()?;
-    (candidates.next().is_none() && setting.scope.eq_ignore_ascii_case("server")).then_some(setting)
-}
-
 pub(crate) const IO_TIMING: &str = "track_io_timing";
 
 pub(crate) fn io_timing_disabled(settings: &[Setting]) -> bool {
-    server_setting(settings, IO_TIMING).is_some_and(Setting::is_off)
+    Setting::unique_server(settings, IO_TIMING).is_some_and(Setting::is_off)
 }
 
 pub(crate) fn timing_change(
@@ -32,7 +25,7 @@ pub(crate) fn timing_change(
 }
 
 fn image_compression(settings: &[Setting]) -> Option<ImageCompression> {
-    let setting = server_setting(settings, WAL_COMPRESSION)?;
+    let setting = Setting::unique_server(settings, WAL_COMPRESSION)?;
     if setting.is_off() {
         return Some(ImageCompression::Disabled { setting: WAL_COMPRESSION });
     }
@@ -70,7 +63,8 @@ const SCAN_NAMES: &[&str] = &[
     "log_lock_waits",
     "default_statistics_target",
 ];
-const ADVICE_NAMES: &[&str] = &[WAL_COMPRESSION, "constraint_exclusion", "max_slot_wal_keep_size"];
+const ADVICE_NAMES: &[&str] =
+    &[WAL_COMPRESSION, culprit_postgres_portable::CONSTRAINT_EXCLUSION, "max_slot_wal_keep_size"];
 const COLLECTION_NAMES: &[&str] = &[
     "max_parallel_workers_per_gather",
     "statement_timeout",

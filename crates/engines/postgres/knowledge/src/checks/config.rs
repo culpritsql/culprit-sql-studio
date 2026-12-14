@@ -433,7 +433,7 @@ pub struct Evictions {
 impl Evictions {
     /// `since`: the scan the count is read against (when it was taken, the rounds since, the days between).
     fn of(base: &SnapshotBase, rounds: culprit_model::Counter, since: Option<EvictionWindow<'_>>) -> Evictions {
-        let setting = crate::settings::server_setting(&base.fields().settings, "pg_stat_statements.max");
+        let setting = culprit_model::catalog::Setting::unique_server(&base.fields().settings, "pg_stat_statements.max");
         let positive_limit = |value: &str| value.trim().parse::<i32>().ok().filter(|n| *n > 0).map(f64::from);
         let max = setting.and_then(|s| positive_limit(&s.value));
         let default = setting.and_then(|s| s.default_value.as_deref()).and_then(positive_limit);

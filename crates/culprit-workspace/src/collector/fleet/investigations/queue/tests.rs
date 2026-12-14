@@ -473,6 +473,7 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
     let mut entries = harness.outbox.status(100, None).await.unwrap().entries;
     entries.sort_by_key(|entry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap());
     let mut analysis = None;
+    let mut archived_result = None;
     for entry in entries {
         if matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent, .. } if parent == &capture) {
             assert!(analysis.replace(entry).is_none());
@@ -483,23 +484,24 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
         let head = recovery.checkpoint_head().await.unwrap();
         let committed = stage_and_commit(&recovery, owner.fence(), head.as_deref(), &prepared).await.unwrap();
         harness.outbox.delivery().mark_archived(&committed).await.unwrap();
+        if entry.capture == capture.capture {
+            assert!(archived_result.replace(committed).is_none());
+        }
     }
     assert!(recovery.diagnostic_input_pending(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap());
     assert_eq!(
         harness.outbox.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         DiagnosticInputState::Consumed,
-        "durable consumption metadata can outlive an archived payload",
+        "native archival does not undo durable consumption",
     );
-    assert_eq!(
-        harness
-            .outbox
-            .diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
-            .await
-            .unwrap_err()
-            .detail,
-        Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)),
-        "archive acknowledgement already evicted the native payload before the derived archive acknowledgement",
+    let archived_result = archived_result.expect("the focused result reached the archive");
+    assert!(
+        !harness.outbox.delivery().evict(&archived_result).await.unwrap(),
+        "the pending investigation still pins its result"
     );
+    let result =
+        harness.outbox.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
+    assert_eq!(result.parent, capture);
     manager
         .reconcile(
             &harness.backend,
@@ -537,6 +539,17 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
         .unwrap();
     assert!(harness.journal.focused_intent(&job.key).await.unwrap().is_none());
     assert!(harness.outbox.investigation_parent_keys().await.unwrap().is_empty());
+    assert!(harness.outbox.delivery().evict(&archived_result).await.unwrap());
+    assert_eq!(
+        harness
+            .outbox
+            .diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
+            .await
+            .unwrap_err()
+            .detail,
+        Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)),
+        "after both acknowledgements the exact result can leave local storage",
+    );
 
     let heads = recovery.diagnostic_heads(None, 10).await.unwrap();
     assert_eq!(heads.heads.len(), 1);

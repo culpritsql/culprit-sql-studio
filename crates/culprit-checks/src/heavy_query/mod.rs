@@ -489,9 +489,8 @@ pub fn decide<'a>(
     };
     // Costed under the bar every step's share needs, yet not cheap because a step reads a whole table.
     let whole_scan = input
-        .map(|plan| plan.wire())
         .filter(|_| hot.is_none() && idle.is_none() && lookups.is_none() && !cheap_plan)
-        .and_then(|p| Some((p, whole_table_scan(p)?)));
+        .and_then(|p| Some((p, whole_table_scan(p.wire())?)));
     let wait = dominant_wait(q).filter(|_| idle.is_none());
     let mut severity = severity_for_statement_share(w, &[q], impact.share);
     let mut ranked_low = false;
@@ -566,7 +565,7 @@ pub fn decide<'a>(
             storage_reads: wait.as_ref().filter(|w| w.on == WaitOn::Storage).and(q.reads_per_execution()),
         },
         _ => match whole_scan {
-            Some((plan, node)) => Lead::WholeScan { plan, node },
+            Some((input, node)) => Lead::WholeScan { plan: input.wire(), node },
             None => Lead::Unexplained,
         },
     };

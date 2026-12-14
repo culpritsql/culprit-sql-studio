@@ -375,7 +375,6 @@ fn read_lines(
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::{Capability, i18n::Message, message, snapshot_options::SnapshotOptions};
 
     use super::*;
 
@@ -397,6 +396,8 @@ mod tests {
     #[cfg(feature = "sqlite")]
     #[tokio::test]
     async fn bounded_and_missing_logs_report_coverage_without_failing_collection() {
+        use culprit_model::{Capability, i18n::Message, message, snapshot_options::SnapshotOptions};
+
         let root = app("coverage");
         let database = root.join("db/production.sqlite3");
         let conn = rusqlite::Connection::open(&database).unwrap();

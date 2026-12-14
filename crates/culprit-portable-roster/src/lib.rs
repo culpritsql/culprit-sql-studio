@@ -226,7 +226,7 @@ mod tests {
                 "pg_roles",
                 "pg_extension",
             ],
-            functions: &["pg_options_to_table"],
+            functions: &["pg_options_to_table", "pg_stat_reset", "pg_stat_statements_reset"],
             ..common
         };
         let expected = [

@@ -4,18 +4,14 @@ use culprit_model::coverage::{SourceState, StateSourceCoverage};
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::plan::digest;
 use culprit_model::t;
-use culprit_mssql::resources::space::OperationalSpace;
-use culprit_mssql::resources::space::StoragePopulation;
+use culprit_mssql::operations::storage::OperationalSample;
+use culprit_mssql::resources::space::{OperationalSpace, SpaceReading, StoragePopulation};
 use culprit_mssql_portable::reports::storage::StorageEntry;
 use culprit_protocol::{CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition};
 
 fn read() -> StorageRead {
     let mut read = super::super::tests::read();
-    read.observations.truncate(1);
-    let row = &mut read.observations[0];
-    row.source = crate::source_id::LOG_CAPACITY.into();
-    row.key = "shared-tempdb-log".into();
-    let space = space_mut(&mut read);
+    let crate::ObservationBody::OperationalSpace(mut space) = read.observations.remove(0).body else { unreachable!() };
     space.population = StoragePopulation::SharedTempdbTransactionLog;
     space.kind = culprit_model::FileKind::Log;
     space.scope = culprit_model::resources::FileScope::Server;
@@ -24,11 +20,15 @@ fn read() -> StorageRead {
     space.used_bytes = Some("1".into());
     space.reuse_wait = Some("ACTIVE_TRANSACTION".into());
     space.parts.clear();
+    read.observations = vec![crate::Observation::allocation_sample(
+        crate::source_id::LOG_CAPACITY,
+        SpaceReading { key: "shared-tempdb-log".into(), space },
+    )];
     let owner = SharedResourceIdentity {
         engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("original-native-machine"),
-        native: NativeIdentity::new("original-native-instance"),
+        namespace: NativeIdentity::new("original-native-machine").qualified("kind", "sql-server-network-machine"),
+        native: NativeIdentity::new("original-native-instance").qualified("kind", "sql-server-instance"),
     };
     read.target = CollectionTarget::Shared(owner.clone());
     read.context = ObservationReadContext::Native {

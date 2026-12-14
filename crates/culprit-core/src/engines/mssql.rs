@@ -184,7 +184,10 @@ impl NativeEngineSpec for Mssql {
         let snapshot = source.wire();
         let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
         let config_cases = crate::analysis::config::query_store::query_store_contribution(snapshot, access)?;
-        let automatic_plan_correction = crate::analysis::tuning::automatic_plan_correction(snapshot)
+        let automatic_plan_correction = snapshot
+            .tuning
+            .as_ref()
+            .and_then(|advice| advice.automatic_plan_correction())
             .map(|enabled| culprit_check_kit::Contributed::new(origin, enabled));
         Ok(Some(culprit_check_kit::Contributions { config_cases, automatic_plan_correction, ..Default::default() }))
     }

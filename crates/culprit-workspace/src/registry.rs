@@ -24,7 +24,6 @@ use culprit_model::{
     t,
 };
 #[cfg(any(
-    test,
     feature = "mssql",
     feature = "postgres",
     feature = "yugabyte",
@@ -287,7 +286,6 @@ fn mssql_registration() -> Result<ProviderRegistration> {
 #[cfg(test)]
 mod tests {
     use culprit_model::EngineId;
-    use culprit_portable_roster::engine_ids;
     use culprit_protocol::connection::ConnectionSpec;
 
     use super::*;

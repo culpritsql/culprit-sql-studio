@@ -203,10 +203,26 @@ impl PlanPolicy {
         let Some(parts) = crate::sql::identifier_parts(object) else { return false };
         let schema = parts.len().checked_sub(2).and_then(|at| parts.get(at)).map(String::as_str);
         let catalog = (parts.len() >= 3).then(|| parts[0].as_str());
+        self.is_system_relation(catalog, schema, parts.last().map_or("", String::as_str))
+    }
+
+    /// The displayed object can omit the schema. Either the original names or
+    /// the display label can rule out advice on an engine-owned relation.
+    pub fn is_system_node(self, node: &crate::plan::PlanNode) -> bool {
+        node.names.relation.iter().chain(&node.names.partition_parent).any(|name| {
+            self.is_system_relation(
+                name.catalog.as_ref().map(crate::SqlIdent::as_str),
+                name.schema.as_ref().map(crate::SqlIdent::as_str),
+                name.relation.as_str(),
+            )
+        }) || node.object.as_deref().is_some_and(|object| self.is_system_object(object))
+    }
+
+    fn is_system_relation(self, catalog: Option<&str>, schema: Option<&str>, relation: &str) -> bool {
         [schema, catalog].into_iter().flatten().any(|name| {
             name.eq_ignore_ascii_case("information_schema")
                 || self.system_databases.iter().any(|entry| name.eq_ignore_ascii_case(entry))
-        }) || (self.plan.system_relation)(catalog, schema, parts.last().map_or("", String::as_str))
+        }) || (self.plan.system_relation)(catalog, schema, relation)
     }
 
     pub fn system_databases(self) -> &'static [&'static str] {

@@ -403,6 +403,7 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
 
 #[cfg(feature = "native-profile")]
 static CONSTRAINT_GUIDANCE: culprit_model::profile::ConstraintGuidance = culprit_model::profile::ConstraintGuidance {
+    server_planner_setting: None,
     title: catalog_key!("check.untrusted_constraint.title.deferred"),
     title_many: catalog_key!("check.untrusted_constraint.title.deferred_many"),
     summary: |_| catalog_key!("check.untrusted_constraint.summary.deferred"),
@@ -470,7 +471,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     statement_digests_reset_with_table_counters: false,
     per_node_index_usage_resets: true,
     counter_reset_basis: CounterResetBasis::AlwaysResetTimestamp,
-    unknown_counter_start_key,
+    counter_start_override,
     many_keys_phrase: family::many_keys_phrase,
     bulk_insert_phrase: family::BULK_INSERT_PHRASE,
     sequence_allocation_advice: family::sequence_allocation_advice,
@@ -637,8 +638,8 @@ fn mutating_function(name: &str) -> bool {
         )
 }
 
-fn unknown_counter_start_key(_: ServerPolicyInput<'_>) -> Option<&'static str> {
-    Some(key!("support.since.cluster_nodes"))
+fn counter_start_override(_: ServerPolicyInput<'_>) -> Option<culprit_model::CounterStartOverride> {
+    Some(culprit_model::CounterStartOverride::WhenDurationUnknown(catalog_key!("support.since.cluster_nodes")))
 }
 
 /// Parse the node, physical backend and start time that together identify a direct YSQL session. The same parser

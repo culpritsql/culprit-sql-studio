@@ -19,6 +19,7 @@ pub use profile::{PLAN_POLICY, PRIMARY_PRODUCT, PROFILE, TIMESCALE_FRESHNESS_OPT
 pub use timescale::{CHUNK_TABLE_KIND, PRESERVED_TABLE_KINDS, UNRESOLVED_TABLE_KIND};
 
 pub const ID: EngineId = EngineId::from_static("postgres");
+pub const CONSTRAINT_EXCLUSION: &str = "constraint_exclusion";
 
 #[cfg(test)]
 mod tests {

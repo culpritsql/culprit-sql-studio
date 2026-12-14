@@ -415,7 +415,7 @@ fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
         out.push(TuningFinding::HintFails(h));
     }
 
-    if let Some(plan) = tuning.automatic_tuning.iter().find(|o| o.name.eq_ignore_ascii_case("FORCE_LAST_GOOD_PLAN"))
+    if let Some(plan) = tuning.plan_correction_option()
         && let Some(actual_on) = input.correcting
     {
         let desired_on = plan.desired.eq_ignore_ascii_case("ON");
@@ -696,7 +696,7 @@ fn hint_fails_words(h: &QueryHint, read_write: bool) -> Words {
 }
 
 fn correction_decision(severity: Severity, extra_score: f64) -> Decision<()> {
-    let mut d = tuning_decision("automatic-plan-correction", SubjectKind::Setting, "FORCE_LAST_GOOD_PLAN");
+    let mut d = tuning_decision("automatic-plan-correction", SubjectKind::Setting, TuningAdvice::PLAN_CORRECTION);
     d.evidence.impact.score = ScoreBasis::Explicit(base_score(severity) + extra_score);
     d
 }

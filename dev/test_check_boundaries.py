@@ -31,7 +31,7 @@ def check_wasm_catalog_types():
     target = BOUNDARIES.WASM_TARGET
     cargo = subprocess.run(
         ["cargo", "check", "--locked", "-p", "culprit-wasm", "--lib", "--no-default-features",
-         "--target", target, "--message-format=json"],
+         "--target", target, "--message-format=json-render-diagnostics"],
         cwd=root, check=True, stdout=subprocess.PIPE, text=True,
     )
     artifacts = [entry for line in cargo.stdout.splitlines()
@@ -733,8 +733,11 @@ class DependencyBoundaryTests(unittest.TestCase):
 
     def test_main_keeps_default_package_and_read_only_adapter_proofs_separate(self):
         calls = []
+        notifications = dict(BOUNDARIES.notification_selections())
         def graph(package, features=None, target=None, *, edges="normal,build"):
             calls.append((package, features))
+            if package == "culprit-workspace" and features in notifications:
+                return notifications[features]
             return {"culprit-collector"} if package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY and features is None else set()
         with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
                 patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
@@ -1086,16 +1089,33 @@ class FinalArchitectureTests(unittest.TestCase):
     def test_notification_selections_never_enable_analytical_delivery(self):
         for sink in ("notify", "notify-webhook", "notify-all"):
             with self.subTest(sink=sink):
-                workspace = self.fixture()
-                switches = {"notify": [], "notify-webhook": ["notify"], "notify-all": ["notify-webhook"]}
-                workspace.packages["culprit-workspace"] = {
-                    "features": switches,
-                    "dependencies": {"optional-store": {"optional": True, "package": "culprit-store-registry"}},
-                }
-                BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
-                switches[sink].append("dep:optional-store")
+                workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
+                manifest = workspace.packages["culprit-workspace"]
+                manifest["dependencies"]["optional-store"] = {"optional": True, "package": "culprit-store-registry"}
+                manifest["features"][sink].append("dep:optional-store")
                 with self.assertRaisesRegex(RuntimeError, r"notify.*culprit-store-registry"):
                     BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+
+    def test_transitive_runtime_features_are_checked_in_the_resolved_graph(self):
+        for feature in ("net", "rt-multi-thread", "process"):
+            graph = ["culprit-read v1|", "external v1|", "tokio v1|rt,time", f"tokio v1|{feature} (*)"]
+            with self.subTest(feature=feature), patch.object(BOUNDARIES, "tree_output", return_value=graph) as tree:
+                with self.assertRaisesRegex(RuntimeError, f"culprit-read.*tokio/{feature}"):
+                    BOUNDARIES.verify_runtime_features("culprit-read")
+                tree.assert_called_once_with("culprit-read", BOUNDARIES.ALL_FEATURES, "{p}|{f}", "all")
+
+    def test_each_notification_feature_selects_exactly_its_own_adapter(self):
+        workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
+        manifest = workspace.packages["culprit-workspace"]
+        for feature in ["notify", "notify-webhook", "notify-all"]:
+            with self.subTest(feature=feature):
+                old = manifest["features"][feature]
+                manifest["features"][feature] = (
+                    ["notify-slack"] if feature == "notify-all" else old + ["dep:culprit-notify-slack"]
+                )
+                with self.assertRaisesRegex(RuntimeError, r"notify.*adapter"):
+                    BOUNDARIES.verify_feature_dependencies(workspace)
+                manifest["features"][feature] = old
 
     def test_auxiliary_dependencies_require_the_feature_that_uses_them(self):
         for package, feature, dependency in (
@@ -4732,6 +4752,16 @@ class SecretBoundaryTests(unittest.TestCase):
             manifest.write('wipe={package="zeroize",version="1"}\n')
         self.wire.write_text("use wipe::Zeroizing as Buffer; type Bytes = Buffer<String>; struct Copy(Bytes);")
         with self.assertRaisesRegex(RuntimeError, "Copy.*retains Zeroizing"):
+            self.verify()
+
+    def test_function_pointer_parameter_names_do_not_hide_their_types(self):
+        self.wire.write_text(
+            "type Explain = fn(query_count: usize, query: &str, _: crate::Secret, crate::Secret) -> String;"
+            "#[derive(Debug)] struct Signature(Explain);"
+        )
+        self.verify()
+        self.wire.write_text("type Explain = fn(row: Option<crate::Missing>) -> String;")
+        with self.assertRaisesRegex(RuntimeError, r"unresolved Rust type .*Missing"):
             self.verify()
 
     def test_function_and_phantom_fields_only_mention_credential_types(self):

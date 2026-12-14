@@ -93,12 +93,11 @@ async fn materialize(
     expected: &CaptureIdentity,
 ) -> DiagnosticCaptureRef {
     let mut selected = None;
-    for _ in 0..count {
+    for turn in 1..=count {
         let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
-        let SynthesisTurn::Committed { primary, output, queue_retired } =
-            outbox.delivery().synthesize_pending(automatic, operation.handle(), ()).await.unwrap()
-        else {
-            panic!("the actual automatic turn must commit")
+        let result = outbox.delivery().synthesize_pending(automatic, operation.handle(), ()).await.unwrap();
+        let SynthesisTurn::Committed { primary, output, queue_retired } = result else {
+            panic!("automatic turn {turn} of {count} must commit, got {result:?}")
         };
         assert!(queue_retired);
         let manifest = outbox.verify(&output.capture.observation_id).await.unwrap();

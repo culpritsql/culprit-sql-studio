@@ -4,7 +4,7 @@ use crate::ChangeEvent;
 use culprit_checks::history::{HISTORY_SECONDS, ages, replica};
 use culprit_model::period::epoch;
 use culprit_model::{
-    Capability,
+    CounterStartOverride,
     error::Result,
     identity::{BaselinePurpose, BaselineReference, ScanReference},
 };
@@ -70,12 +70,10 @@ fn unique_references(inputs: Vec<ScanReference>) -> Vec<BaselineReference> {
 
 /// When the source cannot date enabling or resetting its counters, only observed continuity counts.
 fn uses_observed_counters(s: &Snapshot, engine: ResolvedEngine) -> bool {
-    culprit_model::ResolvedServer::open(&s.server, engine)
-        .ok()
-        .and_then(|server| server.product_descriptor())
-        .is_some_and(|product| product.has_userstat_index_counters)
-        && s.server.has(Capability::IndexUsage)
-        && !s.server.has(Capability::PerformanceSchema)
+    let Ok(server) = culprit_model::ResolvedServer::open(&s.server, engine) else { return false };
+    server.server_policy().is_ok_and(|policy| {
+        matches!(engine.spec().counter_start_override(policy), Some(CounterStartOverride::ObservedOnly(_)))
+    })
 }
 
 const USAGE_SCANS: usize = 10;

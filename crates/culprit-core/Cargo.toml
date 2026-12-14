@@ -1,20 +1,18 @@
 [package]
 name = "culprit-core"
-description = "Culprit's engine-neutral model: snapshots, plans, findings, and the Provider and Check contracts"
+description = "Native engine bindings, snapshot admission, analysis and report composition"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["locales"]
 test-support = ["culprit-evidence/test-support"]
-locales = ["culprit-model/locales"]
 native-plan-codecs = ["culprit-portable-roster/plan-codecs", "culprit-mssql/plan-codecs"]
 
 [dependencies]
 async-trait.workspace = true
-culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
+culprit-model = { path = "../culprit-model", default-features = false, features = ["locales", "native-profile"] }
 culprit-clickhouse-knowledge.workspace = true
 culprit-mssql.workspace = true
 culprit-mysql-knowledge.workspace = true

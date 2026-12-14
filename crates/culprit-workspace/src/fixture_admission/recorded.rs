@@ -143,6 +143,7 @@ originals! {
     page_wait_evidence_cases -> Vec<Capture>,
     runtime_fragment_with_missing_mean -> Capture,
     query_wait_fragment_evidence -> Capture,
+    saved_query_fragments -> (Capture, Capture),
     query_compilation_evidence -> Capture,
     replication_original -> Capture,
     request_memory_evidence_cases -> Vec<Capture>,
