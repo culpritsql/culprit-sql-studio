@@ -3,7 +3,6 @@
 
 pub(crate) use crate::{Finding, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::CheckInfo;
-pub(crate) use culprit_model::t;
 
 pub(crate) mod stale_stats;
 #[cfg(test)]

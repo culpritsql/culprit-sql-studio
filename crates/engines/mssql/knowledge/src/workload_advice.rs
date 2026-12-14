@@ -21,8 +21,9 @@ fn declaration(
     id: CheckId,
     role: FindingRole,
     requires: &'static [culprit_check_kit::evidence::Requirement],
+    text: fn() -> culprit_check_kit::CheckText,
 ) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Queries);
+    let mut declaration = CheckDecl::new(id, Category::Queries, text);
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration.capabilities = &[Capability::IntervalHistory];
     declaration.requires = requires;

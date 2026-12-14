@@ -1,8 +1,14 @@
 use super::*;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(culprit_model::CheckId::parse("duplicate-index").expect("declared check ID"), Category::Indexes);
+    let mut declaration = CheckDecl::new(
+        culprit_model::CheckId::parse("duplicate-index").expect("declared check ID"),
+        Category::Indexes,
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.duplicate_index.info.title"),
+            description: culprit_model::t!("check.duplicate_index.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().btree_duplicate_or_fk);
     declaration.index_advice = Some(culprit_model::finding::IndexAdviceRole::Cleanup);
     declaration.capabilities = &[Capability::TableStats];

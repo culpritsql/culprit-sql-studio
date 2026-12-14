@@ -18,7 +18,12 @@ use crate::evidence::{ClickHouseIncident, ClickHouseObservation, ClickHouseParts
 static OWNERS: &[EngineId] = &[culprit_clickhouse_portable::ID];
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse("clickhouse-health").expect("a valid check id"), Category::Maintenance);
+        CheckDecl::new(CheckId::parse("clickhouse-health").expect("a valid check id"), Category::Maintenance, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("provider.clickhouse.check"),
+                description: culprit_model::t!("provider.clickhouse.check_description"),
+            }
+        });
     declaration.applicability = Applicability::Engines(OWNERS);
     declaration.dashboard_slot = Some(DashboardSignalSlot::ColumnarHealth);
     // The host qualifies source coverage before publishing a negative assessment.

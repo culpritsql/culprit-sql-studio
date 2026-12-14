@@ -20,11 +20,11 @@ pub use investigations::{DiagnosticInvestigationEvent, DiagnosticInvestigationOu
 mod incident;
 pub use incident::{IncidentRecovery, NativeIncident};
 mod original;
-pub use original::RecoveryInventory;
+pub use original::{OriginalAcquisition, RecoveryInventory};
 mod report;
 pub use report::{DiagnosticReport, NativeAnswer};
 mod groups;
-pub use groups::{OriginalGroups, OriginalSpan};
+pub use groups::{OriginalGroups, OriginalSpan, OriginalState};
 mod history;
 pub use history::{
     EpisodeHistory, HistoryOf, RecoveryBasis, ReportOrigin, RevisionReport, RevisionSignal, TransitionViolation,

@@ -8,15 +8,11 @@ use culprit_model::{Result, finding::CheckInfo};
 use culprit_sqlite_knowledge::checks::diagnoses::{self, LOG_ERRORS, WAL};
 
 fn wal_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    WAL.info(engines.roster().engines(), diagnoses::wal_title(), diagnoses::wal_description())
+    WAL.info(engines.roster().engines())
 }
 
 fn logged_errors_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    LOG_ERRORS.info(
-        engines.roster().engines(),
-        diagnoses::logged_errors_title(),
-        diagnoses::logged_errors_description(),
-    )
+    LOG_ERRORS.info(engines.roster().engines())
 }
 
 check!(WalCheck: wal_info, kit = wal,

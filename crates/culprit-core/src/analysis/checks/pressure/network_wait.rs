@@ -5,16 +5,12 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::network_wait::NetworkWaitDiagnosis;
+use culprit_model::Result;
 use culprit_model::finding::CheckInfo;
 use culprit_model::waits::WaitClass;
-use culprit_model::{Result, t};
 
 pub fn network_wait_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::network_wait::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.network_wait.info.title"),
-        t!("check.network_wait.info.description"),
-    )
+    culprit_checks::network_wait::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

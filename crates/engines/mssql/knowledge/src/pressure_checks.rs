@@ -11,8 +11,8 @@ pub mod utilization;
 
 static OWNERS: &[EngineId] = &[culprit_mssql_portable::ID];
 
-pub(super) fn declaration(id: CheckId, category: Category) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, category);
+pub(super) fn declaration(id: CheckId, category: Category, text: fn() -> culprit_check_kit::CheckText) -> CheckDecl {
+    let mut declaration = CheckDecl::new(id, category, text);
     declaration.applicability = Applicability::Engines(OWNERS);
     declaration
 }

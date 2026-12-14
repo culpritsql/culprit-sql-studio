@@ -1,6 +1,6 @@
 //! Supply admitted statement and catalog evidence to the portable workload diagnosis.
 
-use super::{CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, t};
+use super::{CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
 use crate::{
@@ -10,6 +10,8 @@ use crate::{
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::heavy_query::{self as portable, HeavyDiagnosis, Observations, RewriteCatalog, StatementPlan};
 use culprit_checks::indexes::AdmittedCatalog;
+#[cfg(test)]
+use culprit_model::t;
 use culprit_model::{
     ReadUnit,
     engine_access::{CheckPlans, EngineAccess},
@@ -23,11 +25,7 @@ use portable::IdleKind;
 use portable::StatementKind;
 
 pub fn heavy_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::heavy_query::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.heavy_query.info.title"),
-        t!("check.heavy_query.info.description"),
-    )
+    culprit_checks::heavy_query::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

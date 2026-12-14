@@ -24,7 +24,13 @@ const RUNS: &str = key!("common.metric.runs");
 const BYTES: &str = key!("check.big_result.metric.bytes_per_run");
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(CheckId::parse("big-result").expect("declared check ID"), Category::Queries);
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("big-result").expect("declared check ID"), Category::Queries, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.big_result.info.title"),
+                description: culprit_model::t!("check.big_result.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().query_plans_or_regression);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration.requires = &[Requirement::Observed(|scan| {

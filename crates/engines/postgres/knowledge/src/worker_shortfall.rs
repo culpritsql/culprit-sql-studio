@@ -14,7 +14,10 @@ use culprit_model::{CheckId, Fix, Result, Severity, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let id = CheckId::parse("parallel-worker-shortfall").expect("declared check ID");
-    let mut declaration = CheckDecl::new(id, Category::Queries);
+    let mut declaration = CheckDecl::new(id, Category::Queries, || culprit_check_kit::CheckText {
+        title: culprit_model::t!("check.worker_shortfall.info.title"),
+        description: culprit_model::t!("check.worker_shortfall.info.description"),
+    });
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration.requires = &[Requirement::Observed(|scan| {
         let fields = scan.base().fields();

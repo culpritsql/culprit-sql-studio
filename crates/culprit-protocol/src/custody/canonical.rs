@@ -19,13 +19,14 @@ pub struct DiagnosticOriginalRow<'a, Row> {
 /// no declared row count. The caller still authenticates their manifest and stream lengths.
 pub struct DiagnosticOriginals<'a, Row: RetainedRecord> {
     source: &'a Row::Source,
+    input: &'a DiagnosticCaptureRef,
     rows: &'a [DiagnosticOriginalRow<'a, Row>],
 }
 
 impl<'a, Row: RetainedRecord> DiagnosticOriginals<'a, Row> {
     pub fn new(
         source: &'a Row::Source,
-        input: &DiagnosticCaptureRef,
+        input: &'a DiagnosticCaptureRef,
         rows: &'a [DiagnosticOriginalRow<'a, Row>],
     ) -> Result<Self> {
         let population = Row::declared_population(source);
@@ -53,7 +54,11 @@ impl<'a, Row: RetainedRecord> DiagnosticOriginals<'a, Row> {
                 CanonicalRecord::reconstruct(source, &input.capture, row.record)?,
             )?;
         }
-        Ok(Self { source, rows })
+        Ok(Self { source, input, rows })
+    }
+
+    pub fn input(&self) -> &'a DiagnosticCaptureRef {
+        self.input
     }
 
     pub fn source(&self) -> &'a Row::Source {

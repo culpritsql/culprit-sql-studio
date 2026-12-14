@@ -118,7 +118,13 @@ impl WarningEvidence {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut decl = CheckDecl::new(CheckId::parse("plan-warnings").expect("declared check ID"), Category::Queries);
+    let mut decl =
+        CheckDecl::new(CheckId::parse("plan-warnings").expect("declared check ID"), Category::Queries, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.plan_warnings.info.title"),
+                description: culprit_model::t!("check.plan_warnings.info.description"),
+            }
+        });
     decl.applicability = Applicability::Where(|owner| owner.spec().check_support().query_plans_or_regression);
     decl.capabilities = &[Capability::QueryPlans];
     decl.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);

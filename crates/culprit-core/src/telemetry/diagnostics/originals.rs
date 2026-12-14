@@ -11,7 +11,7 @@ use culprit_model::{
     message,
 };
 use culprit_mssql::dataset::DatasetRules;
-use culprit_protocol::diagnostic_revision::{RecoveryInventory, RevisionEpisode};
+use culprit_protocol::diagnostic_revision::{OriginalAcquisition, RecoveryInventory, RevisionEpisode};
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection};
@@ -354,37 +354,27 @@ fn point_observed_at(source: &CollectionDescription) -> Option<&str> {
         .or_else(|| source.query_history()?.acquisition_owner.as_deref().map(|owner| owner.observed_until.as_str()))
 }
 
-/// History can carry a valid acquisition clock without establishing a current population.
-pub(in crate::telemetry) enum OriginalAcquisition {
-    Point(Option<culprit_model::UtcInstant>),
-    Snapshot(RecoveryInventory),
-}
-
-impl OriginalAcquisition {
-    pub(in crate::telemetry) fn from_qualified(source: &CollectionDescription) -> Result<Self> {
-        match source.observation.snapshot() {
-            Some(snapshot) => RecoveryInventory::from_snapshot(snapshot).map(Self::Snapshot),
-            None => Ok(Self::Point(point_observed_at(source).map(culprit_model::UtcInstant::parse).transpose()?)),
+impl DiagnosticSourceKind {
+    pub(in crate::telemetry) fn acquisition(
+        self,
+        originals: &culprit_protocol::DiagnosticOriginals<'_, TelemetryRecord>,
+    ) -> Result<OriginalAcquisition> {
+        let source = originals.source();
+        let Some(snapshot) = source.observation.snapshot() else {
+            let at = point_observed_at(source).map(culprit_model::UtcInstant::parse).transpose()?;
+            return Ok(OriginalAcquisition::Point(at));
+        };
+        let mut inventory = RecoveryInventory::from_snapshot(snapshot)?;
+        if self == Self::Cleanup && originals.rows().iter().all(|row| row.record.operational().is_some()) {
+            let points = originals.rows().iter().filter_map(|row| row.record.operational()?.cleanup_boundary());
+            let cleared = culprit_mssql::operations::transactions::cleared_boundary(
+                &source.target.engine(),
+                &snapshot.sources,
+                points,
+            );
+            inventory = inventory.with_cleared_source(cleared);
         }
-    }
-
-    pub(in crate::telemetry) fn observed_at(&self) -> Option<&culprit_model::UtcInstant> {
-        match self {
-            Self::Point(at) => at.as_ref(),
-            Self::Snapshot(inventory) => Some(inventory.observed_at()),
-        }
-    }
-}
-
-impl DiagnosticEpisode {
-    pub(in crate::telemetry) fn accepts_original_recovery(
-        &self,
-        scope: &DiagnosticScope,
-        inventory: &RecoveryInventory,
-        proof: &culprit_protocol::DiagnosticRecoveryProof,
-    ) -> bool {
-        let DiagnosticSignal::OriginalObservation { native_key, .. } = &self.signal else { return false };
-        inventory.supports(scope, self.history(), self.signal.recovery_basis(), native_key, proof)
+        Ok(OriginalAcquisition::Snapshot(inventory))
     }
 }
 

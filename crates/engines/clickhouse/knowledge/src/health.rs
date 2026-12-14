@@ -15,14 +15,6 @@ use crate::{
     reads::source_id,
 };
 
-pub fn title() -> String {
-    t!("provider.clickhouse.check")
-}
-
-pub fn description() -> String {
-    t!("provider.clickhouse.check_description")
-}
-
 struct Case<'a> {
     point: &'a ClickHouseObservation,
     incident: ClickHouseIncident,

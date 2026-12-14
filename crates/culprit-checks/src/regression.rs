@@ -246,7 +246,13 @@ fn regression_verdict<P, C, V, W>(case: &Regression<'_, P, C, V, W>) -> Verdict 
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     use culprit_check_kit::evidence::Requirement;
-    let mut declaration = CheckDecl::new(CheckId::parse("regression").expect("declared check ID"), Category::Queries);
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("regression").expect("declared check ID"), Category::Queries, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.regression.info.title"),
+                description: culprit_model::t!("check.regression.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().query_plans_or_regression);
     declaration.refine_role = Some(FindingRole::Regression);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

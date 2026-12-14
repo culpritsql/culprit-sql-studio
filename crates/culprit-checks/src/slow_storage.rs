@@ -20,7 +20,12 @@ use culprit_model::{
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse("slow-storage").expect("declared check ID"), Category::Configuration);
+        CheckDecl::new(CheckId::parse("slow-storage").expect("declared check ID"), Category::Configuration, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.slow_storage.info.title"),
+                description: culprit_model::t!("check.slow_storage.info.description"),
+            }
+        });
     declaration.dashboard_slot = Some(DashboardSignalSlot::SlowStorage);
     declaration.requires = &[
         Requirement::Source("file latency"),

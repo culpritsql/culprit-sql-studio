@@ -1,6 +1,6 @@
 //! Bind admitted plans and their native warning evidence to the portable warning diagnosis.
 
-use super::{CheckInfo, Finding, t};
+use super::{CheckInfo, Finding};
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
@@ -8,11 +8,7 @@ use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::plan_warnings::{PlanWarningsDiagnosis, WarningRead};
 
 pub fn plan_warnings_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::plan_warnings::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.plan_warnings.info.title"),
-        t!("check.plan_warnings.info.description"),
-    )
+    culprit_checks::plan_warnings::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

@@ -1,14 +1,38 @@
 //! A qualified native inventory describes recovery for every episode observed by the same collection.
 //! Event and history timestamps alone never prove that a current condition cleared.
-use super::{EpisodeHistory, RecoveryBasis};
+use super::{EpisodeHistory, RecoveryBasis, RevisionSignal};
 use crate::{
-    DiagnosticRecoveryProof, NativeRecordIdentity, StateSnapshotDescription,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticRecoveryProof, NativeRecordIdentity,
+    StateSnapshotDescription,
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
     invalid_page,
-    replication_pressure::ReplicationMeasurement,
+    replication_pressure::{ReplicationPressurePoint, ReplicationPressureTrigger},
 };
 use culprit_model::{Result, UtcInstant, coverage::SourceState};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+
+/// Event history may carry an acquisition time but cannot establish a current population.
+pub enum OriginalAcquisition {
+    Point(Option<UtcInstant>),
+    Snapshot(RecoveryInventory),
+}
+
+impl OriginalAcquisition {
+    pub(super) fn observed_at(&self) -> Result<&UtcInstant> {
+        match self {
+            Self::Point(at) => at.as_ref().ok_or_else(invalid_page),
+            Self::Snapshot(inventory) => Ok(&inventory.until),
+        }
+    }
+
+    pub(super) fn observe_healthy(&mut self, reference: &DiagnosticEvidenceRef) -> Result<()> {
+        let Self::Snapshot(inventory) = self else { return Err(invalid_page()) };
+        if inventory.healthy.insert(reference.native_key.clone(), reference.clone()).is_some() {
+            return Err(invalid_page());
+        }
+        Ok(())
+    }
+}
 
 /// Only retain the clock and the distinct, uninterrupted sources. The observation roster,
 /// event details and acquisition recipe belong to the immutable capture, not each diagnosis.
@@ -17,6 +41,8 @@ pub struct RecoveryInventory {
     until: UtcInstant,
     complete: BTreeMap<String, SourceState>,
     declared: usize,
+    healthy: HashMap<NativeRecordIdentity, DiagnosticEvidenceRef>,
+    cleared_source: Option<String>,
 }
 
 impl RecoveryInventory {
@@ -35,27 +61,63 @@ impl RecoveryInventory {
             until: UtcInstant::parse(&snapshot.observed_until)?,
             complete,
             declared: snapshot.sources.len(),
+            healthy: HashMap::new(),
+            cleared_source: None,
         })
     }
 
-    pub fn observed_at(&self) -> &UtcInstant {
-        &self.until
+    /// A native owner observed its single boundary in a cleared state. Mere absence cannot supply this fact.
+    pub fn with_cleared_source(mut self, source: Option<&str>) -> Self {
+        self.cleared_source = source.filter(|source| self.complete.contains_key(*source)).map(str::to_owned);
+        self
+    }
+
+    pub(super) fn proof<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages>(
+        &self,
+        input: &DiagnosticCaptureRef,
+        scope: &DiagnosticScope<Source>,
+        history: &EpisodeHistory<Source, Signal, Report, Stages>,
+        recovered: impl FnOnce(&ReplicationPressureTrigger<Signal::Gauge>) -> Option<ReplicationPressurePoint>,
+    ) -> Option<DiagnosticRecoveryProof> {
+        let key = history.signal.original_identity()?;
+        let proof = match history.signal.recovery_basis() {
+            RecoveryBasis::Replication(trigger) => DiagnosticRecoveryProof::ReplicationGaugeReturned {
+                capture: input.clone(),
+                observed_at: self.until.clone(),
+                point: Box::new(recovered(trigger)?),
+            },
+            RecoveryBasis::Subject(subject) => DiagnosticRecoveryProof::ObservedHealthySubject {
+                observation: Box::new(self.healthy.get(subject)?.clone()),
+                capture: input.clone(),
+                observed_at: self.until.clone(),
+            },
+            RecoveryBasis::Population if self.population_recovered(key) => {
+                DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }
+            }
+            _ => return None,
+        };
+        self.supports(scope, history, &proof).then_some(proof)
+    }
+
+    fn population_recovered(&self, key: &NativeRecordIdentity) -> bool {
+        self.healthy.contains_key(key)
+            || matches!(key, NativeRecordIdentity::Operational { source, .. }
+                if self.cleared_source.as_ref() == Some(source))
     }
 
     /// The episode checks the recovery basis, epoch and evidence receipts. The inventory
     /// independently verifies that the named native source could establish this observation.
-    pub fn supports<Source: DiagnosticSource, Signal, Report, Stages, Gauge: ReplicationMeasurement>(
+    pub fn supports<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages>(
         &self,
         scope: &DiagnosticScope<Source>,
         history: &EpisodeHistory<Source, Signal, Report, Stages>,
-        basis: RecoveryBasis<'_, Gauge>,
-        key: &NativeRecordIdentity,
         proof: &DiagnosticRecoveryProof,
     ) -> bool {
-        if !history.scope.same_scope(scope) || !history.accepts_recovery(basis, proof) {
+        if !history.scope.same_scope(scope) || !history.accepts_recovery(proof) {
             return false;
         }
-        let (NativeRecordIdentity::Operational { source, .. } | NativeRecordIdentity::Replication { source, .. }) = key
+        let Some(NativeRecordIdentity::Operational { source, .. } | NativeRecordIdentity::Replication { source, .. }) =
+            history.signal.original_identity()
         else {
             return false;
         };

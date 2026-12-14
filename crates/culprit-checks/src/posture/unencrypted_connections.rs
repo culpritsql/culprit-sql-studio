@@ -4,7 +4,12 @@ use super::*;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Where(network_posture),
-    ..CheckDecl::new(CheckId::parse("unencrypted-connections").expect("declared check ID"), Category::Posture)
+    ..CheckDecl::new(CheckId::parse("unencrypted-connections").expect("declared check ID"), Category::Posture, || {
+        culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.unencrypted_connections.info.title"),
+            description: culprit_model::t!("check.unencrypted_connections.info.description"),
+        }
+    })
 });
 
 posture_rule!(decide);

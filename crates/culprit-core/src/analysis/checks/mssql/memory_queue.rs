@@ -1,7 +1,7 @@
 //! Bind measured waits and the original native memory queue point to the owner diagnosis.
 
 use crate::analysis::checks::context::CheckContext;
-use culprit_model::{engine_access::EngineAccess, finding::CheckInfo, t};
+use culprit_model::{engine_access::EngineAccess, finding::CheckInfo};
 
 use crate::analysis::checks::pressure::*;
 use crate::analysis::evidence::Requirement as Evidence;
@@ -11,11 +11,7 @@ use culprit_mssql::memory_queue::MemoryQueueDiagnosis;
 mod recorded;
 
 pub fn memory_queue_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mssql::memory_queue::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.memory_queue.info.title"),
-        t!("check.memory_queue.info.description"),
-    )
+    culprit_mssql::memory_queue::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

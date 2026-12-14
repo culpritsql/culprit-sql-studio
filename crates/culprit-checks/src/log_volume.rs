@@ -31,7 +31,13 @@ use culprit_model::{
 const MB: f64 = 1024.0 * 1024.0;
 const GB: f64 = 1024.0 * MB;
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(CheckId::parse("log-volume").expect("declared check ID"), Category::Queries);
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("log-volume").expect("declared check ID"), Category::Queries, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.log_volume.info.title"),
+                description: culprit_model::t!("check.log_volume.info.description"),
+            }
+        });
     declaration.applicability =
         Applicability::Where(|owner| owner.spec().check_support().large_rows_or_log_or_planning);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

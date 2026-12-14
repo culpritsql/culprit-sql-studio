@@ -29,7 +29,10 @@ pub struct RetryReading {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let id = CheckId::parse("internal-retries").expect("declared check ID");
-    let mut declaration = CheckDecl::new(id, Category::Queries);
+    let mut declaration = CheckDecl::new(id, Category::Queries, || culprit_check_kit::CheckText {
+        title: culprit_model::t!("check.internal_retries.info.title"),
+        description: culprit_model::t!("check.internal_retries.info.description"),
+    });
     declaration.applicability = Applicability::Engines(APPLICABLE_ENGINES);
     declaration
 });

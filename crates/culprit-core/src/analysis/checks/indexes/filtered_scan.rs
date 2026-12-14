@@ -10,11 +10,7 @@ use culprit_checks::indexes::{filter_groups::ScanGroup, filtered_scan as portabl
 use culprit_model::t;
 
 pub fn filtered_scan_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    portable::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.filtered_scan.info.title"),
-        t!("check.filtered_scan.info.description"),
-    )
+    portable::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

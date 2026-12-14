@@ -138,12 +138,17 @@ where
     pub fn originals<Verdict: Copy + PartialEq, Native: NativeAnswer>(
         mut self,
         groups: &OriginalGroups<Episode::Signal, Verdict>,
-        at: &UtcInstant,
-        recovery: impl Fn(&Episode) -> Option<DiagnosticRecoveryProof>,
+        recovered: impl Fn(
+            &crate::replication_pressure::ReplicationPressureTrigger<<Episode::Signal as RevisionSignal>::Gauge>,
+        ) -> Option<crate::replication_pressure::ReplicationPressurePoint>,
     ) -> Result<DiagnosticCommit<Episode, Episode::Intent>>
     where
         Episode: RevisionEpisode<Report = DiagnosticReport<Verdict, Native>>,
     {
+        if groups.input() != self.input {
+            return Err(invalid_page());
+        }
+        let at = groups.observed_at()?;
         groups.check_history(self.historical, self.scope)?;
         for (key, signal, report) in groups.reports() {
             let before = self.active.get(key).copied();
@@ -155,7 +160,7 @@ where
         self.review_absences(|episode| {
             let history = episode.history();
             (history.signal.original_span().is_some() && history.scope.same_scope(scope))
-                .then(|| Absence { recovery: recovery(episode), issue: None })
+                .then(|| Absence { recovery: groups.recovery_proof(scope, history, &recovered), issue: None })
         })?;
         self.finish()
     }

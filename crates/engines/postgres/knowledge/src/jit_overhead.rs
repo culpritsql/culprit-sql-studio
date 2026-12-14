@@ -15,7 +15,13 @@ use culprit_model::workload::{Cadence, QueryStat, Workload};
 use culprit_model::{CheckId, Fix, Result, SettingChange, Severity, Unit, format, key, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(CheckId::parse("jit-overhead").expect("declared check ID"), Category::Queries);
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("jit-overhead").expect("declared check ID"), Category::Queries, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.jit_overhead.info.title"),
+                description: culprit_model::t!("check.jit_overhead.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration.requires = &[Requirement::Observed(|scan| {

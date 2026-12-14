@@ -24,7 +24,13 @@ use culprit_check_kit::recorded_waits::{IntervalHistoryPolicy, LockTotal, Record
 use culprit_model::i18n::CatalogKey;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut decl = CheckDecl::new(CheckId::parse("chatty-query").expect("declared check ID"), Category::Queries);
+    let mut decl =
+        CheckDecl::new(CheckId::parse("chatty-query").expect("declared check ID"), Category::Queries, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.chatty_query.info.title"),
+                description: culprit_model::t!("check.chatty_query.info.description"),
+            }
+        });
     decl.applicability = Applicability::Where(|owner| owner.spec().check_support().chatty_query);
     decl.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     decl.refine_role = Some(FindingRole::ChattyQuery);

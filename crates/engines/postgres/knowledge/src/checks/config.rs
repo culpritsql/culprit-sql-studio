@@ -708,7 +708,7 @@ impl PostgresConfigDiagnosis {
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Engines(crate::APPLICABLE_ENGINES),
     requires: &[Requirement::Source(crate::scan_sources::SETTINGS.name)],
-    ..culprit_check_kit::settings::configuration()
+    ..(*culprit_check_kit::settings::CONFIGURATION).clone()
 });
 
 impl Diagnosis for PostgresConfigDiagnosis {

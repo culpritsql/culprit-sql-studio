@@ -110,7 +110,14 @@ fn replay_claims_each_id_once_before_owner_eligibility_and_runs_new_extensions_i
     let roster = culprit_portable_roster::builtin_subset(&[MSSQL]).unwrap();
     let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let calls = Mutex::new(Vec::new());
-    let observe = |id, name| Observer { declaration: CheckDecl::new(id, Category::Queries), calls: &calls, name };
+    let observe = |id, name| Observer {
+        declaration: CheckDecl::new(id, Category::Queries, || culprit_check_kit::CheckText {
+            title: "Observer".into(),
+            description: "Records which check was selected.".into(),
+        }),
+        calls: &calls,
+        name,
+    };
     let engines = crate::CheckEngines::Admitted(&roster);
     let reserved = crate::analysis::all()
         .into_iter()

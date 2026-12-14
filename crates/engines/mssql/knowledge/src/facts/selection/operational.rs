@@ -27,6 +27,43 @@ impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<Request
         }
     }
 
+    /// A valid measurement from another native read cannot borrow this read's source coverage.
+    pub fn matches_native_measurement(
+        &self,
+        dataset: MssqlDataset,
+        target: &culprit_protocol::CollectionTarget,
+        sample: &culprit_protocol::ObservedSample<'_>,
+    ) -> bool {
+        use crate::{
+            catalog::capture::CatalogRead, memory_failures::MemoryFailureSnapshot, read_sources,
+            source_read::logical::LogicalRead,
+        };
+        if !sample.is_plain() {
+            return false;
+        }
+        let source = sample.source.as_str();
+        match (dataset, self) {
+            (MssqlDataset::MemoryFailures, Self::MssqlOutOfMemory(_)) => {
+                source == read_sources::resources::MEMORY_FAILURES.id
+                    && MemoryFailureSnapshot::retained_resource(target).is_some()
+            }
+            (MssqlDataset::QueryCompilation, Self::MssqlQueryCompilation(_)) => {
+                source == LogicalRead::QueryCompilation.source() && target.database().is_some()
+            }
+            (MssqlDataset::HyperscaleLogComponents, Self::HyperscaleLogComponent(point)) => {
+                source == LogicalRead::HyperscaleLogComponents.source()
+                    && target.database().is_some_and(|database| point.fits_database(database))
+            }
+            (MssqlDataset::IndexOperations, Self::MssqlIndexOperations(_)) => {
+                source == CatalogRead::IndexOperations.source() && target.database().is_some()
+            }
+            (MssqlDataset::MissingIndexes, Self::MssqlMissingIndex(_)) => {
+                source == read_sources::catalog::MISSING_INDEXES.id && target.database().is_some()
+            }
+            _ => false,
+        }
+    }
+
     pub fn database_counter_read<'a, D: From<MssqlDataset> + PartialEq>(
         &'a self,
         snapshot: &'a StateSnapshotDescription<DatasetFields<D>>,

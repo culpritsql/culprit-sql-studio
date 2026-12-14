@@ -23,7 +23,12 @@ const MIN_UNFINISHED_SHARE: f64 = 0.01;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse("failing-query").expect("declared check ID"), Category::Queries);
+        CheckDecl::new(CheckId::parse("failing-query").expect("declared check ID"), Category::Queries, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.failing_query.info.title"),
+                description: culprit_model::t!("check.failing_query.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().failing_query);
     declaration.dashboard_slot = Some(DashboardSignalSlot::FailingQuery);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

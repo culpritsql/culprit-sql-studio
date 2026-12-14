@@ -17,7 +17,7 @@ use super::{ConfigCase, ConfigInput, decide_config, subject};
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Engines(super::APPLICABLE_ENGINES),
     requires: &[Requirement::Source(crate::reads::SETTINGS)],
-    ..culprit_check_kit::settings::configuration()
+    ..(*culprit_check_kit::settings::CONFIGURATION).clone()
 });
 
 pub struct ConfigDiagnosis;

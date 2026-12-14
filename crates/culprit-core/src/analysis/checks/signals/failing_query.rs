@@ -1,17 +1,13 @@
 //! Declare statement-failure evidence and supply the engine policy registry.
 
-use super::{CheckInfo, Finding, log_lock_waits, t};
+use super::{CheckInfo, Finding, log_lock_waits};
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::failing_query::FailureDiagnosis;
 
 pub fn failing_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::failing_query::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.failing_query.info.title"),
-        t!("check.failing_query.info.description"),
-    )
+    culprit_checks::failing_query::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

@@ -4,22 +4,12 @@ use crate::telemetry::NativeDataset;
 export_bindings!(HyperscaleLogComponentRead,);
 
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
-use crate::telemetry::TelemetryCollection;
 use culprit_model::error::Error;
-use culprit_mssql::resources::hyperscale_log_components::HyperscaleLogComponent;
 use culprit_mssql::resources::hyperscale_log_components::{ComponentPoint, ComponentRead};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-pub(crate) fn component_fits_source(point: &HyperscaleLogComponent, source: &CollectionDescription) -> bool {
-    source.observation.collection()
-        == TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::HyperscaleLogComponents,
-        )))
-        && source.target.database().is_some_and(|database| point.fits_database(database))
-}
 
 /// Preserve the original logical namespace and its independently declared execution context once.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

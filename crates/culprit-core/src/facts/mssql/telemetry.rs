@@ -122,7 +122,12 @@ impl MssqlCaptureFact for MssqlFact {
 
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
         match self {
-            Self::MssqlAgentJob(_)
+            Self::HyperscaleLogComponent(_)
+            | Self::MssqlQueryCompilation(_)
+            | Self::MssqlOutOfMemory(_)
+            | Self::MssqlMissingIndex(_)
+            | Self::MssqlIndexOperations(_)
+            | Self::MssqlAgentJob(_)
             | Self::MssqlAgentStep(_)
             | Self::MssqlAgentHistory(_)
             | Self::MssqlAgentContext(_)
@@ -145,7 +150,6 @@ impl MssqlCaptureFact for MssqlFact {
             | Self::MssqlFullTextPopulation(_)
             | Self::MssqlBackupHistory(_) => source.selected_mssql_read().is_ok_and(|read| read.contains(self)),
             Self::ConfiguredLogRateLimits(point) => source.accepts_current_point(point.as_ref()),
-            Self::HyperscaleLogComponent(point) => crate::telemetry::component_fits_source(point, source),
             Self::DatabaseProperties(point) => source.accepts_current_point(point.as_ref()),
             Self::MssqlDatabaseFile(point) => database_file_fits_source(point, source),
             Self::MssqlInstanceResources(point) => source.accepts_current_point(point.as_ref()),

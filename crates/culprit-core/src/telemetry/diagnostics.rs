@@ -29,13 +29,13 @@ mod participants;
 pub use mssql::ReportActivityEvidence;
 mod originals;
 mod tasks;
+pub(super) use originals::OriginalCaptureClassifier;
 pub use originals::{
     DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSourceKind,
     OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource,
     diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
     mysql_purged_gtids_from_observation, original_revision,
 };
-pub(super) use originals::{OriginalAcquisition, OriginalCaptureClassifier};
 
 pub use culprit_protocol::DiagnosticRecoveryProof;
 pub use culprit_protocol::MAX_DIAGNOSTIC_INPUTS;
@@ -86,7 +86,10 @@ impl CollectionDescription {
     }
 }
 
-use culprit_protocol::{DiagnosticAnalysisStatus, diagnostic_revision::EpisodeHistory};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus,
+    diagnostic_revision::{EpisodeHistory, RecoveryInventory, RevisionEpisode},
+};
 
 impl DiagnosticEpisode {
     /// The complete native inventory must actually exclude this request. A matching manifest
@@ -131,8 +134,8 @@ impl DiagnosticEpisode {
             return intent.is_none_or(|intent| intent.shared_owner.is_none())
                 && source.diagnostic_scope().is_ok_and(|scope| {
                     source.observation.snapshot().is_some_and(|snapshot| {
-                        culprit_protocol::diagnostic_revision::RecoveryInventory::from_snapshot(snapshot)
-                            .is_ok_and(|inventory| self.accepts_original_recovery(&scope, &inventory, proof))
+                        RecoveryInventory::from_snapshot(snapshot)
+                            .is_ok_and(|inventory| inventory.supports(&scope, self.history(), proof))
                     })
                 });
         }

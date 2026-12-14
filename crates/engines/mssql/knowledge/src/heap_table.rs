@@ -18,7 +18,10 @@ const MEDIUM_FORWARDED_PER_DAY: f64 = 100_000.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let id = CheckId::parse("heap-table").expect("declared check ID");
-    let mut declaration = CheckDecl::new(id, Category::Maintenance);
+    let mut declaration = CheckDecl::new(id, Category::Maintenance, || culprit_check_kit::CheckText {
+        title: culprit_model::t!("check.heap_table.info.title"),
+        description: culprit_model::t!("check.heap_table.info.description"),
+    });
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration.capabilities = &[Capability::TableStats];
     declaration.requires = &[Requirement::Observed(|scan| {

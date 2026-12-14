@@ -6,14 +6,10 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::runtime_variation::ParameterSensitiveDiagnosis;
 use culprit_model::finding::CheckInfo;
-use culprit_model::{Result, SnapshotBase, t};
+use culprit_model::{Result, SnapshotBase};
 
 pub fn parameter_sensitive_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::runtime_variation::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.parameter_sensitive.info.title"),
-        t!("check.parameter_sensitive.info.description"),
-    )
+    culprit_checks::runtime_variation::DECLARATION.info(engines.roster().engines())
 }
 check!(
     ParameterSensitiveCheck: parameter_sensitive_info,
