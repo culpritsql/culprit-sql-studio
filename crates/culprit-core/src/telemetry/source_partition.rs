@@ -4,7 +4,6 @@ use super::{
     ActivityCaptureHeader, CollectionDescription, FocusedSnapshotHeader, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
     SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryCollection,
 };
-use culprit_model::coverage::StateSourceCoverage;
 use culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
 use culprit_protocol::connection_control::COLLECTOR_CONNECTION_SOURCE;
 use culprit_protocol::{CollectionTarget, SourcePartition};
@@ -97,13 +96,6 @@ impl CollectionDescription {
         if let Some(valid) = self.observation.snapshot_read_partition(&self.target, &self.partition) {
             return valid;
         }
-        if let SourceObservation::QueryHistory(history) = &self.observation
-            && history.acquisition_owner.as_ref().is_some_and(|owner| {
-                self.partition != SourcePartition::Target || owner.target != self.target || !history.is_valid()
-            })
-        {
-            return false;
-        }
         if let SourceObservation::Activity {
             snapshot,
             header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
@@ -122,29 +114,8 @@ impl CollectionDescription {
         {
             return self.observation.covers_request() && result.is_valid_source(self, snapshot);
         }
-        if let SourceObservation::DerivedDiagnosis(description) = &self.observation {
-            // Reuse the original partition, including explicit uncertainty; local synthesis grants no native work.
-            return self.source == culprit_protocol::derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE
-                && description.is_valid();
-        }
-        if let SourceObservation::Diagnostics(description) = &self.observation
-            && (!description.is_valid()
-                || description.scope_bindings.values().any(|scope| !scope.target.same_resource(&self.target)))
-        {
-            return false;
-        }
-        if let (
-            SourcePartition::InstanceLocal { epoch, .. },
-            SourceObservation::Activity { snapshot: frame, header: None, scope: None },
-        ) = (&self.partition, &self.observation)
-            && epoch != &frame.epoch
-        {
-            return false;
-        }
-        if self.is_partition_qualified() {
-            return true;
-        }
-        if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)
+        if !self.partition.is_qualified()
+            && self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)
             && culprit_mssql::native_failures::extended_events::permits_unidentified_member(
                 &self.target,
                 &self.partition,
@@ -153,23 +124,7 @@ impl CollectionDescription {
         {
             return true;
         }
-        let partial = |coverage: &StateSourceCoverage| {
-            !coverage.complete_scope
-                && matches!(
-                    coverage.state,
-                    culprit_model::coverage::SourceState::Partial
-                        | culprit_model::coverage::SourceState::Unavailable
-                        | culprit_model::coverage::SourceState::NotApplicable
-                )
-        };
-        match &self.observation {
-            SourceObservation::Activity { snapshot: frame, header: None, scope: None } => partial(&frame.coverage),
-            SourceObservation::Snapshot { snapshot: frame, header: None, scope: None } => {
-                frame.sources.iter().all(partial)
-            }
-            SourceObservation::PagedSnapshot { header: None, scope: None, .. } => true,
-            _ => false,
-        }
+        self.observation.matches_source_namespace(&self.source, &self.target, &self.partition)
     }
 }
 
