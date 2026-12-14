@@ -82,6 +82,46 @@ fn histogram() -> QueryStat {
     query
 }
 
+fn logged_tail(engine: culprit_model::EngineId, settings: Vec<culprit_model::catalog::Setting>) -> Finding {
+    let mut snapshot = crate::analysis::waits::snapshot_with(engine);
+    let query = histogram();
+    let workload = snapshot.workload.as_mut().unwrap();
+    workload.kind = Some(culprit_model::WorkloadKind::SlowLog);
+    workload.total_time_ms = query.total_time_ms;
+    workload.queries = vec![query];
+    snapshot.settings = settings;
+    let [finding]: [Finding; 1] = evaluate(&snapshot).try_into().unwrap();
+    finding
+}
+
+#[test]
+fn a_logged_tail_needs_one_trusted_server_threshold_from_its_own_engine() {
+    use culprit_model::catalog::Setting;
+    use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES};
+
+    let threshold =
+        Setting { name: "LONG_QUERY_TIME".into(), value: " 0.1 ".into(), default_value: None, scope: "server".into() };
+    let current = culprit_model::t!(
+        "check.parameter_sensitive.source.log_kept_over",
+        threshold = culprit_model::format::duration(100.0)
+    );
+    let unspecified = culprit_model::t!("check.parameter_sensitive.source.log_kept");
+    assert!(logged_tail(MYSQL, vec![threshold.clone()]).summary.contains(&current));
+    let competing = Setting { name: "long_query_time".into(), value: "1".into(), ..threshold.clone() };
+    for (engine, settings) in [
+        (POSTGRES, vec![threshold.clone()]),
+        (MYSQL, vec![]),
+        (MYSQL, vec![threshold.clone(), competing.clone()]),
+        (MYSQL, vec![competing, threshold.clone()]),
+        (MYSQL, vec![Setting { scope: "database".into(), ..threshold.clone() }]),
+        (MYSQL, vec![Setting { value: "unknown".into(), ..threshold }]),
+    ] {
+        let finding = logged_tail(engine, settings);
+        assert!(finding.summary.contains(&unspecified), "{}", finding.summary);
+        assert!(!finding.summary.contains(&current));
+    }
+}
+
 #[test]
 fn overlapping_missing_and_disjoint_plan_dates_never_establish_parameter_selected_plans_or_a_mutating_fix() {
     for dates in [
