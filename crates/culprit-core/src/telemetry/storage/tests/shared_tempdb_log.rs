@@ -3,7 +3,6 @@ use super::{
     SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, SpaceAllocation,
     StateSourceCoverage, StoragePopulation, StorageRead, TelemetryRecord, rows, snapshot_source,
 };
-use crate::telemetry::OperationalSpaceExt;
 use culprit_model::plan::digest;
 use culprit_model::resources::FileScope;
 use culprit_mssql::operations::storage::OperationalSample;

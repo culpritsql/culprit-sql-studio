@@ -550,6 +550,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
             Self::TaskSpace(obs) => obs.key(),
             Self::ConfiguredLogRateLimits(point) => point.key(),
             Self::ExecutionGrant(grant) => grant.key(),
+            Self::Queue(queue) => Ok(queue.kind.observation_key().into()),
+            Self::FileIo(counters) => Ok(crate::resources::files::file_io_key(counters)),
             Self::CurrentRequestWork(point) => point.key(),
             _ => Err(crate::row::invalid_data()),
         }
@@ -1118,8 +1120,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session> cu
                 source == crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE && point.is_valid()
             }
             Self::ExecutionGrant(grant) => grant.source == source && grant.is_valid(),
-            Self::Queue(queue) => queue.is_valid(),
-            Self::FileIo(counters) => counters.is_valid(),
+            Self::Queue(queue) => source == queue.kind.source_id() && queue.is_valid(),
+            Self::FileIo(counters) => source == crate::read_sources::resources::FILE_LATENCY.id && counters.is_valid(),
             Self::CurrentRequestWork(point) => point.is_valid(),
             _ => false,
         }
@@ -1127,9 +1129,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session> cu
 
     fn matches_sample_key(&self, key: &str) -> bool {
         match self {
-            Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_) | Self::Queue(_) | Self::FileIo(_) => {
-                true
-            }
+            Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_) => true,
             _ => self.sample_key().is_ok_and(|expected| expected == key),
         }
     }
