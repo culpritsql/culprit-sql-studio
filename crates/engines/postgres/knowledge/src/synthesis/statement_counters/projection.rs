@@ -2,8 +2,9 @@
 //! The caller owns receipt validation and binding to its concrete snapshot and report.
 use super::{
     MAX_EXACT_COUNT, exact_calls, postgres_sample_metrics,
-    window::{CounterPoint, Definition, Definitions, SOURCE, StatementWindows, entry_key},
+    window::{CounterPoint, Definition, Definitions, StatementWindows, entry_key},
 };
+use crate::paged_capture::STATEMENTS;
 use crate::statements::is_top_level;
 use culprit_model::{
     NativeQueryIdentity, Result, WaitClass, WorkloadKind,
@@ -24,7 +25,7 @@ pub struct Population {
     pub evidence: Vec<StatementContribution>,
 }
 
-pub fn project_population(
+pub(super) fn project_population(
     primary: CounterPoint<'_>,
     definitions: &Definitions<'_>,
     windows: StatementWindows,
@@ -103,7 +104,7 @@ pub fn project_population(
         Some(Workload {
             population: None,
             population_catalog: None,
-            source: SOURCE.into(),
+            source: STATEMENTS.into(),
             kind: Some(WorkloadKind::StatementStats),
             windowed,
             log: None,
@@ -196,7 +197,7 @@ fn build_query_stat(
     let costs = crate::statements::parallel_workers(&sample.totals).map(Into::into);
     let mut query = metrics.into_query(id, text, costs);
     query.native_identity = Some(sample.identity.clone());
-    query.temporary_work = sample.temporary_work(SOURCE)?.into_iter().next();
+    query.temporary_work = sample.temporary_work(STATEMENTS)?.into_iter().next();
     let pg = postgres_sample_metrics(sample);
     query.physical_reads = pg.physical_reads;
     query.logical_reads = pg.logical_reads;

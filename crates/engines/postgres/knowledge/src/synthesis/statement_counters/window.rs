@@ -1,6 +1,7 @@
 //! Only complete, owner-qualified counter rosters can establish an interval.
 //! Exact definition identity includes every recorded qualifier and reset epoch.
 use super::{difference_sample, non_zero_executions};
+use crate::paged_capture::STATEMENTS;
 use crate::statements::{StatementOwner, guarded_sample_owner, is_top_level};
 use culprit_model::{
     NativeQueryIdentity, ObservationBounds, Result,
@@ -16,7 +17,6 @@ use culprit_protocol::{
 };
 use std::collections::BTreeMap;
 
-pub(super) const SOURCE: &str = "pg_stat_statements";
 pub(super) type EntryKey = (String, BTreeMap<String, String>);
 
 pub(super) fn entry_key(identity: &NativeQueryIdentity) -> EntryKey {
@@ -99,9 +99,10 @@ impl StatementWindows {
 
 impl<'a> CounterPoint<'a> {
     /// The caller validates the source receipt and complete coverage before offering its rows.
-    pub fn guarded(context: &'a NativeReadContext, rows: &'a [StatementCounterRow<'a>]) -> Option<Self> {
+    pub fn guarded(source: &str, context: &'a NativeReadContext, rows: &'a [StatementCounterRow<'a>]) -> Option<Self> {
         let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until)?;
-        if context.target.engine() != crate::ID
+        if source != STATEMENTS
+            || context.target.engine() != crate::ID
             || context.target.database().is_none()
             || !context.has_qualified_local_owner()
             || context.database_writable.is_none()
@@ -119,7 +120,41 @@ impl<'a> CounterPoint<'a> {
         Some(Self { owner, context, rows })
     }
 
-    pub fn interval_until(self, later: CounterPoint<'_>, definitions: &Definitions<'_>) -> Result<Option<DeltaWindow>> {
+    /// The earlier roster can supply a delta only for this native point. Open
+    /// the older baseline only after that delta proves comparable and short.
+    pub fn project<'definition, 'baseline>(
+        self,
+        entries: impl IntoIterator<Item = &'definition QueryDefinition>,
+        earlier: Option<CounterPoint<'_>>,
+        baseline: impl FnOnce() -> Result<Option<CounterPoint<'baseline>>>,
+        scoped_id: impl Fn(&NativeQueryIdentity) -> Result<String>,
+    ) -> Result<super::Population> {
+        let definitions = Definitions::from_entries(entries)?;
+        let windows = self.windows(&definitions, earlier, baseline)?;
+        super::projection::project_population(self, &definitions, windows, scoped_id)
+    }
+
+    fn windows<'baseline>(
+        self,
+        definitions: &Definitions<'_>,
+        earlier: Option<CounterPoint<'_>>,
+        baseline: impl FnOnce() -> Result<Option<CounterPoint<'baseline>>>,
+    ) -> Result<StatementWindows> {
+        let Some(middle) = earlier else { return Ok(StatementWindows::default()) };
+        let Some(current) = middle.interval_until(self, definitions)? else {
+            return Ok(StatementWindows::default());
+        };
+        StatementWindows::from_current(current, || {
+            let Some(before) = baseline()? else { return Ok(None) };
+            before.interval_until(middle, definitions)
+        })
+    }
+
+    pub(super) fn interval_until(
+        self,
+        later: CounterPoint<'_>,
+        definitions: &Definitions<'_>,
+    ) -> Result<Option<DeltaWindow>> {
         let earlier_ctx = self.context;
         let primary_ctx = later.context;
         let primary_rows = later.rows;
@@ -190,7 +225,7 @@ impl DeltaWindow {
     pub(super) fn attach_baseline(&self, key: &EntryKey, query: &mut QueryStat) -> Result<Option<usize>> {
         let Some((prior, Some(position))) = self.samples.get(key) else { return Ok(None) };
         let Some(metrics) = StatementQueryMetrics::from_sample(prior)? else { return Ok(None) };
-        let temporary_work = prior.temporary_work(SOURCE)?.into_iter().next();
+        let temporary_work = prior.temporary_work(STATEMENTS)?.into_iter().next();
         let parallel_workers = crate::statements::parallel_workers(&prior.totals);
         if temporary_work.is_none() && parallel_workers.is_none() {
             return Ok(None);

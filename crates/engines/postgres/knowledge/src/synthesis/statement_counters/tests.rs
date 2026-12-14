@@ -1,10 +1,8 @@
 use std::collections::BTreeMap;
 
-use super::window::Definition;
-use super::{
-    CounterPoint, Definitions, StatementWindows, difference_sample, exact_calls, postgres_sample_metrics,
-    project_population,
-};
+use super::window::{Definition, Definitions, StatementWindows};
+use super::{CounterPoint, difference_sample, exact_calls, postgres_sample_metrics, projection::project_population};
+use crate::paged_capture::STATEMENTS;
 use crate::statements::{guarded_sample_owner, is_top_level};
 use culprit_model::{
     DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, ResetMarker, SharedResourceIdentity,
@@ -134,6 +132,17 @@ fn saved_counters_may_predate_startup_but_the_observation_cannot() {
 }
 
 #[test]
+fn a_statement_population_must_come_from_its_declared_view_even_without_rows() {
+    let owner = context(3, 4);
+    let sample = measured("42", 7, &owner.observed_until);
+    let observed = [StatementCounterRow { position: 0, record_id: None, sample: &sample }];
+    for rows in [observed.as_slice(), &[]] {
+        assert!(CounterPoint::guarded(STATEMENTS, &owner, rows).is_some());
+        assert!(CounterPoint::guarded("pg_stat_activity", &owner, rows).is_none());
+    }
+}
+
+#[test]
 fn a_statement_population_cannot_mix_databases_or_server_generations() {
     let owner = context(3, 4);
     let first = measured("42", 7, &owner.observed_until);
@@ -144,7 +153,7 @@ fn a_statement_population_cannot_mix_databases_or_server_generations() {
             StatementCounterRow { position: 0, record_id: None, sample: &first },
             StatementCounterRow { position: 1, record_id: None, sample: other },
         ];
-        CounterPoint::guarded(&owner, &rows).is_some()
+        CounterPoint::guarded(STATEMENTS, &owner, &rows).is_some()
     };
     assert!(admitted(&second), "different users share the same database");
     for (field, value) in [("dbid", "16385"), ("postmaster_started_at", "2026-10-01T00:00:01.000000000Z")] {
@@ -161,14 +170,14 @@ fn zero_calls_cannot_connect_statement_windows_across_native_owners() {
     let later = context(3, 4);
     let old = measured("42", 0, &earlier.observed_until);
     let baseline = [StatementCounterRow { position: 0, record_id: None, sample: &old }];
-    let previous = CounterPoint::guarded(&earlier, &baseline).unwrap();
+    let previous = CounterPoint::guarded(STATEMENTS, &earlier, &baseline).unwrap();
     let mut current = measured("43", 3, &later.observed_until);
     let since = "2026-10-01T02:30:00.000000000Z";
     current.identity.qualifiers.insert("stats_since".into(), since.into());
     current.reset = ResetMarker::At(since.into());
     let comparable = |sample: &StatementCounterSample| {
         let rows = [StatementCounterRow { position: 0, record_id: None, sample }];
-        let point = CounterPoint::guarded(&later, &rows).unwrap();
+        let point = CounterPoint::guarded(STATEMENTS, &later, &rows).unwrap();
         let interval = previous.interval_until(point, &Definitions::default()).unwrap();
         if let Some(window) = &interval {
             assert!(window.samples.values().all(|(_, position)| position.is_none()), "new entry has no prior receipt");
@@ -196,7 +205,7 @@ fn unknown_work_stays_in_the_denominator_and_only_application_rows_get_evidence(
         .enumerate()
         .map(|(position, (sample, id))| StatementCounterRow { position, record_id: Some(id), sample })
         .collect::<Vec<_>>();
-    let point = CounterPoint::guarded(&context, &rows).unwrap();
+    let point = CounterPoint::guarded(STATEMENTS, &context, &rows).unwrap();
     let sql =
         DefinitionPayload::sql_with_grammar("SELECT * FROM invoices", culprit_postgres_portable::PROFILE.grammar());
     let mut definitions = Definitions::default();
@@ -235,8 +244,8 @@ fn an_evicted_entry_with_unknown_origin_withholds_the_interval_until_proven_inte
     let later = context(2, 3);
     let evicted = measured("42", 10, &earlier.observed_until);
     let previous = [StatementCounterRow { position: 0, record_id: None, sample: &evicted }];
-    let earlier_point = CounterPoint::guarded(&earlier, &previous).unwrap();
-    let current_point = CounterPoint::guarded(&later, &[]).unwrap();
+    let earlier_point = CounterPoint::guarded(STATEMENTS, &earlier, &previous).unwrap();
+    let current_point = CounterPoint::guarded(STATEMENTS, &later, &[]).unwrap();
     let mut definitions = Definitions::default();
     assert!(earlier_point.interval_until(current_point, &definitions).unwrap().is_none());
     let sql =
@@ -248,6 +257,6 @@ fn an_evicted_entry_with_unknown_origin_withholds_the_interval_until_proven_inte
     assert!(interval.samples.is_empty(), "evicted entries cannot supply any earlier measurement");
     let windows = StatementWindows::from_current(interval, || panic!("over one hour")).unwrap();
     let different = context(3, 4);
-    let point = CounterPoint::guarded(&different, &[]).unwrap();
+    let point = CounterPoint::guarded(STATEMENTS, &different, &[]).unwrap();
     assert!(project_population(point, &definitions, windows, |_| panic!("no projection")).is_err());
 }
