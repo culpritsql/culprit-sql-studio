@@ -4,6 +4,7 @@ use culprit_core::evidence::NativeProjection;
 use culprit_core::{source_id, telemetry::*};
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{EngineId, Roster, coverage::SourceState};
 use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem};
 use culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
@@ -240,7 +241,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
 
     let kind = culprit_core::LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::RequestMemory);
     let mut local =
-        culprit_core::retained_synthesis::operational_read_from_original(&empty.verified_original().unwrap()).unwrap();
+        CapturedRows::<culprit_core::Observation>::reconstruct(&empty.verified_original().unwrap()).unwrap();
     let owner = full.require(&local.description.target.engine()).unwrap();
     assert!(matches!(
         culprit_core::retained_synthesis::operational_reports::explain_in(kind, &local, owner, &full, &Default::default())
@@ -271,8 +272,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
     )
     .await;
     let foreign =
-        culprit_core::retained_synthesis::operational_read_from_original(&foreign.verified_original().unwrap())
-            .unwrap();
+        CapturedRows::<culprit_core::Observation>::reconstruct(&foreign.verified_original().unwrap()).unwrap();
     assert_eq!(
         culprit_core::retained_synthesis::operational_reports::explain_in(
             kind,

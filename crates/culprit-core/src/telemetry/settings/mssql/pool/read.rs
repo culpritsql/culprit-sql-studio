@@ -34,9 +34,12 @@ impl CapturedPopulation<SettingObservation> for CollectionDescription {
 
     fn validate_population<'a>(
         &'a self,
-        rows: &'a [SettingObservation],
+        rows: impl IntoIterator<Item = &'a SettingObservation>,
         complete: bool,
-    ) -> Result<PoolSettingsRows<'a>> {
+    ) -> Result<PoolSettingsRows<'a>>
+    where
+        SettingObservation: 'a,
+    {
         validate_mssql_pool_settings_read(self, rows, complete)
     }
 }

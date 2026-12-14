@@ -4,13 +4,14 @@ use std::sync::atomic::Ordering;
 
 use super::*;
 use crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_evidence::original_projection::{OriginalProjection, VerifiedOriginal};
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn original_retained_history_counts_and_unavailable_states_survive_the_physical_codec<
     H: StoreEvidenceHarness,
 >() {
     for_each_verified_suspect_page_history::<H>(|_, original| {
-        let read = culprit_core::retained_synthesis::operational_read_from_original(original).unwrap();
+        let read = CapturedRows::<culprit_core::Observation>::reconstruct(original).unwrap();
         assert!(read.read_complete);
         assert_eq!(read.captured_references().unwrap().len(), original.records().len());
     })
