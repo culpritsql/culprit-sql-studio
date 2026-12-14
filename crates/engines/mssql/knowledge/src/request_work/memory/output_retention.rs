@@ -123,6 +123,20 @@ mod tests {
     }
 
     #[test]
+    fn an_unopened_subject_cannot_publish_the_saved_followup_wait_duration() {
+        let expected = render(reservation_report(), None, false, Some("150"), None);
+        let reopened = render(reservation_report(), None, false, Some("150"), Some("9007199254740993"));
+        assert_eq!(reopened.limitations, expected.limitations);
+        assert!(
+            reopened
+                .limitations
+                .iter()
+                .any(|text| text == &t!("view.output_grant_retention.original_wait", value = "150"))
+        );
+        assert!(reopened.limitations.iter().any(|text| text == &t!("view.output_grant_retention.limit.duration")));
+    }
+
+    #[test]
     fn includes_absence_and_missing_duration_limitations_when_not_observed() {
         let out = render(reservation_report(), Some("subject".into()), false, Some("150"), None);
         assert_eq!(out.status, OutputGrantRetentionStatus::NotEstablished);
