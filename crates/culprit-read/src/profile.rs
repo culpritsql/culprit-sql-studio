@@ -1,6 +1,8 @@
 //! Keep a previously admitted read bound to the same authority and native connection.
 mod admission;
+mod source;
 pub use admission::{ProfileSelection, SourceProfileAdmission};
+pub use source::{ProfileDomain, bind_profiled_source};
 
 use culprit_model::{Error, ObservationBounds, Result};
 use culprit_protocol::{CollectionStop, NativeReadContext};
