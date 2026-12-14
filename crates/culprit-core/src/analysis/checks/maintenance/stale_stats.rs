@@ -1,26 +1,20 @@
 //! Extract only statistic references retained by the admitted native compilation.
 
-use super::{Capability, Category, CheckInfo, Finding, t};
+use super::{CheckInfo, Finding, t};
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::{indexes::AdmittedCatalog, stale_statistics::StaleStatsDiagnosis};
-use culprit_model::CheckId;
 use culprit_portable_roster::BuiltinPlanExt;
 
-const ID: &str = "stale-stats";
-
 pub fn stale_stats_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.stale_stats.info.title"),
-        category: Category::Maintenance,
-        engines: engines.where_supported(|support| support.stale_stats),
-        requires: vec![Capability::Statistics],
-        description: t!("check.stale_stats.info.description"),
-    }
+    StaleStatsDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.stale_stats.info.title"),
+        t!("check.stale_stats.info.description"),
+    )
 }
 
 check!(StaleStatsCheck: stale_stats_info, kit = run, evidence = &[Evidence::Statistics]);
@@ -46,7 +40,6 @@ pub(crate) fn bind<'a>(
         })
         .collect();
     StaleStatsDiagnosis::bind(
-        CheckId::parse(ID).expect("declared check ID"),
         catalog,
         plans,
         source.policies(),

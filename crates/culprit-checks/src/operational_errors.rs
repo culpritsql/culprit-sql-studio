@@ -16,23 +16,24 @@ fn metric(key: &str, value: MetricValue) -> MetricEvidence {
     MetricEvidence { key: Some(MetricKey::parse(key).expect("declared check metric")), value }
 }
 
-fn declaration(id: CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Maintenance);
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
-    declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
-    // Receipt coverage remains an upper evidence gate until it is in the portable scan.
-    declaration.requires = &[Requirement::Observed(|_| false)];
-    declaration
-}
-
 pub struct OperationalErrorsDiagnosis {
     declaration: CheckDecl,
     counters: Contributed<Vec<OperationalCounter>>,
 }
 
 impl OperationalErrorsDiagnosis {
-    pub fn bind(id: CheckId, counters: Contributed<Vec<OperationalCounter>>) -> Self {
-        Self { declaration: declaration(id), counters }
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("operational-errors").expect("declared check ID");
+        let mut declaration = CheckDecl::new(id, Category::Maintenance);
+        declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
+        declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
+        // Receipt coverage remains an upper evidence gate until it is in the portable scan.
+        declaration.requires = &[Requirement::Observed(|_| false)];
+        declaration
+    }
+
+    pub fn bind(counters: Contributed<Vec<OperationalCounter>>) -> Self {
+        Self { declaration: Self::declaration(), counters }
     }
 }
 

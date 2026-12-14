@@ -6,20 +6,15 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_check_kit::evidence::requirements::Observation;
 use culprit_checks::operational_errors::OperationalErrorsDiagnosis;
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, SnapshotBase, t};
-
-const ID: &str = "operational-errors";
+use culprit_model::finding::CheckInfo;
+use culprit_model::{SnapshotBase, t};
 
 pub fn operational_errors_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.operational_errors.info.title"),
-        category: Category::Maintenance,
-        engines: engines.where_supported(|s| s.operational_signals),
-        requires: vec![],
-        description: t!("check.operational_errors.info.description"),
-    }
+    OperationalErrorsDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.operational_errors.info.title"),
+        t!("check.operational_errors.info.description"),
+    )
 }
 
 check!(
@@ -38,10 +33,7 @@ check!(
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> OperationalErrorsDiagnosis {
     let origin = crate::analysis::portable::scan_origin(source, base);
-    OperationalErrorsDiagnosis::bind(
-        CheckId::parse(ID).expect("declared check ID"),
-        Contributed::new(origin, source.wire().counters().cloned().collect()),
-    )
+    OperationalErrorsDiagnosis::bind(Contributed::new(origin, source.wire().counters().cloned().collect()))
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

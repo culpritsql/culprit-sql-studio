@@ -4,26 +4,16 @@ use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
-use culprit_checks::untrusted_constraint::{self, UntrustedConstraintDiagnosis};
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, SnapshotBase, t};
-
-const ID: &str = "untrusted-constraint";
+use culprit_checks::untrusted_constraint::UntrustedConstraintDiagnosis;
+use culprit_model::finding::CheckInfo;
+use culprit_model::{SnapshotBase, t};
 
 pub fn untrusted_constraint_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.untrusted_constraint.info.title"),
-        category: Category::Maintenance,
-        engines: engines
-            .roster()
-            .engines()
-            .filter(|owner| untrusted_constraint::applies(*owner))
-            .map(|owner| owner.id())
-            .collect(),
-        requires: vec![],
-        description: t!("check.untrusted_constraint.info.description"),
-    }
+    UntrustedConstraintDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.untrusted_constraint.info.title"),
+        t!("check.untrusted_constraint.info.description"),
+    )
 }
 
 check!(
@@ -35,10 +25,10 @@ check!(
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> UntrustedConstraintDiagnosis {
     let exclusion_on =
         base.setting("constraint_exclusion").is_some_and(|setting| crate::analysis::config::is_on(&setting.value));
-    UntrustedConstraintDiagnosis::bind(
-        CheckId::parse(ID).expect("declared check ID"),
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), exclusion_on),
-    )
+    UntrustedConstraintDiagnosis::bind(Contributed::new(
+        crate::analysis::portable::scan_origin(source, base),
+        exclusion_on,
+    ))
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

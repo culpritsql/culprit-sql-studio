@@ -5,24 +5,15 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::Observation;
 use culprit_checks::repeated_request::RepeatedRequestDiagnosis;
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{Capability, CheckId, t};
-
-const ID: &str = "repeated-request";
-
-pub(crate) fn bind() -> RepeatedRequestDiagnosis {
-    RepeatedRequestDiagnosis::new(CheckId::parse(ID).expect("declared check ID"))
-}
+use culprit_model::finding::CheckInfo;
+use culprit_model::t;
 
 pub fn repeated_request_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.repeated_request.info.title"),
-        category: Category::Queries,
-        engines: engines.where_supported(|support| support.btree_duplicate_or_fk),
-        requires: vec![Capability::QueryLog],
-        description: t!("check.repeated_request.info.description"),
-    }
+    RepeatedRequestDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.repeated_request.info.title"),
+        t!("check.repeated_request.info.description"),
+    )
 }
 
 check!(
@@ -32,7 +23,7 @@ check!(
 );
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&bind())
+    context.evaluate(&RepeatedRequestDiagnosis::bind())
 }
 
 #[cfg(test)]

@@ -2,8 +2,8 @@
 //! What they share (autovacuum's thresholds for a table) is here; each check is a file of its own.
 
 pub(crate) use crate::{Finding, SnapshotDraft as Snapshot};
-pub(crate) use culprit_model::finding::{Category, CheckInfo};
-pub(crate) use culprit_model::{Capability, t};
+pub(crate) use culprit_model::finding::CheckInfo;
+pub(crate) use culprit_model::t;
 
 pub(crate) mod stale_stats;
 #[cfg(test)]

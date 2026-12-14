@@ -14,9 +14,7 @@ pub(crate) use overlapping_index::{OverlappingIndexCheck, overlapping_index_find
 pub(crate) use scan_heavy::ScanHeavyCheck;
 
 #[cfg(test)]
-pub(crate) use {
-    over_indexed::over_indexed_declaration, overlapping_index::overlapping_index_declaration, scan_heavy::bind,
-};
+pub(crate) use {over_indexed::over_indexed_declaration, overlapping_index::overlapping_index_declaration};
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&OverlappingIndexCheck, &OverIndexedCheck, &ScanHeavyCheck];
