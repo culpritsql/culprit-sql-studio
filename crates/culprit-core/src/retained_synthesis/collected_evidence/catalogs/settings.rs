@@ -1,6 +1,7 @@
 //! Bind an eligible native setting to its registered format without interpreting its display value.
-use super::{CollectionDescription, NativeSettingsFormat, Setting};
+use super::{CollectionDescription, NativeSettingsFormat};
 use culprit_evidence::original_projection::settings::projection::{SettingSource, SettingUse};
+use culprit_model::catalog::Setting;
 use culprit_model::derived_diagnosis::DerivedContextIssue as Issue;
 use culprit_postgres_knowledge::settings::cohort::{PostgresSettingsAdviceLimit, configuration_for_role};
 use culprit_protocol::settings::SettingObservation;

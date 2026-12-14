@@ -1,7 +1,5 @@
 use super::{Finding, t};
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::checks::mssql::config as mssql;
-use crate::analysis::checks::postgres::config as postgres;
 use crate::analysis::postgres_settings_fixture::record_settings_acquisition;
 use crate::analysis::waits::snapshot_with;
 use crate::test_support::granted_fix;
@@ -16,7 +14,11 @@ use culprit_model::{
 fn versioning_candidate(query: &crate::QueryStat) -> bool {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    culprit_checks::lock_time::row_versioning_candidate(query, owner, culprit_model::CheckPlans::new(&roster))
+    culprit_check_kit::query_health::row_versioning_candidate(
+        &query.text,
+        query.plan.as_ref().map(|plan| plan.portable()),
+        owner.spec(),
+    )
 }
 
 #[test]
@@ -49,12 +51,17 @@ fn found<'a>(findings: &'a [Finding], id: &str) -> Option<&'a Finding> {
     findings.iter().find(|f| f.id.as_str() == id)
 }
 
-fn mysql_config(snapshot: &Snapshot) -> Vec<Finding> {
-    crate::analysis::checks::test_kit_run(&super::ConfigCheck, snapshot)
+fn check_config(snapshot: &Snapshot) -> Vec<crate::Finding> {
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let source = crate::ResolvedSnapshot::open(snapshot, &roster, owner).unwrap();
+    let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+    let contributions = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
+    crate::analysis::checks::config::run(source, &inputs.scan(&contributions).unwrap()).unwrap()
 }
 
 fn buffer_pool_finding(snapshot: &Snapshot) -> Option<Finding> {
-    mysql_config(snapshot).into_iter().find(|finding| finding.id == "config:innodb_buffer_pool_size")
+    check_config(snapshot).into_iter().find(|finding| finding.id == "config:innodb_buffer_pool_size")
 }
 
 fn fixture(name: &str) -> Snapshot {
@@ -76,7 +83,7 @@ fn database_switch_advice_requires_an_uncontested_explicit_value_at_database_sco
         let qualifies = |rows: &[Setting]| {
             let mut observed = snapshot.clone();
             observed.settings.extend_from_slice(rows);
-            found(&mssql::check(&observed), id).is_some()
+            found(&check_config(&observed), id).is_some()
         };
         assert!(qualifies(std::slice::from_ref(&option)), "{name}");
         assert!(!qualifies(&[]), "{name}");
@@ -100,7 +107,7 @@ fn database_switch_advice_requires_an_uncontested_explicit_value_at_database_sco
 #[test]
 fn rcsi_preserves_lock_symptoms_without_claiming_a_proven_isolation_cure() {
     let mut s = fixture("mssql-demo.json");
-    let advice = found(&mssql::check(&s), "config:read-committed-snapshot").cloned().unwrap();
+    let advice = found(&check_config(&s), "config:read-committed-snapshot").cloned().unwrap();
     assert_eq!(advice.severity, Severity::Low);
     assert!(advice.title.contains("review row versioning"), "{}", advice.title);
     let sql = granted_fix(&s, advice.fix.as_ref().unwrap()).unwrap();
@@ -117,7 +124,7 @@ fn rcsi_preserves_lock_symptoms_without_claiming_a_proven_isolation_cure() {
         tasks: None,
     });
     w.total_time_ms += 300_000.0;
-    let candidate = found(&mssql::check(&s), "config:read-committed-snapshot").cloned().unwrap();
+    let candidate = found(&check_config(&s), "config:read-committed-snapshot").cloned().unwrap();
     assert_eq!(candidate.severity, Severity::Medium);
     assert!(candidate.summary.contains("at least 5 min of lock waits"), "{}", candidate.summary);
     assert!(candidate.summary.contains("do not identify the lock mode or blocker"));
@@ -127,10 +134,10 @@ fn rcsi_preserves_lock_symptoms_without_claiming_a_proven_isolation_cure() {
     assert_eq!(candidate.metrics[0].value, 300_000.0);
 
     set(&mut s, "snapshot_isolation_state_desc", "ON");
-    assert!(found(&mssql::check(&s), "config:read-committed-snapshot").unwrap().fix.as_ref().unwrap().sql.is_none());
+    assert!(found(&check_config(&s), "config:read-committed-snapshot").unwrap().fix.as_ref().unwrap().sql.is_none());
     let mut general = fixture("mssql-demo.json");
     set(&mut general, "snapshot_isolation_state_desc", "ON");
-    let advice = found(&mssql::check(&general), "config:read-committed-snapshot").cloned().unwrap();
+    let advice = found(&check_config(&general), "config:read-committed-snapshot").cloned().unwrap();
     assert!(advice.fix.as_ref().unwrap().cost.as_deref().unwrap().contains("ALLOW_SNAPSHOT_ISOLATION is already on"));
 }
 
@@ -149,7 +156,7 @@ fn rcsi_candidate_keeps_share_cadence_and_largest_reader_as_observations() {
     });
     (read.first_seen, read.last_seen, read.trend) = (None, None, None);
     w.total_time_ms = 335_668.0;
-    let f = found(&mssql::check(&s), "config:read-committed-snapshot").cloned().unwrap();
+    let f = found(&check_config(&s), "config:read-committed-snapshot").cloned().unwrap();
     assert_eq!(f.severity, Severity::Low, "about 12 s a day");
     assert!(f.summary.contains("at least 1 min of lock waits"), "{}", f.summary);
     assert!(f.summary.contains("nearly all for a read from"), "{}", f.summary);
@@ -164,7 +171,7 @@ fn rcsi_candidate_keeps_share_cadence_and_largest_reader_as_observations() {
         q.waits.clear();
         q.waits_coverage = None;
     }
-    let f = found(&mssql::check(&s), "config:read-committed-snapshot").cloned().unwrap();
+    let f = found(&check_config(&s), "config:read-committed-snapshot").cloned().unwrap();
     assert!(f.summary.contains("does not establish how long reads waited for locks"), "{}", f.summary);
     assert_eq!(f.verify, vec!["Re-scan once the change has taken effect: this finding is gone.".to_string()]);
 }
@@ -187,7 +194,7 @@ fn schema_and_unknown_aggregate_lock_waits_require_resource_investigation_before
             complete: true,
         });
         w.total_time_ms += 300_000.0;
-        let candidate = found(&mssql::check(&s), "config:read-committed-snapshot").cloned().unwrap();
+        let candidate = found(&check_config(&s), "config:read-committed-snapshot").cloned().unwrap();
         assert_eq!(candidate.severity, Severity::Medium);
         assert!(candidate.title.contains("investigate the blocking resource"));
         assert!(candidate.summary.contains("do not establish that row versioning would remove"));
@@ -201,7 +208,7 @@ fn schema_and_unknown_aggregate_lock_waits_require_resource_investigation_before
 #[test]
 fn a_heuristic_deadlock_advice_link_does_not_establish_a_read_write_blocking_cause() {
     let mut s = fixture("mssql-demo.json");
-    let before = found(&mssql::check(&s), "config:read-committed-snapshot").cloned().unwrap();
+    let before = found(&check_config(&s), "config:read-committed-snapshot").cloned().unwrap();
     let mut deadlock = culprit_model::deadlock::Deadlock::new("fixture", None, vec![], vec![]);
     deadlock.pattern = culprit_model::deadlock::DeadlockPattern::KeyLookup;
     deadlock.fixes.push(culprit_model::deadlock::DeadlockFix {
@@ -210,7 +217,7 @@ fn a_heuristic_deadlock_advice_link_does_not_establish_a_read_write_blocking_cau
         ..Default::default()
     });
     s.deadlocks = Some(culprit_model::deadlock::DeadlockReport { deadlocks: vec![deadlock], ..Default::default() });
-    let after = found(&mssql::check(&s), "config:read-committed-snapshot").cloned().unwrap();
+    let after = found(&check_config(&s), "config:read-committed-snapshot").cloned().unwrap();
     assert_eq!(after.severity, before.severity);
     assert_eq!(after.title, before.title);
     assert_eq!(after.summary, before.summary);
@@ -266,7 +273,7 @@ fn rcsi_absence_requires_qualified_lock_measurements_for_every_captured_read() {
     unqualified.waits_coverage = None;
     workload.queries = vec![read, unqualified];
 
-    let summary = |s: &Snapshot| found(&mssql::check(s), "config:read-committed-snapshot").unwrap().summary.clone();
+    let summary = |s: &Snapshot| found(&check_config(s), "config:read-committed-snapshot").unwrap().summary.clone();
     assert!(summary(&s).contains("does not establish how long reads waited for locks"));
 
     let queries = &mut s.workload.as_mut().unwrap().queries;
@@ -281,13 +288,13 @@ fn rcsi_absence_requires_qualified_lock_measurements_for_every_captured_read() {
 #[test]
 fn cost_threshold_only_where_plans_can_go_parallel() {
     let mut s = fixture("mssql-demo.json");
-    let f = found(&mssql::check(&s), "config:cost-threshold-for-parallelism").cloned().unwrap();
+    let f = found(&check_config(&s), "config:cost-threshold-for-parallelism").cloned().unwrap();
     assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("show advanced options"));
     set(&mut s, "MAXDOP", "1");
-    assert!(found(&mssql::check(&s), "config:cost-threshold-for-parallelism").is_none());
+    assert!(found(&check_config(&s), "config:cost-threshold-for-parallelism").is_none());
     set(&mut s, "MAXDOP", "0");
     set(&mut s, "max degree of parallelism", "1");
-    assert!(found(&mssql::check(&s), "config:cost-threshold-for-parallelism").is_none());
+    assert!(found(&check_config(&s), "config:cost-threshold-for-parallelism").is_none());
     set(&mut s, "max degree of parallelism", "0");
     {
         let server = &mut s.server;
@@ -295,7 +302,7 @@ fn cost_threshold_only_where_plans_can_go_parallel() {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_model::platform::Platform::AmazonRds), owner).unwrap()
     };
-    let fix = found(&mssql::check(&s), "config:cost-threshold-for-parallelism").cloned().unwrap().base.fix.unwrap();
+    let fix = found(&check_config(&s), "config:cost-threshold-for-parallelism").cloned().unwrap().base.fix.unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("DB parameter group"), "{}", fix.summary);
 }
 
@@ -311,9 +318,9 @@ fn azure_compatibility_level_is_not_read_from_the_version() {
     };
     s.server.version = "12.0.2000.8".into();
     set(&mut s, "compatibility_level", "150");
-    assert!(found(&mssql::check(&s), "config:compatibility-level").is_none(), "150 is one step behind 160");
+    assert!(found(&check_config(&s), "config:compatibility-level").is_none(), "150 is one step behind 160");
     set(&mut s, "compatibility_level", "130");
-    let f = found(&mssql::check(&s), "config:compatibility-level").cloned().unwrap();
+    let f = found(&check_config(&s), "config:compatibility-level").cloned().unwrap();
     assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("COMPATIBILITY_LEVEL = 160"));
     assert!(f.summary.starts_with("Azure SQL Database supports level 160"), "{}", f.summary);
 }
@@ -323,12 +330,12 @@ fn azure_compatibility_level_is_not_read_from_the_version() {
 fn auto_create_statistics_off_is_medium_with_the_vendor_caveat() {
     let mut s = fixture("mssql-demo.json");
     s.settings.iter_mut().find(|row| row.name == "is_auto_create_stats_on").unwrap().value = "0".into();
-    let f = found(&mssql::check(&s), "config:auto_create_statistics").cloned().unwrap();
+    let f = found(&check_config(&s), "config:auto_create_statistics").cloned().unwrap();
     assert_eq!(f.severity, Severity::Medium);
     assert!(f.caveats[0].contains("SharePoint"));
     let setting = s.settings.iter_mut().find(|row| row.name == "is_auto_create_stats_on").unwrap();
     setting.scope = "server".into();
-    assert!(found(&mssql::check(&s), "config:auto_create_statistics").is_none());
+    assert!(found(&check_config(&s), "config:auto_create_statistics").is_none());
 }
 
 // C9: read-only by design (a secondary replica) isn't a size problem; the size limit gets more room, never less.
@@ -337,14 +344,14 @@ fn query_store_read_only_says_why() {
     let mut s = fixture("mssql-demo.json");
     set(&mut s, "query_store_options.actual_state_desc", "READ_ONLY");
     set(&mut s, "query_store_options.readonly_reason", "8");
-    assert!(found(&mssql::check(&s), "config:query-store").is_none());
+    assert!(found(&check_config(&s), "config:query-store").is_none());
     set(&mut s, "query_store_options.readonly_reason", "65536");
     set(&mut s, "query_store_options.max_storage_size_mb", "4096");
-    let f = found(&mssql::check(&s), "config:query-store").cloned().unwrap();
+    let f = found(&check_config(&s), "config:query-store").cloned().unwrap();
     assert!(f.summary.contains("reached its size limit"), "{}", f.summary);
     assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("MAX_STORAGE_SIZE_MB = 8192"));
     set(&mut s, "query_store_options.readonly_reason", "131072");
-    let f = found(&mssql::check(&s), "config:query-store").cloned().unwrap();
+    let f = found(&check_config(&s), "config:query-store").cloned().unwrap();
     assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("QUERY_CAPTURE_MODE = AUTO"));
 }
 
@@ -357,7 +364,7 @@ fn secondary_capture_is_readable_without_borrowing_primary_store_capacity() {
     set(&mut snapshot, "query_store_options.current_storage_size_mb", "1000");
     set(&mut snapshot, "query_store_options.max_storage_size_mb", "1000");
     set(&mut snapshot, "query_store_options.query_capture_mode_desc", "ALL");
-    let findings = mssql::check(&snapshot);
+    let findings = check_config(&snapshot);
     assert!(found(&findings, "config:query-store").is_none());
     assert!(found(&findings, "config:query-store-size").is_none());
     assert!(found(&findings, "config:query-store-capture").is_some());
@@ -365,7 +372,7 @@ fn secondary_capture_is_readable_without_borrowing_primary_store_capacity() {
     assert!(capture.fix.as_ref().unwrap().sql.is_none());
     assert!(capture.caveats.contains(&t!("common.query_store.primary_configuration")));
     set(&mut snapshot, "query_store_options.wait_stats_capture_mode_desc", "OFF");
-    let findings = mssql::check(&snapshot);
+    let findings = check_config(&snapshot);
     assert!(found(&findings, "config:query-store-waits").unwrap().fix.as_ref().unwrap().sql.is_none());
 }
 
@@ -374,7 +381,7 @@ fn secondary_capture_is_readable_without_borrowing_primary_store_capacity() {
 fn settings_on_managed_services_name_the_platform_control() {
     let mut pg = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut pg, "track_io_timing", "off");
-    let fix = found(&postgres::check(&pg), "config:track_io_timing").cloned().unwrap().base.fix.unwrap();
+    let fix = found(&check_config(&pg), "config:track_io_timing").cloned().unwrap().base.fix.unwrap();
     assert!(granted_fix(&pg, &fix).unwrap().starts_with("ALTER SYSTEM SET track_io_timing"));
     {
         let server = &mut pg.server;
@@ -382,13 +389,13 @@ fn settings_on_managed_services_name_the_platform_control() {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_model::platform::Platform::AmazonRds), owner).unwrap()
     };
-    let fix = found(&postgres::check(&pg), "config:track_io_timing").cloned().unwrap().base.fix.unwrap();
+    let fix = found(&check_config(&pg), "config:track_io_timing").cloned().unwrap().base.fix.unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("DB parameter group"), "{}", fix.summary);
 
     let mut my = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     set(&mut my, "slow_query_log", "OFF");
     set(&mut my, "log_output", "FILE");
-    let fix = found(&mysql_config(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
+    let fix = found(&check_config(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
     assert!(granted_fix(&my, &fix).unwrap().contains("slow_query_log = 'ON'"), "{:?}", fix.sql);
     {
         let server = &mut my.server;
@@ -396,7 +403,7 @@ fn settings_on_managed_services_name_the_platform_control() {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_model::platform::Platform::GoogleCloudSql), owner).unwrap()
     };
-    let fix = found(&mysql_config(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
+    let fix = found(&check_config(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
     assert!(fix.sql.is_none());
     assert!(
         fix.summary.contains("Set slow_query_log to ON, long_query_time to 1 and log_output to FILE,TABLE in the instance's database flags"),
@@ -412,7 +419,7 @@ fn settings_on_managed_services_name_the_platform_control() {
         server.set_platform_in(None, owner).unwrap()
     };
     my.server.product = "MariaDB".into();
-    let fix = found(&mysql_config(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
+    let fix = found(&check_config(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
     let cost = fix.cost.unwrap_or_default();
     assert!(
         cost.starts_with("Written to a table (TABLE in log_output), MariaDB counts the whole run of each statement it logs as that statement's lock time"),
@@ -468,9 +475,9 @@ fn a_query_store_that_cleans_itself_is_never_too_full() {
     set(&mut s, "query_store_options.current_storage_size_mb", "950");
     set(&mut s, "query_store_options.max_storage_size_mb", "1000");
     set(&mut s, "query_store_options.size_based_cleanup_mode_desc", "AUTO");
-    assert!(found(&mssql::check(&s), "config:query-store-size").is_none());
+    assert!(found(&check_config(&s), "config:query-store-size").is_none());
     set(&mut s, "query_store_options.size_based_cleanup_mode_desc", "OFF");
-    assert!(found(&mssql::check(&s), "config:query-store-size").is_some());
+    assert!(found(&check_config(&s), "config:query-store-size").is_some());
 }
 
 // C6: MAXDOP 0 is Microsoft's own advice up to 8 processors; above that the cap fits one NUMA node.
@@ -480,24 +487,24 @@ fn maxdop_zero_matters_only_on_a_bigger_server() {
     set(&mut s, "max degree of parallelism", "0");
     set(&mut s, "MAXDOP", "0");
     s.pressure = None;
-    assert!(found(&mssql::check(&s), "config:maxdop").is_none(), "unknown processor count: nothing to judge");
+    assert!(found(&check_config(&s), "config:maxdop").is_none(), "unknown processor count: nothing to judge");
     s.pressure = Some(Pressure {
         base: culprit_model::resources::Pressure { cpus: Some(4.0), numa_nodes: Some(1.0), ..Default::default() },
         ..Default::default()
     });
-    assert!(found(&mssql::check(&s), "config:maxdop").is_none(), "4 processors: MAXDOP 0 is fine");
+    assert!(found(&check_config(&s), "config:maxdop").is_none(), "4 processors: MAXDOP 0 is fine");
     s.pressure = Some(Pressure {
         base: culprit_model::resources::Pressure { cpus: Some(24.0), numa_nodes: Some(2.0), ..Default::default() },
         ..Default::default()
     });
-    let f = found(&mssql::check(&s), "config:maxdop").cloned().unwrap();
+    let f = found(&check_config(&s), "config:maxdop").cloned().unwrap();
     assert!(f.title.contains("all 24 processors"), "{}", f.title);
     assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("MAXDOP = 8"));
     s.pressure = Some(Pressure {
         base: culprit_model::resources::Pressure { cpus: Some(12.0), numa_nodes: Some(2.0), ..Default::default() },
         ..Default::default()
     });
-    let findings = mssql::check(&s);
+    let findings = check_config(&s);
     let fix = found(&findings, "config:maxdop").unwrap().fix.as_ref().unwrap();
     assert!(granted_fix(&s, fix).unwrap().contains("MAXDOP = 6"));
 }
@@ -515,9 +522,9 @@ fn autovacuum_scale_skips_append_only_tables_and_their_own_settings() {
     t.rows = Some(20_000_000.0);
     t.updates = Some(0.0);
     t.deletes = Some(0.0);
-    assert!(found(&postgres::check(&s), "config:autovacuum-scale").is_none(), "append-only: no dead rows to wait for");
+    assert!(found(&check_config(&s), "config:autovacuum-scale").is_none(), "append-only: no dead rows to wait for");
     s.tables[0].updates = Some(2_000_000.0);
-    let f = found(&postgres::check(&s), "config:autovacuum-scale").cloned().unwrap();
+    let f = found(&check_config(&s), "config:autovacuum-scale").cloned().unwrap();
     assert!(f.title.starts_with("Autovacuum waits for 30% of"), "{}", f.title);
     s.tables[0].storage = Some(TableStorage {
         base: culprit_model::catalog::TableStorage {
@@ -526,7 +533,7 @@ fn autovacuum_scale_skips_append_only_tables_and_their_own_settings() {
         },
         ..Default::default()
     });
-    assert!(found(&postgres::check(&s), "config:autovacuum-scale").is_none(), "it has its own factor");
+    assert!(found(&check_config(&s), "config:autovacuum-scale").is_none(), "it has its own factor");
 }
 
 #[test]
@@ -534,7 +541,7 @@ fn a_configuration_value_cannot_stand_in_for_eviction_evidence() {
     let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut snapshot, "pg_stat_statements.max", "5000");
     set(&mut snapshot, "pg_stat_statements.dealloc", "9007199254740993");
-    assert!(found(&postgres::check(&snapshot), "config:pg_stat_statements.max").is_none());
+    assert!(found(&check_config(&snapshot), "config:pg_stat_statements.max").is_none());
     assert!(crate::analysis::history::counters(&snapshot).unwrap().evictions.is_none());
 }
 
@@ -554,7 +561,7 @@ fn one_eviction_above_the_exact_float_range_stays_visible_only_on_its_own_clock(
     let mut now = reading("2026-10-11T11:54:21Z", 9_007_199_254_740_993);
     now.evictions_before = crate::analysis::history::eviction_comparison(&before, &now);
     let diagnosis =
-        |snapshot: &Snapshot| found(&postgres::check(snapshot), "config:pg_stat_statements.max").cloned().unwrap();
+        |snapshot: &Snapshot| found(&check_config(snapshot), "config:pg_stat_statements.max").cloned().unwrap();
     let finding = diagnosis(&now);
     assert_eq!(finding.metrics[1].value, 1.0);
     assert!(finding.verify.iter().any(|step| step.contains("9007199254740993")));
@@ -562,7 +569,7 @@ fn one_eviction_above_the_exact_float_range_stays_visible_only_on_its_own_clock(
     let lifetime = diagnosis(&now);
     assert_eq!(lifetime.metrics.len() + 1, finding.metrics.len());
     now.workload.as_mut().unwrap().windowed = true;
-    assert!(found(&postgres::check(&now), "config:pg_stat_statements.max").is_none());
+    assert!(found(&check_config(&now), "config:pg_stat_statements.max").is_none());
 }
 
 // C7: ALTER SYSTEM is refused on managed PostgreSQL; never propose a smaller pg_stat_statements.max.
@@ -573,7 +580,7 @@ fn postgres_settings_are_worded_where_they_run() {
     s.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::new(40));
     set(&mut s, "pg_stat_statements.max", "50000");
     record_settings_acquisition(&mut s, true);
-    let out = postgres::check(&s);
+    let out = check_config(&s);
     let fix = found(&out, "config:autovacuum").unwrap().fix.as_ref().unwrap();
     assert!(granted_fix(&s, fix).unwrap().starts_with("ALTER SYSTEM SET autovacuum"));
     let max = found(&out, "config:pg_stat_statements.max").unwrap().fix.clone().unwrap();
@@ -584,7 +591,7 @@ fn postgres_settings_are_worded_where_they_run() {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_model::platform::Platform::AzureDatabase), owner).unwrap()
     };
-    let fix = found(&postgres::check(&s), "config:autovacuum").unwrap().fix.clone().unwrap();
+    let fix = found(&check_config(&s), "config:autovacuum").unwrap().fix.clone().unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("server parameters"), "{}", fix.summary);
 }
 
@@ -594,7 +601,7 @@ fn mysql_restart_settings_on_a_managed_server() {
     let mut s = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     set(&mut s, "performance_schema", "OFF");
     set(&mut s, "slow_query_log", "OFF");
-    let fix = found(&mysql_config(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
+    let fix = found(&check_config(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
     assert!(granted_fix(&s, &fix).unwrap().contains("[mysqld]\nperformance_schema = ON"));
     {
         let server = &mut s.server;
@@ -602,13 +609,13 @@ fn mysql_restart_settings_on_a_managed_server() {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_model::platform::Platform::AmazonRds), owner).unwrap()
     };
-    let fix = found(&mysql_config(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
+    let fix = found(&check_config(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
     assert!(fix.sql.is_none(), "{:?}", fix.sql);
     assert!(fix.summary.contains("in the instance's DB parameter group"), "{}", fix.summary);
     assert!(fix.summary.contains("after a reboot"));
     // Where the setting is set is a sentence of its own in each language: German's keeps its capitals.
     culprit_model::i18n::scope("de", || {
-        let fix = found(&mysql_config(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
+        let fix = found(&check_config(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
         assert!(fix.summary.contains("zu erhalten: Setzen Sie performance_schema in "), "{}", fix.summary);
     });
 }
@@ -652,12 +659,12 @@ fn postgres_wal_buffers_full_and_mysql_buffer_pool_wait_free() {
         culprit_model::waits::SignalScope::SinceStartup,
     ));
     set(&mut pg, "wal_buffers", "16MB");
-    let out = postgres::check(&pg);
+    let out = check_config(&pg);
     let f = found(&out, "config:wal_buffers").expect("wal_buffers finding");
     assert!(f.title.contains("WAL buffers filled 30K times"), "{}", f.title);
     assert!(granted_fix(&pg, f.fix.as_ref().unwrap()).unwrap().contains("wal_buffers = '64MB'"));
     set(&mut pg, "wal_buffers", "64MB");
-    assert!(found(&postgres::check(&pg), "config:wal_buffers").is_none());
+    assert!(found(&check_config(&pg), "config:wal_buffers").is_none());
 
     let mut my = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     my.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0);
@@ -668,7 +675,7 @@ fn postgres_wal_buffers_full_and_mysql_buffer_pool_wait_free() {
         culprit_model::resources::SignalUnit::Count,
         culprit_model::waits::SignalScope::SinceStartup,
     ));
-    let out = mysql_config(&my);
+    let out = check_config(&my);
     let f = found(&out, "config:innodb_buffer_pool_wait_free").expect("innodb_buffer_pool_wait_free finding");
     assert!(f.title.contains("Queries waited 500 times for a clean buffer-pool page"), "{}", f.title);
 }
@@ -682,12 +689,12 @@ fn postgres_config_uses_the_same_settings_role_not_probe_replica_or_session_perm
         snapshot.server.read_only_session = writable;
         record_settings_acquisition(&mut snapshot, writable);
         let original = serde_json::to_vec(&crate::facts::postgres::settings_read(&snapshot)).unwrap();
-        let findings = postgres::check(&snapshot);
+        let findings = check_config(&snapshot);
         assert_eq!(found(&findings, "config:autovacuum").is_some(), writable);
         assert_eq!(snapshot.setting("autovacuum").unwrap().value, "off");
         let saved = serde_json::to_vec(&snapshot).unwrap();
         let restored: Snapshot = serde_json::from_slice(&saved).unwrap();
-        assert_eq!(found(&postgres::check(&restored), "config:autovacuum").is_some(), writable);
+        assert_eq!(found(&check_config(&restored), "config:autovacuum").is_some(), writable);
         assert_eq!(serde_json::to_vec(&crate::facts::postgres::settings_read(&restored)).unwrap(), original);
     }
 }
@@ -699,11 +706,11 @@ fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintena
     };
     let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut snapshot, "autovacuum", "off");
-    assert!(found(&postgres::check(&snapshot), "config:autovacuum").is_none());
+    assert!(found(&check_config(&snapshot), "config:autovacuum").is_none());
     record_settings_acquisition(&mut snapshot, true);
     // The raw native row, rather than independently edited display text, decides the case.
     set_observed_postgres_setting(&mut snapshot, "autovacuum", "on");
-    assert!(found(&postgres::check(&snapshot), "config:autovacuum").is_none());
+    assert!(found(&check_config(&snapshot), "config:autovacuum").is_none());
     set_observed_postgres_setting(&mut snapshot, "autovacuum", "off");
     let PostgresSettingsAcquisition::Completed { context } =
         &crate::facts::postgres::settings_read(&snapshot).unwrap().acquisition
@@ -719,7 +726,7 @@ fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintena
             after: Some(after),
             reason: PostgresSettingsAcquisitionGap::SourceChanged,
         };
-    assert!(found(&postgres::check(&snapshot), "config:autovacuum").is_none());
+    assert!(found(&check_config(&snapshot), "config:autovacuum").is_none());
     assert!(
         snapshot
             .postgres_configuration()

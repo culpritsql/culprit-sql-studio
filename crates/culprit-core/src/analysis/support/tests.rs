@@ -1,18 +1,23 @@
 use super::{
     QueryStat, Severity, Snapshot, counter_days, counter_days_for_rate, counter_rate_per_day,
     counter_rate_per_day_since, counters_may_be_reset, find_lock_holder_in, handles::is_monitoring_query_in,
-    handles::statement_handle_of, log_next_waits, query_handle, query_handle_of, runs_of, runs_of_all, runs_phrase,
-    scans_sentence, setting_change, statement_handle, statement_runs, watched_days,
+    log_next_waits, runs_of, runs_of_all, runs_phrase, scans_sentence, setting_change, statement_runs, watched_days,
 };
 use culprit_check_kit::settings::days_between;
 use culprit_check_kit::workload_finding::{amount_severity_of, query_cost, severity_for_time_of};
 use culprit_check_kit::{
     settings::parse_epoch_seconds,
-    statement_handle::{Handle, mentions_word},
+    statement_handle::{Handle, mentions_word, statement_handle_of},
 };
 use culprit_model::Capability;
 use culprit_model::t;
 use culprit_mssql::statistics_maintenance_table;
+
+fn sql_server_rules() -> &'static culprit_check_kit::engine_policy::PlanAnalysisPolicy {
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+    crate::engines::builtin_analysis_policies().plan_for_engine(owner)
+}
 
 #[test]
 fn a_counter_rate_requires_its_own_valid_epoch_and_enough_observation_time() {
@@ -180,7 +185,7 @@ fn text_helpers_never_panic_on_non_ascii() {
         let mut q =
             crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL).queries()[0].clone();
         q.text = text.into();
-        let _ = query_handle(&q);
+        let _ = sql_server_rules().query_handle_of(&q).words();
     }
     let server = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES).server;
     let _ = setting_change(&server, "work_mem", "64MB ünï");
@@ -691,28 +696,28 @@ fn native_internal_catalog_reads_are_not_application_queries() {
 fn query_handles() {
     let mut q = sample();
     q.text = "SELECT TOP 10 * FROM [dbo].[Orders] WHERE x = @p1".into();
-    assert_eq!(query_handle(&q), "a read from Orders");
+    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "a read from Orders");
     q.text = "UPDATE dbo.Users SET a = 1".into();
-    assert_eq!(query_handle(&q), "an update of Users");
+    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "an update of Users");
     q.text = "UPDATE STATISTICS dbo.[Orders] WITH SAMPLE 100 PERCENT".into();
-    assert_eq!(query_handle(&q), "a statistics refresh on Orders");
+    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "a statistics refresh on Orders");
     q.text = "UPDATE\nSTATISTICS dbo.[Orders]".into();
-    assert_eq!(query_handle(&q), "a statistics refresh on Orders");
+    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "a statistics refresh on Orders");
     q.text = "(@P1 int) UPDATE STATISTICS dbo.[Orders]".into();
-    assert_eq!(query_handle(&q), "a statistics refresh on Orders");
+    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "a statistics refresh on Orders");
     assert!(statistics_maintenance_table("UPDATE dbo.Statistics SET value = 1").is_none());
     assert!(statistics_maintenance_table("UPDATE statistics_log SET value = 1").is_none());
     assert!(statistics_maintenance_table("UPDATE statistics SET value = 1").is_none());
     assert!(statistics_maintenance_table("UPDATE statistics s SET value = 1").is_none());
     assert!(statistics_maintenance_table("UPDATE statistics AS s SET value = 1").is_none());
     q.text = "UPDATE TOP (1000) dbo.[Orders] SET state = 1".into();
-    assert_eq!(query_handle(&q), "an update of Orders");
+    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "an update of Orders");
     q.text = "UPDATE TOP (@limit) dbo.[Orders] SET state = 1".into();
-    assert_eq!(query_handle(&q), "an update of Orders");
+    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "an update of Orders");
     q.text = "UPDATE TOP 10 PERCENT dbo.[Orders] SET state = 1".into();
-    assert_eq!(query_handle(&q), "an update of Orders");
+    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "an update of Orders");
     q.text = "UPDATE top100 SET state = 1".into();
-    assert_eq!(query_handle(&q), "an update of top100");
+    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "an update of top100");
 }
 
 pub(crate) fn sample() -> QueryStat {
@@ -777,8 +782,8 @@ fn a_handle_is_decided_before_it_is_worded() {
     assert_eq!(statement_handle_of("CALL shop.refresh(?)"), Handle::Call("shop.refresh".into()));
     let mut q = sample();
     q.text = "WITH b AS (SELECT id FROM jobs) UPDATE jobs SET a = 1 FROM b".into();
-    assert_eq!(query_handle_of(&q), Handle::UpdateInWith);
-    assert_eq!(query_handle(&q), Handle::UpdateInWith.words());
+    assert_eq!(sql_server_rules().query_handle_of(&q), Handle::UpdateInWith);
+    assert_eq!(sql_server_rules().query_handle_of(&q).words(), Handle::UpdateInWith.words());
 }
 
 /// The postgres demo with 36 hours of Culprit's scans over 40 days of totals, in which its first statement ran 30
@@ -1042,18 +1047,18 @@ fn support_phrases_read_as_english_writes_them() {
         "VACUUM",
         "WITH x AS (SELECT 1) UPDATE t SET a = 1 FROM x",
     ] {
-        pin(text, statement_handle(text));
+        pin(text, sql_server_rules().statement_handle_of(text).words());
     }
     let mut q = sample();
     q.object_name = Some("dbo.usp_refresh".into());
-    pin("object", query_handle(&q));
+    pin("object", sql_server_rules().query_handle_of(&q).words());
     let mut q = sample();
     q.text = "WITH b AS (SELECT id FROM jobs) DELETE FROM jobs USING b".into();
     q.resolved_write_target = Some("public.jobs".into());
-    pin("resolved delete", query_handle(&q));
+    pin("resolved delete", sql_server_rules().query_handle_of(&q).words());
     q.resolved_write_target = None;
     q.text = "WITH b AS (SELECT id FROM jobs) UPDATE jobs SET a = 1 FROM b".into();
-    pin("with update", query_handle(&q));
+    pin("with update", sql_server_rules().query_handle_of(&q).words());
     let live = "Find what holds the locks while it waits (Live shows the blocking chain).";
     let reported = "Have the next ones reported instead: SQL Server's blocked process report names the session holding \
                     the lock, with its statement, for each wait longer than the server's blocked process threshold (s) \

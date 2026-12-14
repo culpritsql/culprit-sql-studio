@@ -9,6 +9,7 @@ use crate::{
 use culprit_model::{UtcInstant, i18n::MessageValue, native_counters::NativeCounterSet};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
+use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use culprit_yugabyte_portable::reports::TerminationReason;
 use serde::{Deserialize, Serialize};
@@ -45,8 +46,10 @@ impl YugabyteDiagnosticIncident {
             ended_at: UtcInstant::parse(&point.ended_at).ok()?,
         })
     }
+}
 
-    pub fn is_valid(&self) -> bool {
+impl NativeIncident for YugabyteDiagnosticIncident {
+    fn is_valid(&self) -> bool {
         match self {
             Self::YsqlStorageWait { request } => request.is_valid(),
             Self::TserverMemoryLimit { node } => crate::statements::node_member(node).is_some(),
@@ -56,7 +59,7 @@ impl YugabyteDiagnosticIncident {
         }
     }
 
-    pub fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
         let NativeRecordIdentity::Operational { source, .. } = identity else { return false };
         source
             == match self {
@@ -66,7 +69,11 @@ impl YugabyteDiagnosticIncident {
             }
     }
 
-    pub fn title(&self) -> Message {
+    fn recovery_policy(&self) -> IncidentRecovery {
+        IncidentRecovery::PointOnly
+    }
+
+    fn title(&self) -> Message {
         match self {
             Self::YsqlStorageWait { request } => request.title(),
             Self::TserverMemoryLimit { node } => message!("incident.native.tserver.limit", node = node),
@@ -103,7 +110,7 @@ impl YugabyteDiagnosticIncident {
         }
     }
 
-    pub fn guidance(&self) -> Message {
+    fn guidance(&self) -> Message {
         match self {
             Self::YsqlStorageWait { .. } => message!("incident.ysql.storage.action"),
             Self::TserverMemoryLimit { .. } => message!("incident.native.tserver.next"),
@@ -117,7 +124,7 @@ impl YugabyteDiagnosticIncident {
         }
     }
 
-    pub fn verification(&self) -> Message {
+    fn verification(&self) -> Message {
         match self {
             Self::YsqlStorageWait { .. } => message!("incident.ysql.storage.verify"),
             Self::TserverMemoryLimit { .. } => message!("incident.native.tserver.verify"),

@@ -4,9 +4,8 @@ use super::{DeliveryProblem, OriginalProjection, Result, RetainedAccess, Roster}
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{IndexStat, TableStat, telemetry::*};
-use culprit_evidence::original_projection::catalog::provenance::CatalogProvenance;
 use culprit_evidence::original_projection::catalog::selection::{CatalogInputs, CatalogSelection};
-use culprit_model::catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting, StatisticsInfo};
+use culprit_evidence::original_projection::catalog::{provenance::CatalogProvenance, rows::CatalogRows};
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef,
     synthesis_catalog::{CatalogRole, coverage::CatalogCoverage},
@@ -22,15 +21,8 @@ mod settings;
 #[derive(Default)]
 pub struct CatalogContext {
     primary: Option<(DiagnosticCaptureRef, CollectionTarget)>,
-    tables: Vec<TableStat>,
-    indexes: Vec<IndexStat>,
-    columns: Vec<ColumnInfo>,
-    statistics: Vec<StatisticsInfo>,
-    settings: Vec<Setting>,
-    foreign_keys: Vec<ForeignKey>,
-    constraints: Vec<ConstraintIssue>,
-    sequences: Vec<culprit_model::resources::SequenceCapacity>,
-    pub(super) coverage: CatalogCoverage<SnapshotDataset>,
+    rows: CatalogRows<TableStat, IndexStat>,
+    coverage: CatalogCoverage<SnapshotDataset>,
     pub(in crate::retained_synthesis) provenance: CatalogProvenance,
 }
 impl CatalogContext {
@@ -127,23 +119,36 @@ impl CatalogContext {
     pub fn settings_complete(&self) -> bool {
         self.coverage.datasets().contains(&SnapshotDataset::Settings)
     }
-    pub(super) fn into_provenance(self) -> CatalogProvenance {
+
+    /// A companion is shared across independently evaluated workload populations.
+    /// Its acquisition-time rows never grant standalone capabilities.
+    pub fn apply(&self, snapshot: &mut Snapshot) {
+        self.coverage.apply_to(&mut snapshot.sources);
+        install_rows(snapshot, self.rows.clone());
+    }
+
+    /// A standalone analysis consumes its only copy of the catalog.
+    pub(super) fn apply_primary(self, snapshot: &mut Snapshot, tables_prove_statistics: bool) -> CatalogProvenance {
+        self.coverage.apply_to(&mut snapshot.sources);
+        self.coverage.standalone_capabilities(tables_prove_statistics).apply_to(
+            &mut snapshot.server,
+            &mut snapshot.notes,
+            &mut snapshot.sources,
+        );
+        install_rows(snapshot, self.rows);
         self.provenance
     }
-    pub fn apply(&self, snapshot: &mut Snapshot) {
-        snapshot.tables = self.tables.clone();
-        snapshot.indexes = self.indexes.clone();
-        snapshot.columns = self.columns.clone();
-        snapshot.statistics = self.statistics.clone();
-        snapshot.settings = self.settings.clone();
-        snapshot.foreign_keys = self.foreign_keys.clone();
-        snapshot.constraints = self.constraints.clone();
-        if !self.sequences.is_empty() {
-            snapshot.set_sequences(self.sequences.clone());
-        }
-        self.coverage.apply_to(&mut snapshot.sources);
-        // These remain acquisition-time points with their independent clocks. Retained object metadata
-        // lacks module bodies/UTC DDL times and full current server/schema prerequisites remain absent.
-        // No TableStats capability or fresh executable advice is granted by these projections.
+}
+
+fn install_rows(snapshot: &mut Snapshot, rows: CatalogRows<TableStat, IndexStat>) {
+    snapshot.tables = rows.tables;
+    snapshot.indexes = rows.indexes;
+    snapshot.columns = rows.columns;
+    snapshot.statistics = rows.statistics;
+    snapshot.settings = rows.settings;
+    snapshot.foreign_keys = rows.foreign_keys;
+    snapshot.constraints = rows.constraints;
+    if !rows.sequences.is_empty() {
+        snapshot.set_sequences(rows.sequences);
     }
 }

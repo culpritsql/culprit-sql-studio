@@ -52,14 +52,14 @@ impl CatalogProjection for RetainedCatalog {
         original: &dyn OriginalProjection<NativeProjection>,
     ) -> Result<()> {
         let projected = RetainedCatalog::project(self, native.dataset, facts(original));
-        let complete = catalog.append_catalog(input, projected);
+        let complete = catalog.provenance.append(input, projected, &mut catalog.rows)?;
         catalog.coverage.record_native(native, input, complete)
     }
 
     fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
         for option in self.table_options() {
             if let Some((table, value)) =
-                option.and_then(|(position, value)| catalog.tables.get_mut(position).map(|table| (table, value)))
+                option.and_then(|(position, value)| catalog.rows.tables.get_mut(position).map(|table| (table, value)))
             {
                 table.storage.get_or_insert_with(Default::default).options.push(value);
             } else {
@@ -67,6 +67,10 @@ impl CatalogProjection for RetainedCatalog {
             }
         }
         let assessed = catalog.coverage.has_constraint_inputs();
-        RetainedCatalog::record_constraint_coverage(&mut catalog.coverage, assessed, catalog.constraints.is_empty());
+        RetainedCatalog::record_constraint_coverage(
+            &mut catalog.coverage,
+            assessed,
+            catalog.rows.constraints.is_empty(),
+        );
     }
 }

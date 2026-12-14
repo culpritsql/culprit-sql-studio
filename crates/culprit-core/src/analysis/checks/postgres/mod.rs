@@ -1,7 +1,6 @@
 //! PostgreSQL checks and check-side helpers.
 
 pub(crate) mod checkpoint_pressure;
-pub(crate) mod config;
 pub(crate) mod dead_rows;
 pub(crate) mod hot_updates;
 pub(crate) mod jit_overhead;

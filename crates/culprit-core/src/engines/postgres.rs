@@ -169,11 +169,13 @@ impl NativeEngineSpec for Postgres {
         &self,
         snapshot: &'s crate::SnapshotDraft,
         access: culprit_model::engine_access::EngineAccess,
-        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-        Ok(Some(Box::new(crate::analysis::checks::postgres::config::PostgresConfigDiagnosis::from_snapshot(
-            snapshot, access,
-        )?)))
+        access.require_owner(&snapshot.server.engine)?;
+        access.require_owner(culprit_postgres_knowledge::ID)?;
+        let observed =
+            crate::analysis::checks::config::kit::Bound::from_snapshot(snapshot, snapshot.postgres_configuration())?
+                .into_contribution();
+        Ok(Some(Box::new(culprit_postgres_knowledge::checks::config::PostgresConfigDiagnosis::bind(observed))))
     }
 
     fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {

@@ -2,9 +2,9 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Verdict, Wording,
-    Words,
-    evidence::{Requirement, query_is_history, severity_for_workload_time},
+    Applicability, CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Verdict, Wording, Words,
+    evidence::{Requirement, complete_workload, query_is_history, severity_for_workload_time},
+    query_health::row_versioning_candidate,
     settings::{setting_change, setting_decision, setting_words},
     workload_finding::{number as numeric, rate_per_day_of},
 };
@@ -12,6 +12,7 @@ use culprit_model::{
     CheckId, Fix, MetricKey, Profile, Result, ServerInfo, SettingChange, Severity, SnapshotBase, Unit, catalog_key,
     finding::{Category, Confidence},
     format, t, version_at_least,
+    waits::WaitClass,
     workload::{Cadence, QueryStat, Workload},
 };
 
@@ -68,28 +69,10 @@ fn map_case<T, U>(decision: Decision<T>, map: impl FnOnce(T) -> U) -> Decision<U
     Decision { case: map(case), subject_key, subject, evidence, facts, rate_basis, tense }
 }
 
-/// One candidate read statement admitted by the caller for RCSI lock-symptom evaluation.
-#[derive(Clone, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct CandidateRead {
-    pub query_index: usize,
-    pub handle: String,
-    pub lock_wait_ms: Option<f64>,
-    pub lock_measured: bool,
-}
-
-/// Pre-qualified read-statement inputs bound to the same scan provenance.
-#[derive(Clone, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct MssqlConfigInput {
-    pub candidates: Vec<CandidateRead>,
-    pub workload_complete: bool,
-}
-
 /// What SQL Server's settings establish, one finding each.
 #[derive(Clone)]
 pub enum Case<'s> {
-    ReadCommittedSnapshot(Rcsi),
+    ReadCommittedSnapshot(Rcsi<'s>),
     /// AUTO_CREATE_STATISTICS (`create`) or AUTO_UPDATE_STATISTICS off.
     AutoStatistics {
         create: bool,
@@ -112,11 +95,12 @@ pub enum Case<'s> {
     },
 }
 
-fn settings<'s>(base: &'s SnapshotBase, input: &MssqlConfigInput) -> Vec<Case<'s>> {
+fn settings<'s>(scan: &Scan<'s>) -> Vec<Case<'s>> {
+    let base = scan.base();
     let fields = base.fields();
     let mut out = Vec::new();
     if crate::catalog::settings::read_committed_snapshot(&fields.settings) == Some(false) {
-        out.push(Case::ReadCommittedSnapshot(read_committed_snapshot(base, input)));
+        out.push(Case::ReadCommittedSnapshot(read_committed_snapshot(scan)));
     }
 
     for (name, create) in [("is_auto_create_stats_on", true), ("is_auto_update_stats_on", false)] {
@@ -223,9 +207,10 @@ fn evidence(case: Case<'_>) -> Decision<Case<'_>> {
     decision
 }
 
-fn words(case: &Case<'_>, server: &ServerInfo, workload: Option<&Workload>, profile: &Profile, db: &str) -> Words {
+fn words(case: &Case<'_>, wording: &Wording<'_>, workload: Option<&Workload>, profile: &Profile, db: &str) -> Words {
+    let server = wording.server();
     match *case {
-        Case::ReadCommittedSnapshot(ref rcsi) => read_committed_snapshot_words(workload, db, rcsi),
+        Case::ReadCommittedSnapshot(ref rcsi) => read_committed_snapshot_words(wording, workload, db, rcsi),
         Case::AutoStatistics { create } => {
             // Some products require statistics they create themselves: SharePoint's content databases run with
             // AUTO_CREATE_STATISTICS off by design.
@@ -343,18 +328,40 @@ fn serial_only(base: &SnapshotBase) -> bool {
     db_maxdop == Some(1.0) || (db_maxdop.is_none_or(|d| d == 0.0) && server_maxdop == Some(1.0)) || cpus == Some(1.0)
 }
 
-/// Observed lock waiting on candidate read statements; its cause and the effect of changing isolation remain unknown.
-fn observed_read_locks(candidates: &[CandidateRead]) -> (f64, Option<(&str, f64)>) {
-    let waited: Vec<(&str, f64)> = candidates
-        .iter()
-        .filter_map(|candidate| {
-            let ms = candidate.lock_wait_ms.filter(|ms| *ms > 0.0)?;
-            Some((candidate.handle.as_str(), ms))
-        })
-        .collect();
-    let lock_ms: f64 = waited.iter().map(|(_, ms)| ms).sum();
-    let longest = waited.into_iter().max_by(|a, b| a.1.total_cmp(&b.1));
-    (lock_ms, longest)
+/// A partial observation can prove a wait. Only qualified measurements on all eligible
+/// reads can prove zero, and an empty set of eligible reads cannot establish absence.
+struct ReadLocks<'s> {
+    waiting: Vec<&'s QueryStat>,
+    total_ms: f64,
+    longest: Option<(&'s QueryStat, f64)>,
+    qualified: bool,
+}
+
+impl<'s> ReadLocks<'s> {
+    fn observed(scan: &Scan<'s>) -> Self {
+        let profile = scan.engine().spec();
+        let mut waiting = Vec::new();
+        let mut total_ms = 0.0;
+        let mut longest = None;
+        let mut observed = false;
+        let mut qualified = true;
+        for (_, query) in scan.application_queries() {
+            if !row_versioning_candidate(&query.text, query.plan.as_ref(), profile) {
+                continue;
+            }
+            observed = true;
+            qualified &= query.measured_wait_ms(WaitClass::Lock).is_some();
+            let Some(ms) = query.observed_wait_ms(WaitClass::Lock).filter(|ms| *ms > 0.0) else {
+                continue;
+            };
+            waiting.push(query);
+            total_ms += ms;
+            if longest.is_none_or(|(_, prior)| ms >= prior) {
+                longest = Some((query, ms));
+            }
+        }
+        Self { waiting, total_ms, longest, qualified: observed && qualified }
+    }
 }
 
 #[derive(Clone)]
@@ -380,17 +387,9 @@ impl ReadWindow {
     }
 }
 
-fn waiting_reads<'s>(base: &'s SnapshotBase, input: &MssqlConfigInput) -> (Vec<&'s QueryStat>, WaitingReads) {
-    let workload = base.fields().workload.as_ref();
-    let reads: Vec<&QueryStat> = match workload {
-        Some(workload) => input
-            .candidates
-            .iter()
-            .filter(|candidate| candidate.lock_wait_ms.is_some_and(|ms| ms > 0.0))
-            .filter_map(|candidate| workload.queries.get(candidate.query_index))
-            .collect(),
-        None => Vec::new(),
-    };
+fn waiting_reads(base: &SnapshotBase, reads: &[&QueryStat]) -> WaitingReads {
+    let fields = base.fields();
+    let workload = fields.workload.as_ref();
     let steady = reads.iter().any(|q| workload.is_some_and(|w| w.runs_per_day_of(q).is_some()));
     // One stretch for all of them: the earliest first run to the latest last, where every read came in one burst.
     let bursts: Vec<(String, String)> = reads
@@ -411,13 +410,14 @@ fn waiting_reads<'s>(base: &'s SnapshotBase, input: &MssqlConfigInput) -> (Vec<&
             (span < 86_400.0).then(|| ReadWindow::Interval { from: from.0.clone(), to: to.1.clone() })
         })
         .flatten()
-        .or_else(|| match reads.as_slice() {
+        .or_else(|| match reads {
             [q] if !steady => workload.map(|w| ReadWindow::Cadence(w.cadence(q))),
             _ => None,
         });
-    let stopped = !reads.is_empty() && reads.iter().all(|q| query_is_history(workload, q, input.workload_complete));
+    let complete = workload.is_some_and(|workload| complete_workload(workload, &fields.sources));
+    let stopped = !reads.is_empty() && reads.iter().all(|q| query_is_history(workload, q, complete));
     let read_count = reads.len();
-    (reads, WaitingReads { read_count, steady, when, stopped })
+    WaitingReads { read_count, steady, when, stopped }
 }
 
 const MATERIAL_READ_LOCK_MS: f64 = 60_000.0;
@@ -432,19 +432,19 @@ enum RcsiEvidence {
 }
 
 #[derive(Clone)]
-enum ReadLockConcentration {
-    NearlyAll(String),
-    Most { handle: String, milliseconds: f64 },
+enum ReadLockConcentration<'s> {
+    NearlyAll(&'s QueryStat),
+    Most { query: &'s QueryStat, milliseconds: f64 },
     Distributed,
 }
 
 /// READ_COMMITTED_SNAPSHOT off, with separate configuration advice and observed lock symptoms.
 #[derive(Clone)]
-pub struct Rcsi {
+pub struct Rcsi<'s> {
     evidence: RcsiEvidence,
     lock_ms: f64,
     share: f64,
-    concentration: ReadLockConcentration,
+    concentration: ReadLockConcentration<'s>,
     waiting: WaitingReads,
     /// Every captured candidate read has qualified lock measurements; no unrelated query can establish absence.
     read_waits_qualified: bool,
@@ -452,11 +452,13 @@ pub struct Rcsi {
     snapshot_isolation: bool,
 }
 
-fn read_committed_snapshot(base: &SnapshotBase, input: &MssqlConfigInput) -> Rcsi {
+fn read_committed_snapshot<'s>(scan: &Scan<'s>) -> Rcsi<'s> {
+    let base = scan.base();
     let workload = base.fields().workload.as_ref();
-    let (lock_ms, longest) = observed_read_locks(&input.candidates);
+    let ReadLocks { waiting: reads, total_ms: lock_ms, longest, qualified: read_waits_qualified } =
+        ReadLocks::observed(scan);
     let share = workload.map(|w| w.share(lock_ms)).unwrap_or(0.0);
-    let (reads, waiting) = waiting_reads(base, input);
+    let waiting = waiting_reads(base, &reads);
     let a_day = workload.and_then(|w| rate_per_day_of(w, &reads, lock_ms));
     let real_amount = severity_for_workload_time(workload, a_day, lock_ms, share) >= Severity::Medium;
     // Severity describes the observed symptom; it never establishes the blocking resource or a setting's cure.
@@ -468,16 +470,13 @@ fn read_committed_snapshot(base: &SnapshotBase, input: &MssqlConfigInput) -> Rcs
         RcsiEvidence::ConfigurationOnly
     };
     let concentration = match longest {
-        Some((handle, ms)) if ms >= lock_ms * NEARLY_ALL_READ_LOCK_SHARE => {
-            ReadLockConcentration::NearlyAll(handle.to_owned())
-        }
-        Some((handle, ms)) if ms >= lock_ms * MOST_READ_LOCK_SHARE => {
-            ReadLockConcentration::Most { handle: handle.to_owned(), milliseconds: ms }
+        Some((query, ms)) if ms >= lock_ms * NEARLY_ALL_READ_LOCK_SHARE => ReadLockConcentration::NearlyAll(query),
+        Some((query, ms)) if ms >= lock_ms * MOST_READ_LOCK_SHARE => {
+            ReadLockConcentration::Most { query, milliseconds: ms }
         }
         _ => ReadLockConcentration::Distributed,
     };
     let per_day = workload.filter(|_| waiting.steady).and_then(|w| w.per_day_measured(lock_ms));
-    let read_waits_qualified = !input.candidates.is_empty() && input.candidates.iter().all(|c| c.lock_measured);
     Rcsi {
         evidence,
         lock_ms,
@@ -491,7 +490,7 @@ fn read_committed_snapshot(base: &SnapshotBase, input: &MssqlConfigInput) -> Rcs
     }
 }
 
-fn read_committed_snapshot_words(workload: Option<&Workload>, db: &str, r: &Rcsi) -> Words {
+fn read_committed_snapshot_words(wording: &Wording<'_>, workload: Option<&Workload>, db: &str, r: &Rcsi<'_>) -> Words {
     let window = workload
         .map(Workload::window_phrase)
         .unwrap_or_else(|| t!("check.config.read_committed_snapshot.window.this_scan"));
@@ -520,11 +519,13 @@ fn read_committed_snapshot_words(workload: Option<&Workload>, db: &str, r: &Rcsi
         }
         RcsiEvidence::AggregateReadLocks { .. } => {
             let (which, statement, statement_wait) = match &r.concentration {
-                ReadLockConcentration::NearlyAll(handle) => ("nearly_all", handle.as_str(), String::new()),
-                ReadLockConcentration::Most { handle, milliseconds } => {
-                    ("most", handle.as_str(), format::duration(*milliseconds))
+                ReadLockConcentration::NearlyAll(query) => {
+                    ("nearly_all", wording.query_handle_of(query).words(), String::new())
                 }
-                ReadLockConcentration::Distributed => ("none", "", String::new()),
+                ReadLockConcentration::Most { query, milliseconds } => {
+                    ("most", wording.query_handle_of(query).words(), format::duration(*milliseconds))
+                }
+                ReadLockConcentration::Distributed => ("none", String::new(), String::new()),
             };
             let when = r.waiting.when.as_ref().and_then(ReadWindow::words);
             let came = match (&when, r.waiting.stopped) {
@@ -580,13 +581,7 @@ pub enum MssqlConfigCase<'s> {
     Setting { case: Case<'s>, workload: Option<&'s Workload>, profile: &'static Profile },
 }
 
-pub struct MssqlConfigDiagnosis(Contributed<MssqlConfigInput>);
-
-impl MssqlConfigDiagnosis {
-    pub fn bind(input: Contributed<MssqlConfigInput>) -> Self {
-        Self(input)
-    }
-}
+pub struct MssqlConfigDiagnosis;
 
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
@@ -607,7 +602,6 @@ impl Diagnosis for MssqlConfigDiagnosis {
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<MssqlConfigCase<'s>>>> {
         let base = scan.base();
         let fields = base.fields();
-        let input = scan.contribution(&self.0)?;
         let workload = fields.workload.as_ref();
         let state =
             culprit_model::catalog::Setting::named(&fields.settings, crate::query_store::settings::ACTUAL_STATE)
@@ -621,7 +615,7 @@ impl Diagnosis for MssqlConfigDiagnosis {
         Ok(leading
             .into_iter()
             .map(capture)
-            .chain(settings(base, input).into_iter().map(setting))
+            .chain(settings(scan).into_iter().map(setting))
             .chain(trailing.into_iter().map(capture))
             .chain(health(base).into_iter().map(setting))
             .collect())
@@ -638,9 +632,7 @@ impl Diagnosis for MssqlConfigDiagnosis {
         let db = wording.server().database.as_str();
         match case {
             MssqlConfigCase::QueryStore(case) => query_store::words(case, db),
-            MssqlConfigCase::Setting { case, workload, profile } => {
-                words(case, wording.server(), *workload, profile, db)
-            }
+            MssqlConfigCase::Setting { case, workload, profile } => words(case, wording, *workload, profile, db),
         }
     }
 }

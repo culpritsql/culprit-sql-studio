@@ -12,6 +12,7 @@ use crate::{
 use culprit_model::{i18n::Message, message};
 use culprit_model::{ids::valid_evidence_key as valid_key, resources::LowSequenceHeadroom};
 use culprit_protocol::NativeRecordIdentity;
+use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -55,22 +56,6 @@ pub enum MysqlDiagnosticIncident {
 }
 
 impl MysqlDiagnosticIncident {
-    pub fn is_valid(&self) -> bool {
-        match self {
-            Self::ChannelStopped(failure) => failure.is_valid(),
-            Self::MysqlDigestRegression { regression } => regression.is_valid(),
-            Self::AutoIncrementBoundary { column, remaining_steps } => {
-                valid_key(column) && LowSequenceHeadroom::accepts_steps(*remaining_steps)
-            }
-            Self::InnodbWaits { interval } => interval.increase().is_some(),
-            Self::InnodbPurgeBacklog { crossing } => crossing.exceeded_limit(),
-            Self::ConnectionRefusals { interval } => interval.increase().is_some(),
-            Self::ReplicationMemberChange { interval } => interval.is_valid(),
-            Self::ThreadPoolGroupStalled { .. } | Self::GaleraNonPrimary | Self::GaleraDisconnected => true,
-            Self::GroupMemberError { member } | Self::GroupMemberUnreachable { member } => valid_key(member),
-        }
-    }
-
     pub fn family(&self) -> MysqlIncidentFamily {
         match self {
             Self::ChannelStopped(_) => MysqlIncidentFamily::Channels,
@@ -86,27 +71,6 @@ impl MysqlDiagnosticIncident {
             },
             Self::GaleraNonPrimary | Self::GaleraDisconnected => MysqlIncidentFamily::Galera,
             Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => MysqlIncidentFamily::Group,
-        }
-    }
-
-    pub fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
-        match self {
-            Self::ChannelStopped(failure) => failure.accepts_identity(identity),
-            Self::MysqlDigestRegression { regression } => &regression.end.reference.native_key == identity,
-            Self::InnodbWaits { interval } => &interval.after.reference.native_key == identity,
-            Self::InnodbPurgeBacklog { crossing } => &crossing.after.reference.native_key == identity,
-            Self::ConnectionRefusals { interval } => &interval.after.reference.native_key == identity,
-            Self::ReplicationMemberChange { interval } => &interval.after.reference.native_key == identity,
-            Self::AutoIncrementBoundary { .. } => identity.is_operational_from(crate::incidents::ALLOCATOR_SOURCE),
-            Self::ThreadPoolGroupStalled { .. } => {
-                identity.is_operational_from(thread_pool::MARIADB_THREAD_POOL_GROUPS)
-            }
-            Self::GaleraNonPrimary | Self::GaleraDisconnected => {
-                identity.is_operational_from(crate::galera::MARIADB_GALERA_SOURCE)
-            }
-            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
-                identity.is_operational_from(crate::group_replication::MYSQL_GROUP_MEMBERS_SOURCE)
-            }
         }
     }
 
@@ -127,20 +91,64 @@ impl MysqlDiagnosticIncident {
             }
         }
     }
+}
 
-    pub fn tracks_current_state(&self) -> bool {
-        matches!(
-            self,
-            Self::ChannelStopped(_)
-                | Self::ThreadPoolGroupStalled { .. }
-                | Self::GaleraNonPrimary
-                | Self::GaleraDisconnected
-                | Self::GroupMemberUnreachable { .. }
-                | Self::GroupMemberError { .. }
-        )
+impl NativeIncident for MysqlDiagnosticIncident {
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::ChannelStopped(failure) => failure.is_valid(),
+            Self::MysqlDigestRegression { regression } => regression.is_valid(),
+            Self::AutoIncrementBoundary { column, remaining_steps } => {
+                valid_key(column) && LowSequenceHeadroom::accepts_steps(*remaining_steps)
+            }
+            Self::InnodbWaits { interval } => interval.increase().is_some(),
+            Self::InnodbPurgeBacklog { crossing } => crossing.exceeded_limit(),
+            Self::ConnectionRefusals { interval } => interval.increase().is_some(),
+            Self::ReplicationMemberChange { interval } => interval.is_valid(),
+            Self::ThreadPoolGroupStalled { .. } | Self::GaleraNonPrimary | Self::GaleraDisconnected => true,
+            Self::GroupMemberError { member } | Self::GroupMemberUnreachable { member } => valid_key(member),
+        }
     }
 
-    pub fn recorded_details(&self) -> Vec<Message> {
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        match self {
+            Self::ChannelStopped(failure) => failure.accepts_identity(identity),
+            Self::MysqlDigestRegression { regression } => &regression.end.reference.native_key == identity,
+            Self::InnodbWaits { interval } => &interval.after.reference.native_key == identity,
+            Self::InnodbPurgeBacklog { crossing } => &crossing.after.reference.native_key == identity,
+            Self::ConnectionRefusals { interval } => &interval.after.reference.native_key == identity,
+            Self::ReplicationMemberChange { interval } => &interval.after.reference.native_key == identity,
+            Self::AutoIncrementBoundary { .. } => identity.is_operational_from(crate::incidents::ALLOCATOR_SOURCE),
+            Self::ThreadPoolGroupStalled { .. } => {
+                identity.is_operational_from(thread_pool::MARIADB_THREAD_POOL_GROUPS)
+            }
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => {
+                identity.is_operational_from(crate::galera::MARIADB_GALERA_SOURCE)
+            }
+            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
+                identity.is_operational_from(crate::group_replication::MYSQL_GROUP_MEMBERS_SOURCE)
+            }
+        }
+    }
+
+    fn recovery_policy(&self) -> IncidentRecovery {
+        match self {
+            Self::ChannelStopped(_)
+            | Self::ThreadPoolGroupStalled { .. }
+            | Self::GaleraNonPrimary
+            | Self::GaleraDisconnected
+            | Self::GroupMemberUnreachable { .. }
+            | Self::GroupMemberError { .. } => IncidentRecovery::CompleteScope,
+            Self::MysqlDigestRegression { .. }
+            | Self::ConnectionRefusals { .. }
+            | Self::InnodbPurgeBacklog { .. }
+            | Self::InnodbWaits { .. }
+            | Self::ReplicationMemberChange { .. }
+            | Self::AutoIncrementBoundary { .. } => IncidentRecovery::PointOnly,
+        }
+    }
+
+    fn recorded_details(&self) -> Vec<Message> {
         match self {
             Self::MysqlDigestRegression { regression } => regression.recorded_details(),
             Self::ReplicationMemberChange { interval } => interval.recorded_details(),
@@ -148,7 +156,7 @@ impl MysqlDiagnosticIncident {
         }
     }
 
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         match self {
             Self::ChannelStopped(failure) => failure.title(),
             Self::ThreadPoolGroupStalled { group } => thread_pool::stalled_title(*group),
@@ -167,7 +175,7 @@ impl MysqlDiagnosticIncident {
         }
     }
 
-    pub fn guidance(&self) -> Message {
+    fn guidance(&self) -> Message {
         match self {
             Self::ChannelStopped(failure) => failure.guidance(),
             Self::ThreadPoolGroupStalled { .. } => thread_pool::stalled_guidance(),
@@ -185,7 +193,7 @@ impl MysqlDiagnosticIncident {
         }
     }
 
-    pub fn verification(&self) -> Message {
+    fn verification(&self) -> Message {
         match self {
             Self::ChannelStopped(_) => crate::incidents::channel_failure_verification(),
             Self::ThreadPoolGroupStalled { .. } => thread_pool::stalled_verification(),

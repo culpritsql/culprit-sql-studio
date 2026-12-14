@@ -6,7 +6,7 @@ use culprit_protocol::reports::session_census_report::SessionCensusReport;
 pub fn session_census(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<Box<SessionCensusReport>>> {
     let original = capture.activity_original()?;
     let activity = super::activity::recorded(&original)?;
-    let frame = super::activity::frame(&activity)?;
+    let frame = activity.frame()?;
     let report = culprit_core::analysis::session_census::explain_frame(&frame)?;
     Ok(capture.with_report(Box::new(report)))
 }

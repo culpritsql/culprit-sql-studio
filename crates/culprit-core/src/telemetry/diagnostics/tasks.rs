@@ -40,7 +40,7 @@ impl DiagnosticSignal {
     pub fn recorded_details(&self) -> Vec<Message> {
         match self {
             Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } => {
-                incident.recorded_details()
+                incident.native().recorded_details()
             }
             _ => Vec::new(),
         }

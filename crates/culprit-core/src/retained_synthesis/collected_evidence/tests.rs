@@ -1126,6 +1126,40 @@ async fn detached_journal_positions_match_archive_receipts_even_across_gaps_and_
 }
 
 #[tokio::test]
+async fn reordered_activity_incidents_keep_the_actor_statement_and_caller_on_the_same_receipt() {
+    use crate::retained_synthesis::checks_synthesis::queries::from_record;
+
+    let (source, rows) = captures::blocking_context();
+    let at = source.observation.activity().unwrap().observed_from.clone();
+    let capture =
+        ReadOnlyFixture::capture_selected(source, rows, 479, &at, &[EvidenceFamily::ActivityObservations]).await;
+    let original = capture.verified_original().unwrap();
+    let mut reordered = BorrowedProjection::from_proof(&original);
+    reordered.rows.as_mut().unwrap().reverse();
+    assert_eq!(original.records().len(), 2);
+    for position in [0, 1] {
+        let observation = original.records()[position].row().record.activity_observation().unwrap();
+        let receipt = original.reference(position).unwrap();
+        let query = from_record(&reordered, 1 - position).unwrap().unwrap();
+        assert_eq!(
+            query.identity,
+            Some(crate::DerivedQueryIdentity::Activity {
+                actor: observation.key.clone(),
+                statement: observation.statement_identity.clone(),
+            })
+        );
+        assert_eq!(query.sql, observation.statement);
+        assert_eq!(query.evidence, [receipt.clone()]);
+        let caller = query.caller.unwrap();
+        assert_eq!(caller.evidence, receipt);
+        assert_eq!(caller.session_context, observation.session_context);
+        assert_eq!(caller.client, observation.client);
+    }
+    reordered.rows.as_mut().unwrap().pop();
+    assert!(from_record(&reordered, 0).is_err());
+}
+
+#[tokio::test]
 async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_position() {
     use culprit_evidence::original_projection::references::ReferenceIndex;
     use culprit_protocol::DiagnosticEvidenceRef;

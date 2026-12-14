@@ -1,25 +1,8 @@
 //! A missing row or a newly configured channel cannot clear a previous native failure.
-use super::{CollectionDescription, MssqlIncidentFamily, ProviderIncident, ProviderIncidentSource, TelemetryRecord};
+use super::{CollectionDescription, MssqlIncidentFamily, ProviderIncidentSource, TelemetryRecord};
 use crate::telemetry::ReplicationFact;
 use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
 use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
-
-impl ProviderIncident {
-    /// This condition's original row key covers both the object incarnation and its configured objective.
-    pub(in crate::telemetry) fn has_generation_bound_subject(&self) -> bool {
-        matches!(self, Self::Postgres(incident) if incident.has_generation_bound_subject())
-    }
-
-    pub(in crate::telemetry) fn tracks_current_state(&self) -> bool {
-        match self {
-            Self::Mysql(incident) => incident.tracks_current_state(),
-            Self::Postgres(incident) => incident.has_generation_bound_subject(),
-            Self::ReplicationPressure { .. } => true,
-            Self::Mssql(incident) => incident.tracks_current_state(),
-            _ => false,
-        }
-    }
-}
 
 impl ProviderIncidentSource {
     pub(in crate::telemetry) fn observes_healthy(

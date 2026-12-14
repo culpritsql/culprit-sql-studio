@@ -40,6 +40,8 @@ pub mod tuning {
     pub use super::views::tuning::explain;
 }
 pub(crate) use checks::{config, index_health, indexes, pressure, queries};
+#[cfg(test)]
+pub(crate) use views::waits;
 pub(crate) use views::{advisor, brief};
 pub use views::{
     backup_history, cache_entry_memory, cleanup, columnstore_rowgroups, compilation, completed_spills,
@@ -48,7 +50,7 @@ pub use views::{
     memory_clerks, native_failures, page_server_reads, page_waits, performance_counters, query_runtime_fragments,
     query_store_definitions, query_wait_fragments, replication, request_memory, runtime_distributions, session_census,
     source_overhead, statement_grants, statement_work, storage, suspect_pages, table_catalog, tempdb_metadata_memory,
-    wait_counters, waits,
+    wait_counters,
 };
 
 use std::sync::Arc;
@@ -162,9 +164,7 @@ pub use views::readable_secondary_recovery;
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Snapshot, agent_brief_in, analyze_admitted, dashboard_in, digest_in, index_advice_in, lint_sql_in, waits,
-    };
+    use super::{Snapshot, agent_brief_in, analyze_admitted, dashboard_in, digest_in, index_advice_in, lint_sql_in};
     use crate::{CheckEngines, ResolvedReport, ResolvedSnapshot};
     use culprit_model::EngineRefusal;
     use culprit_model::engine_access::EngineAccess;
@@ -198,7 +198,7 @@ mod tests {
             let admitted = ResolvedReport::resolve(&report, &roster).unwrap();
             let _ = dashboard_in(&admitted);
             let _ = index_advice_in(&admitted);
-            let _ = waits::explain_in(&report.snapshot, access);
+            let _ = admitted.snapshot().waits();
             let _ = digest_in(&admitted, None, 5, 5).unwrap();
             if let Some(finding) = report.findings.first() {
                 let _ = agent_brief_in(&admitted, finding).unwrap();

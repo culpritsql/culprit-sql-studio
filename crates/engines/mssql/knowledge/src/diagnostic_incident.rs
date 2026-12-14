@@ -2,6 +2,7 @@
 use crate::agent_jobs::{MssqlAgentHistory, incidents::FailedAgentRun};
 use crate::replication::samples::{AvailabilityMovement, AvailabilityReplicaSample, Sample};
 use culprit_model::{i18n::Message, message};
+use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
 use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -58,15 +59,13 @@ impl MssqlDiagnosticIncident {
         })
     }
 
-    pub fn tracks_current_state(&self) -> bool {
-        matches!(self, Self::MovementSuspended { .. })
-    }
-
     pub fn from_run(run: FailedAgentRun<'_>) -> Self {
         Self::AgentJobFailed { job: run.job.into(), run: run.run.into() }
     }
+}
 
-    pub fn is_valid(&self) -> bool {
+impl NativeIncident for MssqlDiagnosticIncident {
+    fn is_valid(&self) -> bool {
         match self {
             Self::MovementSuspended { group, database, replica, reason } => {
                 AvailabilityReplicaSample::valid_replica(group, database, replica)
@@ -76,7 +75,7 @@ impl MssqlDiagnosticIncident {
         }
     }
 
-    pub fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
         match self {
             Self::MovementSuspended { group, database, replica, .. } => {
                 AvailabilityReplicaSample::matches_replica(group, database, replica, identity)
@@ -85,7 +84,14 @@ impl MssqlDiagnosticIncident {
         }
     }
 
-    pub fn title(&self) -> Message {
+    fn recovery_policy(&self) -> IncidentRecovery {
+        match self {
+            Self::MovementSuspended { .. } => IncidentRecovery::CompleteScope,
+            Self::AgentJobFailed { .. } => IncidentRecovery::PointOnly,
+        }
+    }
+
+    fn title(&self) -> Message {
         match self {
             Self::MovementSuspended { replica, reason, .. } => {
                 crate::replication::movement_suspended_title(replica, reason.as_deref())
@@ -94,14 +100,14 @@ impl MssqlDiagnosticIncident {
         }
     }
 
-    pub fn guidance(&self) -> Message {
+    fn guidance(&self) -> Message {
         match self {
             Self::MovementSuspended { .. } => crate::replication::movement_suspended_guidance(),
             Self::AgentJobFailed { .. } => message!("incident.native.agent.next"),
         }
     }
 
-    pub fn verification(&self) -> Message {
+    fn verification(&self) -> Message {
         match self {
             Self::MovementSuspended { .. } => message!("incident.native.ag.verify"),
             Self::AgentJobFailed { .. } => message!("incident.native.job.verify"),

@@ -130,7 +130,7 @@ impl DiagnosticOriginalCondition {
     pub fn investigation_label(&self) -> Message {
         let fallback = || message!("view.incident_history.condition", kind = MessageValue::keyword("other"));
         match self {
-            Self::Provider { incident } => incident.title(),
+            Self::Provider { incident } => incident.native().title(),
             Self::ClickHouse(condition) => condition.investigation_label(),
             Self::Mssql(condition) => condition.investigation_label().unwrap_or_else(fallback),
             _ => fallback(),
@@ -153,7 +153,7 @@ impl DiagnosticOriginalCondition {
     fn is_valid(&self) -> bool {
         match self {
             Self::Mssql(condition) => condition.is_valid(),
-            Self::Provider { incident } => incident.valid(),
+            Self::Provider { incident } => incident.native().is_valid(),
             Self::ClickHouse(condition) => condition.is_valid(),
             Self::MysqlError | Self::PostgresFailure | Self::DeadlockEvent => true,
         }
@@ -167,7 +167,7 @@ impl DiagnosticOriginalCondition {
             return false;
         }
         match (self, key) {
-            (Self::Provider { incident }, key) => incident.accepts_identity(key),
+            (Self::Provider { incident }, key) => incident.native().accepts_identity(key),
             (Self::DeadlockEvent, NativeRecordIdentity::Deadlock { .. }) => true,
             (
                 Self::ClickHouse(_) | Self::MysqlError | Self::PostgresFailure,
@@ -183,7 +183,7 @@ impl DiagnosticOriginalCondition {
         match self {
             Self::ClickHouse(condition) => condition.group_namespace(),
             Self::Mssql(condition) => condition.group_namespace(),
-            Self::Provider { incident } => incident.group_namespace(),
+            Self::Provider { incident } => incident.native().group_namespace(),
             _ => None,
         }
     }
@@ -207,7 +207,10 @@ impl DiagnosticOriginalCondition {
     pub(super) fn has_current_lifecycle(&self) -> bool {
         match self {
             Self::Mssql(condition) => condition.has_current_lifecycle(),
-            Self::Provider { incident } => incident.tracks_current_state(),
+            Self::Provider { incident } => {
+                incident.native().recovery_policy()
+                    != culprit_protocol::diagnostic_revision::IncidentRecovery::PointOnly
+            }
             _ => false,
         }
     }
@@ -282,7 +285,8 @@ impl DiagnosticSignal {
     pub(super) fn generation_bound_subject(&self) -> Option<&NativeRecordIdentity> {
         match self {
             Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, native_key }
-                if incident.has_generation_bound_subject() =>
+                if incident.native().recovery_policy()
+                    == culprit_protocol::diagnostic_revision::IncidentRecovery::HealthySubject =>
             {
                 Some(native_key)
             }

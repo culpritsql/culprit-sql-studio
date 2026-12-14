@@ -11,10 +11,6 @@ pub(super) fn recorded(original: &dyn OriginalProjection<NativeProjection>) -> R
     Activity::bind::<NativeRange>(original, TelemetryRecord::activity_observation)
 }
 
-pub(super) fn frame<'a>(activity: &'a Activity<'_>) -> Result<ActivityFrameEvidence<'a>> {
-    ActivityFrameEvidence::new(activity.source(), &activity.rows(), activity.is_read_complete())
-}
-
 pub(super) fn blocking<'a>(
     activity: &'a Activity<'_>,
     roster: &Roster,

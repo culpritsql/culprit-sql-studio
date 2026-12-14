@@ -5,8 +5,7 @@ use culprit_mssql::plan_cache::runtime::{
     CachedStatementRuntime,
     read::{RuntimeSample, StatementSnapshot, StatementSource},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::DatasetFields;
+use culprit_mssql::plan_capture::cache::CacheRead;
 
 pub type CachedRuntimeRead =
     culprit_mssql::plan_cache::runtime::read::CachedRuntimeRead<CollectionDescription, crate::Observation>;
@@ -16,21 +15,37 @@ impl StatementSource for CollectionDescription {
 
     fn statement_snapshot(&self) -> Option<StatementSnapshot<'_, Self::Dataset>> {
         Some(StatementSnapshot {
+            selection: self.cache_read()?,
             snapshot: self.observation.snapshot()?,
             target: &self.target,
             partition: &self.partition,
             source: &self.source,
             continuity: &self.continuity,
-            plain: matches!(self.observation, SourceObservation::Snapshot { header: None, scope: None, .. }),
+            plain: self.plain_cache_header(),
         })
     }
 
-    fn cache_dataset(dataset: &Self::Dataset) -> Option<DatasetFields<MssqlDataset>> {
-        dataset.try_map_native(NativeDataset::mssql)
+    fn plain_cache_header(&self) -> bool {
+        matches!(
+            self.observation,
+            SourceObservation::Snapshot { header: None, scope: None, .. }
+                | SourceObservation::PagedSnapshot { header: None, scope: None, .. }
+        )
     }
 
-    fn partition_is_consistent(&self) -> bool {
-        self.partition_is_consistent()
+    fn cache_read(&self) -> Option<CacheRead> {
+        let dataset = self.observation.snapshot_dataset()?.try_map_native(NativeDataset::mssql)?;
+        CacheRead::from_dataset(dataset)
+    }
+}
+
+impl CollectionDescription {
+    pub(in crate::telemetry) fn accepts_cache_point(&self, row: &crate::Observation) -> bool {
+        let fact = match row.body.engine_fact() {
+            Some(crate::facts::EngineFact::Mssql(fact)) => Some(fact),
+            _ => None,
+        };
+        CacheRead::accepts_operational(self, fact, row.observed_sample())
     }
 }
 

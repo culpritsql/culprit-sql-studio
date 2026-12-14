@@ -33,7 +33,7 @@ pub mod sql_lint;
 pub mod statement_grants;
 pub mod statement_work;
 pub mod wait_counters;
-pub mod waits;
+pub(crate) mod waits;
 
 pub use mssql::{
     backup_history, cache_entry_memory, columnstore_rowgroups, compilation, completed_spills,

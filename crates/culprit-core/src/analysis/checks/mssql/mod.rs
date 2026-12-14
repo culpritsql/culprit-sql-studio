@@ -4,7 +4,6 @@ pub(crate) mod actual;
 pub(crate) mod compilation_policy;
 pub(crate) mod compile_pressure;
 pub(crate) mod compile_queue;
-pub(crate) mod config;
 pub(crate) mod heap_table;
 pub(crate) mod hot_rows;
 pub(crate) mod last_page_insert;

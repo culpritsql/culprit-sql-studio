@@ -43,11 +43,7 @@ pub(crate) fn run(
 pub(crate) fn kit_check<'s>(
     source: crate::ResolvedSnapshot<'s>,
 ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-    crate::native_spec(source.engine()).configuration_check(
-        source.wire(),
-        EngineAccess::admitted(source.engine()),
-        crate::CheckEngines::Admitted(source.roster()).plans(),
-    )
+    crate::native_spec(source.engine()).configuration_check(source.wire(), EngineAccess::admitted(source.engine()))
 }
 
 pub(crate) fn is_on(v: &str) -> bool {

@@ -63,45 +63,12 @@ pub(crate) fn project_sqlite_catalog(
         Some(RecordedRow { identity: &catalog.identity, kind: &catalog.object_type, properties: &catalog.properties })
     });
     let Some(projected) = retained_catalog::project(&native.dataset.qualified_name()?, rows)? else { return Ok(false) };
-    let complete = context.append_catalog(input, projected);
+    let complete = context.provenance.append(input, projected, &mut context.rows)?;
     context.coverage.record_native(native, input, complete)?;
     Ok(true)
 }
 
 impl CatalogContext {
-    /// Join the portable catalog projection to the concrete snapshot and the original row receipts.
-    pub(super) fn append_catalog<Table, Index>(
-        &mut self,
-        input: u16,
-        projected: culprit_protocol::ProjectedCatalog<Table, Index>,
-    ) -> bool
-    where
-        Table: Into<crate::TableStat>,
-        Index: Into<crate::IndexStat>,
-        for<'a> culprit_model::finding::CatalogObjectRef: From<&'a Table> + From<&'a Index>,
-    {
-        use culprit_protocol::ProjectedCatalogRow;
-        for (positions, row) in projected.rows {
-            let key = row.object_reference();
-            match row {
-                ProjectedCatalogRow::Table(table) => self.tables.push((*table).into()),
-                ProjectedCatalogRow::Index(index) => self.indexes.push((*index).into()),
-                ProjectedCatalogRow::Column(column) => self.columns.push(column),
-                ProjectedCatalogRow::ForeignKey(key) => self.foreign_keys.push(key),
-                ProjectedCatalogRow::Constraint(issue) => {
-                    crate::catalog_projection::push_unique_constraint_issue(&mut self.constraints, issue)
-                }
-                ProjectedCatalogRow::ConstraintName { .. } => {}
-                ProjectedCatalogRow::Statistics(stat) => self.statistics.push(stat),
-                ProjectedCatalogRow::Sequence(sequence) => self.sequences.push(sequence),
-            }
-            for position in positions {
-                self.provenance.record(key.clone(), input, position);
-            }
-        }
-        projected.complete
-    }
-
     pub(super) fn project(
         &mut self,
         input: u16,
@@ -124,7 +91,7 @@ impl CatalogContext {
                 continue;
             };
             match settings::project(original.source(), setting, owner, SettingUse::Advice) {
-                Ok(Some(setting)) => self.settings.push(setting),
+                Ok(Some(setting)) => self.rows.settings.push(setting),
                 Ok(None) => {}
                 Err(issue) => {
                     self.coverage.issue(issue);

@@ -12,6 +12,7 @@ use culprit_model::{
 };
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
+use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -90,8 +91,10 @@ impl PostgresDiagnosticIncident {
             },
         })
     }
+}
 
-    pub fn is_valid(&self) -> bool {
+impl NativeIncident for PostgresDiagnosticIncident {
+    fn is_valid(&self) -> bool {
         match self {
             Self::SlotLost(loss) => loss.is_valid(),
             Self::PostgresCleanupHorizon { pin } => pin.is_valid(),
@@ -109,7 +112,7 @@ impl PostgresDiagnosticIncident {
         }
     }
 
-    pub fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
         match self {
             Self::SlotLost(loss) => loss.accepts_identity(identity),
             Self::PostgresCleanupHorizon { pin } => identity.is_operational_from(pin.native_source()),
@@ -126,22 +129,31 @@ impl PostgresDiagnosticIncident {
         }
     }
 
-    pub fn recorded_details(&self) -> Vec<Message> {
+    fn recovery_policy(&self) -> IncidentRecovery {
+        match self {
+            Self::TimescaleMaterializationLate { .. } => IncidentRecovery::HealthySubject,
+            Self::TimescaleJobFailed { .. }
+            | Self::SlotLost(_)
+            | Self::PostgresCleanupHorizon { .. }
+            | Self::PostgresReplicationErrors { .. }
+            | Self::ChecksumFailure { .. }
+            | Self::SequenceBoundary { .. }
+            | Self::ArchiveFailure { .. } => IncidentRecovery::PointOnly,
+        }
+    }
+
+    fn group_namespace(&self) -> Option<&'static str> {
+        matches!(self, Self::TimescaleJobFailed { .. }).then_some("diagnostic-timescale-run-v1")
+    }
+
+    fn recorded_details(&self) -> Vec<Message> {
         match self {
             Self::PostgresReplicationErrors { interval } => interval.conflict_details(),
             _ => Vec::new(),
         }
     }
 
-    pub fn has_generation_bound_subject(&self) -> bool {
-        matches!(self, Self::TimescaleMaterializationLate { .. })
-    }
-
-    pub fn group_namespace(&self) -> Option<&'static str> {
-        matches!(self, Self::TimescaleJobFailed { .. }).then_some("diagnostic-timescale-run-v1")
-    }
-
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         match self {
             Self::SlotLost(loss) => loss.title(),
             Self::SequenceBoundary { sequence, remaining_steps } => {
@@ -179,7 +191,7 @@ impl PostgresDiagnosticIncident {
         }
     }
 
-    pub fn guidance(&self) -> Message {
+    fn guidance(&self) -> Message {
         match self {
             Self::SlotLost(_) => crate::replication::slot::PostgresSlotLoss::guidance(),
             Self::SequenceBoundary { .. } => {
@@ -194,7 +206,7 @@ impl PostgresDiagnosticIncident {
         }
     }
 
-    pub fn verification(&self) -> Message {
+    fn verification(&self) -> Message {
         match self {
             Self::SlotLost(_) => message!("incident.native.slot.verify"),
             Self::SequenceBoundary { .. } => {

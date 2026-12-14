@@ -238,7 +238,10 @@ impl DiagnosticOriginalEvidence {
             {
                 DiagnosticRecoveryProof::CompleteScope { capture: self.parent.clone() }
             }
-            (DiagnosticOriginalCondition::Provider { incident }, _) if incident.has_generation_bound_subject() => {
+            (DiagnosticOriginalCondition::Provider { incident }, _)
+                if incident.native().recovery_policy()
+                    == culprit_protocol::diagnostic_revision::IncidentRecovery::HealthySubject =>
+            {
                 DiagnosticRecoveryProof::ObservedHealthySubject {
                     observation: Box::new(self.healthy_subjects.get(native_key)?.clone()),
                     capture: self.parent.clone(),

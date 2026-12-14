@@ -74,7 +74,6 @@ pub use signals::{QueryCosts, TableStorage};
 
 pub mod analysis;
 pub mod blocking;
-pub mod catalog_projection;
 pub mod check;
 pub mod collected_analysis;
 pub mod collected_resource_analysis;
