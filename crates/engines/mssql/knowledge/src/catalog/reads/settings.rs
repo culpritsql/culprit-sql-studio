@@ -46,7 +46,7 @@ impl Kind {
         }
     }
 }
-#[cfg(feature = "plan-codecs")]
+#[cfg(feature = "native-reads")]
 pub(crate) fn current_query(kind: Kind) -> String {
     frame::statement(&query(kind, frame::COLUMNS))
 }
