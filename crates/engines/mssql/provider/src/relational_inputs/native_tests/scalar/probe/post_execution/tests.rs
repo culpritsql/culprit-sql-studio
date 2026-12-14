@@ -116,7 +116,7 @@ async fn secondary_module_failure_keeps_first_absence_and_original_shutdown_debt
 async fn cancellation_after_witnessed_exact_absence_starts_no_current_module_query() {
     struct CancellingExactRead {
         reader: FakeRead,
-        cancellation: CollectionCancellation,
+        cancellation: CancellationToken,
     }
     #[async_trait::async_trait]
     impl SqlServerSession for CancellingExactRead {
@@ -139,7 +139,7 @@ async fn cancellation_after_witnessed_exact_absence_starts_no_current_module_que
     impl NativeRead for CancellingExactRead {}
     let (original, object) = original();
     for before_execution in [false, true] {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let mut reader = CancellingExactRead {
             reader: FakeRead::new(vec![Ok(vec![metadata::tests::missing_row()])]),
             cancellation: cancellation.clone(),

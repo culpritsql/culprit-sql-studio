@@ -9,11 +9,11 @@ mod case {
     use culprit_model::{error::Result, error_detail::CollectionStop};
 
     use super::*;
-    pub fn require_active(cancellation: &CollectionCancellation) -> Result<()> {
+    pub fn require_active(cancellation: &CancellationToken) -> Result<()> {
         if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
     }
     pub async fn admitted<T>(
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         work: impl std::future::Future<Output = Result<T>>,
     ) -> Result<T> {
         require_active(cancellation)?;

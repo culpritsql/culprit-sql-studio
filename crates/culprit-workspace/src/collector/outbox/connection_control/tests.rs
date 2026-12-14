@@ -15,12 +15,12 @@ use culprit_protocol::{
     CollectionStatus, CollectorConnectionOutcome, OutboxCaptureState, OutboxLimits, ReadConnectionOutcome,
     ReadConnectionStage, ReadConnectionUse, SourceShutdown, SourceWorkState, TelemetryStream,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_read::{ReadConnectionRecorder, ReadMetricsRecorder};
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
 };
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Case {
@@ -167,7 +167,7 @@ async fn attempt(outbox: &mut Outbox, case: Case) -> (CaptureIdentity, Arc<Calls
         request,
         &directory,
         identity.clone(),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         Some(&mut lease),
     )
     .await;
@@ -428,7 +428,7 @@ async fn cancelled_baseline_records_the_existing_stop_without_opening_any_native
         outbox.reserve_connection("configured-route", &request, &digest(b"route"), engine_ids::MSSQL).await.unwrap();
     let identity = lease.identity().clone();
     let directory = lease.directory().to_owned();
-    let cancelled = CollectionCancellation::default();
+    let cancelled = CancellationToken::new();
     cancelled.cancel();
     let original = capture::collect(
         &SourceGate::default(),

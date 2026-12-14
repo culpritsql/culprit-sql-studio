@@ -9,16 +9,16 @@ use crate::{
 use culprit_model::{Error, Result, SharedResourceIdentity, plan::digest};
 use culprit_mssql_knowledge::agent_jobs::reads::unsupported;
 use culprit_protocol::{CollectionBudget, CollectionStop};
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::time::Duration;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 impl OwnedSourceFixture {
     pub async fn read_agent_instance(
         &self,
         budget: &CollectionBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<(SharedResourceIdentity, u32)> {
         let mut reader = ReadSession::new(self.pool.clone(), crate::jobs::bounded_budget(budget));
         let result = until_cancelled(cancellation, crate::instance::read(&mut reader)).await;
@@ -57,7 +57,7 @@ impl<'a> AgentJob<'a> {
     pub fn queries(&self) -> u32 {
         self.queries
     }
-    pub async fn require_agent(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
+    pub async fn require_agent(&mut self, cancellation: &CancellationToken) -> Result<()> {
         let deadline = Instant::now() + JOB_WAIT_TIMEOUT;
         for _ in 0..MAX_POLLS {
             if cancellation.is_cancelled() {
@@ -125,7 +125,7 @@ SELECT /* culprit fixture */ @job AS job_id;"#,
         self.query(query).await?;
         Ok(())
     }
-    pub async fn run_and_wait(&mut self, after: i64, cancellation: &CollectionCancellation) -> Result<(i64, i64)> {
+    pub async fn run_and_wait(&mut self, after: i64, cancellation: &CancellationToken) -> Result<(i64, i64)> {
         if cancellation.is_cancelled() {
             return Err(CollectionStop::Cancelled.error());
         }

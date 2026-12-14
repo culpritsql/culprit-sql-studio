@@ -16,7 +16,7 @@ async fn two_original_diagnosis() -> (Fixture, WarehouseWindowQuery, DerivedDiag
     let (fixture, mut request) = fixture().await;
     let (source, rows) = crate::capture_fixtures::window::case(12, Some("window-original-epoch"));
     let other = fixture.append_capture(source, rows, 100_001).await;
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let mut session = fixture.service.session(EvidenceReadBudget::default(), &token).unwrap();
     let families = [
         EvidenceFamily::QueryDefinitions,
@@ -50,7 +50,7 @@ async fn publish(fixture: &Fixture, mut diagnosis: DerivedDiagnosis) {
         changes: diagnosis.changes.len() as u32,
     };
     diagnosis.validate().unwrap();
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let mut session = fixture.service.session(EvidenceReadBudget::default(), &token).unwrap();
     let original = session.read(&fixture.request.range_id, &[EvidenceFamily::QueryRuntime]).await.unwrap();
     let source = CollectionDescription {
@@ -75,11 +75,8 @@ async fn a_finding_selects_only_its_exact_original_clock_from_multiple_authentic
     );
     publish(&fixture, diagnosis).await;
     let before = fixture.objects.snapshot();
-    let report = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let report =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     let analysis = &report.published[0];
     assert!(matches!(analysis.native_clock, WindowNativeClock::Unknown), "independent primary clocks do not collapse");
     let row = &analysis.findings[0];
@@ -93,11 +90,8 @@ async fn a_finding_selects_only_its_exact_original_clock_from_multiple_authentic
         && until == &canonical_time("2020-01-01T07:00:00Z").unwrap()));
     request.window =
         PublishedResourceWindow { from: "2020-01-01T10:00:00Z".into(), until: "2020-01-01T11:00:00Z".into() };
-    let outside = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let outside =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     assert_eq!(outside.published[0].findings[0].placement.overlaps_window, Some(false));
     assert_eq!(fixture.objects.snapshot(), before);
 }
@@ -110,11 +104,8 @@ async fn capture_wide_findings_retain_all_original_clocks_without_fabricating_a_
     finding.query = None;
     finding.cause = None;
     publish(&fixture, diagnosis).await;
-    let report = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let report =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     let row = &report.published[0].findings[0];
     let WindowRowTime::Originals { inputs } = &row.placement.time else { panic!() };
     assert_eq!(inputs.len(), 2);
@@ -144,11 +135,8 @@ async fn recorded_changes_keep_their_own_uncertain_utc_bounds_without_borrowing_
     diagnosis.changes.push(change);
     diagnosis.description.output_coverage.changes = DerivedOutputCoverage::Evaluated;
     publish(&fixture, diagnosis).await;
-    let report = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let report =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     let row = &report.published[0].changes[0];
     assert_eq!(row.change.change.source, EventSource::Scans);
     assert_eq!(row.placement.overlaps_window, Some(true));

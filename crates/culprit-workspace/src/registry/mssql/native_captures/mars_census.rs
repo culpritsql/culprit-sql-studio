@@ -9,9 +9,9 @@ use culprit_mssql_provider::{
 };
 use culprit_protocol::activity::ActivityFrame;
 use culprit_protocol::reports::session_census_report::RecentClientPopulationCoverage;
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::{ffi::OsString, path::Path, process::Stdio};
+use tokio_util::sync::CancellationToken;
 
 struct OwnedMarsActor(culprit_process::OwnedChild);
 
@@ -71,7 +71,7 @@ impl CensusArchive for WorkspaceArchive {
         mars: &NativeActivityIdentity,
         root: &str,
         idle_sessions: usize,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<Captured> {
         let captures = self.0.insert(OwnedCaptures::new(provider)?);
         let captured = Box::pin(captures.capture(CollectionSelection::plain_activity(), cancellation)).await?;

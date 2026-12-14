@@ -210,7 +210,7 @@ fn setup(
 }
 async fn qualify(workspace: &Workspace, outbox: &mut Outbox, fixture: &QualificationFixture, name: &str) {
     let summary = workspace
-        .qualify_recipe(name, &fixture.recipe.id, fixture.request(), outbox, &CollectionCancellation::default())
+        .qualify_recipe(name, &fixture.recipe.id, fixture.request(), outbox, &CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(summary.state, RecipeQualificationState::Installed);
@@ -222,7 +222,7 @@ async fn run_one(
     plan: &Enrollment,
     outbox: &mut Outbox,
     journal: &Path,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> (FleetSummary, Vec<FleetCollectionEvent>) {
     let inventory = plan.inventory.as_ref().unwrap();
     let journal = FleetJournal::open(journal, inventory, &config.shard).await.unwrap();
@@ -253,15 +253,8 @@ async fn standard_configuration_enrolls_a_trusted_baseline_and_uses_the_actual_f
     assert_eq!(plan.summary.automatic.len(), 1);
     assert!(plan.summary.gaps.is_empty());
     assert_eq!(native.factories.load(Ordering::SeqCst), 0);
-    let (summary, events) = run_one(
-        &config,
-        &workspace,
-        &plan,
-        &mut outbox,
-        &root.path().join("fleet"),
-        &CollectionCancellation::default(),
-    )
-    .await;
+    let (summary, events) =
+        run_one(&config, &workspace, &plan, &mut outbox, &root.path().join("fleet"), &CancellationToken::new()).await;
     assert_eq!((summary.complete, summary.incomplete), (1, 0));
     assert_eq!(native.factories.load(Ordering::SeqCst), 1);
     assert_eq!(native.source_queries.load(Ordering::SeqCst), 2);
@@ -274,7 +267,7 @@ async fn standard_configuration_enrolls_a_trusted_baseline_and_uses_the_actual_f
             &attempt,
             SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)),
             Default::default(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -414,15 +407,8 @@ async fn revoked_or_retired_original_approval_cannot_dispatch_an_enrolled_profil
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     workspace.revoke_recipe_qualification("fixture", &fixture.recipe.id, &outbox.delivery()).await.unwrap();
-    let (summary, events) = run_one(
-        &config,
-        &workspace,
-        &plan,
-        &mut outbox,
-        &root.path().join("fleet"),
-        &CollectionCancellation::default(),
-    )
-    .await;
+    let (summary, events) =
+        run_one(&config, &workspace, &plan, &mut outbox, &root.path().join("fleet"), &CancellationToken::new()).await;
     assert_eq!(summary.incomplete, 1);
     assert!(events[0].capture.is_none());
     assert_eq!(native.factories.load(Ordering::SeqCst), 0);
@@ -447,15 +433,9 @@ async fn native_unknown_role_and_changed_process_refuse_before_source_queries_an
             let SourcePartition::InstanceLocal { epoch, .. } = &mut context.partition else { panic!() };
             *epoch = Some("restarted-native-process".into());
         }
-        let (summary, _) = run_one(
-            &config,
-            &workspace,
-            &plan,
-            &mut outbox,
-            &root.path().join("fleet"),
-            &CollectionCancellation::default(),
-        )
-        .await;
+        let (summary, _) =
+            run_one(&config, &workspace, &plan, &mut outbox, &root.path().join("fleet"), &CancellationToken::new())
+                .await;
         assert_eq!(summary.incomplete, 1);
         assert_eq!(native.source_queries.load(Ordering::SeqCst), 0);
         assert!(fixture.closed());
@@ -472,7 +452,7 @@ async fn unconfirmed_profile_shutdown_fences_future_work_and_cancelled_start_ope
         Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     cancellation.cancel();
     let (summary, _) =
         run_one(&config, &workspace, &plan, &mut outbox, &root.path().join("cancelled-fleet"), &cancellation).await;
@@ -483,7 +463,7 @@ async fn unconfirmed_profile_shutdown_fences_future_work_and_cancelled_start_ope
     let inventory = plan.inventory.as_ref().unwrap();
     let journal = FleetJournal::open(&root.path().join("uncertain-fleet"), inventory, &config.shard).await.unwrap();
     let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
-    let error = runner.run(&CollectionCancellation::default(), Some(1), |_| Ok(())).await.unwrap_err();
+    let error = runner.run(&CancellationToken::new(), Some(1), |_| Ok(())).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert!(workspace.collection_admission_status().await.unwrap().source_quiescence_required);
 }
@@ -604,14 +584,11 @@ async fn a_genuine_activity_collection_can_be_issued_restored_and_enrolled_witho
     let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, Default::default()).unwrap();
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
     let bindings =
-        outbox.delivery().issued_qualifications(Default::default(), &CollectionCancellation::default()).await.unwrap();
+        outbox.delivery().issued_qualifications(Default::default(), &CancellationToken::new()).await.unwrap();
     assert_eq!(bindings.bindings[0].collection(), TelemetryCollection::Activity);
     assert_eq!(bindings.bindings[0].receipt().purpose, RecipePurpose::Baseline);
     let restored = runtime.workspace(&config.workspace);
-    restored
-        .restore_qualifications(&outbox.delivery(), Default::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    restored.restore_qualifications(&outbox.delivery(), Default::default(), &CancellationToken::new()).await.unwrap();
     let plan = Enrollment::resolve(&restored, &config).unwrap();
     assert!(plan.summary.gaps.is_empty());
     assert!(matches!(
@@ -619,8 +596,7 @@ async fn a_genuine_activity_collection_can_be_issued_restored_and_enrolled_witho
         ScheduledCollection::Activity { .. }
     ));
     let (summary, events) =
-        run_one(&config, &restored, &plan, &mut outbox, &root.path().join("fleet"), &CollectionCancellation::default())
-            .await;
+        run_one(&config, &restored, &plan, &mut outbox, &root.path().join("fleet"), &CancellationToken::new()).await;
     assert_eq!((summary.complete, summary.incomplete), (1, 0));
     let attempt = outbox.attempt_receipt(events[0].capture.as_ref().unwrap(), None).await.unwrap();
     let original = outbox
@@ -630,7 +606,7 @@ async fn a_genuine_activity_collection_can_be_issued_restored_and_enrolled_witho
             &attempt,
             TelemetryCollection::Activity,
             Default::default(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();

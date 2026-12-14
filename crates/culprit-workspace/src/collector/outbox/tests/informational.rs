@@ -25,11 +25,11 @@ use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
 use culprit_evidence::analytical::test_support::JsonProjection;
 use culprit_evidence::delivery::contract::Contract;
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use tokio_util::sync::CancellationToken;
 mod warehouse;
 use warehouse::Warehouse;
 
@@ -102,7 +102,7 @@ async fn collect_into(
         request,
         &directory,
         identity,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         Some(lease),
     )
     .await

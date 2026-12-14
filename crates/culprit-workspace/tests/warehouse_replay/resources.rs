@@ -54,7 +54,7 @@ struct Publications {
     rows: BTreeMap<String, Vec<Value>>,
     requests: AtomicUsize,
     fault: Mutex<Fault>,
-    cancellation: CollectionCancellation,
+    cancellation: CancellationToken,
 }
 impl Publications {
     fn values(&self, row: &[Value]) -> Map<String, Value> {
@@ -244,7 +244,7 @@ impl Archive {
             rows,
             requests: AtomicUsize::new(0),
             fault: Mutex::new(Fault::None),
-            cancellation: CollectionCancellation::default(),
+            cancellation: CancellationToken::new(),
         });
         let service = EvidenceService::from_test_reader(
             Arc::new(culprit_portable_roster::builtin_roster()),
@@ -274,7 +274,7 @@ async fn resources_paginate_real_originals_without_merging_native_members_epochs
     database.incarnation = Some("private-native-database-incarnation".into());
     cases.push(new_incarnation);
     let archive = Archive::new(cases).await;
-    let cancel = CollectionCancellation::default();
+    let cancel = CancellationToken::new();
     let mut session = archive.service.session(EvidenceReadBudget::default(), &cancel).unwrap();
     let mut selected = request();
     let first = session.resources(&selected).await.unwrap();
@@ -381,7 +381,7 @@ async fn native_unavailable_partial_and_unknown_clock_are_independent_from_compl
 #[tokio::test]
 async fn whole_action_query_and_metadata_budgets_are_not_renewed_between_pages_or_payload_allowances() {
     fn future_bytes<F: std::future::Future>(
-        _: impl FnOnce((&'static EvidenceService, &'static PublishedResourceRequest, &'static CollectionCancellation)) -> F,
+        _: impl FnOnce((&'static EvidenceService, &'static PublishedResourceRequest, &'static CancellationToken)) -> F,
     ) -> usize {
         std::mem::size_of::<F>()
     }
@@ -390,7 +390,7 @@ async fn whole_action_query_and_metadata_budgets_are_not_renewed_between_pages_o
     });
     assert!(bytes <= 64 * 1024, "actual resource-discovery future storage: {bytes}");
     let archive = Archive::single().await;
-    let cancel = CollectionCancellation::default();
+    let cancel = CancellationToken::new();
     let mut session =
         archive.service.session(EvidenceReadBudget { max_queries: 2, ..Default::default() }, &cancel).unwrap();
     assert_eq!(session.resources(&request()).await.unwrap().resources.len(), 1);
@@ -488,7 +488,7 @@ async fn all_existing_session_read_routes_charge_metadata_before_publication_or_
         manifest_sha256: manifest.capture_manifest_sha256.clone(),
         source_scope_id: manifest.source.captured_range().unwrap().scope_id,
     };
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     for mode in 0..4 {
         let mut session = archive
             .service
@@ -689,7 +689,7 @@ async fn friendly_name_invalid_time_cancelled_admission_and_proof_limit_never_fa
         .await;
     assert_eq!(result.unwrap_err().detail, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
     assert_eq!(archive.store.requests.load(Ordering::SeqCst), 0);
-    let fresh = CollectionCancellation::default();
+    let fresh = CancellationToken::new();
     let result = archive
         .service
         .incident_named(
@@ -718,7 +718,7 @@ fn concrete_named_lookup_future_and_report_fit_the_existing_read_action_storage_
             &'static EvidenceService,
             &'static str,
             &'static str,
-            &'static CollectionCancellation,
+            &'static CancellationToken,
         )| service.incident_named(name, around, super::IncidentRequest::default_budget(), cancellation),
     );
     assert!(bytes <= 64 * 1024, "actual named lookup future: {bytes} bytes");

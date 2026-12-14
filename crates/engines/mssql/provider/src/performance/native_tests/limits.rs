@@ -37,7 +37,7 @@ const CASES: [Case; 6] =
 pub(super) async fn run(
     fixture: &OwnedSourceFixture,
     directory: &Path,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<()> {
     for case in CASES {
         if fixture.pool.source_shutdown() == SourceShutdown::Unconfirmed {
@@ -64,7 +64,7 @@ pub(super) async fn run(
 async fn bounded(
     fixture: &OwnedSourceFixture,
     directory: &Path,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     case: Case,
 ) -> Result<()> {
     let mut reader = measured(fixture, case.budget(), cancellation).await?;
@@ -193,7 +193,7 @@ enum CancellationAttempt {
 async fn caller_cancellation(
     fixture: &OwnedSourceFixture,
     directory: &Path,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<()> {
     let mut reader = measured(fixture, source_budget(), cancellation).await?;
     let watch = reader.watch_template(&digest(counter_query(CounterRead::Shared).as_bytes()))?;

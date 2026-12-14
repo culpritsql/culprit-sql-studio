@@ -15,7 +15,6 @@ test-support = []
 [dependencies]
 culprit-admission.workspace = true
 culprit-evidence.workspace = true
-culprit-read.workspace = true
 culprit-model.workspace = true
 culprit-protocol = { path = "../culprit-protocol", default-features = false }
 async-trait.workspace = true
@@ -26,6 +25,7 @@ serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util"] }
+tokio-util.workspace = true
 
 [dev-dependencies]
 culprit-process = { workspace = true, features = ["test-support"] }

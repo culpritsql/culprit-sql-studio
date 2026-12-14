@@ -6,11 +6,11 @@ use culprit_model::{error_detail::CollectionStop, plan::DefinitionPayload};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionStatus, CollectionSubject, SourceShutdown, TelemetryStream};
-use culprit_read::cancellation::CollectionCancellation;
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicU32, Ordering},
 };
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy)]
 enum FailureStage {
@@ -140,7 +140,7 @@ impl CaptureSource<BuiltinCaptureFiles> for FailingSource {
 async fn initial_owner_manifest_precedes_blocked_authentication_and_survives_cancellation_without_source_facts() {
     let root = tempfile::tempdir().unwrap();
     let factory = question(root.path().join("capture"), FailureStage::AuthenticationBlocked);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let gate = SourceGate::default();
     let capture = collect_once(&gate, &factory, request(&factory.intent), &factory.output, &cancellation);
     tokio::pin!(capture);
@@ -173,7 +173,7 @@ async fn authentication_error_preserves_the_exact_admitted_question_without_inve
         &factory,
         request(&factory.intent),
         &factory.output,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -194,7 +194,7 @@ async fn native_describe_error_or_cancellation_keeps_owner_lineage_and_confirms_
         let root = tempfile::tempdir().unwrap();
         let factory = question(root.path().join("capture"), stage);
         let gate = SourceGate::default();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let capture = collect_once(&gate, &factory, request(&factory.intent), &factory.output, &cancellation);
         tokio::pin!(capture);
         if matches!(stage, FailureStage::DescribeBlocked) {
@@ -251,15 +251,10 @@ async fn invalid_or_different_admitted_question_and_budget_fail_before_factory_o
             _ => unreachable!(),
         }
         requested.validate().unwrap();
-        let error = collect_once(
-            &SourceGate::default(),
-            &factory,
-            requested,
-            &factory.output,
-            &CollectionCancellation::default(),
-        )
-        .await
-        .unwrap_err();
+        let error =
+            collect_once(&SourceGate::default(), &factory, requested, &factory.output, &CancellationToken::new())
+                .await
+                .unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage, "{changed}");
         assert_eq!(factory.boundaries.opens.load(Ordering::SeqCst), 0);
         assert_eq!(factory.boundaries.descriptions.load(Ordering::SeqCst), 0);
@@ -288,10 +283,9 @@ async fn the_bounded_initial_manifest_rejects_an_oversized_admitted_envelope_bef
     assert!(factory.intent.is_valid());
     let requested = request(&factory.intent);
     assert!(serde_json::to_vec(&requested).unwrap().len() > 128 * 1024);
-    let error =
-        collect_once(&SourceGate::default(), &factory, requested, &factory.output, &CollectionCancellation::default())
-            .await
-            .unwrap_err();
+    let error = collect_once(&SourceGate::default(), &factory, requested, &factory.output, &CancellationToken::new())
+        .await
+        .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::StorageFailed);
     assert_eq!(factory.boundaries.opens.load(Ordering::SeqCst), 0);
     assert_eq!(factory.boundaries.descriptions.load(Ordering::SeqCst), 0);
@@ -311,7 +305,7 @@ async fn an_expired_admission_keeps_the_initial_owner_manifest_without_opening_a
         &factory,
         request(&factory.intent),
         &factory.output,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap();

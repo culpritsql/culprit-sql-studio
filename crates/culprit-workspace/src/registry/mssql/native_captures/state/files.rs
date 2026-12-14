@@ -16,10 +16,9 @@ async fn capture_native_file_census() {
     assert_eq!(expected.major, 16, "this positive exercises the existing owned SQL Server2022 fixture");
     assert!(expected.data_files > 0 && expected.log_files > 0, "owned fixture must expose real data and log files");
     let mut originals = Box::new(OwnedCaptures::new(fixture.provider()).unwrap());
-    let captured = Box::pin(originals.capture(
-        CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
-        &CollectionCancellation::default(),
-    ))
+    let captured = Box::pin(
+        originals.capture(CollectionSelection::plain_snapshot(SnapshotDataset::Operational), &CancellationToken::new()),
+    )
     .await
     .unwrap();
     Box::pin(originals.verify_retained(&captured)).await.unwrap();

@@ -121,7 +121,7 @@ same-file = "1.0.6"
 tokio-postgres = "0.7.18"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 tokio-postgres-rustls = "0.14.0"
-tokio-util = { version = "0.7.20", features = ["compat"] }
+tokio-util = "0.7.20"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 toml = "1.1.8"
 ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }

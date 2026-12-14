@@ -3,7 +3,7 @@ use culprit_evidence::delivery::object_store::{read_bytes, transport::ObjectRead
 use std::sync::atomic::{AtomicUsize, Ordering};
 fn fence() -> ReadFence {
     ReadFence {
-        cancellation: culprit_read::cancellation::CollectionCancellation::default(),
+        cancellation: tokio_util::sync::CancellationToken::new(),
         deadline: tokio::time::Instant::now() + std::time::Duration::from_secs(1),
     }
 }

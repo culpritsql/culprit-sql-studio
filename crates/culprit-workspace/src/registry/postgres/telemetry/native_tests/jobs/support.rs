@@ -10,9 +10,9 @@ use culprit_postgres_provider::native_test_support::case;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 pub(super) const CASE_TIMEOUT: Duration = Duration::from_secs(20);
 pub(super) const PRIVATE_ERROR: &str = "culprit-jobs-private-error-canary";
@@ -43,7 +43,7 @@ impl Fixture {
 
     /// Keep the existing fixture reader through the oracle interval, then close it before returning or unwinding.
     pub(super) async fn with_admin<T>(
-        body: for<'a> fn(Self, &'a mut ReadSession, &'a CollectionCancellation) -> LocalBoxFuture<'a, T>,
+        body: for<'a> fn(Self, &'a mut ReadSession, &'a CancellationToken) -> LocalBoxFuture<'a, T>,
     ) -> T {
         let roster = culprit_postgres_provider::native_test_support::inspection::roster();
         let admin = owned_spec("culprit_timescale").await;
@@ -58,7 +58,7 @@ impl Fixture {
             .unwrap(),
             admin_budget,
         );
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let completed = case::finish(
             CASE_TIMEOUT,
             &cancellation,
@@ -103,13 +103,13 @@ pub(super) struct Captured {
 }
 
 pub(super) async fn capture(specification: &ConnectionSpec, request: CollectionRequest) -> Captured {
-    capture_with_cancellation(specification, request, &CollectionCancellation::default()).await
+    capture_with_cancellation(specification, request, &CancellationToken::new()).await
 }
 
 pub(super) async fn capture_with_cancellation(
     specification: &ConnectionSpec,
     request: CollectionRequest,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Captured {
     let captured = owned_fixture::capture(specification, request, cancellation).await;
     let source = captured.source();

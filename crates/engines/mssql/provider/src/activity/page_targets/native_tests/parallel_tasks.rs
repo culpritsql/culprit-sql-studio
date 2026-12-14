@@ -8,8 +8,8 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::CollectionStop;
-use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 const READINESS_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -18,7 +18,7 @@ pub(super) async fn wait_for_parallel_tasks(
     fixture: &Fixture,
     parallel: &NativeActivityIdentity,
     waiter: Option<&NativeActivityIdentity>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<()> {
     let deadline = tokio::time::Instant::now() + READINESS_TIMEOUT;
     let mut observer = tokio::time::timeout_at(

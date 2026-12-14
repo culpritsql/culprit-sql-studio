@@ -7,9 +7,9 @@ use culprit_model::{
     error::ErrorDetail,
     error_detail::{CollectionStop, DeliveryProblem},
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::{sync::atomic::Ordering, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 fn io_counts(fixture: &Fixture) -> (usize, usize) {
     (fixture.objects.reads.lock().unwrap().len(), fixture.store.requests.load(Ordering::SeqCst))
@@ -36,7 +36,7 @@ async fn selected_manifest_rows_consume_the_action_budget_even_when_no_verified_
         } else {
             fixture.store.omit_first_row();
         }
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let mut session = fixture
             .service
             .session(EvidenceReadBudget { max_rows: 3, ..fixture.request.budget }, &cancellation)
@@ -71,7 +71,7 @@ async fn distinct_selected_families_can_complete_in_one_action_without_charging_
     let selected_rows = expected.iter().sum();
     assert!((selected_rows as usize) < records.len(), "runtime and waits remain outside this selection");
     let fixture = Fixture::capture(source, records).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut session = fixture
         .service
         .session(EvidenceReadBudget { max_rows: selected_rows, ..fixture.request.budget }, &cancellation)
@@ -89,7 +89,7 @@ async fn distinct_selected_families_can_complete_in_one_action_without_charging_
 #[tokio::test]
 async fn warehouse_queries_complete_responses_and_projection_proofs_share_one_action_allowance() {
     let fixture = Fixture::new().await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut calibration = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
     let captured = calibration.read(&fixture.request.range_id, &fixture.request.families).await.unwrap();
     let used = calibration.completed_metrics().clone();
@@ -111,7 +111,7 @@ async fn warehouse_queries_complete_responses_and_projection_proofs_share_one_ac
             "proofs" => budget.max_proof_bytes = used.proof_bytes * 2 - 1,
             _ => unreachable!(),
         }
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let mut session = fixture.service.session(budget, &cancellation).unwrap();
         let before = fixture.store.requests.load(Ordering::SeqCst);
         let first = session.read(&fixture.request.range_id, &fixture.request.families).await.unwrap_or_else(|error| {
@@ -148,7 +148,7 @@ async fn whole_recovery_objects_and_bytes_are_not_refilled_for_the_next_capture_
     fixture.request.families = vec![EvidenceFamily::ObjectDefinitions];
     fixture.request.budget.recovery_payloads = Some(RecoveryPayloadBudget::default());
     fixture.objects.allow_payloads.store(true, Ordering::SeqCst);
-    let calibration = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
+    let calibration = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
     assert!(calibration.is_read_complete());
     assert_eq!(calibration.metrics().recovery_objects, 1);
     let object_bytes = calibration.metrics().recovery_bytes;
@@ -160,7 +160,7 @@ async fn whole_recovery_objects_and_bytes_are_not_refilled_for_the_next_capture_
             max_objects: if objects_exhausted { 1 } else { 3 },
             max_bytes: if objects_exhausted { object_bytes * 3 } else { object_bytes * 2 - 1 },
         });
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let mut session = fixture.service.session(budget, &cancellation).unwrap();
         let before = payload_reads(&fixture);
         let first = session.read(&fixture.request.range_id, &fixture.request.families).await.unwrap();
@@ -178,7 +178,7 @@ async fn whole_recovery_objects_and_bytes_are_not_refilled_for_the_next_capture_
 #[tokio::test(start_paused = true)]
 async fn idle_time_exhausts_the_original_deadline_before_any_new_recovery_or_warehouse_access() {
     let fixture = Fixture::new().await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut session = fixture
         .service
         .session(EvidenceReadBudget { timeout_ms: 100, ..fixture.request.budget }, &cancellation)
@@ -195,7 +195,7 @@ async fn idle_time_exhausts_the_original_deadline_before_any_new_recovery_or_war
 #[tokio::test(start_paused = true)]
 async fn later_recovery_work_gets_only_the_unspent_absolute_time_and_drops_its_owner_on_timeout() {
     let fixture = Fixture::new().await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut session = fixture
         .service
         .session(EvidenceReadBudget { timeout_ms: 100, ..fixture.request.budget }, &cancellation)
@@ -221,7 +221,7 @@ async fn cancellation_drops_a_later_owned_payload_body_and_permanently_closes_th
     fixture.request.families = vec![EvidenceFamily::ObjectDefinitions];
     fixture.request.budget.recovery_payloads = Some(RecoveryPayloadBudget::default());
     fixture.objects.allow_payloads.store(true, Ordering::SeqCst);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
     session.read(&fixture.request.range_id, &fixture.request.families).await.unwrap();
     fixture.objects.stall_payload_body.store(true, Ordering::SeqCst);
@@ -243,7 +243,7 @@ async fn cancellation_drops_a_later_owned_payload_body_and_permanently_closes_th
 async fn a_cancelled_or_failed_action_cannot_retry_even_when_the_original_failure_is_removed() {
     for cancelled in [true, false] {
         let fixture = Fixture::new().await;
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         if cancelled {
             cancellation.cancel();
         } else {
@@ -267,7 +267,7 @@ async fn a_cancelled_or_failed_action_cannot_retry_even_when_the_original_failur
 #[tokio::test]
 async fn exact_original_reference_binding_keeps_native_position_and_rejects_changed_manifest_or_scope() {
     let fixture = Fixture::new().await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let capture = fixture.service.read(&fixture.request, &cancellation).await.unwrap();
     let reference =
         culprit_evidence::original_projection::references::from_record(&capture, &capture.records()[0]).unwrap();
@@ -293,7 +293,7 @@ async fn exact_original_reference_binding_keeps_native_position_and_rejects_chan
 #[tokio::test]
 async fn exact_metadata_reference_keeps_header_binding_and_failed_publication_explicit() {
     let fixture = Fixture::new().await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let capture = fixture.service.read(&fixture.request, &cancellation).await.unwrap();
     let reference = culprit_protocol::DiagnosticCaptureRef {
         capture: capture.capture().clone(),
@@ -317,7 +317,7 @@ async fn exact_metadata_reference_keeps_header_binding_and_failed_publication_ex
 #[tokio::test]
 async fn cancelled_exact_ancestry_read_cannot_reopen_the_action_or_publish_a_partial_native_record() {
     let fixture = Fixture::new().await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let capture = fixture.service.read(&fixture.request, &cancellation).await.unwrap();
     let reference =
         culprit_evidence::original_projection::references::from_record(&capture, &capture.records()[0]).unwrap();
@@ -335,7 +335,7 @@ async fn three_materialized_gold_families_share_one_action_row_allowance_without
     let (source, records) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases().remove(0);
     let fixture = Fixture::capture(source, records).await;
     let families = [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges];
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut session =
         fixture.service.session(EvidenceReadBudget { max_rows: 3, ..fixture.request.budget }, &cancellation).unwrap();
     for family in families {
@@ -352,7 +352,7 @@ async fn three_materialized_gold_families_share_one_action_row_allowance_without
 #[tokio::test]
 async fn an_original_not_committed_in_a_valid_root_is_a_paid_lookup_value_and_does_not_refill_or_poison_other_reads() {
     let fixture = Fixture::new().await;
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let first = fixture.service.read(&fixture.request, &token).await.unwrap();
     let original = culprit_protocol::DiagnosticCaptureRef {
         capture: first.capture().clone(),
@@ -411,7 +411,7 @@ async fn an_original_not_committed_in_a_valid_root_is_a_paid_lookup_value_and_do
 async fn missing_unvalidated_root_corrupt_manifest_and_denied_publication_never_become_soft_original_absence() {
     for failure in ["root", "manifest", "permission"] {
         let fixture = Fixture::new().await;
-        let token = CollectionCancellation::default();
+        let token = CancellationToken::new();
         let actual = fixture.service.read(&fixture.request, &token).await.unwrap();
         let reference = culprit_protocol::DiagnosticCaptureRef {
             capture: actual.capture().clone(),

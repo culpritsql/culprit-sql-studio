@@ -5,13 +5,13 @@ use crate::collector::delivery::diagnostic_recovery::authenticate_original_captu
 use culprit_evidence::delivery::originals::MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub(super) async fn reconcile(
     outbox: &mut Outbox,
     input: Box<DiagnosticInput>,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Option<Box<DiagnosticInput>>> {
     if diagnostic_original_source_kind(&input.source).is_none() || input.original_history.is_some() {
         return Ok(Some(input));
@@ -84,7 +84,7 @@ mod storage_tests {
         &'static mut Outbox,
         Box<DiagnosticInput>,
         Option<&'static dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-        &'static CollectionCancellation,
+        &'static CancellationToken,
     );
 
     fn storage<Args, F, Fut>(_: F) -> (usize, usize)

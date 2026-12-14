@@ -2,8 +2,8 @@ use super::*;
 use crate::test_support::{actual_plan_capture_admitted, owned_case};
 use culprit_model::NativeActivityIdentity;
 use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::future::LocalBoxFuture;
+use tokio_util::sync::CancellationToken;
 
 mod cache_observation;
 #[cfg(test)]
@@ -96,7 +96,7 @@ pub struct Probe {
     object: i64,
     actor: Actor,
     projection: Projection,
-    cancellation: CollectionCancellation,
+    cancellation: CancellationToken,
     database: String,
     native_work: NativeWork,
 }
@@ -109,7 +109,7 @@ impl Probe {
             coverage,
             Projection::PayloadBytes,
             "scalar-reuse-actor",
-            CollectionCancellation::default(),
+            CancellationToken::new(),
         )
         .await
     }
@@ -121,7 +121,7 @@ impl Probe {
             coverage,
             Projection::NonNullRows,
             "scalar-reuse-actor",
-            CollectionCancellation::default(),
+            CancellationToken::new(),
         )
         .await
     }
@@ -130,7 +130,7 @@ impl Probe {
         database: &str,
         coverage: IndexCoverage,
         application: &str,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Self {
         Self::with_projection(
             fixture,
@@ -148,7 +148,7 @@ impl Probe {
         coverage: IndexCoverage,
         projection: Projection,
         application_name: &str,
-        cancellation: CollectionCancellation,
+        cancellation: CancellationToken,
     ) -> Self {
         owned_case::require_active(&cancellation).unwrap();
         let mut application =
@@ -236,7 +236,7 @@ impl Probe {
         }
     }
     #[cfg(any(test, feature = "native-test-support"))]
-    pub fn cancellation(&self) -> &CollectionCancellation {
+    pub fn cancellation(&self) -> &CancellationToken {
         &self.cancellation
     }
     pub fn actor(&self) -> Actor {

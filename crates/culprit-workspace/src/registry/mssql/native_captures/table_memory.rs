@@ -12,10 +12,10 @@ use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt,
 };
 use culprit_protocol::{CollectionStatus, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 #[ignore = "requires a fresh nonce-owned disposable boxed SQL2022+ fixture with XTP; creates one two-row SCHEMA_ONLY table and owned memory filegroup; no cost qualification"]
@@ -23,7 +23,7 @@ async fn owned_selected_table_memory_is_real_factory_data_and_old_object_identit
     let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
     assert!(std::env::var_os("CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE").is_none());
     assert!(std::env::var_os("CULPRIT_MSSQL_REPLICATION_EXPECT_GROUP").is_none());
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut command = fixture.table_memory_control().unwrap();
     let mut captures = OwnedCaptures::new(fixture.provider()).unwrap();
     let transfer = AssertUnwindSafe(async {
@@ -111,7 +111,7 @@ async fn owned_selected_table_memory_is_real_factory_data_and_old_object_identit
 }
 async fn capture(
     captures: &mut OwnedCaptures,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     target: &MssqlObjectIdentity,
 ) -> Result<Captured> {
     captures.capture(culprit_core::facts::mssql::table_memory_selection(Box::new(target.clone())), cancellation).await

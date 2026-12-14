@@ -4,7 +4,6 @@ use culprit_model::{Result, error_detail::CollectionStop};
 use tokio::sync::{mpsc, watch};
 
 mod application;
-pub mod cancellation;
 mod capture;
 mod capture_buffer;
 mod connection_accounting;

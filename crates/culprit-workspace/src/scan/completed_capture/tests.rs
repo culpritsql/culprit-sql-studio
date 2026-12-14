@@ -28,7 +28,7 @@ fn attempt(id: &str, digest: &str) -> DiagnosticAttemptReceipt {
 fn input<'a>(
     delivery: &'a OutboxDelivery,
     attempt: &'a DiagnosticAttemptReceipt,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
 ) -> CompletedCaptureScanInput<'a> {
     CompletedCaptureScanInput {
         delivery,
@@ -53,7 +53,7 @@ fn all_conflicts_are_refused_before_the_selected_original_count_limit() {
     let delivery = outbox.delivery();
     let first = attempt("first", "a");
     let conflict = attempt("first", "b");
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut inputs =
         (0..=MAX_RECORDED_OPERATIONAL_READS).map(|_| input(&delivery, &first, &cancellation)).collect::<Vec<_>>();
     inputs.push(input(&delivery, &conflict, &cancellation));
@@ -70,7 +70,7 @@ fn exact_repeated_claims_remain_valid_but_unknown_attestation_and_cancellation_d
     let first = attempt("first", "a");
     let mut absent = first.clone();
     absent.manifest_sha256 = None;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     assert!(
         validate_selection(&[input(&delivery, &first, &cancellation), input(&delivery, &first, &cancellation)]).is_ok()
     );
@@ -103,7 +103,7 @@ fn each_original_only_tightens_the_one_action_allowance_and_deadline() {
         Outbox::create(crate::capture_fixture_roster(), &home.path().join("outbox"), Default::default()).unwrap();
     let delivery = outbox.delivery();
     let first = attempt("first", "a");
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut selected = input(&delivery, &first, &cancellation);
     selected.budget = CompletedCaptureBudget { max_rows: 2, max_bytes: 4, timeout: Duration::from_secs(1) };
     let mut allowance = OriginalReadAllowance::new(

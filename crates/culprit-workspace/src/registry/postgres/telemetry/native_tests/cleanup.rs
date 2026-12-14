@@ -17,7 +17,7 @@ async fn native_vacuum_horizon() {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup),
         budget,
     };
-    let mut captured = capture_parent(&connection, request, &CollectionCancellation::default()).await;
+    let mut captured = capture_parent(&connection, request, &CancellationToken::new()).await;
     captured.verify_original().await;
     let evidence = captured.original_evidence();
     let observed = diagnostic_original_observed_until(captured.source()).unwrap();

@@ -9,7 +9,7 @@ use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, collector_fleet::DiagnosticAttemptReceipt};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 /// Private-construction authenticated originals for native qualification policy, regardless of source family.
 /// No serialized receipt or caller-supplied source can construct this value or confer native cost authority.
@@ -50,7 +50,7 @@ impl OutboxDelivery {
         attempt: &DiagnosticAttemptReceipt,
         collection: TelemetryCollection,
         budget: CompletedCaptureBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<CompletedQualificationOriginal> {
         let read =
             CompletedCaptureRead::qualification(connection, attempt.clone(), collection, budget, cancellation.clone())?;

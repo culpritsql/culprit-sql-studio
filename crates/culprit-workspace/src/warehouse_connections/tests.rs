@@ -150,7 +150,7 @@ async fn cancelled_or_stale_saved_archive_opens_no_native_source_or_warehouse_cr
         .with_secrets(secrets.clone())
         .unwrap();
     let saved = ws.add_warehouse_connection(input("warehouse")).unwrap();
-    let cancelled = CollectionCancellation::default();
+    let cancelled = CancellationToken::new();
     cancelled.cancel();
     assert!(ws.warehouse_resources(&saved.reference, &PublishedResourceRequest::default(), &cancelled).await.is_err());
     assert_eq!(secrets.reads.load(Ordering::SeqCst), 0, "pre-cancelled reads never access the keychain");
@@ -159,13 +159,9 @@ async fn cancelled_or_stale_saved_archive_opens_no_native_source_or_warehouse_cr
     assert_eq!(explicit_removal_reads, 1, "only removal retains its own scoped password for commit compensation");
     ws.add_warehouse_connection(input("warehouse")).unwrap();
     assert!(
-        ws.warehouse_resources(
-            &saved.reference,
-            &PublishedResourceRequest::default(),
-            &CollectionCancellation::default()
-        )
-        .await
-        .is_err()
+        ws.warehouse_resources(&saved.reference, &PublishedResourceRequest::default(), &CancellationToken::new())
+            .await
+            .is_err()
     );
     let current = ws.warehouse_connections().unwrap().remove(0);
     let file = dir.path().join("warehouse-connections.toml");
@@ -173,13 +169,9 @@ async fn cancelled_or_stale_saved_archive_opens_no_native_source_or_warehouse_cr
         std::fs::read_to_string(&file).unwrap().replace("https://warehouse.example", "https://other-warehouse.example");
     std::fs::write(&file, changed).unwrap();
     assert!(
-        ws.warehouse_resources(
-            &current.reference,
-            &PublishedResourceRequest::default(),
-            &CollectionCancellation::default()
-        )
-        .await
-        .is_err()
+        ws.warehouse_resources(&current.reference, &PublishedResourceRequest::default(), &CancellationToken::new())
+            .await
+            .is_err()
     );
     assert_eq!(
         secrets.reads.load(Ordering::SeqCst),

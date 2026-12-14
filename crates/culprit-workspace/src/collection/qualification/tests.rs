@@ -57,7 +57,7 @@ fn measured(workspace: &Workspace, name: &str) -> bool {
 }
 async fn install(workspace: &Workspace, outbox: &mut Outbox, fixture: &QualificationFixture) {
     let report = workspace
-        .qualify_recipe("measured", &fixture.recipe.id, fixture.request(), outbox, &CollectionCancellation::default())
+        .qualify_recipe("measured", &fixture.recipe.id, fixture.request(), outbox, &CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(report.state, RecipeQualificationState::Installed);
@@ -91,9 +91,7 @@ async fn live_issuance_changes_only_the_original_saved_connection_and_restart_re
     };
     assert_eq!(
         receipt.evidence.capture.observation_id,
-        ws.recipe_qualification_status("measured", &outbox.delivery(), &CollectionCancellation::default())
-            .await
-            .unwrap()[0]
+        ws.recipe_qualification_status("measured", &outbox.delivery(), &CancellationToken::new()).await.unwrap()[0]
             .capture
             .as_ref()
             .unwrap()
@@ -105,9 +103,7 @@ async fn live_issuance_changes_only_the_original_saved_connection_and_restart_re
     assert!(!measured(&ws, "measured"), "a fresh workspace never trusts serialized receipts as an installed cache");
     let mut outbox = Outbox::open(crate::capture_fixture_roster(), &root.path().join("outbox")).unwrap();
     outbox.recover().await.unwrap();
-    ws.restore_qualifications(&outbox.delivery(), Default::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    ws.restore_qualifications(&outbox.delivery(), Default::default(), &CancellationToken::new()).await.unwrap();
     assert!(measured(&ws, "measured"));
     assert!(!measured(&ws, "same-engine"));
     assert_eq!(ws.connections().saved_route("measured").unwrap().revision, approved.revision);
@@ -124,7 +120,7 @@ async fn revoke_between_verified_restore_and_cache_publish_fences_the_old_route_
         Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     install(&ws, &mut outbox, &fixture).await;
     let ready = ws
-        .read_qualification_bindings(&outbox.delivery(), Default::default(), &CollectionCancellation::default())
+        .read_qualification_bindings(&outbox.delivery(), Default::default(), &CancellationToken::new())
         .await
         .unwrap();
     let old = ws.connections().saved_route("measured").unwrap();
@@ -153,24 +149,17 @@ async fn changed_saved_route_or_selected_component_cannot_borrow_another_native_
     stored.host = "changed-route.invalid".into();
     ws.store.put("measured", stored).unwrap();
     assert!(!measured(&ws, "measured"));
-    ws.restore_qualifications(&outbox.delivery(), Default::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    ws.restore_qualifications(&outbox.delivery(), Default::default(), &CancellationToken::new()).await.unwrap();
     assert!(!measured(&ws, "measured"));
-    let summary = ws
-        .recipe_qualification_status("measured", &outbox.delivery(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let summary =
+        ws.recipe_qualification_status("measured", &outbox.delivery(), &CancellationToken::new()).await.unwrap();
     assert_eq!(summary[0].state, RecipeQualificationState::Refused);
     assert!(summary[0].gaps.contains(&culprit_protocol::RecipeQualificationGap::ConnectionChanged));
     ws.store.put("measured", original).unwrap();
     let mut another = fixture.clone();
     another.component.revision = Some("another-native-build".into());
     let other = workspace(root.path(), &another, true);
-    other
-        .restore_qualifications(&outbox.delivery(), Default::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    other.restore_qualifications(&outbox.delivery(), Default::default(), &CancellationToken::new()).await.unwrap();
     assert!(!measured(&other, "measured"));
     assert_eq!(fixture.opens(), 1);
 }
@@ -186,17 +175,13 @@ async fn removed_or_renamed_connections_still_allow_inspection_and_revoke_withou
     install(&ws, &mut outbox, &fixture).await;
     ws.connections().rename("measured", "renamed").unwrap();
     assert!(!measured(&ws, "renamed"));
-    let summary = ws
-        .recipe_qualification_status("measured", &outbox.delivery(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let summary =
+        ws.recipe_qualification_status("measured", &outbox.delivery(), &CancellationToken::new()).await.unwrap();
     assert_eq!(summary[0].state, RecipeQualificationState::Refused);
     ws.connections().remove("renamed").unwrap().report_retirement.unwrap();
     assert!(ws.revoke_recipe_qualification("measured", &fixture.recipe.id, &outbox.delivery()).await.unwrap());
     assert_eq!(
-        ws.recipe_qualification_status("measured", &outbox.delivery(), &CollectionCancellation::default())
-            .await
-            .unwrap()[0]
+        ws.recipe_qualification_status("measured", &outbox.delivery(), &CancellationToken::new()).await.unwrap()[0]
             .state,
         RecipeQualificationState::Revoked
     );
@@ -211,20 +196,14 @@ async fn trusted_issuer_without_an_independent_native_acceptance_policy_cannot_i
     let mut outbox =
         Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     assert!(
-        ws.qualify_recipe(
-            "measured",
-            &fixture.recipe.id,
-            fixture.request(),
-            &mut outbox,
-            &CollectionCancellation::default()
-        )
-        .await
-        .is_err()
+        ws.qualify_recipe("measured", &fixture.recipe.id, fixture.request(), &mut outbox, &CancellationToken::new())
+            .await
+            .is_err()
     );
     assert!(fixture.closed());
     assert!(!measured(&ws, "measured"));
     assert!(
-        ws.recipe_qualification_status("measured", &outbox.delivery(), &CollectionCancellation::default())
+        ws.recipe_qualification_status("measured", &outbox.delivery(), &CancellationToken::new())
             .await
             .unwrap()
             .is_empty()
@@ -240,13 +219,7 @@ async fn unconfirmed_qualification_preserves_durable_source_debt_and_cannot_disp
     let mut outbox =
         Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     let summary = ws
-        .qualify_recipe(
-            "measured",
-            &fixture.recipe.id,
-            fixture.request(),
-            &mut outbox,
-            &CollectionCancellation::default(),
-        )
+        .qualify_recipe("measured", &fixture.recipe.id, fixture.request(), &mut outbox, &CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(summary.state, RecipeQualificationState::Refused);
@@ -254,13 +227,7 @@ async fn unconfirmed_qualification_preserves_durable_source_debt_and_cannot_disp
     assert!(!measured(&ws, "measured"));
     ws.revoke_recipe_qualification("measured", &fixture.recipe.id, &outbox.delivery()).await.unwrap();
     let error = ws
-        .qualify_recipe(
-            "measured",
-            &fixture.recipe.id,
-            fixture.request(),
-            &mut outbox,
-            &CollectionCancellation::default(),
-        )
+        .qualify_recipe("measured", &fixture.recipe.id, fixture.request(), &mut outbox, &CancellationToken::new())
         .await
         .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
@@ -277,7 +244,7 @@ async fn corrupted_original_or_cancelled_restore_withholds_the_complete_cache_wi
     let mut outbox =
         Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     install(&ws, &mut outbox, &fixture).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     cancellation.cancel();
     assert_eq!(
         CollectionStop::from_error(
@@ -286,24 +253,20 @@ async fn corrupted_original_or_cancelled_restore_withholds_the_complete_cache_wi
         CollectionStop::Cancelled
     );
     assert!(!measured(&ws, "measured"));
-    let id = ws
-        .recipe_qualification_status("measured", &outbox.delivery(), &CollectionCancellation::default())
-        .await
-        .unwrap()[0]
-        .capture
-        .as_ref()
-        .unwrap()
-        .observation_id
-        .clone();
+    let id = ws.recipe_qualification_status("measured", &outbox.delivery(), &CancellationToken::new()).await.unwrap()
+        [0]
+    .capture
+    .as_ref()
+    .unwrap()
+    .observation_id
+    .clone();
     let body = root.path().join("outbox/captures").join(id).join("operational-samples.jsonl");
     let directory = body.parent().unwrap();
     let manifest: CollectionManifest =
         serde_json::from_slice(&std::fs::read(directory.join("manifest.json")).unwrap()).unwrap();
     std::fs::write(directory.join(&manifest.files[0].file), b"changed-original").unwrap();
     assert!(
-        ws.restore_qualifications(&outbox.delivery(), Default::default(), &CollectionCancellation::default())
-            .await
-            .is_err()
+        ws.restore_qualifications(&outbox.delivery(), Default::default(), &CancellationToken::new()).await.is_err()
     );
     assert!(!measured(&ws, "measured"));
     assert_eq!(fixture.opens(), 1);
@@ -389,7 +352,7 @@ async fn qualification_restore_skips_a_receipt_when_tls_hardens_after_the_route_
     harden_tls_on_next_snapshot(&ws);
 
     let restored = ws
-        .read_qualification_bindings(&outbox.delivery(), Default::default(), &CollectionCancellation::default())
+        .read_qualification_bindings(&outbox.delivery(), Default::default(), &CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(ws.store.get("measured").unwrap().options["encrypt"], "strict");

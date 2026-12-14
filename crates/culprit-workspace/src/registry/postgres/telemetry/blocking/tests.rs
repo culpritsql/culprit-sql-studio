@@ -459,7 +459,7 @@ impl crate::collector::capture::SourceFactory<culprit_core::telemetry::BuiltinCa
 async fn the_generic_capture_owner_requires_confirmed_close_and_never_publishes_a_failed_provisional_closure() {
     use crate::collector::capture::collect_once;
     use culprit_admission::SourceGate;
-    use culprit_read::cancellation::CollectionCancellation;
+    use tokio_util::sync::CancellationToken;
     let requested = request(qualified_focus().await);
     let directory = tempfile::tempdir().unwrap();
     let gate = SourceGate::default();
@@ -468,7 +468,7 @@ async fn the_generic_capture_owner_requires_confirmed_close_and_never_publishes_
         &Factory(std::sync::Mutex::new(Some(scripted()))),
         requested.clone(),
         &directory.path().join("complete"),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap();
@@ -485,7 +485,7 @@ async fn the_generic_capture_owner_requires_confirmed_close_and_never_publishes_
         &Factory(std::sync::Mutex::new(Some(unknown))),
         requested.clone(),
         &directory.path().join("unconfirmed"),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap();
@@ -501,7 +501,7 @@ async fn the_generic_capture_owner_requires_confirmed_close_and_never_publishes_
         &Factory(std::sync::Mutex::new(Some(stopped))),
         requested,
         &directory.path().join("caller-limit"),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap();

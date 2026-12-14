@@ -389,7 +389,7 @@ async fn offline_shared_result_updates_only_the_original_database_checkpoint() {
         crate::collector::diagnostics::analyze_pending(
             &mut outbox,
             &policy,
-            &culprit_read::cancellation::CollectionCancellation::default(),
+            &tokio_util::sync::CancellationToken::new(),
             1,
             None
         )
@@ -591,7 +591,7 @@ async fn cold_shared_inputs_authenticate_and_cache_both_originals_without_revivi
         crate::collector::diagnostics::analyze_pending(
             &mut cold,
             &policies,
-            &culprit_read::cancellation::CollectionCancellation::default(),
+            &tokio_util::sync::CancellationToken::new(),
             1,
             Some(&store)
         )

@@ -36,8 +36,8 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle, SourceReadHeader, SourceShutdown,
     TelemetryStream, collector_fleet::ActivityPolicy,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 struct Factory(PostgresBinding);
 #[async_trait::async_trait]
@@ -79,7 +79,7 @@ async fn owned_pg18_subtrans_multixact_and_competing_retainer_interventions_reac
 
 async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
     let spec = fixture.specification.copy_with_credentials();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut captures = OwnedCaptures::new().unwrap();
 
     Box::pin(fixture.start_competing_retainers_and_overflow()).await;
@@ -385,7 +385,7 @@ async fn capture_activity(
     spec: &culprit_protocol::connection::ConnectionSpec,
     captures: &mut OwnedCaptures,
     request: CollectionRequest,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Box<Captured> {
     let cap = Box::new(
         Box::pin(captures.capture("owned-pg18-txmeta", request, cancellation, move |_| {

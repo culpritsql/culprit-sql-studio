@@ -3,14 +3,14 @@
 use super::*;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub(super) async fn verify_parents(
     outbox: &mut Outbox,
     connection: &str,
     capture: &culprit_core::telemetry::CollectionDescription,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<bool> {
     let (page, parent) = match capture {
         capture if let Some(focus) = capture.page_wait_writer_focus() => {

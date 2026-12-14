@@ -19,8 +19,8 @@ use culprit_postgres_provider::native_test_support::{
 };
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, NativeReadContext, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use std::future::Future;
+use tokio_util::sync::CancellationToken;
 
 const SOURCE_PHASES: u32 = 4;
 const SOURCE_QUERIES_PER_PHASE: u32 = 8;
@@ -30,7 +30,7 @@ const MAX_RECEIPT_BYTES: usize = 1024 * 1024;
 /// Only fixture cancellation admission is added; the borrowed production reader still owns all wire work.
 struct Admitted<'a, R> {
     reader: &'a mut R,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
 }
 #[async_trait::async_trait]
 impl<R: QueryRead> QueryRead for Admitted<'_, R> {
@@ -70,7 +70,7 @@ async fn observe_phase(
     reader: &mut ReadSession,
     specification: &culprit_protocol::connection::ConnectionSpec,
     phase: &Phase,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Box<Observed>> {
     let mut admitted = Admitted { reader, cancellation };
     let before =
@@ -327,7 +327,7 @@ fn actual_underlying_owned_native_futures_and_construction_are_bounded_without_p
             &'static mut ReadSession,
             &'static culprit_protocol::connection::ConnectionSpec,
             &'static Phase,
-            &'static CollectionCancellation,
+            &'static CancellationToken,
         )| observe_phase(reader, specification, phase, cancellation),
     );
     assert!(storage <= 4096, "actual direct native phase future: {storage}");

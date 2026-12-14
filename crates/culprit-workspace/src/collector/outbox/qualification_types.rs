@@ -7,7 +7,6 @@ use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest, valid_digest};
 use culprit_protocol::RecipeQualificationGap;
-use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -16,6 +15,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+use tokio_util::sync::CancellationToken;
 
 /// Bounded journal metadata copied by the existing exclusive owner. Original artifact bytes are read separately.
 pub struct QualificationBindingsRead {
@@ -59,7 +59,7 @@ pub struct NativeQualificationRequest<'a> {
     pub route_revision: &'a str,
     pub recipe: &'a RecipeDescriptor,
     pub request: CollectionRequest,
-    pub cancellation: &'a CollectionCancellation,
+    pub cancellation: &'a CancellationToken,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

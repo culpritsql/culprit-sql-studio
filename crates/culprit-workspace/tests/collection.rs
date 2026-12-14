@@ -30,7 +30,6 @@ use culprit_portable_roster::engine_ids;
 use culprit_protocol::SourceWorkState;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::{CollectionBudget, CollectionStatus, TelemetryStream};
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::{NewConnection, Workspace};
 use serde_json::Value;
 use std::{
@@ -40,6 +39,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy)]
 enum Scenario {
@@ -793,8 +793,7 @@ async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off
             profile: None,
         };
         let outcome =
-            FleetBackend::capture(&ws, "pilot", collection, &mut outbox, &CollectionCancellation::default(), admission)
-                .await;
+            FleetBackend::capture(&ws, "pilot", collection, &mut outbox, &CancellationToken::new(), admission).await;
         assert_eq!(
             outcome.source_work,
             if matches!(scenario, Scenario::Unconfirmed) {
@@ -808,9 +807,7 @@ async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off
         if matches!(scenario, Scenario::Unconfirmed) {
             assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
             let factories = state.factories.load(Ordering::SeqCst);
-            assert!(
-                ws.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.is_err()
-            );
+            assert!(ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.is_err());
             assert_eq!(state.factories.load(Ordering::SeqCst), factories);
         } else {
             assert_eq!(manifest.status, CollectionStatus::Complete);
@@ -860,7 +857,7 @@ async fn complete_artifacts_preserve_exact_counters_dimensions_and_empty_streams
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Success);
     let ws = dir.workspace(state.clone());
-    let result = ws.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.unwrap();
+    let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
     assert_eq!(result.status, CollectionStatus::Complete);
     assert!(state.closed.load(Ordering::SeqCst));
     assert_eq!(result.files[0].rows, 2);
@@ -898,7 +895,7 @@ async fn late_failure_keeps_the_partial_stream_incomplete_without_hiding_the_oth
     let dir = TestDirectory::new();
     let state = State::new(Scenario::LateFailure);
     let ws = dir.workspace(state.clone());
-    assert!(ws.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.is_err());
+    assert!(ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.is_err());
     let manifest = dir.manifest();
     assert_eq!(manifest["status"]["state"], "incomplete");
     assert_eq!(manifest["files"][0]["status"]["state"], "incomplete");
@@ -916,7 +913,7 @@ async fn cancellation_and_deadlines_close_owned_work_before_returning() {
         let dir = TestDirectory::new();
         let state = State::new(Scenario::Blocked);
         let ws = dir.workspace(state.clone());
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let stop = cancellation.clone();
         let output = dir.output();
         let mut req = request();
@@ -947,8 +944,7 @@ async fn malformed_pages_cycles_and_duplicates_cannot_complete_an_observation() 
     for scenario in [Scenario::Cycle, Scenario::Duplicate, Scenario::NonFinite] {
         let dir = TestDirectory::new();
         let ws = dir.workspace(State::new(scenario));
-        let result =
-            ws.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.unwrap();
+        let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
         assert_eq!(result.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
     }
 }
@@ -964,7 +960,7 @@ async fn byte_and_page_limits_leave_explicit_partial_coverage() {
         } else {
             req.budget.max_pages = 1;
         }
-        let result = ws.collect_once("pilot", req, &dir.output(), &CollectionCancellation::default()).await.unwrap();
+        let result = ws.collect_once("pilot", req, &dir.output(), &CancellationToken::new()).await.unwrap();
         assert_eq!(
             result.status,
             CollectionStatus::Incomplete(if byte_limit {
@@ -985,7 +981,7 @@ async fn byte_and_page_limits_leave_explicit_partial_coverage() {
 async fn source_identity_change_invalidates_previously_sealed_streams() {
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ChangedIdentity));
-    let result = ws.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.unwrap();
+    let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
     assert!(result.files.iter().all(|file| file.status == CollectionStatus::Incomplete(CollectionStop::SourceChanged)));
 }
 
@@ -996,13 +992,11 @@ async fn existing_output_and_invalid_requests_never_reach_a_source() {
     let ws = dir.workspace(state.clone());
     std::fs::create_dir(dir.output()).unwrap();
     std::fs::write(dir.output().join("owned-by-user"), b"untouched").unwrap();
-    assert!(ws.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.is_err());
+    assert!(ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.is_err());
     assert_eq!(std::fs::read(dir.output().join("owned-by-user")).unwrap(), b"untouched");
     let mut req = request();
     req.budget.max_pages = 0;
-    assert!(
-        ws.collect_once("pilot", req, &dir.0.path().join("invalid"), &CollectionCancellation::default()).await.is_err()
-    );
+    assert!(ws.collect_once("pilot", req, &dir.0.path().join("invalid"), &CancellationToken::new()).await.is_err());
     assert!(!dir.0.path().join("invalid").exists());
     assert_eq!(state.calls.load(Ordering::SeqCst), 0);
 }
@@ -1013,12 +1007,11 @@ async fn unconfirmed_cancellation_blocks_further_collection_in_the_workspace() {
         let dir = TestDirectory::new();
         let state = State::new(scenario);
         let ws = dir.workspace(state.clone());
-        let result =
-            ws.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.unwrap();
+        let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
         assert_eq!(result.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
         let reads = state.calls.load(Ordering::SeqCst);
         let error = ws
-            .collect_once("pilot", request(), &dir.0.path().join("blocked"), &CollectionCancellation::default())
+            .collect_once("pilot", request(), &dir.0.path().join("blocked"), &CancellationToken::new())
             .await
             .unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
@@ -1029,8 +1022,7 @@ async fn unconfirmed_cancellation_blocks_further_collection_in_the_workspace() {
 async fn standalone_unconfirmed_work_blocks_native_reads_after_workspace_restart() {
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::Unconfirmed));
-    let result =
-        workspace.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.unwrap();
+    let result = workspace.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
     assert_eq!(result.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
     drop(workspace);
     let state = State::new(Scenario::Success);
@@ -1054,7 +1046,7 @@ async fn standalone_unconfirmed_work_blocks_native_reads_after_workspace_restart
     )
     .unwrap();
     let attempt = restarted
-        .collect_once("pilot", request(), &dir.0.path().join("after-restart"), &CollectionCancellation::default())
+        .collect_once("pilot", request(), &dir.0.path().join("after-restart"), &CancellationToken::new())
         .await;
     assert!(attempt.is_err(), "uncertainty must survive a new Workspace instance");
     assert_eq!(state.factories.load(Ordering::SeqCst), 0, "block before provider/authentication creation");
@@ -1063,7 +1055,7 @@ async fn standalone_unconfirmed_work_blocks_native_reads_after_workspace_restart
     assert_eq!(pending.observation_id.as_deref(), Some(result.capture.observation_id.as_str()));
     restarted.acknowledge_collection_quiescence(&result.capture.observation_id).await.unwrap();
     let resumed = restarted
-        .collect_once("pilot", request(), &dir.0.path().join("resumed"), &CollectionCancellation::default())
+        .collect_once("pilot", request(), &dir.0.path().join("resumed"), &CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(resumed.status, CollectionStatus::Complete);
@@ -1075,8 +1067,7 @@ async fn malformed_optional_read_metrics_cannot_publish_a_complete_capture() {
     let dir = TestDirectory::new();
     let state = State::new(Scenario::MalformedMetrics);
     let workspace = dir.workspace(state);
-    let manifest =
-        workspace.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.unwrap();
+    let manifest = workspace.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
     assert!(manifest.read_metrics.is_none());
 }
@@ -1088,14 +1079,15 @@ async fn dropping_an_inflight_caller_retains_admission_debt() {
     let ws = Arc::new(dir.workspace(state.clone()));
     let output = dir.output();
     let collecting = ws.clone();
-    let task = tokio::spawn(async move {
-        collecting.collect_once("pilot", request(), &output, &CollectionCancellation::default()).await
-    });
+    let task =
+        tokio::spawn(
+            async move { collecting.collect_once("pilot", request(), &output, &CancellationToken::new()).await },
+        );
     tokio::time::timeout(std::time::Duration::from_secs(2), state.entered.notified()).await.unwrap();
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
     let error = ws
-        .collect_once("pilot", request(), &dir.0.path().join("blocked"), &CollectionCancellation::default())
+        .collect_once("pilot", request(), &dir.0.path().join("blocked"), &CancellationToken::new())
         .await
         .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
@@ -1107,7 +1099,7 @@ async fn dropping_an_inflight_caller_retains_admission_debt() {
 async fn repeated_native_row_ids_do_not_merge_distinct_replica_or_outcome_measurements() {
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::Dimensions));
-    let result = ws.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.unwrap();
+    let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
     assert_eq!(result.status, CollectionStatus::Complete);
     assert_eq!(result.files[0].rows, 3);
 }
@@ -1117,8 +1109,7 @@ async fn sealed_metrics_without_resolved_definitions_cannot_claim_complete_cover
     for scenario in [Scenario::MissingDefinitions, Scenario::UnresolvedIdentity] {
         let dir = TestDirectory::new();
         let ws = dir.workspace(State::new(scenario));
-        let result =
-            ws.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.unwrap();
+        let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
         assert_eq!(result.files[0].status, CollectionStatus::Complete);
         assert_eq!(result.status, CollectionStatus::Incomplete(CollectionStop::MissingDefinitions));
         assert_eq!(result.references.plans.unresolved, 1);
@@ -1135,8 +1126,7 @@ async fn repeated_capture_preserves_record_ids_without_reusing_observation_ids()
     for _ in 0..2 {
         let dir = TestDirectory::new();
         let ws = dir.workspace(State::new(Scenario::Success));
-        let result =
-            ws.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.unwrap();
+        let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
         let lines = std::fs::read_to_string(dir.output().join("runtime.ndjson")).unwrap();
         let rows: Vec<Value> = lines.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         captures.push((result.capture.observation_id, rows));
@@ -1152,7 +1142,7 @@ async fn repeated_capture_preserves_record_ids_without_reusing_observation_ids()
 async fn the_export_boundary_redacts_payloads_supplied_by_an_external_provider() {
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::UnredactedDefinitions));
-    let result = ws.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.unwrap();
+    let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
     assert_eq!(result.status, CollectionStatus::Complete);
     for name in ["queries.ndjson", "plans.ndjson"] {
         let text = std::fs::read_to_string(dir.output().join(name)).unwrap();
@@ -1167,7 +1157,7 @@ async fn pressure_during_source_verification_withholds_completion_and_closes_own
     let dir = TestDirectory::new();
     let state = State::new(Scenario::PressureAtVerification);
     let ws = dir.workspace(state.clone());
-    let result = ws.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.unwrap();
+    let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
     assert_eq!(result.status, CollectionStatus::Incomplete(CollectionStop::Pressure));
     assert!(result.files.iter().all(|file| file.status == CollectionStatus::Incomplete(CollectionStop::Pressure)));
     assert!(!result.references.complete);
@@ -1183,8 +1173,7 @@ async fn journaled_collection_commits_local_bytes_before_exposing_a_ready_captur
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    let result =
-        ws.collect_into_outbox("pilot", request(), &mut outbox, &CollectionCancellation::default()).await.unwrap();
+    let result = ws.collect_into_outbox("pilot", request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert!(state.closed.load(Ordering::SeqCst));
     assert!(result.capture.revision.is_some());
     let status = outbox.status(10, None).await.unwrap();
@@ -1220,7 +1209,7 @@ async fn outbox_capacity_blocks_before_a_provider_or_native_read_is_created() {
         OutboxLimits { max_bytes: 1024 * 1024, max_captures: 1 },
     )
     .unwrap();
-    assert!(ws.collect_into_outbox("pilot", request(), &mut outbox, &CollectionCancellation::default()).await.is_err());
+    assert!(ws.collect_into_outbox("pilot", request(), &mut outbox, &CancellationToken::new()).await.is_err());
     assert_eq!(state.calls.load(Ordering::SeqCst), 0);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 0);
@@ -1235,8 +1224,7 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    let result =
-        ws.collect_into_outbox("pilot", request(), &mut outbox, &CollectionCancellation::default()).await.unwrap();
+    let result = ws.collect_into_outbox("pilot", request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(result.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
     drop(outbox);
     let mut outbox = Outbox::open(ws.shared_roster(), &root).unwrap();
@@ -1260,10 +1248,8 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
         .unwrap(),
     )
     .unwrap();
-    let error = restarted
-        .collect_into_outbox("pilot", request(), &mut outbox, &CollectionCancellation::default())
-        .await
-        .unwrap_err();
+    let error =
+        restarted.collect_into_outbox("pilot", request(), &mut outbox, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(new_state.calls.load(Ordering::SeqCst), 0);
     assert_eq!(new_state.factories.load(Ordering::SeqCst), 0);
@@ -1280,7 +1266,7 @@ async fn dropping_journaled_native_work_requires_quiescence_after_restart() {
     let roster = ws.shared_roster();
     let mut outbox = Outbox::create(roster.clone(), &root, OutboxLimits::default()).unwrap();
     let task = tokio::spawn(async move {
-        ws.collect_into_outbox("pilot", request(), &mut outbox, &CollectionCancellation::default()).await
+        ws.collect_into_outbox("pilot", request(), &mut outbox, &CancellationToken::new()).await
     });
     tokio::time::timeout(std::time::Duration::from_secs(2), state.entered.notified()).await.unwrap();
     task.abort();
@@ -1356,10 +1342,8 @@ async fn a_runtime_provider_can_capture_and_replay_resource_history_without_quer
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("resources");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    let manifest = ws
-        .collect_into_outbox("pilot", resource_request(), &mut outbox, &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let manifest =
+        ws.collect_into_outbox("pilot", resource_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.files.len(), 1);
     assert_eq!(manifest.files[0].file, "resources.ndjson");
@@ -1397,10 +1381,8 @@ async fn expired_or_inconsistent_resource_history_never_advances_the_outbox_head
         let ws = dir.workspace(state);
         let root = dir.0.path().join("outbox");
         let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-        let manifest = ws
-            .collect_into_outbox("pilot", resource_request(), &mut outbox, &CollectionCancellation::default())
-            .await
-            .unwrap();
+        let manifest =
+            ws.collect_into_outbox("pilot", resource_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
         assert_eq!(manifest.status, CollectionStatus::Incomplete(reason));
         assert_eq!(outbox.status(10, None).await.unwrap().ready, 0);
         assert_eq!(manifest.files[0].rows, 1);
@@ -1412,8 +1394,7 @@ async fn equivalent_resource_timestamps_cannot_create_duplicate_measurements() {
     let state = State::new(Scenario::DuplicateResourceSample);
     let ws = dir.workspace(state);
     let output = dir.0.path().join("samples");
-    let manifest =
-        ws.collect_once("pilot", resource_request(), &output, &CollectionCancellation::default()).await.unwrap();
+    let manifest = ws.collect_once("pilot", resource_request(), &output, &CancellationToken::new()).await.unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
     assert_eq!(manifest.files[0].rows, 0);
 }
@@ -1562,7 +1543,7 @@ async fn analyze_activity_checkpoint(
     use culprit_workspace::collector::diagnostics::{DiagnosticPolicies, drain_pending};
     let policies =
         DiagnosticPolicies::for_activity("pilot", CollectionSubject::Database, ActivityPolicy::default()).unwrap();
-    drain_pending(outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     assert!(outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().is_none());
     let mut page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 128).await.unwrap();
     assert!(page.next_cursor.is_none());
@@ -1579,10 +1560,8 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("activity-outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    let first = ws
-        .collect_into_outbox("pilot", activity_request(), &mut outbox, &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let first =
+        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(first.status, CollectionStatus::Complete);
     assert_eq!(
         first.files.iter().map(|file| file.stream).collect::<Vec<_>>(),
@@ -1611,17 +1590,13 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     assert_eq!(focus.partition, source.partition);
     drop(outbox);
     let mut outbox = Outbox::open(ws.shared_roster(), &root).unwrap();
-    let failed = ws
-        .collect_into_outbox("pilot", activity_request(), &mut outbox, &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let failed =
+        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert!(matches!(failed.status, CollectionStatus::Incomplete(_)));
     assert_eq!(outbox.status(10, None).await.unwrap().ready, 2, "raw evidence and diagnostics are separate captures");
     assert_eq!(analyze_activity_checkpoint(&mut outbox).await, first_checkpoint);
-    let next = ws
-        .collect_into_outbox("pilot", activity_request(), &mut outbox, &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let next =
+        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(next.status, CollectionStatus::Complete);
     let checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     assert_eq!(checkpoint.input.capture, next.capture);
@@ -1629,18 +1604,14 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     assert_eq!(checkpoint.episodes[0].first, original.first);
     assert_eq!(checkpoint.episodes[0].latest.capture, next.capture);
     assert_eq!(checkpoint.episodes[0].last_seen_at, "2020-01-01T06:02:00Z");
-    let unchanged = ws
-        .collect_into_outbox("pilot", activity_request(), &mut outbox, &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let unchanged =
+        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     let unchanged_checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     assert_eq!(unchanged_checkpoint.episodes[0].id, original.id);
     assert_eq!(unchanged_checkpoint.episodes[0].first_seen_at, original.first_seen_at);
     assert_eq!(unchanged_checkpoint.episodes[0].latest.capture, unchanged.capture);
-    let cleared = ws
-        .collect_into_outbox("pilot", activity_request(), &mut outbox, &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let cleared =
+        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(cleared.status, CollectionStatus::Complete);
     let cleared_checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     let recovered = &cleared_checkpoint.episodes[0];
@@ -1680,10 +1651,8 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
     let ws = dir.workspace(State::new(Scenario::ActivitySequence));
     let root = dir.0.path().join("activity-outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    let first = ws
-        .collect_into_outbox("pilot", activity_request(), &mut outbox, &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let first =
+        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     let checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     assert_eq!(checkpoint.episodes.len(), 1);
     let original = checkpoint.episodes[0].clone();
@@ -1701,10 +1670,8 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
     let mut outbox = Outbox::open(ws.shared_roster(), &root).unwrap();
     let mut cleared = None;
     for step in 1..=4 {
-        let capture = ws
-            .collect_into_outbox("pilot", activity_request(), &mut outbox, &CollectionCancellation::default())
-            .await
-            .unwrap();
+        let capture =
+            ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
         let next = analyze_activity_checkpoint(&mut outbox).await;
         if step == 4 {
             assert_eq!(capture.status, CollectionStatus::Complete);
@@ -1768,10 +1735,8 @@ async fn conflicting_native_session_generations_cannot_seal_a_baseline_or_derive
     let ws = dir.workspace(state);
     let root = dir.0.path().join("outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    let manifest = ws
-        .collect_into_outbox("pilot", activity_request(), &mut outbox, &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let manifest =
+        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
     assert!(!manifest.references.complete);
     assert_eq!(outbox.status(10, None).await.unwrap().ready, 0);
@@ -1792,7 +1757,7 @@ async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_pol
     let options = ActivityMonitorOptions { max_polls: Some(3), ..ActivityMonitorOptions::default() };
     let mut reports = Vec::new();
     let summary = ws
-        .monitor_activity("pilot", &options, &mut outbox, &CollectionCancellation::default(), |event| {
+        .monitor_activity("pilot", &options, &mut outbox, &CancellationToken::new(), |event| {
             reports.push((tokio::time::Instant::now(), event.clone()));
             Ok(())
         })
@@ -1821,7 +1786,7 @@ async fn activity_monitor_stops_immediately_when_native_shutdown_is_unconfirmed(
             "pilot",
             &ActivityMonitorOptions::default(),
             &mut outbox,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             |event| {
                 reports.push(event.clone());
                 Ok(())
@@ -1843,7 +1808,7 @@ async fn activity_monitor_cancels_while_idle_without_another_source_read() {
     let state = State::new(Scenario::ActivitySequence);
     let ws = dir.workspace(state.clone());
     let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let stopped = cancellation.clone();
     let summary = ws
         .monitor_activity("pilot", &ActivityMonitorOptions::default(), &mut outbox, &cancellation, move |_| {
@@ -1867,10 +1832,8 @@ async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityRestricted));
     let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
-    let manifest = ws
-        .collect_into_outbox("pilot", activity_request(), &mut outbox, &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let manifest =
+        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert!(manifest.references.complete);
     let native = manifest.description.as_ref().unwrap().observation.activity().unwrap();
@@ -1892,7 +1855,7 @@ async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricati
     let options = ActivityMonitorOptions { max_polls: Some(2), ..Default::default() };
     let mut events = Vec::new();
     let summary = ws
-        .monitor_activity("pilot", &options, &mut outbox, &CollectionCancellation::default(), |event| {
+        .monitor_activity("pilot", &options, &mut outbox, &CancellationToken::new(), |event| {
             events.push(event.clone());
             Ok(())
         })
@@ -1920,7 +1883,7 @@ async fn activity_monitor_retains_a_native_lock_point_without_turning_request_ag
     let options = ActivityMonitorOptions { max_polls: Some(1), ..Default::default() };
     let mut events = Vec::new();
     let summary = ws
-        .monitor_activity("pilot", &options, &mut outbox, &CollectionCancellation::default(), |event| {
+        .monitor_activity("pilot", &options, &mut outbox, &CancellationToken::new(), |event| {
             events.push(event.clone());
             Ok(())
         })
@@ -2050,7 +2013,7 @@ async fn current_operational_facts_commit_and_replay_without_inventing_unknown_s
     let mut outbox =
         Outbox::create(workspace.shared_roster(), &dir.0.path().join("outbox"), Default::default()).unwrap();
     let manifest = workspace
-        .collect_into_outbox("pilot", operational_request(), &mut outbox, &CollectionCancellation::default())
+        .collect_into_outbox("pilot", operational_request(), &mut outbox, &CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
@@ -2073,10 +2036,8 @@ async fn current_operational_facts_commit_and_replay_without_inventing_unknown_s
 async fn matching_total_rows_cannot_hide_incorrect_per_source_operational_coverage() {
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::OperationalSourceCountMismatch));
-    let manifest = workspace
-        .collect_once("pilot", operational_request(), &dir.output(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let manifest =
+        workspace.collect_once("pilot", operational_request(), &dir.output(), &CancellationToken::new()).await.unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
     assert!(!manifest.references.complete);
 }
@@ -2095,7 +2056,7 @@ async fn paged_native_snapshots_require_final_coverage_and_replay_with_the_same_
         let box_dir = dir.0.path().join("outbox");
         let mut outbox = Outbox::create(workspace.shared_roster(), &box_dir, Default::default()).unwrap();
         let manifest = workspace
-            .collect_into_outbox("pilot", operational_request(), &mut outbox, &CollectionCancellation::default())
+            .collect_into_outbox("pilot", operational_request(), &mut outbox, &CancellationToken::new())
             .await
             .unwrap();
         assert_eq!(manifest.status, expected);
@@ -2134,8 +2095,7 @@ async fn snapshot_row_budget_stops_paging_before_native_completion_or_publicatio
     let workspace = dir.workspace(state.clone());
     let mut request = operational_request();
     request.budget.max_snapshot_rows = 1;
-    let manifest =
-        workspace.collect_once("pilot", request, &dir.output(), &CollectionCancellation::default()).await.unwrap();
+    let manifest = workspace.collect_once("pilot", request, &dir.output(), &CancellationToken::new()).await.unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::RowLimit));
     assert_eq!(manifest.files[0].rows, 1);
     assert_eq!(state.completions.load(Ordering::SeqCst), 0);
@@ -2148,7 +2108,7 @@ async fn cancellation_during_native_completion_keeps_sealed_pages_unpublished_an
     let dir = TestDirectory::new();
     let state = State::new(Scenario::PagedBlockedClosure);
     let workspace = dir.workspace(state.clone());
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let output = dir.output();
     let collect = workspace.collect_once("pilot", operational_request(), &output, &cancellation);
     let cancel = async {
@@ -2170,8 +2130,7 @@ async fn cancellation_during_native_completion_keeps_sealed_pages_unpublished_an
 async fn native_query_counters_without_plans_or_replica_dimensions_complete() {
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::QueryOnly));
-    let manifest =
-        workspace.collect_once("pilot", request(), &dir.output(), &CollectionCancellation::default()).await.unwrap();
+    let manifest = workspace.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert!(manifest.references.complete);
     assert_eq!(manifest.references.queries.required, 1);
@@ -2200,7 +2159,7 @@ async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay
         ..operational_request()
     };
     let manifest =
-        workspace.collect_into_outbox("pilot", request, &mut outbox, &CollectionCancellation::default()).await.unwrap();
+        workspace.collect_into_outbox("pilot", request, &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert!(matches!(
         manifest.description.as_ref().unwrap().observation.range(),
@@ -2247,15 +2206,8 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
         investigation: None,
         profile: None,
     };
-    let original = FleetBackend::capture(
-        &workspace,
-        "pilot",
-        collection,
-        &mut outbox,
-        &CollectionCancellation::default(),
-        admitted,
-    )
-    .await;
+    let original =
+        FleetBackend::capture(&workspace, "pilot", collection, &mut outbox, &CancellationToken::new(), admitted).await;
     assert_eq!(original.source_work, SourceWorkState::Unconfirmed);
     let original_attempt = original.attempt.unwrap();
     assert!(original_attempt.is_valid());
@@ -2297,15 +2249,8 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
         investigation: None,
         profile: None,
     };
-    let outcome = FleetBackend::capture(
-        &restarted,
-        "pilot",
-        collection,
-        &mut outbox,
-        &CollectionCancellation::default(),
-        admitted,
-    )
-    .await;
+    let outcome =
+        FleetBackend::capture(&restarted, "pilot", collection, &mut outbox, &CancellationToken::new(), admitted).await;
     assert_eq!(
         outcome.source_work,
         SourceWorkState::NotStarted,
@@ -2353,15 +2298,8 @@ async fn fleet_owner_receipt_retains_confirmed_close_and_partial_native_evidence
         investigation: None,
         profile: None,
     };
-    let outcome = FleetBackend::capture(
-        &workspace,
-        "pilot",
-        collection,
-        &mut outbox,
-        &CollectionCancellation::default(),
-        admitted,
-    )
-    .await;
+    let outcome =
+        FleetBackend::capture(&workspace, "pilot", collection, &mut outbox, &CancellationToken::new(), admitted).await;
     assert_eq!(outcome.source_work, SourceWorkState::Quiescent, "native closure is independent of the capture result");
     let receipt = outcome.attempt.unwrap();
     assert!(receipt.is_valid());

@@ -118,11 +118,11 @@ async fn independent_read_runtime_uses_named_credentials_without_a_collector_or_
         families: vec![EvidenceFamily::OperationalSamples],
         budget: EvidenceReadBudget::default(),
     };
-    let capture = service.read(&request, &CollectionCancellation::default()).await.unwrap();
+    let capture = service.read(&request, &CancellationToken::new()).await.unwrap();
     assert_eq!(capture.source(), &source);
     assert_eq!(capture.capture(), &fixture.manifest.capture);
     assert!(capture.is_read_complete());
-    let cancelled = CollectionCancellation::default();
+    let cancelled = CancellationToken::new();
     cancelled.cancel();
     assert!(service.read(&request, &cancelled).await.is_err());
 }
@@ -142,7 +142,7 @@ fn concrete_read_service_future_and_authenticated_output_have_bounded_storage() 
         |(service, request, cancellation): (
             &'static EvidenceService,
             &'static EvidenceRequest,
-            &'static CollectionCancellation,
+            &'static CancellationToken,
         )| service.read(request, cancellation),
     );
     assert!(bytes <= 64 * 1024, "concrete EvidenceService::read future: {bytes} bytes");
@@ -152,7 +152,7 @@ fn concrete_read_service_future_and_authenticated_output_have_bounded_storage() 
 // Delegate all proof/data reads to the existing fixture; only signal timing changes after the final response.
 struct CancelFinalRows {
     inner: Arc<dyn AnalyticalReadStore>,
-    cancellation: CollectionCancellation,
+    cancellation: CancellationToken,
     final_batch: String,
     final_row: usize,
     fail_after_response: bool,
@@ -222,7 +222,7 @@ async fn cancel_completed_rows(fail_after_response: bool) -> culprit_model::erro
         .find(|batch| batch.stream == EvidenceFamily::OperationalSamples.stream())
         .unwrap();
     assert!(!batch.rows.is_empty());
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let store = Arc::new(CancelFinalRows {
         inner: fixture.store.clone(),
         cancellation: cancellation.clone(),

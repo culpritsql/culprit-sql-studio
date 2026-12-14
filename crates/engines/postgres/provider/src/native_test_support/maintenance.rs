@@ -6,11 +6,11 @@ use crate::{
 use culprit_model::plan::digest;
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::connection::ConnectionSpec;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio::task::JoinHandle;
 use tokio_postgres::{CancelToken, Client};
+use tokio_util::sync::CancellationToken;
 
 mod transaction_metadata;
 pub use transaction_metadata::TransactionMetadataRole;
@@ -61,7 +61,7 @@ type BuildResult = (Client, std::result::Result<(), tokio_postgres::Error>);
 
 pub struct MaintenanceFixture {
     pub specification: ConnectionSpec,
-    pub cancellation: CollectionCancellation,
+    pub cancellation: CancellationToken,
     pub builder_pid: i32,
     pub holder_pid: i32,
     connector: Connector,
@@ -206,7 +206,7 @@ impl MaintenanceFixture {
             .into_fixture_client();
         Self {
             specification,
-            cancellation: CollectionCancellation::default(),
+            cancellation: CancellationToken::new(),
             connector,
             schema: owned_schema_name(&owner(), case),
             builder_pid: 0,
@@ -555,7 +555,7 @@ mod tests {
         .unwrap();
         let mut fixture = MaintenanceFixture {
             specification,
-            cancellation: CollectionCancellation::default(),
+            cancellation: CancellationToken::new(),
             builder_pid: 0,
             holder_pid: 0,
             connector,

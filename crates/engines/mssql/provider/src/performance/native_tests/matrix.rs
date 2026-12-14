@@ -14,7 +14,7 @@ pub(super) async fn run(
     population: &mut IdleSessions,
     observer: &mut crate::read::ReadSession,
     directory: &Path,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<()> {
     for stage in POPULATION_STAGES {
         if cancellation.is_cancelled() {
@@ -42,7 +42,7 @@ async fn capture(
     population: &IdleSessions,
     directory: &Path,
     stage: &str,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<()> {
     let started = Instant::now();
     let mut reader = measured(fixture, source_budget(), cancellation).await?;
@@ -211,11 +211,7 @@ fn metadata_receipt(raw_rows: &[crate::value::Rec]) -> Result<Value> {
     }))
 }
 
-async fn plan_control(
-    fixture: &OwnedSourceFixture,
-    directory: &Path,
-    cancellation: &CollectionCancellation,
-) -> Result<()> {
+async fn plan_control(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     if cancellation.is_cancelled() {
         return Err(CollectionStop::Cancelled.error());
     }

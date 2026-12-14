@@ -9,11 +9,11 @@ use crate::{
 };
 use culprit_model::{NativeQueryIdentity, Result, time::canonical_time, workload::StatementOrigin};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, path::Path, sync::Arc};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 pub(crate) const MAX_PROBES: usize = 64;
 
@@ -65,7 +65,7 @@ OPTION(MAXDOP 1)"#;
 pub(crate) async fn seed(
     fixture: &OwnedSourceFixture,
     directory: &Path,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     count: usize,
     policy: ProbePolicy,
     receipt_name: &str,

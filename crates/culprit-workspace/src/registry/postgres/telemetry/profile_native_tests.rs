@@ -5,11 +5,11 @@ use crate::collector::capture::SourceFactory;
 use culprit_core::TelemetryProvider;
 use culprit_model::{error::Result, plan::digest};
 use culprit_protocol::CollectionBudget;
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use tokio_util::sync::CancellationToken;
 
 pub(super) struct Factory {
     pub(super) provider: crate::registry::postgres::PostgresBinding,
@@ -48,9 +48,7 @@ pub(super) fn admission(request: &CollectionRequest, active: Arc<AtomicBool>) ->
     assert!(admission.qualification().is_none(), "source work cost remains unmeasured");
     admission
 }
-pub(super) async fn specification(
-    cancellation: &CollectionCancellation,
-) -> culprit_protocol::connection::ConnectionSpec {
+pub(super) async fn specification(cancellation: &CancellationToken) -> culprit_protocol::connection::ConnectionSpec {
     culprit_postgres_provider::native_test_support::case::require_active(cancellation).unwrap();
     let specification = culprit_postgres_provider::native_test_support::connection_spec();
     culprit_postgres_provider::native_test_support::specification(

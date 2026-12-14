@@ -19,10 +19,10 @@ chrono.workspace = true
 culprit-admission = { path = "../../culprit-admission" }
 culprit-auth.workspace = true
 culprit-model = { path = "../../culprit-model", default-features = false, features = ["locales"] }
-culprit-read = { path = "../../culprit-read", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tokio-util.workspace = true
 
 [dev-dependencies]
 culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false }

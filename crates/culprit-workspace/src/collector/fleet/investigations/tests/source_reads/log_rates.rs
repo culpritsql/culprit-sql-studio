@@ -8,8 +8,8 @@ use culprit_protocol::{
     ActivityWaitClass, DiagnosticLifecycle, NativeReadContext, NativeSourceReadScope, SourcePartition,
     collector_fleet::DiagnosticAnalysisIssue,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
+use tokio_util::sync::CancellationToken;
 
 pub(in crate::collector::fleet::investigations) fn frame(
     focus: &SourceReadFocus,
@@ -109,9 +109,7 @@ async fn native_log_wait_routes_directly_to_one_authenticated_component_capture_
     runtime.finish(Outcome::FocusedComplete { result: capture.clone() }).await;
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     let answered = log_episode(&mut runtime).await;

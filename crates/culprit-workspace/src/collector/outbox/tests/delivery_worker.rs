@@ -79,8 +79,8 @@ enum WorkerFault {
 }
 
 async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_model::Error, Vec<(bool, culprit_model::Error)>) {
-    use culprit_read::cancellation::CollectionCancellation;
     use std::{fs, sync::Mutex, time::Duration};
+    use tokio_util::sync::CancellationToken;
 
     let root = tempfile::tempdir().unwrap();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
@@ -143,7 +143,7 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_model::Error, Vec
         }
         Ok(())
     };
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let error = tokio::time::timeout(Duration::from_secs(60), worker.run(&cancellation, &report))
         .await
         .expect("worker exits on a fatal storage failure")
@@ -182,8 +182,8 @@ async fn a_removed_archive_artifact_keeps_its_os_code_after_the_worker_reports_a
 #[tokio::test]
 async fn a_stalled_analytical_readback_does_not_block_new_native_archive_commits() {
     use crate::collector::service::run_delivery;
-    use culprit_read::cancellation::CollectionCancellation;
     use std::time::Duration;
+    use tokio_util::sync::CancellationToken;
     // This proves ownership independence, not a five-second filesystem throughput budget on every runner.
     const PROGRESS_WATCHDOG: Duration = Duration::from_secs(60);
     let root = tempfile::tempdir().unwrap();
@@ -218,7 +218,7 @@ async fn a_stalled_analytical_readback_does_not_block_new_native_archive_commits
         DeliveryPolicy { visibility_delay_ms: 1, request_timeout_ms: 300_000, ..Default::default() },
     )
     .unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let running = run_delivery(&mut worker, &cancellation, &Quiet);
     tokio::pin!(running);
     tokio::select! {
@@ -310,7 +310,7 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
     let mut now = 0;
     for _ in 0..12 {
         worker
-            .work_once(now, &culprit_read::cancellation::CollectionCancellation::default(), |_, result| {
+            .work_once(now, &tokio_util::sync::CancellationToken::new(), |_, result| {
                 if let Err(error) = result {
                     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport)));
                 }
@@ -337,7 +337,7 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
     for _ in 0..2 {
         let mut due = None;
         worker
-            .work_once(now, &culprit_read::cancellation::CollectionCancellation::default(), |before, result| {
+            .work_once(now, &tokio_util::sync::CancellationToken::new(), |before, result| {
                 let before = before.expect("a pending range owns the destination attempt");
                 assert_eq!(before.range_id, first_id);
                 let retry_at = before.retry_at_ms.parse::<i64>().unwrap();
@@ -364,10 +364,7 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
     second.finish().await.unwrap();
     for _ in 0..12 {
         now += 1;
-        worker
-            .work_once(now, &culprit_read::cancellation::CollectionCancellation::default(), |_, _| Ok(()))
-            .await
-            .unwrap();
+        worker.work_once(now, &tokio_util::sync::CancellationToken::new(), |_, _| Ok(())).await.unwrap();
         if outbox.status(50, None).await.unwrap().captures == 0 {
             break;
         }
@@ -378,7 +375,7 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
     for _ in 0..60 {
         let mut next = now + 1;
         worker
-            .work_once(now, &culprit_read::cancellation::CollectionCancellation::default(), |_, result| {
+            .work_once(now, &tokio_util::sync::CancellationToken::new(), |_, result| {
                 let status = result.unwrap();
                 next = next.max(status.retry_at_ms.parse::<i64>().unwrap());
                 Ok(())

@@ -9,11 +9,11 @@ use crate::test_support::query_store_probes::ProbePolicy;
 use crate::test_support::receipt_directory;
 use crate::test_support::save_cost_receipt;
 use culprit_model::{NativeQueryIdentity, time::canonical_time};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 mod metadata;
 #[cfg(test)]
@@ -30,7 +30,7 @@ const SOURCE_DISPATCHES: u32 = 7;
 #[ignore = "requires fresh explicit nonce-owned loopback SQL Server READ_WRITE/ALL Query Store and CULPRIT_NATIVE_COST_RECEIPT_DIR; select query_store::reader::native_population_profile explicitly; never enable trace flags"]
 async fn owned_replica_capture_metadata_preserves_before_after_native_flags_and_raw_group_values() {
     let directory = receipt_directory();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (admission_expired, fixture) = finish_case(
         Instant::now() + ADMISSION_TIMEOUT,
         &cancellation,
@@ -62,7 +62,7 @@ async fn owned_replica_capture_metadata_preserves_before_after_native_flags_and_
     assert!(!expired, "original owners settled after the absolute experiment deadline");
 }
 
-async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
+async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     let originals = query_store_probes::seed(
         fixture,
         directory,

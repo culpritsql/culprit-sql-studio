@@ -1,9 +1,9 @@
 //! Termination requests cancellation, then awaits the owned action without hiding unresolved native shutdown.
 use culprit_model::error::Result;
-use culprit_read::cancellation::CollectionCancellation;
 use std::future::Future;
+use tokio_util::sync::CancellationToken;
 
-pub(crate) async fn run<T>(cancellation: &CollectionCancellation, work: impl Future<Output = Result<T>>) -> Result<T> {
+pub(crate) async fn run<T>(cancellation: &CancellationToken, work: impl Future<Output = Result<T>>) -> Result<T> {
     #[cfg(unix)]
     let mut terminate =
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).map_err(|_| signal_failed())?;
@@ -21,7 +21,7 @@ pub(crate) async fn run<T>(cancellation: &CollectionCancellation, work: impl Fut
     with_signal(cancellation, work, signal).await
 }
 pub(crate) async fn with_signal<T>(
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     work: impl Future<Output = Result<T>>,
     signal: impl Future<Output = Result<()>>,
 ) -> Result<T> {
@@ -46,7 +46,7 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn shutdown_awaits_the_controller_and_keeps_an_unconfirmed_shutdown_error() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let result = with_signal(
             &cancellation,
             async {

@@ -1,7 +1,7 @@
 //! Inspect actual production future/output types without creating a native client or polling a future.
 use super::*;
-use culprit_read::cancellation::CollectionCancellation;
 use std::{future::Future, mem::size_of};
+use tokio_util::sync::CancellationToken;
 
 // The exact crashed binary stored 30,920 bytes in analyze_pending and 26,072 in parents; its poll frames
 // reserved 317,200 and 133,024 bytes respectively. These are caller-storage limits, not native-work budgets.
@@ -13,7 +13,7 @@ const MAX_PARENT_OUTPUT_BYTES: usize = 512;
 type QueueArgs = (
     &'static mut Outbox,
     &'static DiagnosticPolicies,
-    &'static CollectionCancellation,
+    &'static CancellationToken,
     u32,
     Option<&'static dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
 );
@@ -22,13 +22,13 @@ type InputArgs = (
     Box<DiagnosticInput>,
     &'static DiagnosticPolicies,
     Option<&'static dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    &'static CollectionCancellation,
+    &'static CancellationToken,
 );
 type ParentArgs = (
     &'static mut Outbox,
     &'static DiagnosticInput,
     Option<&'static dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    &'static CollectionCancellation,
+    &'static CancellationToken,
 );
 fn storage<Args, F, Fut>(_: F) -> (usize, usize)
 where

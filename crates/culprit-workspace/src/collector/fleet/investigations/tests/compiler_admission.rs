@@ -21,7 +21,7 @@ use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_protocol::{
     CollectionStatus, DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub(super) fn focused_frame(
     focus: &ActivityRequestFocus,
@@ -137,9 +137,7 @@ async fn an_admitted_compiler_waiter_retains_original_incident_and_all_gateway_r
     runtime.finish(Outcome::FocusedComplete { result: capture.clone() }).await;
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     let revisions = runtime.revisions(&capture.capture).await;

@@ -10,8 +10,8 @@ use crate::{PopulationReports, Workspace};
 use culprit_core::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, Report, telemetry::SnapshotDataset};
 use culprit_model::{error::Result, error_detail::CollectionStop, snapshot_options::SnapshotOptions};
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
-use culprit_read::cancellation::CollectionCancellation;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 /// The requested analysis and, for analyses accepting several original populations, the selected dataset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,7 +60,7 @@ pub struct CompletedCaptureScanInput<'a> {
     pub analysis: CompletedCaptureAnalysis,
     pub attempt: &'a DiagnosticAttemptReceipt,
     pub budget: CompletedCaptureBudget,
-    pub cancellation: &'a CollectionCancellation,
+    pub cancellation: &'a CancellationToken,
 }
 impl CompletedCaptureScanInput<'_> {
     async fn read(

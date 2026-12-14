@@ -286,7 +286,7 @@ async fn local_cli_cancellation_awaits_the_same_reader_and_preserves_unconfirmed
     let (_home, workspace) = workspace(Arc::new(AtomicUsize::new(0)), None);
     let fixture = snapshot_on(&workspace, source, rows).await;
     let reader = AwaitedReader { started: Notify::new(), release: Notify::new(), settled: AtomicUsize::new(0) };
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MEMORY_CLERKS).unwrap();
     let reading = read(&route, &reader, &fixture.manifest.capture.observation_id, &cancellation);
     let signal = async {
@@ -306,7 +306,7 @@ async fn local_cli_cancellation_awaits_the_same_reader_and_preserves_unconfirmed
 
 struct CompletedReader {
     result: Mutex<Option<LocalCaptureById>>,
-    cancellation_on_completion: CollectionCancellation,
+    cancellation_on_completion: CancellationToken,
 }
 impl LocalCaptureIdReader for CompletedReader {
     fn timeout(&self) -> std::time::Duration {
@@ -328,7 +328,7 @@ async fn original(workspace: &Workspace, fixture: &LocalCaptureFixture) -> Local
     )
     .unwrap();
     let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MEMORY_CLERKS).unwrap();
-    read(&route, &reader, &fixture.manifest.capture.observation_id, &CollectionCancellation::default()).await.unwrap()
+    read(&route, &reader, &fixture.manifest.capture.observation_id, &CancellationToken::new()).await.unwrap()
 }
 
 #[tokio::test]
@@ -337,7 +337,7 @@ async fn simultaneous_local_success_and_cancellation_cannot_enter_the_scan_facto
     let pending = Arc::new(PendingScan::default());
     let (_home, workspace) = workspace(Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
     let fixture = snapshot_on(&workspace, source, rows).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let reader = CompletedReader {
         result: Mutex::new(Some(original(&workspace, &fixture).await)),
         cancellation_on_completion: cancellation.clone(),
@@ -368,7 +368,7 @@ async fn cancellation_between_the_local_read_and_dispatch_does_not_construct_the
         LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(_))
     ));
     let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MEMORY_CLERKS).unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     cancellation.cancel();
     let mut constructed = false;
     let options = SnapshotOptions::default();
@@ -390,10 +390,10 @@ async fn an_already_ready_signal_precedes_even_an_immediately_ready_local_origin
     let pending = Arc::new(PendingScan::default());
     let (_home, workspace) = workspace(Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
     let fixture = snapshot_on(&workspace, source, rows).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let reader = CompletedReader {
         result: Mutex::new(Some(original(&workspace, &fixture).await)),
-        cancellation_on_completion: CollectionCancellation::default(),
+        cancellation_on_completion: CancellationToken::new(),
     };
     let parsed = args(&[]).unwrap();
     let action = observed_captured_scan(
@@ -422,7 +422,7 @@ async fn one_signal_owner_retires_the_same_pending_scan_and_keeps_durable_native
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let parsed = args(&[]).unwrap();
     let action = observed_captured_scan(
         &workspace,
@@ -458,7 +458,7 @@ async fn one_signal_owner_retires_the_same_pending_scan_and_keeps_durable_native
 
 #[tokio::test]
 async fn simultaneous_native_failure_and_cancellation_preserves_the_native_error() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let error = scan_until_cancelled(&cancellation, || async {
         cancellation.cancel();
         Err::<Box<Report>, _>(CollectionStop::SourceChanged.error())
@@ -470,7 +470,7 @@ async fn simultaneous_native_failure_and_cancellation_preserves_the_native_error
 
 #[tokio::test]
 async fn a_signal_delivery_error_does_not_replace_the_original_unconfirmed_reader_failure() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let error = crate::collection_shutdown::with_signal(
         &cancellation,
         async {
@@ -489,7 +489,7 @@ async fn observed_captured_scan(
     args: &crate::ScanArgs,
     reader: &dyn LocalCaptureIdReader,
     original: CapturedOriginal<'_>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Box<Report>> {
     let owner = workspace.begin_provider_read(ProviderReadKind::Scan)?;
     let result = super::captured_scan(workspace, args, reader, original, cancellation, owner.operation()?).await;
@@ -553,7 +553,7 @@ async fn attaching_a_local_original_never_scans_a_replacement_alias() {
         &args(&[]).unwrap(),
         &reader,
         clerk_original(&fixture.manifest.capture.observation_id),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await;
     assert!(result.is_err());
@@ -598,7 +598,7 @@ async fn a_renamed_saved_id_keeps_historical_access_but_requires_a_new_capture_f
         &renamed,
         &reader,
         clerk_original(&fixture.manifest.capture.observation_id),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await;
     assert!(result.is_err());

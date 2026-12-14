@@ -9,8 +9,8 @@ use culprit_mysql_provider::native_test_support as support;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionStatus, CollectionSubject};
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 #[path = "connection_admission.rs"]
 mod connection_admission;
@@ -61,11 +61,9 @@ impl OwnedServer {
     ) -> Box<Captured> {
         let provider: Arc<dyn Provider> = Arc::from(crate::registry::provider(&self.specification).unwrap());
         let captured = Box::new(
-            Box::pin(
-                captures.capture(label, request, &CollectionCancellation::default(), |_| OperationalSource(provider)),
-            )
-            .await
-            .unwrap(),
+            Box::pin(captures.capture(label, request, &CancellationToken::new(), |_| OperationalSource(provider)))
+                .await
+                .unwrap(),
         );
         assert_eq!(captured.manifest.status, CollectionStatus::Complete);
         captured

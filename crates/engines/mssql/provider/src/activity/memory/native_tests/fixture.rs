@@ -25,10 +25,10 @@ use crate::{
 };
 use culprit_model::{Error, NativeActivityIdentity, Result};
 use culprit_protocol::{CollectionStop, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, path::PathBuf, sync::Arc};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 // The table, finite population, ordering and grant hints are unchanged from the existing reservation fixture.
 const SEED: &str = "CREATE TABLE dbo.request_memory_fixture(id int NOT NULL PRIMARY KEY,payload varchar(2000) NOT NULL);INSERT dbo.request_memory_fixture SELECT TOP(10000) ROW_NUMBER() OVER(ORDER BY a.object_id,b.object_id),REPLICATE('x',2000) FROM sys.all_objects a CROSS JOIN sys.all_objects b";
@@ -39,7 +39,7 @@ enum AdministrativePurpose {
 }
 
 pub(crate) struct Fixture {
-    pub cancellation: CollectionCancellation,
+    pub cancellation: CancellationToken,
     pub directory: PathBuf,
     admitted: Option<OwnedSourceFixture>,
     admin: Option<MsClient>,
@@ -77,7 +77,7 @@ impl Fixture {
 
     fn unstarted(directory: PathBuf) -> Self {
         Self {
-            cancellation: CollectionCancellation::default(),
+            cancellation: CancellationToken::new(),
             directory,
             admitted: None,
             admin: None,

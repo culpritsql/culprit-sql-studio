@@ -2,7 +2,7 @@ use super::*;
 use crate::collector::fleet::scheduler::{ADMISSION_START_WINDOW, Outcome};
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{CollectionBudget, CollectionSubject, FleetWork};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 fn clock(seconds: i64) -> chrono::DateTime<chrono::Utc> {
     now() + chrono::TimeDelta::seconds(seconds)
@@ -258,7 +258,7 @@ async fn stale_scheduler_writes_and_corrupt_saved_rows_cannot_open_a_native_sour
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let backend = Backend::new();
     let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
-    assert!(runner.run(&CollectionCancellation::default(), Some(1), |_| Ok(())).await.is_err());
+    assert!(runner.run(&CancellationToken::new(), Some(1), |_| Ok(())).await.is_err());
     assert!(backend.requests.lock().unwrap().is_empty());
     assert_eq!(*backend.discoveries.lock().unwrap(), 0);
 }
@@ -278,7 +278,7 @@ async fn failed_admission_storage_never_dispatches_native_work_or_commits_a_part
     let backend = Backend::new();
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
-    assert!(runner.run(&CollectionCancellation::default(), Some(1), |_| Ok(())).await.is_err());
+    assert!(runner.run(&CancellationToken::new(), Some(1), |_| Ok(())).await.is_err());
     assert!(backend.requests.lock().unwrap().is_empty());
     assert_eq!(*backend.discoveries.lock().unwrap(), 0);
     let after = journal.scheduler().await.unwrap().unwrap();
@@ -287,7 +287,7 @@ async fn failed_admission_storage_never_dispatches_native_work_or_commits_a_part
     assert_eq!(serde_json::to_value(&after.resources).unwrap(), serde_json::to_value(&before.resources).unwrap());
     assert_eq!(serde_json::to_value(&after.families).unwrap(), serde_json::to_value(&before.families).unwrap());
     assert!(
-        runner.run(&CollectionCancellation::default(), Some(1), |_| Ok(())).await.is_err(),
+        runner.run(&CancellationToken::new(), Some(1), |_| Ok(())).await.is_err(),
         "a failed persistence owner cannot resume from uncommitted in-memory state"
     );
 }
@@ -308,7 +308,7 @@ async fn native_interval_discovery_and_capture_use_separate_paced_admissions() {
         &journal,
         &mut CaptureStorage::local(&mut outbox),
         &job,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         now(),
     )
     .await
@@ -325,7 +325,7 @@ async fn native_interval_discovery_and_capture_use_separate_paced_admissions() {
         &journal,
         &mut CaptureStorage::local(&mut outbox),
         &job,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         now(),
     )
     .await
@@ -343,8 +343,8 @@ async fn repeated_run_calls_keep_one_monotonic_origin_and_cancellation_during_wa
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let backend = Backend::new();
     let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
-    assert_eq!(runner.run(&CollectionCancellation::default(), Some(1), |_| Ok(())).await.unwrap().complete, 1);
-    let cancellation = CollectionCancellation::default();
+    assert_eq!(runner.run(&CancellationToken::new(), Some(1), |_| Ok(())).await.unwrap().complete, 1);
+    let cancellation = CancellationToken::new();
     let cancel = cancellation.clone();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(30)).await;
@@ -352,13 +352,11 @@ async fn repeated_run_calls_keep_one_monotonic_origin_and_cancellation_during_wa
     });
     assert_eq!(runner.run(&cancellation, Some(1), |_| Ok(())).await.unwrap().attempts, 0);
     assert_eq!(backend.requests.lock().unwrap().len(), 1);
-    let next = tokio::time::timeout(
-        Duration::from_secs(31),
-        runner.run(&CollectionCancellation::default(), Some(1), |_| Ok(())),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    let next =
+        tokio::time::timeout(Duration::from_secs(31), runner.run(&CancellationToken::new(), Some(1), |_| Ok(())))
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(next.complete, 1, "a new run does not restart the original sixty-second cooldown");
     assert_eq!(backend.requests.lock().unwrap().len(), 2);
 }
@@ -374,15 +372,12 @@ async fn a_turn_admits_only_one_native_call_and_slow_durability_cannot_authorize
         budget: CollectionBudget::default(),
     };
     let admitted = admission::AdmittedBackend::new(&backend, tokio::time::Instant::now());
-    admitted.capture("fixture", request.clone(), &mut outbox, &CollectionCancellation::default()).await.unwrap();
-    let error = admitted
-        .capture("fixture", request.clone(), &mut outbox, &CollectionCancellation::default())
-        .await
-        .unwrap_err();
+    admitted.capture("fixture", request.clone(), &mut outbox, &CancellationToken::new()).await.unwrap();
+    let error = admitted.capture("fixture", request.clone(), &mut outbox, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     let expired = admission::AdmittedBackend::new(&backend, tokio::time::Instant::now());
     tokio::time::advance(ADMISSION_START_WINDOW).await;
-    let error = expired.capture("fixture", request, &mut outbox, &CollectionCancellation::default()).await.unwrap_err();
+    let error = expired.capture("fixture", request, &mut outbox, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     assert_eq!(backend.requests.lock().unwrap().len(), 1);
 }

@@ -18,11 +18,11 @@ use culprit_protocol::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     SourcePartition,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_yugabyte_knowledge::{
     evidence::{YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, ysql_operational_source},
     storage_wait::YsqlStorageWaitEvidence,
 };
+use tokio_util::sync::CancellationToken;
 
 fn original_capture(id: &str) -> CaptureIdentity {
     CaptureIdentity {
@@ -300,10 +300,7 @@ async fn actual_original_queue_commits_classified_facts_once_and_preserves_resol
     let mut reopened = Outbox::open(capture_admission(), &harness.path).unwrap();
     assert_eq!(reopened.recover().await.unwrap().source_debts, 0);
     assert_eq!(reopened.diagnostic_evidence(&first.first).await.unwrap(), original_evidence);
-    assert_eq!(
-        analyze_pending(&mut reopened, &harness.policies, &CollectionCancellation::default(), 1, None).await.unwrap(),
-        0
-    );
+    assert_eq!(analyze_pending(&mut reopened, &harness.policies, &CancellationToken::new(), 1, None).await.unwrap(), 0);
     let checkpoints = reopened.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
     assert!(checkpoints.checkpoints[0].episodes.is_empty());
     let original = reopened.diagnostic_input(&identity.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();

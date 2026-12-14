@@ -7,11 +7,11 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::Value;
 #[cfg(feature = "native-test-support")]
 use serde_json::json;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 mod capture_job;
 mod control;
@@ -38,7 +38,7 @@ fn control_config(mut options: tiberius::Config) -> tiberius::Config {
 
 pub struct Fixture {
     owner: OwnedSourceFixture,
-    cancellation: CollectionCancellation,
+    cancellation: CancellationToken,
     cleaning: bool,
     client: Option<Box<MsClient>>,
     control: Control,
@@ -52,7 +52,7 @@ pub struct Fixture {
 }
 impl Fixture {
     #[cfg(feature = "native-test-support")]
-    pub async fn open(cancellation: &CollectionCancellation) -> Result<Self> {
+    pub async fn open(cancellation: &CancellationToken) -> Result<Self> {
         let owner = Box::pin(OwnedSourceFixture::open("culprit")).await?;
         Ok(Self {
             owner,

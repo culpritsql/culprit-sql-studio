@@ -21,7 +21,7 @@ async fn capture(case: usize) -> Captured {
 fn input<'a>(
     captured: &'a Captured,
     delivery: &'a OutboxDelivery,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
 ) -> CompletedCaptureScanInput<'a> {
     CompletedCaptureScanInput {
         analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
@@ -68,7 +68,7 @@ async fn one_completed_component_capture_attaches_once_after_shutdown_and_replay
                 .scan_populations_with_completed_capture(
                     "shop",
                     &options(),
-                    input(&captured, &captured.outbox.delivery(), &CollectionCancellation::default()),
+                    input(&captured, &captured.outbox.delivery(), &CancellationToken::new()),
                     operation,
                 )
                 .await
@@ -145,7 +145,7 @@ async fn unproven_or_contradictory_current_database_cannot_receive_historical_co
                 .scan_with_completed_capture(
                     "shop",
                     &options(),
-                    input(&captured, &captured.outbox.delivery(), &CollectionCancellation::default()),
+                    input(&captured, &captured.outbox.delivery(), &CancellationToken::new()),
                     operation
                 )
                 .await)
@@ -169,7 +169,7 @@ async fn an_existing_requested_component_population_is_never_overwritten() {
             &captured.attempt,
             SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::HyperscaleLogComponents)),
             CompletedCaptureBudget::default(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap()
@@ -182,7 +182,7 @@ async fn an_existing_requested_component_population_is_never_overwritten() {
             .scan_with_completed_capture(
                 "shop",
                 &options(),
-                input(&captured, &captured.outbox.delivery(), &CollectionCancellation::default()),
+                input(&captured, &captured.outbox.delivery(), &CancellationToken::new()),
                 operation,
             )
             .await
@@ -198,7 +198,7 @@ async fn component_capture_tamper_connection_cancel_and_local_bounds_refuse_befo
     for failure in ["body", "manifest", "cancel", "bytes", "connection"] {
         let captured = capture(0).await;
         let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Quiescent);
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let delivery = captured.outbox.delivery();
         let mut request = input(&captured, &delivery, &cancellation);
         let mut attempt = captured.attempt.clone();
@@ -235,7 +235,7 @@ async fn unconfirmed_native_scan_cannot_publish_the_independent_component_origin
             .scan_with_completed_capture(
                 "shop",
                 &options(),
-                input(&captured, &captured.outbox.delivery(), &CollectionCancellation::default()),
+                input(&captured, &captured.outbox.delivery(), &CancellationToken::new()),
                 operation,
             )
             .await

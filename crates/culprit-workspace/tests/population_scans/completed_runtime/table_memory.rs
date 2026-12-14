@@ -47,7 +47,7 @@ async fn selected_table_memory_attaches_after_native_shutdown_and_replays_withou
                         analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
                             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory,
                         )),
-                        ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
+                        ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
                     },
                     operation,
                 )
@@ -155,7 +155,7 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
             if cause == "unconfirmed" { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent },
         );
         let result = if cause == "cancelled" {
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             cancellation.cancel();
             crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
                 workspace

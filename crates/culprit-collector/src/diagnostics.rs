@@ -1,6 +1,6 @@
 //! Bounded processing of sealed diagnostic inputs. The host owns selection and atomic commit.
 use culprit_model::{Result, error_detail::CollectionStop, locate_error};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 /// Minimum native observation gap before focused diagnostic continuation work is admitted again.
 pub const FOCUSED_COOLDOWN_SECONDS: u32 = 60;
@@ -19,7 +19,7 @@ pub trait DiagnosticQueue: Send {
 /// Process a bounded queue prefix inside the host's existing turn. Cancellation stops between atomic commits.
 pub async fn analyze_pending_in<Q: DiagnosticQueue>(
     queue: &mut Q,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     limit: u32,
 ) -> Result<u32> {
     if limit == 0 || limit > Q::MAX_INPUTS {
@@ -39,7 +39,7 @@ pub async fn analyze_pending_in<Q: DiagnosticQueue>(
 }
 
 /// Drain sealed inputs inside an existing host turn. Each batch is bounded and yields; no source is opened.
-pub async fn drain_pending_in<Q: DiagnosticQueue>(queue: &mut Q, cancellation: &CollectionCancellation) -> Result<()> {
+pub async fn drain_pending_in<Q: DiagnosticQueue>(queue: &mut Q, cancellation: &CancellationToken) -> Result<()> {
     while !cancellation.is_cancelled() {
         if analyze_pending_in(queue, cancellation, Q::MAX_INPUTS).await? < Q::MAX_INPUTS {
             break;
@@ -59,7 +59,7 @@ mod tests {
         selected: u32,
         committed: u32,
         waiting: bool,
-        cancel_on_selection: Option<CollectionCancellation>,
+        cancel_on_selection: Option<CancellationToken>,
     }
 
     impl DiagnosticQueue for Queue {
@@ -87,19 +87,19 @@ mod tests {
 
     #[tokio::test]
     async fn cancellation_during_selection_leaves_the_same_diagnostic_input_pending() {
-        let cancelled = CollectionCancellation::default();
+        let cancelled = CancellationToken::new();
         let mut queue = Queue { remaining: 2, cancel_on_selection: Some(cancelled.clone()), ..Default::default() };
         assert_eq!(analyze_pending_in(&mut queue, &cancelled, 2).await.unwrap(), 0);
         assert_eq!((queue.selected, queue.committed), (1, 0));
         drain_pending_in(&mut queue, &cancelled).await.unwrap();
         assert_eq!(queue.selected, 1);
-        drain_pending_in(&mut queue, &CollectionCancellation::default()).await.unwrap();
+        drain_pending_in(&mut queue, &CancellationToken::new()).await.unwrap();
         assert_eq!((queue.remaining, queue.committed), (0, 2));
     }
 
     #[tokio::test]
     async fn a_bounded_turn_stops_at_missing_evidence_and_resumes_without_skipping_inputs() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let mut queue = Queue { remaining: 5, ..Default::default() };
         for limit in [0, Queue::MAX_INPUTS + 1] {
             assert!(analyze_pending_in(&mut queue, &cancellation, limit).await.is_err());

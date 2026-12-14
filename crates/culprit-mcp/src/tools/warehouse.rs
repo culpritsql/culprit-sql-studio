@@ -4,7 +4,7 @@ use super::*;
 use crate::WarehouseDelegation;
 use culprit_model::error::{Error, Result};
 use culprit_model::error_detail::CollectionStop;
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 impl CulpritMcp {
     pub(super) fn warehouse_delegation(&self, tool: &str) -> Result<&WarehouseDelegation> {
@@ -18,7 +18,7 @@ pub(super) fn arguments<T: serde::de::DeserializeOwned + JsonSchema + 'static>(v
         ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!("mcp.warehouse.invalid_arguments")))
     })
 }
-pub(super) fn check(cancellation: &CollectionCancellation) -> Result<()> {
+pub(super) fn check(cancellation: &CancellationToken) -> Result<()> {
     if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
 }
 // These are input schemas only; deserialization/validation uses the one canonical Core selector/cursor/window.

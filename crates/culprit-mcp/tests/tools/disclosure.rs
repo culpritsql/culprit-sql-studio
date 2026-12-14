@@ -1500,7 +1500,7 @@ impl culprit_workspace::WarehouseFleetReader for SweepWarehouse {
     fn fleet<'a>(
         &'a self,
         request: &'a culprit_protocol::WarehouseFleetRequest,
-        _: &'a culprit_read::cancellation::CollectionCancellation,
+        _: &'a tokio_util::sync::CancellationToken,
     ) -> culprit_workspace::WarehouseFleetTask<'a> {
         let mut out = self.fleet.clone();
         out.request = request.clone();
@@ -1512,7 +1512,7 @@ impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWareho
     fn resources<'a>(
         &'a self,
         _: &'a culprit_protocol::PublishedResourceRequest,
-        _: &'a culprit_read::cancellation::CollectionCancellation,
+        _: &'a tokio_util::sync::CancellationToken,
     ) -> culprit_workspace::WarehouseResourcesTask<'a> {
         let out = self.resources.clone();
         Box::pin(async move { Ok(out) })
@@ -1520,7 +1520,7 @@ impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWareho
     fn window<'a>(
         &'a self,
         query: &'a culprit_protocol::WarehouseWindowQuery,
-        _: &'a culprit_read::cancellation::CollectionCancellation,
+        _: &'a tokio_util::sync::CancellationToken,
     ) -> culprit_workspace::WarehouseWindowTask<'a> {
         let out = culprit_core::WarehouseWindowReport {
             request: query.clone(),
@@ -1542,7 +1542,7 @@ impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWareho
         &'a self,
         _: &'a culprit_protocol::PublishedResourceSelector,
         _: &'a str,
-        _: &'a culprit_read::cancellation::CollectionCancellation,
+        _: &'a tokio_util::sync::CancellationToken,
     ) -> culprit_workspace::WarehouseIncidentTask<'a> {
         let out = self.incident.clone();
         Box::pin(async move { Ok(out) })
@@ -1550,7 +1550,7 @@ impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWareho
     fn artifacts<'a>(
         &'a self,
         query: &'a culprit_protocol::WarehouseArtifactQuery,
-        _: &'a culprit_read::cancellation::CollectionCancellation,
+        _: &'a tokio_util::sync::CancellationToken,
     ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION, digest};
         use culprit_protocol::DefinitionContentKind;

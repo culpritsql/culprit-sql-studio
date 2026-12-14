@@ -14,17 +14,17 @@ use culprit_mssql_knowledge::catalog::database_properties::{
 };
 use culprit_protocol::CollectionStop;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 #[ignore = "requires explicit nonce-owned loopback SQL Server, CULPRIT_SMOKE_OWNER / DATABASE, MSSQL source port/password and fresh CULPRIT_NATIVE_COST_RECEIPT_DIR; select database_properties::native_tests explicitly"]
 async fn owned_selected_database_catalog_template_retains_one_point_and_closes_the_original_reader() {
     let directory = receipt_directory();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (expired, fixture) = finish_case(
         Instant::now() + Duration::from_secs(10),
         &cancellation,
@@ -43,7 +43,7 @@ async fn owned_selected_database_catalog_template_retains_one_point_and_closes_t
     assert!(!expired, "the same bounded native owner settles before the case returns");
 }
 
-async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
+async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     let mut io = Box::new(
         Box::pin(crate::test_support::measured_read(
             fixture.pool.clone(),
@@ -180,7 +180,7 @@ fn original_database_property_phase_keeps_native_work_off_the_poll_stack() {
         |(fixture, directory, cancellation): (
             &'static OwnedSourceFixture,
             &'static Path,
-            &'static CollectionCancellation,
+            &'static CancellationToken,
         )| run(fixture, directory, cancellation),
     );
     assert!(bytes <= 4096, "the original database-properties phase stores {bytes} bytes inline");

@@ -9,13 +9,13 @@ use culprit_mssql_provider::native_test_support::{
     finish_case, receipt_directory, refused_loopback_reader, require_active, save_cost_receipt,
 };
 use culprit_protocol::SourceShutdown;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, path::Path, sync::Arc, time::Duration};
 use tokio::{
     net::{TcpListener, TcpStream},
     time::Instant,
 };
+use tokio_util::sync::CancellationToken;
 
 mod archive;
 mod capture;
@@ -27,7 +27,7 @@ const UNUSED_CREDENTIAL: &str = "owned-refused-before-login-credential-canary";
 
 #[test]
 fn refused_connection_concrete_case_future_is_bounded_before_any_native_or_filesystem_work() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let future = run(Path::new("unopened-refused-loopback-fixture"), &cancellation);
     assert!(
         std::mem::size_of_val(&future) <= MAX_CASE_FUTURE_BYTES,
@@ -39,10 +39,9 @@ fn refused_connection_concrete_case_future_is_bounded_before_any_native_or_files
 #[test]
 fn refused_connection_concrete_capture_and_archive_futures_keep_their_actual_storage_bounded() {
     use crate::collector::outbox::Outbox;
-    type CaptureArguments =
-        (&'static mut Outbox, &'static Path, &'static MssqlBinding, &'static CollectionCancellation);
+    type CaptureArguments = (&'static mut Outbox, &'static Path, &'static MssqlBinding, &'static CancellationToken);
     type ArchiveArguments =
-        (&'static mut archive::Archive, &'static capture::OriginalAttempt, &'static CollectionCancellation);
+        (&'static mut archive::Archive, &'static capture::OriginalAttempt, &'static CancellationToken);
     // These constructors are never invoked; only the concrete, unerased return-future types are measured.
     let capture_bytes = concrete_future_bytes(|(outbox, root, provider, token): CaptureArguments| {
         capture::attempt(outbox, root, provider, token)
@@ -62,7 +61,7 @@ fn concrete_future_bytes<A, F: std::future::Future>(_: impl FnOnce(A) -> F) -> u
 #[ignore = "explicit nonce-owned disposable MSSQL supervisor only; exclusively bound non-listening loopback socket, two actual failed source acquisitions, canonical local archive; no cost qualification or native-debt clearing"]
 async fn owned_refused_loopback_preserves_real_admission_and_retires_only_the_sealed_empty_original() -> Result<()> {
     let directory = receipt_directory();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let started = Instant::now();
     let (expired, outcome) = finish_case(
         started + CASE_TIMEOUT,
@@ -82,7 +81,7 @@ async fn owned_refused_loopback_preserves_real_admission_and_retires_only_the_se
     Ok(())
 }
 
-async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
+async fn run(directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     let (refused, _peer) = reserve_non_listening_endpoint().await.map_err(|_| invalid_data())?;
     let address = refused.local_addr().map_err(|_| invalid_data())?;
     let (native, admission_elapsed_ms) =

@@ -37,7 +37,7 @@ async fn long_sql() -> (Fixture, WarehouseArtifactQuery, String) {
     let expected_sha = sha256.clone();
     let fixture = Fixture::capture(source, rows).await;
     fixture.objects.allow_payloads.store(true, Ordering::SeqCst);
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let mut session = fixture.service.session(IncidentRequest::default_budget(), &token).unwrap();
     let capture = session.read(&fixture.request.range_id, &[EvidenceFamily::QueryRuntime]).await.unwrap();
     let row =
@@ -67,7 +67,7 @@ async fn full_sql_and_plan_follow_exact_original_native_definition_links_and_cha
     let calls = fixture.store.requests.load(Ordering::SeqCst);
     let report = fixture
         .service
-        .artifacts(&query, EvidenceService::artifact_budget(&query), &CollectionCancellation::default())
+        .artifacts(&query, EvidenceService::artifact_budget(&query), &CancellationToken::new())
         .await
         .unwrap();
     assert!(
@@ -99,7 +99,7 @@ async fn projection_only_details_keep_missing_large_sql_explicit_without_native_
     let start = fixture.objects.reads.lock().unwrap().len();
     let report = fixture
         .service
-        .artifacts(&query, EvidenceService::artifact_budget(&query), &CollectionCancellation::default())
+        .artifacts(&query, EvidenceService::artifact_budget(&query), &CancellationToken::new())
         .await
         .unwrap();
     assert!(!report.gaps.is_empty());
@@ -115,7 +115,7 @@ async fn source_generated_unicode_chunks_reassemble_exact_full_sha_and_never_bec
     query.text = WarehouseArtifactTextRead::Inventory { chunk_chars: MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS };
     let inventory = fixture
         .service
-        .artifacts(&query, EvidenceService::artifact_budget(&query), &CollectionCancellation::default())
+        .artifacts(&query, EvidenceService::artifact_budget(&query), &CancellationToken::new())
         .await
         .unwrap();
     let WarehouseArtifactText::Metadata { next: Some(first), .. } = &sql_payload(&inventory).payload else { panic!() };
@@ -126,7 +126,7 @@ async fn source_generated_unicode_chunks_reassemble_exact_full_sha_and_never_bec
         query.text = WarehouseArtifactTextRead::Chunk { cursor: next };
         let report = fixture
             .service
-            .artifacts(&query, EvidenceService::artifact_budget(&query), &CollectionCancellation::default())
+            .artifacts(&query, EvidenceService::artifact_budget(&query), &CancellationToken::new())
             .await
             .unwrap();
         let field = sql_payload(&report);
@@ -154,7 +154,7 @@ async fn foreign_payload_location_offsets_and_nonprogress_continuations_are_refu
     query.text = WarehouseArtifactTextRead::Inventory { chunk_chars: 128 };
     let inventory = fixture
         .service
-        .artifacts(&query, EvidenceService::artifact_budget(&query), &CollectionCancellation::default())
+        .artifacts(&query, EvidenceService::artifact_budget(&query), &CancellationToken::new())
         .await
         .unwrap();
     let WarehouseArtifactText::Metadata { next: Some(cursor), .. } = &sql_payload(&inventory).payload else { panic!() };
@@ -179,7 +179,7 @@ async fn foreign_payload_location_offsets_and_nonprogress_continuations_are_refu
         assert!(
             fixture
                 .service
-                .artifacts(&query, EvidenceService::artifact_budget(&query), &CollectionCancellation::default())
+                .artifacts(&query, EvidenceService::artifact_budget(&query), &CancellationToken::new())
                 .await
                 .is_err()
         );
@@ -189,7 +189,7 @@ async fn foreign_payload_location_offsets_and_nonprogress_continuations_are_refu
     assert_eq!(
         fixture
             .service
-            .artifacts(&foreign, EvidenceService::artifact_budget(&foreign), &CollectionCancellation::default())
+            .artifacts(&foreign, EvidenceService::artifact_budget(&foreign), &CancellationToken::new())
             .await
             .unwrap_err()
             .detail,
@@ -205,7 +205,7 @@ async fn artifact_whole_object_budget_and_cancellation_keep_the_same_existing_ow
         ..Default::default()
     };
     assert_eq!(
-        fixture.service.artifacts(&query, budget, &CollectionCancellation::default()).await.unwrap_err().detail,
+        fixture.service.artifacts(&query, budget, &CancellationToken::new()).await.unwrap_err().detail,
         Some(ErrorDetail::Delivery(DeliveryProblem::Capacity))
     );
     assert!(
@@ -213,7 +213,7 @@ async fn artifact_whole_object_budget_and_cancellation_keep_the_same_existing_ow
         "whole object admission precedes payload I/O"
     );
     fixture.objects.stall.store(true, Ordering::SeqCst);
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let read = fixture.service.artifacts(&query, EvidenceService::artifact_budget(&query), &token);
     let (result, _) = tokio::join!(read, async {
         while fixture.objects.active.load(Ordering::SeqCst) == 0 {
@@ -280,7 +280,7 @@ async fn a_missing_original_stays_partial_and_manifest_tampering_never_publishes
     fixture.objects.remove_range_index(&fixture.request.range_id);
     let report = fixture
         .service
-        .artifacts(&query, EvidenceService::artifact_budget(&query), &CollectionCancellation::default())
+        .artifacts(&query, EvidenceService::artifact_budget(&query), &CancellationToken::new())
         .await
         .unwrap();
     assert!(report.gaps.is_empty());
@@ -301,7 +301,7 @@ async fn a_missing_original_stays_partial_and_manifest_tampering_never_publishes
     let queries = fixture.store.requests.load(Ordering::SeqCst);
     let report = fixture
         .service
-        .artifacts(&query, EvidenceService::artifact_budget(&query), &CollectionCancellation::default())
+        .artifacts(&query, EvidenceService::artifact_budget(&query), &CancellationToken::new())
         .await
         .unwrap();
     assert!(report.records.is_empty());
@@ -320,7 +320,7 @@ async fn a_missing_original_stays_partial_and_manifest_tampering_never_publishes
     fixture.objects.corrupt_manifest();
     let error = fixture
         .service
-        .artifacts(&query, EvidenceService::artifact_budget(&query), &CollectionCancellation::default())
+        .artifacts(&query, EvidenceService::artifact_budget(&query), &CancellationToken::new())
         .await
         .unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
@@ -328,7 +328,7 @@ async fn a_missing_original_stays_partial_and_manifest_tampering_never_publishes
 #[tokio::test]
 async fn artifact_future_retains_its_one_reader_on_the_heap_and_unpolled_work_has_no_io() {
     let (fixture, query, _) = long_sql().await;
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let before = fixture.store.requests.load(Ordering::SeqCst);
     let read = fixture.service.artifacts(&query, EvidenceService::artifact_budget(&query), &token);
     assert!(std::mem::size_of_val(&read) <= 4096);
@@ -340,9 +340,7 @@ async fn artifact_future_retains_its_one_reader_on_the_heap_and_unpolled_work_ha
 async fn injected_artifact_capability_delegates_to_the_same_exact_original_reader() {
     let (fixture, query, expected) = long_sql().await;
     let report =
-        crate::WarehouseIncidentReader::artifacts(&fixture.service, &query, &CollectionCancellation::default())
-            .await
-            .unwrap();
+        crate::WarehouseIncidentReader::artifacts(&fixture.service, &query, &CancellationToken::new()).await.unwrap();
     assert!(
         matches!(&sql_payload(&report).payload,WarehouseArtifactText::Complete{payload:DefinitionPayload::Available{text,..}} if text==&expected)
     );
@@ -364,11 +362,7 @@ async fn friendly_numbered_window_detail_reuses_one_action_allowance_and_never_o
     // The real selected resource label comes from the authenticated native route, not this fixture nickname.
     let resources = fixture
         .service
-        .resources(
-            &PublishedResourceRequest::default(),
-            EvidenceReadBudget::default(),
-            &CollectionCancellation::default(),
-        )
+        .resources(&PublishedResourceRequest::default(), EvidenceReadBudget::default(), &CancellationToken::new())
         .await
         .unwrap();
     let name = resources
@@ -379,7 +373,7 @@ async fn friendly_numbered_window_detail_reuses_one_action_allowance_and_never_o
         .database_name
         .clone();
     let request = crate::evidence::NamedWindowQuery { resource_name: &name, ..request };
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let before = fixture.objects.snapshot();
     let window_report =
         fixture.service.window_named(&request, IncidentRequest::default_budget(), &token).await.unwrap();

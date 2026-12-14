@@ -12,9 +12,9 @@ use culprit_postgres_provider::native_test_support::case;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(45);
 const POLL_TIMEOUT: Duration = Duration::from_secs(3);
@@ -24,7 +24,7 @@ const MAX_ACTORS: usize = 2;
 
 pub(super) struct Fixture {
     pub specification: ConnectionSpec,
-    pub cancellation: CollectionCancellation,
+    pub cancellation: CancellationToken,
     connector: Connector,
     observer: ReadSession,
     gate: Option<Actor>,
@@ -55,7 +55,7 @@ impl Fixture {
     }
     async fn open() -> Self {
         let roster = culprit_postgres_provider::native_test_support::inspection::roster();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
         let specification = case::admitted(&cancellation, async {
             Ok(owned_fixture::specification(&database, CollectionBudget::default()).await)

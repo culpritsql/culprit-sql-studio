@@ -3,7 +3,7 @@ use crate::collector::fleet::investigations::tests::page_writers;
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_model::plan::digest;
 use culprit_protocol::{SourcePartition, batch_id};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 async fn mapped_episode(harness: &Harness) -> DiagnosticEpisode {
     let checkpoints = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
@@ -23,7 +23,7 @@ async fn a_mapping_receipt_and_original_frame_are_authenticated_before_the_write
     let original = mapped_episode(&harness).await;
     let before = native_calls(&harness);
     let costs = harness.backend.verified.load(Ordering::SeqCst);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut evidence = EvidencePlanner {
         backend: &harness.backend,
         journal: &harness.journal,
@@ -66,7 +66,7 @@ async fn unavailable_archived_page_evidence_withholds_the_optional_stage_without
     observation.capture.observation_id = "unavailable-original-page-capture".into();
     observation.batch_id = batch_id(&observation.capture.observation_id, observation.stream).unwrap();
     assert!(episode.is_valid());
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut evidence = EvidencePlanner {
         backend: &harness.backend,
         journal: &harness.journal,
@@ -126,7 +126,7 @@ async fn no_writer_recipe_or_wrong_cost_selector_can_borrow_the_mapping_approval
         }
         let before = native_calls(&harness);
         let costs = harness.backend.verified.load(Ordering::SeqCst);
-        let result = harness.prepare(&CollectionCancellation::default()).await;
+        let result = harness.prepare(&CancellationToken::new()).await;
         if policy == "cost" {
             assert!(result.is_err(), "corrupt evidence is never treated as ordinary unavailability");
         } else {
@@ -142,7 +142,7 @@ async fn no_writer_recipe_or_wrong_cost_selector_can_borrow_the_mapping_approval
 async fn cancellation_before_or_during_writer_cost_verification_never_enrolls_or_dispatches_a_source() {
     for during_verification in [false, true] {
         let mut harness = page_writers::mapped_harness().await;
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         if during_verification {
             harness.backend.cancel = Some(cancellation.clone());
         } else {

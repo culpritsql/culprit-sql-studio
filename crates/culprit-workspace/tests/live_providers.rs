@@ -619,10 +619,10 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
     use culprit_protocol::{
         CollectionBudget, CollectionStatus, CollectionSubject, TelemetryStream, collector_fleet::ActivityPolicy,
     };
-    use culprit_read::cancellation::CollectionCancellation;
     use culprit_workspace::collector::outbox::Outbox;
     use culprit_workspace::{NewConnection, Workspace};
     use std::sync::Arc;
+    use tokio_util::sync::CancellationToken;
 
     let engine = spec.engine.clone().unwrap();
     let input = match engine.as_str() {
@@ -681,10 +681,8 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
             selection: selection.clone(),
             budget: CollectionBudget { page_rows: 2, max_snapshot_rows: 10000, max_pages: 1000, ..Default::default() },
         };
-        let manifest = workspace
-            .collect_into_outbox("native", request, &mut outbox, &CollectionCancellation::default())
-            .await
-            .unwrap();
+        let manifest =
+            workspace.collect_into_outbox("native", request, &mut outbox, &CancellationToken::new()).await.unwrap();
         assert_eq!(manifest.status, CollectionStatus::Complete, "{selection:?}: {manifest:?}");
         drop(outbox);
         outbox = Outbox::open(workspace.shared_roster(), &path).unwrap();
@@ -695,7 +693,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
             let policies =
                 DiagnosticPolicies::for_activity("native", CollectionSubject::Database, ActivityPolicy::default())
                     .unwrap();
-            drain_pending(&mut outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+            drain_pending(&mut outbox, &policies, &CancellationToken::new(), None).await.unwrap();
             let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 128).await.unwrap();
             assert!(page.next_cursor.is_none());
             assert_eq!(page.checkpoints.len(), 1);

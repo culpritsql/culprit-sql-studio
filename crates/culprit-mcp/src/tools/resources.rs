@@ -5,7 +5,7 @@ use super::*;
 use culprit_model::error::Error;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{PublishedResourceCursor, PublishedResourceRequest, PublishedResourceWindow};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 mod presentation;
 
 pub(crate) const RESOURCES_TOOL: &str = "resources";
@@ -45,11 +45,7 @@ pub(super) fn definition() -> Tool {
     })
 }
 impl CulpritMcp {
-    pub(super) async fn resources(
-        &self,
-        value: Value,
-        cancellation: Option<CollectionCancellation>,
-    ) -> ToolResult<Value> {
+    pub(super) async fn resources(&self, value: Value, cancellation: Option<CancellationToken>) -> ToolResult<Value> {
         let args: ResourcesArgs = arguments(value)?;
         let page_rows = args.page_rows.unwrap_or(PAGE_ROWS);
         if !(1..=PAGE_ROWS).contains(&page_rows) || args.after.is_some() && args.as_of.is_none() {

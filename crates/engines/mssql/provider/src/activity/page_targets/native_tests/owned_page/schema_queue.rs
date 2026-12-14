@@ -6,7 +6,7 @@ use super::{
 use crate::{conn::MsClient, read::integer, test_support::owned_case};
 use culprit_model::{Error, Result};
 use culprit_protocol::CollectionStop;
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub const GATE_APP: &str = "schema-queue-pending-main";
 pub const OTHER_APP: &str = "schema-queue-pending-other";
@@ -19,7 +19,7 @@ const OTHER: &str = "SET NOCOUNT ON;SET LOCK_TIMEOUT 20000;BEGIN TRANSACTION;ALT
 const VICTIM: &str = "SET NOCOUNT ON;SET LOCK_TIMEOUT 20000;WAITFOR DELAY '00:00:01';BEGIN TRANSACTION;DECLARE @n bigint;SELECT @n=COUNT_BIG(*) FROM dbo.page_fixture_select WITH(READCOMMITTEDLOCK);ROLLBACK TRANSACTION;SELECT @n AS completed";
 
 impl PageFixture<'_> {
-    pub async fn start_schema_queue(&mut self, cancellation: &CollectionCancellation) -> Result<(i64, i64)> {
+    pub async fn start_schema_queue(&mut self, cancellation: &CancellationToken) -> Result<(i64, i64)> {
         let objects = setup(self.0, cancellation).await?;
         start_actors(self.0, cancellation).await?;
         Ok(objects)
@@ -30,7 +30,7 @@ impl PageFixture<'_> {
     }
 }
 
-async fn setup(fixture: &Fixture, cancellation: &CollectionCancellation) -> Result<(i64, i64)> {
+async fn setup(fixture: &Fixture, cancellation: &CancellationToken) -> Result<(i64, i64)> {
     owned_case::require_active(cancellation)?;
     let mut setup = fixture.client("schema-queue-setup").await?;
     let result=async {
@@ -46,7 +46,7 @@ async fn setup(fixture: &Fixture, cancellation: &CollectionCancellation) -> Resu
     retired?;
     Ok(result)
 }
-async fn start_actors(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> Result<()> {
+async fn start_actors(fixture: &mut Fixture, cancellation: &CancellationToken) -> Result<()> {
     fixture.require_idle_workload()?;
     let mut clients: Vec<(MsClient, u8, String)> = Vec::new();
     for (application, kind, statement) in [(GATE_APP, 0, GATE), (VICTIM_APP, 1, VICTIM), (OTHER_APP, 2, OTHER)] {

@@ -31,7 +31,7 @@ async fn capture(partial: bool) -> Captured {
 fn input<'a>(
     captured: &'a Captured,
     delivery: &'a OutboxDelivery,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
 ) -> CompletedCaptureScanInput<'a> {
     CompletedCaptureScanInput {
         analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
@@ -97,7 +97,7 @@ async fn shared_clerk_originals_attach_after_shutdown_save_and_reanalyze_without
             .scan_populations_with_completed_capture(
                 "shop",
                 &options(),
-                input(&captured, &captured.outbox.delivery(), &CollectionCancellation::default()),
+                input(&captured, &captured.outbox.delivery(), &CancellationToken::new()),
                 operation,
             )
             .await
@@ -145,7 +145,7 @@ async fn original_journal_connection_is_checked_before_a_scan_provider_is_constr
             .scan_with_completed_capture(
                 "shop",
                 &options(),
-                input(&captured, &captured.outbox.delivery(), &CollectionCancellation::default(),),
+                input(&captured, &captured.outbox.delivery(), &CancellationToken::new(),),
                 operation
             )
             .await)
@@ -179,7 +179,7 @@ async fn assert_retired_original_refused(
     assert!(reader.analyze(request).await.is_err());
 
     let delivery = captured.outbox.delivery();
-    let cancel = CollectionCancellation::default();
+    let cancel = CancellationToken::new();
     let scan = crate::observed::run(workspace, ProviderReadKind::Scan, async |operation| {
         workspace.scan_with_completed_capture("shop", &options(), input(captured, &delivery, &cancel), operation).await
     })
@@ -246,7 +246,7 @@ async fn existing_captured_or_live_clerk_evidence_is_not_overwritten_or_merged()
                     &captured.attempt,
                     SnapshotDataset::Operational,
                     CompletedCaptureBudget::default(),
-                    &CollectionCancellation::default(),
+                    &CancellationToken::new(),
                 )
                 .await
                 .unwrap()
@@ -271,7 +271,7 @@ async fn existing_captured_or_live_clerk_evidence_is_not_overwritten_or_merged()
                 .scan_with_completed_capture(
                     "shop",
                     &options(),
-                    input(&captured, &captured.outbox.delivery(), &CollectionCancellation::default()),
+                    input(&captured, &captured.outbox.delivery(), &CancellationToken::new()),
                     operation,
                 )
                 .await
@@ -294,7 +294,7 @@ async fn corrupt_cancelled_or_oversized_clerk_reads_refuse_before_native_work() 
     for refusal in ["body", "manifest", "cancelled", "bytes"] {
         let captured = capture(false).await;
         let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let delivery = captured.outbox.delivery();
         let mut request = input(&captured, &delivery, &cancellation);
         let mut attempt = captured.attempt.clone();
@@ -330,7 +330,7 @@ async fn unconfirmed_native_shutdown_cannot_publish_independent_clerk_input() {
             .scan_with_completed_capture(
                 "shop",
                 &options(),
-                input(&captured, &captured.outbox.delivery(), &CollectionCancellation::default()),
+                input(&captured, &captured.outbox.delivery(), &CancellationToken::new()),
                 operation,
             )
             .await

@@ -67,7 +67,7 @@ async fn invalid_history_input_leaves_the_webhook_retry_queued_until_a_valid_run
     }))
     .unwrap();
     let notifier = builtin_notifier();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let evaluate = async |batch: &AlertBatchInput, transport: &RecordedTransport| {
         cfg.evaluate_with_credentials(
             batch,

@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use culprit_model::Secret;
 use culprit_model::error::{FailureClass, HttpFailure};
 use culprit_model::{Error, ErrorCode, Result, error_detail::CollectionStop, locate_error, t};
-use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::VecDeque, io::Read, sync::Mutex};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HttpMethod {
@@ -131,14 +131,14 @@ pub trait NotificationTransport: Send + Sync {
     async fn send_http(
         &self,
         request: OutboundHttpRequest<'_>,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<OutboundHttpResponse>;
 
     /// Transports that can observe headers separately retain the status on body failures.
     async fn send_http_observed(
         &self,
         request: OutboundHttpRequest<'_>,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<ObservedHttpResponse> {
         self.send_http(request, cancellation).await.map(Into::into)
     }
@@ -200,7 +200,7 @@ impl NotificationTransport for RecordedTransport {
     async fn send_http(
         &self,
         request: OutboundHttpRequest<'_>,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<OutboundHttpResponse> {
         self.send_http_observed(request, cancellation).await?.into_complete()
     }
@@ -208,7 +208,7 @@ impl NotificationTransport for RecordedTransport {
     async fn send_http_observed(
         &self,
         request: OutboundHttpRequest<'_>,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<ObservedHttpResponse> {
         if cancellation.is_cancelled() {
             return Err(CollectionStop::Cancelled.error());

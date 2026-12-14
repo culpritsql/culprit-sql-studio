@@ -11,9 +11,9 @@ use culprit_mssql_provider::native_test_support::{
     save_cost_receipt,
 };
 use culprit_protocol::CollectionStatus;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(45);
 const READER_QUERY_CAP: u32 = 12;
@@ -21,14 +21,14 @@ const READER_QUERY_CAP: u32 = 12;
 #[tokio::test]
 #[ignore = "requires the nonce-owned loopback SQL16 supervisor and private receipt directory; correctness only, no production cost or automatic admission"]
 async fn every_native_catalog_reopens_the_completed_original_with_the_same_local_owner_and_caller_budget() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let deadline = tokio::time::Instant::now() + CASE_TIMEOUT;
     let (expired, result) = finish_case(deadline, &cancellation, prove(&cancellation)).await;
     result.expect("owned native catalog capture and reopening");
     assert!(!expired, "owned native catalog body exceeded its deadline");
 }
 
-async fn prove(cancellation: &CollectionCancellation) -> Result<()> {
+async fn prove(cancellation: &CancellationToken) -> Result<()> {
     let fixture = OwnedSourceFixture::open("native-catalog-correctness").await?;
     require_active(cancellation)?;
     fixture.prepare_catalog().await?;
@@ -152,7 +152,7 @@ async fn capture_live_tables(
 ) -> Result<BTreeMap<String, culprit_mssql::catalog::tables::MssqlTableSnapshot>> {
     let mut captures = OwnedCaptures::new(fixture.population_provider())?;
     let captured = captures
-        .capture(CollectionSelection::plain_snapshot(SnapshotDataset::Tables), &CollectionCancellation::default())
+        .capture(CollectionSelection::plain_snapshot(SnapshotDataset::Tables), &CancellationToken::new())
         .boxed_local()
         .await?;
     assert_eq!(captured.manifest.status, CollectionStatus::Complete);

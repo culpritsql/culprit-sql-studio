@@ -11,11 +11,11 @@ use crate::{
 };
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, identity::SessionLifecycle};
 use culprit_protocol::activity::ActivityFrame as NativeActivityFrame;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 const OWNED_IDLE_SESSIONS: usize = 3;
 const SOURCE_QUERY_LIMIT: u32 = 7;
@@ -31,7 +31,7 @@ const IDENTIFY_OWNED_SESSION: &str = r#"SELECT /* culprit census fixture */
 #[ignore = "requires the explicit nonce-owned loopback MSSQL fixture and fresh CULPRIT_NATIVE_COST_RECEIPT_DIR; select activity::native_tests::census explicitly; holds three idle clients; no DDL, DML or planted application work"]
 async fn owned_selected_database_census_retains_idle_generations_without_sql_enrichment_and_closes_same_owner() {
     let directory = receipt_directory();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let started = Instant::now();
     let (expired, outcome) = finish_case(
         started + CASE_TIMEOUT,
@@ -54,7 +54,7 @@ async fn owned_selected_database_census_retains_idle_generations_without_sql_enr
     assert!(!expired, "a late settled result is not timely qualification");
 }
 
-async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
+async fn run(directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     let fixture = OwnedSourceFixture::open("culprit-session-census").await?;
     let mut actors = Vec::with_capacity(OWNED_IDLE_SESSIONS);
     let mut identities = Vec::with_capacity(OWNED_IDLE_SESSIONS);

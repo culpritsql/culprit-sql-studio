@@ -14,11 +14,11 @@ use crate::{
 use culprit_model::{MeasurementScope, Result};
 use culprit_mssql_knowledge::{catalog::settings::SettingRow, query_store::options::OptionNature};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 const SOURCE_QUERIES: u32 = 8;
 const SETTINGS_ROWS: usize = 512;
@@ -27,7 +27,7 @@ const SETTINGS_ROWS: usize = 512;
 #[ignore = "requires nonce-owned loopback SQL Server, seeded native Query Store and a fresh CULPRIT_NATIVE_COST_RECEIPT_DIR; select query_store::options::native_tests explicitly"]
 async fn owned_query_store_options_share_the_scan_and_retained_catalog_with_original_scope_and_close() {
     let directory = receipt_directory();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (expired, fixture) = finish_case(
         Instant::now() + Duration::from_secs(10),
         &cancellation,
@@ -86,7 +86,7 @@ async fn capture(reader: &mut impl NativeRead, port: u16) -> Result<CapturedOpti
     Ok(CapturedOptions { ordinary, retained, context })
 }
 
-async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
+async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     let mut io = Box::new(
         Box::pin(crate::test_support::measured_read(
             fixture.pool.clone(),

@@ -17,11 +17,11 @@ use culprit_portable_roster::engine_ids;
 use culprit_protocol::SourceAdmissionRoute;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::provider_observation::ProviderReadKind;
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
+use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
 struct State {
@@ -812,7 +812,7 @@ async fn uncertain_primary_scan_stops_enrichment_and_blocks_capture_before_and_a
     assert!(ws.reports().latest("pilot", Default::default()).unwrap().is_none());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     let capture = home.path().join("capture");
-    assert!(ws.collect_once("pilot", request(), &capture, &CollectionCancellation::default()).await.is_err());
+    assert!(ws.collect_once("pilot", request(), &capture, &CancellationToken::new()).await.is_err());
     assert!(!capture.exists());
     assert_eq!(state.factories.load(Ordering::Relaxed), 1);
     drop(ws);
@@ -824,7 +824,7 @@ async fn uncertain_primary_scan_stops_enrichment_and_blocks_capture_before_and_a
         .await
         .is_err()
     );
-    assert!(restarted.collect_once("pilot", request(), &capture, &CollectionCancellation::default()).await.is_err());
+    assert!(restarted.collect_once("pilot", request(), &capture, &CancellationToken::new()).await.is_err());
     assert_eq!(state.factories.load(Ordering::Relaxed), 1);
 }
 #[tokio::test]
@@ -974,7 +974,7 @@ async fn offline_analysis_neither_holds_native_admission_nor_opens_database_sess
     tokio::time::timeout(std::time::Duration::from_secs(3), analysis.entered.notified()).await.unwrap();
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
     let error = ws
-        .collect_once("pilot", request(), &home.path().join("during-analysis"), &CollectionCancellation::default())
+        .collect_once("pilot", request(), &home.path().join("during-analysis"), &CancellationToken::new())
         .await
         .unwrap_err();
     assert_eq!(

@@ -10,8 +10,8 @@ use culprit_mssql_provider::{
     native_test_support::{ReplicationQualificationHost, run_replication_qualification},
 };
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, NativeReadContext, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 
 fn selected_recipe() -> RecipeDescriptor {
     let recipe = super::super::recipes::declarations()
@@ -141,10 +141,7 @@ impl ReplicationQualificationHost for WorkspaceReplicationHost {
     ) -> Result<()> {
         let mut captures = OwnedCaptures::new(provider)?;
         let captured = captures
-            .capture(
-                CollectionSelection::plain_snapshot(SnapshotDataset::Replication),
-                &CollectionCancellation::default(),
-            )
+            .capture(CollectionSelection::plain_snapshot(SnapshotDataset::Replication), &CancellationToken::new())
             .await?;
         assert_eq!(captured.manifest.status, CollectionStatus::Complete);
         let source = captured.source()?;

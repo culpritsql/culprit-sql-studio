@@ -17,7 +17,6 @@ use crate::{
 };
 use culprit_core::*;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
-use culprit_read::cancellation::CollectionCancellation;
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -25,6 +24,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 const MAX_READ_HANDLES: usize = 128;
 #[derive(Clone)]
@@ -55,7 +55,7 @@ impl WarehouseConnections {
         &self,
         reference: &WarehouseConnectionRef,
         secrets: Arc<dyn SecretStore>,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         deadline: Instant,
     ) -> Result<Arc<EvidenceService>> {
         let mut handles = self.handles.lock().map_err(|_| capacity())?;
@@ -104,7 +104,7 @@ impl Workspace {
         &self,
         reference: &WarehouseConnectionRef,
         request: &PublishedResourceRequest,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<PublishedResources> {
         self.with_warehouse_read(
             reference,
@@ -118,7 +118,7 @@ impl Workspace {
         &self,
         reference: &WarehouseConnectionRef,
         request: &WarehouseFleetRequest,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<WarehouseFleetReport> {
         self.read_warehouse_fleet(reference, request, cancellation, None).await
     }
@@ -126,7 +126,7 @@ impl Workspace {
         &self,
         reference: &WarehouseConnectionRef,
         request: &WarehouseFleetRequest,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         permit: crate::evidence::EvidenceReadPermit,
     ) -> Result<WarehouseFleetReport> {
         self.read_warehouse_fleet(reference, request, cancellation, Some(permit)).await
@@ -135,7 +135,7 @@ impl Workspace {
         &self,
         reference: &WarehouseConnectionRef,
         request: &WarehouseFleetRequest,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         permit: Option<crate::evidence::EvidenceReadPermit>,
     ) -> Result<WarehouseFleetReport> {
         request.validate()?;
@@ -157,7 +157,7 @@ impl Workspace {
         reference: &WarehouseConnectionRef,
         resource: &PublishedResourceSelector,
         around: &str,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<IncidentReadReport> {
         self.with_warehouse_read(
             reference,
@@ -171,7 +171,7 @@ impl Workspace {
         &self,
         reference: &WarehouseConnectionRef,
         request: &WarehouseWindowQuery,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<WarehouseWindowReport> {
         self.read_warehouse_window(reference, request, cancellation, None).await
     }
@@ -179,7 +179,7 @@ impl Workspace {
         &self,
         reference: &WarehouseConnectionRef,
         request: &WarehouseWindowQuery,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         permit: crate::evidence::EvidenceReadPermit,
     ) -> Result<WarehouseWindowReport> {
         self.read_warehouse_window(reference, request, cancellation, Some(permit)).await
@@ -188,7 +188,7 @@ impl Workspace {
         &self,
         reference: &WarehouseConnectionRef,
         request: &WarehouseWindowQuery,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         permit: Option<crate::evidence::EvidenceReadPermit>,
     ) -> Result<WarehouseWindowReport> {
         self.with_warehouse_read(
@@ -208,7 +208,7 @@ impl Workspace {
         &self,
         reference: &WarehouseConnectionRef,
         request: &WarehouseArtifactQuery,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<WarehouseArtifactReport> {
         self.read_warehouse_artifacts(reference, request, cancellation, None).await
     }
@@ -216,7 +216,7 @@ impl Workspace {
         &self,
         reference: &WarehouseConnectionRef,
         request: &WarehouseArtifactQuery,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         permit: crate::evidence::EvidenceReadPermit,
     ) -> Result<WarehouseArtifactReport> {
         self.read_warehouse_artifacts(reference, request, cancellation, Some(permit)).await
@@ -225,7 +225,7 @@ impl Workspace {
         &self,
         reference: &WarehouseConnectionRef,
         request: &WarehouseArtifactQuery,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         permit: Option<crate::evidence::EvidenceReadPermit>,
     ) -> Result<WarehouseArtifactReport> {
         request.validate()?;
@@ -245,7 +245,7 @@ impl Workspace {
     async fn with_warehouse_read<T, F, Reading>(
         &self,
         reference: &WarehouseConnectionRef,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         budget: culprit_evidence::analytical::evidence::EvidenceReadBudget,
         read: F,
     ) -> Result<T>
@@ -286,7 +286,7 @@ impl Workspace {
         self.blocking().run(move || storage.current(&reference).map(|_| ())).await
     }
 }
-fn check(cancellation: &CollectionCancellation, deadline: Instant) -> Result<()> {
+fn check(cancellation: &CancellationToken, deadline: Instant) -> Result<()> {
     if cancellation.is_cancelled() {
         return Err(CollectionStop::Cancelled.error());
     }

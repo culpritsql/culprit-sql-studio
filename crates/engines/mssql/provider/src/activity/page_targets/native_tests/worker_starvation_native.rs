@@ -14,10 +14,10 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::CollectionStop;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::future::LocalBoxFuture;
 use std::time::Duration;
 use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
 
 pub const WORKER_LOCK_WAITER_APP: &str = "mssql-worker-lock-waiter";
 pub const WORKER_PARALLEL_APP: &str = "mssql-worker-parallel-contributor";
@@ -81,7 +81,7 @@ impl WorkerStarvationFixture<'_> {
         SourceEndpoint::from_fixture(self.fixture)
     }
 
-    pub async fn initialize_tables(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
+    pub async fn initialize_tables(&mut self, cancellation: &CancellationToken) -> Result<()> {
         owned_case::require_active(cancellation)?;
         let mut setup = self.fixture.client("mssql-worker-starvation-setup").await?;
         let res = fixture::execute(&mut setup, SEED_PARALLEL_TABLE).await;
@@ -102,7 +102,7 @@ impl WorkerStarvationFixture<'_> {
     /// Leave the staggered burst in flight for the caller's original scheduler-queue capture.
     pub async fn start_actors(
         &mut self,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<(NativeActivityIdentity, NativeActivityIdentity)> {
         owned_case::require_active(cancellation)?;
         // Pre-connect all actor sessions before setting max worker threads = 128.
@@ -187,12 +187,12 @@ impl WorkerStarvationFixture<'_> {
     }
 
     /// Waits for the burst actors to retire while the sustained actors remain blocked on the gate.
-    pub async fn drain_staggered_burst_waves(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
+    pub async fn drain_staggered_burst_waves(&mut self, cancellation: &CancellationToken) -> Result<()> {
         owned_case::require_active(cancellation)?;
         settle_actors(&mut self.burst, false).await
     }
 
-    pub async fn finish_all(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
+    pub async fn finish_all(&mut self, cancellation: &CancellationToken) -> Result<()> {
         owned_case::require_active(cancellation)?;
         self.fixture.release_holder_gate().await?;
         settle_actors(&mut self.burst, false).await?;
@@ -231,7 +231,7 @@ impl WorkerStarvationFixture<'_> {
     async fn open_actor(
         &self,
         application: &str,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<(MsClient, NativeActivityIdentity)> {
         owned_case::require_active(cancellation)?;
         let mut client = self.fixture.client(application).await?;
@@ -294,16 +294,13 @@ async fn settle_actors(actors: &mut JoinSet<Result<()>>, abort: bool) -> Result<
 }
 
 pub async fn run_worker_starvation_case(
-    test: impl for<'a, 'f> FnOnce(
-        &'a mut WorkerStarvationFixture<'f>,
-        CollectionCancellation,
-    ) -> LocalBoxFuture<'a, Result<()>>
+    test: impl for<'a, 'f> FnOnce(&'a mut WorkerStarvationFixture<'f>, CancellationToken) -> LocalBoxFuture<'a, Result<()>>
     + Send
     + 'static,
 ) {
     Box::pin(fixture::run(move |fixture| {
         Box::pin(async move {
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             let owner = WorkerStarvationFixture {
                 fixture,
                 burst: JoinSet::new(),

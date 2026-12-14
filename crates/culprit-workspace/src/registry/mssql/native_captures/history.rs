@@ -15,18 +15,18 @@ use culprit_mssql_provider::native_test_support::{
 };
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{CollectionStatus, NativeSourceReadScope, SourcePartition, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 const ADMISSION_TIMEOUT: Duration = Duration::from_secs(10);
 const CASE_TIMEOUT: Duration = Duration::from_secs(120);
 #[tokio::test]
 #[ignore = "requires fresh explicit nonce-owned loopback SQL2022 with READ_WRITE/ALL Query Store and CULPRIT_NATIVE_COST_RECEIPT_DIR; owned-only one-minute configuration/probe; select the dedicated mssql-query-history fixture"]
 async fn owned_boxed_history_keeps_native_acquisition_separate_from_data_identity_and_replays_canonically() {
     let directory = receipt_directory();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (expired, fixture) = finish_case(
         Instant::now() + ADMISSION_TIMEOUT,
         &cancellation,
@@ -52,7 +52,7 @@ async fn owned_boxed_history_keeps_native_acquisition_separate_from_data_identit
     };
     assert!(!expired, "same original owners settled after absolute case deadline");
 }
-async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
+async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     let (query, interval) = seed_closed_interval(fixture, directory, cancellation).await?;
     let mut captures = OwnedCaptures::new(fixture.provider())?;
     let capture = captures

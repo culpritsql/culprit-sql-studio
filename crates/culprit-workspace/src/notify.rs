@@ -12,7 +12,6 @@ use culprit_notify::{
     DurableFileDeduplicationStore, HttpMethod, NotificationRoute, NotificationSink, NotificationTransport, Notifier,
     ObservedHttpResponse, OutboundHttpRequest, OutboundHttpResponse, RouteDeliveryOutcome, SanitizedAlertEvent,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -21,6 +20,7 @@ use std::{
     sync::{Arc, OnceLock},
     time::Duration,
 };
+use tokio_util::sync::CancellationToken;
 
 const NOTIFY_CONFIG_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
@@ -45,7 +45,7 @@ impl NotificationTransport for EngineNotificationTransport {
     async fn send_http(
         &self,
         request: OutboundHttpRequest<'_>,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<OutboundHttpResponse> {
         self.send_http_observed(request, cancellation).await?.into_complete()
     }
@@ -53,7 +53,7 @@ impl NotificationTransport for EngineNotificationTransport {
     async fn send_http_observed(
         &self,
         request: OutboundHttpRequest<'_>,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<ObservedHttpResponse> {
         if cancellation.is_cancelled() {
             return Err(CollectionStop::Cancelled.error());
@@ -239,7 +239,7 @@ impl NotifierConfig {
         &self,
         batch: &AlertBatchInput,
         options: NotifyRunOptions<'a>,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<NotifyRunReport> {
         self.evaluate_with(batch, options, &builtin_notifier(), &EngineNotificationTransport, cancellation).await
     }
@@ -250,7 +250,7 @@ impl NotifierConfig {
         options: NotifyRunOptions<'a>,
         notifier: &Notifier,
         transport: &dyn NotificationTransport,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<NotifyRunReport> {
         self.validate_with(notifier)?;
         let resolver =
@@ -265,7 +265,7 @@ impl NotifierConfig {
         notifier: &Notifier,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<NotifyRunReport> {
         notifier.validate_routes(&self.routes, credentials)?;
         let evaluator = AlertEvaluator::new_in(self.policy.clone(), options.roster.clone())?;

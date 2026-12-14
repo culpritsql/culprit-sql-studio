@@ -66,9 +66,7 @@ async fn mssql_current_work_uses_existing_adaptive_owner_and_pins_its_own_result
     runtime.finish(result.outcome).await;
     let calls = runtime.native_calls();
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     assert_eq!(runtime.native_calls(), calls);
     let revisions = runtime.revisions(&capture.capture).await;
     let [revision] = revisions.as_slice() else { panic!() };
@@ -95,9 +93,7 @@ async fn unobserved_mssql_request_is_persisted_as_unknown_evidence_without_endin
     let capture = capture.clone();
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     let revisions = runtime.revisions(&capture.capture).await;
     let [revision] = revisions.as_slice() else { panic!() };
     assert_eq!(revision.episode.analysis, DiagnosticAnalysisStatus::Partial);

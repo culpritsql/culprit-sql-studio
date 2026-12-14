@@ -6,10 +6,10 @@ use crate::{
 };
 use culprit_model::NativeActivityIdentity;
 use culprit_protocol::{CollectionBudget, connection::ConnectionSpec};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio_postgres::{Client, types::ToSql};
+use tokio_util::sync::CancellationToken;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(60);
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
@@ -24,7 +24,7 @@ const APPLICATION: &str = "fixture-output-consumer";
 
 pub struct OutputConsumerFixture {
     pub specification: ConnectionSpec,
-    pub cancellation: CollectionCancellation,
+    pub cancellation: CancellationToken,
     connector: Connector,
     schema: String,
     schema_created: bool,
@@ -75,7 +75,7 @@ impl OutputConsumerFixture {
             .into_fixture_client();
         Self {
             specification,
-            cancellation: CollectionCancellation::default(),
+            cancellation: CancellationToken::new(),
             connector,
             schema: format!("culprit_output_{}", owner()),
             schema_created: false,

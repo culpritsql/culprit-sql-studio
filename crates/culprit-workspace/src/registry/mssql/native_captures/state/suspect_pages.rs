@@ -14,9 +14,9 @@ use culprit_mssql_provider::native_test_support::{
     save_cost_receipt, shutdown_state,
 };
 use culprit_protocol::SourceShutdown;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{future::Future, mem::size_of, panic::AssertUnwindSafe, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 fn validate(
     captured: &Captured,
@@ -52,7 +52,7 @@ fn validate(
 
 fn capture<'a>(
     originals: &'a mut OwnedCaptures,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
 ) -> LocalBoxFuture<'a, Result<Box<Captured>>> {
     Box::pin(async move {
         Box::pin(originals.capture(
@@ -68,7 +68,7 @@ fn capture<'a>(
 
 fn work<'a>(
     control: &'a mut SuspectHistoryControl<'_>,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
     fixture: &'a OwnedSourceFixture,
     originals: &'a mut OwnedCaptures,
 ) -> LocalBoxFuture<'a, Result<Box<Captured>>> {
@@ -83,7 +83,7 @@ fn work<'a>(
 
 fn run<'a>(
     fixture: &'a OwnedSourceFixture,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
     originals: &'a mut OwnedCaptures,
 ) -> LocalBoxFuture<'a, Result<()>> {
     Box::pin(async move {
@@ -145,7 +145,7 @@ fn actual_manufactured_history_archive_future_types_fit_the_poll_stack() {
         "fixture",
         |(fixture, cancellation, originals): (
             &'static OwnedSourceFixture,
-            &'static CollectionCancellation,
+            &'static CancellationToken,
             &'static mut OwnedCaptures,
         )| run(fixture, cancellation, originals),
     );
@@ -153,14 +153,14 @@ fn actual_manufactured_history_archive_future_types_fit_the_poll_stack() {
         "archive work",
         |(control, cancellation, fixture, originals): (
             &'static mut SuspectHistoryControl<'static>,
-            &'static CollectionCancellation,
+            &'static CancellationToken,
             &'static OwnedSourceFixture,
             &'static mut OwnedCaptures,
         )| work(control, cancellation, fixture, originals),
     );
     assert_future(
         "archive capture",
-        |(originals, cancellation): (&'static mut OwnedCaptures, &'static CollectionCancellation)| {
+        |(originals, cancellation): (&'static mut OwnedCaptures, &'static CancellationToken)| {
             capture(originals, cancellation)
         },
     );
@@ -169,7 +169,7 @@ fn actual_manufactured_history_archive_future_types_fit_the_poll_stack() {
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned SQL Server16+ fixture; history source cost remains unqualified"]
 async fn owned_suspect_page_history_uses_the_existing_reader_and_sealed_original_without_integrity_work() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (expired, fixture) = finish_case(
         tokio::time::Instant::now() + Duration::from_secs(10),
         &cancellation,

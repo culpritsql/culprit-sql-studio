@@ -11,7 +11,7 @@ use culprit_protocol::{
     CollectionStatus, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, OutboxCaptureState, OutboxLimits,
     SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 async fn owner_events(runtime: &Runtime) -> Vec<(DiagnosticEvidenceRef, DiagnosticInvestigationEvent)> {
     let mut history = Vec::new();
@@ -174,7 +174,7 @@ async fn uncertain_native_shutdown_keeps_owner_history_and_the_active_scheduler_
             &runtime.fixture.journal,
             &mut CaptureStorage::local(&mut runtime.fixture.outbox),
             &job,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .err()

@@ -7,7 +7,7 @@ use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::columnstore_rowgroups::{MssqlColumnstoreRowgroup, MssqlColumnstoreTarget};
 use culprit_mssql_provider::native_test_support::with_rowgroup_fixture;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 fn selection(target: &MssqlColumnstoreTarget) -> CollectionSelection {
     culprit_core::facts::mssql::columnstore_rowgroups_selection(Box::new(target.clone()))
@@ -31,7 +31,7 @@ fn points(capture: &Captured) -> Vec<&MssqlColumnstoreRowgroup> {
 }
 async fn capture(captures: &mut OwnedCaptures, target: &MssqlColumnstoreTarget) -> Captured {
     let captured = captures
-        .capture(selection(target), &CollectionCancellation::default())
+        .capture(selection(target), &CancellationToken::new())
         .await
         .expect("actual registered selected rowgroup source");
     assert_eq!(captured.manifest.status, CollectionStatus::Complete);

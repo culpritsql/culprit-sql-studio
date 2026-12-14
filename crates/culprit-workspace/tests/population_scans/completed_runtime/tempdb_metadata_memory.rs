@@ -104,7 +104,7 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
                     &captured.attempt,
                     SnapshotDataset::Operational,
                     CompletedCaptureBudget::default(),
-                    &CollectionCancellation::default(),
+                    &CancellationToken::new(),
                 )
                 .await
                 .unwrap()

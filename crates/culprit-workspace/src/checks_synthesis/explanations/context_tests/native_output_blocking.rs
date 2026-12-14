@@ -21,9 +21,9 @@ use culprit_postgres_provider::native_test_support::{self as owned, OutputConsum
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::{future::Future, mem::size_of};
+use tokio_util::sync::CancellationToken;
 
 const HISTORY_SEQUENCE: u64 = 997_000;
 struct Factory(PostgresBinding);
@@ -314,7 +314,7 @@ fn resolve(basis: &Captured, recovered: &Captured, answered: &DiagnosticRevision
 async fn reopen(
     captures: &OwnedCaptures,
     originals: [&Captured; 5],
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> SynthesisInput {
     owned::case::require_active(cancellation).unwrap();
     let budget = CompletedCaptureBudget::default();

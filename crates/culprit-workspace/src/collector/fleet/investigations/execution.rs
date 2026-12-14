@@ -21,7 +21,7 @@ use culprit_protocol::{
     CollectionStatus, DiagnosticCaptureRef, FleetWork, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 struct ReadyInvestigation {
     intent: DiagnosticInvestigationIntent,
@@ -42,7 +42,7 @@ impl Investigations {
         journal: &FleetJournal,
         storage: &mut CaptureStorage<'_, NativeRange>,
         job: &FocusedJob,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<WorkResult> {
         let intent =
             journal.focused_intent(&job.key).await?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
@@ -219,7 +219,7 @@ impl Investigations {
         storage: &mut CaptureStorage<'_, NativeRange>,
         job: &FocusedJob,
         intent: &DiagnosticInvestigationIntent,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<Revalidation> {
         let Some(target) = self.targets.iter().find(|target| target.id == job.target) else {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::PolicyChanged));
@@ -329,7 +329,7 @@ impl Investigations {
     }
 }
 
-fn missing_evidence(cancellation: &CollectionCancellation) -> Revalidation {
+fn missing_evidence(cancellation: &CancellationToken) -> Revalidation {
     if cancellation.is_cancelled() {
         Revalidation::Cancelled
     } else {

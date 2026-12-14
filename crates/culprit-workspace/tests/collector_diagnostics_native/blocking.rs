@@ -20,7 +20,7 @@ use culprit_protocol::{
     activity::{ActivityCounters, BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH},
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 fn local_partition() -> SourcePartition {
     SourcePartition::InstanceLocal {
@@ -231,10 +231,7 @@ async fn a_real_sealed_qualified_parent_defers_cost_then_a_single_explicit_closu
     drop(harness.outbox);
     let mut outbox = Outbox::open(capture_admission(), &harness.path).unwrap();
     outbox.recover().await.unwrap();
-    assert_eq!(
-        analyze_pending(&mut outbox, &harness.policies, &CollectionCancellation::default(), 10, None).await.unwrap(),
-        0
-    );
+    assert_eq!(analyze_pending(&mut outbox, &harness.policies, &CancellationToken::new(), 10, None).await.unwrap(), 0);
     let restored = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
     assert_eq!(lock_episode(&restored.checkpoints[0]), &after);
     assert_eq!(outbox.diagnostic_evidence(&focus.parent).await.unwrap(), original_evidence);

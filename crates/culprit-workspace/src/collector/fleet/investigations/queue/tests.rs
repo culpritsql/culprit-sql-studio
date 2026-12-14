@@ -28,7 +28,7 @@ use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, SourceWorkState,
     collector_fleet::DiagnosticAnalysisIssue,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 async fn scheduler(harness: &Harness) -> Scheduler {
     let mut scheduler = Scheduler::new(&harness.inventory, "one").unwrap();
@@ -49,7 +49,7 @@ fn investigations(harness: &mut Harness) -> Investigations {
     investigations
 }
 async fn enqueue(harness: &mut Harness, scheduler: &mut Scheduler) -> DiagnosticInvestigationIntent {
-    let candidate = harness.prepare(&CollectionCancellation::default()).await.unwrap().pop().unwrap();
+    let candidate = harness.prepare(&CancellationToken::new()).await.unwrap().pop().unwrap();
     harness.outbox.pin_investigation_parent(&candidate.intent).await.unwrap();
     let FocusEnrollment::Enqueued(update) =
         scheduler.enqueue_focus(candidate.job, Duration::ZERO, chrono::Utc::now()).unwrap()
@@ -71,7 +71,7 @@ async fn recover_symptom(harness: &mut Harness, manager: &mut Investigations) {
     frame.coverage = StateSourceCoverage::collected(recovered.source.source.clone(), 0);
     capture_frame(&mut harness.outbox, recovered.clone()).await;
     let policies = DiagnosticPolicies::from_inventory(&harness.inventory, "one").unwrap();
-    drain_pending(&mut harness.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(&mut harness.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     manager.bindings.observe("target", &recovered.source, &harness.backend.revision).unwrap();
 }
 
@@ -93,7 +93,7 @@ async fn startup_reconciles_orphan_owners_without_removing_or_reopening_canonica
             &mut CaptureStorage::local(&mut harness.outbox),
             &mut scheduler,
             tokio::time::Instant::now(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -116,7 +116,7 @@ async fn qualified_symptom_recovery_preserves_owed_work_and_does_not_claim_the_n
             &mut CaptureStorage::local(&mut harness.outbox),
             &mut scheduler,
             tokio::time::Instant::now(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -150,7 +150,7 @@ async fn a_stale_never_started_route_cancels_durably_without_changing_native_res
             &mut CaptureStorage::local(&mut harness.outbox),
             &mut scheduler,
             tokio::time::Instant::now(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -200,7 +200,7 @@ async fn declared_missing_metadata_cancels_only_the_queued_stage_and_keeps_perio
                 &mut CaptureStorage::local(&mut harness.outbox),
                 &mut scheduler,
                 tokio::time::Instant::now(),
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
             )
             .await
             .unwrap();
@@ -251,7 +251,7 @@ async fn typed_integrity_and_storage_metadata_errors_preserve_the_queued_stage_a
                 &mut CaptureStorage::local(&mut harness.outbox),
                 &mut scheduler,
                 tokio::time::Instant::now(),
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
             )
             .await
             .unwrap_err();
@@ -280,7 +280,7 @@ async fn metadata_removed_after_admission_withholds_execution_without_opening_a_
             &harness.journal,
             &mut CaptureStorage::local(&mut harness.outbox),
             &job,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -311,7 +311,7 @@ async fn an_interrupted_unconfirmed_admission_cannot_be_cancelled_by_a_later_rou
             &mut CaptureStorage::local(&mut harness.outbox),
             &mut resumed,
             tokio::time::Instant::now(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -335,7 +335,7 @@ async fn an_interrupted_receipt_inventory_walk_never_turns_an_unvisited_head_int
             &mut CaptureStorage::local(&mut harness.outbox),
             &mut scheduler,
             tokio::time::Instant::now(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -355,7 +355,7 @@ async fn an_interrupted_receipt_inventory_walk_never_turns_an_unvisited_head_int
             .episodes
             .is_empty()
     );
-    let stopped = CollectionCancellation::default();
+    let stopped = CancellationToken::new();
     stopped.cancel();
     manager.prune_receipts(&harness.journal, &mut harness.outbox, Duration::from_secs(3_600), &stopped).await.unwrap();
     assert_eq!(
@@ -364,12 +364,7 @@ async fn an_interrupted_receipt_inventory_walk_never_turns_an_unvisited_head_int
         "an incomplete traversal retains every deduplication receipt"
     );
     manager
-        .prune_receipts(
-            &harness.journal,
-            &mut harness.outbox,
-            Duration::from_secs(3_600),
-            &CollectionCancellation::default(),
-        )
+        .prune_receipts(&harness.journal, &mut harness.outbox, Duration::from_secs(3_600), &CancellationToken::new())
         .await
         .unwrap();
     assert!(harness.journal.focused_receipt_episode_ids().await.unwrap().is_empty());
@@ -442,7 +437,7 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
             &harness.journal,
             &mut CaptureStorage { outbox: &mut harness.outbox, recovery: Some(&recovery) },
             &job,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -452,7 +447,7 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
     let update = scheduler.completion_checkpoint(Duration::from_secs(60), chrono::Utc::now()).unwrap();
     scheduler.persisted(harness.journal.update_scheduler(update).await.unwrap()).unwrap();
     let policies = DiagnosticPolicies::from_inventory(&harness.inventory, "one").unwrap();
-    drain_pending(&mut harness.outbox, &policies, &CollectionCancellation::default(), Some(&recovery)).await.unwrap();
+    drain_pending(&mut harness.outbox, &policies, &CancellationToken::new(), Some(&recovery)).await.unwrap();
     assert_eq!(
         harness.outbox.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         DiagnosticInputState::Consumed
@@ -465,7 +460,7 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
             &mut CaptureStorage { outbox: &mut harness.outbox, recovery: Some(&recovery) },
             &mut scheduler,
             started,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -512,7 +507,7 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
             &mut CaptureStorage { outbox: &mut harness.outbox, recovery: Some(&recovery) },
             &mut scheduler,
             started,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -536,7 +531,7 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
             &mut CaptureStorage { outbox: &mut harness.outbox, recovery: Some(&recovery) },
             &mut scheduler,
             started,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -569,7 +564,7 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
                 &mut CaptureStorage { outbox: &mut cold, recovery: Some(&recovery) },
                 &intent,
                 &capture,
-                &CollectionCancellation::default()
+                &CancellationToken::new()
             )
             .await
             .unwrap()

@@ -9,10 +9,10 @@ use culprit_protocol::{
     collector_fleet::MIN_ACTIVITY_POLL_SECONDS,
     monitor::{ActivityMonitorEvent, ActivityMonitorOptions},
 };
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::Workspace;
 use culprit_workspace::collector::outbox::Outbox;
 use std::{io::Write, path::PathBuf};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Args)]
 pub(crate) struct ActivityArgs {
@@ -45,7 +45,7 @@ impl ActivityArgs {
 pub(crate) async fn run(ws: &Workspace, args: ActivityArgs, out: &Out) -> Result<u8> {
     let options = args.options()?;
     let mut outbox = Outbox::open(ws.shared_roster(), &args.outbox)?;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let monitor =
         ws.monitor_activity(&args.connection, &options, &mut outbox, &cancellation, |event| print(event, out));
     let summary = crate::collection_shutdown::run(&cancellation, monitor).await?;

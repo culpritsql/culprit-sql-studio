@@ -3,13 +3,13 @@ use super::CollectorHealth;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_read::cancellation::CollectionCancellation;
 use std::{net::SocketAddr, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     task::JoinSet,
 };
+use tokio_util::sync::CancellationToken;
 
 const MAX_CONNECTIONS: usize = 8;
 const MAX_REQUEST_BYTES: usize = 1024;
@@ -22,7 +22,7 @@ impl HealthServer {
     pub async fn bind(address: SocketAddr, health: CollectorHealth) -> Result<Self> {
         Ok(Self { listener: TcpListener::bind(address).await.map_err(|_| locate_error!(failed()))?, health })
     }
-    pub async fn run(self, cancellation: &CollectionCancellation) -> Result<()> {
+    pub async fn run(self, cancellation: &CancellationToken) -> Result<()> {
         let Self { listener, health } = self;
         let mut tasks = JoinSet::new();
         let result = loop {
@@ -124,7 +124,7 @@ mod tests {
         let health = crate::health::tests::health();
         let server = HealthServer::bind("127.0.0.1:0".parse().unwrap(), health.clone()).await.unwrap();
         let address = server.listener.local_addr().unwrap();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let ending = cancellation.clone();
         let worker = tokio::spawn(async move { server.run(&ending).await });
         assert!(get(address, "/live").await.starts_with("HTTP/1.1 200"));

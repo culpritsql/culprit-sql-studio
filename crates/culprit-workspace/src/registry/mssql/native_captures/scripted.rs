@@ -9,11 +9,11 @@ use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_mssql::row::invalid_data;
 use culprit_protocol::OutboxLimits;
-use culprit_read::cancellation::CollectionCancellation;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
+use tokio_util::sync::CancellationToken;
 
 pub(super) struct SingleSource {
     request: CollectionRequest,
@@ -50,7 +50,7 @@ pub(super) async fn capture(
     let mut outbox =
         Outbox::create(crate::capture_fixture_roster(), &directory.path().join("outbox"), OutboxLimits::default())
             .unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut lease = outbox.reserve(connection, &request).await.unwrap();
     let identity = lease.identity().clone();
     let output = lease.directory().to_owned();

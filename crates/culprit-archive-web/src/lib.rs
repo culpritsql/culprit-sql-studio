@@ -36,8 +36,8 @@ use culprit_protocol::{
     PublishedResourceRequest, PublishedResourceSelector, WarehouseArtifactQuery, WarehouseFleetRequest,
     WarehouseWindowQuery,
 };
-use culprit_read::cancellation::CollectionCancellation;
 pub use culprit_warehouse::evidence::EvidenceConfig;
+use tokio_util::sync::CancellationToken;
 pub type EvidenceRuntime = culprit_warehouse::evidence::EvidenceRuntime<BuiltinWarehouseReplay>;
 
 /// Install only the read-only adapters shipped by this archive process.
@@ -157,7 +157,7 @@ impl ArchiveWebApp {
         target: &str,
         headers: &BTreeMap<String, String>,
         body: &[u8],
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> HttpResponse {
         let path = match request_policy::checked_request_path(local, &self.public_origins, method, target, headers) {
             Ok(path) => path,
@@ -191,7 +191,7 @@ impl ArchiveWebApp {
         path: &str,
         headers: &BTreeMap<String, String>,
         body: &[u8],
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> HttpResponse {
         let lang = headers
             .get("x-culprit-lang")
@@ -693,7 +693,7 @@ mod tests {
         fn resources<'a>(
             &'a self,
             request: &'a PublishedResourceRequest,
-            _: &'a CollectionCancellation,
+            _: &'a CancellationToken,
         ) -> WarehouseResourcesTask<'a> {
             Box::pin(async move {
                 request.validate()?;
@@ -710,13 +710,13 @@ mod tests {
                 })
             })
         }
-        fn window<'a>(&'a self, _: &'a WarehouseWindowQuery, _: &'a CollectionCancellation) -> WarehouseWindowTask<'a> {
+        fn window<'a>(&'a self, _: &'a WarehouseWindowQuery, _: &'a CancellationToken) -> WarehouseWindowTask<'a> {
             Box::pin(async { Err::<WarehouseWindowReport, _>(Error::not_found("none")) })
         }
         fn artifacts<'a>(
             &'a self,
             _: &'a WarehouseArtifactQuery,
-            _: &'a CollectionCancellation,
+            _: &'a CancellationToken,
         ) -> WarehouseArtifactsTask<'a> {
             Box::pin(async { Err::<WarehouseArtifactReport, _>(Error::not_found("none")) })
         }
@@ -724,18 +724,14 @@ mod tests {
             &'a self,
             _: &'a PublishedResourceSelector,
             _: &'a str,
-            _: &'a CollectionCancellation,
+            _: &'a CancellationToken,
         ) -> WarehouseIncidentTask<'a> {
             Box::pin(async { Err::<IncidentReadReport, _>(Error::not_found("none")) })
         }
     }
 
     impl WarehouseFleetReader for StubReader {
-        fn fleet<'a>(
-            &'a self,
-            request: &'a WarehouseFleetRequest,
-            _: &'a CollectionCancellation,
-        ) -> WarehouseFleetTask<'a> {
+        fn fleet<'a>(&'a self, request: &'a WarehouseFleetRequest, _: &'a CancellationToken) -> WarehouseFleetTask<'a> {
             self.fleet_reads.fetch_add(1, Ordering::SeqCst);
             Box::pin(async move {
                 request.validate()?;
@@ -822,7 +818,7 @@ mod tests {
             .into_iter()
             .filter_map(|(name, value)| value.map(|value| (name.into(), value.into())))
             .collect();
-        app.dispatch(local.parse().unwrap(), "GET", path, &headers, b"", &CollectionCancellation::default()).await
+        app.dispatch(local.parse().unwrap(), "GET", path, &headers, b"", &CancellationToken::new()).await
     }
 
     const LOOPBACK: &str = "127.0.0.1:8080";
@@ -1542,7 +1538,7 @@ mod tests {
         let headers =
             BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
         let peer = LOOPBACK.parse().unwrap();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         for (route, request) in [
             ("/api/plans/export-plan", json!({"plan":mixed,"title":"Orders","format":"markdown","options":{}})),
             ("/api/plans/diff", json!({"a":mixed,"b":before,"nameA":"Before","nameB":"After"})),
@@ -1577,7 +1573,7 @@ mod tests {
         let headers =
             BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
         let peer = LOOPBACK.parse().unwrap();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let path = "/api/plans/export-diff";
         let bad_format = serde_json::to_vec(&request).unwrap();
         let full = test_app(test_options());
@@ -1602,7 +1598,7 @@ mod tests {
             ..test_options()
         });
         let body = fleet_request_body();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         for (local, host) in [(LOOPBACK, "archive.example"), (LOOPBACK, LOOPBACK), (NETWORK, NETWORK)] {
             let headers = BTreeMap::from([
                 ("Host".into(), host.into()),
@@ -1621,7 +1617,7 @@ mod tests {
     async fn public_dispatch_refuses_foreign_origins_and_duplicate_policy_headers_regardless_of_case() {
         let app = test_app(test_options());
         let local = LOOPBACK.parse().unwrap();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         for name in ["origin", "Origin", "ORIGIN"] {
             let mut headers =
                 BTreeMap::from([("host".into(), LOOPBACK.into()), (name.into(), "http://127.0.0.1:8080".into())]);
@@ -1652,7 +1648,7 @@ mod tests {
         });
         let local = "127.0.0.1:8080".parse().unwrap();
         let mut headers = BTreeMap::from([("host".into(), "localhost:8080".into())]);
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
 
         let unauth = app.dispatch(local, "GET", "/api/archive/connections", &headers, b"", &cancellation).await;
         assert_eq!(unauth.status, 401);

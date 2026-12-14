@@ -11,7 +11,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_provider::native_test_support::{
     PageFixture, QUIET_QUERIES, TopologyMapping, receipt_directory, run_page_case, save_cost_receipt,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 mod reuse;
 
@@ -33,7 +33,7 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
             CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
                 MssqlDataset::PageWaitTargets,
             ))),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await?;
     require_readable_capture(&quiet)?;

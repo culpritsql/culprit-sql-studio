@@ -29,8 +29,8 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitClass, CollectionStatus, DiagnosticAnalysisStatus, DiagnosticLifecycle,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
+use tokio_util::sync::CancellationToken;
 
 pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
     let (_, mut records) =
@@ -175,9 +175,7 @@ async fn an_admitted_memory_question_is_captured_consumed_and_replayed_without_r
     );
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     let revisions = runtime.revisions(&capture.capture).await;

@@ -10,8 +10,8 @@ use super::{
 use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
 use culprit_model::{Error, ErrorCode, Result, Secret, t};
-use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeSet, sync::Arc};
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 async fn recorded_calls_are_independent_owned_snapshots() {
@@ -23,7 +23,7 @@ async fn recorded_calls_are_independent_owned_snapshots() {
         body: Some(Secret::new(b"{}".to_vec())),
         max_response_bytes: 10,
     };
-    transport.send_http(request, &CollectionCancellation::default()).await.unwrap();
+    transport.send_http(request, &CancellationToken::new()).await.unwrap();
 
     let mut snapshots: Vec<RecordedCall> = transport.calls();
     let mut first = snapshots.pop().unwrap();
@@ -70,7 +70,7 @@ async fn transports_requiring_a_complete_body_keep_their_original_error() {
             body: None,
             max_response_bytes: 10,
         };
-        let error = transport.send_http(request, &CollectionCancellation::default()).await.unwrap_err();
+        let error = transport.send_http(request, &CancellationToken::new()).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::Internal);
         assert_eq!(error.message, t!("notify.delivery.response_too_large"));
     }
@@ -97,7 +97,7 @@ impl NotificationSink for CustomSink {
         config: &serde_json::Value,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<SinkDeliveryReceipt> {
         let cred = config.get("credential").and_then(|v| v.as_str()).unwrap();
         let secret = credentials.password(cred)?;
@@ -513,8 +513,7 @@ async fn pluggable_notifier_validates_offline_routes_by_category_and_persists_du
         deterministic_dedup_key(AlertCategory::Regression, &["res-1", "query-regression:q99"])
     );
     let transport = RecordedTransport::default();
-    let outcomes =
-        notifier.dispatch(&events, &routes, &creds, &transport, &CollectionCancellation::default()).await.unwrap();
+    let outcomes = notifier.dispatch(&events, &routes, &creds, &transport, &CancellationToken::new()).await.unwrap();
     assert_eq!(outcomes.len(), 1);
     assert_eq!(outcomes[0].route, "db_oncall");
     let calls = transport.calls();
@@ -763,7 +762,7 @@ async fn enqueue_refuses_an_invalid_queue_time_before_changing_a_pending_deliver
             routes,
             &fake_credentials("test_token", "test-value"),
             &RecordedTransport::default(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await;
     assert!(delivery.failures.is_empty());
@@ -887,7 +886,7 @@ async fn retry_after_restart_delivers_the_exact_evaluated_text() {
     let notifier = Notifier::new().with_sink(Arc::new(CustomSink));
     let creds = fake_credentials("test_token", "test-value");
     let transport = RecordedTransport::with_replies([Err(Error::new(ErrorCode::ConnectionFailed, "offline"))]);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     notifier.enqueue_events(&events, &routes, stamp, &mut state).unwrap();
     let failed = notifier.dispatch_pending(&mut state, &routes, &creds, &transport, &cancellation).await;
     assert_eq!(failed.failures.len(), 1);
@@ -940,7 +939,7 @@ async fn failing_route_does_not_starve_later_routes_or_duplicate_succeeded_route
             _config: &serde_json::Value,
             _credentials: &dyn CredentialResolver,
             _transport: &dyn NotificationTransport,
-            _cancellation: &CollectionCancellation,
+            _cancellation: &CancellationToken,
         ) -> Result<SinkDeliveryReceipt> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             if self.fail.load(Ordering::SeqCst) {
@@ -1023,7 +1022,7 @@ async fn failing_route_does_not_starve_later_routes_or_duplicate_succeeded_route
             &routes,
             &StaticSecretCredentials::default(),
             &RecordedTransport::default(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await;
     store.save(&state).unwrap();
@@ -1049,7 +1048,7 @@ async fn failing_route_does_not_starve_later_routes_or_duplicate_succeeded_route
             &routes,
             &StaticSecretCredentials::default(),
             &RecordedTransport::default(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await;
     store.save(&retry_state).unwrap();

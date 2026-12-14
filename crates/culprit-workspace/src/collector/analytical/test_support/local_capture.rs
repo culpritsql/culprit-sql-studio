@@ -14,7 +14,6 @@ use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, OutboxLimits, QueryHistoryPopulationBinding,
     SourceShutdown, TelemetryStream,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::{
     path::PathBuf,
     sync::{
@@ -22,6 +21,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+use tokio_util::sync::CancellationToken;
 
 /// A synthetic saved route for the shared offline originals. Each test can supply a real saved route instead.
 pub const FIXTURE_ROUTE_GENERATION: &str = "185da8315d3f53df590a4175edb59a52-0000000000000001";
@@ -408,7 +408,7 @@ async fn collect_original_mode(
         request,
         &capture_directory,
         lease.identity().clone(),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         Some(&mut lease),
     )
     .await;

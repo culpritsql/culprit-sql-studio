@@ -17,7 +17,7 @@ async fn native_subscription_error_intervals() {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget,
     };
-    let mut captured = capture_parent(&connection, request.clone(), &CollectionCancellation::default()).await;
+    let mut captured = capture_parent(&connection, request.clone(), &CancellationToken::new()).await;
     let set = subscription(&captured, "orders_sub");
     assert!(set.identity.qualifiers.contains_key("subid"));
     assert!(set.properties.contains_key("counter_observed_at"));
@@ -30,7 +30,7 @@ async fn native_subscription_error_intervals() {
     let before_errors = count("apply_error_count");
     let before = captured.original_evidence();
     retry_failure(&connection, FixtureFailure::Apply, before_errors).await;
-    let later = captured.followup(&connection, request.clone(), &CollectionCancellation::default()).await;
+    let later = captured.followup(&connection, request.clone(), &CancellationToken::new()).await;
     let after = later.original_evidence();
     let intervals = after.postgres_error_frame().unwrap().changes_since(before.postgres_error_frame().unwrap());
     let [interval] = intervals.as_slice() else { panic!("expected the repeated native apply failure") };
@@ -55,7 +55,7 @@ async fn native_subscription_error_intervals() {
     );
     let baseline = native_count(subscription(&later, "copy_sub"), "sync_error_count");
     retry_failure(&connection, FixtureFailure::InitialCopy, baseline).await;
-    let copied = captured.followup(&connection, request.clone(), &CollectionCancellation::default()).await;
+    let copied = captured.followup(&connection, request.clone(), &CancellationToken::new()).await;
     let copy_evidence = copied.original_evidence();
     let changes = copy_evidence.postgres_error_frame().unwrap().changes_since(after.postgres_error_frame().unwrap());
     let [copy] = changes.as_slice() else { panic!("expected one initial-copy failure interval") };
@@ -70,7 +70,7 @@ async fn native_subscription_error_intervals() {
         password: Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap().into()),
         ..connection
     };
-    let restricted_capture = captured.followup(&restricted, request, &CollectionCancellation::default()).await;
+    let restricted_capture = captured.followup(&restricted, request, &CancellationToken::new()).await;
     let restricted_set = subscription(&restricted_capture, "orders_sub");
     assert_eq!(restricted_set.counters, subscription(&later, "orders_sub").counters);
     assert!(!restricted_set.properties.contains_key("counter_member"));
@@ -138,7 +138,7 @@ async fn retry_failure(spec: &culprit_protocol::connection::ConnectionSpec, fail
     }
     .unwrap();
     let client = connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut subscriber_control = Actor::open(
         &connector,
         "culprit_smoke",

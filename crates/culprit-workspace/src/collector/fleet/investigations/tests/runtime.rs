@@ -24,9 +24,9 @@ use culprit_protocol::{
     CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::{path::Path, sync::atomic::Ordering};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 mod provenance;
 
@@ -84,7 +84,7 @@ impl Runtime {
             &self.fixture.journal,
             &mut CaptureStorage::local(&mut self.fixture.outbox),
             &job,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             chrono::Utc::now(),
         )
         .await
@@ -96,7 +96,7 @@ impl Runtime {
             .unwrap();
         self.finish(result.outcome).await;
         let policies = self.policies();
-        drain_pending(&mut self.fixture.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+        drain_pending(&mut self.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     }
 
     pub(super) fn policies(&self) -> DiagnosticPolicies {
@@ -141,7 +141,7 @@ impl Runtime {
                 &mut CaptureStorage::local(&mut self.fixture.outbox),
                 &mut self.scheduler,
                 self.started,
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
             )
             .await
             .unwrap()
@@ -183,7 +183,7 @@ impl Runtime {
                 &self.fixture.journal,
                 &mut CaptureStorage::local(&mut self.fixture.outbox),
                 job,
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
             )
             .await
     }
@@ -202,7 +202,7 @@ impl Runtime {
                 &mut CaptureStorage::local(&mut self.fixture.outbox),
                 &mut self.scheduler,
                 self.started,
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
             )
             .await
             .unwrap();
@@ -322,9 +322,7 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
 
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     assert_eq!(runtime.native_calls(), [2; 5], "the same worker never reopens the source");
@@ -412,9 +410,7 @@ async fn complete_scope_recovery_preserves_one_owed_original_revalidation() {
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     let revisions = runtime.revisions(&captured.capture).await;
@@ -444,9 +440,7 @@ async fn uncertain_result_retires_the_full_intent_but_keeps_a_compact_replay_rec
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
 

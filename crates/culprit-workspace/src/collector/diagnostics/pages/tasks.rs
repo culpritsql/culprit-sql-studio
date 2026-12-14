@@ -4,14 +4,14 @@ use super::*;
 use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub(crate) async fn resolve_original_activity(
     outbox: &mut Outbox,
     connection: &str,
     reference: &DiagnosticCaptureRef,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Option<DiagnosticInput>> {
     if cancellation.is_cancelled() {
         return Ok(None);

@@ -1,7 +1,7 @@
 //! One nonce-owned database lifetime for native TVP cases, including unwind-safe cleanup.
 use super::*;
 use crate::test_support::{OwnedSourceFixture, owned_case, verify_owned_source};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub async fn run(label: &str, work: impl AsyncFnOnce(&OwnedSourceFixture, &str)) {
     let fixture = Box::pin(OwnedSourceFixture::open("tvp-causal-fixture")).await.unwrap();
@@ -76,7 +76,7 @@ pub async fn verify_actor_count(
     database: &str,
     actor: &Actor,
     expected: i64,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) {
     owned_case::require_active(cancellation).unwrap();
     let mut control = crate::test_support::connect(

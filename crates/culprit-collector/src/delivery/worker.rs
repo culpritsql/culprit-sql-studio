@@ -17,9 +17,9 @@ use culprit_model::locate_error;
 use culprit_model::{Error, Result};
 use culprit_protocol::RangeDomain;
 use culprit_protocol::{ArchiveOutbox, DeliveryEntry};
-use culprit_read::cancellation::CollectionCancellation;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 const WORK_PAGE: u32 = 32;
 const HISTORY_WORK_PAGE: u32 = WORK_PAGE / 2;
 const RECENT_WORK_PAGE: u32 = WORK_PAGE - HISTORY_WORK_PAGE;
@@ -93,7 +93,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
             },
         })
     }
-    pub async fn run(&mut self, cancellation: &CollectionCancellation, report: &ReportDelivery<'_>) -> Result<()> {
+    pub async fn run(&mut self, cancellation: &CancellationToken, report: &ReportDelivery<'_>) -> Result<()> {
         let report = Report(report);
         let archive = async {
             let mut failed_turns = 0;
@@ -129,7 +129,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
     pub async fn work_once(
         &mut self,
         now: i64,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         report: impl FnMut(Option<&DeliveryEntry>, Result<DeliveryEntry>) -> Result<()> + Send,
     ) -> Result<()> {
         let report = std::sync::Mutex::new(report);
@@ -155,7 +155,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
     }
 }
 impl<D: RangeDomain + PartialEq> AnalyticalWorker<'_, D> {
-    async fn work_once(&mut self, now: i64, cancellation: &CollectionCancellation, report: &Report<'_>) -> Result<()> {
+    async fn work_once(&mut self, now: i64, cancellation: &CancellationToken, report: &Report<'_>) -> Result<()> {
         if cancellation.is_cancelled() {
             return Ok(());
         }
@@ -216,7 +216,7 @@ fn handle_turn(
     *failed_turns = 0;
     Ok(TURN_DELAY)
 }
-async fn wait(cancellation: &CollectionCancellation, delay: Duration) {
+async fn wait(cancellation: &CancellationToken, delay: Duration) {
     tokio::select! {biased;_=cancellation.cancelled()=>{},_=tokio::time::sleep(delay)=>{}}
 }
 pub(super) fn fatal(error: &culprit_model::Error) -> bool {

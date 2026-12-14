@@ -12,7 +12,6 @@ use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_protocol::ArchiveOutbox;
 use culprit_protocol::SnapshotScope;
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_read::{NativePagedCapture, ReadBatch};
 use culprit_workspace::collector::capture::{CaptureAdmission, CaptureReservation, SourceFactory, collect};
 use culprit_workspace::collector::outbox::{CapturePublication, Outbox};
@@ -21,6 +20,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -38,7 +38,7 @@ struct Script {
     rows: Vec<TelemetryRecord>,
     mode: Mode,
     directory: PathBuf,
-    cancellation: CollectionCancellation,
+    cancellation: CancellationToken,
     calls: Arc<Mutex<Vec<&'static str>>>,
 }
 struct Reader {
@@ -221,7 +221,7 @@ async fn capture(mode: Mode, into_outbox: bool) -> Captured {
         rows,
         mode,
         directory: directory.clone(),
-        cancellation: CollectionCancellation::default(),
+        cancellation: CancellationToken::new(),
         calls: Arc::default(),
     });
     let result = collect(

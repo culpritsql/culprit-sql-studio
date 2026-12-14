@@ -13,12 +13,12 @@ use culprit_mysql_knowledge::reads::Flavor;
 use culprit_mysql_provider::native_test_support as support;
 use culprit_protocol::replication_pressure::ReplicationSource;
 use culprit_protocol::{CollectionBudget, CollectionStatus, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use fixture::Topology;
 use std::{
     path::Path,
     time::{Duration, Instant},
 };
+use tokio_util::sync::CancellationToken;
 
 mod fixture;
 
@@ -86,7 +86,7 @@ async fn observe(
         factory,
         channel_replication::capture::request(budget.clone()),
         output,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await;
     assert_eq!(factory.0.source_shutdown(), SourceShutdown::Quiescent);

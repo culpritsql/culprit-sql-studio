@@ -16,7 +16,6 @@ use culprit_postgres_provider::native_test_support::inspection::quote_ident;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, SourceShutdown, TelemetryStream};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{
     collections::BTreeSet,
@@ -28,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio_postgres::{Client, Row as NativeRow, types::ToSql};
+use tokio_util::sync::CancellationToken;
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 const REPLAY_TIMEOUT: Duration = Duration::from_secs(8);
@@ -323,7 +323,7 @@ impl Fixture {
             &Factory(provider),
             CollectionRequest { budget: limits, ..request() },
             &output,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await;
         assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
@@ -395,14 +395,9 @@ impl Fixture {
         let provider = self.providers.last().unwrap();
         let directory = tempfile::tempdir().unwrap();
         let output = directory.path().join("denied");
-        let result = collect_once(
-            &SourceGate::default(),
-            &Factory(provider),
-            request(),
-            &output,
-            &CollectionCancellation::default(),
-        )
-        .await;
+        let result =
+            collect_once(&SourceGate::default(), &Factory(provider), request(), &output, &CancellationToken::new())
+                .await;
         assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
         assert_eq!(result.unwrap_err().code, ErrorCode::PermissionDenied);
         let manifest: CollectionManifest =
@@ -422,7 +417,7 @@ impl Fixture {
     ) {
         self.providers.push(crate::registry::postgres::PostgresBinding::new(specification).unwrap());
         let provider = self.providers.last().unwrap();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let finishes = Arc::new(AtomicUsize::new(0));
         let closes = Arc::new(AtomicUsize::new(0));
         let factory = ObservedFactory {
@@ -541,7 +536,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_>
 
 struct ObservedFactory<'a> {
     provider: &'a crate::registry::postgres::PostgresBinding,
-    cancellation: CollectionCancellation,
+    cancellation: CancellationToken,
     finishes: Arc<AtomicUsize>,
     closes: Arc<AtomicUsize>,
     cancel_after_first_page: bool,
@@ -569,7 +564,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ObservedFac
 }
 struct ObservedSource {
     inner: Box<TelemetrySource>,
-    cancellation: CollectionCancellation,
+    cancellation: CancellationToken,
     finishes: Arc<AtomicUsize>,
     closes: Arc<AtomicUsize>,
     cancel_after_first_page: bool,

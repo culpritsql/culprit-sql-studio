@@ -315,10 +315,8 @@ async fn standalone_parent_dependent_selections_stop_before_route_authentication
         assert!(request.selection.focus().is_none(), "a capture prerequisite need not have an Activity focus");
         for name in ["pilot", "missing-route"] {
             let output = directory.path().join(format!("unadmitted-{name}"));
-            let error = workspace
-                .collect_once(name, request.clone(), &output, &CollectionCancellation::default())
-                .await
-                .unwrap_err();
+            let error =
+                workspace.collect_once(name, request.clone(), &output, &CancellationToken::new()).await.unwrap_err();
             assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
             assert_no_workspace_work(&workspace, &output);
         }
@@ -342,10 +340,7 @@ async fn standalone_raw_page_targets_reach_normal_route_validation_without_a_par
     };
     request.validate().unwrap();
     let output = directory.path().join("raw-page-output");
-    let error = workspace
-        .collect_once("missing-route", request, &output, &CollectionCancellation::default())
-        .await
-        .unwrap_err();
+    let error = workspace.collect_once("missing-route", request, &output, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::NotFound, "ordinary raw pages still pass the standalone selection policy");
     assert_eq!(state.authentication.load(Ordering::SeqCst), 0);
     assert_no_source(&state);
@@ -500,7 +495,7 @@ async fn bound_collection_rechecks_its_route_before_consuming_credentials() {
         state.authentication_failure.store(fails, Ordering::SeqCst);
         let workspace = configured(directory.path(), &state);
         let admission = admitted(&workspace);
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let mut outbox =
             Outbox::create(crate::capture_fixture_roster(), &directory.path().join("outbox"), Default::default())
                 .unwrap();
@@ -541,7 +536,7 @@ async fn capture_controller_cancels_late_authentication_without_telemetry_or_nat
     outbox.recover().await.unwrap();
     let admission = admitted(&workspace);
     let request = baseline_request();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let manifest = {
         let capture = workspace.collect_into_outbox_admitted("pilot", request, &mut outbox, &cancellation, &admission);
         tokio::pin!(capture);
@@ -568,13 +563,7 @@ async fn capture_controller_cancels_late_authentication_without_telemetry_or_nat
     assert!(!serde_json::to_string(&manifest).unwrap().contains("admission-fixture-private-token"));
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
     let expired = workspace
-        .collect_into_outbox_admitted(
-            "pilot",
-            baseline_request(),
-            &mut outbox,
-            &CollectionCancellation::default(),
-            &admission,
-        )
+        .collect_into_outbox_admitted("pilot", baseline_request(), &mut outbox, &CancellationToken::new(), &admission)
         .await;
     assert_eq!(expired.source_work, SourceWorkState::NotStarted);
     assert!(expired.attempt.is_none(), "an expired dispatch must not invent an allocated attempt");
@@ -598,7 +587,7 @@ async fn an_unchanged_admitted_route_can_reach_the_source_and_settle_its_confirm
             "pilot",
             baseline_request(),
             &mut outbox,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             &admitted(&workspace),
         )
         .await;
@@ -632,7 +621,7 @@ async fn rejected_authentication_retains_allocated_manifest_before_native_descri
             "pilot",
             baseline_request(),
             &mut outbox,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             &admitted(&workspace),
         )
         .await;
@@ -667,7 +656,7 @@ async fn invalid_manifest_receipt_cannot_erase_allocated_identity_or_unconfirmed
             "pilot",
             baseline_request(),
             &mut outbox,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             &admitted(&workspace),
         )
         .await;

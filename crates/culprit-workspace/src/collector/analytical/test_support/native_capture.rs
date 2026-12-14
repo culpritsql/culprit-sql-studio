@@ -16,12 +16,12 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, OutboxLimits,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::{
     io::Read,
     path::{Path, PathBuf},
     time::Instant,
 };
+use tokio_util::sync::CancellationToken;
 const MAX_MANIFEST_BYTES: usize = 128 * 1024;
 
 pub struct OwnedCaptures {
@@ -60,7 +60,7 @@ impl OwnedCaptures {
         &mut self,
         connection: &str,
         request: CollectionRequest,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         factory: impl FnOnce(&CaptureIdentity) -> F,
     ) -> Result<Captured> {
         self.capture_inner(connection, None, request, cancellation, factory).await
@@ -72,7 +72,7 @@ impl OwnedCaptures {
         label: &str,
         route: CaptureRoute<'_>,
         request: CollectionRequest,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         factory: impl FnOnce(&CaptureIdentity) -> F,
     ) -> Result<Captured> {
         self.capture_inner(label, Some(route), request, cancellation, factory).await
@@ -83,7 +83,7 @@ impl OwnedCaptures {
         label: &str,
         route: Option<CaptureRoute<'_>>,
         request: CollectionRequest,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         factory: impl FnOnce(&CaptureIdentity) -> F,
     ) -> Result<Captured> {
         // The same heap-owned phase retains its lease, collector, final verification and cleanup.

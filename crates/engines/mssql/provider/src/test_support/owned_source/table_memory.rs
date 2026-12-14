@@ -8,7 +8,7 @@ use crate::{
 use culprit_model::Result;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub struct TableMemoryControl<'a> {
     reader: ReadSession,
@@ -42,7 +42,7 @@ impl OwnedSourceFixture {
 }
 
 impl TableMemoryControl<'_> {
-    pub async fn create(&mut self, cancellation: &CollectionCancellation) -> Result<MssqlObjectIdentity> {
+    pub async fn create(&mut self, cancellation: &CancellationToken) -> Result<MssqlObjectIdentity> {
         let table = self.table.as_str();
         // Positive nonce admission above owns this new catalog/filegroup/container. No existing filegroup is reused.
         let sql = format!(
@@ -61,7 +61,7 @@ INSERT dbo.[{table}] VALUES(1,10),(2,20);
         command_target(&mut self.reader, cancellation, &sql).await
     }
 
-    pub async fn recreate(&mut self, cancellation: &CollectionCancellation) -> Result<MssqlObjectIdentity> {
+    pub async fn recreate(&mut self, cancellation: &CancellationToken) -> Result<MssqlObjectIdentity> {
         let table = self.table.as_str();
         let sql = format!(
             "DROP TABLE dbo.[{table}]; CREATE TABLE dbo.[{table}](id int NOT NULL PRIMARY KEY NONCLUSTERED,payload int NULL) WITH(MEMORY_OPTIMIZED=ON,DURABILITY=SCHEMA_ONLY); INSERT dbo.[{table}] VALUES(1,10),(2,20); {}",
@@ -70,7 +70,7 @@ INSERT dbo.[{table}] VALUES(1,10),(2,20);
         command_target(&mut self.reader, cancellation, &sql).await
     }
 
-    pub async fn remove(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
+    pub async fn remove(&mut self, cancellation: &CancellationToken) -> Result<()> {
         until_cancelled(cancellation, async {
             self.reader
                 .query(&format!("DROP TABLE dbo.[{}]", self.table), vec![], 1)
@@ -94,7 +94,7 @@ fn identity_sql(table: &str) -> String {
 }
 async fn command_target(
     command: &mut ReadSession,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     sql: &str,
 ) -> Result<MssqlObjectIdentity> {
     let rows =

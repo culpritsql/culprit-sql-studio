@@ -41,7 +41,7 @@ async fn busy_archive() -> (Fixture, WarehouseWindowQuery) {
         .resources(
             &PublishedResourceRequest { page_rows: 1, ..Default::default() },
             EvidenceReadBudget::default(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -62,11 +62,8 @@ async fn default_published_answers_keep_large_raw_rosters_unselected_and_explici
     let row_start = fixture.store.row_requests.lock().unwrap().len();
     let query_start = fixture.store.requests.load(Ordering::SeqCst);
     let before = fixture.objects.snapshot();
-    let report = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let report =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     assert!(matches!(report.workload, WindowWorkload::NotRequested));
     assert!(report.discovery_complete);
     assert!(report.next.is_none());
@@ -97,11 +94,8 @@ async fn default_published_answers_keep_large_raw_rosters_unselected_and_explici
         assert_eq!(fixture.objects.snapshot(), before);
     }
     request.view = WarehouseWindowView::CompatibleWorkload;
-    let error = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap_err();
+    let error =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap_err();
     assert_eq!(
         error.detail,
         Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)),
@@ -122,11 +116,8 @@ async fn published_pages_keep_fixed_namespace_window_cutoff_and_explicit_continu
     request.view = WarehouseWindowView::PublishedAnswers;
     let mut pages = Vec::new();
     loop {
-        let report = fixture
-            .service
-            .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-            .await
-            .unwrap();
+        let report =
+            fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
         assert!(matches!(report.workload, WindowWorkload::NotRequested));
         assert_eq!(report.published.len(), 1);
         assert_eq!(report.request.as_of, request.as_of);
@@ -149,13 +140,7 @@ async fn published_pages_keep_fixed_namespace_window_cutoff_and_explicit_continu
     assert_eq!(sorted.len(), 3, "no repeated or silently skipped canonical analysis captures");
     request.window.until = "2020-01-01T09:00:00Z".into();
     let before = fixture.store.requests.load(Ordering::SeqCst);
-    assert!(
-        fixture
-            .service
-            .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-            .await
-            .is_err()
-    );
+    assert!(fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.is_err());
     assert_eq!(
         fixture.store.requests.load(Ordering::SeqCst),
         before,
@@ -172,11 +157,8 @@ async fn repeated_gold_links_share_one_exact_row_selection_and_do_not_reopen_nat
     request.view = WarehouseWindowView::PublishedAnswers;
     request.page_rows = 2;
     let start = fixture.store.row_requests.lock().unwrap().len();
-    let report = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let report =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     assert_eq!(report.published.len(), 1);
     assert_eq!(report.published[0].copies.len(), 2);
     let reads = fixture.store.row_requests.lock().unwrap();
@@ -204,7 +186,7 @@ async fn repeated_gold_links_share_one_exact_row_selection_and_do_not_reopen_nat
 #[tokio::test]
 async fn selected_records_consume_the_same_action_rows_and_a_failed_allowance_cannot_be_reopened() {
     let (fixture, _) = fixture().await;
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let mut setup = fixture.service.session(EvidenceReadBudget::default(), &token).unwrap();
     let original = setup.read(&fixture.request.range_id, &[EvidenceFamily::QueryDefinitions]).await.unwrap();
     let reference =
@@ -226,7 +208,7 @@ async fn selected_records_consume_the_same_action_rows_and_a_failed_allowance_ca
 #[tokio::test]
 async fn cancellation_of_exact_row_metadata_settles_the_existing_reader_and_cannot_publish_selected_rows() {
     let (fixture, _) = fixture().await;
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let mut setup = fixture.service.session(EvidenceReadBudget::default(), &token).unwrap();
     let original = setup.read(&fixture.request.range_id, &[EvidenceFamily::QueryDefinitions]).await.unwrap();
     let reference =
@@ -251,11 +233,8 @@ async fn raw_only_history_is_not_reconstructed_or_presented_as_a_healthy_empty_p
     let (fixture, mut request) = fixture().await;
     request.view = WarehouseWindowView::PublishedAnswers;
     let before = fixture.store.row_requests.lock().unwrap().len();
-    let report = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let report =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     assert!(matches!(report.workload, WindowWorkload::NotRequested));
     assert!(report.published.is_empty());
     assert!(report.gaps.iter().any(|gap| matches!(gap, WarehouseWindowGap::NoPublishedAnalyses)));

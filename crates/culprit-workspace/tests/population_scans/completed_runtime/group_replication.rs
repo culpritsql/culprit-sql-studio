@@ -46,7 +46,7 @@ async fn native_group_original_attaches_only_after_scan_settlement_and_replays_w
                         analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mysql(
                             culprit_core::local_capture_analysis::MysqlCaptureAnalysis::GroupReplication,
                         )),
-                        ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
+                        ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
                     },
                     operation,
                 )
@@ -121,7 +121,7 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
             if cause == "unconfirmed" { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent },
         );
         let result = if cause == "cancelled" {
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             cancellation.cancel();
             crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
                 workspace

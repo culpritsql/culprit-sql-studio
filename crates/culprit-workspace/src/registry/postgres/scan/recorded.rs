@@ -6,14 +6,14 @@ use culprit_pgwire_host::{ApplicationReadScope, INTERACTIVE, ReadSession};
 use culprit_postgres_provider::native_test_support::{self, case};
 use culprit_protocol::RecordedStatement;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor; recorded native entry/current estimated replan only"]
 async fn owned_recorded_statement_resolves_full_native_entry_and_refuses_rebinding_before_planning() {
     let roster = inspection::roster();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let database = native_test_support::connection_spec().database.unwrap();
     let specification = native_test_support::specification(&database, CollectionBudget::default()).await;
     let provider = PostgresProvider::new(&specification).unwrap();

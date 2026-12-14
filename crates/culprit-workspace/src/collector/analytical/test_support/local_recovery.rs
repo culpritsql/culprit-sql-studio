@@ -14,12 +14,12 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, OutboxLimits, SourceShutdown,
     TelemetryStream,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::collections::BTreeMap;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use tokio_util::sync::CancellationToken;
 
 struct Source {
     description: CollectionDescription,
@@ -104,7 +104,7 @@ pub async fn collected_resource_recovery(
         request,
         &directory,
         identity.clone(),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         Some(&mut lease),
     )
     .await

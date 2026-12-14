@@ -38,7 +38,7 @@ pub async fn resolve_evidence(
     connection: &str,
     reference: &DiagnosticEvidenceRef,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
     super::resolve_evidence(outbox, connection, reference, recovery, cancellation).await
 }
@@ -51,7 +51,7 @@ pub async fn reconcile(
     outbox: &mut Outbox,
     input: Box<DiagnosticInput>,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Option<Box<DiagnosticInput>>> {
     original_history::reconcile(outbox, input, recovery, cancellation).await
 }

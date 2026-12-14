@@ -6,7 +6,7 @@ use crate::collector::outbox::Outbox;
 use culprit_collector::service::source_lifetime;
 use culprit_model::Result;
 use culprit_protocol::{FleetSummary, OutboxRecovery, RangeDomain};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub use culprit_collector::service::{DeliveryJournalRole, ServiceReporter, report_saved_quarantines, run_delivery};
 
@@ -32,7 +32,7 @@ impl<'a, D: RangeDomain + PartialEq> CollectorService<'a, D> {
     /// then return. Undelivered committed work remains durable; shutdown does not wait for a healthy target.
     pub async fn run(
         &mut self,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         max_work: Option<u32>,
         reporter: &dyn ServiceReporter,
     ) -> Result<FleetSummary> {

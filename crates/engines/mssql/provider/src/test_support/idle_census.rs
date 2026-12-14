@@ -6,9 +6,9 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, Result, SharedResourceIdentity};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 pub const MAX_IDLE_CENSUS_CLIENTS: usize = 32;
 pub const INSTANCE_DISCOVERY_QUERIES: u32 = 2 + ReadSession::SESSION_SETUP_QUERIES;
@@ -63,7 +63,7 @@ impl IdleClients {
         &mut self,
         population: usize,
         fixture: &OwnedSourceFixture,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<()> {
         if population > MAX_IDLE_CENSUS_CLIENTS {
             return Err(invalid_data());
@@ -73,7 +73,7 @@ impl IdleClients {
         }
         Ok(())
     }
-    async fn connect_one(&mut self, fixture: &OwnedSourceFixture, cancellation: &CollectionCancellation) -> Result<()> {
+    async fn connect_one(&mut self, fixture: &OwnedSourceFixture, cancellation: &CancellationToken) -> Result<()> {
         owned_case::require_active(cancellation)?;
         if self.work.has_unconfirmed_identity() {
             return Err(CollectionStop::CancellationUnconfirmed.error());
@@ -191,7 +191,7 @@ pub struct CensusInstance {
 pub async fn discover_instance(
     fixture: &OwnedSourceFixture,
     directory: &Path,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<CensusInstance> {
     let mut budget = crate::telemetry::activity::bounded_budget(&CollectionBudget::default());
     budget.max_queries = INSTANCE_DISCOVERY_QUERIES;

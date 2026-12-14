@@ -120,7 +120,7 @@ async fn changed_native_cache_generation_or_sql_token_never_replaces_the_origina
 
 #[tokio::test]
 async fn cancellation_and_native_lifecycle_errors_never_start_the_payload_projection() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     cancellation.cancel();
     let mut reader = FakeRead::new(vec![]);
     let error = definitions(&mut reader, database(), &actual(), None, &cancellation).await.err().unwrap();

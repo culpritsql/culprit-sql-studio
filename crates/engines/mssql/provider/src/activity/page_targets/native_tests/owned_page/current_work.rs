@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{conn::MsClient, read::text, test_support::owned_case};
 use culprit_model::{NativeActivityIdentity, Result};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 const APPLICATION: &str = "current-request-work-owned-actor";
 const WORK: &str = "SET LOCK_TIMEOUT 15000;SELECT COUNT_BIG(*) AS completed FROM dbo.page_fixture_select WITH(READCOMMITTEDLOCK) OPTION(MAXDOP 1)";
@@ -14,7 +14,7 @@ impl PageFixture<'_> {
     pub async fn start_current_work(
         &mut self,
         previous: Option<&NativeActivityIdentity>,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<NativeActivityIdentity> {
         let (client, session) = Box::pin(prepare_actor(self.0, cancellation)).await?;
         if previous == Some(&session) {
@@ -25,7 +25,7 @@ impl PageFixture<'_> {
         Ok(session)
     }
 
-    pub async fn finish_current_work(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
+    pub async fn finish_current_work(&mut self, cancellation: &CancellationToken) -> Result<()> {
         owned_case::require_active(cancellation)?;
         self.0.release_holder_gate().await?;
         let completed = self.0.finish_workload().await?;
@@ -38,7 +38,7 @@ impl PageFixture<'_> {
 
 async fn prepare_actor(
     fixture: &Fixture,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<(MsClient, NativeActivityIdentity)> {
     owned_case::require_active(cancellation)?;
     let mut client = fixture.client(APPLICATION).await?;
@@ -63,7 +63,7 @@ async fn prepare_actor(
         }
     }
 }
-async fn start_actor(fixture: &mut Fixture, client: MsClient, cancellation: &CollectionCancellation) -> Result<()> {
+async fn start_actor(fixture: &mut Fixture, client: MsClient, cancellation: &CancellationToken) -> Result<()> {
     let admitted = async {
         owned_case::require_active(cancellation)?;
         fixture.start_holder_gate().await?;

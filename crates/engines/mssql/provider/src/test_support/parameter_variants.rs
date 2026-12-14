@@ -16,10 +16,7 @@ pub(crate) struct Seed {
     pub client_elapsed_ms: f64,
 }
 
-pub(crate) async fn seed(
-    client: &mut MsClient,
-    cancellation: &culprit_read::cancellation::CollectionCancellation,
-) -> Seed {
+pub(crate) async fn seed(client: &mut MsClient, cancellation: &tokio_util::sync::CancellationToken) -> Seed {
     active(cancellation);
     bound_owned_files(client, cancellation).await;
     batch(client,"CREATE TABLE dbo.parameter_variant_rows(id int NOT NULL PRIMARY KEY,bucket int NOT NULL,payload char(16) NOT NULL)").await;
@@ -73,13 +70,13 @@ fn finite_psp_population_has_two_distinct_demands_and_equal_semantics_for_rare_c
     assert_eq!(expected_result(2), expected_result(3));
 }
 
-fn active(cancellation: &culprit_read::cancellation::CollectionCancellation) {
+fn active(cancellation: &tokio_util::sync::CancellationToken) {
     assert!(!cancellation.is_cancelled(), "owned PSP setup cancelled before next statement");
 }
 
 /// This helper is called only after nonce admission and creation of a new disposable database. Exact native file
 /// names remain quoted. Hard native caps prevent a test seed from silently growing data/log beyond its policy.
-async fn bound_owned_files(client: &mut MsClient, cancellation: &culprit_read::cancellation::CollectionCancellation) {
+async fn bound_owned_files(client: &mut MsClient, cancellation: &tokio_util::sync::CancellationToken) {
     let files=crate::conn::query(client,"SELECT TOP(3) /* culprit fixture */ DB_NAME() AS database_name,name,type,CONVERT(bigint,size) AS pages FROM sys.database_files ORDER BY file_id").await.unwrap();
     assert_eq!(files.len(), 2, "the disposable seed requires one native ROWS and one LOG file");
     let mut kinds = std::collections::BTreeSet::new();

@@ -21,7 +21,7 @@ use culprit_protocol::{
     ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticEvidenceRef, OutboxLimits,
     SourcePartition, SourceShutdown, activity::BlockingClosureStatus,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 const INDEX_SQL: &str = "CREATE INDEX CONCURRENTLY ix_orders ON orders(id)";
 const NEW_OWNER_BACKEND: &str = "2026-11-15T09:59:00.000001Z";
@@ -94,7 +94,7 @@ async fn collected(
         request.clone(),
         &output,
         identity.clone(),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         Some(&mut lease),
     )
     .await
