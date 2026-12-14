@@ -26,7 +26,6 @@ static MISSING_INDEX_DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| optimiz
 
 pub(crate) mod advisor;
 pub(crate) mod candidates;
-mod parameterized;
 
 pub fn missing_index_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     let crate::CheckEngines::Admitted(roster) = engines;
@@ -63,6 +62,8 @@ pub(crate) fn bind<'a>(
     optimizer::OptimizerIndexes::bind(
         base,
         Measurements { source, base, requests: candidates::admitted_requests(snapshot).collect() },
+        source.server(),
+        source.policies(),
         diagnosis::counter_reading(snapshot, source.access()),
         declared_id(),
     )
@@ -81,10 +82,6 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
 
     fn linked(&self, candidate: &Candidate) -> Vec<&'a PortableQuery> {
         candidates::asking_queries(self.base.queries(), self.source.wire(), candidate, self.source.plans())
-    }
-
-    fn parameterized(&self, candidate: &Candidate, linked: &[&PortableQuery]) -> Option<optimizer::FilteredIndex<'a>> {
-        parameterized::parameterized_filter(self.source.wire(), candidate, linked)
     }
 
     fn tuning(&self) -> Option<&culprit_mssql::workload_advice::TuningAdvice> {
@@ -109,14 +106,6 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
             self.source.access(),
             self.source.policies(),
         )
-    }
-
-    fn remainder_sql(
-        &self,
-        index: &optimizer::FilteredIndex<'_>,
-        remainder: &optimizer::Remainder,
-    ) -> Option<culprit_model::SuggestedSql> {
-        parameterized::remainder_sql(self.source, index, remainder)
     }
 
     fn new_index_cost(&self, candidate: &Candidate) -> Option<String> {

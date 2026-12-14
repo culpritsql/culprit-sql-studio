@@ -3,7 +3,9 @@ use crate::included_columns::LargeIncludes;
 use crate::optimizer_requests::{Candidate, merge_candidates};
 use crate::workload_advice::TuningAdvice;
 use assessment::{Assessment, Omissions, trim_includes};
+use culprit_check_kit::IndexTarget;
 use culprit_check_kit::counter_period::CounterWindow;
+use culprit_check_kit::engine_policy::AnalysisPolicies;
 use culprit_check_kit::evidence::{Requirement, all_stopped, complete_workload, silent_long_enough};
 use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric, measured_table_writes};
 use culprit_check_kit::index_remedy::IndexFix;
@@ -16,7 +18,8 @@ use culprit_model::finding::{
 };
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{
-    Capability, CheckId, EngineRefusal, Fix, Result, Severity, SnapshotBase, Unit, UtcInstant, format, key, t,
+    Capability, CheckId, EngineRefusal, Fix, ResolvedServer, Result, Severity, SnapshotBase, Unit, UtcInstant, format,
+    key, t,
 };
 
 const DAYS_WITHOUT_WORKLOAD: f64 = 7.0;
@@ -44,24 +47,31 @@ pub mod assessment;
 pub trait Measurements<'a>: Send + Sync {
     fn requests(&self) -> &[&'a MissingIndex];
     fn linked(&self, candidate: &Candidate) -> Vec<&'a QueryStat>;
-    fn parameterized(&self, candidate: &Candidate, linked: &[&QueryStat]) -> Option<FilteredIndex<'a>>;
     fn tuning(&self) -> Option<&TuningAdvice>;
     fn serving(&self, candidate: &Candidate) -> Option<(&'a IndexStat, Vec<String>)>;
     fn candidate_fix(&self, candidate: &Candidate, linked: &[&QueryStat]) -> IndexFix;
-    fn remainder_sql(&self, index: &FilteredIndex<'_>, remainder: &Remainder) -> Option<culprit_model::SuggestedSql>;
     fn new_index_cost(&self, candidate: &Candidate) -> Option<String>;
 }
 
 pub struct OptimizerIndexes<'a, M> {
     base: &'a SnapshotBase,
     measurements: M,
+    server: ResolvedServer<'a>,
+    policies: &'a AnalysisPolicies,
     window: CounterWindow,
     declaration: CheckDecl,
 }
 
 impl<'a, M: Measurements<'a>> OptimizerIndexes<'a, M> {
-    pub fn bind(base: &'a SnapshotBase, measurements: M, window: CounterWindow, id: CheckId) -> Self {
-        Self { base, measurements, window, declaration: declaration(id) }
+    pub fn bind(
+        base: &'a SnapshotBase,
+        measurements: M,
+        server: ResolvedServer<'a>,
+        policies: &'a AnalysisPolicies,
+        window: CounterWindow,
+        id: CheckId,
+    ) -> Self {
+        Self { base, measurements, server, policies, window, declaration: declaration(id) }
     }
 }
 
@@ -73,7 +83,11 @@ impl<'a, M: Measurements<'a>> Diagnosis for OptimizerIndexes<'a, M> {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        if scan.engine().id() != culprit_mssql_portable::ID || !std::ptr::eq(scan.base(), self.base) {
+        if scan.engine().id() != culprit_mssql_portable::ID
+            || self.server.engine().id() != scan.engine().id()
+            || self.server.wire().database != scan.server().database
+            || !std::ptr::eq(scan.base(), self.base)
+        {
             return Err(EngineRefusal::InvalidSource.into());
         }
         let m = &self.measurements;
@@ -95,7 +109,7 @@ impl<'a, M: Measurements<'a>> Diagnosis for OptimizerIndexes<'a, M> {
         };
         case.words(|value| match value {
             IndexRequest::Literal(literal) => {
-                let sql = self.measurements.remainder_sql(&literal.miss, &literal.remainder);
+                let sql = literal.miss.statement(&literal.remainder, self.server, self.policies);
                 let cost = sql.as_ref().and_then(|_| self.measurements.new_index_cost(&literal.c));
                 literal_words(literal, &context, sql, cost)
             }
@@ -117,26 +131,10 @@ impl<'a, M: Measurements<'a>> culprit_check_kit::Check for OptimizerIndexes<'a, 
     }
 }
 
-/// One catalog row selected for a filtered or widened index. Its position also
-/// identifies the original native definition for the admitted SQL writer.
-pub struct SelectedIndex<'a> {
-    pub row: usize,
-    pub name: &'a str,
-    pub keys: Vec<&'a str>,
-    pub include: &'a [String],
-    pub filter: Option<&'a str>,
-    pub is_unique: bool,
-    pub is_primary_key: bool,
-}
-
-impl SelectedIndex<'_> {
-    fn key_names(&self) -> Vec<String> {
-        self.keys.iter().map(|key| (*key).to_owned()).collect()
-    }
-}
-
+/// The literal, remainder and SQL writer must all refer to the exact definition that qualified.
 pub struct FilteredIndex<'a> {
-    pub index: SelectedIndex<'a>,
+    index: &'a IndexStat,
+    table_kind: Option<&'a str>,
     pub conditions: Vec<(String, String)>,
     pub keys: Vec<String>,
     pub missing_range: Vec<String>,
@@ -159,21 +157,48 @@ impl<'a> FilteredIndex<'a> {
     /// that might hold any value cannot establish the same condition.
     pub fn for_request<P, C, V, W>(
         candidate: &Candidate,
-        index: SelectedIndex<'a>,
-        facts: Option<&culprit_model::catalog::IndexFilterFacts>,
+        indexes: impl Iterator<Item = &'a IndexStat>,
+        table_kind: Option<&'a str>,
         linked: &[&QueryStat<P, C, V, W>],
     ) -> Option<Self> {
-        let conditions = culprit_check_kit::index_filter::captured_equalities(facts, index.filter)?;
-        let (keys, missing_range) = candidate.parameterized_keys(
-            &conditions,
-            || index.key_names(),
-            |column| {
-                linked
-                    .iter()
-                    .any(|query| crate::index_filter::compares_to_parameter(&query.text, &candidate.table, column))
+        indexes.filter(|index| !index.is_disabled && candidate.shape().targets(&index.schema, &index.table)).find_map(
+            |index| {
+                let conditions = culprit_check_kit::index_filter::captured_equalities(
+                    index.filter_facts.as_ref(),
+                    index.filter.as_deref(),
+                )?;
+                let (keys, missing_range) = candidate.parameterized_keys(
+                    &conditions,
+                    || index.key_names().into_iter().map(str::to_owned).collect(),
+                    |column| {
+                        linked.iter().any(|query| {
+                            crate::index_filter::compares_to_parameter(&query.text, &candidate.table, column)
+                        })
+                    },
+                )?;
+                Some(Self { index, table_kind, conditions, keys, missing_range })
             },
-        )?;
-        Some(Self { index, conditions, keys, missing_range })
+        )
+    }
+
+    pub fn statement(
+        &self,
+        remainder: &Remainder,
+        server: ResolvedServer<'_>,
+        policies: &AnalysisPolicies,
+    ) -> Option<culprit_model::SuggestedSql> {
+        let index = self.index;
+        match remainder {
+            Remainder::Nothing => None,
+            Remainder::Include(columns) => {
+                policies.modify_existing_index(server.wire(), server.engine(), index, columns).into_fix().sql
+            }
+            Remainder::Index { keys, include } => {
+                IndexTarget { schema: &index.schema, table: &index.table, kind: self.table_kind }
+                    .create(server, keys, include, Some(index.filter.as_deref()?))
+                    .map(Into::into)
+            }
+        }
     }
 
     fn columns(&self) -> Vec<String> {
@@ -196,8 +221,8 @@ impl<'a> FilteredIndex<'a> {
             &self.conditions,
             &self.keys,
             &self.missing_range,
-            &self.index.keys,
-            self.index.include,
+            &self.index.key_names(),
+            &self.index.include,
             include,
         )
     }
@@ -284,7 +309,12 @@ fn decide<'s>(base: &'s SnapshotBase, m: &dyn Measurements<'s>, mut c: Candidate
             table.and_then(|t| t.overflow_bytes),
         )
     };
-    if let Some(miss) = m.parameterized(&c, &linked) {
+    if let Some(miss) = FilteredIndex::for_request(
+        &c,
+        base.fields().indexes.iter(),
+        table.and_then(|table| table.kind.as_deref()),
+        &linked,
+    ) {
         let omissions = trim(&mut c);
         return IndexRequest::Literal(literal_filter(c, linked, miss, omissions.large));
     }
@@ -761,19 +791,20 @@ fn literal_words(
 ) -> Words {
     let (c, linked, miss) = (&l.c, &l.linked, &l.miss);
     let mut f = Words::default();
-    let index = &miss.index;
+    let index = miss.index;
     let columns = format::list(&miss.columns());
     let literals = miss.literals();
     let lookups = c.lookups();
     let n = linked.len().to_string();
-    let index_keys = index.key_names();
+    let index_keys: Vec<_> = index.key_names().into_iter().map(str::to_owned).collect();
     let equality = miss.equality();
     let partial = !matches!(l.remainder, Remainder::Nothing);
     if let Some(large) = &l.large {
         f.caveats.push(large.note(&c.schema, &c.table));
     }
 
-    f.title = t!("check.missing_index.title.literal", n = &n, table = &c.table, columns = &columns, index = index.name);
+    f.title =
+        t!("check.missing_index.title.literal", n = &n, table = &c.table, columns = &columns, index = &index.name);
     let table = format!("{}.{}", c.schema, c.table);
     let asked = if miss.missing_range.is_empty() {
         t!(
@@ -782,7 +813,7 @@ fn literal_words(
             keys = format::list(&c.keys()),
             lookups = format::count(lookups),
             since = context.window.period.say(),
-            index = index.name,
+            index = &index.name,
             index_keys = format::list(&index_keys),
             literals = &literals
         )
@@ -793,7 +824,7 @@ fn literal_words(
             keys = format::list(&c.keys()),
             lookups = format::count(lookups),
             since = context.window.period.say(),
-            index = index.name,
+            index = &index.name,
             index_keys = format::list(&index_keys),
             literals = &literals,
             equality = format::list(equality),
@@ -812,13 +843,13 @@ fn literal_words(
                 "check.missing_index.fix.literal_index",
                 literals = &literals,
                 n = &n,
-                index = index.name,
+                index = &index.name,
                 equality = format::list(equality),
                 range = format::list(&miss.missing_range),
                 columns = &columns
             )];
             if replaces {
-                summary.push(t!("check.missing_index.fix.literal_replaces", index = index.name));
+                summary.push(t!("check.missing_index.fix.literal_replaces", index = &index.name));
             }
             (summary.join(" "), Some(sql))
         }
@@ -827,21 +858,21 @@ fn literal_words(
                 "check.missing_index.fix.literal_include",
                 literals = &literals,
                 n = &n,
-                index = index.name,
+                index = &index.name,
                 missing = format::list(missing),
                 missing_n = missing.len()
             ),
             Some(sql),
         ),
-        _ => (t!("check.missing_index.fix.literal_nothing", literals = &literals, n = &n, index = index.name), None),
+        _ => (t!("check.missing_index.fix.literal_nothing", literals = &literals, n = &n, index = &index.name), None),
     };
     // The write cost of "this index" only beside the SQL that creates it.
     f.fix = Some(Fix { summary, sql, cost });
     f.verify = vec![if partial {
-        t!("check.missing_index.verify.literal_partial", index = index.name)
+        t!("check.missing_index.verify.literal_partial", index = &index.name)
     } else {
-        t!("check.missing_index.verify.literal", index = index.name)
+        t!("check.missing_index.verify.literal", index = &index.name)
     }];
-    f.caveats.push(t!("check.missing_index.caveat.literal_values", n = &n, columns = &columns, index = index.name));
+    f.caveats.push(t!("check.missing_index.caveat.literal_values", n = &n, columns = &columns, index = &index.name));
     f
 }
