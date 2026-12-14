@@ -1,5 +1,5 @@
 //! Build one diagnostic checkpoint from immutable prior episodes and a batch of native observations.
-use super::{DiagnosticCommit, DiagnosticRevision, RevisionEpisode, RevisionEvent};
+use super::{DiagnosticCommit, DiagnosticRevision, RevisionEpisode};
 use crate::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticLifecycle,
     diagnostic_scope::DiagnosticScope, invalid_page,
@@ -8,20 +8,19 @@ use culprit_model::Result;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One observation can advance a given episode at most once. Unchanged episodes stay borrowed until publication.
-pub struct ObservationBatch<'a, Episode, Event> {
+pub struct ObservationBatch<'a, Episode: RevisionEpisode> {
     input: &'a DiagnosticCaptureRef,
     target: &'a CollectionTarget,
     analyzed_at: &'a str,
     prior: BTreeMap<&'a str, &'a Episode>,
     active: BTreeMap<String, &'a Episode>,
     observed: BTreeSet<String>,
-    revisions: Vec<DiagnosticRevision<Episode, Event>>,
+    revisions: Vec<DiagnosticRevision<Episode, Episode::Intent>>,
 }
 
-impl<'a, Episode, Event> ObservationBatch<'a, Episode, Event>
+impl<'a, Episode> ObservationBatch<'a, Episode>
 where
-    Episode: RevisionEpisode<Event> + Clone,
-    Event: RevisionEvent<Episode>,
+    Episode: RevisionEpisode + Clone,
 {
     pub fn admit(
         previous: Option<&'a DiagnosticCheckpoint<Episode>>,
@@ -91,7 +90,7 @@ where
         Ok(())
     }
 
-    pub fn finish(self) -> Result<DiagnosticCommit<Episode, Event>> {
+    pub fn finish(self) -> Result<DiagnosticCommit<Episode, Episode::Intent>> {
         let mut current = self.prior;
         for revision in &self.revisions {
             current.insert(revision.episode.history().id, &revision.episode);

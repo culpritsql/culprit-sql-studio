@@ -1,10 +1,7 @@
 //! One focused capture can revise several eligible episodes. Admission binds the logical
 //! checkpoint owner before any decision can alter the retained history.
-use super::{DiagnosticCommit, DiagnosticRevision, FocusResult, FocusedEpisode, RevisionEpisode, RevisionEvent};
-use crate::{
-    CheckpointEpisode, CollectionTarget, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
-    invalid_page,
-};
+use super::{DiagnosticCommit, DiagnosticRevision, FocusResult, FocusedEpisode, RevisionEpisode};
+use crate::{CollectionTarget, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef, invalid_page};
 use culprit_model::Result;
 
 /// Only a positive plan carries a verified focus. Preserve the reason for an unavailable
@@ -26,41 +23,42 @@ impl<Focus> FocusPlan<Focus> {
     }
 }
 
-pub trait FocusIntent<Episode> {
-    fn accepts_episode(&self, episode: &Episode) -> bool;
+pub trait FocusIntent: serde::Serialize {
+    type Episode;
+    fn is_valid(&self) -> bool;
+    fn accepts_episode(&self, episode: &Self::Episode) -> bool;
     fn shared_owner(&self) -> Option<&DiagnosticEvidenceRef>;
 }
 
-pub struct FocusedCheckpoint<'a, Episode, Intent> {
+pub struct FocusedCheckpoint<'a, Episode: RevisionEpisode> {
     previous: &'a DiagnosticCheckpoint<Episode>,
     input: &'a DiagnosticCaptureRef,
     analyzed_at: &'a str,
-    intent: Option<&'a Intent>,
+    intent: Option<&'a Episode::Intent>,
 }
 
-impl<'a, Episode: CheckpointEpisode + Clone, Intent: FocusIntent<Episode>> FocusedCheckpoint<'a, Episode, Intent> {
+impl<'a, Episode: RevisionEpisode + Clone> FocusedCheckpoint<'a, Episode> {
     pub fn admit(
         previous: &'a DiagnosticCheckpoint<Episode>,
         input: &'a DiagnosticCaptureRef,
         logical_owner: &CollectionTarget,
         analyzed_at: &'a str,
-        intent: Option<&'a Intent>,
+        intent: Option<&'a Episode::Intent>,
     ) -> Result<Self> {
         DiagnosticCheckpoint::check_observation(Some(previous), logical_owner, input, analyzed_at)?;
         Ok(Self { previous, input, analyzed_at, intent })
     }
 
-    pub fn apply<'r, Event, Report>(
+    pub fn apply<'r, Report>(
         self,
         originals: impl IntoIterator<Item = &'r DiagnosticEvidenceRef>,
         eligible: impl Fn(&Episode) -> bool,
         analyze: impl Fn(&Episode) -> Result<FocusResult<Report>>,
-    ) -> Result<DiagnosticCommit<Episode, Event>>
+    ) -> Result<DiagnosticCommit<Episode, Episode::Intent>>
     where
         'a: 'r,
-        Episode: RevisionEpisode<Event> + FocusedEpisode,
+        Episode: FocusedEpisode,
         Episode::Report: From<Report>,
-        Event: RevisionEvent<Episode>,
     {
         let mut inputs = originals.into_iter().take(Episode::MAX_INPUTS.saturating_add(1)).collect::<Vec<_>>();
         if inputs.len() > Episode::MAX_INPUTS {

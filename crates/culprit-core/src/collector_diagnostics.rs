@@ -11,7 +11,7 @@ use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_dige
 use std::collections::BTreeMap;
 
 pub type DiagnosticUpdate =
-    culprit_protocol::collector_diagnostics::DiagnosticUpdate<DiagnosticEpisode, DiagnosticInvestigationEvent>;
+    culprit_protocol::collector_diagnostics::DiagnosticUpdate<DiagnosticEpisode, DiagnosticInvestigationIntent>;
 
 pub struct DiagnosticAnalysisInput<'a> {
     /// Authenticated by the storage owner for observations tied to an earlier activity frame.

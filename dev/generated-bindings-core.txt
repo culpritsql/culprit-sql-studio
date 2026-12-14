@@ -31,11 +31,9 @@ CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
 DeclaredSample.ts
 DefinitionCoverage.ts
-DiagnosticAnalysisIssue.ts DiagnosticAttemptReceipt.ts
 DiagnosticCaptureRef.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticFocus.ts
-DiagnosticInvestigationEvent.ts
-DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts DiagnosticInvestigationOutcome.ts
+DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts
 DiagnosticOriginalCondition.ts
 DiagnosticReport.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
 DistributionPopulation.ts
