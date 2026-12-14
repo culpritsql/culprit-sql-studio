@@ -279,6 +279,7 @@ impl<'a, T> CapturedRows<'a, T> {
             let (origin, row) = T::read(original.source(), &record.record).ok_or_else(|| locate_error!(invalid()))?;
             Ok((key(position, origin, receipt), row))
         })
+        .map_err(reports::invalid_receipt)
     }
 
     /// Select the declared dataset before replay. The reconstruction validates the full native
