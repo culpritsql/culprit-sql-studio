@@ -543,16 +543,17 @@ pub struct CapabilityProfile {
 
 /// Recorded facts that can affect whether validation helps the planner.
 #[derive(Clone, Copy)]
-pub struct ConstraintContext {
+pub struct ConstraintContext<'a> {
     pub inheritance_child: bool,
-    pub exclusion_on: bool,
+    pub planner_value: Option<&'a str>,
 }
 
 /// Native wording for a supported constraint check. The browser only needs the validation semantics.
 pub struct ConstraintGuidance {
     pub title: CatalogKey<'static>,
     pub title_many: CatalogKey<'static>,
-    pub summary: fn(ConstraintContext) -> CatalogKey<'static>,
+    pub server_planner_setting: Option<&'static str>,
+    pub summary: fn(ConstraintContext<'_>) -> CatalogKey<'static>,
     pub fix: CatalogKey<'static>,
     pub cost: CatalogKey<'static>,
 }
