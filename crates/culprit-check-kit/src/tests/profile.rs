@@ -322,6 +322,7 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
         wait_sampling: None,
         signal_scope: |_, _| MeasurementScope::Database,
         native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+            signal_rules: &[],
             constraints: None,
             scoped_signal_label: |_, _| None,
             storage_file_label: |_, _, _| unreachable!(),

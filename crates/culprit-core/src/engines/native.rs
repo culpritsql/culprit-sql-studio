@@ -70,11 +70,6 @@ pub trait NativeEngineSpec: Send + Sync {
     ) {
     }
 
-    /// Engine-declared pressure signal normalization rules.
-    fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
-        &[]
-    }
-
     /// Engine-declared message key (`since`, `key`) explaining why an unread index backing a foreign
     /// key cannot be dropped when the storage engine requires a backing index.
     fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {

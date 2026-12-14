@@ -470,6 +470,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     signal_scope,
     #[cfg(feature = "native-profile")]
     native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        signal_rules: super::signal_rules::SIGNAL_RULES,
         constraints: None,
         scoped_signal_label,
         storage_file_label: storage_file_name,

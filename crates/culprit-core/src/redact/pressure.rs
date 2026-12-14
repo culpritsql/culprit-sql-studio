@@ -13,11 +13,7 @@ fn redact_health(signal: &mut Signal, profile: &Profile) {
     // Source arguments may contain arbitrary text. Only a declared engine explanation is
     // suitable for publication, even when acquisition has not rendered a display string yet.
     if signal.healthy_message.take().is_some() || signal.healthy.as_ref().is_some_and(|text| !text.is_empty()) {
-        let explanation = crate::engines::native_spec_for_id(profile.id)
-            .signal_rules()
-            .iter()
-            .find(|rule| rule.key == signal.key)
-            .and_then(|rule| rule.explain);
+        let explanation = profile.signal_rule(&signal.key).and_then(|rule| rule.explain);
         signal.healthy = Some(explanation.map_or_else(|| "…".into(), |key| culprit_model::i18n::t(key, &[])));
     }
 }
@@ -64,6 +60,27 @@ mod tests {
         waits::SignalScope,
     };
     use culprit_model::{REDACTED_PLACEHOLDER, SensitiveKind, StampLookup};
+
+    #[test]
+    fn restored_connection_context_uses_only_the_recorded_engines_declared_meaning() {
+        use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
+        let roster = culprit_portable_roster::builtin_roster();
+        for owner in roster.engines() {
+            let supports_connections = [MSSQL, POSTGRES, MYSQL, YUGABYTE].contains(&owner.id());
+            for (key, explanation) in [
+                (signal_id::NEW_CONNECTIONS, culprit_model::t!("health.explain.new_connections")),
+                (signal_id::SESSION_LENGTH, culprit_model::t!("health.explain.session_length")),
+                (signal_id::SESSIONS_ABANDONED, culprit_model::t!("health.explain.sessions_abandoned")),
+            ] {
+                let mut signal = Signal::new(key, "Count", 4.0, SignalUnit::Count, SignalScope::Sampled)
+                    .with_context("Private reading".into());
+                super::redact_pressure_signal(&mut signal, owner.spec(), &StampLookup::unstamped());
+                assert!(signal.healthy_message.is_none());
+                let expected = if supports_connections { explanation.as_str() } else { "…" };
+                assert_eq!(signal.healthy.as_deref(), Some(expected), "{} {key}", owner.id());
+            }
+        }
+    }
 
     #[test]
     fn published_signal_scope_and_explanation_are_derived_from_the_owner() {

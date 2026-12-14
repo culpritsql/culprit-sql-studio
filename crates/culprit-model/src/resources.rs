@@ -283,16 +283,33 @@ pub struct SignalRule {
     pub explain: Option<crate::i18n::CatalogKey<'static>>,
     /// Localized base label overriding `signal.label_message` before server-scope wrapping.
     pub label: Option<crate::i18n::CatalogKey<'static>>,
-    /// Drop this signal when shared-instance counters are excluded (e.g. single-database managed tiers).
-    pub shared_instance_only: bool,
+    /// A platform on which this source cannot identify the admitted measurement.
+    pub unavailable_on: Option<crate::platform::Platform>,
     /// When `SignalScope::Now` and `value > 0.0`, grade as `Watch` with `health.queue_now`.
     pub watch_nonzero_now: bool,
 }
 
 impl SignalRule {
-    pub const fn explain(key: &'static str, explain: crate::i18n::CatalogKey<'static>) -> Self {
-        Self { key, explain: Some(explain), label: None, shared_instance_only: false, watch_nonzero_now: false }
+    pub const fn new(key: &'static str) -> Self {
+        Self { key, explain: None, label: None, unavailable_on: None, watch_nonzero_now: false }
     }
+
+    pub const fn explain(key: &'static str, explain: crate::i18n::CatalogKey<'static>) -> Self {
+        Self { explain: Some(explain), ..Self::new(key) }
+    }
+}
+
+/// Shared meanings are available only to the engine profiles that declare these readings.
+#[cfg(feature = "native-profile")]
+impl SignalRule {
+    pub const DEADLOCKS: Self = Self::explain(signal_id::DEADLOCKS, crate::catalog_key!("health.explain.deadlocks"));
+    pub const NEW_CONNECTIONS: Self =
+        Self::explain(signal_id::NEW_CONNECTIONS, crate::catalog_key!("health.explain.new_connections"));
+    pub const SESSION_LENGTH: Self =
+        Self::explain(signal_id::SESSION_LENGTH, crate::catalog_key!("health.explain.session_length"));
+    pub const SESSIONS_ABANDONED: Self =
+        Self::explain(signal_id::SESSIONS_ABANDONED, crate::catalog_key!("health.explain.sessions_abandoned"));
+    pub const OLDEST_TRANSACTION: Self = Self::new(signal_id::OLDEST_TRANSACTION);
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

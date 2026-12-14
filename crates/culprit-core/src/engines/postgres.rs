@@ -97,10 +97,6 @@ impl NativeEngineSpec for Postgres {
         }
     }
 
-    fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
-        portable::SIGNAL_RULES
-    }
-
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_check_kit::evidence::requirements::EvidencePolicy {
             settings_sources: &[culprit_postgres_knowledge::scan_sources::ADVICE_SETTINGS.name],

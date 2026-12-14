@@ -549,6 +549,7 @@ pub struct ConstraintGuidance {
 }
 
 pub struct NativeReadingPresentation {
+    pub signal_rules: &'static [crate::resources::SignalRule],
     pub constraints: Option<&'static ConstraintGuidance>,
     pub scoped_signal_label: fn(&str, crate::SignalScope) -> Option<crate::i18n::Message>,
     pub storage_file_label: fn(crate::FileKind, Option<&str>, &str) -> String,
@@ -1442,6 +1443,11 @@ impl Profile {
 
     pub fn signal_scope(&self, server: ServerPolicyInput<'_>, key: &str) -> crate::MeasurementScope {
         (self.reporting.signal_scope)(server, key)
+    }
+
+    #[cfg(feature = "native-profile")]
+    pub fn signal_rule(&self, key: &str) -> Option<&'static crate::resources::SignalRule> {
+        self.reporting.native_readings?.signal_rules.iter().find(|rule| rule.key == key)
     }
 
     #[cfg(feature = "native-profile")]

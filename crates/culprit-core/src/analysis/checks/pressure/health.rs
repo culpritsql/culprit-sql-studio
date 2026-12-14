@@ -6,24 +6,14 @@ use crate::SnapshotDraft as Snapshot;
 
 /// Queue and cleanup grades use the final findings, including their amount, scope and confidence rules. A tile
 /// cannot independently escalate a one-off queue or a harmless transaction just because it crossed a raw threshold.
-pub(crate) fn grade_findings(snapshot: &mut Snapshot, findings: &[Finding]) {
-    let checks = super::graded_declarations();
-    grade_findings_with(snapshot, findings, &checks);
-}
-
-pub(crate) fn grade_findings_with(
-    snapshot: &mut Snapshot,
-    findings: &[Finding],
-    checks: &[&culprit_check_kit::CheckDecl],
-) {
+pub(crate) fn grade_findings(snapshot: &mut Snapshot, findings: &[Finding], access: EngineAccess) {
     let Some(pressure) = snapshot.pressure.as_mut() else { return };
-    culprit_checks::health::grade_signals(&mut pressure.signals, checks, |check| {
-        findings
-            .iter()
-            .filter(|finding| finding.check == check.as_str() && finding.is_actionable())
-            .map(|finding| (finding.severity, finding.title.as_str()))
-            .collect()
-    });
+    culprit_checks::health::grade_signals(
+        access.resolved(),
+        &mut pressure.signals,
+        &super::graded_declarations(),
+        findings.iter().map(|finding| &finding.base),
+    );
 }
 
 #[cfg(test)]
@@ -33,8 +23,6 @@ pub(super) fn grade_on_evidence(snapshot: &mut Snapshot) {
 }
 
 pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess) {
-    let profile = access.profile();
-    let azure = snapshot.server.on(culprit_model::platform::Platform::AzureSqlDatabase);
     let selected = snapshot.options.as_ref().map(|o| o.window_in_minutes());
     let owner = crate::native_spec(access.resolved());
     culprit_checks::health::select_measurements(
@@ -45,19 +33,11 @@ pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess
     );
     if let Some(p) = snapshot.pressure.as_mut() {
         let uptime_hours = p.uptime_hours;
-        let signal_rules = [
-            owner.signal_rules(),
-            culprit_mssql_portable::SIGNAL_RULES,
-            culprit_postgres_portable::SIGNAL_RULES,
-            culprit_mysql_portable::SIGNAL_RULES,
-        ];
         culprit_checks::health::normalize_pressure_signals(
             &mut p.signals,
             uptime_hours,
             &snapshot.server,
-            profile,
-            azure,
-            &signal_rules,
+            access.resolved(),
         );
     }
     owner.refresh_resource_signals(&snapshot.resources, &snapshot.taken_at, selected, &mut snapshot.pressure);
@@ -65,11 +45,16 @@ pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess
 
 #[cfg(test)]
 mod tests {
-    use super::{grade_findings, grade_on_evidence};
+    use super::grade_on_evidence;
     use crate::{Pressure, ResourceSample, SnapshotDraft as Snapshot};
     use culprit_check_kit::settings::parse_epoch_seconds;
     use culprit_model::resources::{Signal, SignalStatus, SignalUnit};
     use culprit_model::{Severity, SignalScope, format, t};
+
+    fn grade_findings(snapshot: &mut Snapshot, findings: &[crate::Finding]) {
+        let owner = crate::analysis::test_engine_access(snapshot);
+        super::grade_findings(snapshot, findings, owner);
+    }
 
     #[test]
     fn foreign_health_keys_cannot_replace_the_recorded_label_or_supplier_context() {
@@ -93,6 +78,26 @@ mod tests {
             assert_eq!(reading.status, SignalStatus::Info);
             assert_eq!(reading.value, 17.0);
         }
+    }
+
+    #[test]
+    fn native_connection_rates_keep_database_scope_but_instance_only_counters_are_removed() {
+        use culprit_model::resources::signal_id;
+        let signal =
+            Signal::new(signal_id::NEW_CONNECTIONS, "Connections", 5.0, SignalUnit::Count, SignalScope::Sampled);
+        let mut pg = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+        pg.pressure.get_or_insert_with(Pressure::default).signals = vec![signal.clone()];
+        grade_on_evidence(&mut pg);
+        let restored = &pg.pressure.as_ref().unwrap().signals[0];
+        assert_eq!(restored.measurement_scope, Some(culprit_model::MeasurementScope::Database));
+        assert_eq!(restored.healthy, Some(t!("health.explain.new_connections")));
+
+        let mut managed = azure(|_| 1.0);
+        managed.pressure.get_or_insert_with(Pressure::default).signals = vec![signal];
+        grade_on_evidence(&mut managed);
+        assert!(
+            managed.pressure.as_ref().unwrap().signals.iter().all(|reading| reading.key != signal_id::NEW_CONNECTIONS)
+        );
     }
 
     #[test]
@@ -129,7 +134,7 @@ mod tests {
 
     #[test]
     fn cumulative_counters_cannot_borrow_an_unrelated_age_or_a_current_queue_verdict() {
-        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         let signal = |key, scope| Signal {
             measurement_scope: Some(culprit_model::MeasurementScope::Database),
             ..Signal::new(key, key, 5.0, SignalUnit::Count, scope).graded("test threshold", 1.0, 2.0, true)
@@ -478,6 +483,42 @@ mod tests {
         assert!(cpu.healthy.as_ref().unwrap().contains("60 minutes of resource samples available"));
     }
 
+    /// The wording matrix exercises every counter at each display scope. The original owner
+    /// records that scope and label first. Give each additional example to an actual supplier
+    /// of that counter, preserving the recorded scope exactly as on a restored reading.
+    fn evaluate_scope_examples(snapshot: &mut Snapshot, evaluate: fn(&mut Snapshot)) {
+        let source = crate::analysis::test_engine_access(snapshot).profile();
+        evaluate(snapshot);
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut suppliers = std::collections::HashMap::new();
+        let pressure = snapshot.pressure.as_mut().unwrap();
+        let uptime = pressure.uptime_hours;
+        for signal in &mut pressure.signals {
+            if source.signal_rule(&signal.key).is_some()
+                || signal.key == culprit_model::resources::signal_id::CONNECTIONS
+            {
+                continue;
+            }
+            let owner = roster
+                .engines()
+                .find(|owner| owner.spec().signal_rule(&signal.key).is_some())
+                .unwrap_or_else(|| panic!("no supplier for {:?}", signal.key));
+            let registered = suppliers.entry(owner.id()).or_insert_with(|| {
+                let mut sample = crate::analysis::waits::snapshot_with(owner.id());
+                sample.resources.clear();
+                sample
+            });
+            assert!(signal.measurement_scope.is_some());
+            let readings = registered.pressure.get_or_insert_with(Pressure::default);
+            readings.uptime_hours = uptime;
+            readings.signals = vec![signal.clone()];
+            evaluate(registered);
+            let evaluated = &mut registered.pressure.as_mut().unwrap().signals;
+            assert_eq!(evaluated.len(), 1);
+            *signal = evaluated.pop().unwrap();
+        }
+    }
+
     #[test]
     fn historical_ratios_sizes_and_peaks_are_context_even_after_a_long_uptime() {
         for engine in [
@@ -522,7 +563,7 @@ mod tests {
                 },
                 ..Default::default()
             });
-            grade_on_evidence(&mut s);
+            evaluate_scope_examples(&mut s, grade_on_evidence);
             assert!(s.pressure.unwrap().signals.iter().all(|s| s.status == SignalStatus::Info), "{engine}");
         }
     }
@@ -607,7 +648,7 @@ mod tests {
                 },
                 ..Default::default()
             });
-            grade_on_evidence(&mut s);
+            evaluate_scope_examples(&mut s, grade_on_evidence);
             out.push(format!("{label}:\n{}", told(&s)));
             // A queue empty when the scan ran, and a cleanup holder no finding is about.
             for sig in &mut s.pressure.as_mut().unwrap().signals {
@@ -615,7 +656,7 @@ mod tests {
                     sig.value = 0.0;
                 }
             }
-            grade_findings(&mut s, &[]);
+            evaluate_scope_examples(&mut s, |s| grade_findings(s, &[]));
             out.push(format!("{label}, graded on no findings:\n{}", told(&s)));
         }
         // Azure SQL Database's resource samples: sustained, measured, sparse, and without a selected window.
