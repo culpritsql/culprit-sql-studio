@@ -1,7 +1,10 @@
 //! Existing native interpreters own qualification and wording; this adapter only selects their exact original.
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
-use crate::retained_synthesis::operational_reports::SingleSource;
+use crate::retained_synthesis::{activity, operational_reports::SingleSource};
+use crate::telemetry::{NativeDiagnosticReport, ProviderIncident};
+use culprit_checks::views::retained_failures::FailurePoint;
+use culprit_protocol::DeadlockEvent;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 mod job_history;
@@ -11,7 +14,7 @@ use super::{
     DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport,
     DiagnosticSignal, ResolvedEngine, Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
-use crate::retained_synthesis::collected_evidence::native_operations::declared_meaning;
+use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
 use culprit_evidence::original_projection::{OriginalProjection, admit_originals_in};
 use culprit_model::locate_error;
 use culprit_model::plan::DefinitionPayload;
@@ -33,9 +36,28 @@ pub struct IncidentExplanations<'a> {
 }
 
 struct SelectedReport<'a, 'r> {
-    report: &'r DiagnosticReport,
+    input: ReportInput<'a, 'r>,
     original: &'a dyn OriginalProjection<NativeProjection>,
     position: usize,
+}
+
+/// Only a selected input crosses roster admission. Native interpretation cannot
+/// accidentally switch to a different dataset or reselect another row afterwards.
+enum ReportInput<'a, 'r> {
+    Blocking(activity::Activity<'a>),
+    CurrentRequest,
+    Native(&'r NativeDiagnosticReport),
+    Provider(&'r ProviderIncident),
+    Original(OriginalObservation<'a>),
+}
+
+enum OriginalObservation<'a> {
+    Deadlock(&'a DeadlockEvent),
+    Cleanup,
+    Failure(FailurePoint<'a>),
+    Operational(&'static dyn OperationalProjection),
+    Native(mssql::IncidentSample<'a>),
+    Unavailable,
 }
 
 impl<'a> IncidentExplanations<'a> {
@@ -72,26 +94,27 @@ impl<'a> IncidentExplanations<'a> {
     fn select_report<'r>(&self, episode: &'r DiagnosticEpisode) -> Result<Option<SelectedReport<'a, 'r>>> {
         let Some(report) = &episode.report else { return Ok(None) };
         let Some((original, position)) = self.originals.resolve(report.evidence())? else { return Ok(None) };
-        match report {
-            DiagnosticReport::Blocking { .. } => culprit_core::analysis::focused_blocking::validate(
-                original.source(),
-                &super::queries::activity_rows(original)?,
-                original.is_read_complete(),
-            )?,
-            DiagnosticReport::OriginalObservation { .. }
-                if !matches!(
-                    episode.signal,
-                    DiagnosticSignal::OriginalObservation {
-                        condition: DiagnosticOriginalCondition::Provider { .. },
-                        ..
-                    }
-                ) =>
-            {
-                qualify_original_observation(original, position)?
+        let input = match report {
+            DiagnosticReport::Blocking { .. } => {
+                let activity = activity::recorded(original)?;
+                culprit_core::analysis::focused_blocking::validate(
+                    activity.source(),
+                    &activity.rows(),
+                    activity.is_read_complete(),
+                )?;
+                ReportInput::Blocking(activity)
             }
-            _ => {}
-        }
-        Ok(Some(SelectedReport { report, original, position }))
+            DiagnosticReport::CurrentRequestWork { .. } => ReportInput::CurrentRequest,
+            DiagnosticReport::Native(report) => ReportInput::Native(report),
+            DiagnosticReport::OriginalObservation { .. } => match &episode.signal {
+                DiagnosticSignal::OriginalObservation {
+                    condition: DiagnosticOriginalCondition::Provider { incident },
+                    ..
+                } => ReportInput::Provider(incident),
+                _ => ReportInput::Original(OriginalObservation::select(original, position)?),
+            },
+        };
+        Ok(Some(SelectedReport { input, original, position }))
     }
 
     fn explain(
@@ -122,43 +145,36 @@ fn from_report<'a>(
     jobs: &job_history::JobHistory<'a>,
     roster: &Roster,
 ) -> Result<Explanation> {
-    let SelectedReport { report, original, position } = selected;
+    let SelectedReport { original, position, .. } = selected;
     let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
-    match report {
-        DiagnosticReport::Blocking { .. } => blocking_impl(original, engine),
-        DiagnosticReport::CurrentRequestWork { .. } => {
-            current_work(original, position, engine.owner(), engine.roster())
-        }
-        DiagnosticReport::OriginalObservation { .. } => {
-            if let DiagnosticSignal::OriginalObservation {
-                condition: DiagnosticOriginalCondition::Provider { incident },
-                ..
-            } = &episode.signal
+    match selected.input {
+        ReportInput::Blocking(activity) => blocking_impl(&activity, engine),
+        ReportInput::CurrentRequest => current_work(original, position, engine.owner(), engine.roster()),
+        ReportInput::Native(report) => selected.explain_native(report, engine),
+        ReportInput::Original(observation) => observation.explain(original, position, engine),
+        ReportInput::Provider(incident) => {
+            let native = incident.native();
+            let mut explanation = Explanation::from_messages(
+                native.title(),
+                native.next_step(episode.lifecycle),
+                native.verification(),
+            );
+            if let Some(detail) =
+                incident.describe_original(original.source(), &original.records()[position].row().record)
             {
-                let native = incident.native();
-                let mut explanation = Explanation::from_messages(
-                    native.title(),
-                    native.next_step(episode.lifecycle),
-                    native.verification(),
-                );
-                if let Some(detail) =
-                    incident.describe_original(original.source(), &original.records()[position].row().record)
+                explanation.append_mechanism_message(detail.explanation);
+                if episode.lifecycle != DiagnosticLifecycle::Resolved
+                    && let Some(action) = detail.investigation
                 {
-                    explanation.append_mechanism_message(detail.explanation);
-                    if episode.lifecycle != DiagnosticLifecycle::Resolved
-                        && let Some(action) = detail.investigation
-                    {
-                        explanation.action = Some(action);
-                    }
+                    explanation.action = Some(action);
                 }
-                jobs.annotate(original, position, &mut explanation)?;
-                return Ok(explanation);
             }
-            original_observation_impl(original, position, engine)
+            jobs.annotate(original, position, &mut explanation)?;
+            Ok(explanation)
         }
-        DiagnosticReport::Native(report) => selected.explain_native(report, engine),
     }
 }
+
 fn operational_point(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
@@ -192,16 +208,13 @@ pub fn blocking_in(original: &dyn OriginalProjection<NativeProjection>, roster: 
         original.records().iter().map(|record| record.row()),
         roster,
     )?;
-    blocking_impl(original, RetainedAccess::resolve(roster, source.target.engine())?)
+    let engine = RetainedAccess::resolve(roster, source.target.engine())?;
+    blocking_impl(&activity::recorded(original)?, engine)
 }
 
-fn blocking_impl(
-    original: &dyn OriginalProjection<NativeProjection>,
-    engine: RetainedAccess<'_>,
-) -> Result<Explanation> {
-    let source = original.source();
-    let activity = crate::retained_synthesis::activity::recorded(original)?;
-    let (report, frame) = crate::retained_synthesis::activity::blocking(&activity, engine.roster())?;
+fn blocking_impl(activity: &activity::Activity<'_>, engine: RetainedAccess<'_>) -> Result<Explanation> {
+    let source = activity.source();
+    let (report, frame) = activity::blocking(activity, engine.roster())?;
     let (_, result) = source.observation.focused_blocking_result().ok_or_else(|| locate_error!(invalid()))?;
     let closure = culprit_checks::views::focused_blocking::FocusedClosure { frame: &frame, result };
     let owner = engine.owner();
@@ -215,87 +228,93 @@ pub fn original_observation_in(
     position: usize,
     roster: &Roster,
 ) -> Result<Explanation> {
-    qualify_original_observation(original, position)?;
+    let observation = OriginalObservation::select(original, position)?;
     let source = original.source();
-    let records = || original.records().iter().map(|row| row.row());
-    culprit_evidence::original_projection::admit_records_in(source, records(), roster)?;
-    original_observation_impl(original, position, RetainedAccess::resolve(roster, source.target.engine())?)
+    culprit_evidence::original_projection::admit_records_in(
+        source,
+        original.records().iter().map(|row| row.row()),
+        roster,
+    )?;
+    observation.explain(original, position, RetainedAccess::resolve(roster, source.target.engine())?)
 }
 
-fn qualify_original_observation(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<()> {
-    let source = original.source();
-    let records = original.records();
-    let record = &records.get(position).ok_or_else(|| locate_error!(invalid()))?.row().record;
-    if source.observation.events().is_some() && !matches!(record, TelemetryRecord::Deadlock(_)) {
-        return Err(locate_error!(invalid()));
-    }
-    if let Some(header) = source.observation.snapshot() {
-        let valid = match header.dataset {
-            SnapshotDataset::Cleanup => matches!(
-                record.operational().and_then(|row| row.body.cleanup_observation()),
-                Some(crate::facts::CleanupObservation::Horizon(_))
-            ),
-            SnapshotDataset::NativeFailures => records.iter().all(|row| {
-                row.row()
-                    .record
-                    .operational()
-                    .and_then(|point| point.body.engine_fact())
-                    .and_then(EngineFact::retained_failure_point)
-                    .is_some()
-            }),
-            SnapshotDataset::Operational => {
-                declared_meaning(source)?.is_none_or(|meaning| meaning.accepts_original(source, record))
+impl<'a> OriginalObservation<'a> {
+    fn select(original: &'a dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Self> {
+        let source = original.source();
+        let records = original.records();
+        let record = &records.get(position).ok_or_else(|| locate_error!(invalid()))?.row().record;
+        let selected = if source.observation.events().is_some() {
+            let TelemetryRecord::Deadlock(event) = record else { return Err(locate_error!(invalid())) };
+            Self::Deadlock(event)
+        } else {
+            match source.observation.snapshot().map(|header| header.dataset) {
+                Some(SnapshotDataset::Cleanup) => {
+                    match record.operational().and_then(|row| row.body.cleanup_observation()) {
+                        Some(crate::facts::CleanupObservation::Horizon(_)) => Self::Cleanup,
+                        _ => return Err(locate_error!(invalid())),
+                    }
+                }
+                Some(SnapshotDataset::NativeFailures) => Self::Failure(failure_point(original, position)?),
+                Some(SnapshotDataset::Operational) => match declared_meaning(source)? {
+                    Some(owner) if owner.accepts_original(source, record) => Self::Operational(owner),
+                    Some(_) => return Err(locate_error!(invalid())),
+                    None => Self::Unavailable,
+                },
+                Some(SnapshotDataset::Native(dataset)) => Self::Native(dataset.incident_sample(record.operational())?),
+                _ => Self::Unavailable,
             }
-            SnapshotDataset::Native(dataset) => {
-                dataset.incident_sample(record.operational())?;
-                true
-            }
-            _ => true,
         };
-        if !valid {
-            return Err(locate_error!(invalid()));
+        culprit_evidence::original_projection::validate_native_records(source, records.iter().map(|row| row.row()))?;
+        Ok(selected)
+    }
+
+    fn explain(
+        self,
+        original: &dyn OriginalProjection<NativeProjection>,
+        position: usize,
+        engine: RetainedAccess<'_>,
+    ) -> Result<Explanation> {
+        match self {
+            Self::Deadlock(event) => deadlock_observation(original, position, event, engine),
+            Self::Cleanup => {
+                let report = crate::retained_synthesis::collected_resources::cleanup::from_original(original)?;
+                culprit_evidence::original_projection::cleanup::incident(original, position, report)
+            }
+            Self::Failure(point) => {
+                let report = crate::retained_synthesis::collected_resources::native_failures_from_original(original)?;
+                failure_observation(original, position, point, report)
+            }
+            Self::Operational(owner) => Ok(owner.explain_original(original, position)?.unwrap_or_default()),
+            Self::Native(sample) => sample.explain(original, position, engine),
+            Self::Unavailable => Ok(Explanation::default()),
         }
     }
-    culprit_evidence::original_projection::validate_native_records(source, records.iter().map(|row| row.row()))
 }
 
-fn original_observation_impl(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-    engine: RetainedAccess<'_>,
-) -> Result<Explanation> {
-    if original.source().observation.events().is_some() {
-        return deadlock_observation(original, position, engine);
-    }
-    let Some(header) = original.source().observation.snapshot() else { return Ok(Explanation::default()) };
-    match header.dataset {
-        SnapshotDataset::Native(dataset) => {
-            let selected = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
-            dataset.incident_sample(selected.row().record.operational())?.explain(original, position, engine)
+/// A selected failure is meaningful only in an original made entirely of failure points.
+fn failure_point(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<FailurePoint<'_>> {
+    let mut selected = None;
+    for (index, row) in original.records().iter().enumerate() {
+        let point = row
+            .row()
+            .record
+            .operational()
+            .and_then(|point| point.body.engine_fact())
+            .and_then(EngineFact::retained_failure_point)
+            .ok_or_else(|| locate_error!(invalid()))?;
+        if index == position {
+            selected = Some(point);
         }
-        SnapshotDataset::Cleanup => {
-            let report = crate::retained_synthesis::collected_resources::cleanup::from_original(original)?;
-            culprit_evidence::original_projection::cleanup::incident(original, position, report)
-        }
-        SnapshotDataset::NativeFailures => native_failure_observation(original, position),
-        SnapshotDataset::Operational => match declared_meaning(original.source())? {
-            Some(meaning) => Ok(meaning.explain_original(original, position)?.unwrap_or_default()),
-            None => Ok(Explanation::default()),
-        },
-        _ => Ok(Explanation::default()),
     }
+    selected.ok_or_else(|| locate_error!(invalid()))
 }
 
 fn deadlock_observation(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
+    event: &DeadlockEvent,
     engine: RetainedAccess<'_>,
 ) -> Result<Explanation> {
-    let TelemetryRecord::Deadlock(event) =
-        &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record
-    else {
-        return Err(locate_error!(invalid()));
-    };
     let graph = crate::deadlock::retained(original.source(), engine.owner())?.graph(event)?;
     let incident = culprit_checks::deadlocks::incident::retained(graph, engine.owner())?;
     let reference = original.reference(position)?;
@@ -313,25 +332,10 @@ fn deadlock_observation(
     Ok(explanation)
 }
 
-fn native_failure_observation(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-) -> Result<Explanation> {
-    let point = original
-        .records()
-        .get(position)
-        .and_then(|row| row.row().record.operational())
-        .and_then(|point| point.body.engine_fact())
-        .and_then(EngineFact::retained_failure_point)
-        .ok_or_else(|| locate_error!(invalid()))?;
-    let report = crate::retained_synthesis::collected_resources::native_failures_from_original(original)?;
-    failure_observation(original, position, point, report)
-}
-
 fn failure_observation(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
-    point: culprit_checks::views::retained_failures::FailurePoint<'_>,
+    point: FailurePoint<'_>,
     report: crate::RetainedFailureReport,
 ) -> Result<Explanation> {
     point.incident(report).try_map_queries(|action| {

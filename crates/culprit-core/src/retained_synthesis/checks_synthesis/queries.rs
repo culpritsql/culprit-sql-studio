@@ -1,13 +1,8 @@
-use super::{
-    ActivityFrameRow, DerivedIncidentQuery, DerivedQueryIdentity, FindingContext, Result, TelemetryRecord, invalid,
-};
+use super::{DerivedIncidentQuery, DerivedQueryIdentity, FindingContext, Result, TelemetryRecord, invalid};
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::StatementCounterEvidence as _;
 use culprit_evidence::original_projection::{
-    OriginalProjection,
-    analysis::AnalysisBudget,
-    finding::FindingEvidence,
-    references::{reference_at, verified_range},
+    OriginalProjection, analysis::AnalysisBudget, finding::FindingEvidence, references::reference_at,
     window::history::index::HistoryInput,
 };
 use culprit_model::locate_error;
@@ -51,26 +46,6 @@ pub(super) fn findings(
     // A verified, empty query history is still an evaluated capture.
     context.evaluated = true;
     Ok(())
-}
-
-/// A diagnostic receipt proves one payload. Only the original stream proves that
-/// waiter and owner came from distinct, in-range positions of the same capture.
-pub(super) fn activity_rows(original: &dyn OriginalProjection<NativeProjection>) -> Result<Vec<ActivityFrameRow<'_>>> {
-    let snapshot = original.source().observation.activity().ok_or_else(|| locate_error!(invalid()))?;
-    if original.captured_rows(culprit_protocol::TelemetryStream::ActivityObservations) != Some(snapshot.observations) {
-        return Err(locate_error!(invalid()));
-    }
-    verified_range::<NativeRange>(original)?;
-    original
-        .records()
-        .iter()
-        .map(|record| {
-            let TelemetryRecord::Activity(observation) = &record.row().record else {
-                return Err(locate_error!(invalid()));
-            };
-            Ok(ActivityFrameRow { observation, reference: None })
-        })
-        .collect()
 }
 
 pub fn from_record(
