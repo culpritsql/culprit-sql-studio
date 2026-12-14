@@ -68,7 +68,7 @@ pub(crate) fn average_metrics(snapshot: &Snapshot, q: &QueryStat) -> Vec<Metric>
 /// keeps only runs over long_query_time.
 #[cfg(test)]
 pub(crate) fn time_noun(snapshot: &Snapshot) -> String {
-    t!("queries.time_noun", of = if slow_log_only(snapshot) { "slow_log" } else { "database" })
+    culprit_model::t!("queries.time_noun", of = if slow_log_only(snapshot) { "slow_log" } else { "database" })
 }
 
 #[cfg(test)]

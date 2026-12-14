@@ -366,6 +366,20 @@ fn retained_projection_report(original: &NativeProjection<'_>) -> culprit_model:
 }
 
 #[tokio::test]
+async fn a_local_cleanup_read_without_its_member_cannot_support_a_retained_transaction() {
+    let (mut source, records) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
+    let qualified = seal_operational(source.clone(), records.clone()).await;
+    let report = retained_operational_report(&qualified).unwrap();
+    assert!(report.snapshot.pressure.as_ref().unwrap().oldest_transaction.is_some());
+
+    source.partition = SourcePartition::Target;
+    assert!(source.partition_is_consistent());
+    let unqualified = seal_operational(source, records).await;
+    assert!(crate::collected_resources::cleanup(&unqualified).is_err());
+    assert!(retained_operational_report(&unqualified).is_err());
+}
+
+#[tokio::test]
 async fn retained_cleanup_preserves_the_native_sleeping_writer_without_borrowing_version_store_bytes() {
     use culprit_model::resources::TransactionActivity;
     let (source, records) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
