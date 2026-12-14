@@ -148,15 +148,42 @@ pub(super) fn wait_focus_from(description: &CollectionDescription, page: &PageWa
     }
 }
 
+fn retained_page(
+    source: &CollectionDescription,
+    page: &PageWaitObservation,
+) -> (TelemetryRecord, DiagnosticEvidenceRef) {
+    let roster = culprit_portable_roster::builtin_roster();
+    let capture = CaptureIdentity {
+        observation_id: "controlled-identity-witness-page".into(),
+        revision: Some(CaptureRevision {
+            outbox_id: "controlled-identity-witness".into(),
+            owner_epoch: "1".into(),
+            sequence: "2".into(),
+        }),
+    };
+    let row = culprit_core::Observation::sample(
+        page.source.clone(),
+        page.key().unwrap(),
+        culprit_core::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::PageWait(Box::new(page.clone())))),
+    );
+    let exported = ExportedRecord::new_in(
+        source,
+        &capture,
+        TelemetryRecord::Operational(row),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
+    let reference =
+        DiagnosticEvidenceRef::from_export(source, &digest(b"controlled identity-witness page manifest"), &exported, 0)
+            .unwrap();
+    (exported.record, reference)
+}
+
 pub(super) async fn holder_focus() -> PageTaskHolderFocus {
     let (description, pages) = capture_page_waits(native::task_replies(vec![native::holder_task_row()])).await;
     let page = &pages[0];
     let waiter = wait_focus_from(&description, page);
-    let mut reference = waiter.participant.parent.clone();
-    reference.capture.observation_id = "original-task-page".into();
-    reference.stream = TelemetryStream::OperationalSamples;
-    reference.batch_id = batch_id(&reference.capture.observation_id, reference.stream).unwrap();
-    reference.native_key = NativeRecordIdentity::Operational { source: page.source.clone(), key: page.key().unwrap() };
+    let (_, reference) = retained_page(&description, page);
     let focus = PageTaskHolderFocus {
         participant: waiter.participant,
         page: reference,
@@ -180,15 +207,7 @@ pub(super) async fn writer_focus() -> PageWaitWriterFocus {
     parent.native_key = NativeRecordIdentity::Activity(candidate.key.clone());
     parent.record_id = digest(b"original-candidate");
     parent.row_ordinal = 1;
-    let mut reference = waiter.participant().parent.clone();
-    reference.capture.observation_id = "original-page".into();
-    reference.stream = TelemetryStream::OperationalSamples;
-    reference.batch_id = batch_id(&reference.capture.observation_id, reference.stream).unwrap();
-    reference.native_key = NativeRecordIdentity::Operational {
-        source: culprit_mssql_provider::sources::PAGE_WAIT_TARGETS.name.into(),
-        key: page.key().unwrap(),
-    };
-    reference.record_id = digest(b"original-page");
+    let (_, reference) = retained_page(&description, page);
     let focus = PageWaitWriterFocus {
         waiter,
         page: reference,
