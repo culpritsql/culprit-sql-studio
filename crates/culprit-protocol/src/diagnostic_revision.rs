@@ -83,7 +83,7 @@ pub trait RevisionEpisode: crate::CheckpointEpisode + PartialEq + Serialize + Si
     type Signal: RevisionSignal;
     type Report: RevisionReport<Self::Signal>;
     type Focus: crate::source_read::ReadFocus<Self::Answer, Episode = Self>;
-    type Answer: crate::source_read::ReadAnswer;
+    type Answer: crate::source_read::ReadAnswer + PartialEq;
 
     fn from_history(history: HistoryOf<Self>) -> Result<Self>;
     fn history(&self) -> &HistoryOf<Self>;
