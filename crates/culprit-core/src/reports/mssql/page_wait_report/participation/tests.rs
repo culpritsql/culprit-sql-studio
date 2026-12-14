@@ -631,6 +631,35 @@ fn task_recorded_context_uses_the_initial_token_and_full_native_request_generati
 }
 
 #[test]
+fn a_focused_wait_cannot_replace_the_task_captures_declared_activity_receipt() {
+    let fixture = Fixture::new(0);
+    let frame =
+        ActivityFrameEvidence::new(&fixture.source, &borrowed(&fixture.rows, &fixture.references), true).unwrap();
+    let (mut source, _) = paired_task(&fixture);
+    let validate = |source: &CollectionDescription| {
+        PageWaitActivityEvidence::Focused { source, original: &fixture.original, frame: &frame }.validate()
+    };
+    validate(&fixture.page_source()).unwrap();
+    validate(&source).unwrap();
+
+    let SourceObservation::Snapshot {
+        scope:
+            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity: Some(original),
+                ..
+            })),
+        ..
+    } = &mut source.observation
+    else {
+        unreachable!()
+    };
+    original.manifest_sha256 = digest(b"other activity frame");
+    assert!(original.is_valid());
+    assert!(PageWaitActivityEvidence::Tasks { source: &source, frame: &frame }.validate().is_err());
+    assert!(validate(&source).is_err());
+}
+
+#[test]
 fn task_original_frame_requires_the_declared_capture_scope_owner_role_and_ordered_native_clocks() {
     let fixture = Fixture::new(0);
     let frame =
