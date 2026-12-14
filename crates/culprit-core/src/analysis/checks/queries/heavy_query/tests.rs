@@ -74,13 +74,7 @@ fn worded_query(snapshot: &Snapshot, query: &QueryStat) -> Finding {
 }
 
 fn wait_words<'a>(s: &'a Snapshot, q: &QueryStat, profile: &'a culprit_model::Profile) -> WaitWords<'a> {
-    WaitWords::new(
-        profile,
-        profile.server_name(&s.server),
-        super::super::recorded_waits::wait_source_label,
-        s.workload.as_ref(),
-        q,
-    )
+    WaitWords::new(profile, profile.server_name(&s.server), s.workload.as_ref(), q)
 }
 
 fn verify_line(snapshot: &Snapshot, q: &QueryStat, expect: Expect) -> String {

@@ -21,12 +21,12 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Unst
             Some((position, local_plan_owner(snapshot.queries().get(position)?, plans, workload_owner)?))
         })
         .collect();
+    let waits = crate::native_spec(source.engine()).waits();
     UnstableDiagnosis::bind(
         Contributed::new(crate::analysis::portable::scan_origin(source, scan.base()), plan_owners),
         log_lock_waits,
-        super::recorded_waits::wait_source_label,
-        crate::native_spec(source.engine()).waits().local_words,
-        crate::native_spec(source.engine()).waits().history,
+        waits.local_words,
+        waits.history,
     )
 }
 

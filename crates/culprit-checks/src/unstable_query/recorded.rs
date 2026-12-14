@@ -88,7 +88,7 @@ impl Recorded {
         }
     }
 
-    pub fn sentence(&self, server_name: &str, excess: f64, source_label: fn(WaitSource, &str) -> String) -> String {
+    pub fn sentence(&self, server_name: &str, excess: f64) -> String {
         let values = t!("check.unstable_query.recorded.compare_values");
         let extra = format::duration(excess);
         match self {
@@ -96,7 +96,7 @@ impl Recorded {
             Self::ObservedLocks { source, lock_ms } => [
                 t!(
                     "check.unstable_query.recorded.locks_observed",
-                    source = source_label(*source, server_name),
+                    source = source.label(server_name),
                     lock = format::duration(*lock_ms),
                     extra = extra
                 ),
@@ -104,7 +104,7 @@ impl Recorded {
             ]
             .join(" "),
             Self::Measured { source, lock_ms, other } => {
-                let source = source_label(*source, server_name);
+                let source = source.label(server_name);
                 if *lock_ms >= excess * 0.5 {
                     return [
                         t!(

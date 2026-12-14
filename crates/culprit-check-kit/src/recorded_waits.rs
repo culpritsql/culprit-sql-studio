@@ -18,21 +18,24 @@ impl LockTotal {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WaitSource {
     /// A retained interval-history store declared by the engine's policy.
-    IntervalHistory,
+    IntervalHistory(CatalogKey<'static>),
     /// The engine's own statement counters or runtime views.
     Engine,
 }
 impl WaitSource {
-    pub fn from_interval_history(interval_history: bool) -> Self {
-        if interval_history { Self::IntervalHistory } else { Self::Engine }
+    pub fn label(self, server_name: &str) -> String {
+        match self {
+            Self::IntervalHistory(label) => culprit_model::i18n::t(label, &[]),
+            Self::Engine => server_name.into(),
+        }
     }
 }
 
 /// Engine-declared policy for retained interval-history workloads and their wording keys.
 #[derive(Clone, Copy, Debug)]
 pub struct IntervalHistoryPolicy {
-    /// Whether a workload's declared kind comes from this engine's retained interval-history store.
-    pub is_interval_history: fn(Option<WorkloadKind>) -> bool,
+    /// Only the engine that supplied the retained workload can name its interval store.
+    pub interval_source: fn(Option<WorkloadKind>) -> Option<CatalogKey<'static>>,
     /// Wording key for measured lock waits from the retained interval-history store (`waits`, `total`).
     pub chatty_locks_key: Option<CatalogKey<'static>>,
     /// Caveat wording key appended for compilation-step planning findings.
@@ -49,7 +52,7 @@ pub struct IntervalHistoryPolicy {
 
 impl IntervalHistoryPolicy {
     pub const NONE: Self = Self {
-        is_interval_history: |_| false,
+        interval_source: |_| None,
         chatty_locks_key: None,
         planning_caveat_key: None,
         unstable_verify_key: None,
@@ -59,11 +62,11 @@ impl IntervalHistoryPolicy {
     };
 
     pub fn is_interval_history(&self, kind: Option<WorkloadKind>) -> bool {
-        (self.is_interval_history)(kind)
+        (self.interval_source)(kind).is_some()
     }
 
     pub fn wait_source(&self, kind: Option<WorkloadKind>) -> WaitSource {
-        WaitSource::from_interval_history(self.is_interval_history(kind))
+        (self.interval_source)(kind).map_or(WaitSource::Engine, WaitSource::IntervalHistory)
     }
 }
 
