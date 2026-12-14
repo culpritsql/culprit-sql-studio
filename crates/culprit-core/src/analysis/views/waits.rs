@@ -131,6 +131,7 @@ mod tests {
             _ => unreachable!("fixture requires a built-in engine"),
         };
         let mut snapshot: Snapshot = serde_json::from_str(text).expect("fixture is a snapshot");
+        assert_eq!(snapshot.server.engine, engine, "The wait fixture must belong to its own engine");
         if let Some(w) = snapshot.workload.as_mut() {
             for query in &mut w.queries {
                 query.waits.clear();
@@ -258,8 +259,7 @@ mod tests {
     #[test]
     fn accumulated_waits_above_elapsed_keep_exact_totals_and_a_named_average_on_every_engine() {
         for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
-            let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-            snapshot.server.engine = engine.clone();
+            let mut snapshot = snapshot_with(engine.clone());
             snapshot.waits = vec![wait("Lock", "native-lock", 6_000.0)];
             let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
             query.executions = 2.0;
