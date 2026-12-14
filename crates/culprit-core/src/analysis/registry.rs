@@ -52,7 +52,7 @@ impl RegisteredCheck {
             Registration::Builtin(check) => {
                 let source = ResolvedSnapshot::open(snapshot, plans.roster(), access.resolved())?;
                 let inputs = ScanInputs::new(source)?;
-                let contributions = inputs.contributions(&Contributions::default())?;
+                let contributions = inputs.contributions(Contributions::default())?;
                 check.diagnose(&CheckContext::new(source, &inputs.scan(&contributions)?)?)
             }
             Registration::Extension(check) => Ok(check.run_in(snapshot, access, plans)),

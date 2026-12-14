@@ -7,19 +7,34 @@ use culprit_model::{EngineRefusal, Result, SectionProvenance, SnapshotBase, find
 
 use crate::analysis::checks::{self, context::CheckContext};
 
+/// Keep only the portable base alongside a prepared snapshot. Moving the original
+/// companions back into the draft avoids copying native observation histories.
+/// The callback cannot retain a plan, a scan or a catalog after refinement.
+pub(super) fn with_prepared_scan<R>(
+    snapshot: crate::SnapshotDraft,
+    context: super::pipeline::PrepareContext<'_>,
+    run: impl FnOnce(&ScanInputs<'_>) -> Result<R>,
+) -> Result<(crate::SnapshotDraft, R)> {
+    let checked = crate::Snapshot::try_from(snapshot)?;
+    let base = checked.base().clone();
+    let snapshot = checked.into_draft()?;
+    let result = run(&ScanInputs { source: context.resolve(&snapshot)?, base })?;
+    Ok((snapshot, result))
+}
+
 /// One admitted draft supplies both the portable scan and the owner-specific projections.
 pub(crate) struct ScanInputs<'s> {
-    source: ResolvedSnapshot<'s>,
-    paired: crate::Snapshot,
+    pub(super) source: ResolvedSnapshot<'s>,
+    base: SnapshotBase,
 }
 
 impl<'s> ScanInputs<'s> {
     pub(crate) fn new(source: ResolvedSnapshot<'s>) -> Result<Self> {
-        Ok(Self { source, paired: source.wire().checked_pair()? })
+        Ok(Self { source, base: source.wire().checked_base()? })
     }
 
     pub(crate) fn base(&self) -> &SnapshotBase {
-        self.paired.base()
+        &self.base
     }
 
     pub(crate) fn scan<'a>(&'a self, contributions: &'a Contributions) -> Result<Scan<'a>> {
@@ -29,21 +44,20 @@ impl<'s> ScanInputs<'s> {
             .with_file_stamps(self.source.wire().redaction_stamps.as_ref()))
     }
 
-    pub(crate) fn contributions(&self, supplied: &Contributions) -> Result<Contributions> {
+    pub(crate) fn contributions(&self, mut supplied: Contributions) -> Result<Contributions> {
         // Check the supplied input before any owner projection can replace it.
-        self.scan(supplied)?;
-        let mut contributions = supplied.clone();
+        self.scan(&supplied)?;
         let owner = self.source.engine();
         let origin = scan_origin(self.source, self.base());
         let Some(projected) = crate::native_spec(owner).check_contributions(self.source, origin)? else {
             if supplied.config_cases.is_some() || supplied.automatic_plan_correction.is_some() {
                 return Err(EngineRefusal::InvalidSource.into());
             }
-            return Ok(contributions);
+            return Ok(supplied);
         };
-        Contributed::reconcile(&mut contributions.config_cases, projected.config_cases)?;
-        Contributed::reconcile(&mut contributions.automatic_plan_correction, projected.automatic_plan_correction)?;
-        Ok(contributions)
+        Contributed::reconcile(&mut supplied.config_cases, projected.config_cases)?;
+        Contributed::reconcile(&mut supplied.automatic_plan_correction, projected.automatic_plan_correction)?;
+        Ok(supplied)
     }
 }
 
@@ -64,7 +78,7 @@ pub fn analyze_portable_snapshot(
     extra: &[&dyn Check],
 ) -> Result<Vec<Finding>> {
     let inputs = ScanInputs::new(source)?;
-    let mut contributions = inputs.contributions(&contributions)?;
+    let mut contributions = inputs.contributions(contributions)?;
     let jobs = crate::analysis::jobs::explain_snapshot(
         source.wire(),
         EngineAccess::admitted(source.engine()),
