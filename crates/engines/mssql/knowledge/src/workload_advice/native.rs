@@ -19,6 +19,29 @@ pub struct TuningAdvice {
     pub hints: Vec<QueryHint>,
 }
 
+impl TuningAdvice {
+    pub(super) const PLAN_CORRECTION: &str = "FORCE_LAST_GOOD_PLAN";
+
+    pub(super) fn plan_correction_option(&self) -> Option<&AutomaticTuningOption> {
+        let mut options =
+            self.automatic_tuning.iter().filter(|row| row.name.eq_ignore_ascii_case(Self::PLAN_CORRECTION));
+        let option = options.next()?;
+        options.next().is_none().then_some(option)
+    }
+
+    /// The desired state is not evidence that SQL Server is correcting plans.
+    pub fn automatic_plan_correction(&self) -> Option<bool> {
+        let actual = &self.plan_correction_option()?.actual;
+        if actual.eq_ignore_ascii_case("ON") {
+            Some(true)
+        } else if actual.eq_ignore_ascii_case("OFF") {
+            Some(false)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct AutomaticTuningOption {
