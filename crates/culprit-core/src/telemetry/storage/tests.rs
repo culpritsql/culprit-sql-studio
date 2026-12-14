@@ -141,8 +141,7 @@ fn retained_charts_use_native_filegroup_names_and_do_not_invent_missing_evidence
     assert!(read.space(origin).is_some());
 }
 
-#[test]
-fn retained_tempdb_charts_keep_allocation_labels_and_zero_but_skip_unmeasured_parts() {
+fn tempdb_allocations() -> StorageRead {
     let mut source = snapshot_source();
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records = 1;
@@ -161,7 +160,12 @@ fn retained_tempdb_charts_keep_allocation_labels_and_zero_but_skip_unmeasured_pa
         SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some("0".into()) },
         SpaceAllocation { kind: SpaceAllocationKind::VersionStore, bytes: None },
     ];
-    let read = StorageRead::from_source(&source, vec![row], true).unwrap();
+    StorageRead::from_source(&source, vec![row], true).unwrap()
+}
+
+#[test]
+fn retained_tempdb_charts_keep_allocation_labels_and_zero_but_skip_unmeasured_parts() {
+    let read = tempdb_allocations();
     let projected = crate::facts::mssql::projected_spaces(&read);
     let [usage] = projected.as_slice() else { panic!() };
     assert_eq!(usage.name, culprit_mssql::resources::space::tempdb_name());
@@ -462,4 +466,32 @@ fn native_database_file_rows_cannot_acquire_foreign_engine_or_shared_target_auth
         native: NativeIdentity::new("original-instance"),
     });
     assert!(!read.is_valid());
+}
+
+#[test]
+fn recorded_tempdb_allocation_parts_require_their_original_measurements() {
+    use crate::analysis::storage::AllocationEvidence;
+    let mut snapshot: crate::SnapshotDraft =
+        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+            .unwrap();
+    let read = tempdb_allocations();
+    snapshot.set_spaces(crate::facts::mssql::projected_spaces(&read));
+    crate::facts::mssql::set_storage_read(&mut snapshot, Some(Box::new(read)));
+    let mut projected = snapshot.spaces().next().unwrap().clone();
+    assert_eq!(projected.parts.len(), 1);
+    // Display labels depend on language and disclosure. Authority belongs to the measured values.
+    projected.parts[0].name = "masked".into();
+    snapshot.set_spaces(vec![projected.clone()]);
+    assert!(AllocationEvidence::from_snapshot(&snapshot).is_ok());
+
+    projected.parts[0].bytes = 1.0;
+    snapshot.set_spaces(vec![projected.clone()]);
+    assert!(AllocationEvidence::from_snapshot(&snapshot).is_err());
+    projected.parts[0].bytes = 0.0;
+    projected.parts.push(projected.parts[0].clone());
+    snapshot.set_spaces(vec![projected.clone()]);
+    assert!(AllocationEvidence::from_snapshot(&snapshot).is_err());
+    projected.parts.clear();
+    snapshot.set_spaces(vec![projected]);
+    assert!(AllocationEvidence::from_snapshot(&snapshot).is_err());
 }
