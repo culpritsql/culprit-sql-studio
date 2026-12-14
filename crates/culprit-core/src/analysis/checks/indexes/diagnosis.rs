@@ -330,7 +330,7 @@ mod tests {
         let foreign_key = indexes::unindexed_fk::bind_foreign_keys(resolved, admitted.clone());
         let full_scans = index_health::bind(scans);
         let missing = culprit_mssql::optimizer_index_check::OptimizerIndexes::bind(
-            context.optimizer().unwrap(),
+            crate::analysis::checks::mssql::optimizer_inputs(resolved, admitted.clone()).unwrap(),
             resolved.server(),
             resolved.policies(),
         );
