@@ -245,6 +245,7 @@ where
     fn sample_scope(&self) -> MeasurementScope {
         match self {
             Self::PostgresLog(_) => MeasurementScope::Server,
+            Self::Retention(holder) => holder.scope,
             _ => MeasurementScope::Database,
         }
     }

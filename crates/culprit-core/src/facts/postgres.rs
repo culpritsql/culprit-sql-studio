@@ -24,7 +24,7 @@ use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
-use culprit_postgres_knowledge::retention::cleanup::CleanupRow;
+use culprit_postgres_knowledge::retention::cleanup::{CleanupRow, holder_database};
 
 /// Compose the owner's native tags with the host's checked activity and receipt carriers.
 pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<
@@ -154,19 +154,11 @@ impl PostgresRecords for PostgresFact {
     }
 
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
-        match self {
-            PostgresFact::PostgresLog(_)
-            | PostgresFact::TimescaleJobState(_)
-            | PostgresFact::TimescaleJobRun(_)
-            | PostgresFact::TimescaleContinuousAggregate(_)
-            | PostgresFact::CurrentRequestWork(_)
-            | PostgresFact::MaintenanceProgress(_) => false,
-            PostgresFact::ReadableSecondaryRecovery(point) => {
-                point.verified_window().is_some_and(|window| source.matches_recovery(&window))
-            }
-            PostgresFact::PostgresTransactionMetadata(point) => transaction_metadata_fits_source(point, source),
-            _ => true,
-        }
+        matches!(self, PostgresFact::Retention(_) | PostgresFact::RetentionCoverage(_))
+            && source
+                .observation
+                .snapshot_dataset()
+                .is_some_and(|dataset| holder_database(&source.target, &source.partition, &dataset).is_some())
     }
 
     fn is_valid_focused_blocking_scope(
