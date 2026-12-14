@@ -764,14 +764,22 @@ fn bind_query_labels(
     }
     let Some(plan) = query.plan.as_ref().filter(|plan| plan.engine == snapshot.server.engine) else { return };
     let Some(step) = reference.plan_node else { return };
-    let Some(name) = plan.nodes().into_iter().find(|node| node.id == step).and_then(|node| node.object.as_deref())
+    if finding.queries.iter().any(|other| other.plan_node != Some(step)) {
+        return;
+    }
+    let Some(relation) =
+        plan.nodes().into_iter().find(|node| node.id == step).and_then(|node| node.names.relation.as_ref())
     else {
         return;
     };
-    if let Some((schema, table)) = name.split_once('.')
-        && snapshot.tables.iter().any(|row| row.schema == schema && row.name == table)
-    {
-        labels.include_catalog_object(schema, table, None, profile.grammar());
+    // A display spelling cannot supply a missing qualifier. Resolve one catalog row,
+    // then require its exact decoded components and any original database qualifier.
+    let Some(schema) = relation.schema.as_ref() else { return };
+    let Some(row) = snapshot.table(schema.as_str(), relation.relation.as_str()) else { return };
+    let target =
+        culprit_check_kit::statement_handle::TableTarget::new(&snapshot.server.database, &row.schema, &row.name, false);
+    if target.matches_relation(relation) {
+        labels.include_catalog_object(&row.schema, &row.name, None, profile.grammar());
     }
 }
 

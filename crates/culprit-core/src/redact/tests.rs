@@ -1549,6 +1549,12 @@ fn finding_prose_requires_the_exact_local_typed_plan_relation_and_unique_catalog
         let shared = redact_finding_in(&linked, &admitted).unwrap();
         assert_eq!(shared.title.contains(OBJECT), allowed, "{}", shared.title);
         assert!(!shared.title.contains("948"));
+        if allowed {
+            let mut other_step = linked.queries[0].clone();
+            other_step.plan_node = Some(u32::MAX);
+            linked.queries.push(other_step);
+            assert!(!redact_finding_in(&linked, &admitted).unwrap().title.contains(OBJECT));
+        }
     };
     check(&mut snapshot, Some(local.clone()), None, true);
     check(&mut snapshot, Some(PlanRelationName { catalog: None, ..local.clone() }), Some(OBJECT), true);
