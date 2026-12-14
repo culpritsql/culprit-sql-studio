@@ -1,7 +1,8 @@
 //! Match the selected history family and the exact native time window.
 //! Only a scoped history can establish the owner of bounded resource samples.
+use super::SelectedRequest;
 use crate::{
-    CollectionRequestFields, DatasetFields, SampleHistoryHeader,
+    DatasetFields, SampleHistoryHeader,
     collection_selection::CollectionSelection,
     invalid_page,
     source_observation::{CollectionSource, SampleScope, SourceObservation},
@@ -13,7 +14,7 @@ impl<D, Settings, Profile, Request, Blocking, Scope, Fact: SampleScope>
 {
     pub fn matches_history_request<Row, Target, Focus, Execution>(
         source: &impl CollectionSource<Observation = Self>,
-        request: &CollectionRequestFields<CollectionSelection<D, Row, Target, Focus, Execution>>,
+        request: &SelectedRequest<D, Row, Target, Focus, Execution>,
     ) -> Result<()> {
         let (from, until) =
             request.bounds().map_err(|_| locate_error!(invalid_page(), "telemetry.request.history_request_bounds"))?;

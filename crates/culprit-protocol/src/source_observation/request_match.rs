@@ -27,6 +27,9 @@ use crate::{
 };
 use culprit_model::{CaptureIdentity, Result, SourceContinuity, SourceState, locate_error};
 
+type SelectedRequest<D, Row, Target, Focus, Execution> =
+    CollectionRequestFields<CollectionSelection<D, Row, Target, Focus, Execution>>;
+
 impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
     SourceObservation<D, Settings, Profile, Request, Blocking, Scope, Fact>
 {
@@ -164,9 +167,7 @@ where
     /// its row budget and any additional owner-specific authority.
     pub fn matches_request<Focus, Shared>(
         source: &Fact::Source,
-        request: &CollectionRequestFields<
-            CollectionSelection<D, RequestPoint<N, L>, Fact, Focus, SourceReadExecutionScope<Shared>>,
-        >,
+        request: &SelectedRequest<D, RequestPoint<N, L>, Fact, Focus, SourceReadExecutionScope<Shared>>,
     ) -> Result<()>
     where
         D: SnapshotAdmission<RequestPoint<N, L>>,
@@ -283,7 +284,7 @@ where
 
     pub fn matches_focused_blocking<Target, Focus, Execution>(
         source: &impl ActivityFocusSource<Observation = Self>,
-        request: &CollectionRequestFields<CollectionSelection<D, RequestPoint<N, L>, Target, Focus, Execution>>,
+        request: &SelectedRequest<D, RequestPoint<N, L>, Target, Focus, Execution>,
     ) -> Result<()>
     where
         RequestPoint<N, L>: PartialEq,
@@ -316,7 +317,7 @@ where
 
     pub fn matches_focused_snapshot<Target, Focus, Execution>(
         source: &impl RequestCapture<D, RequestPoint<N, L>, Observation = Self>,
-        request: &CollectionRequestFields<CollectionSelection<D, RequestPoint<N, L>, Target, Focus, Execution>>,
+        request: &SelectedRequest<D, RequestPoint<N, L>, Target, Focus, Execution>,
     ) -> Result<()>
     where
         RequestPoint<N, L>: PartialEq,

@@ -13,11 +13,13 @@ use crate::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
 use crate::plan_rule_labels::{InsightRule, PORTABLE_RULES, RuleLabel};
 use crate::statistics::{StatisticsAssessment, StatisticsCatalog};
 
+pub type ExplainForeignKeyIndex = fn(query_count: usize, query: &str, child: &str, index: &str) -> String;
+
 /// Optional wording for native index verification, per-connection enforcement
 /// and transaction constraints on concurrent index creation.
 #[derive(Clone, Copy)]
 pub struct ForeignKeyWords {
-    pub explain: Option<fn(usize, &str, &str, &str) -> String>,
+    pub explain: Option<ExplainForeignKeyIndex>,
     pub opt_in: Option<fn() -> String>,
     pub pattern_opt_in: Option<fn() -> String>,
     pub concurrent_create: Option<fn() -> String>,
