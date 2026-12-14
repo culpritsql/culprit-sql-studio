@@ -1,113 +1,44 @@
 //! Bind captured SQL Server storage rows to the native observation union.
-use crate::{Observation, ObservationBody, facts::MssqlFact, telemetry::StorageRead};
-use culprit_model::{Coverage, MeasurementScope, StateSourceCoverage};
-use culprit_model::{error::Result, error_detail::CollectionStop};
+use crate::{Observation, ObservationBody, SnapshotNative, facts::MssqlFact};
+use culprit_model::Coverage;
 use culprit_mssql::{
-    operations::storage::{FILE_CAPACITY, OperationalRows, OperationalScan},
-    resources::space::SpaceReading,
+    operations::storage::{FILE_CAPACITY, OperationalSample, OperationalScan, SequenceReading},
+    resources::{files::MssqlDatabaseFile, space::SpaceReading},
 };
 
-pub fn bind_operational_rows(source: &str, rows: OperationalRows) -> Result<Vec<Observation>> {
-    let space = |reading: SpaceReading| {
-        let point = Observation::sample(source, reading.key, ObservationBody::OperationalSpace(reading.space));
-        point.is_valid().then_some(point).ok_or_else(culprit_mssql::row::invalid_data)
-    };
-    Ok(match rows {
-        OperationalRows::Spaces(rows) => rows.into_iter().map(space).collect::<Result<_>>()?,
-        OperationalRows::Files { spaces, files } => spaces
-            .into_iter()
-            .map(space)
-            .chain(files.into_iter().map(|file| {
-                Ok(Observation::sample(
-                    source,
-                    file.key()?,
-                    ObservationBody::Engine(MssqlFact::MssqlDatabaseFile(Box::new(file)).into()),
-                ))
-            }))
-            .collect::<Result<_>>()?,
-        OperationalRows::Sequences(rows) => rows
-            .into_iter()
-            .map(|row| Observation::sample(source, row.key, ObservationBody::Sequence(row.capacity)))
-            .collect(),
-        // The scan retains this read directly. Only selected capture needs a custody row.
-        OperationalRows::SuspectPages(_) => Vec::new(),
-    })
+impl OperationalSample for Observation {
+    fn allocation_sample(source: &str, reading: SpaceReading) -> Self {
+        Self::sample(source, reading.key, ObservationBody::OperationalSpace(reading.space))
+    }
+    fn file_sample(source: &str, key: String, file: MssqlDatabaseFile) -> Self {
+        Self::engine_sample(source, key, MssqlFact::MssqlDatabaseFile(Box::new(file)).into())
+    }
+    fn sequence_sample(source: &str, reading: SequenceReading) -> Self {
+        Self::sample(source, reading.key, ObservationBody::Sequence(reading.capacity))
+    }
 }
 
-fn append_observations(observations: &mut Vec<Observation>, database: &str, facts: OperationalRows, source: &str) {
-    match facts {
-        OperationalRows::Spaces(facts) | OperationalRows::Files { spaces: facts, .. } => {
-            observations.extend(
-                facts.into_iter().filter_map(|fact| fact.project(source, database)).map(Observation::from_space),
-            );
+impl SnapshotNative {
+    pub(super) fn bind_storage(&mut self, scan: OperationalScan) -> Coverage {
+        let evidence = scan.into_evidence::<Observation>();
+        if let Some(read) = &evidence.storage {
+            self.observations.extend(read.projected_spaces().map(Observation::from_space));
         }
-        OperationalRows::Sequences(sequences) => {
-            observations.extend(sequences.into_iter().map(|fact| Observation::from_sequence(fact.capacity)))
+        self.observations.extend(evidence.sequences.into_iter().map(Observation::from_sequence));
+        if let Some(read) = evidence.storage {
+            self.observations.push(Observation::database(
+                FILE_CAPACITY.name,
+                ObservationBody::Engine(MssqlFact::Storage(Box::new(read)).into()),
+            ));
         }
-        // Editable status/history rows are retained independently in the typed suspect-pages read.
-        // They are neither cumulative failure events nor evidence of current physical corruption.
-        OperationalRows::SuspectPages(_) => {}
+        self.suspect_pages = evidence.suspect_pages;
+        evidence.coverage
     }
-}
-pub struct BoundOperationalScan {
-    pub observations: Vec<Observation>,
-    pub suspect_pages: Option<culprit_mssql::suspect_pages::SuspectPagesRead>,
-    pub coverage: Coverage,
-}
-
-pub fn bind_operational_scan(database: &str, scan: OperationalScan) -> BoundOperationalScan {
-    let mut coverage = scan.coverage;
-    let mut points = Vec::new();
-    let mut sources = Vec::new();
-    let mut observations = Vec::new();
-    for read in scan.reads {
-        let source = read.source;
-        let result = read.result.and_then(|facts| {
-            let originals = bind_operational_rows(source.name, facts.clone())?;
-            Ok((facts, originals))
-        });
-        if StorageRead::recognizes(source.name) {
-            sources.push(match &result {
-                Ok((facts, _)) => StateSourceCoverage::collected(source.name.into(), facts.row_count() as u32),
-                Err(error) => StateSourceCoverage::unavailable(
-                    source.name.into(),
-                    error.code,
-                    Some(CollectionStop::from_error(error)),
-                ),
-            });
-        }
-        if let Some((facts, originals)) = coverage.read(source, result) {
-            coverage.completed(source, facts.row_count());
-            points.extend(originals.into_iter().filter(|row| StorageRead::recognizes(&row.source)));
-            append_observations(&mut observations, database, facts, source.name);
-        }
-    }
-    let result = scan.context.and_then(|context| {
-        let read = StorageRead {
-            target: scan.target,
-            context,
-            sources,
-            observations: points,
-            read_complete: scan.read_complete,
-        };
-        read.is_valid().then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
-    });
-    match result {
-        Ok(read) => observations.push(Observation::new(
-            FILE_CAPACITY.name,
-            MeasurementScope::Database,
-            ObservationBody::Engine(MssqlFact::Storage(Box::new(read)).into()),
-        )),
-        Err(error) => {
-            coverage.source_failed(&FILE_CAPACITY, &error);
-        }
-    }
-    BoundOperationalScan { observations, suspect_pages: scan.suspect_pages, coverage }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::bind_operational_scan;
+    use crate::SnapshotNative;
     use crate::{
         ObservationBody,
         facts::{EngineFact, MssqlFact},
@@ -173,11 +104,12 @@ mod tests {
                 suspect_pages: None,
                 coverage: Coverage::default(),
             };
-            let bound = bind_operational_scan("sample", scan);
+            let mut bound = SnapshotNative::empty(engine_ids::MSSQL);
+            let coverage = bound.bind_storage(scan);
             let observations = &bound.observations;
             let sequences: Vec<_> = observations.iter().filter_map(|row| row.body.sequence()).collect();
             assert_eq!(sequences, [&sequence.capacity]);
-            let outcomes = bound.coverage.outcomes();
+            let outcomes = coverage.outcomes();
             let state = outcomes.iter().find(|row| row.source == FILE_CAPACITY.name).unwrap().state;
             if duplicated {
                 assert_eq!(state, SourceState::Unavailable);
@@ -199,6 +131,19 @@ mod tests {
     }
 
     #[test]
+    fn even_empty_operational_batches_keep_their_declared_native_population() {
+        use culprit_mssql::operations::storage::OperationalRows;
+        use culprit_mssql::sources::SEQUENCE_CAPACITY;
+
+        let files = || OperationalRows::Files { spaces: Vec::new(), files: Vec::new() };
+        let sequences = || OperationalRows::Sequences(Vec::new());
+        assert!(files().into_samples::<crate::Observation>(FILE_CAPACITY.name).unwrap().is_empty());
+        assert!(files().into_samples::<crate::Observation>(LOG_CAPACITY.name).is_err());
+        assert!(sequences().into_samples::<crate::Observation>(SEQUENCE_CAPACITY.name).unwrap().is_empty());
+        assert!(sequences().into_samples::<crate::Observation>(FILE_CAPACITY.name).is_err());
+    }
+
+    #[test]
     fn unconfirmed_operational_scan_preserves_incomplete_storage_read_and_unavailable_sources() {
         let now = SystemTime::now();
         let scan = OperationalScan {
@@ -212,7 +157,8 @@ mod tests {
             suspect_pages: None,
             coverage: Coverage::default(),
         };
-        let bound = bind_operational_scan("sample", scan);
+        let mut bound = SnapshotNative::empty(engine_ids::MSSQL);
+        bound.bind_storage(scan);
         let [observation] = bound.observations.as_slice() else { panic!("expected one StorageRead observation") };
         let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::Storage(read))) = &observation.body else {
             panic!("expected MssqlFact::Storage")

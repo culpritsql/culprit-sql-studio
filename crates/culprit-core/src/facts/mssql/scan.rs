@@ -1,5 +1,5 @@
 //! Attach the SQL Server scan's families in stable observation order at native composition.
-use super::{MssqlFact, bind_operational_scan};
+use super::MssqlFact;
 use crate::telemetry::NativeDataset;
 use crate::{
     Observation, ObservationBody, ResourceSample, SnapshotNative, source_id, telemetry::CompilerAdmissionSnapshot,
@@ -186,9 +186,7 @@ impl SnapshotNative {
         }
         self.plan_cache = originals.plan_cache;
         self.tuning = originals.tuning;
-        let storage = bind_operational_scan(&base.server.database, originals.storage);
-        self.observations.extend(storage.observations);
-        self.suspect_pages = storage.suspect_pages;
+        let coverage = self.bind_storage(originals.storage);
         if let Some(read) = originals.memory_failures {
             self.record_mssql(read.source.clone(), read.scope, MssqlFact::MemoryFailures(Box::new(read)));
         }
@@ -219,7 +217,7 @@ impl SnapshotNative {
         if let Some(read) = originals.extended_events {
             self.record_mssql(read.source.clone(), MeasurementScope::Server, MssqlFact::ExtendedEvents(Box::new(read)));
         }
-        storage.coverage
+        coverage
     }
 
     fn record_mssql(&mut self, source: impl Into<String>, scope: MeasurementScope, fact: MssqlFact) {
