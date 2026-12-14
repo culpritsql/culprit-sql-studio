@@ -211,7 +211,7 @@ async fn capture(mode: Mode, into_outbox: bool) -> Captured {
     if matches!(mode, Mode::LateClock) {
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
         let culprit_core::ObservationBody::StatementCounters(point) = &mut row.body else { panic!() };
-        point.observed_at = "2020-01-01T12:00:02Z".into();
+        point.observed_at = culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap();
     }
     if matches!(mode, Mode::LateError | Mode::CancelAfterPrefix) {
         rows.truncate(1);

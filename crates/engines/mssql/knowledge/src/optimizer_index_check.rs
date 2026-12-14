@@ -161,21 +161,24 @@ impl<'a> FilteredIndex<'a> {
         table_kind: Option<&'a str>,
         linked: &[&QueryStat<P, C, V, W>],
     ) -> Option<Self> {
+        if linked.is_empty() {
+            return None;
+        }
         indexes.filter(|index| !index.is_disabled && candidate.shape().targets(&index.schema, &index.table)).find_map(
             |index| {
                 let conditions = culprit_check_kit::index_filter::captured_equalities(
                     index.filter_facts.as_ref(),
                     index.filter.as_deref(),
                 )?;
-                let (keys, missing_range) = candidate.parameterized_keys(
-                    &conditions,
-                    || index.key_names().into_iter().map(str::to_owned).collect(),
-                    |column| {
-                        linked.iter().any(|query| {
-                            crate::index_filter::compares_to_parameter(&query.text, &candidate.table, column)
-                        })
-                    },
-                )?;
+                let (keys, missing_range) = candidate
+                    .parameterized_keys(&conditions, || index.key_names().into_iter().map(str::to_owned).collect())?;
+                // This advice names every linked query, so each must pass the complete predicate.
+                if !linked
+                    .iter()
+                    .all(|query| crate::index_filter::parameterizes(&query.text, &candidate.table, &conditions))
+                {
+                    return None;
+                }
                 Some(Self { index, table_kind, conditions, keys, missing_range })
             },
         )

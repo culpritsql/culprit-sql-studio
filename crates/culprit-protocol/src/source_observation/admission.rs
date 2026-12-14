@@ -85,7 +85,7 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
                 snapshot,
                 header: Some(SnapshotCaptureHeader::Acquisition { execution, settings_context }),
                 scope: None,
-            } => D::accepts_acquisition(snapshot, execution, settings_context.as_ref()),
+            } => snapshot.acquisition_namespace(execution, settings_context.as_ref()).is_some(),
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), scope: Some(_) } => {
                 self.covers_snapshot_read(snapshot, header)
             }

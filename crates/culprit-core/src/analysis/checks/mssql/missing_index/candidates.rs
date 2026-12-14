@@ -75,6 +75,69 @@ mod tests {
         (snapshot, candidate)
     }
 
+    fn channel_index(
+        snapshot: &crate::SnapshotDraft,
+        request: &culprit_mssql::optimizer_requests::Candidate,
+    ) -> culprit_model::catalog::IndexStat {
+        let mut index = snapshot.indexes[0].base.clone();
+        index.schema = request.schema.clone();
+        index.table = request.table.clone();
+        index.columns = vec!["channel".to_owned()];
+        index.is_disabled = false;
+        index
+    }
+
+    #[test]
+    fn filtered_advice_cannot_assemble_a_parameter_proof_from_different_statements() {
+        use culprit_mssql::optimizer_index_check::FilteredIndex;
+        let (snapshot, mut request) = optimizer_workload();
+        request.equality.extend(["active".to_owned(), "expired".to_owned()]);
+        let mut index = channel_index(&snapshot, &request);
+        index.filter = Some("[active] = 1 AND [expired] = 0".into());
+        index.filter_facts = None;
+        let query = |position: usize, predicate: &str| {
+            let mut query = snapshot.queries()[position].clone();
+            query.text = format!("select channel from shop.orders where channel = @channel and {predicate}");
+            query
+        };
+        let complete = query(0, "active = @active and expired = @expired");
+        let active = query(1, "active = @active");
+        let expired = query(2, "expired = @expired");
+        let serves = |linked: &[&crate::QueryStat]| {
+            FilteredIndex::for_request(&request, std::iter::once(&index), None, linked).is_some()
+        };
+        assert!(serves(&[&complete]));
+        assert!(!serves(&[]));
+        for linked in [[&active, &expired], [&complete, &active], [&expired, &complete]] {
+            assert!(!serves(&linked), "all named queries must pass the complete predicate as parameters");
+        }
+    }
+
+    #[test]
+    fn empty_or_detached_predicate_facts_cannot_authorize_filtered_advice() {
+        use culprit_mssql::optimizer_index_check::FilteredIndex;
+        let (snapshot, mut request) = optimizer_workload();
+        let mut index = channel_index(&snapshot, &request);
+        index.filter = Some("[active] = ?".into());
+        index.filter_facts = Some(culprit_model::catalog::IndexFilterFacts {
+            fingerprint: "filter:retained".into(),
+            matching_queries: Vec::new(),
+            equalities: Some(Vec::new()),
+        });
+        let mut query = snapshot.queries()[0].clone();
+        query.text = "select channel from shop.orders where channel = @channel and active = @active".into();
+        let serves = |request: &culprit_mssql::optimizer_requests::Candidate,
+                      index: &culprit_model::catalog::IndexStat| {
+            FilteredIndex::for_request(request, std::iter::once(index), None, &[&query]).is_some()
+        };
+        assert!(!serves(&request, &index));
+        request.equality.push("active".into());
+        index.filter_facts.as_mut().unwrap().equalities = Some(vec![("active".into(), "?".into())]);
+        assert!(serves(&request, &index), "the redacted literal keeps the typed predicate");
+        index.filter = None;
+        assert!(!serves(&request, &index), "an unfiltered definition cannot inherit an old predicate");
+    }
+
     #[test]
     fn a_foreign_plan_hint_cannot_link_a_local_optimizer_request() {
         let (snapshot, candidate) = optimizer_workload();

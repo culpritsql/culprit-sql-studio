@@ -55,17 +55,17 @@ async fn archived_digest_regression_identifies_affected_work_and_requires_its_ex
     assert!(!without_temporary_measurements.title().render().contains("temporary tables"));
     assert_eq!(without_temporary_measurements.recorded_details().len(), 1);
     let mut fewer_recent_calls = regression.clone();
-    fewer_recent_calls.end.executions = "36".into();
+    fewer_recent_calls.end.executions = culprit_model::Counter::new(36);
     assert!(!fewer_recent_calls.is_valid());
     let mut tiny_change = regression.clone();
-    tiny_change.end.elapsed_picoseconds = "51000000000".into();
+    tiny_change.end.elapsed_picoseconds = culprit_model::Counter::new(51_000_000_000);
     assert!(!tiny_change.is_valid());
     let mut reset_counter = regression.clone();
-    reset_counter.start.disk_tables = Some("10".into());
+    reset_counter.start.disk_tables = Some(culprit_model::Counter::new(10));
     assert!(!reset_counter.is_valid());
 
     let mut altered = regression.clone();
-    altered.start.executions = "2".into();
+    altered.start.executions = culprit_model::Counter::new(2);
     assert!(altered.is_valid());
     assert!(
         !CounterIncidentInterval::MysqlDigest(&altered)
