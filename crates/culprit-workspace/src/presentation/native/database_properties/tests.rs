@@ -136,6 +136,22 @@ fn canonical_catalog_features_keep_their_exact_field_values_and_limits_in_plain_
     for case in DatabasePropertiesCase::ALL {
         let (_, report) = replay(case);
         let rendered = database_properties(&report);
+        assert!(rendered.contains(&t!("view.database_properties.limit.features")));
+        for command in ["ALTER DATABASE", "sp_replicationdboption", "DBCC", "fixture.invalid"] {
+            assert!(!rendered.contains(command));
+        }
+        let missing = match case {
+            DatabasePropertiesCase::Denied => Some(culprit_model::SourceState::Unavailable),
+            DatabasePropertiesCase::NotApplicable => Some(culprit_model::SourceState::NotApplicable),
+            _ => None,
+        };
+        if let Some(state) = missing {
+            assert_eq!(report.source_state, Some(state));
+            assert!(report.fields.is_empty() && report.observation_key.is_none());
+            assert!(rendered.contains(&t!("view.database_properties.unavailable")));
+            assert!(!rendered.contains(&t!("view.database_properties.field.native_database_id")));
+            continue;
+        }
         for key in [
             "native_database_id",
             "catalog_database_id",
@@ -161,11 +177,7 @@ fn canonical_catalog_features_keep_their_exact_field_values_and_limits_in_plain_
                 value = field.value.clone().unwrap_or_else(|| t!("view.database_properties.unknown"))
             )));
         }
-        assert!(rendered.contains(&t!("view.database_properties.limit.features")));
         assert!(rendered.contains(&t!("view.database_properties.limit.catalog_origin")));
         assert!(rendered.contains(&t!("view.database_properties.limit.local_replica_role")));
-        for command in ["ALTER DATABASE", "sp_replicationdboption", "DBCC", "fixture.invalid"] {
-            assert!(!rendered.contains(command));
-        }
     }
 }
