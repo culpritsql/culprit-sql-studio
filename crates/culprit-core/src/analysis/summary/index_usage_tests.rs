@@ -156,3 +156,31 @@ fn index_usage_requires_one_nonblank_query_id_across_the_whole_workload() {
         snapshot.workload.as_mut().unwrap().queries.reverse();
     }
 }
+
+#[test]
+fn bitmap_index_usage_requires_one_catalog_owner_for_the_recorded_heap() {
+    let mut snapshot = access("sales.eu", "orders", "ix.customer");
+    let source = serde_json::json!({"Plan": {
+        "Node Type": "Bitmap Heap Scan", "Schema": "sales.eu", "Relation Name": "orders",
+        "Plans": [{
+            "Node Type": "BitmapAnd", "Parent Relationship": "Outer",
+            "Plans": [{"Node Type": "Bitmap Index Scan", "Parent Relationship": "Member", "Index Name": "ix.customer"}]
+        }]
+    }});
+    let decoded =
+        culprit_postgres_portable::plan::from_value(&source, culprit_model::plan::PlanKind::Estimated, None, None)
+            .unwrap();
+    snapshot.workload.as_mut().unwrap().queries[0].plan = Some(PlanWire::new(decoded.plan).unwrap());
+    let mut other = snapshot.indexes[0].clone();
+    other.schema = "archive".into();
+    snapshot.indexes.push(other);
+    let uses = usage(&snapshot);
+    assert_eq!(uses.len(), 1);
+    assert_eq!(uses[0].schema, "sales.eu");
+    assert_eq!(uses[0].table, "orders");
+    assert_eq!(uses[0].index, "ix.customer");
+    assert_eq!(uses[0].ops, ["Bitmap Index Scan"]);
+
+    snapshot.indexes[1].schema = "sales.eu".into();
+    assert!(usage(&snapshot).is_empty());
+}

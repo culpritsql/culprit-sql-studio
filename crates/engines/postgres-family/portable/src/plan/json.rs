@@ -470,6 +470,61 @@ mod tests {
     }
 
     #[test]
+    fn only_a_bitmap_index_input_inherits_the_native_heap_relation() {
+        let leaf = json!({"Node Type": "Bitmap Index Scan", "Index Name": "ix.orders"});
+        for input in [
+            leaf.clone(),
+            json!({"Node Type": "BitmapAnd", "Parent Relationship": "Outer", "Plans": [
+                {"Node Type": "BitmapOr", "Parent Relationship": "Member", "Plans": [leaf]}
+            ]}),
+        ] {
+            let heap = operator(json!({
+                "Node Type": "Bitmap Heap Scan", "Relation Name": "eu.orders", "Schema": "sales",
+                "Plans": [input]
+            }));
+            let mut index = &heap;
+            while let Some(child) = index.children.first() {
+                index = child;
+            }
+            assert_eq!(index.names.relation, heap.names.relation);
+            assert_eq!(index.names.relation.as_ref().unwrap().relation.as_str(), "eu.orders");
+            assert_eq!(index.names.index.as_ref().unwrap().as_str(), "ix.orders");
+            assert_eq!(index.object, None);
+        }
+    }
+
+    #[test]
+    fn bitmap_relation_does_not_cross_subplans_or_malformed_native_inputs() {
+        let leaf = json!({"Node Type": "Bitmap Index Scan", "Index Name": "ix"});
+        for invalid in [
+            json!({"Node Type": "Index Scan", "Index Name": "ix"}),
+            json!({"Node Type": ["Bitmap Index Scan"], "Index Name": "ix"}),
+            json!({"Node Type": "Bitmap Index Scan", "Index Name": "ix", "Parent Relationship": "SubPlan"}),
+            json!({"Node Type": "Bitmap Index Scan", "Index Name": "ix", "Schema": "other"}),
+            json!({"Node Type": "Bitmap Index Scan", "Index Name": "ix", "Relation Name": []}),
+            json!({"Node Type": "BitmapAnd", "Parent Relationship": "InitPlan", "Plans": [leaf]}),
+            json!({"Node Type": "BitmapOr", "Subplan Name": "SubPlan 1", "Plans": [leaf]}),
+            json!({"Node Type": ["BitmapAnd"], "Plans": [leaf]}),
+            json!({"Node Type": "Result", "Plans": [leaf]}),
+        ] {
+            let heap = operator(json!({
+                "Node Type": "Bitmap Heap Scan", "Relation Name": "orders", "Plans": [invalid]
+            }));
+            let mut steps = Vec::new();
+            heap.children[0].walk(&mut steps);
+            assert!(steps.iter().all(|node| node.names.relation.is_none()), "{invalid}");
+        }
+        for parent in [
+            json!({"Node Type": ["Bitmap Heap Scan"], "Relation Name": "orders", "Plans": [leaf]}),
+            json!({"Node Type": "Seq Scan", "Relation Name": "orders", "Plans": [leaf]}),
+            json!({"Node Type": "Bitmap Heap Scan", "Relation Name": "orders", "Schema": [], "Plans": [leaf]}),
+            json!({"Node Type": "Bitmap Heap Scan", "Plans": [leaf]}),
+        ] {
+            assert!(operator(parent).children[0].names.relation.is_none());
+        }
+    }
+
+    #[test]
     fn only_a_native_lock_rows_node_records_locking_work() {
         let locking = operator(json!({"Node Type": "LockRows"}));
         assert_eq!(locking.facts().locks_rows, Some(true));
