@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::{
     coverage::StateSourceCoverage,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -198,13 +199,9 @@ async fn empty_unavailable_and_partial_native_reads_preserve_their_qualified_sta
 
 #[tokio::test]
 async fn custom_source_identity_keeps_authenticated_native_coverage_without_an_engine_name_guess() {
-    let (mut source, mut records) = memory_failure_evidence();
+    let (mut source, records) = memory_failure_evidence();
     source.source = "embedding-memory-observations".into();
-    native(&mut source).sources[0].source = "embedding-native-memory-source".into();
-    for record in &mut records {
-        let TelemetryRecord::Operational(observation) = record else { panic!() };
-        observation.source = "embedding-native-memory-source".into();
-    }
+    assert_eq!(native(&mut source).sources[0].source.as_str(), source_id::MEMORY_FAILURES);
     let mut expected = {
         let snapshot = scan(&source, &records);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -221,6 +218,44 @@ async fn custom_source_identity_keeps_authenticated_native_coverage_without_an_e
     let analysis = collected_resources::memory_failures(&capture).unwrap();
     assert_eq!(analysis.context.source, source);
     assert_eq!(serde_json::to_value(analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
+}
+
+#[tokio::test]
+async fn a_custom_collection_name_cannot_relabel_the_native_memory_failure_source() {
+    let (mut source, mut records) = memory_failure_evidence();
+    source.source = "embedding-memory-observations".into();
+    native(&mut source).sources[0].source = "embedding-native-memory-source".into();
+    for record in &mut records {
+        let TelemetryRecord::Operational(observation) = record else { panic!() };
+        observation.source = "embedding-native-memory-source".into();
+    }
+    let capture =
+        Fixture::read_after_refusal(source, records, EvidenceFamily::OperationalSamples, OriginalRefusal::MssqlDataset)
+            .await;
+    assert_eq!(
+        collected_resources::memory_failures(&capture).unwrap_err().detail,
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+    );
+}
+
+#[test]
+fn a_foreign_pool_cannot_own_a_sql_server_memory_failure_record() {
+    let (mut source, records) = memory_failure_evidence();
+    let CollectionTarget::Shared(resource) = &mut source.target else { panic!() };
+    resource.engine = engine_ids::POSTGRES;
+    for record in &records {
+        OriginalRefusal::MssqlDataset.check(&record.validate_retained_native_row(&source).unwrap_err());
+    }
+    let refusal = crate::capture_fixtures::Recovery::try_capture(
+        "fixture:offline-analysis",
+        &digest(b"memory-failure-foreign-owner"),
+        source,
+        records,
+        100_000,
+    )
+    .err()
+    .expect("the writer must verify the engine before exporting the first record");
+    OriginalRefusal::ForeignOwner.check(&refusal);
 }
 
 #[tokio::test]
@@ -246,22 +281,23 @@ async fn other_subjects_and_datasets_cannot_acquire_native_memory_failure_semant
                 let CollectionTarget::Shared(resource) = &mut source.target else { panic!() };
                 resource.engine = engine_ids::POSTGRES;
             }
-            "other-dataset" => {
-                let snapshot = native(&mut source);
-                snapshot.dataset = SnapshotDataset::Settings;
-                snapshot.records = 0;
-                for coverage in &mut snapshot.sources {
-                    *coverage = StateSourceCoverage::collected(coverage.source.clone(), 0);
-                }
-                records.clear();
-            }
+            "other-dataset" => native(&mut source).dataset = SnapshotDataset::Settings,
             _ => unreachable!(),
         }
+        if matches!(shape, "other-native-engine" | "other-dataset") {
+            // Header admission must reject a foreign owner even without a payload to inspect.
+            let snapshot = native(&mut source);
+            snapshot.records = 0;
+            for coverage in &mut snapshot.sources {
+                *coverage = StateSourceCoverage::collected(coverage.source.clone(), 0);
+            }
+            records.clear();
+        }
         let family = EvidenceFamily::OperationalSamples;
-        let capture = if shape == "other-native-engine" {
-            Fixture::read_for_foreign_owner_refusal(source, records, family).await
-        } else {
-            Fixture::new(source, records).await.read_families(&[family]).await
+        let capture = match shape {
+            "other-native-engine" => Fixture::read_for_foreign_owner_refusal(source, records, family).await,
+            "other-dataset" => Fixture::new(source, records).await.read_families(&[family]).await,
+            _ => Fixture::read_after_refusal(source, records, family, OriginalRefusal::MssqlDataset).await,
         };
         let error = collected_resources::memory_failures(&capture).unwrap_err();
         assert_eq!(
