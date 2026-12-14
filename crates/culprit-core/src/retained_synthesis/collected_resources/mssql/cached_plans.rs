@@ -14,7 +14,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
 use culprit_protocol::query_definitions::NativeRetainedPlan;
-use culprit_protocol::{TelemetryStream, reports::cached_plans::CachedPlanPayload};
+use culprit_protocol::reports::cached_plans::CachedPlanPayload;
 use std::collections::BTreeSet;
 
 pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<CollectedCachedPlanAnalysis> {
@@ -35,7 +35,7 @@ pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<Col
             if !keys.insert((&definition.source, &definition.key)) {
                 return Err(locate_error!(invalid()));
             }
-            let input = definition.fact.bind_plan(capture.source()).map_err(|_| locate_error!(invalid()))?;
+            let input = definition.bind_source(capture.source()).map_err(|_| locate_error!(invalid()))?;
             selected.push((definition, input));
         }
     }
@@ -86,12 +86,10 @@ fn captured_plan<'a>(
     let observation = &source.observation;
     let dataset = observation.snapshot_dataset().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     require_plan_dataset(dataset)?;
-    if !observation.accepts_snapshot_record(TelemetryStream::ObjectDefinitions, &definition.source)
-        || !definition.is_valid()
-    {
+    if !definition.is_valid() {
         return Err(locate_error!(invalid()));
     }
-    let input = definition.fact.bind_plan(source).map_err(|_| locate_error!(invalid()))?;
+    let input = definition.bind_source(source).map_err(|_| locate_error!(invalid()))?;
     let engine = RetainedAccess::resolve(roster, source.target.engine())?;
     let entry = explain_definition(definition, &input, engine)?;
     Ok((input, entry))

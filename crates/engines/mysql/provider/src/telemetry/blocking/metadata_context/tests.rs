@@ -230,5 +230,5 @@ pub async fn acquire_blocking_fixture(
     let capture = observe_blocking(&mut reader).await?;
     assert!(reader.verify().await.unwrap());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    Ok((request.original, frame))
+    Ok((request.original, capture))
 }

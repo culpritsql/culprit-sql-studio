@@ -90,7 +90,9 @@ impl TelemetryRecord {
                 })?
             }
             Self::Operational(row) => validate_operational(row, source)?,
-            Self::ObjectDefinition(row) => row.require_source(source)?,
+            Self::ObjectDefinition(row) => {
+                row.bind_source(source)?;
+            }
             Self::WaitCounter(row) => {
                 require_rule(row.fits_source(source), || {
                     locate_error!(invalid_page(), "telemetry.export.wait_counter_matches_source")
