@@ -166,7 +166,7 @@ async fn incident_uses_its_first_authenticated_frame_and_existing_queue_then_ret
     let Outcome::FocusedComplete { result: capture } = &result.outcome else { panic!() };
     let capture = capture.clone();
     let manifest = runtime.fixture.outbox.verify(&capture.capture.observation_id).await.unwrap();
-    assert_eq!(manifest.investigation_intent().unwrap(), Some(intent.clone()));
+    assert_eq!(manifest.investigation_intent().unwrap(), Some(&intent));
     runtime.finish(result.outcome).await;
     let calls = runtime.native_calls();
     let policies = runtime.policies();
@@ -331,7 +331,7 @@ async fn changed_route_refuses_before_open_and_failed_native_describe_keeps_the_
             let manifest: CollectionManifest = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
             assert!(manifest.description.is_none());
-            assert_eq!(manifest.investigation_intent().unwrap(), Some(intent.clone()));
+            assert_eq!(manifest.investigation_intent().unwrap(), Some(&intent));
             assert!(runtime.fixture.outbox.diagnostic_evidence(intent.focus.parent()).await.is_ok());
             assert_eq!(runtime.native_calls()[4], before[4] + 1, "the same native observer is closed");
             runtime.finish(result.outcome).await;

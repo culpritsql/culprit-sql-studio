@@ -182,8 +182,8 @@ impl<'a> StagedDiagnostics<'a> {
                     .as_ref()
                     .ok_or_else(|| locate_error!(invalid(), "delivery.staged_diagnostics.source_read_lineage_present"))?
                     .intent_for_source(&native.manifest().source)?;
-                validate_source_read_intent(&intent, episode)?;
-                source_reads::authenticate(store, &intent).await?;
+                validate_source_read_intent(intent, episode)?;
+                source_reads::authenticate(store, intent).await?;
             }
             let Some(report) = &episode.report else { continue };
             let range_id = range_id_for(&manifest.contract, &report.evidence().capture)?;
@@ -202,7 +202,7 @@ impl<'a> StagedDiagnostics<'a> {
                 && !matches!(report, DiagnosticReport::OriginalObservation { .. })
             {
                 let intent = authenticate_owned_report(store, native, episode, authenticated).await?;
-                authorize_shared_owner(shared_references, &intent)?;
+                authorize_shared_owner(shared_references, intent)?;
                 shared_references.entry(episode.id.clone()).or_default().insert(report.evidence().key()?);
             }
         }
@@ -250,11 +250,11 @@ impl<'a> StagedDiagnostics<'a> {
                         "delivery.staged_diagnostics.recovery_manifest_digest_matches"
                     ));
                 }
-                let intent = validate_shared_recovery_intent(intent.as_ref(), &episode)?;
+                let intent = validate_shared_recovery_intent(intent, &episode)?;
                 authenticate_investigation_intent(store, &capture.contract, intent, authenticated).await?;
                 authorize_shared_owner(shared_references, intent)?;
             }
-            if !episode.accepts_recovery(proof, &capture.source, proof.capture(), intent.as_ref()) {
+            if !episode.accepts_recovery(proof, &capture.source, proof.capture(), intent) {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_matches_source"));
             }
             if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {
@@ -348,8 +348,8 @@ impl<'a> StagedDiagnostics<'a> {
             }
             let intent = native_intent(&parent)?
                 .ok_or_else(|| locate_error!(invalid(), "delivery.staged_diagnostics.foreign_parent_intent_present"))?;
-            validate_foreign_parent_intent(&intent, &manifest.source)?;
-            authenticate_investigation_intent(store, &parent.contract, &intent, authenticated).await?;
+            validate_foreign_parent_intent(intent, &manifest.source)?;
+            authenticate_investigation_intent(store, &parent.contract, intent, authenticated).await?;
         }
         Ok(())
     }

@@ -67,7 +67,7 @@ impl DiagnosticInput {
         controller_target(&self.source, self.investigation.as_ref())
     }
 
-    pub fn investigation_intent(&self) -> Result<Option<DiagnosticInvestigationIntent>> {
+    pub fn investigation_intent(&self) -> Result<Option<&DiagnosticInvestigationIntent>> {
         investigation_intent(&self.source, self.investigation.as_ref())
     }
 

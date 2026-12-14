@@ -43,7 +43,7 @@ pub(crate) fn prepare_commit(
                     pin(tx, &format!("focus:{}", capture.identity.observation_id), &owner.capture.observation_id)?;
                 }
                 DiagnosticExecutionBinding::NativeRead { .. } => {
-                    super::focus_pins::pin_source_read_result(tx, &intent, &capture.identity)?;
+                    super::focus_pins::pin_source_read_result(tx, intent, &capture.identity)?;
                 }
                 DiagnosticExecutionBinding::Database => (),
             }

@@ -10,7 +10,7 @@ impl culprit_protocol::ManifestInvestigation<CollectionRequest, CollectionDescri
 {
     type Intent = DiagnosticInvestigationIntent;
 
-    fn intent(&self, request: &CollectionRequest) -> Result<Self::Intent> {
+    fn intent(&self, request: &CollectionRequest) -> Result<&Self::Intent> {
         self.intent_for_request(request)
     }
 
@@ -57,7 +57,7 @@ impl DiagnosticInvestigationLineage {
     pub(in crate::telemetry) fn intent_for_request(
         &self,
         request: &CollectionRequest,
-    ) -> Result<DiagnosticInvestigationIntent> {
+    ) -> Result<&DiagnosticInvestigationIntent> {
         request.validate()?;
         let intent = self.checked_intent()?;
         if *intent.qualification.budget() != request.budget
@@ -66,7 +66,7 @@ impl DiagnosticInvestigationLineage {
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        Ok(intent.clone())
+        Ok(intent)
     }
 
     /// The immutable intent supplies the original budget, selection and subject. The completed

@@ -62,7 +62,7 @@ pub struct CollectionManifest<Request, Investigation, Description, ReadMetrics> 
 pub trait ManifestInvestigation<Request, Description> {
     type Intent;
 
-    fn intent(&self, request: &Request) -> Result<Self::Intent>;
+    fn intent(&self, request: &Request) -> Result<&Self::Intent>;
     fn validate_source(source: &Description, request: &Request) -> Result<()>;
 }
 
@@ -71,7 +71,7 @@ impl<Request, Investigation, Description, ReadMetrics>
 where
     Investigation: ManifestInvestigation<Request, Description>,
 {
-    pub fn investigation_intent(&self) -> Result<Option<Investigation::Intent>> {
+    pub fn investigation_intent(&self) -> Result<Option<&Investigation::Intent>> {
         self.investigation
             .as_ref()
             .map(|lineage| {

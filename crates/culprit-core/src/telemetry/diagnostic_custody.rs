@@ -22,7 +22,7 @@ pub fn eligible_source(
     if diagnostic_original_source_kind(source).is_some() {
         return Ok(investigation.is_none());
     }
-    if intent.as_ref().is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. })) {
+    if intent.is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. })) {
         return Ok(matches!(source.target, CollectionTarget::Database(_)));
     }
     Ok(match (&source.observation, &source.target) {
@@ -31,9 +31,9 @@ pub fn eligible_source(
         // question. A shared Worker source result must enter the same durable input owner as a DB result.
         (obs, _) if obs.is_source_read_result() => {
             source.observation.covers_request()
-                && intent.as_ref().is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::SourceRead { .. }))
+                && intent.is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::SourceRead { .. }))
         }
-        (_, target) => source.focused_analysis().is_some_and(|analysis| analysis.admits(target, intent.as_ref())),
+        (_, target) => source.focused_analysis().is_some_and(|analysis| analysis.admits(target, intent)),
     })
 }
 
@@ -72,15 +72,13 @@ pub fn evidence_cache_source(
     eligible_source(source, investigation)
 }
 
-pub fn investigation_intent(
+pub fn investigation_intent<'a>(
     source: &CollectionDescription,
-    investigation: Option<&DiagnosticInvestigationLineage>,
-) -> Result<Option<DiagnosticInvestigationIntent>> {
-    let Some(investigation) = investigation else { return Ok(None) };
+    investigation: Option<&'a DiagnosticInvestigationLineage>,
+) -> Result<Option<&'a DiagnosticInvestigationIntent>> {
     investigation
-        .intent_for_source(source)
-        .cloned()
-        .map(Some)
+        .map(|lineage| lineage.intent_for_source(source))
+        .transpose()
         .map_err(|_| locate_error!(integrity(), "outbox.investigation.lineage_matches_source"))
 }
 
@@ -106,10 +104,8 @@ pub fn source_read_result_focus<'a>(
     if !source.observation.is_source_read_result() {
         return Ok(None);
     }
-    let intent = investigation
-        .ok_or_else(|| locate_error!(integrity(), "outbox.source_read.intent_present"))?
-        .intent_for_source(source)
-        .map_err(|_| locate_error!(integrity(), "outbox.investigation.lineage_matches_source"))?;
+    let intent = investigation_intent(source, investigation)?
+        .ok_or_else(|| locate_error!(integrity(), "outbox.source_read.intent_present"))?;
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
         return Err(locate_error!(integrity(), "outbox.source_read.focus_variant"));
     };

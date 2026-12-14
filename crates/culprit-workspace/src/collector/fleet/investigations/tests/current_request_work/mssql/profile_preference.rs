@@ -142,7 +142,7 @@ async fn capture_profile(
     let capture = capture.clone();
     assert_eq!(result.event.status, CollectionStatus::Complete);
     let manifest = runtime.fixture.outbox.verify(&capture.capture.observation_id).await.unwrap();
-    assert_eq!(manifest.investigation_intent().unwrap(), Some(intent));
+    assert_eq!(manifest.investigation_intent().unwrap(), Some(&intent));
     (job, result.outcome, capture)
 }
 fn retained_empty(focus: &SourceReadFocus, execution: &SourceReadExecutionScope) -> Frame {

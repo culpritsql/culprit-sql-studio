@@ -358,7 +358,7 @@ fn analyze(
         source: &input.source,
         parent: &input.parent,
         controller_version: input.controller_version,
-        investigation: intent.as_ref(),
+        investigation: intent,
         rows: &rows,
         checkpoint: input.checkpoint.as_ref(),
         original_history: input.original_history.as_ref(),

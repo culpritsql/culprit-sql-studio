@@ -181,7 +181,7 @@ async fn one_admitted_native_event_is_captured_consumed_and_pinned_on_the_origin
     let Outcome::FocusedComplete { result: capture } = &result.outcome else { panic!() };
     let capture = capture.clone();
     let manifest = runtime.fixture.outbox.verify(&capture.capture.observation_id).await.unwrap();
-    assert_eq!(manifest.investigation_intent().unwrap(), Some(intent.clone()));
+    assert_eq!(manifest.investigation_intent().unwrap(), Some(&intent));
     runtime.finish(result.outcome).await;
     let calls = runtime.native_calls();
     let policies = runtime.policies();

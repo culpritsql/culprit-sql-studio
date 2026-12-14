@@ -595,13 +595,15 @@ fn pin_restored_input(tx: &CaptureTx<'_>, input: &RestoredInput, installation: I
     if let Some(activity) = input.source.page_wait_targets().and_then(|capture| capture.original_activity) {
         capture_journal::pin(tx, &owner, &activity.capture.observation_id)?;
     }
+    let observed;
     let focus = if let Some(intent) = investigation_intent(&input.source, input.investigation.as_ref())? {
         if let DiagnosticExecutionBinding::Shared { owner: shared } = &intent.execution {
             capture_journal::pin(tx, &owner, &shared.capture.observation_id)?;
         }
-        Some(intent.focus)
+        Some(&intent.focus)
     } else {
-        input.source.diagnostic_focus()
+        observed = input.source.diagnostic_focus();
+        observed.as_ref()
     };
     if let Some(focus) = focus {
         for reference in focus.references() {
