@@ -15,7 +15,7 @@ pub(crate) async fn interrupt(
     action: SessionAction,
 ) -> Result<SessionActionOutcome> {
     action::validate(target, action)?;
-    let budget = action::budget()?;
+    let budget = crate::execution::action_budget()?;
     let mut reader = ReadSession::new(pool.clone(), budget);
     interrupt_from(&mut reader, host, port, target, action).await
 }

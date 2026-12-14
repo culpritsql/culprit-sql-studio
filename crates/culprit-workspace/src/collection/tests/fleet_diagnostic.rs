@@ -19,8 +19,8 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxCaptureState, OutboxLimits, SourceShutdown,
     TelemetryStream,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 struct CursorProvider;
 
@@ -137,7 +137,7 @@ async fn workspace_fleet_reports_the_rule_from_an_incomplete_native_capture() {
     let mut runner = FleetRunner::new(&workspace, &inventory, "one", &journal, &mut outbox).unwrap();
     let mut events = Vec::new();
     let summary = runner
-        .run(&CollectionCancellation::default(), Some(1), |event| {
+        .run(&CancellationToken::new(), Some(1), |event| {
             health.collection(event)?;
             events.push(event.clone());
             Ok(())

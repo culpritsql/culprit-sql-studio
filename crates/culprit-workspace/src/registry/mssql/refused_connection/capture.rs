@@ -35,7 +35,7 @@ pub(super) async fn attempt(
     outbox: &mut Outbox,
     root: &Path,
     provider: &MssqlBinding,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<OriginalAttempt> {
     let request = request()?;
     let started = Instant::now();

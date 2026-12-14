@@ -18,7 +18,7 @@ fn psp_owners_keep_native_phase_futures_and_retained_values_off_the_test_stack()
     });
     assert_future_bound(
         "Query Store read and close",
-        |(pool, cancellation): (&'static Arc<crate::conn::Pool>, &'static CollectionCancellation)| {
+        |(pool, cancellation): (&'static Arc<crate::conn::Pool>, &'static CancellationToken)| {
             workload::read(pool, 0, "size_only", 0, cancellation)
         },
     );
@@ -35,7 +35,7 @@ impl PspAcceptanceHost for UncalledHost {
     fn populations(&mut self, _: Box<PspPopulations>) {
         unreachable!("stack check never polls a fixture")
     }
-    async fn archive(&mut self, _: crate::MssqlProvider, _: [PspVariant; 2], _: &CollectionCancellation) {
+    async fn archive(&mut self, _: crate::MssqlProvider, _: [PspVariant; 2], _: &CancellationToken) {
         unreachable!("stack check never polls a fixture")
     }
     async fn replay(&mut self) {

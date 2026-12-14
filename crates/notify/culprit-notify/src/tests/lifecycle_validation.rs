@@ -5,8 +5,8 @@ use super::{
     sample_finding, sample_incident, stage_routed_batch, store,
 };
 use culprit_model::Error;
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 const STAMP: &str = "2026-11-25T12:00:00Z";
 
@@ -217,9 +217,7 @@ async fn alternating_openings_round_trip_with_partial_acknowledgements_and_route
         round_trip(queued)
     };
     let dispatch = async |mut state: DeduplicationState, routes: &[NotificationRoute], transport: RecordedTransport| {
-        notifier
-            .dispatch_pending(&mut state, routes, &credentials, &transport, &CollectionCancellation::default())
-            .await;
+        notifier.dispatch_pending(&mut state, routes, &credentials, &transport, &CancellationToken::new()).await;
         round_trip(state)
     };
     let check = |state: &DeduplicationState, expected: &[(&str, bool)], delivered| {

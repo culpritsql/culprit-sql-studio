@@ -29,7 +29,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     collector_fleet::DiagnosticAnalysisIssue,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub(in crate::collector::fleet::investigations) fn mapped_frame(focus: &ActivityWaitFocus) -> Frame {
     let fixture = page_writer_fixture(PageWriterCase::ReportedBlockingSession);
@@ -197,7 +197,7 @@ async fn mapped() -> Runtime {
     let capture = capture.clone();
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
-    drain_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     let revisions = runtime.revisions(&capture.capture).await;
     let mapped = revisions
         .iter()
@@ -246,7 +246,7 @@ async fn a_completed_mapping_dispatches_a_distinct_writer_question_with_original
     let capture = capture.clone();
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
-    drain_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     let revisions = runtime.revisions(&capture.capture).await;
     let writer = revisions.iter().find(|revision| revision.episode.id == intent.episode_id).unwrap();
     let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
@@ -301,7 +301,7 @@ async fn a_shared_page_question_keeps_its_native_limit_instead_of_acquiring_unqu
     runtime.finish(result.outcome).await;
     let before = runtime.native_calls();
     let policies = runtime.policies();
-    drain_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     let revisions = runtime.revisions(&capture.capture).await;
     let episode = &revisions
         .iter()

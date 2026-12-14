@@ -29,11 +29,7 @@ async fn fixture() -> (Fixture, WarehouseWindowQuery) {
     let fixture = Fixture::capture(source, rows).await;
     let resources = fixture
         .service
-        .resources(
-            &PublishedResourceRequest::default(),
-            EvidenceReadBudget::default(),
-            &CollectionCancellation::default(),
-        )
+        .resources(&PublishedResourceRequest::default(), EvidenceReadBudget::default(), &CancellationToken::new())
         .await
         .unwrap();
     assert!(resources.discovery_complete);
@@ -66,7 +62,7 @@ async fn late_native_intervals_are_merged_through_one_session_and_the_real_findi
     let before = fixture.objects.snapshot();
     let budget = EvidenceReadBudget::default();
     assert!(budget.recovery_payloads.is_none(), "this action does not opt into native payload hydration");
-    let report = fixture.service.window(&request, budget, &CollectionCancellation::default()).await.unwrap();
+    let report = fixture.service.window(&request, budget, &CancellationToken::new()).await.unwrap();
     assert!(report.discovery_complete);
     assert_eq!(report.originals.len(), 2);
     assert_eq!(report.workload.analysis().unwrap().sections.len(), 1);
@@ -95,11 +91,8 @@ async fn independent_native_epochs_remain_separate_even_for_one_discovered_resou
     let (fixture, request) = fixture().await;
     let (source, rows) = crate::capture_fixtures::window::case(7, Some("another-window-epoch"));
     fixture.append_capture(source, rows, 100_001).await;
-    let report = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let report =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     assert_eq!(report.workload.analysis().unwrap().sections.len(), 2);
     assert!(report.workload.analysis().unwrap().sections.iter().all(|section| section.inputs.len() == 1));
     assert_ne!(
@@ -122,11 +115,8 @@ async fn exact_native_window_filters_an_authenticated_later_interval_without_bor
     let (fixture, request) = fixture().await;
     let (source, rows) = crate::capture_fixtures::window::case(12, Some("window-original-epoch"));
     fixture.append_capture(source, rows, 100_001).await;
-    let report = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let report =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     assert_eq!(report.workload.analysis().unwrap().sections.len(), 1);
     assert_eq!(report.workload.analysis().unwrap().sections[0].inputs.len(), 1);
     assert_eq!(
@@ -140,11 +130,8 @@ async fn exact_native_window_filters_an_authenticated_later_interval_without_bor
 async fn an_unpublished_original_cannot_become_a_healthy_empty_window() {
     let (fixture, request) = fixture().await;
     *fixture.store.publication.lock().unwrap() = None;
-    let report = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let report =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     assert!(report.workload.analysis().unwrap().sections.is_empty());
     assert!(report.gaps.iter().any(|gap| matches!(gap, WarehouseWindowGap::NoPublishedOriginals)));
     assert!(
@@ -158,15 +145,12 @@ async fn namespace_and_whole_action_budget_refusals_do_not_start_new_read_allowa
     let valid = request.clone();
     request.resource.namespace_id = digest(b"another-independent-recovery-store");
     let before = fixture.store.requests.load(Ordering::SeqCst);
-    let error = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap_err();
+    let error =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::DestinationChanged)));
     assert_eq!(fixture.store.requests.load(Ordering::SeqCst), before);
     let budget = EvidenceReadBudget { max_queries: 1, ..Default::default() };
-    let error = fixture.service.window(&valid, budget, &CollectionCancellation::default()).await.unwrap_err();
+    let error = fixture.service.window(&valid, budget, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert!(fixture.store.requests.load(Ordering::SeqCst) <= before + 1);
 }
@@ -176,7 +160,7 @@ async fn cancelled_window_work_closes_the_owned_recovery_read_and_cannot_publish
     let (fixture, request) = fixture().await;
     let before = fixture.objects.snapshot();
     fixture.objects.stall.store(true, Ordering::SeqCst);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let read = fixture.service.window(&request, EvidenceReadBudget::default(), &cancellation);
     let (result, _) = tokio::join!(read, async {
         while fixture.objects.active.load(Ordering::SeqCst) == 0 {
@@ -195,11 +179,7 @@ async fn selected_gold_reopens_exact_ancestry_and_keeps_resolved_history_without
     let fixture = &scenario.fixture;
     let resources = fixture
         .service
-        .resources(
-            &PublishedResourceRequest::default(),
-            EvidenceReadBudget::default(),
-            &CollectionCancellation::default(),
-        )
+        .resources(&PublishedResourceRequest::default(), EvidenceReadBudget::default(), &CancellationToken::new())
         .await
         .unwrap();
     let query = WarehouseWindowQuery {
@@ -211,11 +191,8 @@ async fn selected_gold_reopens_exact_ancestry_and_keeps_resolved_history_without
         page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
     };
     let before = fixture.objects.snapshot();
-    let report = fixture
-        .service
-        .window(&query, IncidentRequest::default_budget(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let report =
+        fixture.service.window(&query, IncidentRequest::default_budget(), &CancellationToken::new()).await.unwrap();
     assert!(report.discovery_complete);
     assert!(!report.published.is_empty());
     assert!(report.incidents.history.entries.iter().any(|entry| entry.lifecycle == DiagnosticLifecycle::Resolved));
@@ -256,7 +233,7 @@ fn window_query_and_clock_qualification_require_explicit_utc_without_acquisition
 #[tokio::test]
 async fn cpu_interpretation_awaits_its_one_owner_and_withholds_a_result_after_cancellation() {
     let (fixture, _) = fixture().await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut session = fixture.service.session(EvidenceReadBudget::default(), &cancellation).unwrap();
     let active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let started = active.clone();
@@ -293,7 +270,7 @@ enum PublishedCase {
     ConflictingBody,
 }
 async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: PublishedCase) {
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let mut session = fixture.service.session(IncidentRequest::default_budget(), &token).unwrap();
     let original = session
         .read(
@@ -341,11 +318,8 @@ async fn actual_published_findings_and_raw_window_analysis_reuse_the_same_authen
     let (fixture, request) = fixture().await;
     publish_current_findings(&fixture, 100_001, PublishedCase::Genuine).await;
     let before = fixture.objects.snapshot();
-    let report = fixture
-        .service
-        .window(&request, IncidentRequest::default_budget(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let report =
+        fixture.service.window(&request, IncidentRequest::default_budget(), &CancellationToken::new()).await.unwrap();
     let published = report.published.iter().find(|analysis| !analysis.findings.is_empty()).unwrap();
     assert!(published.read_complete);
     assert!(published.native_window_qualified);
@@ -362,7 +336,7 @@ async fn a_canonically_published_finding_cannot_substitute_another_original_row_
     let before = fixture.objects.snapshot();
     let error = fixture
         .service
-        .window(&request, IncidentRequest::default_budget(), &CollectionCancellation::default())
+        .window(&request, IncidentRequest::default_budget(), &CancellationToken::new())
         .await
         .unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
@@ -373,18 +347,15 @@ async fn a_canonically_published_finding_cannot_substitute_another_original_row_
 async fn a_changed_immutable_manifest_is_refused_before_any_derived_or_native_window_result() {
     let (fixture, request) = fixture().await;
     fixture.objects.corrupt_manifest();
-    let error = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap_err();
+    let error =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 #[tokio::test]
 async fn public_window_future_keeps_archive_and_analysis_state_in_its_owned_heap_frame() {
     let (fixture, request) = fixture().await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let before = fixture.store.requests.load(Ordering::SeqCst);
     let read = fixture.service.window(&request, EvidenceReadBudget::default(), &cancellation);
     assert!(
@@ -404,11 +375,8 @@ async fn identical_complete_gold_copies_retain_both_receipts_without_multiplying
     let (fixture, request) = fixture().await;
     publish_current_findings(&fixture, 100_001, PublishedCase::Genuine).await;
     publish_current_findings(&fixture, 100_002, PublishedCase::Genuine).await;
-    let report = fixture
-        .service
-        .window(&request, IncidentRequest::default_budget(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let report =
+        fixture.service.window(&request, IncidentRequest::default_budget(), &CancellationToken::new()).await.unwrap();
     assert_eq!(report.published.len(), 1);
     assert_eq!(report.published[0].copies.len(), 2);
     assert_ne!(report.published[0].copies[0], report.published[0].copies[1]);
@@ -422,7 +390,7 @@ async fn conflicting_complete_imports_with_the_same_analysis_identity_are_not_ra
     publish_current_findings(&fixture, 100_002, PublishedCase::ConflictingBody).await;
     let error = fixture
         .service
-        .window(&request, IncidentRequest::default_budget(), &CollectionCancellation::default())
+        .window(&request, IncidentRequest::default_budget(), &CancellationToken::new())
         .await
         .unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
@@ -441,7 +409,7 @@ async fn dropped_window_caller_cannot_release_the_original_read_slot_before_its_
     let reading = fixture.clone();
     let before = fixture.store.requests.load(Ordering::SeqCst);
     let task = tokio::spawn(async move {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let mut session =
             reading.service.session(EvidenceReadBudget::default(), &cancellation).unwrap().retaining(Some(permit));
         session
@@ -473,7 +441,7 @@ async fn dropped_window_caller_cannot_release_the_original_read_slot_before_its_
 #[tokio::test(start_paused = true)]
 async fn started_cpu_uses_the_original_action_deadline_and_cannot_publish_after_it_expires() {
     let (fixture, _) = fixture().await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let budget = EvidenceReadBudget { timeout_ms: 100, ..Default::default() };
     let mut session = fixture.service.session(budget, &cancellation).unwrap();
     let (entered, started) = tokio::sync::oneshot::channel();
@@ -502,7 +470,7 @@ async fn started_cpu_uses_the_original_action_deadline_and_cannot_publish_after_
 async fn concurrent_caller_languages_reach_the_same_owned_cpu_boundary_without_process_language_mutation() {
     async fn render(code: &str) -> (String, String) {
         let (fixture, _) = fixture().await;
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         culprit_model::i18n::scope_async(code, async {
             let mut session = fixture.service.session(EvidenceReadBudget::default(), &cancellation).unwrap();
             session
@@ -576,11 +544,8 @@ async fn window_telemetry_projects_authenticated_resource_samples_within_compati
             100_050,
         )
         .await;
-    let report = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let report =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     let telemetry = report.telemetry.as_ref().expect("resource samples populate window telemetry");
     assert_eq!(telemetry.resources.len(), 1);
     assert!(telemetry.resources[0].read_complete);
@@ -611,7 +576,7 @@ async fn open_clickhouse_window(
 ) -> Result<WarehouseWindowReport> {
     let mut fixture = Fixture::capture(source, rows).await;
     let budget = EvidenceReadBudget::default();
-    let cancel = CollectionCancellation::default();
+    let cancel = CancellationToken::new();
     let resources = fixture.service.resources(&PublishedResourceRequest::default(), budget, &cancel).await.unwrap();
     let request = WarehouseWindowQuery {
         resource: resources.resources.into_iter().next().unwrap().selector,

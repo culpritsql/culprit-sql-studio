@@ -1,12 +1,12 @@
 //! Await owned operations through cancellation; neither lifetime is abandoned.
 use culprit_model::Result;
-use culprit_read::cancellation::CollectionCancellation;
 use std::future::Future;
+use tokio_util::sync::CancellationToken;
 
 /// Retain both operation owners through shutdown. Completion or failure stops new work and awaits
 /// the other operation; the primary operation's native cancellation error takes priority.
 pub async fn with_background<T>(
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     source: impl Future<Output = Result<T>>,
     delivery: impl Future<Output = Result<()>>,
 ) -> Result<T> {

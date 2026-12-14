@@ -8,10 +8,10 @@ use culprit_model::{error::Result, error_detail::DeliveryProblem, t};
 use culprit_protocol::{
     PublishedResourceCursor, PublishedResourceRequest, PublishedResourceWindow, WarehouseWindowView,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::evidence::{EvidenceConfig, IncidentRequest, NamedWindowQuery};
 use culprit_workspace::presentation::native;
 use std::{io::Write, path::PathBuf};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Args)]
 pub(crate) struct WindowArgs {
@@ -64,7 +64,7 @@ pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culp
     };
     let service = culprit_workspace::evidence::builtin_runtime(roster.clone())
         .evidence(&EvidenceConfig::from_file(&args.config)?)?;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     if args.detail.is_some() && !args.full_payloads {
         return Err(DeliveryProblem::InvalidContract.error());
     }

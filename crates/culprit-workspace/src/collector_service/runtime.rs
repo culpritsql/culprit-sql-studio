@@ -122,7 +122,7 @@ impl CollectorRuntime {
         &self,
         config: &CollectorConfig,
         mode: SourceMode,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         max_work: Option<u32>,
         reporter: &dyn ServiceReporter,
     ) -> Result<FleetSummary> {

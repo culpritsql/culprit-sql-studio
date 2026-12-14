@@ -7,13 +7,13 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 const FIXTURE_COMMAND_STATEMENT_MS: u32 = 30_000;
 const FIXTURE_COMMAND_TOTAL_MS: u32 = 35_000;
 
 impl OwnedSourceFixture {
-    pub async fn backup_once(&self, cancellation: &CollectionCancellation) -> Result<SourceReadMetrics> {
+    pub async fn backup_once(&self, cancellation: &CancellationToken) -> Result<SourceReadMetrics> {
         if std::env::var_os("CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE").is_some()
             || std::env::var_os("CULPRIT_MSSQL_REPLICATION_EXPECT_GROUP").is_some()
         {

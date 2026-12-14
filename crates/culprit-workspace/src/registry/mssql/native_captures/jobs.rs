@@ -15,7 +15,6 @@ use culprit_mssql_provider::native_test_support::{
     AgentJob, OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{
@@ -24,6 +23,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 const CASE_TIMEOUT: Duration = Duration::from_secs(90);
 const METADATA_CASE_TIMEOUT: Duration = Duration::from_secs(30);
 const ADMISSION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -34,7 +34,7 @@ const EXPECTED_SOURCE_QUERIES: u32 = 13;
 async fn owned_agent_metadata_source_roundtrips_without_creating_or_executing_jobs() {
     let directory = scenario_directory("agent-jobs-metadata");
     let fixture = open_owned_fixture().await.expect("full nonce-owned loopback admission");
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let started = Instant::now();
     let (expired, outcome) = finish_case(
         started + METADATA_CASE_TIMEOUT,
@@ -78,7 +78,7 @@ async fn owned_agent_history_keeps_real_failure_success_and_current_definition_s
     let directory = scenario_directory("agent-jobs-history");
     let fixture = open_owned_fixture().await.expect("full nonce-owned loopback admission");
     let mut job = AgentJob::new(&fixture).expect("unique owned Agent job name");
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let started = Instant::now();
     let (expired, outcome) = finish_case(
         Instant::now() + CASE_TIMEOUT,
@@ -137,7 +137,7 @@ async fn open_owned_fixture() -> Result<OwnedSourceFixture> {
 async fn capture_original(
     fixture: &OwnedSourceFixture,
     directory: &Path,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<MssqlAgentJobsSnapshot> {
     let caller = CollectionBudget::upper_limits();
     let (member, preflight_queries) = fixture.read_agent_instance(&caller, cancellation).await?;

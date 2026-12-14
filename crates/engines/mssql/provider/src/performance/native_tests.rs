@@ -18,11 +18,12 @@ use culprit_model::{
 };
 use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome, cancellation::CollectionCancellation};
+use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 mod limits;
 mod matrix;
@@ -59,7 +60,7 @@ async fn owned_performance_limits_deadline_and_caller_cancellation_preserve_the_
 
 async fn experiment(kind: Experiment) {
     let directory = receipt_directory();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (expired, fixture) = finish_case(
         Instant::now() + ADMISSION_TIMEOUT,
         &cancellation,
@@ -133,7 +134,7 @@ fn source_budget() -> CollectionBudget {
 async fn measured(
     fixture: &OwnedSourceFixture,
     budget: CollectionBudget,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<MeasuredRead> {
     if cancellation.is_cancelled() {
         return Err(CollectionStop::Cancelled.error());

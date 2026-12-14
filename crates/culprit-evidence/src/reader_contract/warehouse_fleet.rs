@@ -1,8 +1,8 @@
 //! Segregated read-only fleet triage interface. Single-resource incident/window readers stay independent (ISP).
 use culprit_model::{Error, Result};
 use culprit_protocol::{WarehouseFleetReport, WarehouseFleetRequest};
-use culprit_read::cancellation::CollectionCancellation;
 use std::{future::Future, pin::Pin};
+use tokio_util::sync::CancellationToken;
 
 pub type WarehouseFleetTask<'a> = Pin<Box<dyn Future<Output = Result<WarehouseFleetReport>> + Send + 'a>>;
 
@@ -34,7 +34,7 @@ pub trait WarehouseFleetReader: Send + Sync {
     fn fleet<'a>(
         &'a self,
         request: &'a WarehouseFleetRequest,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> WarehouseFleetTask<'a>;
 
     /// A reader may find a request fault after authenticating the recovery namespace. By default all reader
@@ -42,7 +42,7 @@ pub trait WarehouseFleetReader: Send + Sync {
     fn fleet_for_request<'a>(
         &'a self,
         request: &'a WarehouseFleetRequest,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> FleetRequestTask<'a> {
         Box::pin(async move { self.fleet(request, cancellation).await.map_err(FleetReadFailure::Reader) })
     }

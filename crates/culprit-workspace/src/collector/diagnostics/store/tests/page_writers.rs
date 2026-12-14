@@ -594,7 +594,7 @@ async fn cold_recovery_caches_the_focused_page_and_original_roster_without_resur
         crate::collector::diagnostics::analyze_pending(
             &mut cold,
             &policies,
-            &culprit_read::cancellation::CollectionCancellation::default(),
+            &tokio_util::sync::CancellationToken::new(),
             1,
             Some(&store)
         )

@@ -15,7 +15,7 @@ async fn committed_request_memory_investigation_keeps_participants_and_native_so
         let expected_state = source.observation.snapshot().unwrap().sources[0].state;
         let fixture = Fixture::capture(source.clone(), records.clone()).await;
         let before = fixture.objects.snapshot();
-        let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
+        let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
         assert!(capture.is_read_complete(), "{:?}", capture.gaps());
         let analysis =
             crate::collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster())
@@ -35,7 +35,7 @@ async fn committed_session_memory_investigation_keeps_instance_scope_and_trackin
         let expected_state = source.observation.snapshot().unwrap().sources[0].state;
         let fixture = Fixture::capture(source.clone(), records.clone()).await;
         let before = fixture.objects.snapshot();
-        let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
+        let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
         let analysis = crate::collected_resources::session_memory(&capture).unwrap();
         assert_eq!(analysis.context.source, source);
         assert!(analysis.context.source.target.database().is_none());
@@ -52,7 +52,7 @@ async fn committed_page_wait_investigation_reads_only_authenticated_original_wai
         let expected_state = source.observation.snapshot().unwrap().sources[0].state;
         let fixture = Fixture::capture(source.clone(), records.clone()).await;
         let before = fixture.objects.snapshot();
-        let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
+        let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
         let analysis =
             crate::collected_resources::page_waits_in(&capture, None, &culprit_portable_roster::builtin_roster())
                 .unwrap();
@@ -81,7 +81,7 @@ async fn committed_query_capture_reaches_the_existing_offline_analysis_with_exac
         EvidenceFamily::QueryWaits,
     ];
     let before = fixture.objects.snapshot();
-    let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
+    let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     let analysis = crate::collected_evidence::analyze_in(
         &capture,
@@ -108,7 +108,7 @@ async fn committed_query_capture_reaches_the_existing_offline_analysis_with_exac
 async fn archive_read_uses_committed_proofs_and_existing_analysis_without_source_credentials_or_writes() {
     let fixture = Fixture::new().await;
     let before = fixture.objects.snapshot();
-    let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
+    let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.records().len(), 2);
     assert_eq!(capture.metrics().pages, 2);
@@ -131,7 +131,7 @@ async fn explicit_recovery_payload_reads_restore_exact_native_details_and_report
     let mut fixture = Fixture::capture(source.clone(), records).await;
     fixture.request.families = vec![EvidenceFamily::ObjectDefinitions];
     let before = fixture.objects.snapshot();
-    let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
+    let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
     assert!(capture.records().is_empty());
     assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::DetailInRecovery);
     assert_eq!(capture.metrics().recovery_objects, 0);
@@ -139,13 +139,13 @@ async fn explicit_recovery_payload_reads_restore_exact_native_details_and_report
     assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !key.starts_with("payloads/")));
 
     fixture.request.budget.recovery_payloads = Some(RecoveryPayloadBudget { max_objects: 1, max_bytes: 1 });
-    let error = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap_err();
+    let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !key.starts_with("payloads/")));
 
     fixture.objects.allow_payloads.store(true, Ordering::SeqCst);
     fixture.request.budget.recovery_payloads = Some(RecoveryPayloadBudget::default());
-    let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
+    let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.records().len(), 1);
     assert_eq!(capture.records()[0].row(), &ExportedRecord::new(&source, capture.capture(), original).unwrap());
@@ -174,12 +174,12 @@ async fn recovery_opt_in_does_not_replace_missing_rows_or_publication_with_raw_h
     fixture.request.budget.recovery_payloads = Some(RecoveryPayloadBudget::default());
     fixture.store.omit_first_row();
     let before = fixture.objects.snapshot();
-    let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
+    let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
     assert_eq!(capture.records().len(), 1);
     assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::MissingRows);
     assert_eq!(capture.metrics().recovery_objects, 0);
     fixture.store.publication.lock().unwrap().take();
-    let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
+    let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
     assert!(capture.records().is_empty());
     assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::NotPublished);
     assert_eq!(capture.metrics().recovery_objects, 0);
@@ -191,7 +191,7 @@ async fn recovery_opt_in_does_not_replace_missing_rows_or_publication_with_raw_h
 async fn partial_rows_and_missing_projection_proofs_preserve_explicit_read_gaps() {
     let fixture = Fixture::new().await;
     fixture.store.omit_first_row();
-    let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
+    let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
     assert_eq!(capture.records().len(), 1);
     assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::MissingRows);
     let analysis = crate::collected_resources::memory_failures(&capture).unwrap();
@@ -204,7 +204,7 @@ async fn partial_rows_and_missing_projection_proofs_preserve_explicit_read_gaps(
     assert_eq!(native.sources[0].state, SourceState::Collected);
     fixture.objects.remove_proofs();
     let service = fixture.runtime.evidence(&fixture.config).unwrap();
-    let capture = service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
+    let capture = service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
     assert!(capture.records().is_empty());
     assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::ProjectionProofUnavailable);
 }
@@ -213,11 +213,11 @@ async fn partial_rows_and_missing_projection_proofs_preserve_explicit_read_gaps(
 async fn absent_publication_and_permission_failure_cannot_appear_as_healthy_empty_evidence() {
     let fixture = Fixture::new().await;
     fixture.store.publication.lock().unwrap().take();
-    let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
+    let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
     assert!(capture.records().is_empty());
     assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::NotPublished);
     fixture.store.denied.store(true, Ordering::SeqCst);
-    let error = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap_err();
+    let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.code, culprit_model::error::ErrorCode::PermissionDenied);
 }
 
@@ -225,7 +225,7 @@ async fn absent_publication_and_permission_failure_cannot_appear_as_healthy_empt
 async fn missing_remote_history_is_never_initialized_by_investigation() {
     let fixture = Fixture::new().await;
     fixture.objects.remove_history();
-    let error = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap_err();
+    let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::NotReady)));
     assert!(fixture.objects.snapshot().is_empty());
     assert_eq!(fixture.store.requests.load(Ordering::SeqCst), 0);
@@ -235,11 +235,11 @@ async fn missing_remote_history_is_never_initialized_by_investigation() {
 async fn unproven_native_rows_and_changed_recovery_manifests_fail_integrity() {
     let fixture = Fixture::new().await;
     fixture.store.corrupt_row();
-    let error = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap_err();
+    let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     fixture.objects.corrupt_manifest();
     fixture.store.requests.store(0, Ordering::SeqCst);
-    let error = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap_err();
+    let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(fixture.store.requests.load(Ordering::SeqCst), 0);
 }
@@ -249,16 +249,16 @@ async fn namespace_binding_and_request_budgets_fail_before_unnecessary_warehouse
     let mut fixture = Fixture::new().await;
     fixture.config.shard = "another-shard".into();
     let service = fixture.runtime.evidence(&fixture.config).unwrap();
-    let error = service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap_err();
+    let error = service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::DestinationChanged)));
     assert_eq!(fixture.store.requests.load(Ordering::SeqCst), 0);
     fixture.request.budget.max_rows = 1;
-    let error = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap_err();
+    let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert_eq!(fixture.store.requests.load(Ordering::SeqCst), 0);
     fixture.request.budget.max_rows = 2;
     fixture.request.budget.max_proof_bytes = 1;
-    let error = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap_err();
+    let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
 }
 
@@ -267,7 +267,7 @@ async fn invalid_recovery_budget_is_rejected_before_archive_or_warehouse_access(
     let mut fixture = Fixture::new().await;
     fixture.request.budget.recovery_payloads = Some(RecoveryPayloadBudget { max_objects: 0, max_bytes: 1 });
     let before = fixture.objects.snapshot();
-    let error = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap_err();
+    let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert!(fixture.objects.reads.lock().unwrap().is_empty());
     assert_eq!(fixture.store.requests.load(Ordering::SeqCst), 0);
@@ -277,7 +277,7 @@ async fn invalid_recovery_budget_is_rejected_before_archive_or_warehouse_access(
 #[tokio::test(start_paused = true)]
 async fn caller_cancellation_and_deadline_drop_owned_recovery_reads_without_changing_history() {
     let mut fixture = Fixture::new().await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     cancellation.cancel();
     let error = fixture.service.read(&fixture.request, &cancellation).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
@@ -285,11 +285,11 @@ async fn caller_cancellation_and_deadline_drop_owned_recovery_reads_without_chan
     fixture.objects.stall.store(true, Ordering::SeqCst);
     fixture.request.budget.timeout_ms = 1;
     let before = fixture.objects.snapshot();
-    let error = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap_err();
+    let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)));
     assert_eq!(fixture.objects.active.load(Ordering::SeqCst), 0);
     fixture.request.budget.timeout_ms = 1000;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (result, _) = tokio::join!(fixture.service.read(&fixture.request, &cancellation), async {
         tokio::task::yield_now().await;
         cancellation.cancel();
@@ -309,7 +309,7 @@ async fn cancellation_and_deadline_drop_the_raw_payload_body_without_changing_hi
     fixture.objects.stall_payload_body.store(true, Ordering::SeqCst);
     let before = fixture.objects.snapshot();
     fixture.request.budget.timeout_ms = 1;
-    let error = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap_err();
+    let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)));
     assert!(fixture.store.requests.load(Ordering::SeqCst) > 0);
     assert_eq!(fixture.objects.active.load(Ordering::SeqCst), 0);
@@ -317,7 +317,7 @@ async fn cancellation_and_deadline_drop_the_raw_payload_body_without_changing_hi
     fixture.objects.payload_started.notified().await;
 
     fixture.request.budget.timeout_ms = 1000;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (result, _) = tokio::join!(fixture.service.read(&fixture.request, &cancellation), async {
         fixture.objects.payload_started.notified().await;
         assert_eq!(fixture.objects.active.load(Ordering::SeqCst), 1);

@@ -59,13 +59,7 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
         profile: None,
     };
     let outcome = workspace
-        .collect_into_outbox_admitted(
-            &route.name,
-            request.clone(),
-            &mut outbox,
-            &CollectionCancellation::default(),
-            &admitted,
-        )
+        .collect_into_outbox_admitted(&route.name, request.clone(), &mut outbox, &CancellationToken::new(), &admitted)
         .await;
     let error = outcome.result.unwrap_err();
     assert_eq!(
@@ -80,10 +74,7 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
     assert_eq!(native_calls.load(Ordering::SeqCst), 2);
 
     let output = root.path().join("shared-focus-output");
-    let error = workspace
-        .collect_once("missing-route", request, &output, &CollectionCancellation::default())
-        .await
-        .unwrap_err();
+    let error = workspace.collect_once("missing-route", request, &output, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
     assert!(!output.exists());
     assert!(!workspace.collection_admission_path().exists());

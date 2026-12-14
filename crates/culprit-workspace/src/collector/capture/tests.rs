@@ -7,9 +7,9 @@ use culprit_model::time::SourceContinuity;
 use culprit_model::{Error, Result};
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::{CollectionBudget, CollectionStatus, TelemetryStream};
-use culprit_read::cancellation::CollectionCancellation;
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 mod admission_window;
 mod investigation_owner;
 
@@ -105,7 +105,7 @@ async fn cancellation_closes_native_work_before_waiting_for_stalled_artifact_io(
     waiting.await.unwrap();
     let state = Arc::new(Lifecycle::default());
     let factory = Factory(state.clone());
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let stop = cancellation.clone();
     let capture = tokio::spawn(async move {
         collect_prepared(&SourceGate::default(), &factory, request, files, &stop, None, None).await

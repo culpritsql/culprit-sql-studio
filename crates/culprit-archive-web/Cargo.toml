@@ -26,7 +26,6 @@ culprit-portable-roster = { path = "../culprit-portable-roster", default-feature
 culprit-core = { workspace = true, features = ["native-plan-codecs"] }
 culprit-plans.workspace = true
 culprit-admission.workspace = true
-culprit-read.workspace = true
 culprit-evidence.workspace = true
 culprit-auth.workspace = true
 culprit-warehouse.workspace = true
@@ -38,6 +37,7 @@ httparse.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 tokio = { workspace = true, features = ["io-util", "signal"] }
+tokio-util.workspace = true
 
 [dev-dependencies]
 culprit-evidence = { workspace = true, features = ["test-support"] }

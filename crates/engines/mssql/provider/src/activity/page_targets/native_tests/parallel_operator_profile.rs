@@ -17,9 +17,9 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::CollectionStop;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::future::LocalBoxFuture;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 pub const PARALLEL_APPLICATION: &str = "parallel-operator-owned-actor";
 pub const PARALLEL_MATCHING_ROWS: u64 = 100;
@@ -82,7 +82,7 @@ impl ParallelOperatorFixture<'_> {
         SourceEndpoint::from_fixture(self.fixture)
     }
 
-    pub async fn start(&mut self, cancellation: &CollectionCancellation) -> Result<NativeActivityIdentity> {
+    pub async fn start(&mut self, cancellation: &CancellationToken) -> Result<NativeActivityIdentity> {
         owned_case::require_active(cancellation)?;
         self.fixture.require_idle_workload()?;
         let mut setup = self.fixture.client("parallel-operator-owned-setup").await?;
@@ -126,7 +126,7 @@ impl ParallelOperatorFixture<'_> {
 
     /// Comparable intervention under the exact same held `tenant = 0` row locks: the selective index seeks only
     /// `tenant = 7` rows and returns the identical count immediately without blocking on `tenant = 0` pages.
-    pub async fn run_indexed_intervention(&self, cancellation: &CollectionCancellation) -> Result<(u64, u64)> {
+    pub async fn run_indexed_intervention(&self, cancellation: &CancellationToken) -> Result<(u64, u64)> {
         owned_case::require_active(cancellation)?;
         let mut client = self.fixture.client("parallel-operator-indexed-intervention").await?;
         let started = std::time::Instant::now();
@@ -154,7 +154,7 @@ impl ParallelOperatorFixture<'_> {
         Ok(res)
     }
 
-    pub async fn finish(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
+    pub async fn finish(&mut self, cancellation: &CancellationToken) -> Result<()> {
         owned_case::require_active(cancellation)?;
         self.fixture.release_holder_gate().await?;
         let completed = self.fixture.finish_workload().await?;
@@ -164,7 +164,7 @@ impl ParallelOperatorFixture<'_> {
         Ok(())
     }
 
-    async fn open_actor(&self, cancellation: &CollectionCancellation) -> Result<(MsClient, NativeActivityIdentity)> {
+    async fn open_actor(&self, cancellation: &CancellationToken) -> Result<(MsClient, NativeActivityIdentity)> {
         owned_case::require_active(cancellation)?;
         let mut client = self.fixture.client(PARALLEL_APPLICATION).await?;
         let res: Result<NativeActivityIdentity> = async {
@@ -197,13 +197,13 @@ impl ParallelOperatorFixture<'_> {
 }
 
 pub async fn run_parallel_operator_case(
-    test: impl for<'a> FnOnce(ParallelOperatorFixture<'a>, CollectionCancellation) -> LocalBoxFuture<'a, Result<()>>
+    test: impl for<'a> FnOnce(ParallelOperatorFixture<'a>, CancellationToken) -> LocalBoxFuture<'a, Result<()>>
     + Send
     + 'static,
 ) {
     Box::pin(fixture::run(move |fixture| {
         Box::pin(async move {
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             let body = test(ParallelOperatorFixture { fixture }, cancellation.clone());
             let (expired, result) =
                 owned_case::finish_case(tokio::time::Instant::now() + CASE_TIMEOUT, &cancellation, body).await;

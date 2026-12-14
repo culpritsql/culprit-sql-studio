@@ -403,7 +403,7 @@ impl MaintenanceFixture {
         .unwrap();
         Self {
             specification,
-            cancellation: CollectionCancellation::default(),
+            cancellation: CancellationToken::new(),
             builder_pid: 0,
             holder_pid: 0,
             connector,

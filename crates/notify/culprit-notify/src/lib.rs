@@ -12,13 +12,13 @@ pub mod transport;
 use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
 use culprit_model::{Error, ErrorCode, Result, format, t};
-use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+use tokio_util::sync::CancellationToken;
 
 pub use evaluator::{
     AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, AvailabilityAlertInput, FindingAlertInput,
@@ -214,7 +214,7 @@ pub async fn deliver_webhook_json(
     acknowledgement: WebhookAcknowledgement,
     credentials: &dyn CredentialResolver,
     transport: &dyn NotificationTransport,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<SinkDeliveryReceipt> {
     let secret = credentials.secret(credential_profile)?;
     let url = resolve_secret_endpoint(configured_origin, &secret)?;
@@ -254,7 +254,7 @@ pub trait NotificationSink: Send + Sync {
         config: &serde_json::Value,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<SinkDeliveryReceipt>;
 }
 
@@ -448,7 +448,7 @@ impl Notifier {
         routes: &[NotificationRoute],
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> DispatchBatchResult {
         let route_by_name: BTreeMap<&str, &NotificationRoute> =
             routes.iter().map(|route| (route.name.as_str(), route)).collect();
@@ -512,7 +512,7 @@ impl Notifier {
         routes: &[NotificationRoute],
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<Vec<RouteDeliveryOutcome>> {
         let mut state = DeduplicationState::default();
         let queued_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);

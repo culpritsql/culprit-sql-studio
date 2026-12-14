@@ -4,7 +4,7 @@ use super::*;
 use culprit_model::locate_error;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use culprit_protocol::{SourceWorkState, collector_fleet::DiagnosticAttemptReceipt};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub(super) struct OriginalBasis {
     source: CollectionDescription,
@@ -15,7 +15,7 @@ pub(super) async fn parents(
     outbox: &mut Outbox,
     input: &DiagnosticInput,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Option<Box<OriginalBasis>>> {
     let intent = input.investigation_intent()?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else {

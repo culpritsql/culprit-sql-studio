@@ -9,7 +9,7 @@ use culprit_core::telemetry::*;
 use culprit_model::plan::digest;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionStatus, DiagnosticEvidenceRef, OutboxLimits, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub(super) use culprit_postgres_provider::native_test_support::{owner, specification};
 
@@ -23,7 +23,7 @@ pub(super) struct Captured {
 pub(super) async fn capture(
     specification: &ConnectionSpec,
     request: CollectionRequest,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Captured {
     let factory = Factory(crate::registry::postgres::PostgresBinding::new(specification).unwrap());
     let directory = tempfile::tempdir().unwrap();
@@ -38,7 +38,7 @@ pub(super) async fn capture(
 pub(super) async fn capture_parent(
     specification: &ConnectionSpec,
     request: CollectionRequest,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Captured {
     let directory = tempfile::tempdir().unwrap();
     let mut outbox = Outbox::create(
@@ -56,7 +56,7 @@ pub(super) async fn capture_reserved(
     outbox: &mut Outbox,
     specification: &ConnectionSpec,
     request: CollectionRequest,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Captured {
     let factory = Factory(crate::registry::postgres::PostgresBinding::new(specification).unwrap());
     let mut lease = outbox.reserve("owned-native-parent", &request).await.unwrap();
@@ -151,7 +151,7 @@ impl Captured {
         &mut self,
         specification: &ConnectionSpec,
         request: CollectionRequest,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Captured {
         let (outbox, _) = self._owner.as_mut().expect("the actual original Outbox owns focused authentication");
         capture_reserved(outbox, specification, request, cancellation).await

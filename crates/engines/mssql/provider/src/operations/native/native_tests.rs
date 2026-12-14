@@ -12,11 +12,11 @@ use crate::{
 };
 use culprit_model::{Result, plan::digest};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(60);
 const SOURCE_KINDS: [Kind; 3] = [Kind::Log, Kind::Filegroups, Kind::Temp];
@@ -25,7 +25,7 @@ const SOURCE_KINDS: [Kind; 3] = [Kind::Log, Kind::Filegroups, Kind::Temp];
 #[ignore = "requires the explicit nonce-owned loopback MSSQL fixture and fresh CULPRIT_NATIVE_COST_RECEIPT_DIR; select operations::native::native_tests explicitly; no DDL, DML or workload is created"]
 async fn owned_exact_storage_queries_retain_integer_units_visible_files_and_confirmed_close() {
     let directory = receipt_directory();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let started = Instant::now();
     let (expired, outcome) = finish_case(
         started + CASE_TIMEOUT,
@@ -47,7 +47,7 @@ async fn owned_exact_storage_queries_retain_integer_units_visible_files_and_conf
     assert!(!expired, "the original owner settled; a late result is not successful qualification");
 }
 
-async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
+async fn run(directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     let fixture = OwnedSourceFixture::open("culprit-storage-source").await?;
     if cancellation.is_cancelled() {
         return Err(CollectionStop::Cancelled.error());

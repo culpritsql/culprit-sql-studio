@@ -13,6 +13,7 @@ doctest = false
 [features]
 # Owned native fixtures use the same PostgreSQL wire reader as the driver.
 native-test-support = [
+    "dep:tokio-util",
     "culprit-pgwire-host/native-test-support",
     "culprit-postgres-knowledge/native-test-support",
     "dep:futures-util",
@@ -32,9 +33,11 @@ async-trait.workspace = true
 futures-util = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 tokio.workspace = true
+tokio-util = { workspace = true, optional = true }
 tokio-postgres = { workspace = true, optional = true }
 
 [dev-dependencies]
+tokio-util.workspace = true
 culprit-postgres-knowledge = { path = "../knowledge", features = ["native-test-support"] }
 culprit-pgwire-host = { workspace = true, features = ["native-test-support"] }
 futures-util.workspace = true

@@ -22,8 +22,8 @@ use culprit_protocol::{
     NativeReadContext, batch_id,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
+use tokio_util::sync::CancellationToken;
 mod recovery;
 
 fn activity(long_running: bool, siblings: bool) -> Frame {
@@ -171,9 +171,7 @@ async fn incident_uses_its_first_authenticated_frame_and_existing_queue_then_ret
     let calls = runtime.native_calls();
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     assert_eq!(runtime.native_calls(), calls, "offline interpretation performs no source work");
@@ -281,9 +279,7 @@ async fn an_empty_partial_population_keeps_its_header_original_and_unresolved_in
     let capture = capture.clone();
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     let revisions = runtime.revisions(&capture.capture).await;
     let [revision] = revisions.as_slice() else { panic!("only the original trigger changed its analysis status") };
     assert_eq!(revision.episode.id, intent.episode_id);
@@ -368,7 +364,7 @@ async fn pending_question_reopens_with_its_exact_first_frame_context_and_pin_wit
     assert_eq!(original_context.as_ref(), original.activity_frame().unwrap().context());
     let mut restarted = Harness { _directory, inventory, outbox, journal, bindings, backend };
     assert!(
-        restarted.prepare(&CollectionCancellation::default()).await.unwrap().is_empty(),
+        restarted.prepare(&CancellationToken::new()).await.unwrap().is_empty(),
         "the canonical outstanding stage deduplicates after restart"
     );
     assert_eq!(restarted.backend.calls.opened.load(Ordering::SeqCst), calls[1]);
@@ -395,7 +391,7 @@ async fn cancellation_before_native_admission_keeps_the_pending_question_and_ori
     assert!(runtime.enroll().await);
     let intent = intent(&runtime).await;
     let job = runtime.take_focus().await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     cancellation.cancel();
     let admitted =
         crate::collector::fleet::admission::AdmittedBackend::new(&runtime.fixture.backend, tokio::time::Instant::now());

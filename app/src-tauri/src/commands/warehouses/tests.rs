@@ -18,7 +18,7 @@ async fn replacing_or_closing_an_archive_request_cancels_its_existing_read_token
     for close in [false, true] {
         let requests = Arc::new(WarehouseRequests::default());
         requests.0.begin("main", "old".into()).unwrap();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let observed = cancellation.clone();
         let active = requests.clone();
         let (ready, started) = tokio::sync::oneshot::channel();

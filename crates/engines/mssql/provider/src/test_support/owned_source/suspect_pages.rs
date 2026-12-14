@@ -8,9 +8,9 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::future::LocalBoxFuture;
 use std::collections::BTreeMap;
+use tokio_util::sync::CancellationToken;
 
 pub const SUSPECT_HISTORY_CONTROL_QUERIES: u32 = 2;
 const CONTROL_ROWS: usize = 7;
@@ -108,7 +108,7 @@ fn seeded(records: &[Rec], generation: Option<u64>) -> Result<Seeded> {
 }
 fn query<'a>(
     reader: &'a mut ReadSession,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
     sql: &'a str,
     parameters: Vec<Parameter>,
 ) -> LocalBoxFuture<'a, Result<Vec<Rec>>> {
@@ -122,7 +122,7 @@ fn query<'a>(
 
 async fn cleanup(
     reader: &mut ReadSession,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     seed: &Seeded,
     database: &str,
 ) -> Result<()> {
@@ -191,7 +191,7 @@ impl OwnedSourceFixture {
 }
 
 impl SuspectHistoryControl<'_> {
-    pub async fn prepare(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
+    pub async fn prepare(&mut self, cancellation: &CancellationToken) -> Result<()> {
         let inserted = query(&mut self.reader, cancellation, SEED, vec![Parameter::Text(self.database.into())]).await?;
         self.seed = Some(seeded(&inserted, self.reader.connection_generation())?);
         Ok(())
@@ -202,7 +202,7 @@ impl SuspectHistoryControl<'_> {
         Ok((seed.database_id, &seed.active_max))
     }
 
-    pub async fn finish(mut self, cancellation: &CollectionCancellation) -> SuspectHistorySettlement {
+    pub async fn finish(mut self, cancellation: &CancellationToken) -> SuspectHistorySettlement {
         let cleanup = match &self.seed {
             Some(seed) => Box::pin(cleanup(&mut self.reader, cancellation, seed, self.database)).await,
             None => Ok(()),
@@ -234,17 +234,15 @@ mod stack_tests {
     fn actual_manufactured_history_native_query_and_cleanup_fit_the_poll_stack() {
         assert_future(
             "native query",
-            |(reader, cancellation): (&'static mut ReadSession, &'static CollectionCancellation)| {
+            |(reader, cancellation): (&'static mut ReadSession, &'static CancellationToken)| {
                 query(reader, cancellation, SEED, vec![])
             },
         );
         assert_future(
             "exact native cleanup",
-            |(reader, cancellation, seed): (
-                &'static mut ReadSession,
-                &'static CollectionCancellation,
-                &'static Seeded,
-            )| { cleanup(reader, cancellation, seed, "unpolled-type-only") },
+            |(reader, cancellation, seed): (&'static mut ReadSession, &'static CancellationToken, &'static Seeded)| {
+                cleanup(reader, cancellation, seed, "unpolled-type-only")
+            },
         );
     }
 }

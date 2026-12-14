@@ -19,8 +19,8 @@ use culprit_protocol::{
     CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetGap, FleetGapReason, FleetWork, SourceWorkState,
     TelemetryRange,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -57,7 +57,7 @@ pub(super) async fn execute(
     journal: &FleetJournal,
     storage: &mut CaptureStorage<'_, NativeRange>,
     job: &Job,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     now: DateTime<Utc>,
 ) -> Result<WorkResult> {
     let mut checkpoint = journal.load(&job.key).await?;

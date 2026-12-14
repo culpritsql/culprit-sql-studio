@@ -11,12 +11,12 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, SourceWorkState,
     collector_fleet::{DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Mutex, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 pub(super) struct AdmittedBackend<'a> {
     backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
@@ -96,7 +96,7 @@ impl<'a> AdmittedBackend<'a> {
         connection: &str,
         request: CollectionRequest,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<CaptureResult> {
         let admission = self.context(connection, &request.budget, None)?;
         self.capture_admitted(connection, request, outbox, cancellation, admission).await
@@ -106,7 +106,7 @@ impl<'a> AdmittedBackend<'a> {
         connection: &str,
         request: CollectionRequest,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         expected_route: &str,
         intent: &DiagnosticInvestigationIntent,
     ) -> Result<CaptureResult> {
@@ -126,7 +126,7 @@ impl<'a> AdmittedBackend<'a> {
         connection: &str,
         request: CollectionRequest,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         admission: FleetSourceAdmission,
     ) -> Result<CaptureResult> {
         let expected = admission.investigation.as_ref().map(DiagnosticInvestigationIntent::key).transpose()?;

@@ -4,9 +4,9 @@ use clap::{Args, Subcommand};
 use culprit_core::telemetry::CollectionRequest;
 use culprit_model::{error::Result, identity::SharedResourceKind};
 use culprit_protocol::{CollectionBudget, CollectionStatus};
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::Workspace;
 use std::path::PathBuf;
+use tokio_util::sync::CancellationToken;
 
 #[derive(Subcommand)]
 pub(crate) enum CollectCommand {
@@ -292,7 +292,7 @@ pub(crate) fn run(
 async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_model::Roster>) -> Result<u8> {
     let ws = args.identity.configure(Workspace::open(roster)?)?;
     let request = args.request(&ws.connections().telemetry_recipes(&args.connection)?)?;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let directory = args
         .output
         .as_deref()

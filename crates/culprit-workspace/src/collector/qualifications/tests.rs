@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionStatus, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 fn route() -> String {
     digest(b"controlled-saved-connection-route")
@@ -25,7 +25,7 @@ async fn qualify(outbox: &mut Outbox, fixture: &QualificationFixture) -> Result<
                 route_revision: &route(),
                 recipe: &fixture.recipe,
                 request: fixture.request(),
-                cancellation: &CollectionCancellation::default(),
+                cancellation: &CancellationToken::new(),
             },
         )
         .await
@@ -34,7 +34,7 @@ async fn qualify(outbox: &mut Outbox, fixture: &QualificationFixture) -> Result<
 async fn bindings(outbox: &Outbox) -> Vec<IssuedQualification> {
     outbox
         .delivery()
-        .issued_qualifications(CompletedCaptureBudget::default(), &CollectionCancellation::default())
+        .issued_qualifications(CompletedCaptureBudget::default(), &CancellationToken::new())
         .await
         .unwrap()
         .bindings
@@ -114,7 +114,7 @@ async fn trusted_live_issuance_is_atomic_pinned_and_restored_under_the_same_excl
             },
             restored.collection(),
             Default::default(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -228,7 +228,7 @@ async fn imported_cost_json_or_an_untrusted_wrong_original_never_installs_an_app
         request,
         &directory,
         identity,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         Some(&mut lease),
     )
     .await
@@ -293,7 +293,7 @@ async fn caller_cancellation_and_lookup_limits_refuse_before_source_creation_or_
     )
     .unwrap();
     let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
-    let cancelled = CollectionCancellation::default();
+    let cancelled = CancellationToken::new();
     cancelled.cancel();
     let error = outbox
         .qualify_native(
@@ -314,10 +314,7 @@ async fn caller_cancellation_and_lookup_limits_refuse_before_source_creation_or_
     qualify(&mut outbox, &fixture).await.unwrap();
     let delivery = outbox.delivery();
     let error = delivery
-        .issued_qualifications(
-            CompletedCaptureBudget { max_bytes: 1, ..Default::default() },
-            &CollectionCancellation::default(),
-        )
+        .issued_qualifications(CompletedCaptureBudget { max_bytes: 1, ..Default::default() }, &CancellationToken::new())
         .await
         .err()
         .unwrap();
@@ -344,7 +341,7 @@ async fn queued_metadata_lookup_observes_cancellation_and_deadline_without_start
     qualify(&mut outbox, &fixture).await.unwrap();
     let access = outbox.files.acquire().await;
     let delivery = outbox.delivery();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let reading = delivery.issued_qualifications(Default::default(), &cancellation);
     tokio::pin!(reading);
     tokio::select! {
@@ -357,7 +354,7 @@ async fn queued_metadata_lookup_observes_cancellation_and_deadline_without_start
     let error = delivery
         .issued_qualifications(
             CompletedCaptureBudget { timeout: std::time::Duration::from_millis(1), ..Default::default() },
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .err()

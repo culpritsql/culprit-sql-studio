@@ -6,8 +6,8 @@ use culprit_protocol::{
     DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, MonitoringEnrollmentSummary, QuarantineCounts, RangeDomain,
     RecoveredQuarantine,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::future::Future;
+use tokio_util::sync::CancellationToken;
 
 /// The two independent delivery journals whose quarantines remain visible at startup.
 #[derive(Clone, Copy, serde::Serialize)]
@@ -74,14 +74,14 @@ pub async fn report_saved_quarantines(
 
 pub async fn run_delivery<D: RangeDomain + PartialEq>(
     worker: &mut DeliveryWorker<'_, D>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     reporter: &dyn ServiceReporter,
 ) -> Result<()> {
     worker.run(cancellation, &|id, result| reporter.delivery(id, result)).await
 }
 
 pub async fn source_lifetime<T>(
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     reporter: &dyn ServiceReporter,
     work_limit: Option<u32>,
     work: impl Future<Output = Result<T>>,
@@ -113,8 +113,8 @@ mod tests {
     use culprit_model::Result;
     use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
     use culprit_protocol::{DeliveryEntry, FleetCollectionEvent};
-    use culprit_read::cancellation::CollectionCancellation;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio_util::sync::CancellationToken;
 
     struct Paused(tokio::sync::Notify);
     impl ServiceReporter for Paused {
@@ -132,7 +132,7 @@ mod tests {
     #[tokio::test]
     async fn a_fenced_source_stops_native_admission_but_does_not_stop_existing_delivery_or_lose_its_error_on_shutdown()
     {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let paused = Paused(tokio::sync::Notify::new());
         let delivered = AtomicBool::new(false);
         let source = source_lifetime(&cancellation, &paused, None, async {
@@ -151,7 +151,7 @@ mod tests {
             result.unwrap_err().detail,
             Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
         );
-        let result = source_lifetime(&CollectionCancellation::default(), &paused, Some(1), async {
+        let result = source_lifetime(&CancellationToken::new(), &paused, Some(1), async {
             Err::<(), _>(CollectionStop::CancellationUnconfirmed.error())
         })
         .await;
@@ -160,7 +160,7 @@ mod tests {
 
     #[tokio::test]
     async fn fatal_delivery_waits_for_native_shutdown_and_preserves_unconfirmed_source_ownership() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let stopped = AtomicBool::new(false);
         let source = async {
             cancellation.cancelled().await;
@@ -178,7 +178,7 @@ mod tests {
 
     #[tokio::test]
     async fn completed_source_work_awaits_the_admitted_delivery_transition() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let saved = AtomicBool::new(false);
         let delivery = async {
             cancellation.cancelled().await;

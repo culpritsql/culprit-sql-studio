@@ -10,8 +10,8 @@ use culprit_protocol::{
     PublishedResourceRequest, PublishedResourceSelector, WarehouseArtifactQuery, WarehouseFleetReport,
     WarehouseFleetRequest, WarehouseWindowQuery,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use tauri::State;
+use tokio_util::sync::CancellationToken;
 pub(crate) struct WarehouseRequests(requests::WindowRequests);
 impl Default for WarehouseRequests {
     fn default() -> Self {
@@ -71,7 +71,7 @@ pub(crate) async fn remove_warehouse_connection(
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.remove_warehouse_connection(&connection)).await
 }
 #[derive(Default)]
-struct ReadCancellation(CollectionCancellation);
+struct ReadCancellation(CancellationToken);
 impl Drop for ReadCancellation {
     fn drop(&mut self) {
         self.0.cancel();

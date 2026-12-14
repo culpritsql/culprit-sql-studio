@@ -22,7 +22,7 @@ use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, CollectionBudget, CollectionStatus, CollectionSubject,
     CollectionTarget, SourceShutdown,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 mod caller_context;
 mod cleanup;
@@ -81,10 +81,9 @@ async fn native_instance_discovery_and_capture_share_identity_across_database_ro
     let factory = Factory(provider);
     let directory = tempfile::tempdir().unwrap();
     let output = directory.path().join("instance");
-    let manifest =
-        collect_once(&SourceGate::default(), &factory, request.clone(), &output, &CollectionCancellation::default())
-            .await
-            .unwrap();
+    let manifest = collect_once(&SourceGate::default(), &factory, request.clone(), &output, &CancellationToken::new())
+        .await
+        .unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert!(
         manifest
@@ -119,7 +118,7 @@ async fn native_instance_discovery_and_capture_share_identity_across_database_ro
         &factory,
         wrong,
         &directory.path().join("wrong-instance"),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap();
@@ -141,7 +140,7 @@ async fn native_instance_discovery_and_capture_share_identity_across_database_ro
         &Factory(crate::registry::postgres::PostgresBinding::new(&limited_specification).unwrap()),
         manifest.request.clone(),
         &directory.path().join("restricted-memory"),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap();
@@ -280,7 +279,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
                 },
             },
             &output,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap_or_else(|error| {
@@ -403,7 +402,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
             budget: CollectionBudget::default(),
         },
         &empty_output,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap();
@@ -513,10 +512,9 @@ async fn native_activity_persists_waiting_and_idle_metadata_before_optional_live
     let factory = Factory(crate::registry::postgres::PostgresBinding::new(&spec()).unwrap());
     let directory = tempfile::tempdir().unwrap();
     let first = directory.path().join("blocked");
-    let manifest =
-        collect_once(&SourceGate::default(), &factory, request.clone(), &first, &CollectionCancellation::default())
-            .await
-            .unwrap();
+    let manifest = collect_once(&SourceGate::default(), &factory, request.clone(), &first, &CancellationToken::new())
+        .await
+        .unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert!(manifest.references.complete);
     let records = manifest
@@ -561,9 +559,8 @@ async fn native_activity_persists_waiting_and_idle_metadata_before_optional_live
     holder.batch_execute("ROLLBACK").await.unwrap();
     waiting.await.unwrap().1.unwrap();
     let quiet = directory.path().join("quiet");
-    let healthy = collect_once(&SourceGate::default(), &factory, request, &quiet, &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let healthy =
+        collect_once(&SourceGate::default(), &factory, request, &quiet, &CancellationToken::new()).await.unwrap();
     assert_eq!(healthy.status, CollectionStatus::Complete);
     assert!(
         healthy.files.iter().map(|file| file.rows).sum::<u32>() >= 2,
@@ -658,7 +655,7 @@ async fn native_temporary_work_matches_scan_and_capture_without_executing_applic
             budget: CollectionBudget { max_snapshot_rows: 10000, max_pages: 1000, ..Default::default() },
         },
         &output,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap();

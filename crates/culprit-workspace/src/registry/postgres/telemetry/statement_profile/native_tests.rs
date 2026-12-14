@@ -13,11 +13,11 @@ use culprit_protocol::{
 };
 
 use culprit_core::TelemetryProvider;
-use culprit_read::cancellation::CollectionCancellation;
 use std::{
     sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
+use tokio_util::sync::CancellationToken;
 
 fn request() -> CollectionRequest {
     let native_entries = bounded_budget(&CollectionBudget::upper_limits()).max_snapshot_rows;
@@ -37,7 +37,7 @@ fn request() -> CollectionRequest {
 #[ignore = "requires the nonce-owned PG18/pgss1.12 fixture and deliberate normal counter policy promotion"]
 async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_and_no_query_text() {
     let roster = culprit_postgres_provider::native_test_support::inspection::roster();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let spec = specification(&cancellation).await;
     let request = request();
     let factory = Factory {
@@ -143,7 +143,7 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
 #[tokio::test]
 #[ignore = "requires the nonce-owned PG18/pgss1.12 fixture and deliberate normal counter policy promotion"]
 async fn owned_counter_caller_five_and_retirement_never_repair_incomplete_native_ownership() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let spec = specification(&cancellation).await;
     let mut limited = request();
     limited.budget.max_queries = 5;

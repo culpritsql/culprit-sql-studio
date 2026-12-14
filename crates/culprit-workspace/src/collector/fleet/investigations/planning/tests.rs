@@ -4,8 +4,8 @@ use crate::collector::fleet::scheduler::{FocusEnrollment, Scheduler};
 use culprit_model::ErrorDetail;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use culprit_protocol::{ActivityBlockingStatus, CollectionBudget};
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
+use tokio_util::sync::CancellationToken;
 mod optional_evidence;
 mod primary_and_followup;
 mod task_holders;
@@ -14,7 +14,7 @@ mod writers;
 #[tokio::test]
 async fn sealed_original_and_cost_evidence_prepare_one_verified_candidate_without_native_work() {
     let mut harness = Harness::new(1).await;
-    let candidates = harness.prepare(&CollectionCancellation::default()).await.unwrap();
+    let candidates = harness.prepare(&CancellationToken::new()).await.unwrap();
     assert_eq!(candidates.len(), 1);
     let candidate = &candidates[0];
     assert!(candidate.intent.is_valid());
@@ -53,7 +53,7 @@ async fn a_native_lock_wait_without_duration_selects_its_question_but_unqualifie
         possible_questions(episode),
         [EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Blocking))]
     );
-    assert!(harness.prepare(&CollectionCancellation::default()).await.unwrap().is_empty());
+    assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
     assert_eq!(harness.backend.components.load(Ordering::SeqCst), 0);
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0);
     assert_eq!(harness.backend.calls.opened.load(Ordering::SeqCst), 0);
@@ -79,7 +79,7 @@ async fn unqualified_unknown_activation_changed_routes_and_stricter_caller_caps_
             "route" => harness.backend.changed.store(true, Ordering::SeqCst),
             _ => harness.inventory.targets[0].schedules[0].budget.max_queries = 1,
         }
-        assert!(harness.prepare(&CollectionCancellation::default()).await.unwrap().is_empty(), "{withheld}");
+        assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty(), "{withheld}");
         assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0, "{withheld}");
         assert_eq!(harness.backend.calls.opened.load(Ordering::SeqCst), 0, "{withheld}");
         if withheld == "unqualified" {
@@ -91,7 +91,7 @@ async fn unqualified_unknown_activation_changed_routes_and_stricter_caller_caps_
 #[tokio::test]
 async fn existing_outstanding_stage_is_skipped_before_cost_artifact_verification() {
     let mut harness = Harness::new(1).await;
-    let candidate = harness.prepare(&CollectionCancellation::default()).await.unwrap().pop().unwrap();
+    let candidate = harness.prepare(&CancellationToken::new()).await.unwrap().pop().unwrap();
     let mut scheduler = Scheduler::new(&harness.inventory, "one").unwrap();
     let now = chrono::Utc::now();
     let state = scheduler.initial_state(Duration::ZERO, now).unwrap();
@@ -100,7 +100,7 @@ async fn existing_outstanding_stage_is_skipped_before_cost_artifact_verification
         panic!()
     };
     harness.journal.enqueue_focused(candidate.intent, *update).await.unwrap();
-    assert!(harness.prepare(&CollectionCancellation::default()).await.unwrap().is_empty());
+    assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 1, "only the initial preparation verified cost");
 }
 
@@ -108,16 +108,16 @@ async fn existing_outstanding_stage_is_skipped_before_cost_artifact_verification
 async fn verifier_refusal_is_withheld_but_integrity_errors_propagate() {
     let mut harness = Harness::new(1).await;
     harness.backend.accept = false;
-    assert!(harness.prepare(&CollectionCancellation::default()).await.unwrap().is_empty());
+    assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
     harness.backend.fail = true;
-    let error = harness.prepare(&CollectionCancellation::default()).await.err().unwrap();
+    let error = harness.prepare(&CancellationToken::new()).await.err().unwrap();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 #[tokio::test]
 async fn cancellation_discards_prepared_candidates_without_enrollment_or_native_work() {
     let mut harness = Harness::new(1).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     harness.backend.cancel = Some(cancellation.clone());
     assert!(harness.prepare(&cancellation).await.unwrap().is_empty());
     assert!(harness.journal.focused_intents().await.unwrap().is_empty());
@@ -130,9 +130,9 @@ async fn cancellation_discards_prepared_candidates_without_enrollment_or_native_
 async fn bounded_scans_resume_after_a_withheld_prefix_instead_of_starving_later_episodes() {
     let mut harness = Harness::new(MAX_QUESTIONS_PER_PASS + 2).await;
     harness.backend.recipe.admission = RecipeAdmission::Unqualified;
-    assert!(harness.prepare(&CollectionCancellation::default()).await.unwrap().is_empty());
+    assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
     assert_eq!(harness.bindings.planning_position().episode, MAX_QUESTIONS_PER_PASS);
-    assert!(harness.prepare(&CollectionCancellation::default()).await.unwrap().is_empty());
+    assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
     assert_eq!(harness.bindings.planning_position(), PlanningPosition::default());
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0);
 }
@@ -157,7 +157,7 @@ async fn the_real_planner_resolves_a_distinct_followup_ceiling_without_repaying_
         }));
         harness.backend.followup_budget =
             caller.map(|max_queries| CollectionBudget { max_queries, ..CollectionBudget::default() });
-        let candidate = harness.prepare(&CollectionCancellation::default()).await.unwrap().pop().unwrap();
+        let candidate = harness.prepare(&CancellationToken::new()).await.unwrap().pop().unwrap();
         assert_eq!(candidate.intent.qualification.budget().max_queries, caller.unwrap_or(6).min(25));
         assert_eq!(harness.inventory.targets[0].schedules[0].budget.max_queries, 6);
         assert!(candidate.intent.qualification.cost_evidence().is_none());
@@ -174,7 +174,7 @@ async fn the_real_planner_resolves_a_distinct_followup_ceiling_without_repaying_
         assert_eq!(budget.max_queries, caller.unwrap_or(6));
         harness.backend.accept = false;
         assert!(
-            harness.prepare(&CollectionCancellation::default()).await.unwrap().is_empty(),
+            harness.prepare(&CancellationToken::new()).await.unwrap().is_empty(),
             "caller budget is never safety authority"
         );
     }

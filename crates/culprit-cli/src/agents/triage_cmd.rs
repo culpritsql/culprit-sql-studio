@@ -10,10 +10,10 @@ use culprit_model::{
 use culprit_protocol::{
     PublishedResourceWindow, WarehouseFleetFilter, WarehouseFleetRequest, WarehouseWindowQuery, WarehouseWindowView,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::{WarehouseFleetReader, WarehouseIncidentReader, Workspace, evidence::EvidenceConfig};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use tokio_util::sync::CancellationToken;
 
 const EXIT_LINT_BLOCKED: u8 = 3;
 
@@ -323,7 +323,7 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
         until: now.to_rfc3339(),
     };
     let as_of = now.to_rfc3339();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
 
     let proposed_text = match &args.proposed_sql {
         Some(path) => Some(crate::input::sql(path).map_err(|_| Error::invalid(t!("agent.triage.invalid_sql_file")))?),

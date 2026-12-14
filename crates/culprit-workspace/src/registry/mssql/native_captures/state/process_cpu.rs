@@ -18,7 +18,7 @@ async fn capture_original_profile() {
     assert_eq!(preparation_close, SourceShutdown::Quiescent);
     assert_eq!(preparation_reads, 2);
     let mut originals = Box::new(OwnedCaptures::new(fixture.provider()).unwrap());
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let capture = Box::pin(originals.capture_on_subject(
         CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu))),
         CollectionSubject::Shared { resource: member },

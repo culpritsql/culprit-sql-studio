@@ -18,8 +18,8 @@ use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_model::{Error, Result, Roster, error_detail::DeliveryProblem, valid_digest};
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 pub struct EvidenceRequest {
     pub range_id: String,
@@ -87,7 +87,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
     pub async fn read(
         &self,
         request: &EvidenceRequest,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<EvidenceCapture<D>> {
         request.validate()?;
         let capture = self.session(request.budget, cancellation)?.read(&request.range_id, &request.families).await?;
@@ -99,7 +99,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
     pub fn session<'a>(
         &'a self,
         budget: EvidenceReadBudget,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> Result<EvidenceSession<'a, D>> {
         EvidenceSession::new(self, budget, cancellation)
     }

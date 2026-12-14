@@ -70,14 +70,14 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Rea
     fn resources<'a>(
         &'a self,
         _: &'a PublishedResourceRequest,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> WarehouseResourcesTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
     fn artifacts<'a>(
         &'a self,
         _: &'a culprit_protocol::WarehouseArtifactQuery,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
@@ -85,11 +85,11 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Rea
         &'a self,
         _: &'a PublishedResourceSelector,
         _: &'a str,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> WarehouseIncidentTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
-    fn window<'a>(&'a self, query: &'a WarehouseWindowQuery, _: &'a CollectionCancellation) -> WarehouseWindowTask<'a> {
+    fn window<'a>(&'a self, query: &'a WarehouseWindowQuery, _: &'a CancellationToken) -> WarehouseWindowTask<'a> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             self.started.notify_one();

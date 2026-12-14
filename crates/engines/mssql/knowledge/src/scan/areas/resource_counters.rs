@@ -7,7 +7,7 @@ use crate::session::{SqlServerSession, stops_remaining_reads};
 use crate::sources;
 use culprit_model::native_counters::NativeCounterSet;
 use culprit_model::{Coverage, StateSourceCoverage};
-use culprit_protocol::{CollectionBudget, ObservationReadContext};
+use culprit_protocol::ObservationReadContext;
 
 use std::time::SystemTime;
 
@@ -19,23 +19,10 @@ pub struct SharedResourceRead {
 }
 
 pub const MAX_ROWS_PER_SOURCE: usize = 500;
-const MAX_QUERIES: u32 = 4; // Clerk groups, scheduler columns/rows, and supported native instance point.
-pub const STATEMENT_TIMEOUT_MS: u32 = 3000;
-pub const TOTAL_TIMEOUT_MS: u32 = 10_000;
-
-pub fn budget() -> CollectionBudget {
-    CollectionBudget {
-        max_queries: MAX_QUERIES,
-        max_snapshot_rows: MAX_ROWS_PER_SOURCE as u32,
-        page_rows: MAX_ROWS_PER_SOURCE as u32,
-        statement_timeout_ms: STATEMENT_TIMEOUT_MS,
-        total_timeout_ms: TOTAL_TIMEOUT_MS,
-        ..Default::default()
-    }
-}
+pub const MAX_QUERIES: u32 = 4; // Clerk groups, scheduler columns/rows, and supported native instance point.
 
 pub async fn collect(sessions: &impl crate::scan::ScanSessions, probe: &Probe, requested: bool) -> SharedResourceRead {
-    let mut reader = sessions.open(budget());
+    let mut reader = sessions.resource_counters();
     // Azure shared-view grants vary by service objective/pool. The database-only grant hint would be misleading.
     let grant = (!probe.is_azure_sql_database()).then(|| probe.grant_hint());
     collect_from(

@@ -22,7 +22,7 @@ pub(super) async fn take(
     factory: &Factory,
     outbox: &mut Outbox,
     gate: &SourceGate,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Original> {
     if cancellation.is_cancelled() {
         return Err(CollectionStop::Cancelled.error());

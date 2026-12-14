@@ -19,7 +19,7 @@ use culprit_mssql_provider::{
     MssqlProvider,
     native_test_support::{PspAcceptanceHost, PspPopulations, PspVariant, run_psp_acceptance},
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 const CONNECTION: &str = "owned-psp-native";
 const SAVED_ID: &str = "psp-route";
@@ -69,12 +69,7 @@ impl PspAcceptanceHost for Host {
         );
     }
 
-    async fn archive(
-        &mut self,
-        provider: MssqlProvider,
-        variants: [PspVariant; 2],
-        cancellation: &CollectionCancellation,
-    ) {
+    async fn archive(&mut self, provider: MssqlProvider, variants: [PspVariant; 2], cancellation: &CancellationToken) {
         let mut owner = OwnedCaptures::new().unwrap();
         let capture = owner
             .capture_saved(
@@ -220,7 +215,7 @@ fn psp_host_retains_the_archive_without_inlining_native_row_data() {
     assert!(std::mem::size_of::<Captured>() <= MAX_INLINE_BYTES);
     assert!(std::mem::size_of::<Host>() <= MAX_INLINE_BYTES);
     fn assert_capture_future<F: std::future::Future>(
-        _capture: impl FnOnce(&'static mut OwnedCaptures, &'static CollectionCancellation) -> F,
+        _capture: impl FnOnce(&'static mut OwnedCaptures, &'static CancellationToken) -> F,
     ) {
         assert!(std::mem::size_of::<F>() <= MAX_INLINE_BYTES);
     }

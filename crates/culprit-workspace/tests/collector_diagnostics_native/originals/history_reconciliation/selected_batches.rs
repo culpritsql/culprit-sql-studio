@@ -5,11 +5,11 @@ use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::plan::digest;
 use culprit_protocol::{MAX_DIAGNOSTIC_EPISODES, TelemetryStream};
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::delivery::object_store::ObjectRecoveryStore;
 use culprit_workspace::collector::delivery::object_store::memory_fixture::MemoryBlobs;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::io::AsyncReadExt;
+use tokio_util::sync::CancellationToken;
 
 fn group_keys(revisions: &[DiagnosticRevision]) -> Vec<String> {
     revisions.iter().map(|revision| revision.episode.original_group_key().unwrap().unwrap()).collect()
@@ -60,7 +60,7 @@ async fn local_selected_groups_authenticate_the_same_sealed_capture_once_without
         analyze_pending(
             &mut fixture.harness.outbox,
             &fixture.harness.policies,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             1,
             Some(&fixture.store)
         )
@@ -233,7 +233,7 @@ async fn cancellation_at_real_sibling_body_eof_keeps_the_input_pending_without_c
         .clone();
     let History { archive: _archive, store, owner: _owner, contract: _, mut harness } = fixture;
     let (probe, reads) = stalling_recovery_probe(Arc::new(store), object);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let stop = cancellation.clone();
     let processing = tokio::spawn(async move {
         let result = analyze_pending(&mut harness.outbox, &harness.policies, &stop, 1, Some(&probe)).await;

@@ -19,7 +19,7 @@ pub(super) struct StarvationBurstStart {
 
 pub(super) async fn start(
     fixture: &mut WorkerStarvationFixture<'_>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<StarvationBurstStart> {
     native_test_support::require_active(cancellation)?;
     let (main_endpoint, isolated_endpoint) = fixture.probe_endpoints()?;

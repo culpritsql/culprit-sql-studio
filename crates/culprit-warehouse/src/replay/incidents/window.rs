@@ -1,6 +1,6 @@
 //! One namespace-bound database/window action shares publication, original, ancestry and CPU ownership.
 use super::{
-    Arc, ArchiveDomain, Assembly, CollectionCancellation, DeliveryProblem, DiagnosticCaptureRef, EvidenceCapture,
+    Arc, ArchiveDomain, Assembly, CancellationToken, DeliveryProblem, DiagnosticCaptureRef, EvidenceCapture,
     EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget, EvidenceRelationship, EvidenceService,
     EvidenceSession, IncidentRequest, MAX_COLLECTED_WINDOW_INPUTS, MAX_DERIVED_OUTPUT_BYTES,
     MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor, PublishedResourceRequest, PublishedResourceWindow,
@@ -20,7 +20,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         &self,
         request: &WarehouseWindowQuery,
         budget: EvidenceReadBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<WindowReport<D>> {
         self.read_window(request, budget, cancellation, None).await
     }
@@ -28,7 +28,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         &self,
         request: &WarehouseWindowQuery,
         budget: EvidenceReadBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         permit: crate::replay::EvidenceReadPermit,
     ) -> Result<WindowReport<D>> {
         self.read_window(request, budget, cancellation, Some(permit)).await
@@ -37,7 +37,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         &self,
         request: &WarehouseWindowQuery,
         budget: EvidenceReadBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         permit: Option<crate::replay::EvidenceReadPermit>,
     ) -> Result<WindowReport<D>> {
         request.validate()?;
@@ -61,7 +61,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         &self,
         request: &NamedWindowQuery<'_>,
         budget: EvidenceReadBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<WindowReport<D>> {
         let mut session = self.session(budget, cancellation)?;
         let query = resolve_named(&mut session, request).await?;

@@ -11,10 +11,10 @@ use crate::test_support::receipt_directory;
 use crate::test_support::save_cost_receipt;
 use culprit_model::plan::digest;
 use culprit_mssql_knowledge::query_store::page_server_reads::PageServerProperty;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use std::{panic::AssertUnwindSafe, path::Path, time::Instant};
+use tokio_util::sync::CancellationToken;
 
 const SOURCE_TIMEOUT_MS: u32 = 10_000;
 const STATEMENT_TIMEOUT_MS: u32 = 1_500;
@@ -125,7 +125,7 @@ async fn prepare(fixture: &OwnedSourceFixture, directory: &Path) -> Result<()> {
     let originals = query_store_probes::seed(
         fixture,
         directory,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         1,
         ProbePolicy::OwnedApplication,
         "page-server-runtime-native-setup",

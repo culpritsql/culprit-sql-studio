@@ -14,13 +14,13 @@ use culprit_mssql_knowledge::{
 };
 use culprit_plans::plan_compare::NativeRuntimeInputRelation;
 use culprit_protocol::CollectionStop;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::future::LocalBoxFuture;
 use std::{
     path::Path,
     time::{Duration, Instant},
 };
 use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy)]
 pub enum ScalarGrantPoint {
@@ -47,7 +47,7 @@ pub trait ScalarGrantArchive {
         &mut self,
         provider: MssqlProvider,
         point: ScalarGrantPoint,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<NativeReadSettlement>;
     async fn holder(&mut self, session: &NativeActivityIdentity, directory: &Path) -> Result<u64>;
     async fn waiter(
@@ -197,7 +197,7 @@ async fn capture_original(
     archive: &mut impl ScalarGrantArchive,
     driver: MssqlProvider,
     point: ScalarGrantPoint,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     native_work: &probe::NativeWork,
 ) -> Result<()> {
     let reader = native_work.reader();

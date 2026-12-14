@@ -3,13 +3,13 @@ use super::{ArchiveDomain, EvidenceRequest, EvidenceService};
 use crate::evidence::{Admission, Companion, CompanionReadPlan, ReadPlan, RetainedBaseline};
 use culprit_evidence::analytical::evidence::{EvidenceCapture, EvidenceFamily};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub async fn read_captures<D: ArchiveDomain>(
     service: &EvidenceService<D>,
     request: &EvidenceRequest,
     companions: &CompanionReadPlan,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<ReadCaptures<D>> {
     request.validate()?;
     companions.check_read(&request.range_id, &request.families)?;

@@ -72,7 +72,7 @@ impl Fixture {
         };
         let mut work = SourceWorkState::NotStarted;
         self.feed
-            .capture("route", &self.request, outbox, &CollectionCancellation::default(), &admission, &mut work, None)
+            .capture("route", &self.request, outbox, &CancellationToken::new(), &admission, &mut work, None)
             .await
             .map(|result| result.manifest)
     }
@@ -176,11 +176,11 @@ async fn a_decode_error_and_an_identity_change_leave_the_last_accepted_original_
 async fn cancelled_or_retargeted_admission_spends_no_file_work_or_outbox_slot() {
     let fixture = Fixture::new();
     let mut outbox = fixture.outbox().await;
-    let cancelled = CollectionCancellation::default();
+    let cancelled = CancellationToken::new();
     cancelled.cancel();
     for (signal, route, expected) in [
         (cancelled, fixture.feed.route_revision.clone(), CollectionStop::Cancelled),
-        (CollectionCancellation::default(), digest(b"replacement-route"), CollectionStop::SourceChanged),
+        (CancellationToken::new(), digest(b"replacement-route"), CollectionStop::SourceChanged),
     ] {
         let admission = FleetSourceAdmission {
             window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &fixture.request.budget).unwrap(),
@@ -264,7 +264,7 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
     let mut events = Vec::new();
     let summary = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox)
         .unwrap()
-        .run(&CollectionCancellation::default(), Some(1), |event| {
+        .run(&CancellationToken::new(), Some(1), |event| {
             events.push(event.clone());
             Ok(())
         })

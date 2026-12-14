@@ -6,7 +6,6 @@ use culprit_protocol::{
     DeliveryBacklog, DeliveryEntry, DeliveryPhase, FleetCollectionEvent, FleetSummary, MonitoringEnrollmentSummary,
     MonitoringGap, MonitoringGapReason, QuarantineCounts, RecoveredQuarantine,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::service::{DeliveryJournalRole, ServiceReporter};
 use culprit_workspace::collector_service::config::CollectorConfig;
 use culprit_workspace::collector_service::{CollectorRuntime, SourceMode};
@@ -16,6 +15,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+use tokio_util::sync::CancellationToken;
 
 #[derive(Subcommand)]
 pub(crate) enum ServiceCommand {
@@ -73,7 +73,7 @@ async fn run_service(
     out: &Out,
 ) -> Result<FleetSummary> {
     let config = CollectorConfig::from_file(path)?;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     crate::collection_shutdown::run(
         &cancellation,
         runtime.run(&config, mode, &cancellation, max_work, &Reporter::new(out)),

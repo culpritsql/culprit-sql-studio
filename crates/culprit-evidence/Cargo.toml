@@ -17,13 +17,13 @@ test-support = []
 culprit-model.workspace = true
 culprit-protocol = { path = "../culprit-protocol", default-features = false }
 culprit-admission = { path = "../culprit-admission" }
-culprit-read.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
+tokio-util.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

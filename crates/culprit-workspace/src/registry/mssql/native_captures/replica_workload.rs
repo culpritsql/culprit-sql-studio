@@ -6,8 +6,8 @@ use culprit_mssql::{dataset::MssqlDataset, plan_cache::runtime::CachedStatementC
 use culprit_mssql_provider::native_test_support::{
     ReplicaWorkload, receipt_directory, save_cost_receipt, with_replica_workload,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 
 fn native_context(record: &TelemetryRecord) -> &CachedStatementContext {
     match record {
@@ -119,7 +119,7 @@ async fn owned_readable_ag_workload_uses_real_factory_and_isolates_original_memb
     with_replica_workload(|ReplicaWorkload { provider, role, actor, expected, foreign }| async move {
         let secondary = role == "secondary";
         let mut captures = OwnedCaptures::new(provider)?;
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let activity = captures.capture(CollectionSelection::plain_activity(), &cancellation).await?;
         assert_recipe(&activity, true)?;
         let native = activity.source()?.observation.activity().unwrap();

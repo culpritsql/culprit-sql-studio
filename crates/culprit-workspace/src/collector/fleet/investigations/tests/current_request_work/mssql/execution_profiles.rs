@@ -43,9 +43,7 @@ async fn prepared(qualified: bool) -> Runtime {
     let result = runtime.execute(&job).await;
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     // The real runner settles the completed CurrentWork scheduler owner before admitting another question.
     let calls = runtime.native_calls();
     runtime.reconcile().await;
@@ -96,9 +94,7 @@ async fn adverse_completed_current_work_runs_one_bounded_shared_profile_and_pres
     let calls = runtime.native_calls();
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     let answered = episode(&runtime).await;
@@ -122,9 +118,7 @@ async fn adverse_completed_current_work_runs_one_bounded_shared_profile_and_pres
     frame.at = "2020-01-01T12:00:05Z".into();
     runtime.complete_empty_baseline().await;
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     let recovered = crate::collector::fleet::investigations::tests::source_reads::temporary::latest_history_episode(
         &runtime,
         &answered.id,

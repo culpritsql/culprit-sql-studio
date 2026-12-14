@@ -106,7 +106,7 @@ async fn a_failed_gate_release_cancels_before_the_original_task_query_and_keeps_
     let (mut reader, control) = reader(vec![Ok(vec![])], SourceShutdown::Unconfirmed);
     reader.query("original authority", vec![], 2).await.unwrap();
     preparation_point(&mut reader);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (query, release) = tokio::join!(
         reader.query("original task population", vec![], 17),
         release_when_ready(control, &cancellation, async { Err(invalid("scripted gate release failure")) })
@@ -124,7 +124,7 @@ async fn a_missing_native_preparation_point_releases_the_gate_without_dispatchin
     let (mut reader, control) = reader(vec![], SourceShutdown::Quiescent);
     reader.observe_session_work(Observation::Unavailable(NativeReadWorkIssue::MissingSession));
     assert!(reader.query("original task population", vec![], 17).await.is_err());
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let releases = AtomicUsize::new(0);
     assert!(
         release_when_ready(control, &cancellation, async {
@@ -147,7 +147,7 @@ async fn failed_preparation_still_releases_the_retained_gate_after_the_original_
         reader(vec![Err(invalid("scripted native preparation failure").into())], SourceShutdown::Unconfirmed);
     assert!(reader.query("original authority", vec![], 2).await.is_err());
     assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let releases = AtomicUsize::new(0);
     assert!(
         release_when_ready(control, &cancellation, async {
@@ -166,7 +166,7 @@ async fn failed_preparation_still_releases_the_retained_gate_after_the_original_
 #[tokio::test(start_paused = true)]
 async fn a_dispatch_preparation_deadline_signals_cancellation_then_awaits_the_same_gate_release() {
     let (pause, control) = dispatch_gate();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let observed_cancellation = cancellation.clone();
     let (closing, close_started) = oneshot::channel();
     let (settle, settled) = oneshot::channel();

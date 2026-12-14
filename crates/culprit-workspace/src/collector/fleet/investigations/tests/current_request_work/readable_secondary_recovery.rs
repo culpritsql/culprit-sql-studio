@@ -87,9 +87,7 @@ async fn builtin_source_question_runs_through_the_existing_owner_and_retains_ans
     runtime.finish(result.outcome).await;
     let calls = runtime.native_calls();
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     assert_eq!(runtime.native_calls(), calls);
     let answered = episode(&runtime).await;
     let question = SourceReadQuestion::ReadableSecondaryRecovery;
@@ -109,9 +107,7 @@ async fn builtin_source_question_runs_through_the_existing_owner_and_retains_ans
     frame.at = "2020-01-01T12:00:07Z".into();
     runtime.complete_empty_baseline().await;
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     let recovered = crate::collector::fleet::investigations::tests::source_reads::temporary::latest_history_episode(
         &runtime,
         &answered.id,

@@ -14,9 +14,9 @@ use culprit_mssql_provider::native_test_support::{
     PageFixture, finish_case, receipt_directory, run_page_case, save_cost_receipt,
 };
 use culprit_protocol::reports::current_request_work_report::CurrentRequestWorkReport;
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 // Existing nonce DB setup/admin+seed:8; two gate SET/control/release:6; two actor SET/identity/warm/work:8; DROP:1.
 const FIXTURE_DISPATCH_CAP: u32 = 23;
@@ -27,7 +27,7 @@ const CASE_TIMEOUT: Duration = Duration::from_secs(35);
 async fn owned_current_request_factory_preserves_native_work_after_actors_end_or_same_label_returns() {
     Box::pin(run_page_case(|fixture| {
         Box::pin(async move {
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             let (expired, result) = finish_case(
                 tokio::time::Instant::now() + CASE_TIMEOUT,
                 &cancellation,
@@ -44,7 +44,7 @@ async fn owned_current_request_factory_preserves_native_work_after_actors_end_or
     .await;
 }
 
-async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CollectionCancellation) -> Result<()> {
+async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CancellationToken) -> Result<()> {
     let mut captures = OwnedCaptures::new(fixture.provider()?)?;
     let first_session = Box::pin(fixture.start_current_work(None, cancellation)).await?;
     let original = capture(&mut captures, CollectionSelection::plain_activity(), cancellation).await?;
@@ -118,7 +118,7 @@ fn selected(focus: &ActivityRequestFocus) -> CollectionSelection {
 async fn capture(
     captures: &mut OwnedCaptures,
     selection: CollectionSelection,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Box<Captured>> {
     let captured = Box::new(Box::pin(captures.capture(selection, cancellation)).await?);
     require_readable_capture(&captured)?;
@@ -274,16 +274,15 @@ fn native_case_and_capture_measure_concrete_future_storage_and_heap_owned_output
     const MAX_CASE_FUTURE_BYTES: usize = 32 * 1024;
     const MAX_CAPTURE_FUTURE_BYTES: usize = 4 * 1024;
     const MAX_CAPTURE_OUTPUT_BYTES: usize = 128;
-    let case = future_bytes(
-        |(fixture, cancellation): (&'static mut PageFixture<'static>, &'static CollectionCancellation)| {
+    let case =
+        future_bytes(|(fixture, cancellation): (&'static mut PageFixture<'static>, &'static CancellationToken)| {
             prove(fixture, cancellation)
-        },
-    );
+        });
     let selected = future_bytes(
         |(captures, selection, cancellation): (
             &'static mut OwnedCaptures,
             CollectionSelection,
-            &'static CollectionCancellation,
+            &'static CancellationToken,
         )| capture(captures, selection, cancellation),
     );
     let output = std::mem::size_of::<Result<Box<Captured>>>();

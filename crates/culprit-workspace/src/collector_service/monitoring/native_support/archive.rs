@@ -44,7 +44,7 @@ pub(in crate::collector_service::monitoring) struct ArchivedCapture {
     pub settings: Vec<SettingObservation>,
 }
 impl NativeArchive {
-    pub async fn create(directory: &Path, cancellation: &CollectionCancellation) -> Result<Box<Self>> {
+    pub async fn create(directory: &Path, cancellation: &CancellationToken) -> Result<Box<Self>> {
         case::require_active(cancellation)?;
         let guard = OperationGuard::new(ARCHIVE_TIMEOUT)?;
         let operation = guard.handle();
@@ -74,7 +74,7 @@ impl NativeArchive {
     pub fn operation(&self) -> OperationHandle {
         self.operation.clone()
     }
-    fn check(&self, cancellation: &CollectionCancellation) -> Result<()> {
+    fn check(&self, cancellation: &CancellationToken) -> Result<()> {
         case::require_active(cancellation)?;
         self.operation.check()
     }
@@ -82,7 +82,7 @@ impl NativeArchive {
         &mut self,
         outbox: &Outbox,
         entry: &OutboxEntry,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<ArchivedCapture> {
         self.check(cancellation)?;
         let capture = &entry.capture;
@@ -177,7 +177,7 @@ impl NativeArchive {
 
 pub(in crate::collector_service::monitoring) async fn retained(
     outbox: &Outbox,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Vec<OutboxEntry>> {
     case::require_active(cancellation)?;
     let status = case::admitted(cancellation, outbox.status(MAX_ARCHIVE_CAPTURES as u32, None)).await?;
@@ -216,7 +216,7 @@ mod tests {
     async fn local_archive_uses_canonical_eof_and_keeps_the_resolved_revision_outside_active_state() {
         let fixture = LocalCaptureFixture::diagnostic_history(true).await;
         let directory = tempfile::tempdir().unwrap();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let outbox = fixture.outbox.as_ref().unwrap();
         let mut archive = NativeArchive::create(directory.path(), &cancellation).await.unwrap();
         let entries = retained(outbox, &cancellation).await.unwrap();
@@ -254,7 +254,7 @@ mod tests {
     #[tokio::test]
     async fn cancelled_local_archive_admission_creates_no_storage_or_source_work() {
         let directory = tempfile::tempdir().unwrap();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         cancellation.cancel();
         assert!(NativeArchive::create(directory.path(), &cancellation).await.is_err());
         assert!(!directory.path().join("raw-evidence").exists());

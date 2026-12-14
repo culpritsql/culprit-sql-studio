@@ -25,8 +25,8 @@ use culprit_protocol::{
 
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
+use tokio_util::sync::CancellationToken;
 
 pub(super) struct Scenario {
     pub(super) fixture: Fixture,
@@ -38,7 +38,7 @@ pub(super) struct Scenario {
 pub(super) async fn scenario() -> Scenario {
     let (source, rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let fixture = Fixture::capture(source.clone(), rows).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut session = fixture.service.session(IncidentRequest::default_budget(), &cancellation).unwrap();
     let baseline = session.read(&fixture.request.range_id, &[EvidenceFamily::ActivityObservations]).await.unwrap();
     assert!(baseline.is_read_complete());
@@ -241,7 +241,7 @@ async fn database_around_resolves_exact_revision_ancestry_recovery_and_empty_ori
  {
     let scenario = scenario().await;
     let before = scenario.fixture.profiles.0.lock().unwrap().clone();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let before_queries = scenario.fixture.store.requests.load(Ordering::SeqCst);
     let report = scenario.fixture.service.incident(&scenario.request, &cancellation).await.unwrap();
     assert!(report.discovery_complete, "{:?}", report.gaps);
@@ -280,7 +280,7 @@ async fn changed_original_archive_manifest_cannot_become_a_successful_incident()
     let scenario = scenario().await;
     // Corrupt the immutable manifest after synthesis, rather than inventing a public row or native authority.
     scenario.fixture.objects.corrupt_manifest();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     assert!(scenario.fixture.service.incident(&scenario.request, &cancellation).await.is_err());
     assert_eq!(scenario.fixture.objects.active.load(Ordering::SeqCst), 0);
 }
@@ -288,7 +288,7 @@ async fn changed_original_archive_manifest_cannot_become_a_successful_incident()
 async fn cancelled_incident_action_does_not_open_discovery_or_native_work() {
     let scenario = scenario().await;
     let before = scenario.fixture.store.requests.load(Ordering::SeqCst);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     cancellation.cancel();
     let error = scenario.fixture.service.incident(&scenario.request, &cancellation).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
@@ -305,7 +305,7 @@ async fn unpublished_and_missing_gold_rows_remain_partial_without_substituting_c
         } else {
             scenario.fixture.omit_row(&scenario.gold, TelemetryStream::DerivedIncidents, 0);
         }
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let report = scenario.fixture.service.incident(&scenario.request, &cancellation).await.unwrap();
         assert!(!report.discovery_complete);
         assert!(report.gaps.iter().any(|gap| matches!(gap,IncidentReadGap::CandidateUnavailable { gaps,.. } if gaps.iter().any(|gap| gap.reason == if unpublished { EvidenceGapReason::NotPublished } else { EvidenceGapReason::MissingRows }))));
@@ -323,7 +323,7 @@ async fn foreign_database_candidate_is_refused_before_any_original_archive_open(
     let mut scenario = scenario().await;
     scenario.request.database = IncidentDatabaseSelector::from_key(&digest(b"different saved native route")).unwrap();
     let before = scenario.fixture.objects.reads.lock().unwrap().len();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     assert!(scenario.fixture.service.incident(&scenario.request, &cancellation).await.is_err());
     assert_eq!(scenario.fixture.objects.reads.lock().unwrap().len(), before);
 }
@@ -333,7 +333,7 @@ async fn discovery_and_originals_share_one_query_allowance_with_no_reopen_after_
     scenario.request.budget.max_queries = 1;
     let before = scenario.fixture.store.requests.load(Ordering::SeqCst);
     let objects = scenario.fixture.objects.reads.lock().unwrap().len();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let error = scenario.fixture.service.incident(&scenario.request, &cancellation).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert_eq!(scenario.fixture.store.requests.load(Ordering::SeqCst), before + 1);
@@ -343,7 +343,7 @@ async fn discovery_and_originals_share_one_query_allowance_with_no_reopen_after_
 async fn cancellation_during_archive_ancestry_releases_the_existing_pending_owner_and_cannot_return_partial_success() {
     let scenario = scenario().await;
     scenario.fixture.objects.stall.store(true, Ordering::SeqCst);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let reading = scenario.fixture.service.incident(&scenario.request, &cancellation);
     tokio::pin!(reading);
     tokio::select! {
@@ -375,7 +375,7 @@ async fn injected_incident_capability_uses_the_same_canonical_assembler_and_defa
         .unwrap(),
         database: IncidentDatabaseSelector::from_route(database).unwrap(),
     };
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let before_queries = scenario.fixture.store.requests.load(Ordering::SeqCst);
     let report = crate::WarehouseIncidentReader::incident(
         &scenario.fixture.service,
@@ -404,8 +404,7 @@ async fn an_uncommitted_native_ancestor_keeps_verified_incident_revisions_and_re
     let scenario = scenario().await;
     let original = scenario.original.clone();
     scenario.fixture.objects.remove_range_index(&scenario.fixture.request.range_id);
-    let report =
-        scenario.fixture.service.incident(&scenario.request, &CollectionCancellation::default()).await.unwrap();
+    let report = scenario.fixture.service.incident(&scenario.request, &CancellationToken::new()).await.unwrap();
     assert!(!report.discovery_complete);
     assert_eq!(report.incidents.len(), 2, "the actual canonical diagnostic revisions still authenticate");
     assert_eq!(report.history.entries.len(), 2);

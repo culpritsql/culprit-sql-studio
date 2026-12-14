@@ -9,8 +9,8 @@ use culprit_model::{
     replication::NativeReplicationSample,
 };
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, ReadQueryMetrics, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use std::path::Path;
+use tokio_util::sync::CancellationToken;
 
 pub(in crate::registry::mysql::fixture) fn request(budget: CollectionBudget) -> CollectionRequest {
     CollectionRequest {
@@ -84,14 +84,9 @@ async fn attempt(
     output: &Path,
 ) -> Result<CollectionManifest> {
     let factory = Factory(fixture.provider(login));
-    let result = collect_once(
-        &SourceGate::default(),
-        &factory,
-        request(budget.clone()),
-        output,
-        &CollectionCancellation::default(),
-    )
-    .await;
+    let result =
+        collect_once(&SourceGate::default(), &factory, request(budget.clone()), output, &CancellationToken::new())
+            .await;
     assert_eq!(factory.0.source_shutdown(), SourceShutdown::Quiescent, "native source must settle before publication");
     result
 }

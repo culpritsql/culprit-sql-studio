@@ -14,8 +14,8 @@ use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem
 use culprit_model::locate_error;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue};
-use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeSet, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 const MAX_MAINTENANCE_JOBS: usize = 8;
 const RECEIPT_SCAN_CADENCE: Duration = Duration::from_secs(60);
@@ -42,7 +42,7 @@ impl Investigations {
         storage: &mut CaptureStorage<'_, NativeRange>,
         scheduler: &mut Scheduler,
         started: tokio::time::Instant,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<bool> {
         let prepared = planning::prepare(
             backend,
@@ -100,7 +100,7 @@ impl Investigations {
         storage: &mut CaptureStorage<'_, NativeRange>,
         scheduler: &mut Scheduler,
         started: tokio::time::Instant,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<()> {
         let intents = journal.focused_intents().await?;
         let keys = intents.iter().map(DiagnosticInvestigationIntent::key).collect::<Result<BTreeSet<_>>>()?;
@@ -118,8 +118,8 @@ impl Investigations {
         {
             return Ok(());
         }
-        let stopped = CollectionCancellation::default();
-        let finished = CollectionCancellation::default();
+        let stopped = CancellationToken::new();
+        let finished = CancellationToken::new();
         let work = async {
             let result = self
                 .maintain(&mut QueueOwners { backend, journal, storage, scheduler }, started, &stopped, intents)
@@ -143,7 +143,7 @@ impl Investigations {
         &mut self,
         owners: &mut QueueOwners<'_, '_>,
         started: tokio::time::Instant,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         mut intents: Vec<DiagnosticInvestigationIntent>,
     ) -> Result<()> {
         if let Some(after) = &self.maintenance.after {
@@ -201,7 +201,7 @@ impl Investigations {
         &self,
         owners: &mut QueueOwners<'_, '_>,
         started: tokio::time::Instant,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         intent: &DiagnosticInvestigationIntent,
     ) -> Result<bool> {
         let Some(result) = owners.storage.outbox.consumed_source_read_result(intent).await? else {
@@ -221,7 +221,7 @@ impl Investigations {
         &self,
         owners: &mut QueueOwners<'_, '_>,
         started: tokio::time::Instant,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         intent: &DiagnosticInvestigationIntent,
         job: &crate::collector::fleet::scheduler::FocusedJob,
     ) -> Result<()> {
@@ -326,7 +326,7 @@ impl Investigations {
         journal: &FleetJournal,
         outbox: &mut crate::collector::outbox::Outbox,
         now: Duration,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<()> {
         let receipts = journal.focused_receipt_episode_ids().await?;
         if receipts.is_empty() {
@@ -370,7 +370,7 @@ impl Investigations {
         storage: &mut CaptureStorage<'_, NativeRange>,
         intent: &DiagnosticInvestigationIntent,
         result: &DiagnosticCaptureRef,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<bool> {
         if cancellation.is_cancelled() {
             return Ok(false);

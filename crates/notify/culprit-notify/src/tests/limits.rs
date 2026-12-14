@@ -7,8 +7,8 @@ use super::{
 };
 use crate::store::{MAX_TRACKED_KEYS, TrackedFinding};
 use culprit_model::Error;
-use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeMap, sync::Arc};
+use tokio_util::sync::CancellationToken;
 
 const STAMP: &str = "2026-11-25T12:00:00Z";
 const LATER: &str = "2026-11-25T12:05:00Z";
@@ -52,7 +52,7 @@ async fn history_pressure_preserves_a_failed_trigger_through_retry_and_resolutio
         settings: serde_json::json!({"credential":"test"}),
     }];
     let creds = StaticSecretCredentials::single("test", "value");
-    let cancel = CollectionCancellation::default();
+    let cancel = CancellationToken::new();
     notifier.enqueue_events(&opened, &routes, STAMP, &mut state).unwrap();
     store.save(&state).unwrap();
     let offline = RecordedTransport::with_replies([Err(Error::internal("offline"))]);

@@ -7,7 +7,6 @@ use culprit_core::telemetry::*;
 use culprit_model::error::{Error, Result};
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork};
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::Workspace;
 use culprit_workspace::collector::fleet::FleetJournal;
 use culprit_workspace::collector::fleet::FleetRunner;
@@ -16,6 +15,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+use tokio_util::sync::CancellationToken;
 
 const MAX_INVENTORY_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Args)]
@@ -42,7 +42,7 @@ pub(crate) async fn run(ws: &Workspace, args: FleetArgs, out: &Out) -> Result<u8
     if recovery.source_debts > 0 {
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let summary = crate::collection_shutdown::run(&cancellation, async {
         ws.restore_qualifications(&outbox.delivery(), Default::default(), &cancellation).await?;
         let mut runner = FleetRunner::new(ws, &inventory, &args.shard, &journal, &mut outbox)?;

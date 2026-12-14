@@ -94,7 +94,7 @@ impl FleetBackend<BuiltinCaptureFiles> for BackendFor {
         connection: &str,
         request: CollectionRequest,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         _: FleetSourceAdmission,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let mut lease = outbox.reserve(connection, &request).await.unwrap();
@@ -148,7 +148,7 @@ pub async fn incomplete_capture_events() -> Vec<(FleetCollectionEvent, &'static 
             &journal,
             &mut CaptureStorage::local(&mut outbox),
             &job,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             now(),
         )
         .await

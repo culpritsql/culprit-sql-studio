@@ -6,10 +6,10 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::CollectionStop;
-use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 use tokio::{task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client};
+use tokio_util::sync::CancellationToken;
 
 pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 pub const SHARED_APPLICATION: &str = "fixture-shared-pooled-driver";
@@ -39,7 +39,7 @@ pub struct Actor {
     task: Option<JoinHandle<Completed>>,
     cancel: CancelToken,
     connector: Connector,
-    cancellation: CollectionCancellation,
+    cancellation: CancellationToken,
     pub queries: u32,
     pub cancellation_attempts: u32,
     settlement_failed: bool,
@@ -51,7 +51,7 @@ impl Actor {
         database: &str,
         marker: &str,
         application: &str,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<Self> {
         case::require_active(cancellation)?;
         let client = timeout(CONTROL_TIMEOUT, connector.connect_unconfigured())

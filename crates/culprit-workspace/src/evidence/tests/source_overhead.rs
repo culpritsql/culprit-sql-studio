@@ -10,8 +10,8 @@ use culprit_model::{
     t,
 };
 use culprit_protocol::CollectionStatus;
-use culprit_read::cancellation::CollectionCancellation;
 use std::{sync::atomic::Ordering, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 async fn fixture(metrics: Option<ReadWorkMetrics>) -> Fixture {
     let (source, records) = crate::capture_fixtures::observations::memory_failure_evidence();
@@ -41,7 +41,7 @@ async fn original_overhead_is_authenticated_without_rows_audit_proofs_or_payload
     let history = fixture.objects.snapshot();
     fixture.objects.remove_proofs();
     let without_proofs = fixture.objects.snapshot();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
     let metadata = metadata(&mut session, &fixture).await;
     assert!(metadata.is_read_complete());
@@ -83,7 +83,7 @@ async fn missing_and_recorded_empty_metrics_preserve_the_independent_original_qu
         }),
     ] {
         let fixture = fixture(metrics.clone()).await;
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
         let metadata = metadata(&mut session, &fixture).await;
         assert_eq!(metadata.source_queries(), 100);
@@ -102,7 +102,7 @@ async fn missing_and_recorded_empty_metrics_preserve_the_independent_original_qu
 async fn absent_publication_is_explicit_without_claiming_native_rows_or_losing_authenticated_metadata() {
     let fixture = fixture(Some(crate::capture_fixtures::source_overhead::source_overhead_read_metrics())).await;
     fixture.store.publication.lock().unwrap().take();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
     let metadata = metadata(&mut session, &fixture).await;
     assert!(!metadata.is_read_complete());
@@ -128,7 +128,7 @@ async fn altered_total_or_template_metrics_and_changed_original_manifest_are_int
             "manifest" => fixture.objects.corrupt_manifest(),
             _ => unreachable!(),
         }
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
         let error = session.read_metadata(&fixture.request.range_id).await.unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}: {error:?}");
@@ -145,7 +145,7 @@ async fn altered_total_or_template_metrics_and_changed_original_manifest_are_int
 #[tokio::test]
 async fn metadata_and_native_rows_share_one_query_allowance_and_failed_reads_cannot_refill_it() {
     let fixture = fixture(None).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut session = fixture
         .service
         .session(EvidenceReadBudget { max_queries: 1, ..fixture.request.budget }, &cancellation)
@@ -167,7 +167,7 @@ async fn metadata_and_native_rows_share_one_query_allowance_and_failed_reads_can
 async fn metadata_uses_the_same_absolute_deadline_and_cancellation_owner() {
     for cancelled in [false, true] {
         let fixture = fixture(None).await;
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let mut session = fixture
             .service
             .session(EvidenceReadBudget { timeout_ms: 100, ..fixture.request.budget }, &cancellation)
@@ -199,7 +199,7 @@ async fn metadata_uses_the_same_absolute_deadline_and_cancellation_owner() {
 #[tokio::test]
 async fn metadata_does_not_make_an_empty_native_family_read_a_valid_request() {
     let fixture = fixture(None).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
     let error = session.read(&fixture.request.range_id, &[]).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
@@ -214,7 +214,7 @@ async fn metadata_does_not_make_an_empty_native_family_read_a_valid_request() {
 #[tokio::test]
 async fn complete_publication_response_bytes_are_cumulative_across_metadata_reads() {
     let fixture = fixture(Some(crate::capture_fixtures::source_overhead::source_overhead_read_metrics())).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut calibration = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
     let original = metadata(&mut calibration, &fixture).await;
     let bytes = original.metrics().response_bytes;
@@ -238,7 +238,7 @@ async fn complete_publication_response_bytes_are_cumulative_across_metadata_read
 #[tokio::test]
 async fn permitting_recovery_payloads_does_not_make_metadata_open_them() {
     let fixture = fixture(Some(crate::capture_fixtures::source_overhead::source_overhead_read_metrics())).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut session = fixture
         .service
         .session(
@@ -258,7 +258,7 @@ async fn private_native_proof_is_authenticated_but_only_numeric_summary_and_opaq
     let fixture = fixture(Some(original.clone())).await;
     fixture.objects.remove_proofs();
     let objects = fixture.objects.snapshot();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
     let captured = metadata(&mut session, &fixture).await;
     assert_eq!(captured.source_read_metrics(), Some(&original));
@@ -281,7 +281,7 @@ async fn private_native_proof_is_authenticated_but_only_numeric_summary_and_opaq
 #[tokio::test]
 async fn warehouse_native_summary_changes_cannot_replace_the_original_private_session_proof() {
     let fixture = fixture(Some(crate::capture_fixtures::source_overhead::native_source_overhead_read_metrics())).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut calibration = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
     let captured = metadata(&mut calibration, &fixture).await;
     let mut altered =
@@ -305,7 +305,7 @@ async fn warehouse_native_summary_changes_cannot_replace_the_original_private_se
 async fn authenticated_acquisition_observation_replays_separately_from_native_identity_and_query_population() {
     let original = crate::capture_fixtures::source_overhead::connection_source_overhead_read_metrics();
     let fixture = fixture(Some(original.clone())).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
     let captured = metadata(&mut session, &fixture).await;
     let analysis = crate::collected_resources::source_overhead(&captured).unwrap();

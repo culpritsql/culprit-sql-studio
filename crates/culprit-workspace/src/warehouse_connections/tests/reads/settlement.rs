@@ -16,7 +16,7 @@ async fn cancelled_saved_archive_read_settles_admitted_cpu_before_a_replacement_
     let ws = Arc::new(ws);
     let gate = Arc::new(tokio::sync::Semaphore::new(1));
     let permit = EvidenceReadPermit::from(gate.clone().acquire_owned().await.unwrap());
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let first_cancellation = cancellation.clone();
     let reading_cancellation = cancellation.clone();
     let first = ws.clone();
@@ -62,11 +62,7 @@ async fn cancelled_saved_archive_read_settles_admitted_cpu_before_a_replacement_
     let replacement = tokio::spawn(async move {
         let _same_slot = next_gate.acquire_owned().await.unwrap();
         next_ws
-            .warehouse_resources(
-                &next_reference,
-                &PublishedResourceRequest::default(),
-                &CollectionCancellation::default(),
-            )
+            .warehouse_resources(&next_reference, &PublishedResourceRequest::default(), &CancellationToken::new())
             .await
     });
     tokio::task::yield_now().await;
@@ -93,14 +89,14 @@ async fn a_removed_saved_revision_is_rechecked_after_started_cpu_settles() {
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, released) = std::sync::mpsc::channel();
     let read = tokio::spawn(async move {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         first
             .with_warehouse_read(
                 &selected,
                 &cancellation,
                 EvidenceReadBudget::default(),
                 move |service, budget| async move {
-                    let token = CollectionCancellation::default();
+                    let token = CancellationToken::new();
                     let mut session = service.session(budget, &token)?;
                     session
                         .analyze(move |_| {

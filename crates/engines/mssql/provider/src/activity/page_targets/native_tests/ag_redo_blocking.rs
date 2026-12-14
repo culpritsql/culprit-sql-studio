@@ -14,10 +14,10 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::CollectionStop;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, TryStreamExt, future::BoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio::{sync::oneshot, task::JoinHandle};
+use tokio_util::sync::CancellationToken;
 
 pub const AG_SECONDARY_READER_APP: &str = "mssql-ag-secondary-reader";
 pub const AG_REDO_STREAM_ROWS: u32 = 500;
@@ -111,7 +111,7 @@ impl AgRedoBlockingFixture {
     /// to the readable secondary, then start a paused secondary reader holding `Sch-S` with `elapsed_ms >= 1000`.
     pub async fn prepare_and_start_secondary_reader(
         &mut self,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<NativeActivityIdentity> {
         owned_case::require_active(cancellation)?;
         let mut primary = self.primary_client("culprit-ag-redo-seed").await?;
@@ -258,7 +258,7 @@ impl AgRedoBlockingFixture {
     pub async fn block_secondary_redo_on_reader(
         &mut self,
         reader_id: &NativeActivityIdentity,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<()> {
         owned_case::require_active(cancellation)?;
         let mut primary = self.primary_client("culprit-ag-primary-ddl").await?;
@@ -298,7 +298,7 @@ impl AgRedoBlockingFixture {
     pub async fn drain_reader_and_await_redo(
         &mut self,
         reader_id: &NativeActivityIdentity,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<u32> {
         owned_case::require_active(cancellation)?;
         let mut paused = self.paused.take().ok_or_else(|| invalid("secondary reader was not started"))?;
@@ -368,10 +368,10 @@ async fn query_one(client: &mut MsClient, sql: &str) -> Result<Rec> {
 
 pub async fn run_ag_redo_blocking_case<F>(body: F)
 where
-    F: for<'a> FnOnce(&'a mut AgRedoBlockingFixture, CollectionCancellation) -> BoxFuture<'a, Result<()>>,
+    F: for<'a> FnOnce(&'a mut AgRedoBlockingFixture, CancellationToken) -> BoxFuture<'a, Result<()>>,
 {
     let mut fixture = AgRedoBlockingFixture::open().await.expect("admitted owned 2-node AG secondary fixture");
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let token = cancellation.clone();
     let (expired, value) = owned_case::finish_case(
         tokio::time::Instant::now() + CASE_TIMEOUT,

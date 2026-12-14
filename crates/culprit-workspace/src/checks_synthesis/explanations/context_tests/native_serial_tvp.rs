@@ -26,12 +26,12 @@ use culprit_protocol::{
     ActivityCondition, CollectionSubject, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     collector_fleet::ActivityPolicy,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::{
     future::Future,
     mem::{size_of, size_of_val},
 };
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 #[ignore = "requires nonce-owned loopback SQL Server with CULPRIT_MSSQL_SOURCE_TEST_PORT/PASSWORD and explicit CULPRIT_NATIVE_COST_RECEIPT_DIR"]
@@ -48,7 +48,7 @@ async fn owned_serial_tvp_current_execution_retains_real_input_proof_and_gold_wi
     })
     .await;
 }
-async fn prove(fixture: &mut SerialInputFixture<'_>, cancellation: &CollectionCancellation) -> Result<()> {
+async fn prove(fixture: &mut SerialInputFixture<'_>, cancellation: &CancellationToken) -> Result<()> {
     eprintln!("owned serial TVP phase: source endpoint");
     let endpoint = fixture.endpoint()?;
     eprintln!("owned serial TVP phase: retained capture owner");
@@ -151,7 +151,7 @@ async fn capture(
     captures: &mut OwnedCaptures,
     endpoint: &SourceEndpoint,
     selection: CollectionSelection,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Box<Captured>> {
     require_active(cancellation)?;
     let factory = FixtureSource::new(endpoint);
@@ -346,7 +346,7 @@ fn require_ended(capture: &Captured, answer: &CurrentExecutionProfileAnswer) -> 
 async fn reopen(
     captures: &OwnedCaptures,
     originals: [&Captured; 4],
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<SynthesisInput> {
     require_active(cancellation)?;
     let budget = CompletedCaptureBudget::default();
@@ -460,7 +460,7 @@ fn verify_ended_gold(result: &DerivedDiagnosis, positive: &Captured) -> Result<(
     }
     Ok(())
 }
-fn require_active(cancellation: &CollectionCancellation) -> Result<()> {
+fn require_active(cancellation: &CancellationToken) -> Result<()> {
     if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
 }
 fn invalid() -> culprit_model::error::Error {
@@ -469,7 +469,7 @@ fn invalid() -> culprit_model::error::Error {
 #[test]
 fn actual_serial_tvp_proof_future_type_and_output_stay_bounded_without_polling_native_work() {
     fn storage<F: Future>(
-        _: impl FnOnce(&'static mut SerialInputFixture<'static>, &'static CollectionCancellation) -> F,
+        _: impl FnOnce(&'static mut SerialInputFixture<'static>, &'static CancellationToken) -> F,
     ) -> (usize, usize) {
         (size_of::<F>(), size_of::<F::Output>())
     }

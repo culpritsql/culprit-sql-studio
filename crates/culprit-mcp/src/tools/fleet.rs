@@ -10,7 +10,7 @@ use culprit_protocol::{
     DEFAULT_WAREHOUSE_FLEET_MAX_AGE_SECONDS, MAX_WAREHOUSE_FLEET_PAGE_ROWS, PublishedResourceWindow,
     WarehouseFleetCursor, WarehouseFleetFilter, WarehouseFleetRequest, WarehouseFleetSort,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub(crate) const FLEET_ATTENTION_TOOL: &str = "fleet_attention";
 
@@ -76,7 +76,7 @@ impl CulpritMcp {
     pub(super) async fn fleet_attention(
         &self,
         value: Value,
-        cancellation: Option<CollectionCancellation>,
+        cancellation: Option<CancellationToken>,
     ) -> ToolResult<Value> {
         let args: FleetAttentionArgs = arguments(value)?;
         let page_rows = args.page_rows.unwrap_or(MAX_WAREHOUSE_FLEET_PAGE_ROWS);

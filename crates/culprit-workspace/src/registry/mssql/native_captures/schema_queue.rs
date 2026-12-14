@@ -13,8 +13,8 @@ use culprit_mssql_provider::native_test_support::{
     save_cost_receipt,
 };
 use culprit_protocol::CollectionStatus;
-use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(60);
 const FIXTURE_DISPATCH_CAP: u32 = 22;
@@ -24,7 +24,7 @@ const SOURCE_TOTAL_CAP: u32 = 28; // Activity8 +selectedBlocking12 +endedBlockin
 async fn same_owned_schema_queue_excludes_the_other_object_and_ended_request() {
     Box::pin(run_page_case(|fixture| {
         Box::pin(async move {
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             let (expired, result) = finish_case(
                 tokio::time::Instant::now() + CASE_TIMEOUT,
                 &cancellation,
@@ -40,7 +40,7 @@ async fn same_owned_schema_queue_excludes_the_other_object_and_ended_request() {
     }))
     .await;
 }
-async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CollectionCancellation) -> Result<()> {
+async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CancellationToken) -> Result<()> {
     require_active(cancellation)?;
     let (object, other) = fixture.start_schema_queue(cancellation).await?;
     tokio::select! {_ = cancellation.cancelled()=>return Err(CollectionStop::Cancelled.error()),
@@ -203,7 +203,7 @@ fn actual_schema_queue_body_future_has_bounded_inline_storage() {
         (std::mem::size_of::<F>(), std::mem::size_of::<F::Output>())
     }
     let (bytes, output) =
-        storage(|(fixture, cancel): (&'static mut PageFixture<'static>, &'static CollectionCancellation)| {
+        storage(|(fixture, cancel): (&'static mut PageFixture<'static>, &'static CancellationToken)| {
             prove(fixture, cancel)
         });
     assert!(bytes <= 64 * 1024, "actual schema queue body {bytes}");

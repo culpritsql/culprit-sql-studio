@@ -4,7 +4,7 @@ use super::owned_fixture;
 use culprit_core::telemetry::*;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub(super) struct Original {
     pub focus: ActivityRequestFocus,
@@ -22,7 +22,7 @@ impl Original {
     pub(super) async fn census(
         &mut self,
         specification: &ConnectionSpec,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> owned_fixture::Captured {
         self.capture
             .followup(
@@ -40,14 +40,14 @@ impl Original {
     pub(super) async fn blocking(
         &mut self,
         specification: &ConnectionSpec,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> owned_fixture::Captured {
         self.blocking_with_budget(specification, cancellation, CollectionBudget::default()).await
     }
     pub(super) async fn blocking_with_budget(
         &mut self,
         specification: &ConnectionSpec,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         budget: CollectionBudget,
     ) -> owned_fixture::Captured {
         self.capture
@@ -64,11 +64,7 @@ impl Original {
     }
 }
 
-pub(super) async fn original(
-    specification: &ConnectionSpec,
-    pid: i32,
-    cancellation: &CollectionCancellation,
-) -> Original {
+pub(super) async fn original(specification: &ConnectionSpec, pid: i32, cancellation: &CancellationToken) -> Original {
     let captured = owned_fixture::capture_parent(
         specification,
         CollectionRequest {

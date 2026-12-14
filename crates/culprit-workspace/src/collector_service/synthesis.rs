@@ -21,7 +21,7 @@ pub(super) fn configured(runtime: &CollectorRuntime, workspace: &Workspace) -> R
 pub(super) async fn install(
     outbox: &mut Outbox,
     automatic: &AutomaticSynthesis,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<()> {
     let guard = OperationGuard::new(ANALYSIS_BUDGET.timeout)?;
     let registration = outbox.register_automatic_synthesis(automatic, guard.handle(), ());
@@ -34,7 +34,7 @@ pub(super) async fn install(
 pub(super) async fn run(
     delivery: OutboxDelivery,
     automatic: &AutomaticSynthesis,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     health: &CollectorHealth,
     reporter: &dyn ServiceReporter,
 ) -> Result<()> {
@@ -83,7 +83,7 @@ fn budget_deferral(error: culprit_model::error::Error) -> Result<SynthesisTurn> 
     }
     Err(error)
 }
-async fn pause(cancellation: &CollectionCancellation) {
+async fn pause(cancellation: &CancellationToken) {
     tokio::select! {
         biased;
         _ = cancellation.cancelled()=>{},
@@ -93,7 +93,7 @@ async fn pause(cancellation: &CollectionCancellation) {
 
 /// Cancellation signals the existing operation owner and then awaits it. A known commit remains a result.
 async fn settle<T>(
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     guard: OperationGuard,
     work: impl std::future::Future<Output = Result<T>>,
 ) -> Result<T> {
@@ -111,7 +111,7 @@ async fn settle<T>(
     }
 }
 
-fn cancelled(error: &culprit_model::error::Error, cancellation: &CollectionCancellation) -> bool {
+fn cancelled(error: &culprit_model::error::Error, cancellation: &CancellationToken) -> bool {
     cancellation.is_cancelled() && CollectionStop::from_error(error) == CollectionStop::Cancelled
 }
 

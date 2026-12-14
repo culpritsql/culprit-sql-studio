@@ -24,7 +24,6 @@ culprit-auth.workspace = true
 culprit-core.workspace = true
 culprit-portable-roster = { path = "../../crates/culprit-portable-roster", default-features = false, features = ["native-profile"] }
 culprit-workspace = { workspace = true, features = ["warehouse-adx", "warehouse-clickhouse", "evidence-azure", "evidence-s3"] }
-culprit-read.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 tauri = { version = "2.13.0", features = [] }
@@ -34,6 +33,7 @@ tauri-plugin-updater = { version = "=2.14.1", default-features = false, features
 # Use the system file chooser portal on Linux. The plugin's GTK backend requires older GTK bindings than Tauri.
 tauri-plugin-dialog = { version = "=2.8.4", default-features = false, features = ["xdg-portal"] }
 tokio.workspace = true
+tokio-util.workspace = true
 
 # Screenshots: WKWebView takes the picture, AppKit puts it on the clipboard (all already in Tauri's tree).
 [target.'cfg(target_os = "macos")'.dependencies]

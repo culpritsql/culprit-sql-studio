@@ -11,11 +11,7 @@ async fn friendly_window_name_and_analysis_share_one_namespace_deadline_and_cumu
     query.view = WarehouseWindowView::PublishedAnswers;
     let resources = fixture
         .service
-        .resources(
-            &PublishedResourceRequest::default(),
-            EvidenceReadBudget::default(),
-            &CollectionCancellation::default(),
-        )
+        .resources(&PublishedResourceRequest::default(), EvidenceReadBudget::default(), &CancellationToken::new())
         .await
         .unwrap();
     let name = &resources.resources[0].database_name;
@@ -29,11 +25,8 @@ async fn friendly_window_name_and_analysis_share_one_namespace_deadline_and_cumu
     };
     let calls = fixture.store.requests.load(Ordering::SeqCst);
     let before = fixture.objects.snapshot();
-    let mut report = fixture
-        .service
-        .window_named(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let mut report =
+        fixture.service.window_named(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     assert_eq!(report.request.resource, query.resource);
     assert_eq!(
         report.archive_work.queries as usize,
@@ -53,7 +46,7 @@ async fn friendly_window_name_and_analysis_share_one_namespace_deadline_and_cumu
     assert_eq!(fixture.objects.snapshot(), before);
     let budget = EvidenceReadBudget { max_queries: 1, ..Default::default() };
     let calls = fixture.store.requests.load(Ordering::SeqCst);
-    let error = fixture.service.window_named(&request, budget, &CollectionCancellation::default()).await.unwrap_err();
+    let error = fixture.service.window_named(&request, budget, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert!(
         fixture.store.requests.load(Ordering::SeqCst) <= calls + 1,
@@ -67,17 +60,15 @@ async fn the_injected_window_capability_uses_actual_canonical_published_answers_
         publish_current_findings(&fixture, sequence, PublishedCase::Genuine).await;
     }
     query.view = WarehouseWindowView::PublishedAnswers;
-    let first = crate::WarehouseIncidentReader::window(&fixture.service, &query, &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let first =
+        crate::WarehouseIncidentReader::window(&fixture.service, &query, &CancellationToken::new()).await.unwrap();
     assert!(first.next.is_some());
     assert!(!first.discovery_complete);
     assert!(first.qualifications.iter().any(|reason| reason == &t!("window.reader.more")));
     let first_capture = first.published[0].context.capture.clone();
     query.after = first.next;
-    let second = crate::WarehouseIncidentReader::window(&fixture.service, &query, &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let second =
+        crate::WarehouseIncidentReader::window(&fixture.service, &query, &CancellationToken::new()).await.unwrap();
     assert!(second.next.is_none());
     assert!(second.discovery_complete);
     assert_ne!(second.published[0].context.capture, first_capture);
@@ -97,11 +88,7 @@ async fn invalid_friendly_names_do_not_open_unrelated_or_native_work() {
         after: None,
     };
     assert!(
-        fixture
-            .service
-            .window_named(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-            .await
-            .is_err()
+        fixture.service.window_named(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.is_err()
     );
     assert_eq!(fixture.store.requests.load(Ordering::SeqCst), calls);
 }

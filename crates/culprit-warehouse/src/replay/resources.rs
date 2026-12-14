@@ -24,14 +24,14 @@ use culprit_protocol::{
     IncidentDatabaseSelector, PublishedDatabaseResource, PublishedResourceGap, PublishedResourceRequest,
     PublishedResourceSelector, PublishedResourceTime, PublishedResources, TelemetryRange,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 impl<D: ArchiveDomain> EvidenceService<D> {
     pub async fn resources(
         &self,
         request: &PublishedResourceRequest,
         budget: EvidenceReadBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<PublishedResources<D::Collection>> {
         self.session(budget, cancellation)?.resources(request).await
     }

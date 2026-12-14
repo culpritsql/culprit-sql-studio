@@ -9,8 +9,8 @@ use super::{actor::Actor, case};
 use crate::{connect::Connector, rows::quote_ident};
 use culprit_model::NativeActivityIdentity;
 use culprit_protocol::{CollectionBudget, connection::ConnectionSpec};
-use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 const DATABASE: &str = "culprit_smoke";
 const PHASE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -22,7 +22,7 @@ pub const TXMETA_FOCUS_APP: &str = "culprit-txmeta-focus";
 
 pub struct TransactionMetadataInterventionFixture {
     pub specification: ConnectionSpec,
-    pub cancellation: CollectionCancellation,
+    pub cancellation: CancellationToken,
     pub focus_identity: NativeActivityIdentity,
     pub retainer_identity: NativeActivityIdentity,
     pub overflow_identity: NativeActivityIdentity,
@@ -52,7 +52,7 @@ impl TransactionMetadataInterventionFixture {
         let owner = super::owner();
         let marker = format!("culprit_owned_{owner}");
         let connector = crate::wire::connector(&specification, engine).unwrap();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let mut admin =
             Box::pin(Actor::open(&connector, DATABASE, &marker, "fixture-txmeta-admin", &cancellation)).await.unwrap();
         let cfg = admin

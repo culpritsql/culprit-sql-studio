@@ -16,7 +16,7 @@ fn guard() -> Rec {
     ])
 }
 fn control(replies: Vec<Result<Vec<Rec>>>) -> Control<Read> {
-    Control::new(Read::with(replies), NONCE.into(), CollectionCancellation::default())
+    Control::new(Read::with(replies), NONCE.into(), CancellationToken::new())
 }
 #[tokio::test]
 async fn foreign_hostname_database_unknown_session_or_role_never_admits_a_fixture_write() {
@@ -69,7 +69,7 @@ async fn changed_held_session_or_scheduler_setting_refuses_the_next_fixture_ddl(
 }
 #[tokio::test]
 async fn cancelled_or_uncertain_fixture_work_cannot_dispatch_cleanup_or_replacement_work() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     cancellation.cancel();
     let mut cancelled = Control::new(Read::default(), NONCE.into(), cancellation);
     assert_eq!(CollectionStop::from_error(&cancelled.admit().await.unwrap_err()), CollectionStop::Cancelled);
@@ -82,7 +82,7 @@ async fn cancelled_or_uncertain_fixture_work_cannot_dispatch_cleanup_or_replacem
         Err(CollectionStop::CancellationUnconfirmed.error()),
     ]);
     reader.shutdown = Some(SourceShutdown::Unconfirmed);
-    let mut uncertain = Control::new(reader, NONCE.into(), CollectionCancellation::default());
+    let mut uncertain = Control::new(reader, NONCE.into(), CancellationToken::new());
     uncertain.admit().await.unwrap();
     assert_eq!(
         CollectionStop::from_error(&uncertain.create().await.unwrap_err()),
@@ -119,7 +119,7 @@ fn actual_owned_control_and_buffered_source_futures_remain_bounded_without_a_nat
         user: Some("root".into()),
         ..Default::default()
     };
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut owner = ScheduledEventControl::new(&specification, NONCE.into(), cancellation.clone()).unwrap();
     for (phase, bytes) in [
         ("admission", future_bytes(owner.admit())),

@@ -16,7 +16,7 @@ fn matched_replies(original: &CachedStatementContext, checks: usize) -> Vec<Read
 #[tokio::test]
 async fn original_payload_parameters_limits_and_source_counts_exclude_all_observer_work() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let rows = vec![Rec::of(&[("native", Val::Int(7))])];
     let mut source = FakeRead::new(vec![Ok(rows.clone())]);
     let mut observer = matched_observer(&original, 2);
@@ -44,7 +44,7 @@ async fn original_payload_parameters_limits_and_source_counts_exclude_all_observ
 #[tokio::test]
 async fn known_first_loss_stops_before_any_further_source_or_observer_dispatch() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut source = FakeRead::new(vec![Ok(vec![])]);
     let mut observer = FakeRead::new(vec![
         Ok(vec![metadata::tests::row()]),
@@ -66,7 +66,7 @@ async fn known_first_loss_stops_before_any_further_source_or_observer_dispatch()
 #[tokio::test]
 async fn original_source_uncertainty_has_no_after_query_observer_or_later_dispatch() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut source = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))]);
     source.shutdown = SourceShutdown::Unconfirmed;
     let mut observer = matched_observer(&original, 1);
@@ -86,7 +86,7 @@ async fn original_source_uncertainty_has_no_after_query_observer_or_later_dispat
 #[tokio::test]
 async fn observer_permission_failure_never_becomes_known_absence_or_more_source_work() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut source = FakeRead::new(vec![Ok(vec![])]);
     let mut observer = FakeRead::new(vec![
         Ok(vec![metadata::tests::row()]),
@@ -107,7 +107,7 @@ async fn observer_permission_failure_never_becomes_known_absence_or_more_source_
 #[tokio::test]
 async fn a_cancelled_caller_starts_neither_baseline_nor_source_and_closes_once() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     cancellation.cancel();
     let mut source = FakeRead::new(vec![]);
     let mut observer = FakeRead::new(vec![]);
@@ -124,7 +124,7 @@ async fn a_cancelled_caller_starts_neither_baseline_nor_source_and_closes_once()
 async fn cancellation_during_baseline_never_admits_the_first_original_source_dispatch() {
     struct CancellingObserver {
         reader: FakeRead,
-        cancellation: CollectionCancellation,
+        cancellation: CancellationToken,
     }
     #[async_trait::async_trait]
     impl SqlServerSession for CancellingObserver {
@@ -148,7 +148,7 @@ async fn cancellation_during_baseline_never_admits_the_first_original_source_dis
 
     impl NativeRead for CancellingObserver {}
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut source = FakeRead::new(vec![]);
     let mut observer =
         CancellingObserver { reader: matched_observer(&original, 1), cancellation: cancellation.clone() };
@@ -164,7 +164,7 @@ async fn cancellation_during_baseline_never_admits_the_first_original_source_dis
 #[tokio::test]
 async fn a_source_panic_still_leaves_both_original_readers_available_for_settlement() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut source = FakeRead::new(vec![]);
     let mut observer = matched_observer(&original, 1);
     let mut trace = PhaseRead::new(&mut source, &mut observer, &original, object, &cancellation);
@@ -177,7 +177,7 @@ async fn a_source_panic_still_leaves_both_original_readers_available_for_settlem
 #[tokio::test]
 async fn missing_baseline_is_a_failed_precondition_with_no_original_source_dispatch() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut source = FakeRead::new(vec![]);
     let mut observer = FakeRead::new(vec![Ok(vec![metadata::tests::missing_row()])]);
     let mut trace = PhaseRead::new(&mut source, &mut observer, &original, object, &cancellation);
@@ -192,7 +192,7 @@ async fn missing_baseline_is_a_failed_precondition_with_no_original_source_dispa
 #[tokio::test]
 async fn observer_shutdown_debt_is_not_repaired_by_a_quiescent_source() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut source = FakeRead::new(vec![Ok(vec![])]);
     let mut observer = matched_observer(&original, 3);
     observer.shutdown = SourceShutdown::Unconfirmed;
@@ -208,7 +208,7 @@ async fn observer_shutdown_debt_is_not_repaired_by_a_quiescent_source() {
 #[tokio::test]
 async fn post_close_check_retains_the_observer_and_never_reopens_the_original_source() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut source = FakeRead::new(vec![Ok(vec![])]);
     let mut observer = matched_observer(&original, 3);
     let mut trace = PhaseRead::new(&mut source, &mut observer, &original, object, &cancellation);
@@ -231,7 +231,7 @@ async fn post_close_check_retains_the_observer_and_never_reopens_the_original_so
 #[tokio::test]
 async fn post_close_known_loss_is_separate_from_an_injected_source_stop() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut source = FakeRead::new(vec![Ok(vec![])]);
     let mut replies = matched_replies(&original, 2);
     replies.push(Ok(vec![metadata::tests::missing_row()]));
@@ -252,7 +252,7 @@ async fn post_close_known_loss_is_separate_from_an_injected_source_stop() {
 #[tokio::test]
 async fn unconfirmed_source_close_withholds_the_post_close_observer_dispatch() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut source = FakeRead::new(vec![Ok(vec![])]);
     source.shutdown = SourceShutdown::Unconfirmed;
     let mut observer = matched_observer(&original, 2);
@@ -269,7 +269,7 @@ async fn unconfirmed_source_close_withholds_the_post_close_observer_dispatch() {
 #[tokio::test]
 async fn post_close_observer_failure_preserves_the_first_error_and_unknown_presence() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut source = FakeRead::new(vec![Ok(vec![])]);
     let mut replies = matched_replies(&original, 2);
     replies.push(Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "denied"))));
@@ -291,7 +291,7 @@ async fn post_close_observer_failure_preserves_the_first_error_and_unknown_prese
 #[tokio::test]
 async fn post_close_observer_panic_still_settles_both_original_readers_once() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut source = FakeRead::new(vec![Ok(vec![])]);
     let mut observer = matched_observer(&original, 2);
     let mut trace = PhaseRead::new(&mut source, &mut observer, &original, object, &cancellation);
@@ -306,7 +306,7 @@ async fn post_close_observer_panic_still_settles_both_original_readers_once() {
 #[tokio::test]
 async fn cancellation_before_post_close_check_settles_source_without_admitting_observer_sql() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut source = FakeRead::new(vec![Ok(vec![])]);
     let mut observer = matched_observer(&original, 2);
     let mut trace = PhaseRead::new(&mut source, &mut observer, &original, object, &cancellation);

@@ -12,7 +12,7 @@ use culprit_protocol::{
     SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 impl Workspace {
     /// Validate connection existence, roster admission, installed driver, and `(engine, auth)` compatibility
@@ -81,7 +81,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
         connection: &str,
         request: CollectionRequest,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         admission: FleetSourceAdmission,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let validation = admission.window.check_start().and_then(|()| self.validate_target(connection));

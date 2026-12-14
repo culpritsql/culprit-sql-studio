@@ -2,7 +2,7 @@ use super::*;
 use crate::collector::fleet::investigations::tests::page_task_holders::{paired_harness, task_episode};
 use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_protocol::batch_id;
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 async fn a_task_point_prepares_only_its_holder_question_from_the_two_exact_original_receipts() {
@@ -15,7 +15,7 @@ async fn a_task_point_prepares_only_its_holder_question_from_the_two_exact_origi
         )))]
     );
     let before = harness.backend.calls.opened.load(Ordering::SeqCst);
-    let prepared = harness.prepare(&CollectionCancellation::default()).await.unwrap();
+    let prepared = harness.prepare(&CancellationToken::new()).await.unwrap();
     let [candidate] = prepared.as_slice() else { panic!("one native task question") };
     let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
         &candidate.intent.focus
@@ -38,7 +38,7 @@ async fn task_cost_unknown_route_and_stricter_budget_are_withheld_before_native_
             _ => harness.inventory.targets[0].schedules[0].budget.max_queries = 1,
         }
         let before = harness.backend.calls.opened.load(Ordering::SeqCst);
-        assert!(harness.prepare(&CollectionCancellation::default()).await.unwrap().is_empty(), "{reason}");
+        assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty(), "{reason}");
         assert_eq!(harness.backend.calls.opened.load(Ordering::SeqCst), before, "{reason}");
         assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0, "{reason}");
         assert!(harness.journal.focused_intents().await.unwrap().is_empty());
@@ -59,7 +59,7 @@ async fn missing_original_task_page_never_chooses_a_current_actor_or_opens_a_sou
     episode.latest = original_page;
     episode.id = episode.expected_id().unwrap();
     assert!(episode.is_valid());
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut evidence = EvidencePlanner {
         backend: &harness.backend,
         journal: &harness.journal,

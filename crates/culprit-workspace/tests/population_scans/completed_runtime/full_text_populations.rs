@@ -32,7 +32,7 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
                             analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
                                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::FullTextPopulations,
                             )),
-                            ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
+                            ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
                         },
                         operation,
                     )

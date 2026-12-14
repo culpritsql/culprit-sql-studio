@@ -13,11 +13,11 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_input;
 use culprit_workspace::collector::delivery::file_store::FileRecoveryStore;
 use culprit_workspace::collector::delivery::recovery::RecoveryStore;
+use tokio_util::sync::CancellationToken;
 
 struct Scenario {
     harness: Harness,
@@ -234,7 +234,7 @@ async fn settled_holder_results_retire_only_their_point_question_and_leave_immut
 #[tokio::test]
 async fn cancellation_keeps_the_paired_input_pending_and_does_not_open_or_acknowledge_any_source() {
     let mut scenario = Scenario::new(PageTaskHolderCase::QualifiedBoth).await;
-    let stop = CollectionCancellation::default();
+    let stop = CancellationToken::new();
     stop.cancel();
     let before = scenario.harness.calls.counts();
     assert_eq!(
@@ -293,9 +293,7 @@ async fn cold_pending_population_recovers_its_manifest_named_original_without_a_
         .unwrap();
     cold.outbox.begin_diagnostic_epoch(owner.fence(), pending.high_sequence).await.unwrap();
     assert_eq!(
-        analyze_pending(&mut cold.outbox, &cold.policies, &CollectionCancellation::default(), 1, Some(&store))
-            .await
-            .unwrap(),
+        analyze_pending(&mut cold.outbox, &cold.policies, &CancellationToken::new(), 1, Some(&store)).await.unwrap(),
         1
     );
     assert_eq!(

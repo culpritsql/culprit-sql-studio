@@ -9,11 +9,11 @@ use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, erro
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{CleanupFixture, finish_case, receipt_directory, save_cost_receipt};
 use culprit_protocol::CollectionStatus;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 mod counterexamples;
 
@@ -36,11 +36,11 @@ impl Fixture {
     }
 }
 
-fn check_cancellation(cancellation: &CollectionCancellation) -> Result<()> {
+fn check_cancellation(cancellation: &CancellationToken) -> Result<()> {
     if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
 }
 
-async fn exercise(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> Result<serde_json::Value> {
+async fn exercise(fixture: &mut Fixture, cancellation: &CancellationToken) -> Result<serde_json::Value> {
     check_cancellation(cancellation)?;
     fixture.native.setup().await?;
     check_cancellation(cancellation)?;
@@ -119,7 +119,7 @@ async fn exercise(fixture: &mut Fixture, cancellation: &CollectionCancellation) 
         "cost_qualified":false,
     }))
 }
-async fn capture(captures: &mut OwnedCaptures, cancel: &CollectionCancellation) -> Result<Captured> {
+async fn capture(captures: &mut OwnedCaptures, cancel: &CancellationToken) -> Result<Captured> {
     let captured = captures.capture(CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup), cancel).await?;
     assert_eq!(captured.manifest.status, CollectionStatus::Complete);
     assert_eq!(captured.manifest.source_queries, 11);
@@ -244,7 +244,7 @@ impl ExpectedWork {
 async fn run_owned_case(
     receipt_name: &str,
     expected: ExpectedWork,
-    work: impl AsyncFnOnce(&mut Fixture, &CollectionCancellation) -> Result<serde_json::Value>,
+    work: impl AsyncFnOnce(&mut Fixture, &CancellationToken) -> Result<serde_json::Value>,
 ) {
     let directory = receipt_directory();
     let mut fixture = Fixture {
@@ -252,7 +252,7 @@ async fn run_owned_case(
         retained_source_queries: 0,
         original_evidence: Vec::new(),
     };
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (expired, body) = finish_case(
         Instant::now() + CASE_TIMEOUT,
         &cancellation,

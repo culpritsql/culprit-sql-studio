@@ -5,8 +5,8 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, EXPORT_FORMAT_VERSION, ReferenceCoverage, SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::AtomicU32;
+use tokio_util::sync::CancellationToken;
 
 struct Backend {
     source_work: SourceWorkState,
@@ -32,7 +32,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         _: &str,
         request: CollectionRequest,
         _: &mut Outbox,
-        _: &CollectionCancellation,
+        _: &CancellationToken,
         _: FleetSourceAdmission,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         self.calls.fetch_add(1, Ordering::SeqCst);
@@ -83,8 +83,7 @@ async fn only_the_returned_owners_closure_proof_settles_a_failed_capture() {
         let backend =
             Backend { source_work, manifest_unconfirmed: false, error_unconfirmed: false, calls: AtomicU32::new(0) };
         let admitted = AdmittedBackend::new(&backend, Instant::now());
-        let error =
-            admitted.capture("source", request(), &mut outbox, &CollectionCancellation::default()).await.unwrap_err();
+        let error = admitted.capture("source", request(), &mut outbox, &CancellationToken::new()).await.unwrap_err();
         let (expected, stopped) = match source_work {
             SourceWorkState::NotStarted | SourceWorkState::Quiescent => (source_work, CollectionStop::Pressure),
             SourceWorkState::Active | SourceWorkState::Unconfirmed => {
@@ -93,7 +92,7 @@ async fn only_the_returned_owners_closure_proof_settles_a_failed_capture() {
         };
         assert_eq!(admitted.source_work(), expected);
         assert_eq!(CollectionStop::from_error(&error), stopped);
-        assert!(admitted.capture("source", request(), &mut outbox, &CollectionCancellation::default()).await.is_err());
+        assert!(admitted.capture("source", request(), &mut outbox, &CancellationToken::new()).await.is_err());
         assert_eq!(admitted.source_work(), expected, "a rejected duplicate cannot overwrite native settlement");
         assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
     }
@@ -116,8 +115,7 @@ async fn expired_dispatch_has_explicit_never_started_ownership() {
     };
     let admitted = AdmittedBackend::new(&backend, Instant::now());
     tokio::time::advance(ADMISSION_START_WINDOW).await;
-    let error =
-        admitted.capture("source", request(), &mut outbox, &CollectionCancellation::default()).await.unwrap_err();
+    let error = admitted.capture("source", request(), &mut outbox, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     assert_eq!(admitted.source_work(), SourceWorkState::NotStarted);
     assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
@@ -140,8 +138,7 @@ async fn unconfirmed_native_evidence_cannot_be_overridden_by_a_claimed_quiet_rec
             calls: AtomicU32::new(0),
         };
         let admitted = AdmittedBackend::new(&backend, Instant::now());
-        let error =
-            admitted.capture("source", request(), &mut outbox, &CollectionCancellation::default()).await.unwrap_err();
+        let error = admitted.capture("source", request(), &mut outbox, &CancellationToken::new()).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
         assert_eq!(admitted.source_work(), SourceWorkState::Unconfirmed);
     }

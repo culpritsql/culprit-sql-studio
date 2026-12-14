@@ -33,8 +33,8 @@ async fn a_lost_statistics_connection_never_replays_the_native_operation_automat
 #[ignore = "requires explicit nonce-owned disposable loopback SQL source supervisor and native receipt directory; no live source"]
 async fn owned_collection_acquisition_records_fresh_reuse_and_failed_login_without_borrowing_database_identity() {
     use crate::test_support::{OwnedSourceFixture, owned_case::finish_case};
-    use culprit_read::cancellation::CollectionCancellation;
-    let cancellation = CollectionCancellation::default();
+    use tokio_util::sync::CancellationToken;
+    let cancellation = CancellationToken::new();
     let (expired, fixture) = finish_case(
         tokio::time::Instant::now() + std::time::Duration::from_secs(10),
         &cancellation,
@@ -55,7 +55,7 @@ async fn owned_collection_acquisition_records_fresh_reuse_and_failed_login_witho
 
 async fn acquisition_case(
     fixture: &crate::test_support::OwnedSourceFixture,
-    cancellation: &culprit_read::cancellation::CollectionCancellation,
+    cancellation: &tokio_util::sync::CancellationToken,
 ) -> Result<()> {
     use culprit_protocol::{
         CollectionBudget, CollectionStop, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, SourceShutdown,
@@ -161,7 +161,7 @@ struct AcquisitionRead {
 async fn acquisition_read(
     pool: Arc<Pool>,
     budget: culprit_protocol::CollectionBudget,
-    cancellation: &culprit_read::cancellation::CollectionCancellation,
+    cancellation: &tokio_util::sync::CancellationToken,
 ) -> Result<AcquisitionRead> {
     use culprit_protocol::CollectionStop;
     if cancellation.is_cancelled() {

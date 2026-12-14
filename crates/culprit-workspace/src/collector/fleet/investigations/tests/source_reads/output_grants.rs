@@ -82,9 +82,7 @@ async fn one_output_question_uses_the_original_request_and_keeps_its_terminal_an
     runtime.finish(Outcome::FocusedComplete { result: capture.clone() }).await;
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     let answered = episode(&mut runtime).await;

@@ -34,8 +34,8 @@ use culprit_protocol::{
     WarehouseFleetSummary, derived_diagnosis::DerivedDiagnosisDescription,
     reports::incident_history_report::IncidentHistoryEntry,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::collections::BTreeMap;
+use tokio_util::sync::CancellationToken;
 
 enum FleetOriginal<D: ArchiveDomain> {
     Derived(EvidenceCapture<D>),
@@ -69,7 +69,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         &self,
         request: &WarehouseFleetRequest,
         budget: EvidenceReadBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<WarehouseFleetReport> {
         self.read_fleet(request, budget, cancellation, None).await
     }
@@ -78,7 +78,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         &self,
         request: &WarehouseFleetRequest,
         budget: EvidenceReadBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         permit: EvidenceReadPermit,
     ) -> Result<WarehouseFleetReport> {
         self.read_fleet(request, budget, cancellation, Some(permit)).await
@@ -88,7 +88,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         &self,
         request: &WarehouseFleetRequest,
         budget: EvidenceReadBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         permit: Option<EvidenceReadPermit>,
     ) -> Result<WarehouseFleetReport> {
         let mut session = self.session(budget, cancellation)?.retaining(permit);
@@ -120,7 +120,7 @@ impl<D: ArchiveDomain> WarehouseFleetReader for EvidenceService<D> {
     fn fleet<'a>(
         &'a self,
         request: &'a WarehouseFleetRequest,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> WarehouseFleetTask<'a> {
         Box::pin(self.fleet(request, Self::fleet_budget(), cancellation))
     }
@@ -128,7 +128,7 @@ impl<D: ArchiveDomain> WarehouseFleetReader for EvidenceService<D> {
     fn fleet_for_request<'a>(
         &'a self,
         request: &'a WarehouseFleetRequest,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> FleetRequestTask<'a> {
         Box::pin(async move { self.session(Self::fleet_budget(), cancellation)?.read_fleet_request(request).await })
     }

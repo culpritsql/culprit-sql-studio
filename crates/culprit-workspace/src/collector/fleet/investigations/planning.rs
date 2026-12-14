@@ -20,11 +20,11 @@ use culprit_model::{ErrorCode, Result};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{ActivityCondition, collector_fleet::MAX_FLEET_TARGETS};
-use culprit_read::cancellation::CollectionCancellation;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
 };
+use tokio_util::sync::CancellationToken;
 mod page_tasks;
 mod source_reads;
 mod task_holders;
@@ -48,7 +48,7 @@ struct EvidencePlanner<'a> {
     backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
     journal: &'a FleetJournal,
     recovery: Option<&'a dyn RecoveryStore<NativeRange>>,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
     population_frames: BTreeMap<String, DiagnosticInput>,
     execution_owners: BTreeMap<String, SourceReadExecutionScope>,
 }
@@ -81,7 +81,7 @@ pub(super) async fn prepare(
     recovery: Option<&dyn RecoveryStore<NativeRange>>,
     targets: &[FleetTarget],
     bindings: &RouteBindings,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Vec<PreparedInvestigation>> {
     if cancellation.is_cancelled() {
         return Ok(Vec::new());
@@ -89,8 +89,8 @@ pub(super) async fn prepare(
     if targets.len() > MAX_FLEET_TARGETS {
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
-    let stopped = CollectionCancellation::default();
-    let finished = CollectionCancellation::default();
+    let stopped = CancellationToken::new();
+    let finished = CancellationToken::new();
     let work = async {
         let result = bounded(backend, journal, outbox, recovery, targets, bindings, &stopped).await;
         finished.cancel();
@@ -119,7 +119,7 @@ async fn bounded(
     recovery: Option<&dyn RecoveryStore<NativeRange>>,
     targets: &[FleetTarget],
     bindings: &RouteBindings,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Vec<PreparedInvestigation>> {
     let mut prepared = Vec::new();
     let mut seen = BTreeSet::new();

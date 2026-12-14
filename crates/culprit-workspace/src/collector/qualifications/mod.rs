@@ -19,8 +19,8 @@ use culprit_model::{
 };
 use culprit_protocol::CollectionStatus;
 use culprit_protocol::RecipeQualificationGap;
-use culprit_read::cancellation::CollectionCancellation;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 pub(crate) mod journal;
 #[cfg(test)]
@@ -125,7 +125,7 @@ impl OutboxDelivery {
     pub async fn issued_qualifications(
         &self,
         budget: CompletedCaptureBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<QualificationBindingsRead> {
         budget.validate()?;
         let control = ReadControl::Collection {

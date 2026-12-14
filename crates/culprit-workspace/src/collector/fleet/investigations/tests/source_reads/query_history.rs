@@ -17,8 +17,8 @@ use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, OutboxLimits, SourcePartition,
     TelemetryStream,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
+use tokio_util::sync::CancellationToken;
 
 pub(in crate::collector::fleet::investigations) fn frame(
     original: &Frame,
@@ -131,9 +131,7 @@ async fn failed_query_history_automatically_captures_one_existing_compilation_re
     assert_eq!(input.rows.len(), 1, "the exact canonical body is retained by the existing full verifier");
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     let (_, answered) = retired_episode(&runtime.fixture.outbox, &original).await;
@@ -165,9 +163,7 @@ async fn completed_question_survives_later_fragments_and_empty_history_without_r
     let Outcome::FocusedComplete { result: capture } = result.outcome else { panic!() };
     runtime.finish(Outcome::FocusedComplete { result: capture.clone() }).await;
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     runtime.reconcile().await;
     let (answered_reference, before) = retired_episode(&runtime.fixture.outbox, &original).await;
     for case in [DiagnosticOriginalCase::HistoryMultipleFragments, DiagnosticOriginalCase::HistoryZero] {
@@ -177,9 +173,7 @@ async fn completed_question_survives_later_fragments_and_empty_history_without_r
         owner.observed_from = "2020-01-01T12:00:05.000000000Z".into();
         owner.observed_until = "2020-01-01T12:00:06.000000000Z".into();
         capture_frame(&mut runtime.fixture.outbox, Frame { source: source.clone(), records }).await;
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap();
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
         runtime.investigations.bindings.observe("target", &source, &runtime.fixture.backend.revision).unwrap();
         let (_, after) = retired_episode(&runtime.fixture.outbox, &original).await;
         assert_eq!(after.source_reads, before.source_reads);
@@ -216,7 +210,7 @@ async fn unqualified_cancelled_or_changed_execution_routes_never_open_the_questi
             }
             _ => (),
         }
-        let cancel = CollectionCancellation::default();
+        let cancel = CancellationToken::new();
         if reason == "cancel" {
             cancel.cancel()
         }
@@ -356,7 +350,7 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
     let restored = cold.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     assert_eq!(restored.rows.len(), 1);
     assert_eq!(restored.rows[0].reference, expected);
-    let stopped = CollectionCancellation::default();
+    let stopped = CancellationToken::new();
     stopped.cancel();
     let policies = runtime.policies();
     assert_eq!(analyze_pending(&mut cold, &policies, &stopped, 10, Some(&store)).await.unwrap(), 0);
@@ -364,10 +358,7 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
         cold.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         DiagnosticInputState::Pending
     );
-    assert_eq!(
-        analyze_pending(&mut cold, &policies, &CollectionCancellation::default(), 10, Some(&store)).await.unwrap(),
-        1
-    );
+    assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 1);
     let (_, answered) = retired_episode(&cold, &original).await;
     assert_eq!(answered.first, original.first);
     assert_eq!(answered.report, original.report);

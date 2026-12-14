@@ -8,7 +8,7 @@ use culprit_model::coverage::SourceState;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_mssql_provider::native_test_support::pool_operational_fixture;
 use culprit_protocol::{CollectionStatus, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 const SAVED_ID: &str = "pool-anchor";
 const PRIVATE_PHYSICAL_ID: &str = "22222222-2222-2222-2222-222222222222";
@@ -40,7 +40,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
             &attempt,
             SnapshotDataset::Operational,
             CompletedCaptureBudget::default(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -132,7 +132,7 @@ async fn caller_twenty_or_twenty_one_never_commits_a_complete_pool_original_with
                     &attempt,
                     SnapshotDataset::Operational,
                     CompletedCaptureBudget::default(),
-                    &CollectionCancellation::default(),
+                    &CancellationToken::new(),
                 )
                 .await
                 .is_err()
@@ -153,7 +153,7 @@ async fn unconfirmed_native_shutdown_keeps_failed_bytes_sealed_and_never_publish
             &attempt,
             SnapshotDataset::Operational,
             CompletedCaptureBudget::default(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .err()

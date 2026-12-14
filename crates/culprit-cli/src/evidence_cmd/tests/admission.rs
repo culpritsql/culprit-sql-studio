@@ -95,7 +95,7 @@ async fn analyze(
     let selection::EvidenceSelection { common, plan } =
         selection::EvidenceSelection::from_command(EvidenceCommand::Analyze(args))?;
     let request = common.request(plan.families.clone(), format)?;
-    let captures = read_captures(service, &request, &plan.companions, &CollectionCancellation::default()).await?;
+    let captures = read_captures(service, &request, &plan.companions, &CancellationToken::new()).await?;
     let mut output = EvidenceOutput { format, limit: common.max_output_bytes, writer: output };
     present_captures(service, &plan, captures, &mut output)
 }
@@ -129,7 +129,7 @@ async fn admitted_derived_advice_is_text_only_at_the_bounded_output_boundary() {
         families: plan.families.clone(),
         budget: EvidenceReadBudget::default(),
     };
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let read = || read_captures(&full, &request, &plan.companions, &cancellation);
     let inputs = read().await.unwrap();
     let original = serde_json::to_value(&inputs.capture).unwrap();
@@ -254,7 +254,7 @@ async fn command_refuses_an_excluded_wait_capture_and_an_excluded_empty_plan_cap
             let mut args = analyze_args(mode, &["--with-recovery-payloads"]);
             args.common.range = fixture.manifest.range_id.clone();
             let request = args.common.request(args.analysis.families(), format).unwrap();
-            let capture = full.read(&request, &CollectionCancellation::default()).await.unwrap();
+            let capture = full.read(&request, &CancellationToken::new()).await.unwrap();
             let mut expected = Vec::new();
             let mut saved = EvidenceOutput { format, limit: bounded_output::DEFAULT_JSON_BYTES, writer: &mut expected };
             if mode == "wait-counters" {
@@ -307,7 +307,7 @@ async fn command_does_not_disclose_an_owner_for_a_missing_original() {
         families: vec![EvidenceFamily::WaitCounterSamples],
         budget: EvidenceReadBudget::default(),
     };
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let mut previous = None;
     for roster in [
         culprit_portable_roster::builtin_roster(),
@@ -346,7 +346,7 @@ async fn metadata_only_source_overhead_refuses_before_emitting() {
     let (source, rows) = culprit_workspace::fixture_admission::recorded::task_space_evidence_cases().remove(0);
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     let admitted = service(&fixture, culprit_portable_roster::builtin_roster());
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let mut session = admitted.session(EvidenceReadBudget::default(), &token).unwrap();
     let metadata = session.read_metadata(&fixture.manifest.range_id).await.unwrap();
     let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
@@ -408,7 +408,7 @@ async fn raw_and_saved_resource_routes_admit_the_selected_original_before_output
             families: plan.families.clone(),
             budget: EvidenceReadBudget::default(),
         };
-        let token = CollectionCancellation::default();
+        let token = CancellationToken::new();
         let roster = culprit_portable_roster::builtin_subset(&[]).unwrap();
         let expected = roster.require(&owner).unwrap_err();
         let excluded = service(&fixture, roster);
@@ -522,7 +522,7 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
             families: plan.families.clone(),
             budget: EvidenceReadBudget::default(),
         };
-        let token = CollectionCancellation::default();
+        let token = CancellationToken::new();
         for excluded in [false, true] {
             let roster = if excluded {
                 culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap()
@@ -567,7 +567,7 @@ async fn blocking_command_keeps_the_focused_postgres_backend_context() {
                 families: vec![EvidenceFamily::ActivityObservations],
                 budget: EvidenceReadBudget::default(),
             },
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -660,7 +660,7 @@ async fn compilation_checks_conflicting_original_sql_before_admission_and_baseli
     let (source, rows) = culprit_workspace::fixture_admission::recorded::task_space_evidence_cases().remove(0);
     let bad_baseline =
         ReadOnlyFixture::capture_at(source, rows, 813, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await;
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let read = async |fixture: &ReadOnlyFixture, families| {
         service(fixture, culprit_portable_roster::builtin_roster())
             .read(
@@ -754,7 +754,7 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
             let mut args = analyze_args(mode, &["--with-recovery-payloads"]);
             args.common.range = fixture.manifest.range_id.clone();
             let request = args.common.request(args.analysis.families(), format).unwrap();
-            let original = full.read(&request, &CollectionCancellation::default()).await.unwrap();
+            let original = full.read(&request, &CancellationToken::new()).await.unwrap();
             let mut expected = Vec::new();
             let mut saved = EvidenceOutput { format, limit: bounded_output::DEFAULT_JSON_BYTES, writer: &mut expected };
             if mode == "native-failures" {
@@ -816,7 +816,7 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
     args.common.range = maintenance.manifest.range_id.clone();
     let selection::EvidenceSelection { common, plan } =
         selection::EvidenceSelection::from_command(EvidenceCommand::Analyze(args)).unwrap();
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let full = service(&maintenance, culprit_portable_roster::builtin_roster());
     let blocker = service(&blocking, culprit_portable_roster::builtin_roster());
     for (format, roster) in [

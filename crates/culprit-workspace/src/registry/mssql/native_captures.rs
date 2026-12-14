@@ -11,8 +11,8 @@ use culprit_model::error::Result;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
 use culprit_mssql_provider::{MssqlProvider, native_test_support::shutdown_state};
 use culprit_protocol::{CollectionBudget, CollectionSubject};
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 mod backup_history;
 mod blocking;
@@ -60,11 +60,7 @@ impl OwnedCaptures {
         Ok(Self { retained: native_capture::OwnedCaptures::new()?, provider: MssqlBinding(provider) })
     }
 
-    async fn capture(
-        &mut self,
-        selection: CollectionSelection,
-        cancellation: &CollectionCancellation,
-    ) -> Result<Captured> {
+    async fn capture(&mut self, selection: CollectionSelection, cancellation: &CancellationToken) -> Result<Captured> {
         self.capture_on_subject(selection, CollectionSubject::Database, cancellation).await
     }
 
@@ -72,7 +68,7 @@ impl OwnedCaptures {
         &mut self,
         selection: CollectionSelection,
         subject: CollectionSubject,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<Captured> {
         let request = CollectionRequest { subject, selection, budget: CollectionBudget::default() };
         self.capture_request(request, cancellation).await
@@ -81,7 +77,7 @@ impl OwnedCaptures {
     async fn capture_request(
         &mut self,
         provisional: CollectionRequest,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<Captured> {
         Box::pin(async {
             let request = Self::bound_request(provisional)?;
@@ -113,7 +109,7 @@ impl OwnedCaptures {
         &mut self,
         request: CollectionRequest,
         source: Box<TelemetrySource>,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<Captured> {
         Box::pin(async {
             self.retained
@@ -137,7 +133,7 @@ impl OwnedCaptures {
         &self,
         capture: &Captured,
         dataset: SnapshotDataset,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         project: impl FnOnce(CompletedSnapshot) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let budget = CompletedCaptureBudget::default();

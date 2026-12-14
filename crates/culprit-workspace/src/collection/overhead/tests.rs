@@ -15,11 +15,11 @@ use culprit_protocol::{
     ReadConnectionStage, ReadConnectionUse, ReadQueryMetrics, SourceShutdown, TelemetryStream,
 };
 use culprit_read::ReadConnectionRecorder;
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
 };
+use tokio_util::sync::CancellationToken;
 
 const PRIVATE_PREVIEW: &str =
     "Authorization: Bearer private-session-token /private/native-endpoint original_activity_sql";
@@ -121,7 +121,7 @@ async fn failed_describe_and_unsettled_attempts_are_visible_without_credentials_
             request,
             &directory,
             capture.clone(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             Some(&mut lease),
         )
         .await;
@@ -232,7 +232,7 @@ async fn unfinished_client_acquisition_has_an_unknown_total_and_final_cancelled_
     let mut lease = outbox.reserve("no-source-identity", &request).await.unwrap();
     let identity = lease.identity().clone();
     let directory = lease.directory().to_owned();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let pending = PendingOpen { entered: tokio::sync::Notify::new() };
     let gate = SourceGate::default();
     let manifest = {

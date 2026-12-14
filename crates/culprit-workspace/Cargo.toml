@@ -30,7 +30,7 @@ test-support = [
     "culprit-core/test-support", "dep:tempfile",
     "dep:flate2",
 ]
-evidence = ["dep:culprit-synthesis", "dep:culprit-warehouse", "dep:culprit-store-registry"]
+evidence = ["dep:tokio-util", "dep:culprit-synthesis", "dep:culprit-warehouse", "dep:culprit-store-registry"]
 warehouse-adx = ["evidence", "culprit-store-registry/warehouse-adx", "dep:culprit-store-adx"]
 warehouse-clickhouse = ["evidence", "culprit-store-registry/warehouse-clickhouse", "dep:culprit-store-clickhouse"]
 evidence-azure = ["evidence", "dep:culprit-blob-azure", "culprit-store-registry/evidence-azure"]
@@ -138,6 +138,7 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
+tokio-util = { workspace = true, optional = true }
 toml.workspace = true
 ts-rs.workspace = true
 ureq = { workspace = true, optional = true }
@@ -150,6 +151,7 @@ libc = "0.2"
 winapi-util = { version = "0.1", optional = true }
 
 [dev-dependencies]
+tokio-util.workspace = true
 culprit-core = { workspace = true, features = ["test-support"] }
 culprit-collector.workspace = true
 culprit-process = { workspace = true, features = ["test-support"] }

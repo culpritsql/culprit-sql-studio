@@ -18,15 +18,15 @@ use culprit_mssql_provider::native_test_support::{
     CdcFixture, PRIVATE_PAYLOAD, finish_case, receipt_directory, save_cost_receipt,
 };
 use culprit_protocol::CollectionStatus;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(90);
 
-async fn exercise(fixture: &mut CdcFixture, stages: &mut Vec<Value>, cancel: &CollectionCancellation) -> Result<Value> {
+async fn exercise(fixture: &mut CdcFixture, stages: &mut Vec<Value>, cancel: &CancellationToken) -> Result<Value> {
     fixture.check_prerequisites().await?;
     let mut captures = OwnedCaptures::new(fixture.provider())?;
     let disabled = capture(&mut captures, stages, "original-disabled", cancel).await?;
@@ -104,7 +104,7 @@ async fn capture(
     captures: &mut OwnedCaptures,
     stages: &mut Vec<Value>,
     stage: &str,
-    cancel: &CollectionCancellation,
+    cancel: &CancellationToken,
 ) -> Result<Captured> {
     Box::pin(async {
         if cancel.is_cancelled() {
@@ -204,7 +204,7 @@ async fn owned_cdc_status_permission_progress_and_retained_error_are_original_bo
     Box::pin(run_owned()).await;
 }
 async fn run_owned() {
-    let cancel = CollectionCancellation::default();
+    let cancel = CancellationToken::new();
     let mut fixture = Box::new(CdcFixture::open(&cancel).await.unwrap());
     let mut stages = Vec::new();
     let (expired, result) = finish_case(
@@ -252,8 +252,8 @@ fn native_cdc_archive_phases_keep_their_actual_future_and_output_storage_bounded
         std::mem::size_of::<F>()
     }
     const MAX_INLINE_BYTES: usize = 4 * 1024;
-    type Exercise = (&'static mut CdcFixture, &'static mut Vec<Value>, &'static CollectionCancellation);
-    type Capture = (&'static mut OwnedCaptures, &'static mut Vec<Value>, &'static CollectionCancellation);
+    type Exercise = (&'static mut CdcFixture, &'static mut Vec<Value>, &'static CancellationToken);
+    type Capture = (&'static mut OwnedCaptures, &'static mut Vec<Value>, &'static CancellationToken);
     let phases = [
         ("owned case", bytes(|()| run_owned())),
         (

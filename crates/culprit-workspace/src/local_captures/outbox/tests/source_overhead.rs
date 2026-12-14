@@ -572,7 +572,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
         }
         let lease_dir = lease.directory().to_owned();
         let lease_identity = lease.identity().clone();
-        let cancellation = culprit_read::cancellation::CollectionCancellation::default();
+        let cancellation = tokio_util::sync::CancellationToken::new();
         let pending = PendingOpen { entered: tokio::sync::Notify::new() };
         let gate = culprit_admission::SourceGate::default();
         {

@@ -8,11 +8,11 @@ use culprit_model::{Error, Result, t};
 use culprit_notify::{
     NotificationSink, NotificationTransport, SanitizedAlertEvent, SinkDeliveryReceipt, SinkRegistration, markdown_text,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use issues::{ALERT_LABEL, GitHubIssues};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{borrow::Cow, sync::Arc};
+use tokio_util::sync::CancellationToken;
 
 const SINK_KIND: &str = "github-issues";
 
@@ -180,7 +180,7 @@ impl NotificationSink for GitHubIssueSink {
         config: &Value,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<SinkDeliveryReceipt> {
         let (origin, cfg) = Self::parse_config(config)?;
         let token = credentials.secret(&cfg.token_credential)?;
@@ -231,8 +231,8 @@ mod tests {
         AlertCategory, AlertSeverity, AlertTransition, HttpMethod, NotificationSink, OutboundHttpResponse,
         RecordedTransport, RedactedAlertEvent, SanitizedAlertEvent, test_support::StaticSecretCredentials,
     };
-    use culprit_read::cancellation::CollectionCancellation;
     use serde_json::{Value, json};
+    use tokio_util::sync::CancellationToken;
 
     fn creds(token: &str) -> StaticSecretCredentials {
         StaticSecretCredentials::single("gh_bot", token)
@@ -324,10 +324,8 @@ mod tests {
             }),
         ]);
 
-        let created = sink
-            .deliver(&triggered, &cfg, &user_credentials(), &transport, &CollectionCancellation::default())
-            .await
-            .unwrap();
+        let created =
+            sink.deliver(&triggered, &cfg, &user_credentials(), &transport, &CancellationToken::new()).await.unwrap();
         let calls = transport.calls();
         let issue: Value = serde_json::from_slice(calls[3].body.as_ref().unwrap().expose_secret()).unwrap();
         assert_eq!(issue["labels"], json!(["database", "culprit"]));
@@ -354,10 +352,8 @@ mod tests {
 
         let resolved = event(unsafe_key, AlertTransition::Resolved, AlertSeverity::Info);
         assert_eq!(resolved.dedup_key, triggered.dedup_key);
-        let closed = sink
-            .deliver(&resolved, &cfg, &user_credentials(), &transport, &CollectionCancellation::default())
-            .await
-            .unwrap();
+        let closed =
+            sink.deliver(&resolved, &cfg, &user_credentials(), &transport, &CancellationToken::new()).await.unwrap();
         assert_eq!(closed.external_id.as_deref(), Some("77"));
         assert_eq!(transport.calls().len(), 6);
         assert_eq!(transport.calls()[5].method, HttpMethod::Patch);
@@ -394,7 +390,7 @@ mod tests {
             ]);
             let resolution = event(key, AlertTransition::Resolved, AlertSeverity::Info);
             let receipt = sink
-                .deliver(&resolution, &cfg, &user_credentials(), &transport, &CollectionCancellation::default())
+                .deliver(&resolution, &cfg, &user_credentials(), &transport, &CancellationToken::new())
                 .await
                 .unwrap();
             let number = index + 10;

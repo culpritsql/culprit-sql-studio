@@ -13,7 +13,7 @@ use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_core::telemetry::*;
 use culprit_protocol::{CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub(in crate::collector::fleet::investigations) fn focused_frame(focus: &PageTaskHolderFocus) -> Frame {
     let fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
@@ -77,7 +77,7 @@ pub(in crate::collector::fleet::investigations) async fn paired_harness() -> Har
     let policies =
         DiagnosticPolicies::for_activity("saved-source", CollectionSubject::Database, ActivityPolicy::default())
             .unwrap();
-    drain_pending(&mut harness.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(&mut harness.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     let episode = task_episode(&harness).await;
     let recipe = &mut harness.backend.recipe;
     recipe.id = "fixture.task-holders".into();
@@ -96,7 +96,7 @@ pub(in crate::collector::fleet::investigations) async fn paired_harness() -> Har
     frame.observed_until = frame.at.clone();
     // The fresh route observation is independently captured; it never replaces the original actor frame.
     capture_frame(&mut harness.outbox, harness.backend.activity.clone()).await;
-    drain_pending(&mut harness.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(&mut harness.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     harness.bindings.observe("target", &harness.backend.activity.source, &harness.backend.revision).unwrap();
     harness
 }
@@ -135,7 +135,7 @@ async fn exact_task_question_uses_existing_one_outstanding_queue_and_its_own_nat
     let captured = captured.clone();
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
-    drain_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     let history = runtime.revisions(&captured.capture).await;
     let revision = history.iter().find(|revision| revision.episode.id == original.id).unwrap();
     assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Uncertain);

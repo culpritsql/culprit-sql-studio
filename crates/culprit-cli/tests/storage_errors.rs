@@ -9,10 +9,10 @@ use culprit_notify::{
     NotificationRoute, RecordedTransport,
 };
 use culprit_protocol::OutboxLimits;
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::outbox::Outbox;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Output, sync::Arc};
+use tokio_util::sync::CancellationToken;
 
 const MARKER: &str = "private-storage-directory-canary";
 
@@ -133,7 +133,7 @@ async fn notification_failure_keeps_the_storage_path_out_of_the_webhook_and_its_
     notifier.enqueue_events(&events, std::slice::from_ref(&route), stamp, &mut state).unwrap();
     let transport = RecordedTransport::with_replies([Err(error)]);
     let batch = notifier
-        .dispatch_pending(&mut state, &[route], &TestSigningCredential, &transport, &CollectionCancellation::default())
+        .dispatch_pending(&mut state, &[route], &TestSigningCredential, &transport, &CancellationToken::new())
         .await;
     assert_eq!(batch.failures.len(), 1);
     assert!(local_operation_error_detail(&batch.failures[0].1).unwrap().contains(MARKER));

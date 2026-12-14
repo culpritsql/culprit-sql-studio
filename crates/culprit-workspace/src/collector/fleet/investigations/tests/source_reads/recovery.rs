@@ -18,8 +18,8 @@ use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::plan::digest;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{OutboxCaptureState, OutboxLimits, SourceWorkState};
-use culprit_read::cancellation::CollectionCancellation;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 mod qualification_pins;
 
@@ -77,9 +77,7 @@ async fn ready_before_completion_survives_restart_and_settles_only_after_exact_o
         assert_eq!(runtime.scheduler.focused_state(&job.key).unwrap().source_work, SourceWorkState::Unconfirmed);
         let policies = runtime.policies();
         assert_eq!(
-            analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-                .await
-                .unwrap(),
+            analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
             1
         );
         let revisions = runtime.revisions(&capture.capture).await;
@@ -96,9 +94,7 @@ async fn ready_before_completion_survives_restart_and_settles_only_after_exact_o
         assert!(runtime.scheduler.focused_state(&job.key).is_none());
         assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
         assert_eq!(
-            analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-                .await
-                .unwrap(),
+            analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
             0
         );
         assert_eq!(runtime.native_calls(), before);
@@ -157,10 +153,7 @@ async fn cold_pending_control_replays_exact_original_and_gateway_proofs_with_no_
     let high_sequence = store.recover(None, 1).await.unwrap().high_sequence;
     cold.begin_diagnostic_epoch(owner.fence(), high_sequence).await.unwrap();
     let policies = runtime.policies();
-    assert_eq!(
-        analyze_pending(&mut cold, &policies, &CollectionCancellation::default(), 10, Some(&store)).await.unwrap(),
-        1
-    );
+    assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 1);
     let input = cold.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     assert!(input.rows.is_empty());
     let answer = input.checkpoint.as_ref().unwrap().episodes.iter().find(|episode| episode.id == original.id).unwrap();
@@ -221,9 +214,7 @@ async fn archived_quiet_result_releases_its_one_capture_pin_and_charge_after_his
     runtime.finish(Outcome::FocusedComplete { result: capture.clone() }).await;
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     runtime.reconcile().await;

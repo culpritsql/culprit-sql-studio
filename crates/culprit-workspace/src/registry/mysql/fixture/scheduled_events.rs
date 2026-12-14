@@ -18,9 +18,9 @@ use culprit_mysql_provider::native_test_support::scheduled_events::{
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 mod original;
 
@@ -39,7 +39,7 @@ async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_o
         "outbox",
     );
     let gate = SourceGate::default();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut control =
         required(ScheduledEventControl::new(&specification, owner, cancellation.clone()), "owned event control");
     let deadline = Instant::now() + CASE_TIMEOUT;
@@ -153,7 +153,7 @@ async fn run(
     control: &mut ScheduledEventControl,
     outbox: &mut Outbox,
     gate: &SourceGate,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Box<Accepted>> {
     control.admit().await?;
     let empty = Box::pin(original::take(factory, outbox, gate, cancellation)).await?;

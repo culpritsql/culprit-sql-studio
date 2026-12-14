@@ -14,9 +14,9 @@ async-trait.workspace = true
 culprit-auth.workspace = true
 culprit-model = { path = "../../culprit-model", default-features = false, features = ["locales"] }
 culprit-notify.workspace = true
-culprit-read = { path = "../../culprit-read", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
+tokio-util.workspace = true
 
 [dev-dependencies]
 culprit-notify = { workspace = true, features = ["test-support"] }

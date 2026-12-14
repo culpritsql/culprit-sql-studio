@@ -9,11 +9,11 @@ use culprit_model::{
     limits::{OperationGuard, OperationHandle},
     plan::NativeLogLimits,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::native_logs::formats;
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::OwnedSemaphorePermit;
+use tokio_util::sync::CancellationToken;
 
 pub(crate) struct EventImports(pub(crate) requests::WindowRequests);
 impl Default for EventImports {
@@ -50,7 +50,7 @@ pub(crate) async fn open_native_events(
     let language = lang.current();
     language
         .run_async(async {
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             requests
                 .0
                 .run_settled(window.label(), &request_id, &cancellation, |permit| async {
@@ -98,7 +98,7 @@ pub(crate) async fn open_native_events(
 async fn settle_import(
     blocking: &culprit_workspace::BlockingPool,
     permit: Option<OwnedSemaphorePermit>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     read: impl FnOnce(&OperationHandle) -> Result<NativeLogAnalysis> + Send + 'static,
 ) -> Result<NativeLogAnalysis> {
     let guard = OperationGuard::new(culprit_workspace::native_logs::LOG_IMPORT_TIMEOUT)?;

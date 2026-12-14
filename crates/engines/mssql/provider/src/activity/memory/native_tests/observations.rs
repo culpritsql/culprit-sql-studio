@@ -14,9 +14,9 @@ use culprit_mssql_knowledge::{
     resources::session_read::{NativeReadOwnerBinding, NativeReadWorkState, SessionReadSource},
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, path::Path, sync::Arc};
+use tokio_util::sync::CancellationToken;
 
 pub(super) struct MetadataProbe {
     pub observation: String,
@@ -88,7 +88,7 @@ pub(super) async fn capture(
     port: u16,
     password: &str,
     database: &str,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     directory: &Path,
     ordinal: usize,
 ) -> Result<NativePoint> {

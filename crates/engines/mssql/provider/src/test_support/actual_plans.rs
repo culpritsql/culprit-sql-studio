@@ -5,10 +5,10 @@ use crate::{
     read::Parameter,
     value::{Rec, Val},
 };
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::TryStreamExt;
 use std::time::Duration;
 use tiberius::QueryItem;
+use tokio_util::sync::CancellationToken;
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(40);
 const ATTENTION_TIMEOUT: Duration = Duration::from_secs(2);
@@ -36,7 +36,7 @@ pub(crate) async fn actual_plan_capture(
     sql: &str,
     parameters: Vec<Parameter>,
 ) -> ActualPlanCapture {
-    capture_plans(client, sql, parameters, None, &CollectionCancellation::default())
+    capture_plans(client, sql, parameters, None, &CancellationToken::new())
         .await
         .expect("owned actual-plan capture admission")
 }
@@ -49,7 +49,7 @@ pub(super) async fn metadata_plans(
     sql: &str,
     parameters: Vec<Parameter>,
 ) -> Option<Vec<String>> {
-    capture_response(client, sql, parameters, None, &CollectionCancellation::default())
+    capture_response(client, sql, parameters, None, &CancellationToken::new())
         .await
         .expect("owned metadata capture admission")
         .finish_metadata()
@@ -63,7 +63,7 @@ pub(crate) async fn actual_plan_capture_admitted(
     sql: &str,
     parameters: Vec<Parameter>,
     submitting: Option<&tokio::sync::Notify>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> culprit_model::Result<ActualPlanCapture> {
     capture_plans(client, sql, parameters, submitting, cancellation).await
 }
@@ -73,7 +73,7 @@ async fn capture_plans(
     sql: &str,
     parameters: Vec<Parameter>,
     submitting: Option<&tokio::sync::Notify>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> culprit_model::Result<ActualPlanCapture> {
     Ok(capture_response(client, sql, parameters, submitting, cancellation)
         .await?
@@ -86,7 +86,7 @@ async fn capture_response(
     sql: &str,
     parameters: Vec<Parameter>,
     submitting: Option<&tokio::sync::Notify>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> culprit_model::Result<Capture> {
     owned_case::batch(cancellation, client, "SET STATISTICS XML ON").await?;
     let mut started = false;

@@ -13,7 +13,6 @@ use culprit_protocol::{
 };
 
 use culprit_core::TelemetryProvider;
-use culprit_read::cancellation::CollectionCancellation;
 use std::{
     sync::{
         Arc,
@@ -21,6 +20,7 @@ use std::{
     },
     time::Duration,
 };
+use tokio_util::sync::CancellationToken;
 
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -33,7 +33,7 @@ fn request() -> CollectionRequest {
 #[ignore = "requires the existing nonce-owned PG18 fixture and deliberate normal Settings policy promotion"]
 async fn owned_settings_profile_uses_six_actual_phases_and_seals_the_original_read_context() {
     let roster = culprit_postgres_provider::native_test_support::inspection::roster();
-    let cancelled = CollectionCancellation::default();
+    let cancelled = CancellationToken::new();
     let spec = specification(&cancelled).await;
     let request = request();
     let active = Arc::new(AtomicBool::new(true));
@@ -128,7 +128,7 @@ async fn owned_settings_profile_uses_six_actual_phases_and_seals_the_original_re
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PG18 fixture and deliberate normal Settings policy promotion"]
 async fn owned_settings_caller_five_and_retirement_preserve_the_original_source_shutdown() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let spec = specification(&cancellation).await;
     let mut limited = request();
     limited.budget.max_queries = 5;

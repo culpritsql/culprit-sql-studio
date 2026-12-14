@@ -34,8 +34,8 @@ use culprit_protocol::{
     ActivityCondition, ActivityWaitOwner, CollectionStatus, CollectionSubject, DiagnosticLifecycle,
     collector_fleet::ActivityPolicy,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 #[ignore = "requires explicit nonce-owned 2-node SQL Server 2022 AG secondary/primary fixture and private cost receipt directory"]
@@ -46,7 +46,7 @@ async fn owned_mssql_ag_readable_secondary_redo_blocker_and_drain_intervention_r
     .await;
 }
 
-async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CollectionCancellation) -> Result<()> {
+async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CancellationToken) -> Result<()> {
     let endpoint = fixture.secondary_endpoint();
     let mut captures = OwnedCaptures::new()?;
     let policy = ActivityPolicy { blocked_after_ms: 1000, running_after_ms: 1000 };
@@ -203,7 +203,7 @@ async fn capture(
     captures: &mut OwnedCaptures,
     endpoint: &SourceEndpoint,
     selection: CollectionSelection,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Box<Captured>> {
     let factory = FixtureSource::new(endpoint);
     let request = capture_request(CollectionSubject::Database, selection)?;

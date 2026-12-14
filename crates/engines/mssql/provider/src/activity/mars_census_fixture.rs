@@ -12,11 +12,11 @@ use crate::test_support::{
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_mssql_knowledge::activity::{MssqlActivityPoint, session_context::MssqlIdleSessionConnection};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, activity::ActivityFrame};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{collections::BTreeSet, panic::AssertUnwindSafe, path::Path, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 mod actor;
 use crate::test_support::idle_census::{IdleClients, IdleIdentity, MAX_IDLE_CENSUS_CLIENTS};
 use crate::test_support::owned_case;
@@ -75,7 +75,7 @@ pub trait CensusArchive {
         mars: &NativeActivityIdentity,
         root: &str,
         idle_sessions: usize,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<Self::Original>;
 
     async fn verify(&mut self, original: &Self::Original) -> Result<()>;
@@ -83,7 +83,7 @@ pub trait CensusArchive {
 
 pub async fn run_mars_case(archive: &mut impl CensusArchive) -> Result<()> {
     let directory = receipt_directory();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let started = Instant::now();
     let (expired, outcome) = finish_case(
         started + COST_CASE_BOUND,
@@ -105,7 +105,7 @@ pub async fn run_mars_case(archive: &mut impl CensusArchive) -> Result<()> {
     Ok(())
 }
 
-async fn run<A: CensusArchive>(directory: &Path, cancellation: &CollectionCancellation, archive: &mut A) -> Result<()> {
+async fn run<A: CensusArchive>(directory: &Path, cancellation: &CancellationToken, archive: &mut A) -> Result<()> {
     let fixture =
         Box::pin(owned_case::admitted(cancellation, OwnedSourceFixture::open("culprit-idle-connection-cost"))).await?;
     owned_case::require_active(cancellation)?;
@@ -220,7 +220,7 @@ async fn witness(
     identity: &actor::Identity,
     directory: &Path,
     idle: bool,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<serde_json::Value> {
     owned_case::require_active(cancellation)?;
     let mut reader = ReadSession::new(
@@ -334,7 +334,7 @@ async fn measure<A: CensusArchive>(
     fixture: &OwnedSourceFixture,
     directory: &Path,
     case: CensusCostRound<'_>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<()> {
     let CensusCostRound { identities, controls, population, round, controls_idle, root } = case;
     let budget = CollectionBudget {

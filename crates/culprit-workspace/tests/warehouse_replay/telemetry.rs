@@ -7,8 +7,8 @@ use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
-use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeMap, sync::Arc};
+use tokio_util::sync::CancellationToken;
 
 async fn read_capture(
     source: culprit_core::telemetry::CollectionDescription,
@@ -36,7 +36,7 @@ async fn read_capture(
         families: families.to_vec(),
         budget: EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
     };
-    service.read(&request, &CollectionCancellation::default()).await.unwrap()
+    service.read(&request, &CancellationToken::new()).await.unwrap()
 }
 
 #[tokio::test]

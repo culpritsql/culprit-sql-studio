@@ -44,8 +44,8 @@ use culprit_mssql_provider::native_test_support::{
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 mod readers;
 
 const CONNECTION: &str = "owned-worker-starvation";
@@ -60,7 +60,7 @@ async fn owned_mssql_worker_starvation_burst_and_controlled_census_reach_canonic
     .await;
 }
 
-async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &CollectionCancellation) -> Result<()> {
+async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &CancellationToken) -> Result<()> {
     fixture.initialize_tables(cancellation).await.inspect_err(|error| report_failure("worker seed tables", error))?;
     let mut captures = OwnedCaptures::new()?;
 
@@ -247,7 +247,7 @@ async fn capture_subject(
     fixture: &WorkerStarvationFixture<'_>,
     subject: CollectionSubject,
     selection: CollectionSelection,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Box<Captured>> {
     let request = capture_request(subject, selection)?;
     let factory = FixtureSource::new(&fixture.endpoint()?);

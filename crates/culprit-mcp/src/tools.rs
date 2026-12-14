@@ -778,7 +778,7 @@ impl CulpritMcp {
         call: ToolCall,
         operation: Option<culprit_model::limits::OperationHandle>,
         provider_observation: Option<culprit_core::ProviderOperationObservation>,
-        warehouse_cancellation: Option<culprit_read::cancellation::CollectionCancellation>,
+        warehouse_cancellation: Option<tokio_util::sync::CancellationToken>,
     ) -> ToolTask<'a> {
         let ToolCall { input, connections } = call;
         match ToolId::find(tool) {

@@ -4,7 +4,7 @@ use super::*;
 async fn replaced_archive_request_cancels_then_settles_before_the_same_read_slot_is_reused() {
     let requests = Arc::new(WindowRequests::serialized());
     requests.begin("main", "old".into()).unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let reading = cancellation.clone();
     let previous = requests.clone();
     let (entered, started) = oneshot::channel();
@@ -26,7 +26,7 @@ async fn replaced_archive_request_cancels_then_settles_before_the_same_read_slot
     let next_requests = requests.clone();
     let next = tokio::spawn(async move {
         next_requests
-            .run_settled("main", "new", &CollectionCancellation::default(), |permit| async move {
+            .run_settled("main", "new", &CancellationToken::new(), |permit| async move {
                 let _permit = permit.unwrap();
                 observed.store(true, Ordering::SeqCst);
                 Ok("new result")
@@ -51,7 +51,7 @@ async fn cancelling_a_queued_archive_request_starts_no_callback_and_does_not_rel
     let requests = Arc::new(WindowRequests::serialized());
     let held = requests.gate.as_ref().unwrap().clone().acquire_owned().await.unwrap();
     requests.begin("main", "queued".into()).unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let observing = cancellation.clone();
     let next_requests = requests.clone();
     let polled = Arc::new(AtomicBool::new(false));
@@ -78,7 +78,7 @@ async fn cancelling_a_queued_archive_request_starts_no_callback_and_does_not_rel
 async fn a_ready_archive_callback_cannot_publish_after_a_newer_registration_replaces_it() {
     let requests = WindowRequests::serialized();
     requests.begin("main", "old".into()).unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let registration = &requests;
     let result = requests
         .run_settled("main", "old", &cancellation, |permit| async move {
@@ -90,9 +90,6 @@ async fn a_ready_archive_callback_cannot_publish_after_a_newer_registration_repl
     assert!(result.is_err());
     assert!(cancellation.is_cancelled());
     assert_eq!(requests.active.lock().unwrap()["main"].id, "new");
-    assert_eq!(
-        requests.run_settled("main", "new", &CollectionCancellation::default(), |_| async { Ok(42) }).await.unwrap(),
-        42
-    );
+    assert_eq!(requests.run_settled("main", "new", &CancellationToken::new(), |_| async { Ok(42) }).await.unwrap(), 42);
     assert!(requests.active.lock().unwrap().is_empty());
 }

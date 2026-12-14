@@ -5,40 +5,37 @@ use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::CollectionStop;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_protocol::SourceShutdown;
-use culprit_read::cancellation::CollectionCancellation;
 #[cfg(any(test, feature = "native-test-support"))]
 use futures_util::{FutureExt, future::LocalBoxFuture};
 #[cfg(any(test, feature = "native-test-support"))]
 use std::panic::AssertUnwindSafe;
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 /// Admission is checked before polling a command. Cancellation never drops a command which already started:
 /// its original caller must await that result and retire the same reader/client before another phase.
-pub fn require_active(cancellation: &CollectionCancellation) -> Result<()> {
+pub fn require_active(cancellation: &CancellationToken) -> Result<()> {
     if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
 }
 
 /// A completed failed phase withdraws peer admission. It publishes no submission/readiness signal and never
 /// drops an already-started native future; its existing owner still has to settle and close before returning.
 #[cfg(any(test, feature = "native-test-support"))]
-pub(crate) fn cancel_after_panic<T>(outcome: &std::thread::Result<T>, cancellation: &CollectionCancellation) {
+pub(crate) fn cancel_after_panic<T>(outcome: &std::thread::Result<T>, cancellation: &CancellationToken) {
     if outcome.is_err() {
         cancellation.cancel();
     }
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
-pub(crate) async fn admitted<T>(
-    cancellation: &CollectionCancellation,
-    work: impl Future<Output = Result<T>>,
-) -> Result<T> {
+pub(crate) async fn admitted<T>(cancellation: &CancellationToken, work: impl Future<Output = Result<T>>) -> Result<T> {
     require_active(cancellation)?;
     work.await
 }
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn batch(
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     client: &mut crate::conn::MsClient,
     sql: &str,
 ) -> Result<()> {
@@ -53,11 +50,11 @@ pub(crate) async fn batch(
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) struct AdmittedRead<'a, R> {
     reader: &'a mut R,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
 }
 #[cfg(any(test, feature = "native-test-support"))]
 impl<'a, R> AdmittedRead<'a, R> {
-    pub fn new(reader: &'a mut R, cancellation: &'a CollectionCancellation) -> Self {
+    pub fn new(reader: &'a mut R, cancellation: &'a CancellationToken) -> Self {
         Self { reader, cancellation }
     }
 }
@@ -131,7 +128,7 @@ pub(crate) async fn run_owned_body<O, T>(
 
 pub async fn finish_case<T>(
     deadline: Instant,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     work: impl Future<Output = T>,
 ) -> (bool, T) {
     tokio::pin!(work);
@@ -149,10 +146,7 @@ pub async fn finish_case<T>(
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
-pub async fn until_cancelled<T>(
-    cancellation: &CollectionCancellation,
-    work: impl Future<Output = Result<T>>,
-) -> Result<T> {
+pub async fn until_cancelled<T>(cancellation: &CancellationToken, work: impl Future<Output = Result<T>>) -> Result<T> {
     require_active(cancellation)?;
     tokio::pin!(work);
     tokio::select! {
@@ -204,7 +198,7 @@ mod tests {
     async fn cancelled_body_returns_its_original_owner_only_after_settlement() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                let cancellation = CollectionCancellation::default();
+                let cancellation = CancellationToken::new();
                 let body_cancellation = cancellation.clone();
                 let (started, admitted) = tokio::sync::oneshot::channel();
                 let (settling, settlement_started) = tokio::sync::oneshot::channel();
@@ -269,7 +263,7 @@ mod tests {
 
     #[tokio::test]
     async fn original_failure_wakes_pending_peer_without_submission_or_followup_admission() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         cancel_after_panic(&Ok(()), &cancellation);
         assert!(!cancellation.is_cancelled(), "a successful original phase leaves the peer admitted");
         let submitting = tokio::sync::Notify::new();
@@ -305,7 +299,7 @@ mod tests {
 
     #[tokio::test]
     async fn case_deadline_awaits_original_owner_settlement_and_preserves_unconfirmed() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let (settling, settlement_started) = tokio::sync::oneshot::channel();
         let (release, settlement_allowed) = tokio::sync::oneshot::channel();
         let finished = Arc::new(AtomicBool::new(false));
@@ -333,7 +327,7 @@ mod tests {
 
     #[tokio::test]
     async fn ready_result_at_expired_deadline_still_signals_cancellation() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let (expired, value) = finish_case(Instant::now(), &cancellation, async { 7 }).await;
         assert!(expired && cancellation.is_cancelled());
         assert_eq!(value, 7);
@@ -341,7 +335,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancelled_case_never_polls_a_followup_query() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         cancellation.cancel();
         let admitted = AtomicBool::new(false);
         let result = until_cancelled(&cancellation, async {
@@ -354,7 +348,7 @@ mod tests {
     }
     #[tokio::test]
     async fn admitted_work_never_starts_after_cancellation_but_started_work_keeps_its_original_result() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let (started, observed) = tokio::sync::oneshot::channel();
         let (finish, finished) = tokio::sync::oneshot::channel();
         let work = admitted(&cancellation, async {
@@ -381,7 +375,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_borrowed_read_stops_each_followup_dispatch_and_preserves_original_unconfirmed_close() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let mut native = crate::resources::test_support::FakeRead::new(vec![Ok(vec![])]);
         native.shutdown = SourceShutdown::Unconfirmed;
         {

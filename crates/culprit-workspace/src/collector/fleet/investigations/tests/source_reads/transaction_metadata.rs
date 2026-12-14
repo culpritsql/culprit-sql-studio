@@ -68,9 +68,7 @@ async fn consume(runtime: &mut Runtime) {
     let calls = runtime.native_calls();
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     runtime.reconcile().await;

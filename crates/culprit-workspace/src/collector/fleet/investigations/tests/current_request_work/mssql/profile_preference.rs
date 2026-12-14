@@ -98,9 +98,7 @@ async fn prepared(route: ProfileRoute, fence: Option<&Fence>) -> Runtime {
 }
 async fn analyze(runtime: &mut Runtime) {
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
 }
 async fn episode(runtime: &Runtime) -> DiagnosticEpisode {
     runtime
@@ -416,7 +414,7 @@ async fn cold_archived_pending_profile_authenticates_originals_to_eof_and_retain
     let sequence = store.recover(None, 1).await.unwrap().high_sequence;
     cold.begin_diagnostic_epoch(owner.fence(), sequence).await.unwrap();
     let policies = runtime.policies();
-    let cancelled = CollectionCancellation::default();
+    let cancelled = CancellationToken::new();
     cancelled.cancel();
     assert_eq!(analyze_pending(&mut cold, &policies, &cancelled, 10, Some(&store)).await.unwrap(), 0);
     assert_eq!(
@@ -424,10 +422,7 @@ async fn cold_archived_pending_profile_authenticates_originals_to_eof_and_retain
         DiagnosticInputState::Pending
     );
     assert_eq!(runtime.native_calls(), calls);
-    assert_eq!(
-        analyze_pending(&mut cold, &policies, &CollectionCancellation::default(), 10, Some(&store)).await.unwrap(),
-        1
-    );
+    assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 1);
     let input = cold.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     let answered = input.checkpoint.unwrap().episodes.into_iter().find(|episode| episode.id == original.id).unwrap();
     assert_eq!(answered.first, original.first);

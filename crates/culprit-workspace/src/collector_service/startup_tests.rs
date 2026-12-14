@@ -76,7 +76,7 @@ async fn capture_frame(outbox: &mut Outbox, frame: NativeFrame) -> CollectionMan
         request,
         &directory,
         identity,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         Some(&mut lease),
     )
     .await
@@ -189,7 +189,7 @@ async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_withou
     )
     .unwrap();
     restored.recover().await.unwrap();
-    let high = restore_diagnostic_state(&mut restored, &store, &CollectionCancellation::default()).await.unwrap();
+    let high = restore_diagnostic_state(&mut restored, &store, &CancellationToken::new()).await.unwrap();
     assert_eq!(high, second.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap());
     let restored_heads = restored.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 128).await.unwrap();
     assert_eq!(restored_heads.checkpoints, vec![checkpoint.clone()]);
@@ -207,7 +207,7 @@ async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_withou
     assert!(!root.path().join("workspace").exists());
     restored.begin_diagnostic_epoch(owner.fence(), high).await.unwrap();
     let policies = DiagnosticPolicies::from_inventory(&inventory(), "alpha").unwrap();
-    drain_diagnostics(&mut restored, &policies, &CollectionCancellation::default(), Some(&store)).await.unwrap();
+    drain_diagnostics(&mut restored, &policies, &CancellationToken::new(), Some(&store)).await.unwrap();
     assert!(restored.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().is_none());
     assert!(
         restored.status(10, None).await.unwrap().entries.iter().all(|entry| entry
@@ -232,7 +232,7 @@ struct ScriptedStore {
     heads: Mutex<VecDeque<DiagnosticHeadPage>>,
     inputs: Mutex<VecDeque<RecoveryPage>>,
     calls: Mutex<Vec<PhaseCall>>,
-    cancel_after_head: Option<CollectionCancellation>,
+    cancel_after_head: Option<CancellationToken>,
 }
 impl ScriptedStore {
     fn new(heads: Vec<DiagnosticHeadPage>, inputs: Vec<RecoveryPage>) -> Self {
@@ -330,7 +330,7 @@ async fn restore_pages_keep_independent_cursors_order_and_maximum_high_sequence(
         vec![inputs(15, Some("next-input")), inputs(10, None)],
     );
     let mut outbox = empty_outbox(&root.path().join("outbox"), &store).await;
-    assert_eq!(restore_diagnostic_state(&mut outbox, &store, &CollectionCancellation::default()).await.unwrap(), 15);
+    assert_eq!(restore_diagnostic_state(&mut outbox, &store, &CancellationToken::new()).await.unwrap(), 15);
     assert_eq!(
         *store.calls.lock().unwrap(),
         vec![
@@ -344,7 +344,7 @@ async fn restore_pages_keep_independent_cursors_order_and_maximum_high_sequence(
 #[tokio::test]
 async fn cancellation_after_a_checkpoint_page_stops_before_pending_inputs_or_epoch_activation() {
     let root = tempfile::tempdir().unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut store = ScriptedStore::new(vec![heads(9, None)], vec![]);
     store.cancel_after_head = Some(cancellation.clone());
     let mut outbox = empty_outbox(&root.path().join("outbox"), &store).await;
@@ -371,8 +371,7 @@ async fn cyclic_oversized_or_nonterminating_recovery_cursors_are_bounded() {
         let root = tempfile::tempdir().unwrap();
         let store = ScriptedStore::new(pages, vec![]);
         let mut outbox = empty_outbox(&root.path().join("outbox"), &store).await;
-        let error =
-            restore_diagnostic_state(&mut outbox, &store, &CollectionCancellation::default()).await.unwrap_err();
+        let error = restore_diagnostic_state(&mut outbox, &store, &CancellationToken::new()).await.unwrap_err();
         assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         assert!(store.calls.lock().unwrap().len() <= MAX_RESTORE_PAGES);
     }
@@ -384,7 +383,7 @@ async fn restoration_rejects_a_different_recovery_namespace_before_reading_work(
     let mut store = ScriptedStore::new(vec![heads(1, None)], vec![]);
     let mut outbox = empty_outbox(&root.path().join("outbox"), &store).await;
     store.id = digest(b"foreign-recovery-namespace");
-    let error = restore_diagnostic_state(&mut outbox, &store, &CollectionCancellation::default()).await.unwrap_err();
+    let error = restore_diagnostic_state(&mut outbox, &store, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::DestinationChanged)));
     assert!(store.calls.lock().unwrap().is_empty());
 }

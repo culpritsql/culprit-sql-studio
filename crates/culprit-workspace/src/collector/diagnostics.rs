@@ -36,8 +36,8 @@ use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
 use culprit_protocol::collector_diagnostics::RetainedRoute;
 use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
 use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
-use culprit_read::cancellation::CollectionCancellation;
 use std::{future::Future, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 const RECOVERY_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -130,7 +130,7 @@ struct NativeQueue<'a> {
     outbox: &'a mut Outbox,
     policies: &'a DiagnosticPolicies,
     recovery: Option<&'a dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
 }
 
 impl DiagnosticQueue for NativeQueue<'_> {
@@ -149,7 +149,7 @@ impl DiagnosticQueue for NativeQueue<'_> {
 pub async fn analyze_pending(
     outbox: &mut Outbox,
     policies: &DiagnosticPolicies,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     limit: u32,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
 ) -> Result<u32> {
@@ -160,7 +160,7 @@ pub async fn analyze_pending(
 pub async fn drain_pending(
     outbox: &mut Outbox,
     policies: &DiagnosticPolicies,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
 ) -> Result<()> {
     let mut queue = NativeQueue { outbox, policies, recovery, cancellation };
@@ -175,7 +175,7 @@ async fn analyze_input(
     input: Box<DiagnosticInput>,
     policies: &DiagnosticPolicies,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<bool> {
     let Some(input) = Box::pin(original_history::reconcile(outbox, input, recovery, cancellation)).await? else {
         return Ok(false);
@@ -228,7 +228,7 @@ struct FollowUpContext<'a> {
     input: &'a DiagnosticInput,
     policies: &'a DiagnosticPolicies,
     recovery: Option<&'a dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
 }
 
 async fn native_follow_up(
@@ -236,7 +236,7 @@ async fn native_follow_up(
     input: &DiagnosticInput,
     policies: &DiagnosticPolicies,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<FollowUp> {
     let Some(route) = input.source.retained_diagnostic_route() else {
         return Ok(FollowUp::Standard);
@@ -250,7 +250,7 @@ async fn verify_focus_parent(
     connection: &str,
     focus: &ActivityRequestFocus,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<bool> {
     let Some((source, row)) = resolve_evidence(outbox, connection, &focus.parent, recovery, cancellation).await? else {
         return Ok(false);
@@ -272,7 +272,7 @@ pub(crate) async fn resolve_evidence(
     connection: &str,
     reference: &DiagnosticEvidenceRef,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
     if cancellation.is_cancelled() {
         return Ok(None);
@@ -334,7 +334,7 @@ async fn recover_activity_evidence(
 
 async fn read_recovery<T>(
     read: impl std::future::Future<Output = Result<T>>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Option<T>> {
     // No source or cache mutation has started. Dropping this read on shutdown leaves every obligation untouched.
     tokio::select! { biased;

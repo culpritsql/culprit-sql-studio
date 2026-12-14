@@ -7,10 +7,10 @@ use culprit_notify::{
     AlertSeverity, HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
     SanitizedAlertEvent, SinkDeliveryReceipt, SinkRegistration,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 const SINK_KIND: &str = "pagerduty";
 
@@ -71,7 +71,7 @@ impl NotificationSink for PagerDutySink {
         config: &Value,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<SinkDeliveryReceipt> {
         let (origin, routing_cred) = Self::parse_config(config)?;
         let routing_key = credentials.secret(&routing_cred)?;
@@ -142,8 +142,8 @@ mod tests {
         RecordedTransport, RedactedAlertEvent, ResponseBodyError, SinkDeliveryReceipt,
         test_support::StaticSecretCredentials,
     };
-    use culprit_read::cancellation::CollectionCancellation;
     use serde_json::{Value, json};
+    use tokio_util::sync::CancellationToken;
 
     fn creds() -> StaticSecretCredentials {
         StaticSecretCredentials::single("pd_routing", "rk-secret-123")
@@ -183,13 +183,12 @@ mod tests {
         };
         let transport = RecordedTransport::with_replies([Ok(accepted.clone()), Ok(accepted)]);
         let triggered = event(AlertTransition::Triggered, AlertSeverity::Critical);
-        let r1 =
-            sink.deliver(&triggered, &cfg, &creds(), &transport, &CollectionCancellation::default()).await.unwrap();
+        let r1 = sink.deliver(&triggered, &cfg, &creds(), &transport, &CancellationToken::new()).await.unwrap();
         assert_eq!(r1.status_code, 202);
         assert_eq!(r1.external_id.as_deref(), Some("culprit:incident:d9632bd7613666f58ec3a9cee833a2c0"));
 
         let resolved = event(AlertTransition::Resolved, AlertSeverity::Info);
-        let _ = sink.deliver(&resolved, &cfg, &creds(), &transport, &CollectionCancellation::default()).await.unwrap();
+        let _ = sink.deliver(&resolved, &cfg, &creds(), &transport, &CancellationToken::new()).await.unwrap();
 
         let calls = transport.calls();
         assert_eq!(calls.len(), 2);
@@ -220,7 +219,7 @@ mod tests {
                 &config,
                 &creds(),
                 &transport,
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
             )
             .await;
         assert_eq!(transport.calls().len(), 1);

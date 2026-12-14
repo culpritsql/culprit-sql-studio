@@ -6,16 +6,16 @@ use culprit_model::{error::Result, snapshot_options::SnapshotOptions};
 use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::native_test_support::{actor::Actor, inspection::quote_ident};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(90);
 const FIXTURE_ACTOR_QUERY_CAP: u32 = 11;
 const MAX_NATIVE_DATABASE_NAME_BYTES: usize = 63;
 
 pub(super) async fn run() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let base = specification(&cancellation).await;
     let mut fixture = SnapshotDatabase::new(base, cancellation.clone());
     let completed = case::finish(
@@ -70,7 +70,7 @@ pub(super) async fn run() {
 struct SnapshotDatabase {
     base: ConnectionSpec,
     database: String,
-    cancellation: CollectionCancellation,
+    cancellation: CancellationToken,
     admin: Option<Actor>,
     workload: Option<Actor>,
     provider: Option<PostgresProvider>,
@@ -78,7 +78,7 @@ struct SnapshotDatabase {
     acquiring: bool,
 }
 impl SnapshotDatabase {
-    fn new(base: ConnectionSpec, cancellation: CollectionCancellation) -> Self {
+    fn new(base: ConnectionSpec, cancellation: CancellationToken) -> Self {
         // The existing admission already checked this same cluster's native ownership nonce and loopback route.
         let database = format!("culprit_normal_{}", super::owned_fixture::owner());
         assert!(database.len() <= MAX_NATIVE_DATABASE_NAME_BYTES);

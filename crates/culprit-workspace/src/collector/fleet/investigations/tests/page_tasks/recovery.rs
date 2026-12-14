@@ -13,8 +13,8 @@ use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
 use culprit_model::{ErrorDetail, Result};
 use culprit_protocol::{CapturedRange, DiagnosticCaptureRef, OutboxCaptureState};
-use culprit_read::cancellation::CollectionCancellation;
 use std::{path::Path, sync::atomic::AtomicUsize};
+use tokio_util::sync::CancellationToken;
 
 struct ReadProbe<'a> {
     store: &'a FileRecoveryStore,
@@ -113,9 +113,7 @@ async fn completed_population_skips_evicted_original_before_any_archive_cost_or_
     let result = runtime.execute(&job).await;
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     runtime.reconcile().await;
     assert!(matches!(
         runtime.fixture.journal.focused_stage(&admitted.episode_stage_key().unwrap()).await.unwrap(),
@@ -162,7 +160,7 @@ async fn completed_population_skips_evicted_original_before_any_archive_cost_or_
             Some(&probe),
             &runtime.fixture.inventory.targets,
             &runtime.fixture.bindings,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -182,9 +180,7 @@ async fn a_new_incident_first_capture_can_progress_after_the_earlier_population_
     let result = runtime.execute(&job).await;
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     runtime.reconcile().await;
     let source = &mut runtime.fixture.backend.activity.source;
     let SourceObservation::Activity { snapshot: native, .. } = &mut source.observation else { panic!() };

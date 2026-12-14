@@ -82,7 +82,7 @@ impl Actor {
             completed_metadata: None,
         })
     }
-    pub async fn ready(&mut self, cancellation: &CollectionCancellation) -> Result<Identity> {
+    pub async fn ready(&mut self, cancellation: &CancellationToken) -> Result<Identity> {
         let until = Instant::now() + READY_BOUND;
         loop {
             if cancellation.is_cancelled() {
@@ -102,7 +102,7 @@ impl Actor {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
-    pub async fn idle(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
+    pub async fn idle(&mut self, cancellation: &CancellationToken) -> Result<()> {
         loop {
             if cancellation.is_cancelled() {
                 return Err(CollectionStop::Cancelled.error());

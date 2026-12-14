@@ -11,7 +11,7 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::{
     DefinitionContentKind, DiagnosticEvidenceRef, WarehouseArtifactQuery, WarehouseArtifactTextRead,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub(crate) const WAREHOUSE_PLAN_INSIGHTS_TOOL: &str = "warehouse_plan_insights";
 pub(crate) const WAREHOUSE_PLAN_COMPARE_TOOL: &str = "warehouse_plan_compare";
@@ -100,7 +100,7 @@ impl CulpritMcp {
     pub(super) async fn warehouse_plan_insights(
         &self,
         value: Value,
-        cancellation: Option<CollectionCancellation>,
+        cancellation: Option<CancellationToken>,
     ) -> ToolResult<Value> {
         let args: WarehousePlanInsightsArgs = arguments(value)?;
         let reference = args.reference;
@@ -138,7 +138,7 @@ impl CulpritMcp {
     pub(super) async fn warehouse_plan_compare(
         &self,
         value: Value,
-        cancellation: Option<CollectionCancellation>,
+        cancellation: Option<CancellationToken>,
     ) -> ToolResult<Value> {
         let args: WarehousePlanCompareArgs = arguments(value)?;
         let ref_a = args.plan_a;
@@ -275,7 +275,7 @@ mod tests {
         fn fleet<'a>(
             &'a self,
             request: &'a culprit_protocol::WarehouseFleetRequest,
-            _: &'a CollectionCancellation,
+            _: &'a CancellationToken,
         ) -> WarehouseFleetTask<'a> {
             let mut out = self.fleet_report.clone();
             out.request = request.clone();
@@ -287,14 +287,14 @@ mod tests {
         fn resources<'a>(
             &'a self,
             _: &'a culprit_protocol::PublishedResourceRequest,
-            _: &'a CollectionCancellation,
+            _: &'a CancellationToken,
         ) -> WarehouseResourcesTask<'a> {
             Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
         }
         fn window<'a>(
             &'a self,
             _: &'a culprit_protocol::WarehouseWindowQuery,
-            _: &'a CollectionCancellation,
+            _: &'a CancellationToken,
         ) -> WarehouseWindowTask<'a> {
             Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
         }
@@ -302,14 +302,14 @@ mod tests {
             &'a self,
             _: &'a culprit_protocol::PublishedResourceSelector,
             _: &'a str,
-            _: &'a CollectionCancellation,
+            _: &'a CancellationToken,
         ) -> WarehouseIncidentTask<'a> {
             Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
         }
         fn artifacts<'a>(
             &'a self,
             query: &'a WarehouseArtifactQuery,
-            _: &'a CollectionCancellation,
+            _: &'a CancellationToken,
         ) -> WarehouseArtifactsTask<'a> {
             let mut next = self.artifacts.lock().unwrap().remove(0);
             next.query = query.clone();

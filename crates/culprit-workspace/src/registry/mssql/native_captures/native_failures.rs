@@ -13,8 +13,8 @@ use culprit_model::{coverage::SourceState, snapshot_options::SnapshotOptions};
 use culprit_mssql::read_sources::native_failures::NATIVE_FAILURES;
 use culprit_mssql_provider::native_test_support::{receipt_directory, run_system_health_fixture, save_cost_receipt};
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 #[ignore = "requires nonce-owned loopback SQL Server and private native receipts; non-flushing system_health read only"]
@@ -91,7 +91,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
             };
             let collector = MssqlBinding(fixture.provider());
             let factory = InstalledSource { provider: &collector, diagnostic: None };
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             let gate = SourceGate::default();
             let manifest =
                 capture::collect_once(&gate, &factory, request, &dir.path().join("capture"), &cancellation).await?;

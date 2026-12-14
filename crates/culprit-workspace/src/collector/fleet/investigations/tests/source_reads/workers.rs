@@ -125,9 +125,7 @@ async fn request_and_sessionless_shared_originals_plan_one_bounded_question_and_
         runtime.finish(Outcome::FocusedComplete { result: capture.clone() }).await;
         let policies = runtime.policies();
         assert_eq!(
-            analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-                .await
-                .unwrap(),
+            analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
             1
         );
         let completed = answered(&runtime).await;

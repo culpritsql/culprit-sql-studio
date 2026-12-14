@@ -9,10 +9,10 @@ use crate::{
         receipt_directory, save_cost_receipt,
     },
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::{future::Future, path::Path, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 const SMALL_PARENTS: usize = 2;
 const MEDIUM_PARENTS: usize = 32;
@@ -41,7 +41,7 @@ impl<'a> Catalog<'a> {
             control_elapsed_ms: 0.0,
         }
     }
-    async fn command(&mut self, sql: &str, cancellation: Option<&CollectionCancellation>) {
+    async fn command(&mut self, sql: &str, cancellation: Option<&CancellationToken>) {
         if let Some(cancellation) = cancellation {
             require_active(cancellation).unwrap();
         }
@@ -52,7 +52,7 @@ impl<'a> Catalog<'a> {
         Box::pin(self.control.command(sql)).await;
         self.control_elapsed_ms += started.elapsed().as_secs_f64() * 1000.0;
     }
-    async fn initialize(&mut self, cancellation: &CollectionCancellation) {
+    async fn initialize(&mut self, cancellation: &CancellationToken) {
         require_active(cancellation).unwrap();
         self.control_attempts += 1;
         let started = Instant::now();
@@ -71,7 +71,7 @@ impl<'a> Catalog<'a> {
         let boundaries = (1..FIXTURE_PARTITIONS).map(|value| value.to_string()).collect::<Vec<_>>().join(",");
         self.command(&format!("CREATE PARTITION FUNCTION [{}](int) AS RANGE RIGHT FOR VALUES({boundaries}); CREATE PARTITION SCHEME [{}] AS PARTITION [{}] ALL TO ([PRIMARY]);",self.function,self.scheme,self.function),Some(cancellation)).await;
     }
-    async fn grow(&mut self, parents: usize, cancellation: &CollectionCancellation) {
+    async fn grow(&mut self, parents: usize, cancellation: &CancellationToken) {
         assert!(parents <= MEDIUM_PARENTS && self.tables.len() <= parents);
         while self.tables.len() < parents {
             let table = format!("{}_t{}", self.function, self.tables.len());
@@ -125,7 +125,7 @@ async fn owned_index_and_heap_partition_projection_records_small_and_medium_cata
     let owned = Box::pin(OwnedSourceFixture::open("culprit-index-configuration-cost")).await.unwrap();
     let suffix = format!("{}_{}", std::process::id(), chrono::Utc::now().timestamp_nanos_opt().unwrap());
     let mut catalog = Catalog::new(&owned, &suffix);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (expired, outcome) = finish_case(
         Instant::now() + CASE_TIMEOUT,
         &cancellation,
@@ -160,7 +160,7 @@ async fn owned_index_and_heap_partition_projection_records_small_and_medium_cata
         "uncertain cleanup is not a successful experiment"
     );
 }
-async fn run(catalog: &mut Catalog<'_>, directory: &Path, cancellation: &CollectionCancellation) {
+async fn run(catalog: &mut Catalog<'_>, directory: &Path, cancellation: &CancellationToken) {
     Box::pin(catalog.initialize(cancellation)).await;
     for parents in [SMALL_PARENTS, MEDIUM_PARENTS] {
         Box::pin(catalog.grow(parents, cancellation)).await;
@@ -177,7 +177,7 @@ async fn observe(
     parents: usize,
     family: Family,
     native_statistics: bool,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) {
     require_active(cancellation).unwrap();
     let budget = CollectionBudget { max_queries: family.queries(), ..Default::default() };
@@ -245,7 +245,7 @@ async fn read(
     reader: &mut MeasuredRead,
     family: Family,
     native_statistics: bool,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Vec<MssqlIndexConfiguration>> {
     let mut admitted = AdmittedRead::new(reader, cancellation);
     match family {
@@ -309,7 +309,7 @@ fn paid_scale_future_types_keep_owned_native_phases_off_the_inline_stack() {
         |(catalog, directory, cancellation): (
             &'static mut Catalog<'static>,
             &'static Path,
-            &'static CollectionCancellation,
+            &'static CancellationToken,
         )| run(catalog, directory, cancellation),
     );
     check(
@@ -317,10 +317,10 @@ fn paid_scale_future_types_keep_owned_native_phases_off_the_inline_stack() {
         |(catalog, directory, cancellation): (
             &'static mut Catalog<'static>,
             &'static Path,
-            &'static CollectionCancellation,
+            &'static CancellationToken,
         )| observe(catalog, directory, MEDIUM_PARENTS, Family::Indexes, true, cancellation),
     );
-    check("source dispatch", |(reader, cancellation): (&'static mut MeasuredRead, &'static CollectionCancellation)| {
+    check("source dispatch", |(reader, cancellation): (&'static mut MeasuredRead, &'static CancellationToken)| {
         read(reader, Family::Heaps, true, cancellation)
     });
 }

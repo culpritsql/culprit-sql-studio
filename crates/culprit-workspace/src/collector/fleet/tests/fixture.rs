@@ -87,7 +87,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         _: &str,
         request: CollectionRequest,
         _: &mut Outbox,
-        _: &CollectionCancellation,
+        _: &CancellationToken,
         admission: FleetSourceAdmission,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let result = async {
@@ -268,7 +268,7 @@ pub async fn rejected_pool_capture() -> (FleetInventory, FleetCollectionEvent) {
         &journal,
         &mut CaptureStorage::local(&mut outbox),
         &job,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         now(),
     )
     .await

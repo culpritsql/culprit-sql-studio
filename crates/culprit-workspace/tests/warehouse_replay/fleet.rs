@@ -48,7 +48,7 @@ async fn damaged_later_derived_receipt_precedes_admission_of_an_earlier_raw_reso
         ReadOnlyFixture::capture_at(earlier, vec![], 880_011, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await;
     let both = raw.append(source, records, 880_012, "2020-01-01T12:05:00Z", "2020-01-01T12:05:05Z").await;
     let request = WarehouseFleetRequest { as_of: "2020-01-01T12:10:00Z".into(), ..Default::default() };
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let budget = EvidenceService::fleet_budget();
     let full = culprit_portable_roster::builtin_roster();
     let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
@@ -127,7 +127,7 @@ async fn fleet_admits_the_typed_claims_of_an_admitted_derived_header() {
     )
     .await;
     let request = WarehouseFleetRequest { as_of: "2020-01-01T12:10:00Z".into(), ..Default::default() };
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let budget = EvidenceService::fleet_budget();
     // Bound to another engine's original, the same record is malformed regardless of membership.
     for roster in [narrow, culprit_portable_roster::builtin_roster()] {
@@ -143,7 +143,7 @@ async fn fleet_authenticates_derived_diagnoses_and_detects_staleness() {
     let fixture =
         ReadOnlyFixture::capture_at(source, records, 880_001, "2020-01-01T12:05:00Z", "2020-01-01T12:05:05Z").await;
     let service = service(&fixture, culprit_portable_roster::builtin_roster());
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
 
     let fresh = service
         .fleet(
@@ -230,7 +230,7 @@ async fn fleet_reports_raw_only_when_database_lacks_derived_diagnosis() {
                 ..Default::default()
             },
             EvidenceService::fleet_budget(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();

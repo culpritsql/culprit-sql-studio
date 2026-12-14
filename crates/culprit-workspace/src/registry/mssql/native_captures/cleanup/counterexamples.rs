@@ -9,7 +9,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_protocol::CollectionStatus;
 
-async fn read_only_snapshot(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> Result<serde_json::Value> {
+async fn read_only_snapshot(fixture: &mut Fixture, cancellation: &CancellationToken) -> Result<serde_json::Value> {
     check_cancellation(cancellation)?;
     fixture.native.setup().await?;
     check_cancellation(cancellation)?;
@@ -55,7 +55,7 @@ async fn read_only_snapshot(fixture: &mut Fixture, cancellation: &CollectionCanc
 
 async fn ordinary_temp_allocation(
     fixture: &mut Fixture,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<serde_json::Value> {
     check_cancellation(cancellation)?;
     fixture.native.setup().await?;

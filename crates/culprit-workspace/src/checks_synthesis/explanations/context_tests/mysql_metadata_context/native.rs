@@ -22,11 +22,11 @@ use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::{
     future::Future,
     mem::{size_of, size_of_val},
 };
+use tokio_util::sync::CancellationToken;
 struct Factory(Arc<dyn Provider>);
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
@@ -151,7 +151,7 @@ async fn capture(
     captures: &mut OwnedCaptures,
     provider: Arc<dyn Provider>,
     selection: CollectionSelection,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Box<Captured>> {
     active(cancellation)?;
     let captured = Box::new(
@@ -280,7 +280,7 @@ fn require_native_context(
 async fn reopen(
     captures: &OwnedCaptures,
     originals: [&Captured; 3],
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<SynthesisInput> {
     active(cancellation)?;
     let budget = CompletedCaptureBudget::default();
@@ -392,7 +392,7 @@ fn verify_gold(
     }
     Ok(())
 }
-fn active(cancellation: &CollectionCancellation) -> Result<()> {
+fn active(cancellation: &CancellationToken) -> Result<()> {
     if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
 }
 fn invalid() -> culprit_model::error::Error {

@@ -23,8 +23,8 @@ use culprit_protocol::{
     WarehouseArtifactQuery, WarehouseArtifactRecord, WarehouseArtifactReport, WarehouseArtifactScope,
     WarehouseArtifactText, WarehouseArtifactTextCursor, WarehouseArtifactTextRead, WarehouseDefinitionArtifact,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeMap, sync::Arc};
+use tokio_util::sync::CancellationToken;
 mod text;
 mod window;
 
@@ -42,7 +42,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         &self,
         query: &WarehouseArtifactQuery,
         budget: EvidenceReadBudget,
-        token: &CollectionCancellation,
+        token: &CancellationToken,
     ) -> Result<WarehouseArtifactReport<D::Plan>> {
         self.read_artifacts(query, budget, token, None).await
     }
@@ -50,7 +50,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         &self,
         query: &WarehouseArtifactQuery,
         budget: EvidenceReadBudget,
-        token: &CollectionCancellation,
+        token: &CancellationToken,
         permit: EvidenceReadPermit,
     ) -> Result<WarehouseArtifactReport<D::Plan>> {
         self.read_artifacts(query, budget, token, Some(permit)).await
@@ -59,7 +59,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         &self,
         query: &WarehouseArtifactQuery,
         mut budget: EvidenceReadBudget,
-        token: &CollectionCancellation,
+        token: &CancellationToken,
         permit: Option<EvidenceReadPermit>,
     ) -> Result<WarehouseArtifactReport<D::Plan>> {
         query.validate()?;

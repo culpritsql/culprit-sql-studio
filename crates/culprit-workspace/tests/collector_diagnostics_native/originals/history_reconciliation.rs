@@ -11,12 +11,12 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
     TelemetryStream, collector_fleet::ActivityPolicy,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::delivery::diagnostic_recovery::authenticate_original_history;
 use culprit_workspace::collector::delivery::file_store::FileOwnership;
 use culprit_workspace::collector::delivery::file_store::FileRecoveryStore;
 use culprit_workspace::collector::delivery::recovery::RecoveryStore;
 use std::collections::BTreeSet;
+use tokio_util::sync::CancellationToken;
 
 const GROUPS: u32 = 64;
 const WINDOWS: u32 = 65;
@@ -137,7 +137,7 @@ impl History {
             analyze_pending(
                 &mut self.harness.outbox,
                 &self.harness.policies,
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
                 1,
                 Some(&self.store)
             )
@@ -246,7 +246,7 @@ async fn unavailable_missing_tampered_or_partial_history_defers_without_new_epis
             analyze_pending(
                 &mut fixture.harness.outbox,
                 &fixture.harness.policies,
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
                 1,
                 recovery
             )
@@ -378,7 +378,7 @@ async fn archive_acknowledgement_between_absence_snapshot_and_commit_defers_then
         analyze_pending(
             &mut fixture.harness.outbox,
             &fixture.harness.policies,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             1,
             Some(&fixture.store)
         )
@@ -429,7 +429,7 @@ async fn archive_acknowledgement_between_absence_snapshot_and_commit_defers_then
         analyze_pending(
             &mut fixture.harness.outbox,
             &fixture.harness.policies,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             1,
             Some(&fixture.store)
         )
@@ -457,7 +457,7 @@ async fn a_new_committed_group_invalidates_older_absence_even_while_local_histor
         analyze_pending(
             &mut fixture.harness.outbox,
             &fixture.harness.policies,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             1,
             Some(&fixture.store)
         )
@@ -489,7 +489,7 @@ async fn actual_reconciliation_caller_has_bounded_inline_storage_and_starts_no_n
     let mut harness = Harness::new().await;
     harness.capture_with_budget(frame(0, 1), budget()).await;
     let input = Box::new(harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap());
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let before = harness.calls.counts();
     let future = reconcile(&mut harness.outbox, input, None, &cancellation);
     assert!(
@@ -511,11 +511,10 @@ async fn only_authenticated_retired_priors_supply_old_first_identity_to_a_new_re
     let before = fixture.harness.calls.counts();
     let queued =
         Box::new(fixture.harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap());
-    let input =
-        reconcile(&mut fixture.harness.outbox, queued, Some(&fixture.store), &CollectionCancellation::default())
-            .await
-            .unwrap()
-            .unwrap();
+    let input = reconcile(&mut fixture.harness.outbox, queued, Some(&fixture.store), &CancellationToken::new())
+        .await
+        .unwrap()
+        .unwrap();
     assert!(input.checkpoint.as_ref().unwrap().episodes.is_empty());
     assert_eq!(historical_episodes(&input).len(), 1);
     assert_eq!(historical_episodes(&input)[0].first, original.first);

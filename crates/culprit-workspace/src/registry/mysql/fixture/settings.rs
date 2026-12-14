@@ -13,10 +13,10 @@ use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tokio_util::sync::CancellationToken;
 struct Factory {
     provider: Arc<dyn Provider>,
     admission: SourceProfileAdmission,
@@ -79,7 +79,7 @@ async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member
     let profile = admission(&request, Arc::new(AtomicBool::new(true)));
     let mut captures = OwnedCaptures::new().unwrap();
     let captured = captures
-        .capture("owned-global-settings", request.clone(), &CollectionCancellation::default(), |_| Factory {
+        .capture("owned-global-settings", request.clone(), &CancellationToken::new(), |_| Factory {
             provider: provider.clone(),
             admission: profile,
         })
@@ -140,8 +140,7 @@ async fn owned_settings_caller_seventeen_and_retired_profile_cannot_seal_or_repl
     let factory = Factory { provider: owned().await, admission: admission(&limited, Arc::new(AtomicBool::new(true))) };
     let output = directory.path().join("limited");
     let result =
-        capture::collect_once(&SourceGate::default(), &factory, limited, &output, &CollectionCancellation::default())
-            .await;
+        capture::collect_once(&SourceGate::default(), &factory, limited, &output, &CancellationToken::new()).await;
     if let Err(error) = result {
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     }

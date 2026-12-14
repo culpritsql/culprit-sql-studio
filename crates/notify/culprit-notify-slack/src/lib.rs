@@ -7,10 +7,10 @@ use culprit_notify::{
     NotificationSink, NotificationTransport, SanitizedAlertEvent, SinkDeliveryReceipt, SinkRegistration,
     WebhookAcknowledgement, deliver_webhook_json,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 const SINK_KIND: &str = "slack";
 
@@ -184,7 +184,7 @@ impl NotificationSink for SlackSink {
         config: &Value,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<SinkDeliveryReceipt> {
         let cfg = Self::parse_config(config)?;
         let payload = Self::format_payload(event, cfg.channel.as_deref());
@@ -212,8 +212,8 @@ mod tests {
         AlertCategory, AlertSeverity, AlertTransition, NotificationSink, ObservedHttpResponse, RecordedTransport,
         RedactedAlertEvent, ResponseBodyError, SinkDeliveryReceipt, test_support::StaticSecretCredentials,
     };
-    use culprit_read::cancellation::CollectionCancellation;
     use serde_json::{Value, json};
+    use tokio_util::sync::CancellationToken;
 
     #[test]
     fn query_limits_never_split_an_identifier_or_an_escaped_entity() {
@@ -262,8 +262,7 @@ mod tests {
         }
         .sanitized_in(&culprit_portable_roster::builtin_roster());
         let transport = RecordedTransport::default();
-        let receipt =
-            sink.deliver(&event, &cfg, &creds(), &transport, &CollectionCancellation::default()).await.unwrap();
+        let receipt = sink.deliver(&event, &cfg, &creds(), &transport, &CancellationToken::new()).await.unwrap();
         assert_eq!(receipt.status_code, 200);
         let calls = transport.calls();
         assert_eq!(calls.len(), 1);
@@ -312,7 +311,7 @@ mod tests {
                 &config,
                 &creds(),
                 &transport,
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
             )
             .await;
         assert_eq!(transport.calls().len(), 1);

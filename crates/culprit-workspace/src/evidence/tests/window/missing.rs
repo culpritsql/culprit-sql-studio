@@ -11,11 +11,8 @@ async fn missing_native_input_is_an_explicit_unplaced_partial_published_answer_w
     request.view = WarehouseWindowView::PublishedAnswers;
     let before = fixture.objects.snapshot();
     let row_start = fixture.store.row_requests.lock().unwrap().len();
-    let report = fixture
-        .service
-        .window(&request, EvidenceReadBudget::default(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let report =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     assert!(matches!(report.workload, WindowWorkload::NotRequested));
     assert_eq!(report.published.len(), 1);
     let published = &report.published[0];

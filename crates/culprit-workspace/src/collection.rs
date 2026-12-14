@@ -19,8 +19,8 @@ use culprit_core::telemetry::{
 };
 use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
-use culprit_read::cancellation::CollectionCancellation;
 use std::path::Path;
+use tokio_util::sync::CancellationToken;
 
 struct AuthenticatedSource<'a> {
     workspace: &'a Workspace,
@@ -213,7 +213,7 @@ impl Workspace {
         name: &str,
         request: CollectionRequest,
         output: &Path,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<CollectionManifest> {
         request.validate()?;
         if request.collection() == culprit_core::telemetry::TelemetryCollection::CollectorConnections {
@@ -244,7 +244,7 @@ impl Workspace {
         name: &str,
         request: CollectionRequest,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<CollectionManifest> {
         self.collect_into_outbox_with_admission(name, request, outbox, cancellation, None).await.result
     }
@@ -253,7 +253,7 @@ impl Workspace {
         name: &str,
         request: CollectionRequest,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         admitted: &FleetSourceAdmission,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         if let Err(error) = admitted.window.check_start() {
@@ -271,7 +271,7 @@ impl Workspace {
         name: &str,
         request: CollectionRequest,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         admitted: Option<&FleetSourceAdmission>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         use culprit_protocol::SourceWorkState;

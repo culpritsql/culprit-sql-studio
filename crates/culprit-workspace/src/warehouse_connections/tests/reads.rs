@@ -192,7 +192,7 @@ async fn saved_archive_resources_then_around_incident_use_one_real_read_handle_a
  {
     let dir = tempfile::tempdir().unwrap();
     let (ws, saved, _, configured) = configured(dir.path()).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let request = PublishedResourceRequest { as_of: "2026-11-22T12:00:00Z".into(), ..Default::default() };
     let resources = ws.warehouse_resources(&saved.reference, &request, &cancellation).await.unwrap();
     assert_eq!(resources.resources.len(), 1);
@@ -215,7 +215,7 @@ async fn removed_archive_and_cancelled_late_response_cannot_publish_the_original
     for cancel in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let (ws, saved, store, _) = configured(dir.path()).await;
-        let token = CollectionCancellation::default();
+        let token = CancellationToken::new();
         if cancel {
             let token = token.clone();
             *store.after_query.lock().unwrap() = Some(Box::new(move || token.cancel()));
@@ -248,7 +248,7 @@ async fn cancelled_or_expired_preparation_waiting_for_the_existing_handle_lock_c
         {
             let held = ws.warehouse.handles.lock().unwrap();
             let manager = ws.warehouse.clone();
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             let preparing = cancellation.clone();
             let deadline = Instant::now() + if cancel { Duration::from_secs(5) } else { Duration::from_millis(10) };
             let (entered, submitted) = std::sync::mpsc::channel();
@@ -282,7 +282,7 @@ async fn cancelled_successful_client_preparation_does_not_cache_a_handle_or_star
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(Secrets::default());
     let (ws, saved, store, configured) = configured_with_secrets(dir.path(), secrets.clone()).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let cancelling = cancellation.clone();
     *store.after_configure.lock().unwrap() = Some(Box::new(move || cancelling.cancel()));
     let queried = Arc::new(AtomicBool::new(false));
@@ -309,7 +309,7 @@ mod settlement;
 async fn saved_archive_artifact_read_reuses_the_same_independent_credentials_and_real_original_proof() {
     let dir = tempfile::tempdir().unwrap();
     let (ws, saved, store, configured) = configured(dir.path()).await;
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let resources =
         ws.warehouse_resources(&saved.reference, &PublishedResourceRequest::default(), &token).await.unwrap();
     let request = WarehouseArtifactQuery {
@@ -335,7 +335,7 @@ async fn cancelled_or_removed_saved_route_cannot_publish_an_already_started_arti
     for cancel in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let (ws, saved, store, _) = configured(dir.path()).await;
-        let token = CollectionCancellation::default();
+        let token = CancellationToken::new();
         let resources =
             ws.warehouse_resources(&saved.reference, &PublishedResourceRequest::default(), &token).await.unwrap();
         let request = WarehouseArtifactQuery {
@@ -369,7 +369,7 @@ async fn cancelled_or_removed_saved_route_cannot_publish_an_already_started_arti
 async fn warehouse_incident_refuses_report_for_engine_excluded_from_workspace_roster() {
     let dir_full = tempfile::tempdir().unwrap();
     let (ws_full, saved_full, _, _) = configured(dir_full.path()).await;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let request = PublishedResourceRequest { as_of: "2026-11-22T12:00:00Z".into(), ..Default::default() };
     let resources = ws_full.warehouse_resources(&saved_full.reference, &request, &cancellation).await.unwrap();
     let resource = &resources.resources[0];

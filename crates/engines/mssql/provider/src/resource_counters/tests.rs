@@ -41,12 +41,12 @@ async fn opt_in_spec_explicitly_requested_facts_are_staged_through_confirmed_clo
     assert_eq!(reader.calls.len(), 3);
     assert_eq!(reader.calls[0].limit, MAX_ROWS_PER_SOURCE + 1);
     assert_eq!(reader.calls[2].limit, MAX_ROWS_PER_SOURCE + 1);
-    let budget = budget();
+    let budget = crate::execution::resource_counter_budget();
     budget.validate().unwrap();
     assert_eq!(budget.max_queries, 4);
     assert_eq!(budget.max_snapshot_rows, MAX_ROWS_PER_SOURCE as u32);
-    assert_eq!(budget.statement_timeout_ms, STATEMENT_TIMEOUT_MS);
-    assert_eq!(budget.total_timeout_ms, TOTAL_TIMEOUT_MS);
+    assert_eq!(budget.statement_timeout_ms, 3_000);
+    assert_eq!(budget.total_timeout_ms, 10_000);
 }
 
 #[tokio::test]

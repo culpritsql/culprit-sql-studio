@@ -19,11 +19,11 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, NativeReadContext, NativeSourceReadScope,
     OutboxLimits, SourcePartition, SourceShutdown, collector_fleet::DiagnosticAttemptReceipt,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
 };
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
 struct Frame {
@@ -239,7 +239,7 @@ impl Fixture {
     async fn read(&self, dataset: SnapshotDataset) -> CompletedSnapshot {
         self.outbox
             .delivery()
-            .completed_snapshot(&self.attempt, dataset, Default::default(), &CollectionCancellation::default())
+            .completed_snapshot(&self.attempt, dataset, Default::default(), &CancellationToken::new())
             .await
             .unwrap()
     }
@@ -261,7 +261,7 @@ async fn capture_frame(
         request,
         &directory,
         capture.clone(),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         Some(&mut lease),
     )
     .await

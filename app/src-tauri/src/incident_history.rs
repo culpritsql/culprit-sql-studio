@@ -7,9 +7,9 @@ use culprit_model::{
     limits::OperationGuard,
 };
 use culprit_protocol::reports::incident_history_report::IncidentHistoryReport;
-use culprit_read::cancellation::CollectionCancellation;
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
+use tokio_util::sync::CancellationToken;
 
 pub(crate) struct HistoryImports(pub(crate) requests::WindowRequests);
 impl Default for HistoryImports {
@@ -45,7 +45,7 @@ pub(crate) async fn open_incident_history(
     let language = lang.current();
     language
         .run_async(async {
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             requests
                 .0
                 .run_settled(window.label(), &request_id, &cancellation, |permit| async {

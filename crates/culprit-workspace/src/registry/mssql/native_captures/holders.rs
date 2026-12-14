@@ -15,12 +15,12 @@ use culprit_mssql_provider::native_test_support::{
     HOLDER_INSERTS_PER_WORKER, PageFixture, WRITER_APPLICATIONS, WRITERS_PER_PATTERN, run_page_case,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject};
-use culprit_read::cancellation::CollectionCancellation;
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
     time::{Duration, Instant},
 };
+use tokio_util::sync::CancellationToken;
 
 fn invalid(reason: &str) -> Error {
     Error::invalid(reason)
@@ -39,7 +39,7 @@ async fn capture_at_gate_release(
     })?;
     let (native, gate) = fixture.gated_page_population(page_population_request(&request)?, &request.budget)?;
     let source = bind_page_population_capture(native, &request)?;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let capture = captures.capture_prepared(request, Box::new(source), &cancellation);
     let release = gate.release(&cancellation, fixture.release_holder_gate());
     let (captured, released) = tokio::join!(capture, release);
@@ -93,7 +93,7 @@ async fn observe_owned_holder(fixture: &mut PageFixture<'_>) -> Result<NativeHol
             if fixture.workers_finished() {
                 break;
             }
-            captures.capture(selection.clone(), &CollectionCancellation::default()).await?
+            captures.capture(selection.clone(), &CancellationToken::new()).await?
         };
         query_count += pages.manifest.source_queries;
         require_readable_capture(&pages)?;
@@ -169,7 +169,7 @@ async fn observe_owned_holder(fixture: &mut PageFixture<'_>) -> Result<NativeHol
 
 /// This is a finite synchronization assertion, not a substitute for a real native holder positive.
 async fn capture_gated_original(captures: &mut OwnedCaptures) -> Result<(Captured, u32)> {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let read = async {
         let mut queries = 0;
         for _ in 0..MAX_CAPTURE_ATTEMPTS {
@@ -191,7 +191,7 @@ async fn capture_gated_original(captures: &mut OwnedCaptures) -> Result<(Capture
 /// Signal the existing capture owner at the observation deadline, then await its bounded native shutdown and
 /// artifact finalization. No timeout drops the source, lease or close future, and unconfirmed debt stays intact.
 async fn settle_original_before_deadline<T>(
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     read: impl Future<Output = Result<T>>,
 ) -> Result<T> {
     let deadline = tokio::time::Instant::now() + ORIGINAL_GATE_TIMEOUT;
@@ -272,7 +272,7 @@ async fn inspect_holder(
     let captured = captures
         .capture(
             culprit_core::facts::mssql::page_task_holders_selection(Box::new(focus.clone())),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await?;
     require_readable_capture(&captured)?;
@@ -383,7 +383,7 @@ mod cancellation_tests {
     #[tokio::test(start_paused = true)]
     async fn original_gate_deadline_signals_then_awaits_the_same_capture_owner_and_preserves_its_shutdown_result() {
         for stop in [CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             let stop_token = cancellation.clone();
             let (started, running) = tokio::sync::oneshot::channel();
             let (closing, close_started) = tokio::sync::oneshot::channel();
@@ -411,7 +411,7 @@ mod cancellation_tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_settled_original_capture_releases_the_gate_without_waiting_for_or_cancelling_its_deadline() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let started = tokio::time::Instant::now();
         let value = settle_original_before_deadline(&cancellation, async { Ok(7) }).await.unwrap();
         assert_eq!(value, 7);

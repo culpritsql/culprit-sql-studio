@@ -36,6 +36,9 @@ impl culprit_mssql_knowledge::scan::ScanSessions for Scan<'_> {
     fn resource_history(&self) -> Self::Session {
         self.open(execution::resource_history_budget())
     }
+    fn resource_counters(&self) -> Self::Session {
+        self.open(execution::resource_counter_budget())
+    }
     fn endpoint(&self) -> (&str, u16) {
         (&self.0.endpoint_host, self.0.endpoint_port)
     }
