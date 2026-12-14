@@ -1,7 +1,7 @@
 //! Project current SQL Server catalog parents and admitted statement plans into the optimizer's checks.
 use crate::SnapshotDraft as Snapshot;
+use culprit_check_kit::statement_handle::{check_query_plan_view, same_statement};
 use culprit_model::{catalog::MissingIndex, engine_access::CheckPlans, workload::QueryStat};
-use culprit_mssql::optimizer_requests::observations::paired_plan;
 use culprit_mssql::optimizer_requests::{Candidate, workload::RequestWorkload};
 
 pub(crate) fn permits_table_advice(snapshot: &Snapshot, schema: &str, name: &str) -> bool {
@@ -32,7 +32,8 @@ pub(super) fn request_workload<'a, P, C, V, W>(
     plans: CheckPlans<'_>,
 ) -> RequestWorkload<'a, QueryStat<P, C, V, W>> {
     RequestWorkload::observe(&snapshot.server.database, queries, |position, query| {
-        let plan = paired_plan(snapshot.queries(), plans, position, &query.id, query.query_hash.as_deref()).ok()??;
+        let original = snapshot.queries().get(position).filter(|original| same_statement(query, original))?;
+        let plan = check_query_plan_view(original, Some(plans))?.wire().portable();
         (plan.engine == culprit_mssql::ID).then_some(plan.index_hints.as_slice())
     })
 }

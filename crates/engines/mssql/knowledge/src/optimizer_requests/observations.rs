@@ -1,7 +1,11 @@
 //! Automatic tuning and optimizer requests consume one admitted catalog and the
 //! original statement positions. A foreign plan is distinct from an absent plan.
 use crate::{catalog::indexes::MssqlIndexedViewCatalog, workload_advice::TuningAdvice};
-use culprit_check_kit::{Contributed, Scan, index_remedy::IndexCatalog, statement_handle::check_query_plan_view};
+use culprit_check_kit::{
+    Contributed, Scan,
+    index_remedy::IndexCatalog,
+    statement_handle::{check_query_plan_view, verify_plan_rows},
+};
 use culprit_model::{
     CheckPlans, EngineOwners, EngineRefusal, Result, SectionProvenance, SnapshotBase,
     catalog::MissingIndex,
@@ -30,22 +34,6 @@ impl RecordedAdvice<'_> {
     }
 }
 
-/// A missing or refused plan supplies no hint. A statement that moved or was
-/// replaced is an invalid pairing, even if the acquisition ID is unchanged.
-pub fn paired_plan<'a, F: NativePlanFacts, C, V, W>(
-    originals: &'a [QueryStat<PlanWire<F>, C, V, W>],
-    admission: CheckPlans<'_>,
-    position: usize,
-    id: &str,
-    hash: Option<&str>,
-) -> Result<Option<&'a PortablePlan>> {
-    let original = originals.get(position).ok_or(EngineRefusal::InvalidSource)?;
-    if original.id != id || original.query_hash.as_deref() != hash {
-        return Err(EngineRefusal::InvalidSource.into());
-    }
-    Ok(check_query_plan_view(original, Some(admission)).map(|view| view.wire().portable()))
-}
-
 pub struct OptimizerInputs<'a> {
     pub(crate) catalog: Box<dyn IndexCatalog<'a> + 'a>,
     pub(crate) requests: Vec<&'a MissingIndex>,
@@ -64,21 +52,7 @@ impl<'a> OptimizerInputs<'a> {
         admission: CheckPlans<'_>,
     ) -> Result<Arc<Self>> {
         let base = catalog.base();
-        let queries = base.queries();
-        if queries.len() != originals.len() {
-            return Err(EngineRefusal::InvalidSource.into());
-        }
-        let plans = queries
-            .iter()
-            .enumerate()
-            .map(|(position, query)| {
-                let original = &originals[position];
-                if query.native_identity != original.native_identity || query.text != original.text {
-                    return Err(EngineRefusal::InvalidSource.into());
-                }
-                paired_plan(originals, admission, position, &query.id, query.query_hash.as_deref())
-            })
-            .collect::<Result<Vec<_>>>()?;
+        verify_plan_rows(base, originals)?;
         let recorded = RecordedAdvice { tuning, indexed_views };
         let requests: Vec<_> = base
             .fields()
@@ -87,6 +61,14 @@ impl<'a> OptimizerInputs<'a> {
             .filter(|request| recorded.permits(base, &request.schema, &request.table))
             .collect();
         let candidates = super::merge_candidates(requests.iter().copied());
+        let plans = if candidates.is_empty() && tuning.is_none() {
+            Vec::new()
+        } else {
+            originals
+                .iter()
+                .map(|original| check_query_plan_view(original, Some(admission)).map(|view| view.wire().portable()))
+                .collect()
+        };
         Ok(Arc::new(Self {
             catalog: Box::new(catalog),
             requests,
