@@ -1,7 +1,7 @@
 //! Project current SQL Server catalog parents and admitted statement plans into the optimizer's checks.
-use super::check_query_plan;
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::{catalog::MissingIndex, engine_access::CheckPlans, workload::QueryStat};
+use culprit_mssql::optimizer_requests::observations::paired_plan;
 use culprit_mssql::optimizer_requests::{Candidate, workload::RequestWorkload};
 
 pub(crate) fn permits_table_advice(snapshot: &Snapshot, schema: &str, name: &str) -> bool {
@@ -32,11 +32,8 @@ pub(super) fn request_workload<'a, P, C, V, W>(
     plans: CheckPlans<'_>,
 ) -> RequestWorkload<'a, QueryStat<P, C, V, W>> {
     RequestWorkload::observe(&snapshot.server.database, queries, |position, query| {
-        let native = snapshot.queries().get(position)?;
-        if native.id != query.id || native.query_hash != query.query_hash {
-            return None;
-        }
-        Some(check_query_plan(native, Some(plans))?.wire().index_hints.as_slice())
+        let plan = paired_plan(snapshot.queries(), plans, position, &query.id, query.query_hash.as_deref()).ok()??;
+        (plan.engine == culprit_mssql::ID).then_some(plan.index_hints.as_slice())
     })
 }
 
@@ -153,7 +150,7 @@ mod tests {
             snapshot.queries(),
             |position, query| {
                 admissions.push(position);
-                Some(super::check_query_plan(query, Some(plans))?.wire().index_hints.as_slice())
+                Some(crate::analysis::support::check_query_plan(query, Some(plans))?.wire().index_hints.as_slice())
             },
         );
         let rows = snapshot.queries();

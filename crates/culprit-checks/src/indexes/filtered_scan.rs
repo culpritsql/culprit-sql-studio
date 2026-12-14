@@ -1,7 +1,7 @@
 //! Qualify plan timings and the permitted index action for selective scans.
 use super::*;
 use culprit_check_kit::Tense;
-use culprit_check_kit::index_findings::relation_target_in;
+use culprit_check_kit::index_findings::{plan_target_in, relation_target_in};
 use culprit_model::finding::{
     Actionability, ElapsedTimeExplanation, FindingRole, IndexAdviceRole, NothingToCheck, QueryRef, WorkloadDependency,
 };
@@ -450,15 +450,6 @@ pub fn measured_keeps_few_in<P, C, V, W>(
         return None;
     }
     (examined >= table_rows * 0.5).then_some(returned <= table_rows * culprit_model::plan::INDEX_KEEPS_AT_MOST)
-}
-
-pub fn plan_target_in(
-    database: &str,
-    policy: &culprit_model::PlanProfile,
-    node: &culprit_model::plan::PlanNode,
-) -> Option<(String, String)> {
-    let (schema, table) = relation_target_in(database, node.advice_relation(policy)?)?;
-    Some((schema.to_owned(), table.to_owned()))
 }
 
 /// A filtered index covers a subset of the table. Use its own read estimate,

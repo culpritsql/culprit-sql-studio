@@ -122,6 +122,15 @@ pub fn score_for_share(share: f64) -> f64 {
     crate::share_score(share).min(100.0)
 }
 
+pub fn plan_target_in(
+    database: &str,
+    policy: &culprit_model::PlanProfile,
+    node: &culprit_model::plan::PlanNode,
+) -> Option<(String, String)> {
+    let (schema, table) = relation_target_in(database, node.advice_relation(policy)?)?;
+    Some((schema.to_owned(), table.to_owned()))
+}
+
 /// A plan may omit the database, but an explicit catalog owns its relation.
 /// Preserve decoded parts so dots inside identifiers never become qualifiers.
 pub fn relation_target_in<'a>(database: &str, name: &'a culprit_model::PlanRelationName) -> Option<(&'a str, &'a str)> {

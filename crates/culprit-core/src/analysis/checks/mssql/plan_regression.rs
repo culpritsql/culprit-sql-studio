@@ -248,7 +248,8 @@ mod tests {
         let regression = PlanRegression::bind(inputs.base());
         assert_eq!(super::plan_regression_info(engines).id, culprit_check_kit::Diagnosis::declaration(&regression).id);
         let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(resolved, &scan).unwrap();
-        let advice = super::super::tuning_advice::bind(resolved, catalog).unwrap();
+        let optimizer = super::super::optimizer_inputs(resolved, catalog).unwrap();
+        let advice = culprit_mssql::workload_advice::tuning::TuningCheck::bind(optimizer);
         let portable = culprit_checks::analyze(&scan, &roster, &[&regression, &advice]).unwrap();
         assert_eq!(portable.iter().filter(|f| f.id == "tuning-advice:force:7").count(), 1);
         let owner_facts = &portable.iter().find(|f| f.id == "plan-regression:8").unwrap().facts;

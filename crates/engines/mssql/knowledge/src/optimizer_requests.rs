@@ -3,6 +3,7 @@ use culprit_check_kit::index_findings::{lower_set, same_key_set};
 use culprit_check_kit::index_remedy::IndexShape;
 use culprit_model::{SqlIdent, catalog::MissingIndex, plan::PlanIndexHint};
 
+pub mod observations;
 pub mod workload;
 
 const MIN_LOOKUPS: f64 = 10.0;
@@ -24,6 +25,7 @@ fn observed(request: &MissingIndex) -> bool {
         && (0.0..=100.0).contains(&request.avg_impact_pct)
 }
 
+#[derive(Clone)]
 pub struct Candidate {
     pub schema: String,
     pub table: String,

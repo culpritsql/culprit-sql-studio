@@ -23,6 +23,7 @@ pub(crate) mod insert;
 pub mod notes;
 pub mod overindexed;
 mod overlap;
+pub mod remedy;
 pub mod scan_heavy;
 pub mod unused;
 pub mod wording;
@@ -182,17 +183,6 @@ impl<'a> AdmittedCatalog<'a> {
         queries: &[&culprit_model::workload::QueryStat],
     ) -> Option<culprit_check_kit::workload_finding::QueryImpact> {
         culprit_check_kit::workload_finding::query_impact(self.base.fields().workload.as_ref()?, queries)
-    }
-
-    /// A native recommendation adds no evidence when these counters already establish
-    /// disuse or a covering index makes this one redundant. A foreign position has no verdict.
-    pub fn covered_drop(&self, position: usize) -> Option<bool> {
-        let catalog = &self.review;
-        let row = catalog.rows.get(position)?;
-        Some(
-            catalog.usage.proves_unused(row.index, catalog.taken_at)
-                || catalog.covered().iter().any(|&(redundant, _)| redundant == position),
-        )
     }
 
     /// Exclude work already covered by another diagnosis. A rebuild follows

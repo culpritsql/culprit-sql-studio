@@ -19,14 +19,35 @@ pub(crate) mod sync_stats_refresh;
 pub(crate) mod tier_limit;
 pub(crate) mod tuning_advice;
 
+/// Both optimizer roles use the same admitted positions and native parent evidence.
+pub(crate) fn optimizer_inputs<'a>(
+    source: crate::ResolvedSnapshot<'a>,
+    catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
+) -> culprit_model::Result<std::sync::Arc<culprit_mssql::optimizer_requests::observations::OptimizerInputs<'a>>> {
+    let snapshot = source.wire();
+    culprit_mssql::optimizer_requests::observations::OptimizerInputs::bind(
+        catalog,
+        super::indexes::diagnosis::catalog_origin(source)?,
+        crate::facts::mssql::indexed_views(snapshot),
+        snapshot.tuning.as_ref(),
+        snapshot.queries(),
+        source.plans(),
+    )
+}
+
 pub(crate) fn optimizer_checks<'a>(
     source: crate::ResolvedSnapshot<'a>,
     catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
 ) -> culprit_model::error::Result<[Box<dyn culprit_check_kit::Check + 'a>; 3]> {
     let base = catalog.base();
+    let inputs = optimizer_inputs(source, catalog)?;
     Ok([
-        Box::new(missing_index::bind(source, base)),
+        Box::new(culprit_mssql::optimizer_index_check::OptimizerIndexes::bind(
+            inputs.clone(),
+            source.server(),
+            source.policies(),
+        )),
         Box::new(culprit_mssql::workload_advice::plan_regression::PlanRegression::bind(base)),
-        Box::new(tuning_advice::bind(source, catalog)?),
+        Box::new(culprit_mssql::workload_advice::tuning::TuningCheck::bind(inputs)),
     ])
 }
