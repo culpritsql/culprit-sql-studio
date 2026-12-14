@@ -416,6 +416,15 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     assert_eq!(point.key().unwrap(), old_key);
     assert_eq!(point.work.cpu_us.unwrap().get(), 0);
     assert!(point.work.memory_bytes.is_none());
+    let row = point.clone().into_activity_row::<(), ()>();
+    assert_eq!(row.key, point.actor);
+    assert_eq!(row.statement_identity.as_ref(), Some(&point.statement_identity));
+    assert_eq!(row.elapsed_ms.as_deref(), Some("45000"));
+    assert_eq!(row.blocking_status, culprit_protocol::ActivityBlockingStatus::Unknown);
+    let counters = row.request_counters.unwrap().resources.unwrap();
+    assert_eq!(counters.elapsed_us, "45000000");
+    assert_eq!(counters.cpu_us.as_deref(), Some("0"));
+    assert_eq!(counters.memory_bytes, None);
     let repeated = ProcessRow { elapsed_us: 2_000_000, ..process };
     let (binding, work) = repeated.focused(&point.actor, clocks.processes, UNTIL).unwrap();
     assert_eq!(binding, FocusedRequestBinding::ParticipantChanged);

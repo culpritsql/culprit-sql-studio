@@ -90,9 +90,7 @@ mod catalog_capture;
 pub use catalog_capture::{CatalogBinding, bind_catalog_capture, catalog_dataset};
 mod census;
 mod investigations;
-pub use census::{
-    activity_read_approval, bind_census, bind_census_capture, bind_census_description, require_census_selection,
-};
+pub use census::{activity_read_approval, bind_census, bind_census_capture, require_census_selection};
 mod live;
 pub use live::bind_live;
 mod replication;

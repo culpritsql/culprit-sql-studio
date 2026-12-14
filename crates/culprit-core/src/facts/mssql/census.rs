@@ -5,32 +5,13 @@ use crate::{
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::activity::MssqlActivityPoint;
 use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_protocol::activity::ActivityFrame;
-use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext};
-
-pub fn bind_census_description(
-    context: &NativeReadContext,
-    snapshot: ActivitySnapshotDescription,
-) -> CollectionDescription {
-    CollectionDescription {
-        target: context.target.clone(),
-        partition: context.partition.clone(),
-        source: crate::source_id::SESSIONS.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_activity(snapshot),
-    }
-}
 
 pub fn bind_census(frame: ActivityFrame<MssqlActivityPoint>) -> Result<FrozenObservation> {
-    let description = bind_census_description(&frame.context, frame.snapshot);
-    if description.activity_read_context()? != frame.context {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    let records = frame.rows.into_iter().map(super::bind_activity_point).map(TelemetryRecord::from).collect();
-    Ok(FrozenObservation { description, records })
+    FrozenObservation::activity(frame, culprit_mssql::ID, crate::source_id::SESSIONS, super::bind_activity_point)
 }
 
 pub fn require_census_selection(request: &CollectionRequest) -> Result<()> {

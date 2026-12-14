@@ -1,5 +1,6 @@
 //! Adapters for concrete telemetry routes and their source-owned settlement.
 
+mod activity;
 mod frozen;
 mod mysql;
 mod pgwire_activity;
