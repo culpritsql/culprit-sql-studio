@@ -424,14 +424,6 @@ impl<'a, T> CapturedRows<'a, T> {
         self.single_row()?.ok_or_else(|| locate_error!(invalid()))
     }
 
-    /// Borrow the native slice shape for a focused read, including a gap with no retained point.
-    pub fn focused_rows(&self) -> Result<&'a [T]> {
-        Ok(match self.single_row()? {
-            Some(row) => std::slice::from_ref(row),
-            None => &[],
-        })
-    }
-
     /// Keep a declared empty or unavailable source, but never attribute it
     /// to a database without a database target and a valid observation clock.
     pub fn database_outcome(&self) -> Result<SourceOutcome> {

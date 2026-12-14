@@ -25,6 +25,16 @@ pub fn validate_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Resu
 }
 
 impl<D: EvidenceDomain> EvidenceCapture<D> {
+    /// Link a focused row only when composing reports. A standalone report
+    /// does not require the durable revision used to link its observation.
+    pub fn focused_reference(&self) -> Result<Option<DiagnosticEvidenceRef>> {
+        match self.records() {
+            [] => Ok(None),
+            [record] => from_record(self, record).map(Some),
+            _ => Err(locate_error!(invalid())),
+        }
+    }
+
     /// Independent report inputs cannot reuse a range or the same original revision.
     /// Publishing to another destination changes the range ID, not the measurement.
     pub fn require_independent_inputs(&self, companions: &[Option<&Self>]) -> Result<()> {

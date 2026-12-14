@@ -21,12 +21,7 @@ pub fn page_waits_in(
     if let Some(parent) = activity {
         let original = PageWaitActivityEvidence::declared_parent(capture.source())
             .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-        if parent.capture() != &original.capture
-            || parent.capture_manifest_sha256() != original.manifest_sha256
-            || parent.source().captured_range()?.scope_id != original.source_scope_id
-        {
-            return Err(locate_error!(invalid()));
-        }
+        culprit_evidence::original_projection::references::validate_capture_reference(parent, &original)?;
     }
     let original = activity.map(EvidenceCapture::activity_original).transpose()?;
     let parent = original.as_ref().map(|original| super::super::activity::recorded(original)).transpose()?;
