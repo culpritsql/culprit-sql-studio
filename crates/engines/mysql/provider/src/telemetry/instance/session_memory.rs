@@ -7,7 +7,7 @@ use crate::{
     read::test_support::Read,
 };
 use culprit_model::{Error, ErrorCode, SourceState};
-use culprit_protocol::{CollectionReadFields, CollectionStop, TelemetryStream};
+use culprit_protocol::{CollectionReadFields, CollectionStop};
 use culprit_read::FrozenStream;
 
 fn budget() -> CollectionBudget {
@@ -77,7 +77,7 @@ async fn collection_uses_the_same_native_projection_as_scan_then_freezes_rows_wi
     assert!(snapshot.is_valid());
     assert_eq!(coverage.state, SourceState::Collected);
     assert_eq!(source.query_count(), 10);
-    let mut stream = FrozenStream::new(TelemetryStream::OperationalSamples, snapshot.observations);
+    let mut stream = FrozenStream::new(snapshot.observations);
     let CollectionReadFields::Page { records, next_cursor: None } = stream.page(None, &budget()).unwrap() else {
         panic!("one frozen memory page")
     };

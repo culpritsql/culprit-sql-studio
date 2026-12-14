@@ -10,7 +10,7 @@ use crate::{
     },
     read::test_support::Read,
 };
-use culprit_protocol::{CollectionReadFields, CollectionStop, TelemetryStream};
+use culprit_protocol::{CollectionReadFields, CollectionStop};
 use culprit_read::FrozenStream;
 
 fn budget() -> CollectionBudget {
@@ -87,7 +87,7 @@ async fn frozen_native_rows_share_scan_decoder_and_never_requery_or_attach_curre
     assert!(snapshot.is_valid() && complete_scope);
     assert_eq!(snapshot.observations.len(), 2);
     assert_eq!(source.query_count(), 7);
-    let mut stream = FrozenStream::new(TelemetryStream::OperationalSamples, snapshot.observations);
+    let mut stream = FrozenStream::new(snapshot.observations);
     let CollectionReadFields::Page { records: first, next_cursor } = stream.page(None, &budget()).unwrap() else {
         panic!("first frozen page")
     };
