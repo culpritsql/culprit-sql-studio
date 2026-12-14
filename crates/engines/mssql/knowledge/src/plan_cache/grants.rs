@@ -18,7 +18,7 @@ pub(crate) mod snapshot;
 
 /// Independent original reads are retained separately, including source coverage and native observation bounds.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct StatementGrantSnapshot<Source> {
     /// Caller-owned read identity, distinct from native member/epoch authority. Archive reads use their capture ID.
     pub capture: CaptureIdentity,
