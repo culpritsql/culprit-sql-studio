@@ -14,12 +14,27 @@ use culprit_protocol::{
 };
 use culprit_protocol::{CollectionStop, CollectionTarget, DiagnosticCaptureRef, NativeReadContext, SourcePartition};
 
+mod incident;
+pub use incident::incident;
 mod intervals;
 mod samples;
 mod words;
 pub use intervals::CounterFrames;
 pub use samples::OperationalSample;
 pub use words::{FactSummary, render};
+
+/// Determine whether the wait belongs to this view before opening any optional
+/// context. The frame must independently authorize it before publication.
+pub fn stage<S, L>(
+    actor: &ActivityPoint<S, L>,
+    classify: impl FnOnce(&str) -> Option<CommitPipelineStage>,
+) -> Option<CommitPipelineStage> {
+    let wait = actor.wait.as_ref()?;
+    wait.native_type.as_deref().and_then(classify).or_else(|| {
+        (wait.class == Some(ActivityWaitClass::LogRateGovernance))
+            .then_some(CommitPipelineStage::RateGovernance { component: None })
+    })
+}
 
 /// Scope and generation claims come from the complete native frame, never from a single row.
 pub struct Primary<'a, Session, Lock, Source> {
@@ -60,17 +75,7 @@ impl<'a, Session: ActivitySession, Lock: ActivityLock, Source> Primary<'a, Sessi
             && !matches!(actor.scope, ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference)
             && matches!(native.coverage.state, SourceState::Collected | SourceState::Partial)
             && native.coverage.error_code != Some(ErrorCode::PermissionDenied);
-        let stage = qualified
-            .then(|| {
-                native_wait.as_deref().and_then(classify).or_else(|| {
-                    actor
-                        .wait
-                        .as_ref()
-                        .filter(|wait| wait.class == Some(ActivityWaitClass::LogRateGovernance))
-                        .map(|_| CommitPipelineStage::RateGovernance { component: None })
-                })
-            })
-            .flatten();
+        let stage = qualified.then(|| stage(actor, classify)).flatten();
         Ok(CommitPipelineReport {
             original: primary.clone(),
             context: frame.context().clone(),

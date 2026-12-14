@@ -167,9 +167,11 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         self.maintenance_point().is_some().then(crate::family::maintenance_commit_context)
     }
 
-    pub fn native_failure_buffer(&self) -> Option<&dyn culprit_check_kit::sections::failures::NativeFailureBuffer> {
+    pub fn native_failure_buffer(
+        &self,
+    ) -> Option<culprit_check_kit::sections::failures::FailureView<'_, PostgresLogFailureObservation>> {
         let Self::LogFailures(buffer) = self else { return None };
-        Some(buffer.as_ref())
+        Some(crate::native_failures::view(buffer))
     }
 
     pub fn is_operational_health(&self) -> bool {

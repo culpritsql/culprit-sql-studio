@@ -11,11 +11,15 @@ pub struct FrozenObservation {
     pub description: CollectionDescription,
     pub records: Vec<TelemetryRecord>,
 }
+impl CollectionDescription {
+    pub(super) fn require_frozen_request(&self, request: &CollectionRequest) -> Result<()> {
+        self.matches_request(request)
+            .map_err(|mismatch| CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch))
+    }
+}
 impl FrozenObservation {
     pub(super) fn for_request(self, request: &CollectionRequest) -> Result<Self> {
-        self.description
-            .matches_request(request)
-            .map_err(|mismatch| CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch))?;
+        self.description.require_frozen_request(request)?;
         Ok(self)
     }
 }

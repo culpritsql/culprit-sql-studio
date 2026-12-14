@@ -14,7 +14,7 @@ use culprit_protocol::{DiagnosticInputQualification, reports::retained_failure_r
 pub const REPORT_TITLE: SectionTitle = SectionTitle::new(culprit_model::catalog_key!("view.native_failures.title"));
 
 pub fn explain<Source>(
-    evidence: &dyn NativeFailureBuffer,
+    evidence: &dyn NativeFailureBuffer<'_>,
     source: Option<&SourceOutcome>,
     input: DiagnosticInputQualification<Source>,
 ) -> Result<RetainedFailureReport<Source>> {

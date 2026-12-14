@@ -2,8 +2,7 @@
 
 #[cfg(feature = "plan-codecs")]
 pub mod reads;
-use culprit_check_kit::sections::failures::{FailureSource, NativeFailureBuffer, entry};
-use culprit_model::sections::RetainedFailureExplanation;
+use culprit_check_kit::sections::failures::{FailureView, entry};
 use culprit_model::{i18n::ReportText, message};
 pub mod extended_events;
 
@@ -50,27 +49,16 @@ pub fn owns_failure_history(engine: &culprit_model::EngineId) -> bool {
     *engine == crate::ID
 }
 
-impl NativeFailureBuffer for extended_events::MssqlExtendedEventsSnapshot {
-    fn source(&self) -> FailureSource<'_> {
-        FailureSource::new(&self.source, &self.observations, self.resource.as_ref())
-    }
-
-    fn is_valid(&self) -> bool {
-        extended_events::MssqlExtendedEventsSnapshot::is_valid(self)
-    }
-
-    fn limitations(&self) -> Vec<ReportText> {
-        limitations(!self.observations.is_empty(), self.observations.iter().any(|row| row.timestamp_utc.is_none()))
-    }
-
-    fn entries(&self) -> Vec<RetainedFailureExplanation> {
-        self.observations
-            .iter()
-            .map(|row| {
-                let mut event = entry(row.position, explanation(&row.kind));
-                event.title_message = Some(event.title.message());
-                event
-            })
-            .collect()
+pub(crate) fn view(
+    batch: &extended_events::MssqlExtendedEventsSnapshot,
+) -> FailureView<'_, extended_events::MssqlExtendedEventObservation> {
+    FailureView {
+        batch,
+        limitations: |rows| limitations(!rows.is_empty(), rows.iter().any(|row| row.timestamp_utc.is_none())),
+        explain: |row| {
+            let mut event = entry(row.position, explanation(&row.kind));
+            event.title_message = Some(event.title.message());
+            event
+        },
     }
 }

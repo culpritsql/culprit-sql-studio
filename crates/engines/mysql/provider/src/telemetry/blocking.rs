@@ -62,7 +62,7 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
         self.generation = None;
         let captured = Box::pin(capture(&mut self.io, self.connector.as_ref(), &self.focus, &self.budget)).await?;
         self.generation = self.io.connection_generation();
-        self.verified = Some(captured.activity.context.clone());
+        self.verified = Some(captured.frame.context.clone());
         Ok(FrozenCapture::Blocking(Box::new(captured)))
     }
 

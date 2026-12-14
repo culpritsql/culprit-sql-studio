@@ -188,9 +188,11 @@ impl Observation {
         }
         Ok(BlockingCapture {
             detail,
-            activity: ActivityFrame { context, snapshot, rows: self.frame.rows },
-            binding: self.binding,
-            membership: self.membership,
+            frame: ActivityFrame { context, snapshot, rows: self.frame.rows },
+            outcome: culprit_protocol::request_work::FocusedRequestOutcome {
+                binding: self.binding,
+                membership: self.membership,
+            },
             request_end: self.request_end,
             closure,
         })

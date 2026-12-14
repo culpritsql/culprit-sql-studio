@@ -50,11 +50,37 @@ impl<'a> FailureSource<'a> {
 }
 
 /// A source lookup and a validity check never construct or translate event text.
-pub trait NativeFailureBuffer {
-    fn source(&self) -> FailureSource<'_>;
+pub trait NativeFailureBuffer<'a> {
+    fn source(&self) -> FailureSource<'a>;
     fn is_valid(&self) -> bool;
     fn limitations(&self) -> Vec<ReportText>;
     fn entries(&self) -> Vec<RetainedFailureExplanation>;
+}
+
+/// Presentation is attached by the event owner. Metadata queries and invalid
+/// capture paths never construct a single translated explanation.
+pub struct FailureView<'a, Event> {
+    pub batch: &'a culprit_model::native_failures::NativeFailureBatch<Event>,
+    pub limitations: fn(&[Event]) -> Vec<ReportText>,
+    pub explain: fn(&Event) -> RetainedFailureExplanation,
+}
+
+impl<'a, Event: culprit_model::native_failures::NativeFailureEvent> NativeFailureBuffer<'a> for FailureView<'a, Event> {
+    fn source(&self) -> FailureSource<'a> {
+        FailureSource::new(&self.batch.source, &self.batch.observations, self.batch.resource.as_ref())
+    }
+
+    fn is_valid(&self) -> bool {
+        self.batch.is_valid()
+    }
+
+    fn limitations(&self) -> Vec<ReportText> {
+        (self.limitations)(&self.batch.observations)
+    }
+
+    fn entries(&self) -> Vec<RetainedFailureExplanation> {
+        self.batch.observations.iter().map(self.explain).collect()
+    }
 }
 
 pub fn entry(position: u32, words: (ReportText, ReportText, ReportText)) -> RetainedFailureExplanation {

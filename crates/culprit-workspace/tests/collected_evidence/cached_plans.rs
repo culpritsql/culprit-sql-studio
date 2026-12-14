@@ -860,6 +860,38 @@ async fn an_unsupported_companion_statement_still_has_to_belong_to_its_original_
 }
 
 #[tokio::test]
+async fn cached_and_retained_explanations_reject_retagged_native_catalog_rows() {
+    use crate::capture_fixtures::mssql_schema_catalogs::{MssqlSchemaCatalogCase, mssql_schema_catalog_evidence};
+    let catalogs = mssql_schema_catalog_evidence(MssqlSchemaCatalogCase::Exact);
+    let roster = crate::fixture_admission::fixture_roster();
+    let mut accepted = Vec::new();
+    for (source, rows) in [case(0), case(1)] {
+        let fixture = Fixture::new(source.clone(), rows.clone()).await;
+        let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
+        let replay = |row: &TelemetryRecord| {
+            collected_resources::explain_cached_plan_original_in(&source, definition(row), roster)
+        };
+        let original = &rows[0];
+        assert!(replay(original).unwrap().identity.is_some());
+        let plan_source = &definition(original).source;
+        for (catalog, definitions) in &catalogs {
+            let native = &definitions[0];
+            native.validate_retained_native_row(catalog).unwrap();
+            let foreign = TelemetryRecord::ObjectDefinition(
+                ObjectDefinitionRecord::new(plan_source.clone(), definition(native).fact.clone()).unwrap(),
+            );
+            assert!(definition(&foreign).is_valid());
+            assert!(ExportedRecord::new(&source, capture.capture(), foreign.clone()).is_err());
+            assert!(foreign.validate_retained_native_row(&source).is_err());
+            if replay(&foreign).is_ok() {
+                accepted.push((source.observation.snapshot_dataset(), catalog.observation.snapshot_dataset()));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "plan replay accepted foreign catalog datasets {accepted:?}");
+}
+
+#[tokio::test]
 async fn generic_retained_plans_cannot_claim_the_cached_statement_dataset_even_with_matching_ids() {
     let (source, rows) = case(0);
     let roster = crate::fixture_admission::fixture_roster();

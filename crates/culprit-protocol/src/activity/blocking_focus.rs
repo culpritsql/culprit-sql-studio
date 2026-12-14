@@ -27,6 +27,28 @@ pub struct ActivityBlockingFocusResult<Row> {
     pub closure: BlockingClosureDescription,
 }
 
+/// The native lookup and its last statement guard travel with the exact observed participants.
+/// Each engine keeps its companion evidence until the host binds the original request.
+pub struct NativeBlockingRead<Row, Detail = ()> {
+    pub frame: super::ActivityFrame<Row>,
+    pub outcome: FocusedRequestOutcome,
+    pub request_end: BlockingRequestState,
+    pub closure: BlockingClosureDescription,
+    pub detail: Detail,
+}
+
+impl<Row, Detail> NativeBlockingRead<Row, Detail> {
+    pub fn receipt<Actor>(&self, focus: ActivityRequestFocus<Actor>) -> ActivityBlockingFocusResult<Actor> {
+        ActivityBlockingFocusResult {
+            focus,
+            binding: self.outcome.binding,
+            membership: self.outcome.membership,
+            request_end: self.request_end,
+            closure: self.closure.clone(),
+        }
+    }
+}
+
 impl<Row> ActivityBlockingFocusResult<Row> {
     pub fn observed_locally(&self, context: &NativeReadContext) -> bool {
         self.binding == FocusedRequestBinding::Matched

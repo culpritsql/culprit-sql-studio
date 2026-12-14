@@ -3,7 +3,7 @@ use crate::{RetainedFailureReport, facts::EngineFact};
 use culprit_model::{Error, Result, SourceOutcome, locate_error, t};
 
 pub(crate) fn primary_source(fact: &EngineFact) -> Option<&str> {
-    Some(fact.native_failure_buffer()?.source().name)
+    fact.with_native_failures(|buffer| buffer.source().name)
 }
 
 pub fn explain(evidence: &EngineFact, source: Option<&SourceOutcome>) -> Result<RetainedFailureReport> {
@@ -15,10 +15,9 @@ pub(crate) fn explain_qualified(
     source: Option<&SourceOutcome>,
     input: crate::telemetry::DiagnosticInputQualification,
 ) -> Result<RetainedFailureReport> {
-    let buffer = evidence
-        .native_failure_buffer()
-        .ok_or_else(|| locate_error!(Error::invalid(t!("view.native_failures.invalid_capture"))))?;
-    culprit_checks::views::retained_failures::explain(buffer, source, input)
+    evidence
+        .with_native_failures(|buffer| culprit_checks::views::retained_failures::explain(buffer, source, input))
+        .ok_or_else(|| locate_error!(Error::invalid(t!("view.native_failures.invalid_capture"))))?
 }
 
 #[cfg(test)]

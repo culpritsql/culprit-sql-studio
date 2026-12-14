@@ -5993,6 +5993,13 @@ def verify_engine_fact_catalogs(root, rust):
 
 
 # Current wire types have one declaration. Core and engine adapters may import the owners' types.
+NATIVE_FAILURE_BATCHES = {
+    "MssqlExtendedEventsSnapshot": ("engines/mssql/knowledge", "MssqlExtendedEventObservation"),
+    "MysqlErrorLogSnapshot": ("engines/mysql/knowledge", "MysqlErrorLogObservation"),
+    "PostgresLogFailuresSnapshot": ("engines/postgres/knowledge", "PostgresLogFailureObservation"),
+}
+
+
 CAPTURE_TYPE_OWNERS = {
     "CaptureIdentity": "culprit-model",
     "CaptureRevision": "culprit-model",
@@ -6010,8 +6017,9 @@ CAPTURE_TYPE_OWNERS = {
     "SessionMemoryObservation": "engines/mysql/knowledge",
     "SessionMemorySnapshot": "engines/mysql/knowledge",
     "MysqlErrorLogObservation": "engines/mysql/knowledge",
-    "MysqlErrorLogSnapshot": "engines/mysql/knowledge",
-    "MssqlExtendedEventsSnapshot": "engines/mssql/knowledge",
+    "NativeFailureBatch": "culprit-model",
+    "MssqlExtendedEventObservation": "engines/mssql/portable",
+    "PostgresLogFailureObservation": "engines/postgres/knowledge",
     "MariadbGaleraPoint": "engines/mysql/knowledge",
     "MariadbGaleraMetadata": "engines/mysql/knowledge",
     "ClusterHealth": "engines/mysql/knowledge",
@@ -6133,11 +6141,13 @@ def verify_capture_registrations(root, rust):
 
 def verify_capture_type_ownership(root, rust):
     crates = root / "crates"
-    verify_type_declarations(root, rust, crates, CAPTURE_TYPE_OWNERS)
+    verify_type_declarations(root, rust, crates, CAPTURE_TYPE_OWNERS, NATIVE_FAILURE_BATCHES)
     verify_type_declarations(root, rust, crates / "engines/mysql", MYSQL_PRODUCT_TYPES)
 
 
-def verify_type_declarations(root, rust, scope, owners):
+def verify_type_declarations(root, rust, scope, owners, batches=None):
+    batches = batches or {}
+    owners = owners | {name: owner for name, (owner, _) in batches.items()}
     pattern = re.compile(r"\b(struct|enum|type|union)\s+(?:r#)?(" + "|".join(owners) + r")\b")
     declared = set()
     for path, code in rust.under(root / "crates"):
@@ -6146,7 +6156,16 @@ def verify_type_declarations(root, rust, scope, owners):
         for match in pattern.finditer(mask_tokens(code, literals=True)):
             name = match[2]
             owner = owners[name]
-            if not path.is_relative_to(root / "crates" / owner / "src") or name in declared or match[1] not in {"struct", "enum"}:
+            if name in batches:
+                event = batches[name][1]
+                target = rf"\s*=\s*culprit_model\s*::\s*native_failures\s*::\s*NativeFailureBatch\s*<\s*{event}\s*>\s*;"
+                if match[1] != "type" or not re.match(target, match.string[match.end():]):
+                    raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                                f"{name} must bind the native failure batch to {event}"))
+            elif match[1] not in {"struct", "enum"}:
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            f"{name} must be declared once in {owner}"))
+            if not path.is_relative_to(root / "crates" / owner / "src") or name in declared:
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             f"{name} must be declared once in {owner}"))
             declared.add(name)

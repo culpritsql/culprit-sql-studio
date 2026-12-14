@@ -163,6 +163,7 @@ fn finish_observation(
         outcome: FocusedRequestOutcome { binding: selected.binding, membership },
         request_end: check.state,
         closure: selected.context.closure,
+        detail: (),
     })
 }
 pub fn validate_native_profile(authority: &crate::local_source::Context) -> Result<()> {

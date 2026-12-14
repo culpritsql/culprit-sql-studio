@@ -147,9 +147,11 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         matches!(self, Self::ScheduledEvents { .. })
     }
 
-    pub fn native_failure_buffer(&self) -> Option<&dyn culprit_check_kit::sections::failures::NativeFailureBuffer> {
+    pub fn native_failure_buffer(
+        &self,
+    ) -> Option<culprit_check_kit::sections::failures::FailureView<'_, MysqlErrorLogObservation>> {
         let Self::ErrorLog(buffer) = self else { return None };
-        Some(buffer.as_ref())
+        Some(crate::native_failures::view(buffer))
     }
 
     pub fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
