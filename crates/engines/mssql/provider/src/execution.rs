@@ -7,6 +7,8 @@ use culprit_protocol::CollectionBudget;
 const QUERY_STORE_TIMEOUT_MS: u32 = 120_000;
 const OPERATIONS_TIMEOUT_MS: u32 = 120_000;
 const SNAPSHOT_RESOURCE_TIMEOUT_MS: u32 = 10_000;
+const RESOURCE_COUNTER_STATEMENT_TIMEOUT_MS: u32 = 3_000;
+const RESOURCE_COUNTER_TOTAL_TIMEOUT_MS: u32 = 10_000;
 
 pub(super) fn query_store_budget() -> CollectionBudget {
     CollectionBudget { total_timeout_ms: QUERY_STORE_TIMEOUT_MS, ..application_budget() }
@@ -14,6 +16,19 @@ pub(super) fn query_store_budget() -> CollectionBudget {
 
 pub(super) fn operations_budget() -> CollectionBudget {
     CollectionBudget { total_timeout_ms: OPERATIONS_TIMEOUT_MS, ..application_budget() }
+}
+
+pub(super) fn resource_counter_budget() -> CollectionBudget {
+    use culprit_mssql_knowledge::scan::areas::resource_counters::{MAX_QUERIES, MAX_ROWS_PER_SOURCE};
+
+    CollectionBudget {
+        max_queries: MAX_QUERIES,
+        max_snapshot_rows: MAX_ROWS_PER_SOURCE as u32,
+        page_rows: MAX_ROWS_PER_SOURCE as u32,
+        statement_timeout_ms: RESOURCE_COUNTER_STATEMENT_TIMEOUT_MS,
+        total_timeout_ms: RESOURCE_COUNTER_TOTAL_TIMEOUT_MS,
+        ..CollectionBudget::default()
+    }
 }
 
 pub(super) fn resource_history_budget() -> CollectionBudget {
