@@ -605,6 +605,24 @@ mod tests {
                 assert_eq!(facts.page_server_io[&plan.root.id].reads, Some((position + 1).to_string()));
             }
 
+            let workload = checked.base().fields().workload.as_ref().unwrap();
+            let slots = &checked.native().workload;
+            let reject = |change: fn(&mut culprit_model::workload::QueryStat)| {
+                let mut changed = workload.clone();
+                change(&mut changed.queries[0]);
+                assert!(slots.validate(&changed).is_err());
+                assert!(slots.plan_at(&changed, 0, WorkloadPlanSlot::Direct).is_err());
+            };
+            reject(|row| row.id.push_str("-other"));
+            reject(|row| row.plan_id = Some("other-plan".into()));
+            reject(|row| row.plan = None);
+
+            let mut displaced = slots.clone();
+            let row = displaced.queries.get_mut(&0).unwrap();
+            row.history_plan = row.direct_plan.take();
+            assert!(displaced.validate(workload).is_err());
+            assert!(displaced.plan_at(workload, 0, WorkloadPlanSlot::History).is_err());
+
             let mut native = checked.native.clone();
             let first = native.workload.queries.get_mut(&0).unwrap().direct_plan.take();
             let second = std::mem::replace(&mut native.workload.queries.get_mut(&1).unwrap().direct_plan, first);
