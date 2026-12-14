@@ -8,7 +8,7 @@ use culprit_model::{
     ActivityKey, NativeActivityIdentity, Result, SharedResourceIdentity, SharedResourceKind, plan::digest,
     time::ObservationBounds,
 };
-use culprit_protocol::source_read::SharedReadAuthority;
+use culprit_protocol::source_read::{SharedReadAuthority, SourceReadExecutionScope};
 use culprit_protocol::{
     CollectionStop, CollectionTarget, NativeReadContext, SourcePartition,
     activity::{ActivityFrameEntry, ActivityIndex},
@@ -33,6 +33,21 @@ pub enum WorkerReadScope {
 }
 
 impl WorkerReadScope {
+    pub fn for_target(
+        target: &CollectionTarget,
+        execution: &SourceReadExecutionScope<crate::source_read::SharedResourceReadScope>,
+    ) -> Result<Self> {
+        let scope = match execution {
+            SourceReadExecutionScope::Local(local) => Self::Local(local.clone()),
+            SourceReadExecutionScope::Shared(shared) => Self::Shared(shared.clone()),
+            SourceReadExecutionScope::Logical(_) => return Err(CollectionStop::InvalidPage.error()),
+        };
+        if !scope.is_valid() || execution.target() != *target {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        Ok(scope)
+    }
+
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Local(scope) => scope.target.engine == crate::ID && scope.is_valid(),
