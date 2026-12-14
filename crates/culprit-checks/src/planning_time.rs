@@ -25,11 +25,8 @@ pub struct PlanningTimeDiagnosis {
 }
 
 impl PlanningTimeDiagnosis {
-    pub fn bind(
-        id: CheckId,
-        memory: Contributed<BTreeMap<usize, CompilationMemory>>,
-        history: IntervalHistoryPolicy,
-    ) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("planning-time").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability =
             Applicability::Where(|engine| engine.spec().check_support().large_rows_or_log_or_planning);
@@ -39,7 +36,11 @@ impl PlanningTimeDiagnosis {
                 query.costs.as_ref().and_then(|costs| costs.plan_ms).is_some_and(|ms| ms.is_finite() && ms >= 0.0)
             })
         })];
-        Self { declaration, memory, history }
+        declaration
+    }
+
+    pub fn bind(memory: Contributed<BTreeMap<usize, CompilationMemory>>, history: IntervalHistoryPolicy) -> Self {
+        Self { declaration: Self::declaration(), memory, history }
     }
 }
 

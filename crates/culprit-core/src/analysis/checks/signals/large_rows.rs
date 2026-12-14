@@ -1,23 +1,18 @@
 //! Bind table advice to the same admitted scan and policies as the workload checks.
 
-use super::{Category, CheckInfo, Finding, t};
+use super::{CheckInfo, Finding, t};
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 #[cfg(test)]
 use crate::{QueryStat, SnapshotDraft as Snapshot};
 use culprit_checks::large_rows::LargeRowsDiagnosis;
 
-const ID: &str = "large-rows";
-
 pub fn large_rows_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.large_rows.info.title"),
-        category: Category::Maintenance,
-        engines: engines.where_supported(|s| s.large_rows_or_log_or_planning),
-        requires: vec![],
-        description: t!("check.large_rows.info.description"),
-    }
+    LargeRowsDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.large_rows.info.title"),
+        t!("check.large_rows.info.description"),
+    )
 }
 
 check!(
@@ -30,12 +25,7 @@ pub(crate) fn bind<'a>(
     source: crate::ResolvedSnapshot<'a>,
     base: &culprit_model::SnapshotBase,
 ) -> LargeRowsDiagnosis<'a> {
-    LargeRowsDiagnosis::bind(
-        culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        crate::analysis::portable::scan_origin(source, base),
-        source.plans(),
-        source.policies(),
-    )
+    LargeRowsDiagnosis::bind(crate::analysis::portable::scan_origin(source, base), source.plans(), source.policies())
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

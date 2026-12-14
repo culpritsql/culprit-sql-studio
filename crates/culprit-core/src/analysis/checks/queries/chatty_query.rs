@@ -1,23 +1,18 @@
 //! Bind the admitted statement owner and wait policy for the round-trip diagnosis.
 
-use super::{Category, CheckInfo, Finding};
+use super::{CheckInfo, Finding};
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::chatty_query::ChattyDiagnosis;
 use culprit_model::t;
 
-const ID: &str = "chatty-query";
-
 pub fn chatty_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.chatty_query.info.title"),
-        category: Category::Queries,
-        engines: engines.where_supported(|s| s.chatty_query),
-        requires: vec![],
-        description: t!("check.chatty_query.info.description"),
-    }
+    ChattyDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.chatty_query.info.title"),
+        t!("check.chatty_query.info.description"),
+    )
 }
 
 check!(
@@ -28,7 +23,6 @@ check!(
 
 pub(crate) fn bind<'a>(source: crate::ResolvedSnapshot<'a>, base: &culprit_model::SnapshotBase) -> ChattyDiagnosis<'a> {
     ChattyDiagnosis::bind(
-        culprit_model::CheckId::parse(ID).expect("declared check ID"),
         crate::analysis::portable::scan_origin(source, base),
         source.plans(),
         crate::native_spec(source.engine()).waits().history,

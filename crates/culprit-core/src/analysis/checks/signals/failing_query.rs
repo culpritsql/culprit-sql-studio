@@ -1,22 +1,17 @@
 //! Declare statement-failure evidence and supply the engine policy registry.
 
-use super::{Category, CheckInfo, Finding, log_lock_waits, t};
+use super::{CheckInfo, Finding, log_lock_waits, t};
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::failing_query::FailureDiagnosis;
 
-const ID: &str = "failing-query";
-
 pub fn failing_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.failing_query.info.title"),
-        category: Category::Queries,
-        engines: engines.where_supported(|s| s.failing_query),
-        requires: vec![],
-        description: t!("check.failing_query.info.description"),
-    }
+    FailureDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.failing_query.info.title"),
+        t!("check.failing_query.info.description"),
+    )
 }
 
 check!(
@@ -26,11 +21,7 @@ check!(
 );
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> FailureDiagnosis<'_> {
-    FailureDiagnosis::bind(
-        culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        source.policies(),
-        log_lock_waits,
-    )
+    FailureDiagnosis::bind(source.policies(), log_lock_waits)
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

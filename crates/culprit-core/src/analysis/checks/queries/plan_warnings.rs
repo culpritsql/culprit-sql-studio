@@ -1,23 +1,18 @@
 //! Bind admitted plans and their native warning evidence to the portable warning diagnosis.
 
-use super::{Capability, Category, CheckInfo, Finding, t};
+use super::{CheckInfo, Finding, t};
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::plan_warnings::{PlanWarningsDiagnosis, WarningRead};
 
-const ID: &str = "plan-warnings";
-
 pub fn plan_warnings_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.plan_warnings.info.title"),
-        category: Category::Queries,
-        engines: engines.where_supported(|s| s.query_plans_or_regression),
-        requires: vec![Capability::QueryPlans],
-        description: t!("check.plan_warnings.info.description"),
-    }
+    PlanWarningsDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.plan_warnings.info.title"),
+        t!("check.plan_warnings.info.description"),
+    )
 }
 
 check!(
@@ -49,10 +44,7 @@ pub(crate) fn bind(
             },
         ));
     }
-    Ok(PlanWarningsDiagnosis::bind(
-        culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), readings),
-    ))
+    Ok(PlanWarningsDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), readings)))
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

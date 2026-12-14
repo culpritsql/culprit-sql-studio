@@ -7,18 +7,15 @@ use culprit_check_kit::Contributed;
 use culprit_check_kit::evidence::requirements::Observation;
 use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_checks::sequence_capacity::{CapacityEvidence, SequenceCapacityDiagnosis};
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, SnapshotBase, t};
+use culprit_model::finding::CheckInfo;
+use culprit_model::{SnapshotBase, t};
 
 pub fn sequence_capacity_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_model::CheckId::parse("sequence-capacity").expect("declared check ID"),
-        title: t!("check.sequence_capacity.info.title"),
-        category: Category::Maintenance,
-        engines: engines.where_supported(|s| s.operational_signals),
-        requires: vec![],
-        description: t!("check.sequence_capacity.info.description"),
-    }
+    SequenceCapacityDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.sequence_capacity.info.title"),
+        t!("check.sequence_capacity.info.description"),
+    )
 }
 
 check!(
@@ -39,10 +36,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
         partitions,
         index_catalog: crate::analysis::evidence::index_catalog_in(snapshot, access).is_none(),
     };
-    SequenceCapacityDiagnosis::bind(
-        CheckId::parse("sequence-capacity").expect("declared check ID"),
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), evidence),
-    )
+    SequenceCapacityDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), evidence))
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

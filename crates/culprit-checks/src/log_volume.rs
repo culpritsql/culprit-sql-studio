@@ -36,12 +36,8 @@ pub struct LogVolumeDiagnosis<'a> {
 }
 
 impl<'a> LogVolumeDiagnosis<'a> {
-    pub fn bind(
-        id: CheckId,
-        policies: &'a AnalysisPolicies,
-        plans: CheckPlans<'a>,
-        catalog: AdmittedCatalog<'a>,
-    ) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("log-volume").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability =
             Applicability::Where(|owner| owner.spec().check_support().large_rows_or_log_or_planning);
@@ -56,7 +52,11 @@ impl<'a> LogVolumeDiagnosis<'a> {
                     .is_some_and(|bytes| bytes.is_finite() && bytes >= 0.0)
             })
         })];
-        Self { declaration, policies, plans, catalog }
+        declaration
+    }
+
+    pub fn bind(policies: &'a AnalysisPolicies, plans: CheckPlans<'a>, catalog: AdmittedCatalog<'a>) -> Self {
+        Self { declaration: Self::declaration(), policies, plans, catalog }
     }
 }
 

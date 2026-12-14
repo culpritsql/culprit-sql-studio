@@ -34,18 +34,18 @@ pub struct LockTimeDiagnosis<'a> {
 }
 
 impl<'a> LockTimeDiagnosis<'a> {
-    pub fn bind(
-        id: CheckId,
-        policies: &'a AnalysisPolicies,
-        origin: SectionProvenance,
-        log_waits: CaptureWords,
-    ) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("lock-time").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.refine_role = Some(FindingRole::LockTime);
         declaration.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.measured_wait_ms(WaitClass::Lock).is_some())
         })];
-        Self { declaration, policies, origin, log_waits }
+        declaration
+    }
+
+    pub fn bind(policies: &'a AnalysisPolicies, origin: SectionProvenance, log_waits: CaptureWords) -> Self {
+        Self { declaration: Self::declaration(), policies, origin, log_waits }
     }
 }
 
