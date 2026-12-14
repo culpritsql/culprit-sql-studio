@@ -31,7 +31,7 @@ def check_wasm_catalog_types():
     target = BOUNDARIES.WASM_TARGET
     cargo = subprocess.run(
         ["cargo", "check", "--locked", "-p", "culprit-wasm", "--lib", "--no-default-features",
-         "--target", target, "--message-format=json"],
+         "--target", target, "--message-format=json-render-diagnostics"],
         cwd=root, check=True, stdout=subprocess.PIPE, text=True,
     )
     artifacts = [entry for line in cargo.stdout.splitlines()
@@ -1086,16 +1086,25 @@ class FinalArchitectureTests(unittest.TestCase):
     def test_notification_selections_never_enable_analytical_delivery(self):
         for sink in ("notify", "notify-webhook", "notify-all"):
             with self.subTest(sink=sink):
-                workspace = self.fixture()
-                switches = {"notify": [], "notify-webhook": ["notify"], "notify-all": ["notify-webhook"]}
-                workspace.packages["culprit-workspace"] = {
-                    "features": switches,
-                    "dependencies": {"optional-store": {"optional": True, "package": "culprit-store-registry"}},
-                }
-                BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
-                switches[sink].append("dep:optional-store")
+                workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
+                manifest = workspace.packages["culprit-workspace"]
+                manifest["dependencies"]["optional-store"] = {"optional": True, "package": "culprit-store-registry"}
+                manifest["features"][sink].append("dep:optional-store")
                 with self.assertRaisesRegex(RuntimeError, r"notify.*culprit-store-registry"):
                     BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+
+    def test_each_notification_feature_selects_exactly_its_own_adapter(self):
+        workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
+        manifest = workspace.packages["culprit-workspace"]
+        for feature in ["notify", "notify-webhook", "notify-all"]:
+            with self.subTest(feature=feature):
+                old = manifest["features"][feature]
+                manifest["features"][feature] = (
+                    ["notify-slack"] if feature == "notify-all" else old + ["dep:culprit-notify-slack"]
+                )
+                with self.assertRaisesRegex(RuntimeError, r"notify.*adapter"):
+                    BOUNDARIES.verify_feature_dependencies(workspace)
+                manifest["features"][feature] = old
 
     def test_auxiliary_dependencies_require_the_feature_that_uses_them(self):
         for package, feature, dependency in (

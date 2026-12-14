@@ -77,7 +77,7 @@ class Workspace:
                     merged.setdefault(alias, []).append(spec)
         return merged
 
-    def assert_tokio_process_owner(self):
+    def assert_runtime_features(self):
         """Check direct requests, since a host may legitimately inherit Tokio through culprit-process."""
         for package, manifest in self.packages.items():
             if package == "culprit-process":
@@ -91,6 +91,17 @@ class Workspace:
                         routes = {f"{alias}/{feature}", f"{alias}?/{feature}"}
                         if feature in spec.get("features", ()) or forwarded & routes:
                             raise RuntimeError(f"{package} enables tokio/process outside culprit-process")
+
+        # These services schedule work on a caller's runtime. They do not open sockets
+        # or own a multithreaded executor. Inspect their complete first-party closure.
+        services = ("culprit-admission", "culprit-evidence", "culprit-notify", "culprit-read",
+                    "culprit-synthesis", "culprit-warehouse")
+        for package in services:
+            if package in self.packages:
+                graph = self.closure(self.all_features(package), package=package)
+                for feature in ("net", "rt-multi-thread"):
+                    if feature in graph.get("tokio", ()):
+                        raise RuntimeError(f"{package} enables tokio/{feature} through its runtime dependencies")
 
     def all_features(self, package):
         features = self.packages[package].get("features", {})
@@ -177,13 +188,25 @@ class BoundaryControls(unittest.TestCase):
     workspace: Workspace
 
     def test_only_the_process_owner_requests_tokio_process(self):
-        self.workspace.assert_tokio_process_owner()
+        self.workspace.assert_runtime_features()
         owner = self.workspace.packages["culprit-process"]["dependencies"]["tokio"]
         self.assertIn("process", owner["features"])
         inherited = copy.deepcopy(self.workspace)
         inherited.workspace["tokio"]["features"].append("process")
         with self.assertRaisesRegex(RuntimeError, r"tokio/process"):
-            inherited.assert_tokio_process_owner()
+            inherited.assert_runtime_features()
+
+    def test_network_and_multithreaded_runtimes_stay_out_of_shared_services(self):
+        for feature in ("net", "rt-multi-thread"):
+            for inherited in (False, True):
+                with self.subTest(feature=feature, inherited=inherited):
+                    altered = copy.deepcopy(self.workspace)
+                    if inherited:
+                        altered.workspace["tokio"]["features"].append(feature)
+                    else:
+                        altered.packages["culprit-read"].setdefault("features", {})["example"] = [f"tokio/{feature}"]
+                    with self.assertRaisesRegex(RuntimeError, f"tokio/{feature}"):
+                        altered.assert_runtime_features()
 
     def test_renamed_tokio_cannot_enable_process_by_target_or_feature(self):
         for section, features, forwarding in (
@@ -200,7 +223,7 @@ class BoundaryControls(unittest.TestCase):
                     "features": {"forward": forwarding},
                 }
                 with self.assertRaisesRegex(RuntimeError, r"fixture.*tokio/process"):
-                    altered.assert_tokio_process_owner()
+                    altered.assert_runtime_features()
 
     def test_all_actual_reader_compositions_exclude_ingestion_sources_and_builtin_auth(self):
         for selected in READ_FEATURES:
@@ -241,7 +264,7 @@ if __name__ == "__main__":
         BoundaryControls.workspace = workspace
         result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(BoundaryControls))
         raise SystemExit(not result.wasSuccessful())
-    workspace.assert_tokio_process_owner()
+    workspace.assert_runtime_features()
     for selected in READ_FEATURES:
         states = workspace.assert_reader(selected)
         print(f"{','.join(selected)}: {len(set(states) & set(workspace.packages))} workspace crates; no Collector/source-provider/builtin-auth/write feature")

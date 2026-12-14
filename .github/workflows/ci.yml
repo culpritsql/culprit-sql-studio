@@ -41,6 +41,7 @@ jobs:
           python3 -B -m unittest discover -s dev -p test_smoke_providers.py
           python3 -B -m unittest discover -s dev -p test_mysql_replication_fixture.py
           python3 -B -m unittest discover -s dev -p test_check_boundaries.py
+          python3 -B dev/warehouse-read-boundary.py --self-test
           python3 -B -m unittest discover -s dev -p test_generated_bindings.py
           python3 -B -m unittest discover -s dev -p test_dependency_page.py
           python3 -B dev/dependency_page.py --check
@@ -81,6 +82,12 @@ jobs:
           python3 -B dev/check-source-catalog.py
       - name: Workspace without bundled providers
         run: cargo clippy --locked -p culprit-workspace --no-default-features -- -D warnings
+      # Do not let the desktop, CLI or provider feature union mask missing dependencies.
+      - name: Check standalone Workspace tests and notifications
+        if: runner.os == 'Linux'
+        run: |
+          cargo clippy --locked -p culprit-workspace --no-default-features --tests -- -D warnings
+          cargo check --locked -p culprit-workspace --no-default-features --features notify-all --lib
       - name: Test plugins without bundled providers
         run: "cargo test --locked -p culprit-workspace --no-default-features --test all plugin::"
       - name: Test

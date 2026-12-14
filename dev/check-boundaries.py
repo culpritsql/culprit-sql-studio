@@ -445,6 +445,22 @@ FEATURE_OWNED_DEPENDENCIES = {
 }
 
 
+def notification_selections():
+    yield "notify", {"culprit-notify"}
+    for sink in sorted(NOTIFICATIONS - {"culprit-notify"}):
+        yield sink.removeprefix("culprit-"), {"culprit-notify", sink}
+    yield "notify-all", NOTIFICATIONS
+
+
+def verify_notification_selection(selected, actual, expected):
+    stores = {STORE_REGISTRY, "culprit-warehouse", "culprit-synthesis"} | STORES | RECOVERY
+    if leaked := actual & stores:
+        raise RuntimeError(f"culprit-workspace {selected} includes unrequested storage: {sorted(leaked)}")
+    adapters = {name for name in actual if name == "culprit-notify" or name.startswith("culprit-notify-")}
+    if adapters != expected:
+        raise RuntimeError(f"culprit-workspace {selected} notification adapters {sorted(adapters)}, expected {sorted(expected)}")
+
+
 def verify_feature_dependencies(workspace):
     for package, rules in FEATURE_OWNED_DEPENDENCIES.items():
         if package not in workspace.packages:
@@ -458,13 +474,10 @@ def verify_feature_dependencies(workspace):
                 if owner not in enabled and (leaked := dependencies & direct.keys()):
                     raise RuntimeError(f"{package} {selected} directly requests {sorted(leaked)} without {owner}")
 
-    package = "culprit-workspace"
-    if package in workspace.packages:
-        stores = {STORE_REGISTRY, "culprit-warehouse", "culprit-synthesis"} | STORES | RECOVERY
-        for feature in workspace.all_features(package):
-            if feature == "notify" or feature.startswith("notify-"):
-                for selected in ((feature,), ("default", feature)):
-                    workspace.reject_dependencies(package, selected, stores)
+    if "culprit-workspace" in workspace.packages and "notify" in workspace.all_features("culprit-workspace"):
+        for feature, expected in notification_selections():
+            for selected in ((feature,), ("default", feature)):
+                verify_notification_selection(selected, workspace.closure(selected).keys(), expected)
 
 
 def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
@@ -533,6 +546,8 @@ def verify_final_graphs(root=ROOT):
         verify(package, "", {"culprit-core"}, target="all")
         verify_read_features(package, "", target="all")
     verify_warehouse_compositions(workspace_guard)
+    for feature, expected in notification_selections():
+        verify_notification_selection(feature, dependencies("culprit-workspace", feature), expected)
     for _, package, allowed, consumers in knowledge_rules:
         for features, target in FINAL_SELECTIONS:
             verify(package, features, KNOWLEDGE_IO | {"culprit-core"}, target=target, allowed_workspace=allowed)
