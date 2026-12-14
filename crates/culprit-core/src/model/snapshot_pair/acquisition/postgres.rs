@@ -2,7 +2,7 @@
 use culprit_model::SnapshotBase;
 use culprit_postgres_knowledge::scan::{PostgresAcquisition, PostgresScanParts, PostgresWorkload, ScanOperations};
 
-use super::{Acquisition, SnapshotAcquisition, require_source_ownership};
+use super::{Acquisition, SnapshotAcquisition};
 use crate::model::{scan_request::RecordedScanRequest, snapshot_pair::workload_rows};
 use crate::{
     Observation, ObservationBody, Snapshot, SnapshotNative, TableNative,
@@ -167,7 +167,6 @@ impl PostgresPending {
                 PostgresFact::TimescaleJobs { snapshot: Box::new(jobs), read_complete: true },
             ));
         }
-        require_source_ownership(&native)?;
         let base = SnapshotBase::assemble(fields, Default::default())?;
         Snapshot::from_parts(base, native)
     }

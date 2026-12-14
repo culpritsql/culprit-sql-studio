@@ -247,7 +247,7 @@ mod telemetry_model {
         #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
         #[ts(export, rename = "Snapshot", as = "SnapshotDeclaration")]
         #[serde(remote = "SnapshotDraft")]
-        #[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_identity)]
+        #[engine_owners(source = Self::admission_owner, validate = Self::validate_admission_identity)]
         pub SnapshotDraft {
             #[serde(flatten, with = "scan_request")]
             pub options: Option<SnapshotOptions>,
@@ -264,8 +264,8 @@ mod telemetry_model {
     }
 
     impl SnapshotDraft {
-        fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-            Some(self.server.engine.clone())
+        fn admission_owner(&self) -> culprit_model::EngineId {
+            self.server.engine.clone()
         }
 
         fn validate_admission_identity(

@@ -230,7 +230,7 @@ fn portable_input_cannot_smuggle_another_engines_native_observation() {
     let mut draft: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
     draft.observations.push(clickhouse_demo().observations.remove(0));
-    assert!(draft.checked_pair().is_ok(), "an archived value may name multiple independently admitted owners");
+    assert!(draft.checked_pair().is_err(), "native observations keep their source in an archive");
     let error = SnapshotAcquisition::from_snapshot(draft).err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
 }

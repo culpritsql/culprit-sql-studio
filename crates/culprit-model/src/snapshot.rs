@@ -77,14 +77,14 @@ pub struct SnapshotBaseFields {
 }
 
 #[derive(Clone, Debug, crate::EngineOwners)]
-#[engine_owners(api = crate, owner = Self::admission_owner)]
+#[engine_owners(api = crate, source = Self::admission_owner)]
 pub struct SnapshotBase {
     fields: SnapshotBaseFields,
 }
 
 impl SnapshotBase {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
-        Some(self.fields.server.engine.clone())
+    fn admission_owner(&self) -> crate::EngineId {
+        self.fields.server.engine.clone()
     }
 
     pub fn assemble(mut fields: SnapshotBaseFields, coverage: Coverage) -> Result<Self> {

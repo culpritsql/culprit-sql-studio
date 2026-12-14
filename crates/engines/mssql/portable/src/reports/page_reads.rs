@@ -77,7 +77,7 @@ impl PageServerReadStatistics {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub enum PageServerReadSummary {
     NativeFragment {

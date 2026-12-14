@@ -6,7 +6,7 @@ use culprit_mysql_knowledge::{
 };
 use culprit_protocol::SourceShutdown;
 
-use super::{Acquisition, SnapshotAcquisition, require_source_ownership};
+use super::{Acquisition, SnapshotAcquisition};
 use crate::{
     ConnectionOutcomeSnapshot, Observation, ObservationBody, Snapshot, SnapshotNative,
     facts::{EngineFact, MysqlFact},
@@ -135,7 +135,6 @@ impl TryFrom<MysqlAcquisition> for Snapshot {
                 native_fact(MysqlFact::SessionMemorySnapshot(Box::new(memory))),
             ));
         }
-        require_source_ownership(&native)?;
         let base = SnapshotBase::assemble(fields, Default::default())?;
         Snapshot::from_parts(base, native)
     }

@@ -18,7 +18,7 @@ use ts_rs::TS;
 /// totals can be compared with windowed runs only when the entry's first compile falls inside that window and the
 /// native compilation population matches those runs. `within_window` records time qualification, not that scope proof.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct CompileHistory {
     pub count: f64,
     pub total_ms: f64,

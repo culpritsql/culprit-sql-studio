@@ -2,7 +2,7 @@
 use culprit_model::SnapshotBase;
 use culprit_yugabyte_knowledge::scan::{ScanFacts, YugabyteAcquisition, YugabyteWorkload};
 
-use super::{Acquisition, SnapshotAcquisition, require_source_ownership};
+use super::{Acquisition, SnapshotAcquisition};
 use crate::model::{scan_request::RecordedScanRequest, snapshot_pair::workload_rows};
 use crate::{IndexNative, Observation, ObservationBody, Snapshot, SnapshotNative, TableNative, facts::EngineFact};
 use culprit_model::{error::Result, snapshot_options::SnapshotOptions};
@@ -81,7 +81,6 @@ impl YugabytePending {
             let (source, scope) = fact.singleton_envelope().expect("the typed scan fact has a singleton source");
             native.observations.push(Observation::new(source.to_owned(), scope, ObservationBody::Engine(fact)));
         }
-        require_source_ownership(&native)?;
         let base = SnapshotBase::assemble(fields, Default::default())?;
         Snapshot::from_parts(base, native)
     }
