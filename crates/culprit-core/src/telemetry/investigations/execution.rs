@@ -93,7 +93,7 @@ impl DiagnosticInvestigationIntent {
         let Some(owner) = &self.shared_owner else {
             return false;
         };
-        if !self.is_valid() || !self.qualification.scope().matches_source(source) {
+        if !self.is_valid() || !source.matches_recipe_scope(self.qualification.scope()) {
             return false;
         }
         let TelemetryRecord::Operational(observation) = &row.record else {

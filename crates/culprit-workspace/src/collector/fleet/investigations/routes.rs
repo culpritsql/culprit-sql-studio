@@ -57,7 +57,7 @@ pub(in crate::collector::fleet) struct RouteBinding {
 
 impl RouteBinding {
     pub fn matches_scope(&self, scope: &RecipeCostScope) -> bool {
-        scope.matches_source(&self.source)
+        self.source.matches_recipe_scope(scope)
     }
 
     pub fn matches_episode(&self, scope: &DiagnosticScope) -> bool {
@@ -175,15 +175,8 @@ impl RouteBindings {
         owner: DiagnosticEvidenceRef,
         revision: &str,
     ) -> Result<()> {
-        let CollectionTarget::Shared(resource) = &source.target else {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        };
-        let scope = RecipeCostScope::SharedResource {
-            target: resource.clone(),
-            partition: source.partition.clone(),
-            source: source.source.clone(),
-        };
-        if !scope.matches_source(source)
+        let scope = RecipeCostScope::from_shared(source)?;
+        if !source.matches_recipe_scope(&scope)
             || !owner.is_valid()
             || owner.stream != TelemetryStream::OperationalSamples
             || source.captured_range()?.scope_id != owner.source_scope_id
