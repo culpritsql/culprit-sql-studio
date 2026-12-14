@@ -31,7 +31,7 @@ pub(crate) mod views;
 
 // Expose check areas and concrete report views from a single module.
 pub mod tuning {
-    pub(crate) use super::checks::tuning::{automatic_plan_correction, plan_workload};
+    pub(crate) use super::checks::tuning::plan_workload;
     pub use super::views::tuning::explain;
 }
 pub(crate) use checks::{config, indexes, pressure, queries};

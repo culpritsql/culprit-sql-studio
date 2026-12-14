@@ -71,7 +71,6 @@ mod tests {
             reason("en"),
             "Fresh, sufficiently sampled plan runs have not established recovery against the earlier fast-plan baseline."
         );
-        #[cfg(feature = "locales")]
         assert_ne!(reason("de"), reason("en"));
     }
 
