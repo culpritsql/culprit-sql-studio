@@ -116,11 +116,7 @@ fn create_index_advice<'s>(
     // The statements behind it, where the scan captured them: those that compare every key with a value. One heavy
     // enough, and measured reading pages for nothing, is evidence of its own that the index would pay.
     let filtering = compared_reads(input, ix);
-    let table = input
-        .fields
-        .tables
-        .iter()
-        .find(|row| row.schema.eq_ignore_ascii_case(&ix.schema) && row.name.eq_ignore_ascii_case(&ix.table));
+    let table = input.optimizer.catalog.base().table(&ix.schema, &ix.table);
     let rows = table.and_then(|table| table.rows);
     // Large values stay out of INCLUDE, as in the optimizer's requests: copying them into an index costs more than the
     // lookups back to the table it spares.
@@ -147,7 +143,7 @@ fn create_index_advice<'s>(
         return None;
     }
     // Where an index with these keys exists, a statement reading for nothing isn't missing this one.
-    let heavy = heavy_reader(input.fields, &filtering).filter(|_| same_keys.is_none());
+    let heavy = heavy_reader(input.fields, ix, &filtering).filter(|_| same_keys.is_none());
     // Nor is one whose plan reads the table through another index while one that leads with keys it compares with a
     // value is there: what it reads comes from the plan's choice (the heavy-query finding's to fix), so it is no
     // evidence for creating this one.
@@ -189,7 +185,7 @@ fn create_index_advice<'s>(
         (None, None) => Advice::Create(leading_with_some(&input.fields.indexes, ix).map(|(index, keys)| {
             // The heavy statement's plan says which index it reads the table through: the engine's own choice.
             let instead = heavy.as_ref().and_then(|h| {
-                let used = indexes_read_through(h.plan, &ix.schema, &ix.table);
+                let used = indexes_read_through(&h.accesses);
                 (!used.is_empty() && !used.iter().any(|u| u.eq_ignore_ascii_case(&index.name)))
                     .then_some((h.query.id.as_str(), used))
             });
@@ -476,7 +472,7 @@ const NOTHING_READS: f64 = 100.0;
 /// A statement behind a recommendation measured heavy and reading for nothing.
 struct HeavyReader<'a> {
     query: &'a QueryStat,
-    plan: Option<&'a PortablePlan>,
+    accesses: Vec<&'a PlanNode>,
     share: f64,
     pages: f64,
     rows: f64,
@@ -486,16 +482,20 @@ struct HeavyReader<'a> {
 /// reads at least [`NOTHING_READS`] pages a run to return less than a row: its filter keeps nothing of what it reads, so
 /// an index on its keys finds its rows directly (the share kept is far under `INDEX_KEEPS_AT_MOST`). What the runs
 /// measured outweighs Azure's estimate.
-fn heavy_reader<'a>(fields: &SnapshotBaseFields, statements: &[TableRead<'a>]) -> Option<HeavyReader<'a>> {
+fn heavy_reader<'a>(
+    fields: &SnapshotBaseFields,
+    ix: &RecommendedIndex,
+    statements: &[TableRead<'a>],
+) -> Option<HeavyReader<'a>> {
     let workload = unpartitioned_workload(fields)?;
     statements.iter().find_map(|read| {
         let q = read.query;
         // A heavy query's share as every surface states it (`Workload::statement_share`).
         let share = workload.statement_share(q);
         let (pages, rows) = (q.reads_per_execution()?, q.rows_per_execution()?);
-        (!q.writes_rows() && share >= HEAVY_SHARE && pages >= NOTHING_READS && rows < 1.0).then_some(HeavyReader {
+        (!q.writes_rows() && share >= HEAVY_SHARE && pages >= NOTHING_READS && rows < 1.0).then(|| HeavyReader {
             query: q,
-            plan: read.plan,
+            accesses: index_accesses(read.plan, &fields.server.database, ix),
             share,
             pages,
             rows,
@@ -524,8 +524,7 @@ fn picked_elsewhere<'a>(
     ix: &RecommendedIndex,
     h: &HeavyReader<'a>,
 ) -> Option<PickedElsewhere<'a>> {
-    let plan = h.plan?;
-    let seek = first_seek(plan, &ix.schema, &ix.table)?;
+    let seek = h.accesses.first().filter(|access| access.kind == NodeKind::Seek)?;
     let used = seek.names.index.as_ref()?.as_str().to_owned();
     let estimate = seek.est_rows_total();
     if estimate * MISESTIMATE_FACTOR > h.pages {
@@ -574,33 +573,30 @@ fn rows_expected(rows: f64) -> String {
     t!("check.tuning_advice.create.rows_expected", n = rows, count = format::count(rows))
 }
 
-/// The first step of a statement's captured plan on a table, when it seeks an index.
-fn first_seek<'a>(plan: &'a PortablePlan, schema: &str, table: &str) -> Option<&'a PlanNode> {
-    plan.nodes()
-        .into_iter()
-        .find(|n| {
-            n.names.relation.as_ref().is_some_and(|name| {
-                name.relation.as_str().eq_ignore_ascii_case(table)
-                    && name.schema.as_ref().is_some_and(|part| part.as_str().eq_ignore_ascii_case(schema))
-            }) && matches!(n.kind, NodeKind::Seek | NodeKind::Scan)
+/// A plan may also read a same-named table in another database. Keep only the
+/// local accesses, in plan order, for both the seek estimate and the advice.
+fn index_accesses<'a>(plan: Option<&'a PortablePlan>, database: &str, index: &RecommendedIndex) -> Vec<&'a PlanNode> {
+    plan.into_iter()
+        .flat_map(|plan| plan.nodes())
+        .filter(|node| {
+            matches!(node.kind, NodeKind::Seek | NodeKind::Scan)
+                && node
+                    .names
+                    .relation
+                    .as_ref()
+                    .and_then(|name| culprit_check_kit::index_findings::relation_target_in(database, name))
+                    .is_some_and(|(schema, table)| {
+                        schema.eq_ignore_ascii_case(&index.schema) && table.eq_ignore_ascii_case(&index.table)
+                    })
         })
-        .filter(|n| n.kind == NodeKind::Seek && n.names.index.is_some())
+        .collect()
 }
 
-/// The indexes a statement's captured plan seeks or scans on a table, in plan order (not the lookups back to it): how
-/// the optimizer chose to read it. Empty without a plan.
-fn indexes_read_through(plan: Option<&PortablePlan>, schema: &str, table: &str) -> Vec<String> {
+fn indexes_read_through(accesses: &[&PlanNode]) -> Vec<String> {
     let mut used: Vec<String> = Vec::new();
-    for n in plan.into_iter().flat_map(|plan| plan.nodes()) {
-        let on_table = n.names.relation.as_ref().is_some_and(|name| {
-            name.relation.as_str().eq_ignore_ascii_case(table)
-                && name.schema.as_ref().is_some_and(|part| part.as_str().eq_ignore_ascii_case(schema))
-        });
-        if let (true, NodeKind::Seek | NodeKind::Scan, Some(index)) =
-            (on_table, n.kind, n.names.index.as_ref().map(SqlIdent::as_str))
-            && !used.iter().any(|u| u.eq_ignore_ascii_case(index))
-        {
-            used.push(index.to_string());
+    for index in accesses.iter().filter_map(|node| node.names.index.as_ref().map(SqlIdent::as_str)) {
+        if !used.iter().any(|name| name.eq_ignore_ascii_case(index)) {
+            used.push(index.to_owned());
         }
     }
     used
@@ -642,11 +638,12 @@ fn drop_index_advice<'s>(
 ) -> Option<DropIndex<'s>> {
     let name = ix.name.as_deref()?;
     // Already gone, or the unused- and duplicate-index findings already say to drop it.
-    let (position, existing) = input.fields.indexes.iter().enumerate().find(|(_, i)| {
-        i.schema.eq_ignore_ascii_case(&ix.schema)
-            && i.table.eq_ignore_ascii_case(&ix.table)
-            && i.name.eq_ignore_ascii_case(name)
-    })?;
+    let (position, existing) = culprit_check_kit::index_findings::unique_index(
+        input.fields.indexes.iter().enumerate(),
+        &ix.schema,
+        &ix.table,
+        name,
+    )?;
     if input.optimizer.catalog.covered_drop(position)? {
         return None;
     }

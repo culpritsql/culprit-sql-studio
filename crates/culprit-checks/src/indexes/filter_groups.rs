@@ -37,13 +37,13 @@ pub trait ScanCatalog {
 
     /// A named plan reference cannot choose between competing captured definitions.
     fn named_index(&self, schema: &str, table: &str, name: &str) -> Option<SearchIndex<'_>> {
-        let mut candidates = self.indexes().filter(|row| {
-            row.index.schema.eq_ignore_ascii_case(schema)
-                && row.index.table.eq_ignore_ascii_case(table)
-                && row.index.name.eq_ignore_ascii_case(name)
-        });
-        let index = candidates.next()?;
-        candidates.next().is_none().then_some(index)
+        let (row, _) = culprit_check_kit::index_findings::unique_index(
+            self.indexes().map(|row| (row, row.index)),
+            schema,
+            table,
+            name,
+        )?;
+        Some(row)
     }
 
     /// Keep the original position on the scored definition for report references.

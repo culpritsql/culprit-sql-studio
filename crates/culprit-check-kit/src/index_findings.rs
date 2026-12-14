@@ -122,6 +122,23 @@ pub fn score_for_share(share: f64) -> f64 {
     crate::share_score(share).min(100.0)
 }
 
+/// Keep the original position or row when one definition owns the complete
+/// index identity. A name alone cannot authorize an ambiguous index change.
+pub fn unique_index<'a, T>(
+    indexes: impl Iterator<Item = (T, &'a IndexStat)>,
+    schema: &str,
+    table: &str,
+    name: &str,
+) -> Option<(T, &'a IndexStat)> {
+    let mut candidates = indexes.filter(|(_, index)| {
+        index.schema.eq_ignore_ascii_case(schema)
+            && index.table.eq_ignore_ascii_case(table)
+            && index.name.eq_ignore_ascii_case(name)
+    });
+    let candidate = candidates.next()?;
+    candidates.next().is_none().then_some(candidate)
+}
+
 pub fn plan_target_in(
     database: &str,
     policy: &culprit_model::PlanProfile,
