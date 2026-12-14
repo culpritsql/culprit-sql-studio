@@ -111,10 +111,9 @@ impl NativeEngineSpec for Yugabyte {
 
     fn statement_retries(
         &self,
-        source: &str,
-        sample: &culprit_protocol::StatementCounterSample,
+        point: &culprit_protocol::StatementPoint<'_>,
     ) -> Option<(crate::StatementRetryCounts, Vec<culprit_model::Metric>)> {
-        let counts = culprit_yugabyte_knowledge::statement_metrics::statement_retries(source, sample)?;
+        let counts = culprit_yugabyte_knowledge::statement_metrics::statement_retries(point)?;
         Some((counts, culprit_yugabyte_knowledge::retries::outcome_metrics(&counts)))
     }
 

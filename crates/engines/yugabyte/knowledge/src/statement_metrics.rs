@@ -111,12 +111,9 @@ pub(crate) fn retry_counts(row: &Columns<'_>) -> Result<StatementRetryCounts> {
 }
 
 /// Interpret only an original node-local point using the same metric declarations as the capture.
-pub fn statement_retries(
-    source: &str,
-    sample: &culprit_protocol::StatementCounterSample,
-) -> Option<StatementRetryCounts> {
-    if !sample.is_valid()
-        || source != statements::SOURCE
+pub fn statement_retries(point: &culprit_protocol::StatementPoint<'_>) -> Option<StatementRetryCounts> {
+    let sample = point.sample();
+    if point.source().as_str() != statements::SOURCE
         || sample.scope != MeasurementScope::Node
         || sample.member.as_ref()? != &statements::counter_member(&sample.identity)?
     {

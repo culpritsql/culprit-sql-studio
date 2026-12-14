@@ -182,3 +182,26 @@ fn malformed_identity_clock_reset_values_and_unbounded_time_conversion_do_not_yi
         assert!(bad.temporary_work("native").is_err());
     }
 }
+
+#[test]
+fn an_admitted_statement_keeps_outcomes_and_work_on_the_original_scope_and_source() {
+    let source = crate::ObservedSourceId::new("one-source");
+    let sample = sample(vec![
+        metric(RuntimeMetricKey::Errors, RuntimeMetricUnit::Count, u64::MAX),
+        metric(RuntimeMetricKey::Warnings, RuntimeMetricUnit::Count, 0),
+        metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, 17),
+        metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 8192 }, 23),
+    ]);
+    let key = sample.key().unwrap();
+    let envelope = |key| crate::ObservedSample { source: &source, key, identity: None, window: None };
+    assert!(crate::StatementPoint::bind(envelope("another-statement"), sample.scope, &sample).is_none());
+    assert!(crate::StatementPoint::bind(envelope(&key), culprit_model::MeasurementScope::Node, &sample).is_none());
+    let point = crate::StatementPoint::bind(envelope(&key), sample.scope, &sample).unwrap();
+    let (work, outcomes) = point.measurements(None::<()>).unwrap();
+    assert_eq!(point.source(), &source);
+    assert_eq!(outcomes.errors, Some(Counter::new(u64::MAX)));
+    assert_eq!(outcomes.warnings, Some(Counter::new(0)));
+    assert_eq!(work, sample.temporary_work(&source).unwrap());
+    assert_eq!(work.len(), 2);
+    assert!(work.iter().all(StatementTemporaryWork::is_valid));
+}

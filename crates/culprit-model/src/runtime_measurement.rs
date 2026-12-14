@@ -171,7 +171,8 @@ impl RuntimeMetricKey {
                 | Self::TemporaryDiskTables
                 | Self::SortMergePasses => unit == RuntimeMetricUnit::Count,
                 Self::TemporaryBlocksRead | Self::TemporaryBlocksWritten => {
-                    matches!(unit, RuntimeMetricUnit::Pages { .. })
+                    matches!(unit, RuntimeMetricUnit::Pages { bytes_per_page }
+                        if crate::workload::StatementTemporaryWork::valid_page_size(bytes_per_page))
                 }
                 Self::LogicalReads | Self::PhysicalReads | Self::LogicalWrites => matches!(
                     unit,

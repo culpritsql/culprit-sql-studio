@@ -5,10 +5,9 @@ use culprit_model::{
     Error, ResetMarker, Result,
     derived_diagnosis::CollectedAnalysisLimit,
     native_counters::MeasurementValue,
-    runtime_measurement::{MAX_STATEMENT_METRICS, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit},
+    runtime_measurement::{RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit},
     workload::{QueryStat, Spread},
 };
-use std::collections::BTreeSet;
 
 #[cfg(test)]
 mod tests;
@@ -78,16 +77,15 @@ impl StatementQueryMetrics {
             .distributions
             .iter()
             .find(|distribution| distribution.statistics.key == RuntimeMetricKey::Duration)
-            .filter(|distribution| same_reset(&sample.reset, &distribution.reset))
-            .map(|distribution| {
-                let mut statistics = distribution.statistics.clone();
-                if !same_reset(&sample.reset, &distribution.extrema_reset) {
-                    statistics.minimum = None;
-                    statistics.maximum = None;
-                }
-                statistics
-            });
-        Self::from_counters(&sample.totals, distribution.as_ref())
+            .filter(|distribution| same_reset(&sample.reset, &distribution.reset));
+        let mut metrics = Self::project(&sample.totals, distribution.map(|entry| &entry.statistics));
+        if let (Some(metrics), Some(entry)) = (&mut metrics, distribution)
+            && !same_reset(&sample.reset, &entry.extrema_reset)
+        {
+            metrics.min_time_ms = None;
+            metrics.max_time_ms = None;
+        }
+        Ok(metrics)
     }
 
     /// Project numeric values whose native population the caller has already qualified. A supplied duration
@@ -97,30 +95,32 @@ impl StatementQueryMetrics {
         counters: &[StatementCounter],
         duration_distribution: Option<&RuntimeMetric>,
     ) -> Result<Option<Self>> {
-        let mut keys = BTreeSet::new();
-        if counters.len() > MAX_STATEMENT_METRICS
-            || counters.iter().any(|counter| !counter.is_valid() || !keys.insert(&counter.key))
+        if !super::valid_totals(counters)
             || duration_distribution
                 .is_some_and(|distribution| distribution.key != RuntimeMetricKey::Duration || !distribution.is_valid())
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
+        Ok(Self::project(counters, duration_distribution))
+    }
+
+    fn project(counters: &[StatementCounter], duration_distribution: Option<&RuntimeMetric>) -> Option<Self> {
         let total = |key: RuntimeMetricKey| counters.iter().find(|counter| counter.key == key);
-        let Some(executions) = total(RuntimeMetricKey::Executions).and_then(count) else { return Ok(None) };
-        let Some(total_time_ms) = total(RuntimeMetricKey::Duration).and_then(milliseconds) else { return Ok(None) };
+        let executions = total(RuntimeMetricKey::Executions).and_then(count)?;
+        let total_time_ms = total(RuntimeMetricKey::Duration).and_then(milliseconds)?;
         if executions == 0.0 && total_time_ms != 0.0 {
-            return Ok(None);
+            return None;
         }
         let mean_time_ms = if executions == 0.0 { 0.0 } else { total_time_ms / executions };
         if !mean_time_ms.is_finite() {
-            return Ok(None);
+            return None;
         }
         let extremum = |value: Option<&MeasurementValue>| {
             duration_distribution.and_then(|distribution| {
                 value.and_then(MeasurementValue::exact_real).and_then(|value| distribution.unit.milliseconds(value))
             })
         };
-        Ok(Some(Self {
+        Some(Self {
             executions,
             total_time_ms,
             mean_time_ms,
@@ -133,7 +133,7 @@ impl StatementQueryMetrics {
             rows: total(RuntimeMetricKey::Rows).and_then(count),
             logical_reads: total(RuntimeMetricKey::LogicalReads).and_then(reads),
             physical_reads: total(RuntimeMetricKey::PhysicalReads).and_then(reads),
-        }))
+        })
     }
 
     /// Assemble the shared QueryStat shape once. The caller remains responsible for the exact original identity

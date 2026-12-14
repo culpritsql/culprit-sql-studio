@@ -318,16 +318,23 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
             total: MeasurementValue::count(count),
         });
     }
-    let native = culprit_core::native_spec(crate::fixture_admission::fixture_engine(engine_ids::YUGABYTE));
-    assert!(native.statement_retries("foreign-statement-source", sample).is_none());
+    let native_engine = crate::fixture_admission::fixture_engine(engine_ids::YUGABYTE);
+    let retry_data = |engine, source: &str, sample: &culprit_protocol::StatementCounterSample| {
+        let source = culprit_protocol::ObservedSourceId::new(source);
+        let key = sample.key().unwrap();
+        let envelope = culprit_protocol::ObservedSample { source: &source, key: &key, window: None, identity: None };
+        let point = culprit_protocol::StatementPoint::bind(envelope, sample.scope, sample).unwrap();
+        culprit_core::native_spec(engine).statement_retries(&point)
+    };
+    assert!(retry_data(native_engine, "foreign-statement-source", sample).is_none());
     for engine in
         culprit_portable_roster::builtin_roster().engines().filter(|engine| engine.id() != engine_ids::YUGABYTE)
     {
-        assert!(culprit_core::native_spec(engine).statement_retries(&native_source, sample).is_none());
+        assert!(retry_data(engine, &native_source, sample).is_none());
     }
     let mut foreign = sample.as_ref().clone();
     foreign.identity.qualifiers.insert("node".into(), "fedcba9876543210fedcba9876543210".into());
-    assert!(native.statement_retries(&native_source, &foreign).is_none());
+    assert!(retry_data(native_engine, &native_source, &foreign).is_none());
     let mut mixed = sample.as_ref().clone();
     mixed.totals.retain(|c| !matches!(&c.key, RuntimeMetricKey::Native(k) if k == "ysql.total_retries"));
     for counter in &mut mixed.totals {
@@ -338,7 +345,7 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
             counter.total = MeasurementValue::count(9_007_199_254_740_993);
         }
     }
-    let (counts, metrics) = native.statement_retries(&native_source, &mixed).unwrap();
+    let (counts, metrics) = retry_data(native_engine, &native_source, &mixed).unwrap();
     assert_eq!(metrics.len(), 1);
     assert_eq!(
         (counts.total, counts.conflicts, counts.read_restarts),
