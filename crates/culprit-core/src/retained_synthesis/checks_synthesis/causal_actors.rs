@@ -49,14 +49,12 @@ pub(super) fn blocking(
                     id: holder.session.id.clone(),
                     generation: Some(holder.session.generation.clone()),
                 };
-                let mut held = actor(
-                    reference.clone(),
+                DerivedIncidentQuery::actor(
+                    vec![reference.clone(), observed(frame, gate)?.1.clone()],
                     DerivedQueryIdentity::NativeWaitOwner(owner),
                     DerivedCausalRoleKind::NativeGrantedRelationLockHolder,
                     actors.context(point, reference)?,
-                )?;
-                held.evidence.push(observed(frame, gate)?.1.clone());
-                held
+                )?
             }
             Participant::Owner { owner, waiter, context } => {
                 let caller = if let Some(key) = context {
@@ -65,8 +63,8 @@ pub(super) fn blocking(
                 } else {
                     None
                 };
-                actor(
-                    observed(frame, waiter)?.1.clone(),
+                DerivedIncidentQuery::actor(
+                    vec![observed(frame, waiter)?.1.clone()],
                     DerivedQueryIdentity::NativeWaitOwner(owner.clone()),
                     DerivedCausalRoleKind::NativeBlockingOwner,
                     caller,
@@ -102,20 +100,4 @@ fn observed<'a>(
 ) -> Result<(&'a ActivityObservation, &'a DiagnosticEvidenceRef)> {
     let row = frame.row(key).ok_or_else(|| locate_error!(invalid()))?;
     Ok((row.observation, row.reference.ok_or_else(|| locate_error!(invalid()))?))
-}
-
-pub(super) fn actor(
-    reference: DiagnosticEvidenceRef,
-    identity: DerivedQueryIdentity,
-    kind: DerivedCausalRoleKind,
-    caller: Option<DerivedCaller>,
-) -> Result<DerivedIncidentQuery> {
-    let query = DerivedIncidentQuery {
-        causal_role: Some(DerivedCausalRole::new(kind)),
-        identity: Some(identity),
-        sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        caller,
-        evidence: vec![reference],
-    };
-    query.is_valid().then_some(query).ok_or_else(|| locate_error!(invalid()))
 }

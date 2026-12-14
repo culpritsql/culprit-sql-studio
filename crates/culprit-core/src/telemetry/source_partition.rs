@@ -1,13 +1,13 @@
 //! A source declares whether facts belong to its target or one connected native compute member. Routing intent,
 //! replica role and observation clocks never supply member identity or a native process/counter generation.
 use super::{
-    ActivityCaptureHeader, CollectionDescription, FocusedSnapshotHeader, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryCollection,
+    CollectionDescription, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, TelemetryCollection,
 };
 use culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
+use culprit_protocol::CollectionTarget;
 use culprit_protocol::connection_control::COLLECTOR_CONNECTION_SOURCE;
 use culprit_protocol::source_observation::SampleScope;
-use culprit_protocol::{CollectionTarget, SourcePartition};
 
 impl CollectionDescription {
     /// A shared pool Operational snapshot needs its native authority even when no rows are read.
@@ -80,40 +80,11 @@ impl CollectionDescription {
             return super::state::local_resource_read(snapshot)
                 .is_some_and(|read| read.accepts_partition(&self.target, &self.partition));
         }
-        if let SourceObservation::Activity {
-            snapshot,
-            header: Some(ActivityCaptureHeader::SourceRead(header)),
-            scope,
-        } = &self.observation
-        {
-            return self.observation.covers_request()
-                && scope
-                    .as_ref()
-                    .is_some_and(|scope| scope.is_valid_activity_source_read_source(self, snapshot, header))
-                && header.execution.target == self.target
-                && header.execution.partition == self.partition
-                && header.execution.database_writable == snapshot.database_writable;
+        if let Some(valid) = self.observation.focused_partition(self) {
+            return valid;
         }
         if let Some(valid) = self.observation.snapshot_read_partition(&self.target, &self.partition) {
             return valid;
-        }
-        if let SourceObservation::Activity {
-            snapshot,
-            header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
-            ..
-        } = &self.observation
-        {
-            return self.observation.covers_request()
-                && result.is_valid_source(self, snapshot)
-                && matches!(&self.partition, SourcePartition::InstanceLocal { epoch, .. } if epoch == &snapshot.epoch);
-        }
-        if let SourceObservation::Snapshot {
-            snapshot,
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-            scope: None,
-        } = &self.observation
-        {
-            return self.observation.covers_request() && result.is_valid_source(self, snapshot);
         }
         if !self.partition.is_qualified()
             && self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)

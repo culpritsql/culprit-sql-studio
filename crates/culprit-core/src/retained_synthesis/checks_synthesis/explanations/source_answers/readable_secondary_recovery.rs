@@ -3,13 +3,9 @@ use super::AnswerCapture;
 use super::{Explanation, Result, TelemetryRecord, invalid};
 use crate::telemetry::ReadableSecondaryRecoveryAnswer;
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
-use culprit_model::derived_diagnosis::DerivedCausalRole;
 use culprit_model::derived_diagnosis::DerivedCausalRoleKind;
+use culprit_model::identity::FocusedRequestMembership;
 use culprit_model::locate_error;
-use culprit_model::{
-    identity::FocusedRequestMembership,
-    plan::{DefinitionPayload, PayloadUnavailable},
-};
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::secondary_recovery::RecoveryReaderRole;
 pub fn append(
@@ -44,16 +40,15 @@ pub fn append(
                 RecoveryReaderRole::GrantedRelationHolder => DerivedCausalRoleKind::NativeGrantedRelationLockHolder,
                 RecoveryReaderRole::NativeRedoBlocker => DerivedCausalRoleKind::NativeBlockingOwner,
             };
-            explanation.culprits.push(DerivedIncidentQuery {
-                causal_role: Some(DerivedCausalRole::new(role)),
-                identity: Some(DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session {
+            explanation.culprits.push(DerivedIncidentQuery::actor(
+                vec![reference.clone(), answer.basis.clone()],
+                DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session {
                     id: reader.session.id,
                     generation: Some(reader.session.generation),
-                })),
-                sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-                caller: None,
-                evidence: vec![reference.clone(), answer.basis.clone()],
-            });
+                }),
+                role,
+                None,
+            )?);
         }
         // It is the current request context, never the SQL that acquired a blocking lock or caused cancellation.
         if membership == FocusedRequestMembership::Observed {

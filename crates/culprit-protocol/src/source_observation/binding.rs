@@ -2,7 +2,7 @@
 //! not require a collector, a driver, or an owner-specific roster.
 use crate::{
     ActivitySnapshotDescription, DatasetFields, NativeReadContext, SampleHistoryHeader, SourcePartition,
-    SourceReadHeader, StateSnapshotDescription, TelemetryCollection,
+    StateSnapshotDescription, TelemetryCollection,
 };
 use culprit_model::{EngineId, Result, SourceState};
 
@@ -56,10 +56,11 @@ pub trait AcquisitionPolicy<S>: Sized {
 
 pub trait ActivityScope<Blocking> {
     fn is_valid_focused_blocking_scope(&self, snapshot: &ActivitySnapshotDescription, result: &Blocking) -> bool;
-    fn is_valid_activity_source_read_header(
+    fn is_valid_activity_source_read_header(&self, snapshot: &ActivitySnapshotDescription) -> bool;
+    fn accepts_activity_source(
         &self,
+        source: &impl crate::activity::ActivityFocusSource,
         snapshot: &ActivitySnapshotDescription,
-        header: &SourceReadHeader,
     ) -> bool;
 }
 

@@ -54,7 +54,7 @@ pub struct DiagnosticScope<Source> {
     /// A verified native generation, never a collector epoch or a fabricated uptime identity.
     pub native_epoch: Option<String>,
 }
-impl<Source: DiagnosticSource> DiagnosticScope<Source> {
+impl<Source> DiagnosticScope<Source> {
     /// The question retains its resource and generation even when its route changes.
     pub fn matches_participant<Row>(&self, focus: &crate::activity::ActivityRequestFocus<Row>) -> bool {
         self.source == focus.source
@@ -62,7 +62,8 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
             && self.partition == focus.partition
             && self.target.same_resource(&focus.target)
     }
-
+}
+impl<Source: DiagnosticSource> DiagnosticScope<Source> {
     pub fn is_valid(&self) -> bool {
         self.partition.is_valid_for(&self.target)
             && self.population.is_valid()

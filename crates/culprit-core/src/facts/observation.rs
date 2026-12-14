@@ -44,15 +44,15 @@ impl ActivityScope<ActivityBlockingFocusResult> for EngineFact {
             Self::Mssql(_) | Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
-    fn is_valid_activity_source_read_header(
+    fn is_valid_activity_source_read_header(&self, snapshot: &culprit_protocol::ActivitySnapshotDescription) -> bool {
+        self.metadata_lock_context().is_some_and(|context| context.is_valid_header(snapshot))
+    }
+    fn accepts_activity_source(
         &self,
+        source: &impl culprit_protocol::activity::ActivityFocusSource,
         snapshot: &culprit_protocol::ActivitySnapshotDescription,
-        header: &culprit_protocol::SourceReadHeader,
     ) -> bool {
-        match self {
-            Self::Mysql(fact) => fact.is_valid_activity_source_read_header(snapshot, header),
-            Self::Mssql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
+        self.metadata_lock_context().is_some_and(|context| context.is_valid_source(source, snapshot))
     }
 }
 impl SnapshotProof<SnapshotDataset> for EngineFact {

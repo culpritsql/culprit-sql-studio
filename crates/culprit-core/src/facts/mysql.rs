@@ -9,7 +9,7 @@ use culprit_mysql_knowledge::{
     source_question::MysqlQuestion,
 };
 
-use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext, SourceReadHeader};
+use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext};
 
 use crate::facts::{
     EngineFact,
@@ -27,20 +27,7 @@ pub type MysqlFact =
 /// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.
 pub(super) trait MysqlRecords: Sized {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
-    fn is_valid_activity_source_read_header(
-        &self,
-        snapshot: &ActivitySnapshotDescription,
-        _header: &SourceReadHeader,
-    ) -> bool;
-    fn is_valid_activity_source_read_source(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &ActivitySnapshotDescription,
-        _header: &SourceReadHeader,
-    ) -> bool;
-    fn accepts_activity_row(&self, row: &ActivityObservation) -> bool;
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
-    fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult>;
     fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus>;
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
     fn scope_database_writable(&self) -> Option<bool>;
@@ -84,36 +71,6 @@ impl MysqlRecords for MysqlFact {
         }
     }
 
-    fn is_valid_activity_source_read_header(
-        &self,
-        snapshot: &ActivitySnapshotDescription,
-        _header: &SourceReadHeader,
-    ) -> bool {
-        match self {
-            Self::MetadataLockContextScope(desc) => desc.is_valid_header(snapshot),
-            _ => false,
-        }
-    }
-
-    fn is_valid_activity_source_read_source(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &ActivitySnapshotDescription,
-        _header: &SourceReadHeader,
-    ) -> bool {
-        match self {
-            Self::MetadataLockContextScope(desc) => desc.is_valid_source(source, snapshot),
-            _ => false,
-        }
-    }
-
-    fn accepts_activity_row(&self, row: &ActivityObservation) -> bool {
-        match self {
-            Self::MetadataLockContextScope(desc) => desc.accepts_row(row),
-            _ => false,
-        }
-    }
-
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
         let dataset = match self {
             Self::MysqlEventsScope { .. } => SnapshotDataset::Jobs,
@@ -126,12 +83,8 @@ impl MysqlRecords for MysqlFact {
         TelemetryCollection::Snapshot(dataset)
     }
 
-    fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult> {
-        self.metadata_lock_context().map(|context| &context.request)
-    }
-
     fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
-        self.activity_blocking_result().map(|result| &result.focus)
+        self.metadata_lock_context().map(|context| &context.request.focus)
     }
 
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
