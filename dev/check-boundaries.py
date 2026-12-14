@@ -1432,6 +1432,43 @@ def module_imports(syntax):
             yield alias, parts
 
 
+def streamed_dataset_bindings(engine, family, host, native_imports, syntax, knowledge):
+    """Match the physical reader's selector to the import that admits and describes each page."""
+    name = f"{family.capitalize()}Read"
+    selector = native_imports.get(name, ())
+    if (len(selector) < 3 or selector[0] != f"culprit_{engine}_knowledge" or selector[-1] != name
+            or dict(module_imports(host)).get(name) != (f"culprit_{engine}", *selector[1:])):
+        return {}
+    admit = "bind_catalog_capture" if family == "catalog" else "admit"
+    binder = f"{family}_dataset"
+    if (not re.search(rf"\bplain_snapshot\(\s*{binder}\(read\)\s*\)", rust_function_body(host, admit))
+            or not re.search(rf"\bdataset:\s*{binder}\(header\.read\)", rust_function_body(host, "description"))):
+        return {}
+    declaration = syntax(knowledge.joinpath(*selector[1:-1]).with_suffix(".rs"))
+    owner = re.search(rf"\bimpl {name}\s*\{{", declaration)
+    if not owner:
+        return {}
+    end = after_balanced(declaration, owner.end(), BRACES, "{")
+    methods = declaration[owner.end():end - 1]
+    projection = rust_function_body(host, binder)
+    if family == "catalog":
+        if not re.fullmatch(rf"\s*read\.dataset\(NativeDataset::{engine.capitalize()}\(\w+::IndexOperations\)\)\s*",
+                            projection):
+            return {}
+        variants = {}
+        add_dataset_arms(variants, rust_function_body(methods, "dataset"), "")
+        return variants
+    # The cache maps exactly one read to the shared namespace. The other datasets are native.
+    shared = re.fullmatch(
+        r"\s*match read\.native_dataset\(\)\s*\{\s*Some\(native\)\s*=>\s*"
+        rf"SnapshotDataset::Native\(NativeDataset::{engine.capitalize()}\(native\)\),\s*"
+        r"None\s*=>\s*SnapshotDataset::(\w+),?\s*\}\s*", projection,
+    )
+    mapping = re.fullmatch(r"\s*match self\s*\{([^{}]*)\}\s*", rust_function_body(methods, "native_dataset"))
+    selectors = re.findall(r"\bSelf::(\w+)\s*=>\s*None\s*,", mapping[1]) if mapping else []
+    return {selectors[0]: {shared[1]}} if shared and len(selectors) == 1 else {}
+
+
 def installed_streamed_datasets(root, engine, rust, family):
     """Trace installed paged selectors to each native reader and its original dataset binding."""
     routes = root / "crates/engines" / engine / "provider/src/telemetry"
@@ -1483,8 +1520,9 @@ def installed_streamed_datasets(root, engine, rust, family):
     if not declaration or declaration[0] != f"culprit_{engine}_knowledge" or declaration[-1] != f"{kind}Capture":
         return set()
     owner = declaration[:-1]
-    capture = routes.parents[2].joinpath("knowledge/src", *owner[1:])
-    bindings = native_dataset_bindings(syntax(host), recipes)
+    knowledge = routes.parents[2] / "knowledge/src"
+    capture = knowledge.joinpath(*owner[1:])
+    bindings = streamed_dataset_bindings(engine, family, syntax(host), imports, syntax, knowledge)
     datasets = set()
     for selector, path in re.findall(rf"\b{kind}Read::(\w+)\s*=>\s*reader!\((\w+(?:::\w+)?)\)", native):
         if selector not in registered:
