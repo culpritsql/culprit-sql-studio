@@ -134,7 +134,7 @@ impl<'a> IndexCatalogRows<'a> {
 /// to add one, with no SQL, names it [`write_cost_of`]'s way: "this index" is said only beside the SQL that creates it.
 #[cfg(test)]
 pub(crate) fn write_cost(snapshot: &Snapshot, schema: &str, table: &str) -> Option<String> {
-    write_cost_of(snapshot, schema, table, &t!("common.write_cost.this_index"))
+    write_cost_of(snapshot, schema, table, &culprit_model::t!("common.write_cost.this_index"))
 }
 
 /// [`write_cost`], with the index named as the fix names it: "this index" beside SQL that creates it, "any index you
