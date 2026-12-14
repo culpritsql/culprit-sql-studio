@@ -3,16 +3,14 @@
 use crate::telemetry::NativeDataset;
 
 use culprit_mssql::{
-    plan_cache::memory::CacheEntryMemoryFocus,
-    request_work::page_waits::capture::ActivityRequestSelector,
-    resources::{performance::database_performance_candidate, pool::settings::MSSQL_POOL_SETTINGS_SOURCE},
+    plan_cache::memory::CacheEntryMemoryFocus, request_work::page_waits::capture::ActivityRequestSelector,
+    resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
 };
 
 use culprit_mssql_portable::reports::{columnstore::MssqlColumnstoreTarget, full_text::MssqlFullTextPopulationTarget};
 
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
-use culprit_model::time::ObservationBounds;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{CollectionSubject, DiagnosticCaptureRef, NativeReadContext};
 
@@ -42,18 +40,6 @@ pub(crate) trait MssqlCaptureFact {
         snapshot: &StateSnapshotDescription,
         subject: &CollectionSubject,
         input: Option<&SnapshotInput>,
-    ) -> bool;
-    fn accepts_retained_operational_row(&self, snapshot: &StateSnapshotDescription, row: &crate::Observation) -> bool;
-    fn accepts_scoped_operational_row(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        row: &crate::Observation,
-    ) -> culprit_model::error::Result<Option<bool>>;
-    fn fits_focused_request_memory_source(
-        &self,
-        source: &CollectionDescription,
-        result: &ActivityRequestMemoryFocusResult,
     ) -> bool;
     fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
@@ -106,92 +92,6 @@ impl MssqlCaptureFact for MssqlFact {
             }
             Some(SnapshotInput::Source(selected)) => self.matches_source_selection(Some(selected)),
             None => self.matches_source_selection(None),
-        }
-    }
-
-    fn accepts_retained_operational_row(&self, snapshot: &StateSnapshotDescription, row: &crate::Observation) -> bool {
-        match self {
-            Self::MssqlPoolCurrentScope { authority } if authority.native.is_some() => {
-                authority.operational_population(snapshot).is_some_and(|population| population.accepts(row))
-            }
-            _ => true,
-        }
-    }
-
-    fn accepts_scoped_operational_row(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        row: &crate::Observation,
-    ) -> culprit_model::error::Result<Option<bool>> {
-        use crate::ObservationBody;
-        match self {
-            Self::FocusedRequestMemoryScope { result } => Ok(Some(
-                row.body.engine_fact().is_some_and(|fact| fact.fits_focused_request_memory_source(source, result)),
-            )),
-            Self::MssqlPoolCurrentScope { authority } => {
-                if authority.native.is_some() {
-                    Ok(Some(
-                        authority.operational_population(snapshot).is_some_and(|population| population.accepts(row)),
-                    ))
-                } else {
-                    Ok(Some(false))
-                }
-            }
-            Self::MssqlAgentJobsScope { metadata } => Ok(Some(agent_accepts_row(metadata, snapshot, row))),
-            Self::PageTaskHoldersScope { .. } | Self::PageWaitWritersScope { .. } => {
-                let ObservationBody::Engine(EngineFact::Mssql(point)) = &row.body else { return Ok(Some(false)) };
-                Ok(Some(self.page_followup(&source.snapshot_read_context()?, Some(point)).is_some()))
-            }
-            Self::BackupHistoryScope { .. }
-            | Self::TableMemoryScope { .. }
-            | Self::ColumnstoreRowgroupsScope { .. }
-            | Self::FullTextPopulationsScope { .. } => Ok(Some(matches!(
-                &row.body, ObservationBody::Engine(EngineFact::Mssql(point))
-                if source.selected_mssql_read().is_ok_and(|read| read.contains(point))
-            ))),
-            Self::DatabasePerformanceCountersScope { .. } => match &row.body {
-                ObservationBody::CounterSet(sample) if database_performance_candidate(sample) => {
-                    Ok(Some(database_performance_sample_fits_source(sample, source)))
-                }
-                _ => Ok(Some(false)),
-            },
-            Self::SuspectPagesScope { .. } => Ok(Some(false)),
-            Self::FocusedPageWaitScope { result } => match &row.body {
-                ObservationBody::Engine(EngineFact::Mssql(Self::PageWait(page))) => Ok(Some(
-                    crate::telemetry::page_wait_fits_source(page, source)
-                        && result.focus.matches_capture_scope(source)
-                        && result.accepts_observation(page),
-                )),
-                _ => Ok(None),
-            },
-            Self::CacheEntryMemoryScope { focus } => match &row.body {
-                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlCacheEntryMemory(entry))) => Ok(Some(
-                    ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
-                        .is_some_and(|bounds| bounds.contains(&entry.observed_at))
-                        && focus.accepts_entry(entry),
-                )),
-                _ => Ok(Some(false)),
-            },
-            Self::FocusedCompilationAdmissionScope { result } => {
-                Ok(Some(result.focus.matches_capture_scope(source) && result.accepts_observation(row)))
-            }
-            _ => Ok(None),
-        }
-    }
-
-    fn fits_focused_request_memory_source(
-        &self,
-        source: &CollectionDescription,
-        result: &ActivityRequestMemoryFocusResult,
-    ) -> bool {
-        match self {
-            Self::ExecutionGrant(row) => {
-                result.focus.matches_capture_scope(source)
-                    && result.accepts_observation(row)
-                    && crate::telemetry::request_grant_fits_source(row, source)
-            }
-            _ => false,
         }
     }
 

@@ -1,6 +1,5 @@
 //! Bind SQL Server Agent's declaration to the original host snapshot or retained row.
 use crate::telemetry::{CollectionDescription, SourceObservation, StateSnapshotDescription};
-use culprit_model::ObservationBounds;
 use culprit_mssql::agent_jobs::AgentRowRef;
 use culprit_mssql::agent_jobs::MssqlAgentJobsMetadata;
 use culprit_mssql::agent_jobs::incidents::AgentOriginal;
@@ -25,17 +24,6 @@ pub(crate) fn agent_metadata_matches_source(
     snapshot: &StateSnapshotDescription,
 ) -> bool {
     super::super::scheduler_original(source, snapshot).and_then(|header| metadata.original(header)).is_some()
-}
-
-pub(crate) fn agent_accepts_row(
-    metadata: &MssqlAgentJobsMetadata,
-    snapshot: &StateSnapshotDescription,
-    row: &crate::Observation,
-) -> bool {
-    row.is_valid()
-        && ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until).is_some_and(|bounds| {
-            row.body.mssql_agent_row().is_some_and(|point| point.fits(metadata, &row.source, &bounds))
-        })
 }
 
 impl crate::ObservationBody {

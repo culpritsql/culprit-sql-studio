@@ -229,7 +229,7 @@ pub use jobs::{
     TimescaleJobsSnapshot, bind_event_acquisition, check_mysql_event_wire_size,
 };
 pub(crate) use jobs::{
-    agent_accepts_row, agent_metadata_matches_source, timescale_metadata_accepts, timescale_metadata_matches_snapshot,
+    agent_metadata_matches_source, timescale_metadata_accepts, timescale_metadata_matches_snapshot,
     timescale_metadata_matches_source,
 };
 pub(crate) use maintenance_progress::maintenance_matches_waiter;

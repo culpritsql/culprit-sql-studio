@@ -11,8 +11,9 @@ use crate::{
 };
 use culprit_model::{Result, SourceContinuity};
 use culprit_protocol::{
-    CollectionTarget, DatasetFields, SourcePartition, StateSnapshotDescription,
+    DatasetFields, StateSnapshotDescription,
     activity::{ActivityLock, RequestPoint, RequestSession},
+    source_observation::CollectionSource,
 };
 
 pub enum SelectedRead<'a> {
@@ -26,18 +27,16 @@ impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<Request
     pub fn selected_read<'a, D: From<MssqlDataset> + PartialEq>(
         &'a self,
         snapshot: &'a StateSnapshotDescription<DatasetFields<D>>,
-        target: &CollectionTarget,
-        partition: &SourcePartition,
-        source: &str,
-        continuity: &SourceContinuity,
+        source: &impl CollectionSource,
     ) -> Result<SelectedRead<'a>> {
         let [coverage] = snapshot.sources.as_slice() else { return invalid() };
-        if coverage.source != source
-            || *continuity != SourceContinuity::Unverified
+        if coverage.source != source.source_name()
+            || *source.continuity() != SourceContinuity::Unverified
             || !self.snapshot_scope_covers_request(snapshot)
         {
             return invalid();
         }
+        let (target, partition) = source.target_partition();
         let context = snapshot.read_context(target, partition, self.scope_database_writable());
         match self {
             Self::BackupHistoryScope { scope, .. } => {

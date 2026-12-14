@@ -4,6 +4,10 @@ use culprit_protocol::ObservedSample;
 use std::collections::BTreeSet;
 
 pub trait SnapshotSample {
+    type NativeFact;
+
+    /// A native sample and its envelope must always come from the same observation.
+    fn native_fact(&self) -> Option<&Self::NativeFact>;
     fn sample_identity(&self) -> ObservedSample<'_>;
     fn is_valid(&self) -> bool;
 }

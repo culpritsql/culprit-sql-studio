@@ -272,21 +272,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
             })?;
         }
         (SourceObservation::Snapshot { snapshot, header: None, scope: Some(scope) }, _) => {
-            match scope.accepts_scoped_operational_row(source, snapshot, row)? {
-                Some(valid) => {
-                    require_rule(valid, || {
-                        locate_error!(invalid_page(), "telemetry.export.scoped_operational_row_matches")
-                    })?;
-                }
-                None => {
-                    require_rule(!source.requires_operational_scope(), || {
-                        locate_error!(invalid_page(), "telemetry.export.scoped_operational_fallback_excludes_pool")
-                    })?;
-                    require_rule(unscoped_operational_row_fits(row, source)?, || {
-                        locate_error!(invalid_page(), "telemetry.export.scoped_operational_fallback_matches")
-                    })?;
-                }
-            }
+            validate_scoped_operational(source, snapshot, scope, row)?;
         }
         (SourceObservation::Snapshot { header: Some(_), scope: Some(_), .. }, _)
         | (SourceObservation::PagedSnapshot { scope: Some(_), .. }, _) => {
@@ -318,3 +304,27 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
 
 #[cfg(test)]
 mod tests;
+
+/// A retained operational population has the same typed scope as the live export.
+/// Population counts and native row keys do not establish which payload was measured.
+pub(super) fn validate_scoped_operational(
+    source: &CollectionDescription,
+    snapshot: &StateSnapshotDescription,
+    scope: &crate::facts::EngineFact,
+    row: &Observation,
+) -> Result<()> {
+    match scope.accepts_scoped_operational_row(source, snapshot, row)? {
+        Some(valid) => {
+            require_rule(valid, || locate_error!(invalid_page(), "telemetry.export.scoped_operational_row_matches"))?;
+        }
+        None => {
+            require_rule(!source.requires_operational_scope(), || {
+                locate_error!(invalid_page(), "telemetry.export.scoped_operational_fallback_excludes_pool")
+            })?;
+            require_rule(unscoped_operational_row_fits(row, source)?, || {
+                locate_error!(invalid_page(), "telemetry.export.scoped_operational_fallback_matches")
+            })?;
+        }
+    }
+    Ok(())
+}
