@@ -19,6 +19,60 @@ mod retained_plan_tests;
 #[cfg(test)]
 mod variant_tests;
 
+/// The installed fact owns its native identity and how its body may be shared.
+/// The record owns the source-qualified key and version of that exact body.
+pub trait VersionedDefinition: Serialize {
+    fn key(&self) -> Result<String>;
+    fn is_valid(&self) -> bool;
+    fn redact(&mut self, profile: &culprit_model::Profile) -> Result<()>;
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct ObjectDefinitionRecord<Fact> {
+    pub source: String,
+    pub key: String,
+    /// Hash of the typed definition, including its native generation and properties.
+    pub version: String,
+    pub fact: Fact,
+}
+
+impl<Fact: VersionedDefinition> ObjectDefinitionRecord<Fact> {
+    pub fn new(source: String, fact: Fact) -> Result<Self> {
+        let (key, version) = Self::identity(&source, &fact)?;
+        Ok(Self { source, key, version, fact })
+    }
+
+    fn identity(source: &str, fact: &Fact) -> Result<(String, String)> {
+        if !culprit_model::ids::valid_evidence_key(source) || !fact.is_valid() {
+            return Err(crate::invalid_page());
+        }
+        let key = fact.key()?;
+        if !valid_digest(&key) {
+            return Err(crate::invalid_page());
+        }
+        Ok((key, crate::capture_digest(fact)?))
+    }
+
+    pub fn is_valid(&self) -> bool {
+        valid_digest(&self.key)
+            && valid_digest(&self.version)
+            && Self::identity(&self.source, &self.fact)
+                .is_ok_and(|(key, version)| key == self.key && version == self.version)
+    }
+
+    /// The caller owns the row and discards it on failure. Verify the original
+    /// identity before redaction, then seal the version of the disclosed payload.
+    pub fn normalize_for_export(&mut self, profile: &culprit_model::Profile) -> Result<()> {
+        if !self.is_valid() {
+            return Err(crate::invalid_page());
+        }
+        self.fact.redact(profile)?;
+        (self.key, self.version) = Self::identity(&self.source, &self.fact)?;
+        Ok(())
+    }
+}
+
 /// The source owns its focus and epoch. It must reject unqualified partitions
 /// before deriving an identity, even when the expected row is unavailable.
 pub trait DefinitionSource {

@@ -1,13 +1,13 @@
 //! Versioned native catalog facts are definitions, independent of counters and rendered messages.
 #[cfg(test)]
-export_bindings!(ObjectDefinitionFact, ObjectDefinitionRecord,);
+export_bindings!(ObjectDefinitionFact);
 
 use super::{CollectionDescription, Deserialize, Result, Serialize, SnapshotDataset, TS, invalid_page, require_rule};
-use crate::telemetry::valid_key;
-use culprit_model::{error_detail::CollectionStop, locate_error, valid_digest};
+use culprit_model::{error_detail::CollectionStop, locate_error};
 #[cfg(test)]
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
-use culprit_protocol::query_definitions::{NativeRetainedPlan, QueryDefinition};
+use culprit_protocol::query_definitions::{NativeRetainedPlan, QueryDefinition, VersionedDefinition};
+pub type ObjectDefinitionRecord = culprit_protocol::query_definitions::ObjectDefinitionRecord<ObjectDefinitionFact>;
 mod mssql;
 pub(in crate::telemetry) use super::primitives::valid_local_time as local_time;
 
@@ -49,8 +49,8 @@ pub(crate) enum BoundPlan<'a> {
     Unsupported,
 }
 
-impl ObjectDefinitionFact {
-    pub fn key(&self) -> Result<String> {
+impl VersionedDefinition for ObjectDefinitionFact {
+    fn key(&self) -> Result<String> {
         match self {
             Self::NativeCatalog(catalog) => catalog.key(),
             Self::RetainedPlan(plan) => Ok(plan.definition.id.clone()),
@@ -58,7 +58,7 @@ impl ObjectDefinitionFact {
             Self::Engine(fact) => fact.definition_key(),
         }
     }
-    pub fn is_valid(&self) -> bool {
+    fn is_valid(&self) -> bool {
         match self {
             Self::NativeCatalog(catalog) => catalog.is_valid(),
             Self::RetainedPlan(plan) => plan.is_valid(),
@@ -85,24 +85,16 @@ impl ObjectDefinitionFact {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-pub struct ObjectDefinitionRecord {
-    pub source: String,
-    pub key: String,
-    /// Hash of the typed definition, including its native generation and properties.
-    pub version: String,
-    pub fact: ObjectDefinitionFact,
-}
-impl ObjectDefinitionRecord {
+impl<'a> BoundPlan<'a> {
     /// Live pages and reopened snapshots authenticate the same source, catalog family and plan.
-    pub(crate) fn bind_source(&self, source: &CollectionDescription) -> Result<BoundPlan<'_>> {
+    pub(crate) fn bind(definition: &'a ObjectDefinitionRecord, source: &CollectionDescription) -> Result<Self> {
         require_rule(
             source
                 .observation
-                .accepts_snapshot_record(culprit_protocol::TelemetryStream::ObjectDefinitions, &self.source),
+                .accepts_snapshot_record(culprit_protocol::TelemetryStream::ObjectDefinitions, &definition.source),
             || locate_error!(invalid_page(), "telemetry.export.object_stream_and_source_match"),
         )?;
-        match &self.fact {
+        match &definition.fact {
             ObjectDefinitionFact::Statement(statement) => {
                 require_rule(statement.matches_source(source)?, || {
                     locate_error!(invalid_page(), "telemetry.export.object_statement_matches_source")
@@ -117,7 +109,7 @@ impl ObjectDefinitionRecord {
                 Ok(BoundPlan::Retained(plan))
             }
             ObjectDefinitionFact::Engine(fact) => {
-                let statement = self
+                let statement = definition
                     .fact
                     .stored_mssql_statement(source)
                     .map(|statement| statement.map_or(BoundPlan::Unsupported, BoundPlan::Statement))
@@ -127,42 +119,6 @@ impl ObjectDefinitionRecord {
             }
             ObjectDefinitionFact::NativeCatalog(_) => Ok(BoundPlan::Unsupported),
         }
-    }
-
-    /// The caller owns the row and discards it on failure. Verify the original
-    /// identity before redaction, then bind the version of the disclosed payload.
-    pub(super) fn normalize_for_export(&mut self, profile: &culprit_model::Profile) -> Result<()> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        self.fact.redact(profile)?;
-        (self.key, self.version) = Self::identity(&self.source, &self.fact)?;
-        Ok(())
-    }
-
-    pub fn new(source: String, fact: ObjectDefinitionFact) -> Result<Self> {
-        let (key, version) = Self::identity(&source, &fact)?;
-        Ok(Self { source, key, version, fact })
-    }
-
-    fn identity(source: &str, fact: &ObjectDefinitionFact) -> Result<(String, String)> {
-        if !valid_key(source) || !fact.is_valid() {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        let key = fact.key()?;
-        if !valid_digest(&key) {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        Ok((key, culprit_protocol::capture_digest(fact)?))
-    }
-
-    pub fn is_valid(&self) -> bool {
-        valid_key(&self.source)
-            && valid_digest(&self.key)
-            && valid_digest(&self.version)
-            && self.fact.is_valid()
-            && self.fact.key().is_ok_and(|key| key == self.key)
-            && culprit_model::Digest::json(&self.fact).is_ok_and(|digest| digest == self.version)
     }
 }
 

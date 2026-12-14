@@ -91,7 +91,7 @@ impl TelemetryRecord {
             }
             Self::Operational(row) => validate_operational(row, source)?,
             Self::ObjectDefinition(row) => {
-                row.bind_source(source)?;
+                super::catalog::BoundPlan::bind(row, source)?;
             }
             Self::WaitCounter(row) => {
                 require_rule(row.fits_source(source), || {
