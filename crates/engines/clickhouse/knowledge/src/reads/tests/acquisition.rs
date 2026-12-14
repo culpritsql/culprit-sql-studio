@@ -132,7 +132,7 @@ fn a_new_database_incarnation_invalidates_both_capture_and_final_verification() 
     let mut during = operational_reader(Script::new(baseline_queries(replacement.clone())));
     let error = complete(during.observe()).err().expect("database was replaced");
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-    assert!(complete(during.verify(&SourcePartition::Target)).is_err());
+    assert!(complete(during.verify()).is_err());
     assert_eq!(during.query_count(), 3);
 
     for (final_owner, valid) in [(replacement, false), (fixture(), true)] {
@@ -143,8 +143,8 @@ fn a_new_database_incarnation_invalidates_both_capture_and_final_verification() 
         };
         assert_eq!(observation.target, CollectionTarget::Database(fixture().target("localhost", 8123)));
         assert_eq!(observation.sources.len(), scan_health_reads().len() + 1);
-        assert_eq!(complete(reader.verify(&observation.partition)).unwrap(), valid);
-        assert!(complete(reader.verify(&observation.partition)).is_err());
+        assert_eq!(complete(reader.verify()).unwrap(), valid);
+        assert!(complete(reader.verify()).is_err());
         assert!(complete(reader.observe()).is_err());
         assert_eq!(reader.query_count(), smallest_capture_budget().max_queries);
     }
@@ -176,8 +176,8 @@ fn final_activity_verification_cannot_drop_the_observed_node_or_restart_witness(
         .unwrap();
         let Capture::Activity(activity) = complete(reader.observe()).unwrap() else { panic!("activity") };
         assert!(activity.context().partition.is_qualified());
-        assert_eq!(complete(reader.verify(&SourcePartition::Target)).unwrap(), valid);
-        assert!(complete(reader.verify(&SourcePartition::Target)).is_err());
+        assert_eq!(complete(reader.verify()).unwrap(), valid);
+        assert!(complete(reader.verify()).is_err());
         assert_eq!(reader.query_count(), smallest_capture_budget().max_queries);
     }
 }
