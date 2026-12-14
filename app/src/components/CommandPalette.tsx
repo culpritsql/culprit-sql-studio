@@ -1,3 +1,4 @@
+import { queryLookup } from "../lib/report-workload";
 import { Activity, Archive, Bookmark, Camera, CircleArrowUp, CircleDot, Database, Gauge, GitCompareArrows, Languages, ListOrdered, Moon, Plus, RefreshCw, RotateCw, Skull, SquareTerminal, Sun, Table2, TextSearch } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { can, engineFacts } from "../lib/engines";
@@ -146,9 +147,12 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
         run: () => setState({ view: "schema", schemaTable: tableKey(table), palette: false }),
       }),
     );
-    report?.snapshot.workload?.queries.forEach((q) =>
-      list.push({ id: `q:${q.id}`, section: t("ui.palette.section.queries"), title: q.text.replace(/\s+/g, " ").slice(0, 120), hint: t("ui.palette.query", { id: q.id }), icon: icon(<TextSearch size={13} />), run: () => setState({ view: "queries", query: q.id, palette: false }) }),
-    );
+    const queries = report?.snapshot.workload?.queries;
+    const byId = queryLookup(queries);
+    queries?.forEach((q) => {
+      if (!byId(q.id)) return;
+      list.push({ id: `q:${q.id}`, section: t("ui.palette.section.queries"), title: q.text.replace(/\s+/g, " ").slice(0, 120), hint: t("ui.palette.query", { id: q.id }), icon: icon(<TextSearch size={13} />), run: () => setState({ view: "queries", query: q.id, palette: false }) });
+    });
     connections.forEach((c) =>
       list.push({ id: `c:${c.name}`, section: t("ui.palette.section.connections"), title: c.name, hint: c.display, icon: <EngineBadge engine={c.engine} environment={c.environment} product={c.last_report?.product} />, run: () => (close(), openConnection(c.name)) }),
     );

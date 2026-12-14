@@ -18,6 +18,7 @@ import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import type { PlanInsights } from "../gen/PlanInsights";
 import type { PlanDiff } from "../gen/PlanDiff";
 import type { QueryProgress } from "./query-progress";
+import { queryLookup } from "./report-workload";
 import type { Report } from "../gen/Report";
 import type { CheckInfo } from "../gen/CheckInfo";
 import type { SavedQuery } from "../gen/SavedQuery";
@@ -142,8 +143,10 @@ async function load(name: string): Promise<Report | null> {
   if (!entry) return null;
   const report = await entry[1]();
   const insights = (await insightsSample())[report.snapshot.connection] ?? {};
-  report.snapshot.workload?.queries.forEach((q) => {
-    if (q.plan && !q.plan.insights && insights[q.id]) q.plan.insights = insights[q.id];
+  const queries = report.snapshot.workload?.queries;
+  const byId = queryLookup(queries);
+  queries?.forEach((q) => {
+    if (q.plan && !q.plan.insights && byId(q.id) && insights[q.id]) q.plan.insights = insights[q.id];
   });
   return report;
 }
@@ -467,7 +470,8 @@ export async function demoApi(): Promise<Api> {
       // Answered as the engine does: its own refusal where it keeps no actual plans (from the engine facts).
       const engine = knownConnection(name)?.engine;
       if (engine && !can(engine, "last_actual_plan")) return Promise.reject(refusal(engine, "last_actual_plan"));
-      const plan = (await actualSample())?.last_actual[reportName(name)]?.[queryId];
+      const query = queryLookup(byConnection(name)?.snapshot.workload?.queries)(queryId);
+      const plan = query && (await actualSample())?.last_actual[reportName(name)]?.[query.id];
       return (
         plan ??
         Promise.reject({ code: "not_found", message: t("ui.demo_api.plan_not_cached"), hint: t("ui.demo_api.plan_not_cached_hint") })
@@ -500,7 +504,7 @@ export async function demoApi(): Promise<Api> {
       return idle;
     },
     queryPlan: async (name, queryId, planId) => {
-      const query = byConnection(name)?.snapshot.workload?.queries.find((q) => q.id === queryId);
+      const query = queryLookup(byConnection(name)?.snapshot.workload?.queries)(queryId);
       const history = query?.plan_history;
       if (planId && history?.captured_plan_id === planId && history.captured_plan) return history.captured_plan;
       if (planId && history?.kind === "cache") return unsupported();

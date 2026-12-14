@@ -1,6 +1,6 @@
 import { actionLabel, isActionable } from "../lib/findings";
 import { ArrowUpRight, Bot, Check, Copy, EyeOff, Flame, History, SquarePen } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SignalEvidence } from "./report-evidence";
 import { CachedGrantStatement } from "./engine-panels";
 import { FindingShareMenu, VerifyButton, VerifyResult, useVerify } from "../components/FindingShare";
@@ -14,7 +14,7 @@ import {
   stepShare,
 } from "@culpritsql/plan-viewer";
 import { PlanView } from "../components/PlanView";
-import type { QueryStat } from "../lib/report-workload";
+import { queryLookup, type QueryStat } from "../lib/report-workload";
 import type { Finding } from "../gen/Finding";
 import type { Plan } from "../gen/Plan";
 import type { PlanNode } from "../gen/PlanNode";
@@ -55,9 +55,10 @@ function severityLabel(severity: Finding["severity"]): string {
 
 export function FindingDetail({ report, finding }: { report: Report; finding: Finding }) {
   const dismissed = useStore((s) => !!s.dismissed[finding.id]);
-  const workload = report.snapshot.workload;
+  const rows = report.snapshot.workload?.queries;
+  const byId = useMemo(() => queryLookup(rows), [rows]);
   const queries = finding.queries
-    .map((ref) => ({ ref, query: workload?.queries.find((q) => q.id === ref.id) }))
+    .map((ref) => ({ ref, query: byId(ref.id) }))
     .filter((x): x is { ref: (typeof finding.queries)[number]; query: QueryStat } => !!x.query);
   const [showPlan, setShowPlan] = useState(false);
   const verify = useVerify(report, finding);

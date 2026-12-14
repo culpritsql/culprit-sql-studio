@@ -1,7 +1,7 @@
 import type { IndexNote } from "../gen/IndexNote";
 import type { IndexStat } from "../gen/IndexStat";
 import type { PlanIndexUse } from "../gen/PlanIndexUse";
-import type { QueryStat } from "./report-workload";
+import { queryLookup, type QueryStat } from "./report-workload";
 
 type CatalogIndex = Pick<IndexStat, "schema" | "table" | "name">;
 type RecordedIndex = Pick<PlanIndexUse, "schema" | "table" | "index">;
@@ -31,14 +31,9 @@ export function indexNotes(notes: readonly IndexNote[]): IndexLookup<IndexNote> 
 /** Only recorded uses can link an index to a query. Preserve their order and operators. */
 export function indexUsage(uses: readonly PlanIndexUse[] | undefined, queries: readonly QueryReference[] | undefined): IndexLookup<IndexUse> {
   if (!uses?.length || !queries?.length) return () => [];
-  // Even a peer without a retained plan makes a repeated id ambiguous.
-  const byId = new Map<string, QueryReference | null>();
-  for (const query of queries) {
-    if (!query.id.trim()) continue;
-    byId.set(query.id, byId.has(query.id) ? null : query);
-  }
+  const byId = queryLookup(queries);
   return byIndex(uses, (entry) => {
-    const query = byId.get(entry.query_id);
+    const query = byId(entry.query_id);
     return query ? { query, ops: entry.ops } : undefined;
   });
 }

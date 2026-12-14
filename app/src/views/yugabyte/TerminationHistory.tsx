@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { TerminationHistory } from "../../gen/TerminationHistory";
 import type { TerminationReason } from "../../gen/TerminationReason";
+import { queryLookup } from "../../lib/report-workload";
 import type { Report } from "../../gen/Report";
 import { when } from "../../lib/format";
 import { t } from "../../lib/i18n";
@@ -19,7 +20,7 @@ export function TerminationHistoryView({ history, report }: { history: Terminati
   const records = history.events.slice(0, 1000);
   const currentPage = Math.min(page, Math.max(0, Math.ceil(records.length / PAGE_SIZE) - 1));
   const events = records.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
-  const queries = new Set(report.snapshot.workload?.queries.map((q) => q.id));
+  const byId = queryLookup(report.snapshot.workload?.queries);
   return <section className="operational-card" aria-label={t("ui.termination_history.label")}>
     <h4>{t("ui.termination_history.title", { count: String(records.length) })}</h4>
     <p className="muted">{history.source.text}. {history.visibility.text}. {history.partial && t("ui.common.read_partial")}</p>
@@ -31,7 +32,7 @@ export function TerminationHistoryView({ history, report }: { history: Terminati
         <tbody>{events.map((event, i) => <tr key={i}>
           <td title={event.ended_at}>{when(event.ended_at).short}</td><td>{REASONS[event.reason]()}</td>
           <td className="mono" title={event.node ?? undefined}>{event.node?.slice(0, 8) ?? t("ui.common.unknown")}</td>
-          <td>{event.query_id ? queries.has(event.query_id) ? <button type="button" className="link mono" onClick={() => setState({ view: "queries", query: event.query_id! })}>{event.query_id}</button> : <span className="mono" title={t("ui.termination_history.query_outside")}>{event.query_id}</span> : t("ui.termination_history.unresolved")}</td>
+          <td>{event.query_id ? byId(event.query_id) ? <button type="button" className="link mono" onClick={() => setState({ view: "queries", query: event.query_id! })}>{event.query_id}</button> : <span className="mono" title={t("ui.termination_history.query_outside")}>{event.query_id}</span> : t("ui.termination_history.unresolved")}</td>
         </tr>)}</tbody></table></div>
       {records.length > PAGE_SIZE && <div className="actions">
         <button type="button" className="btn" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t("ui.termination_history.previous")}</button>

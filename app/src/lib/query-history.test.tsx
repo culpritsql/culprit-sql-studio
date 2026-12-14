@@ -6,8 +6,10 @@ import type { Report } from "../gen/Report";
 import type { Tile } from "../gen/Tile";
 import { partial } from "../test/fixtures";
 import { GROUP_A, POPULATIONS } from "../test/populations";
-import { StatisticsTile } from "../views/dashboard/Tiles";
+import { openQuery, StatisticsTile } from "../views/dashboard/Tiles";
 import { language, setLanguage, t } from "./i18n";
+import { getState, setState } from "./store";
+import { takePlanRead } from "./query-plan-reads";
 import { queryHistoryEmptyState } from "./query-history";
 
 function overview(): Report {
@@ -85,4 +87,31 @@ test("a group requirement needs a populated partitioned catalog and never replac
   report.snapshot.workload = partial<NonNullable<Report["snapshot"]["workload"]>>({ population: GROUP_A });
   expect(queryHistoryEmptyState(report)).toBeNull();
   expect(renderToStaticMarkup(<QueryHistoryEmpty report={report} />)).toBe("");
+});
+
+test("dashboard navigation requests a plan only for a unique nonblank query in the active report", () => {
+  const before = getState();
+  const planned = { id: "q", plans: [], plan_id: "one", plan: {} };
+  const unplanned = { id: "q", plans: [], plan: null };
+  const blank = { id: " ", plans: [] };
+  const unique = { id: "Q", plans: [], plan_id: "two" };
+  try {
+    for (const peers of [[planned, unplanned], [unplanned, planned]]) {
+      const report = partial<Report>({ snapshot: { id: "r", connection: "shop", workload: { queries: [...peers, blank, unique] } } });
+      setState({ view: "dashboard", query: null, report: { status: "ready", report, scanning: false, scanError: null } });
+      for (const id of ["q", " ", "unknown"]) {
+        openQuery(id, "plan");
+        expect(getState().view).toBe("dashboard");
+        expect(getState().query).toBeNull();
+        expect(takePlanRead(["shop", "r", id, "one", "plan"])).toBe(false);
+      }
+      openQuery("Q", "plan");
+      expect(getState().view).toBe("queries");
+      expect(getState().query).toBe("Q");
+      expect(takePlanRead(["shop", "r", "Q", "two", "plan"])).toBe(true);
+      expect(takePlanRead(["shop", "r", "Q", "two", "plan"])).toBe(false);
+    }
+  } finally {
+    setState(before);
+  }
 });
