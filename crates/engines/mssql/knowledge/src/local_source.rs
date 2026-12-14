@@ -93,7 +93,7 @@ impl Context {
     pub fn native_identity(&self) -> Result<NativeIdentity> {
         let identity = if self.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             NativeIdentity::new(self.activity.database.incarnation.as_ref().ok_or_else(invalid_data)?)
-                .qualified("kind", "azure-sql-logical-database")
+                .qualified("kind", crate::replica::LOGICAL_DATABASE)
                 .qualified("physical_database_guid", self.physical_database.as_ref().ok_or_else(invalid_data)?)
                 .qualified("replica_id", self.activity.replica_id.as_ref().ok_or_else(invalid_data)?)
                 .qualified("process_epoch", self.process.as_ref().ok_or_else(invalid_data)?.key()?)
@@ -157,9 +157,9 @@ impl Context {
             engine: culprit_mssql_portable::ID,
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new(self.activity.database.incarnation.as_ref()?)
-                .qualified("kind", "azure-sql-logical-database"),
+                .qualified("kind", crate::replica::LOGICAL_DATABASE),
             native: NativeIdentity::new(self.activity.replica_id.as_ref()?)
-                .qualified("kind", "azure-sql-hyperscale-replica"),
+                .qualified("kind", crate::replica::HYPERSCALE_REPLICA),
         };
         identity.is_valid().then_some(identity)
     }

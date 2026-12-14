@@ -237,8 +237,13 @@ impl IncidentFamily {
             (Self::MemoryFailures, _) => return Err(Issue::SharedOwnershipUnavailable),
             _ => return Err(Issue::DatabaseReadOwnerUnavailable),
         };
-        partition.diagnostic_member(target, |kind| {
-            kind == SharedResourceKind::Instance || self == Self::WorkerQueues && kind == SharedResourceKind::Node
+        partition.diagnostic_member(target, |kind| match kind {
+            SharedResourceKind::Instance => true,
+            SharedResourceKind::Node if self == Self::WorkerQueues => true,
+            SharedResourceKind::Node if self == Self::Cleanup => {
+                crate::replica::hyperscale_id(target, partition).is_some()
+            }
+            _ => false,
         })?;
         Ok(measurement)
     }

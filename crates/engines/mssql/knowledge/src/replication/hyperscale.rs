@@ -2,10 +2,9 @@
 use crate::authority::{native_guid, native_id};
 use culprit_model::{
     StateSourceCoverage,
-    identity::SharedResourceKind,
     time::{ObservationBounds, canonical_time},
 };
-use culprit_protocol::{NativeReadContext, SourcePartition};
+use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -28,15 +27,8 @@ impl MssqlReplicationScope {
         self.is_valid()
             && context.has_qualified_local_owner()
             && context.database_writable.is_some()
-            && context.target.engine() == culprit_mssql_portable::ID
-            && context.target.database().is_some()
-            && matches!(&context.partition,
-                SourcePartition::InstanceLocal { member: Some(member), .. }
-                    if member.kind == SharedResourceKind::Node
-                        && member.native.id.eq_ignore_ascii_case(&self.replica_id)
-                        && member.native.qualifiers.get("kind").map(String::as_str) == Some("azure-sql-hyperscale-replica")
-                        && member.namespace.qualifiers.get("kind").map(String::as_str) == Some("azure-sql-logical-database")
-                        && context.target.database().and_then(|database| database.incarnation.as_deref()) == Some(member.namespace.id.as_str()))
+            && crate::replica::hyperscale_id(&context.target, &context.partition)
+                .is_some_and(|id| id.eq_ignore_ascii_case(&self.replica_id))
     }
 
     /// Replica topology snapshots are partial views and never claim complete scope.
