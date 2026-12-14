@@ -1169,6 +1169,15 @@ resolves the snapshot and plan owners, then runs the current analysis. A saved p
 captured facts. Where prior local scans are available, `reports::rebase_on_scans_in` uses their
 retained counters to rebuild the timeline before analysis.
 
+[Timeline events](../crates/culprit-model/src/events/table.rs) store the original schema and
+table name as separate fields. A table named `b.c` in schema `a` and table `c` in schema `a.b`
+therefore retain distinct event IDs. A qualified reference must match both parts. An unqualified
+reference can name a candidate for query context. It cannot date an index. The
+[age calculation](../crates/culprit-checks/src/history/ages.rs) applies a table reset to that
+table alone and a database reset to all affected tables. Adding a foreign key leaves the ages of
+existing indexes unchanged. The [history tests](../crates/culprit-workspace/src/history/tests.rs)
+cover these distinctions through a saved timeline.
+
 ### Retained evidence and provenance
 
 `Report.snapshot` is the prepared view. `Report.evidence.input` retains the snapshot before pure preparation;
