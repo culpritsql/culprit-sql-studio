@@ -65,7 +65,18 @@ fn source_wording_requires_the_declared_workload_kind() {
     snapshot.workload.as_mut().unwrap().kind = None;
     assert_eq!(wait_source(&snapshot), WaitSource::Engine);
     snapshot.workload.as_mut().unwrap().kind = Some(WorkloadKind::IntervalHistory);
-    assert_eq!(wait_source(&snapshot), WaitSource::IntervalHistory);
-    snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
-    assert_eq!(wait_source(&snapshot), WaitSource::IntervalHistory);
+    let recorded = wait_source(&snapshot);
+    assert!(matches!(recorded, WaitSource::IntervalHistory(_)));
+    assert_eq!(recorded.label("server"), culprit_model::t!("provider.mssql.source.query_store"));
+}
+
+#[test]
+fn an_interval_kind_cannot_borrow_a_foreign_wait_store_label() {
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    let workload = snapshot.workload.as_mut().unwrap();
+    workload.kind = Some(WorkloadKind::IntervalHistory);
+    workload.source = "Query Store".into();
+    let recorded = wait_source(&snapshot);
+    assert_eq!(recorded, WaitSource::Engine);
+    assert_eq!(recorded.label("PostgreSQL"), "PostgreSQL");
 }

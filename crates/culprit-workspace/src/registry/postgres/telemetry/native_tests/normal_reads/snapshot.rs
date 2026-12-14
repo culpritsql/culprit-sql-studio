@@ -67,6 +67,12 @@ pub(super) async fn run() {
     );
 }
 
+#[derive(Debug)]
+enum ChildCommand {
+    Create,
+    Drop,
+}
+
 struct SnapshotDatabase {
     base: ConnectionSpec,
     database: String,
@@ -113,8 +119,7 @@ impl SnapshotDatabase {
             .await?,
         );
         self.acquiring = false;
-        self.admin.as_mut().unwrap().execute(&format!("CREATE DATABASE {}", quote_ident(&self.database))).await?;
-        self.created = true;
+        self.control_child(ChildCommand::Create).await?;
         let mut selected = self.base.copy_with_credentials();
         selected.database = Some(self.database.clone());
         let workload_connector = {
@@ -146,6 +151,31 @@ impl SnapshotDatabase {
         Ok(())
     }
 
+    async fn control_child(&mut self, command: ChildCommand) -> Result<()> {
+        let database = quote_ident(&self.database);
+        let sql = match command {
+            ChildCommand::Create => format!("CREATE DATABASE {database}"),
+            ChildCommand::Drop => format!("DROP DATABASE {database}"),
+        };
+        let admin = self.admin.as_mut().expect("the original admin controls the child database");
+        let started = std::time::Instant::now();
+        let result = admin.execute(&sql).await;
+        let failure = result.as_ref().err();
+        eprintln!(
+            "owned normal database control {}",
+            serde_json::json!({
+                "stage": format!("{command:?}"),
+                "elapsed_ms": started.elapsed().as_millis(),
+                "control_limit_ms": culprit_postgres_provider::native_test_support::actor::CONTROL_TIMEOUT.as_millis(),
+                "stop": failure.map(culprit_protocol::CollectionStop::from_error),
+                "native_code": failure.and_then(|error| error.diagnostic()?.native_code()).map(|code| code.to_string()),
+            })
+        );
+        result?;
+        self.created = matches!(command, ChildCommand::Create);
+        Ok(())
+    }
+
     async fn close(&mut self) -> bool {
         let mut settled = !self.acquiring
             && self.provider.as_ref().is_none_or(|provider| provider.source_shutdown() == SourceShutdown::Quiescent);
@@ -155,13 +185,7 @@ impl SnapshotDatabase {
         // Uncertainty or a cancelled fixture admits no cleanup SQL. The existing owned supervisor still tears down
         // the disposable container; no FORCE, replacement backend or shared-statistics reset heals lost ownership.
         if self.created && settled && !self.cancellation.is_cancelled() {
-            let dropped =
-                self.admin.as_mut().unwrap().execute(&format!("DROP DATABASE {}", quote_ident(&self.database))).await;
-            if dropped.is_ok() {
-                self.created = false;
-            } else {
-                settled = false;
-            }
+            settled = self.control_child(ChildCommand::Drop).await.is_ok();
         }
         if let Some(admin) = &mut self.admin {
             settled &= admin.retire().await;

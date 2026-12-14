@@ -43,7 +43,6 @@ enum Shown {
 pub struct WaitWords<'a> {
     profile: &'a Profile,
     server_name: &'a str,
-    wait_source: fn(WaitSource, &str) -> String,
     source: String,
     basis: Option<String>,
     mean_ms: f64,
@@ -54,14 +53,12 @@ impl<'a> WaitWords<'a> {
     pub fn new<P, C, V, W>(
         profile: &'a Profile,
         server_name: &'a str,
-        wait_source: fn(WaitSource, &str) -> String,
         workload: Option<&culprit_model::workload::Workload<P, C, V, W>>,
         query: &culprit_model::workload::QueryStat<P, C, V, W>,
     ) -> Self {
         Self {
             profile,
             server_name,
-            wait_source,
             source: workload.map_or_else(|| t!("check.heavy_query.the_statistics"), |w| w.source_name()),
             basis: workload.and_then(|w| {
                 w.scans_of(query).filter(|s| !s.is_recent(query))?;
@@ -138,7 +135,7 @@ impl Idle {
             Shown::RecordedWait { source, cpu_ms, wait_ms, class, native_name } => {
                 let (cpu_time, wait_time) = (format::duration(*cpu_ms), format::duration(*wait_ms));
                 let wait = wait_name(native_name.as_deref(), *class, profile);
-                let source = (words.wait_source)(*source, words.server_name);
+                let source = source.label(words.server_name);
                 match basis {
                     Some(basis) => t!(
                         "check.heavy_query.idle.evidence.recorded_wait_over",

@@ -2870,6 +2870,35 @@ def engine_path_owner(path):
     return None
 
 
+def verify_shared_analysis_policy(root, rust):
+    """Native thresholds and source labels cross the boundary through the engine policy."""
+    crates = root / "crates"
+    for source in (*analysis_sources(crates), crates / "culprit-check-kit/src"):
+        for path, body in rust.under(source):
+            owner = engine_path_owner(path.relative_to(source))
+            relative = path.relative_to(root)
+            code = without_doc_attributes(body)
+            for offset, value in rust_string_literals(code):
+                prefix, _, suffix = value.partition(".")
+                tag = engine_tag(suffix.partition(".")[0])
+                if prefix == "provider" and tag in ENGINE_DIRS and tag != owner:
+                    raise RuntimeError(location(relative, code, offset, "provider message belongs to its engine"))
+            if not owner and "setting" in code:
+                verify_shared_setting_access(relative, code)
+
+
+def verify_shared_setting_access(relative, code):
+    """Only common wire markers such as the replica role have a shared setting name."""
+    syntax = mask_tokens(code, literals=True)
+    for call in re.finditer(r"(\.|::)\s*(?:r#)?setting\s*\(", syntax):
+        end = after_balanced(syntax, call.end(), PARENTHESES, "(")
+        arguments = list(comma_separated(syntax[call.end():end - 1]))
+        key = 0 if call[1] == "." else 1
+        name = re.sub(r"\s+", "", arguments[key][1]) if key < len(arguments) else ""
+        if not re.fullmatch(r"culprit_model::catalog::[A-Z][A-Z_0-9]*", name):
+            raise RuntimeError(location(relative, code, call.start(), "native setting lookup belongs to its engine"))
+
+
 def engine_fact_pattern(except_owner=None):
     names = {name for name in ENGINE_NAMES if engine_tag(name) != except_owner}
     tags = ENGINE_DIRS - {except_owner}
@@ -6363,6 +6392,7 @@ def verify_type_declarations(root, rust, scope, owners, batches=None):
 def verify_semantic_boundaries(root=ROOT, *, strict=None):
     rust = RustSources(root, strict=strict)
     verify_secret_holders(root, rust, report=print)
+    verify_shared_analysis_policy(root, rust)
     verify_dataset_owners(root, rust)
     verify_capture_type_ownership(root, rust)
     verify_capture_registrations(root, rust)

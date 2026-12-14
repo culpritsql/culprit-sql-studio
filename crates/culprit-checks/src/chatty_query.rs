@@ -549,10 +549,10 @@ fn render_locks(
     let waits = format::duration(locks.total.milliseconds());
     match (locks.total, locks.source, interval_locks_key) {
         (LockTotal::Observed(_), _, _) => t!("check.chatty_query.locks.observed", waits = waits),
-        (LockTotal::Measured(_), WaitSource::IntervalHistory, Some(key)) => {
+        (LockTotal::Measured(_), WaitSource::IntervalHistory(_), Some(key)) => {
             culprit_model::i18n::t(key, &[("waits", waits.into()), ("total", total.into())])
         }
-        (LockTotal::Measured(_), WaitSource::IntervalHistory, None)
+        (LockTotal::Measured(_), WaitSource::IntervalHistory(_), None)
         | (LockTotal::Measured(_), WaitSource::Engine, _) => {
             t!("check.chatty_query.locks.counted", server = server_name, waits = waits, total = total)
         }

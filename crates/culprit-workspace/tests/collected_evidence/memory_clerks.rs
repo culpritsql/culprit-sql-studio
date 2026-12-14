@@ -1,5 +1,6 @@
 use super::fixture::Fixture;
 use culprit_core::analysis::memory_clerks::MemoryClerkEvidence;
+use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::{
     error_detail::DeliveryProblem, identity::SharedResourceKind, runtime_measurement::MeasurementValue,
 };
@@ -129,6 +130,25 @@ async fn missing_all_clerk_bodies_remains_a_gap_with_original_native_count_and_u
     assert_eq!(fixture.recovery_object_reads(), opened);
 }
 
+#[test]
+fn the_clerk_envelope_cannot_claim_a_scope_different_from_the_native_counters() {
+    let (source, mut records) =
+        crate::capture_fixtures::memory_clerks::instance_memory_clerk_evidence(MemoryClerkCase::Exact);
+    let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
+    assert_eq!(row.scope, MeasurementScope::Server);
+    row.scope = MeasurementScope::Database;
+    let refusal = crate::capture_fixtures::Recovery::try_capture(
+        "fixture:offline-analysis",
+        &culprit_model::plan::digest(b"clerk-scope-refusal"),
+        source,
+        records,
+        100_000,
+    )
+    .err()
+    .expect("the envelope cannot change the measured scope");
+    OriginalRefusal::UnscopedSample.check(&refusal);
+}
+
 #[tokio::test]
 async fn authenticated_but_malformed_native_clerk_semantics_fail_before_a_report_is_rendered() {
     for invalid_field in ["scope", "representation", "native-object", "reset"] {
@@ -136,6 +156,7 @@ async fn authenticated_but_malformed_native_clerk_semantics_fail_before_a_report
             crate::capture_fixtures::memory_clerks::instance_memory_clerk_evidence(MemoryClerkCase::Exact);
         let TelemetryRecord::Operational(culprit_core::Observation {
             body: culprit_core::ObservationBody::CounterSet(set),
+            scope,
             ..
         }) = &mut records[0]
         else {
@@ -143,7 +164,9 @@ async fn authenticated_but_malformed_native_clerk_semantics_fail_before_a_report
         };
         match invalid_field {
             "scope" => {
-                set.scope = MeasurementScope::Database;
+                // Keep the generic envelope coherent so the clerk report must reject the database claim.
+                *scope = MeasurementScope::Database;
+                set.scope = *scope;
                 for counter in &mut set.counters {
                     counter.scope = MeasurementScope::Database;
                 }
@@ -156,7 +179,11 @@ async fn authenticated_but_malformed_native_clerk_semantics_fail_before_a_report
         let fixture = Fixture::new(source, records).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        assert!(collected_resources::memory_clerks(&capture).is_err(), "{invalid_field}");
+        assert_eq!(
+            collected_resources::memory_clerks(&capture).unwrap_err().detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{invalid_field}",
+        );
         assert_eq!(fixture.recovery_object_reads(), opened);
     }
 }

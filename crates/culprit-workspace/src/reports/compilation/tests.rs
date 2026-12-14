@@ -212,11 +212,29 @@ fn scoped_replay_admits_the_original_compilation_neighbor_before_using_it() {
 
     let (_, mut native) = readable_secondary_evidence(ReadableSecondaryCase::PostgresRelation);
     let TelemetryRecord::Operational(foreign) = native.remove(0) else { panic!("native observation") };
-    previous_report.snapshot.observations.push(foreign);
-    assert!(culprit_portable_roster::builtin_roster().admit_value(&previous_report.snapshot).is_ok());
+    let mut invalid = previous_report.clone();
+    invalid.snapshot.observations.push(foreign);
+    let all = culprit_portable_roster::builtin_roster();
+    // A native observation belongs to its scan owner, even with both engines installed.
+    assert!(all.admit_value(&invalid.snapshot).is_err());
+    assert!(roster.admit_value(&invalid.snapshot).is_err());
+    save(directory.path(), &invalid).unwrap();
+    for owners in [&all, &roster] {
+        let replay = crate::reading::open_in(&path, owners).unwrap();
+        assert!(replay.snapshot.compilations_before.is_none());
+    }
+
+    // A detached plan has its own owner. Only a roster admitting both engines may use this neighbor.
+    let postgres: Snapshot =
+        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
+            .unwrap();
+    let plan = postgres.workload.unwrap().queries.into_iter().find_map(|query| query.plan).unwrap();
+    assert_eq!(plan.engine, engine_ids::POSTGRES);
+    previous_report.snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
+    assert!(all.admit_value(&previous_report.snapshot).is_ok());
     assert!(roster.admit_value(&previous_report.snapshot).is_err());
     save(directory.path(), &previous_report).unwrap();
-    let full = crate::reading::open_in(&path, &culprit_portable_roster::builtin_roster()).unwrap();
+    let full = crate::reading::open_in(&path, &all).unwrap();
     assert_eq!(full.snapshot.compilations_before.as_ref(), Some(baseline));
     let narrow = crate::reading::open_in(&path, &roster).unwrap();
     assert!(narrow.snapshot.compilations_before.is_none());

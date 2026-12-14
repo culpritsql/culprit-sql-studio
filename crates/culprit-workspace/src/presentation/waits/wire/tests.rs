@@ -127,6 +127,15 @@ fn live_sample_compact_json_with_withholds_method_notes_and_untranslatable_signa
 
 #[test]
 fn saved_waits_rank_the_original_application_queries_before_disclosure() {
+    assert_saved_wait_ranking("SELECT * FROM sys.dm_exec_requests", false);
+}
+
+#[test]
+fn catalog_text_in_an_unresolved_dynamic_command_cannot_remove_application_waits() {
+    assert_saved_wait_ranking("EXEC sp_executesql N'SELECT * FROM sys.dm_exec_requests'", true);
+}
+
+fn assert_saved_wait_ranking(highest_wait_sql: &str, include_highest: bool) {
     let mut saved: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/mssql-demo.report.json"
@@ -144,17 +153,18 @@ fn saved_waits_rank_the_original_application_queries_before_disclosure() {
     for query in &mut *queries {
         query.waits.clear();
     }
-    // The highest wait belongs to a monitor whose command is a literal. Classifying
-    // the masked command would insert it ahead of both application statements.
     for (query, (sql, ms)) in queries.iter_mut().zip([
         ("SELECT * FROM shop.orders WHERE note = 'private-waits-a'", 100.0),
-        ("EXEC sp_executesql N'SELECT * FROM sys.dm_exec_requests'", 700.0),
+        (highest_wait_sql, 700.0),
         ("SELECT * FROM shop.orders WHERE note = 'private-waits-b'", 200.0),
     ]) {
         query.text = sql.into();
         query.waits.push(cpu(ms));
     }
-    let expected = vec![(queries[2].id.clone(), 200.0), (queries[0].id.clone(), 100.0)];
+    let mut expected = vec![(queries[2].id.clone(), 200.0), (queries[0].id.clone(), 100.0)];
+    if include_highest {
+        expected.insert(0, (queries[1].id.clone(), 700.0));
+    }
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = crate::resolve_report(&saved, &roster).unwrap();
     let owner = admitted.snapshot().engine();
@@ -175,7 +185,7 @@ fn saved_waits_rank_the_original_application_queries_before_disclosure() {
         for body in [json!(rows), compact] {
             let serialized = body.to_string();
             assert_eq!(serialized.contains("private-waits-b"), policy.allows_original());
-            assert!(!serialized.contains("sys.dm_exec_requests"));
+            assert_eq!(serialized.contains("sys.dm_exec_requests"), include_highest && policy.allows_original());
         }
     }
 }

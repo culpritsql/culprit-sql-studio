@@ -7,15 +7,13 @@ use crate::{ResolvedSnapshot, analysis::plan_presentation::PlanInput};
 
 use culprit_checks::heavy_query::{self as portable, HeavyDiagnosis, Observations, RewriteCatalog, StatementPlan};
 use culprit_checks::indexes::AdmittedCatalog;
-use culprit_model::{
-    ReadUnit,
-    engine_access::{CheckPlans, EngineAccess},
-};
+use culprit_model::engine_access::{CheckPlans, EngineAccess};
 
+#[cfg(test)]
+use culprit_model::ReadUnit;
 #[cfg(test)]
 mod tests;
 
-use portable::IdleKind;
 #[cfg(test)]
 use portable::StatementKind;
 
@@ -36,7 +34,6 @@ pub(crate) fn bind<'a>(
         plans,
         catalog,
         Box::new(Readings { snapshot: source.wire(), access: source.access(), plans, policies: source.policies() }),
-        super::recorded_waits::wait_source_label,
         crate::native_spec(source.engine()).waits().history,
     ))
 }
@@ -75,16 +72,9 @@ impl Observations for Readings<'_> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn idle_time(snapshot: &Snapshot, q: &QueryStat, read_unit: ReadUnit) -> Option<portable::Idle> {
     portable::idle_time(super::recorded_waits::wait_source(snapshot), q, read_unit)
-}
-
-pub(crate) fn idle_kind_in(
-    snapshot: &Snapshot,
-    query: &QueryStat,
-    profile: &culprit_model::Profile,
-) -> Option<IdleKind> {
-    idle_time(snapshot, query, profile.statement_metrics().reads).map(|idle| idle.kind())
 }
 
 pub(crate) fn late_filter_rewrite_in(
