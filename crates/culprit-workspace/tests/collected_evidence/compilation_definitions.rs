@@ -15,6 +15,33 @@ const COUNTERS: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 const DEFINITIONS: &[EvidenceFamily] = &[EvidenceFamily::QueryDefinitions];
 
 #[tokio::test]
+async fn a_compiler_baseline_and_definition_cannot_reuse_one_original_revision_on_different_destinations() {
+    use crate::capture_fixtures::ReadOnlyFixture;
+    use culprit_model::{error::ErrorDetail, error_detail::DeliveryProblem};
+
+    let case = compilation_definition_evidence_cases().into_iter().find(|case| case.name == "matched").unwrap();
+    let sequence = 931_000;
+    let baseline =
+        Fixture::with_sequence(case.baseline.0, case.baseline.1, sequence).await.read_families(COUNTERS).await;
+    let current =
+        Fixture::with_sequence(case.current.0, case.current.1, sequence + 1).await.read_families(COUNTERS).await;
+    let (source, rows) = case.definitions.unwrap();
+    let definitions =
+        ReadOnlyFixture::capture_selected(source, rows, sequence, "2020-01-01T12:00:00Z", DEFINITIONS).await;
+    assert_ne!(baseline.range_id(), definitions.range_id());
+    assert_eq!(baseline.capture(), definitions.capture());
+    let roster = culprit_portable_roster::builtin_roster();
+    assert!(collected_resources::compilation_in(&current, Some(&baseline), None, &roster).is_ok());
+    assert!(collected_resources::compilation_in(&current, None, Some(&definitions), &roster).is_ok());
+    assert_eq!(
+        collected_resources::compilation_in(&current, Some(&baseline), Some(&definitions), &roster)
+            .err()
+            .and_then(|error| error.detail),
+        Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
+    );
+}
+
+#[tokio::test]
 async fn original_definitions_recover_supported_compile_policy_without_replacing_source_or_baseline_proofs() {
     for (index, case) in compilation_definition_evidence_cases().into_iter().enumerate() {
         let offset = 900_000 + index as u64 * 3;
