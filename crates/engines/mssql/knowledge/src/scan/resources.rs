@@ -1,9 +1,5 @@
 //! Optional Azure resource samples contribute both resource history and pressure coverage.
-use super::ScanSessions;
-use crate::{
-    probe::Probe,
-    session::{ReadError, SqlServerSession},
-};
+use crate::session::{ReadError, SqlServerSession};
 use crate::{
     resources::{
         reads::history::{Sample, Summary, retained},
@@ -12,7 +8,6 @@ use crate::{
     sources,
 };
 use culprit_model::{Capability, Coverage, Result};
-use culprit_protocol::CollectionStop;
 
 #[derive(Default)]
 pub struct ResourcePart {
@@ -37,19 +32,6 @@ pub fn resource_part(result: Result<Vec<Sample>>, include_pressure: bool, grant:
     part
 }
 
-/// The snapshot owns this read until confirmed completion; successful connections return to the statistics pool.
-pub(super) async fn collect(sessions: &impl ScanSessions, probe: &Probe) -> Result<ResourcePart> {
-    if !probe.is_azure_sql_database() {
-        return Ok(ResourcePart::default());
-    }
-    let mut io = sessions.resource_history();
-    let result = snapshot_from(&mut io).await;
-    if result.as_ref().is_err_and(|error| CollectionStop::from_error(error) == CollectionStop::CancellationUnconfirmed)
-    {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
-    }
-    Ok(resource_part(result, probe.can_read_dmvs(), &probe.grant_hint()))
-}
 pub async fn snapshot_from<R: SqlServerSession>(io: &mut R) -> Result<Vec<Sample>> {
     let result = retained(io).await.map_err(ReadError::into_error);
     crate::session::finish(io, result).await
