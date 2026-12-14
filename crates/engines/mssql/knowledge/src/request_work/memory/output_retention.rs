@@ -14,6 +14,7 @@ pub fn render(
     observed_output_wait_ms: Option<&str>,
 ) -> OutputGrantRetentionReport {
     let entry = subject_key.as_ref().and_then(|key| memory.entries.iter().find(|entry| &entry.observation_key == key));
+    let observed_output_wait_ms = entry.and(observed_output_wait_ms);
     let (status, summary, investigation, verify) = match entry {
         Some(entry) if entry.mechanism == Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait) => (
             OutputGrantRetentionStatus::Observed,
@@ -120,6 +121,20 @@ mod tests {
         assert_eq!(selected.verify, expected.verify);
         assert!(!selected.limitations.iter().any(|text| text == &t!("view.output_grant_retention.limit.absence")));
         assert!(!selected.limitations.iter().any(|text| text == &t!("view.output_grant_retention.limit.duration")));
+    }
+
+    #[test]
+    fn an_unopened_subject_cannot_publish_the_saved_followup_wait_duration() {
+        let expected = render(reservation_report(), None, false, Some("150"), None);
+        let reopened = render(reservation_report(), None, false, Some("150"), Some("9007199254740993"));
+        assert_eq!(reopened.limitations, expected.limitations);
+        assert!(
+            reopened
+                .limitations
+                .iter()
+                .any(|text| text == &t!("view.output_grant_retention.original_wait", value = "150"))
+        );
+        assert!(reopened.limitations.iter().any(|text| text == &t!("view.output_grant_retention.limit.duration")));
     }
 
     #[test]

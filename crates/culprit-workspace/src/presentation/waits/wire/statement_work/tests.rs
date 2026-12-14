@@ -53,12 +53,12 @@ fn data(count: usize) -> Box<Report> {
                     StatementCounter {
                         key: RuntimeMetricKey::Errors,
                         unit: RuntimeMetricUnit::Count,
-                        total: MeasurementValue::Integer("9007199254740993".into()),
+                        total: MeasurementValue::count(9_007_199_254_740_993),
                     },
                     StatementCounter {
                         key: RuntimeMetricKey::Warnings,
                         unit: RuntimeMetricUnit::Count,
-                        total: MeasurementValue::Integer("0".into()),
+                        total: MeasurementValue::count(0),
                     },
                 ],
                 distributions: vec![],
@@ -296,9 +296,11 @@ fn local_member_epoch_and_uninterpreted_native_qualifiers_never_leak_into_compac
     point.totals = vec![StatementCounter {
         key: RuntimeMetricKey::Executions,
         unit: RuntimeMetricUnit::Count,
-        total: MeasurementValue::Integer("17".into()),
+        total: MeasurementValue::count(17),
     }];
     native.observations[0].key = point.key().unwrap();
+    assert!(!native.is_valid(), "a database observation cannot carry node-local measurements");
+    native.observations[0].scope = MeasurementScope::Node;
     assert!(native.is_valid());
     install(&mut data, native);
     let value = compact(&data);

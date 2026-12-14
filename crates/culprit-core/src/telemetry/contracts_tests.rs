@@ -214,7 +214,7 @@ fn cumulative_statement_counters_preserve_exact_values_and_reset_uncertainty() {
             StatementCounter {
                 key: RuntimeMetricKey::Executions,
                 unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer("9007199254740993".into()),
+                total: MeasurementValue::count(9_007_199_254_740_993),
             },
             StatementCounter {
                 key: RuntimeMetricKey::Duration,
@@ -246,7 +246,7 @@ fn native_picosecond_totals_keep_exact_precision_and_node_scope() {
         totals: vec![StatementCounter {
             key: RuntimeMetricKey::Duration,
             unit: RuntimeMetricUnit::Picoseconds,
-            total: MeasurementValue::Integer(u64::MAX.to_string()),
+            total: MeasurementValue::count(u64::MAX),
         }],
         distributions: vec![],
     };

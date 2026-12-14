@@ -35,9 +35,9 @@ async fn native_host_capacity_is_distinct_from_online_sql_user_schedulers() {
     assert!(topology.cpu_counters().is_some_and(|counters| counters.is_valid()));
     let gauges = topology.gauges();
     assert!(gauges.iter().all(|value| value.is_valid()));
-    assert_eq!(gauges[0].value, MeasurementValue::Integer("64".into()));
-    assert_eq!(gauges[1].value, MeasurementValue::Integer("8".into()));
-    assert_eq!(gauges[2].value, MeasurementValue::Integer("2".into()));
+    assert_eq!(gauges[0].value, MeasurementValue::count(64));
+    assert_eq!(gauges[1].value, MeasurementValue::count(8));
+    assert_eq!(gauges[2].value, MeasurementValue::count(2));
     assert!(gauges.iter().all(|value| value.scope == MeasurementScope::Server
         && value.nature == CounterNature::Gauge
         && value.unit == CounterUnit::Count
@@ -54,7 +54,7 @@ async fn no_visible_schedulers_does_not_become_an_available_zero_processor_confi
     let gauges = topology.gauges();
     assert_eq!(
         gauges[1].value,
-        MeasurementValue::Integer("0".into()),
+        MeasurementValue::count(0),
         "the observed native visibility count stays exact; the app's processor capacity is unknown"
     );
 }
@@ -65,7 +65,7 @@ async fn same_singleton_retains_exact_cpu_totals_native_ticks_and_original_proce
     let topology = read(&mut reader, true).await.unwrap();
     let sample = topology.into_cpu_counters().unwrap();
     let point = MssqlProcessCpuPoint::from_sample(&sample).unwrap();
-    assert_eq!((point.user_ms(), point.kernel_ms()), (Some("9007199254740993"), Some("0")));
+    assert_eq!((point.user_ms(), point.kernel_ms()), (Some(9_007_199_254_740_993), Some(0)));
     assert_eq!((point.process_id(), point.started_ticks(), point.sampled_ticks()), ("42", "100", "500"));
     assert_eq!(point.observed_at(), "2020-01-01T06:00:00.000000000Z");
     assert!(sample.counters.iter().all(|value| value.nature == CounterNature::Cumulative
@@ -90,7 +90,7 @@ async fn native_null_cpu_totals_preserve_topology_and_never_become_measured_zero
         let sample = topology.into_cpu_counters().unwrap();
         let point = MssqlProcessCpuPoint::from_sample(&sample).unwrap();
         assert_eq!(point.user_ms(), None);
-        assert!(point.kernel_ms().is_none_or(|value| value == "0"));
+        assert!(point.kernel_ms().is_none_or(|value| value == 0));
     }
 }
 

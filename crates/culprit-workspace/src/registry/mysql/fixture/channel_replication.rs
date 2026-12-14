@@ -114,8 +114,7 @@ async fn the_scan_buffered_show_uses_the_same_real_fields_without_process_or_ins
     assert_eq!(raw.len(), samples.len());
     for (original, sample) in raw.iter().zip(&samples) {
         for (native, key) in original.counters.iter().zip(["lag-seconds", "remaining-delay", "configured-delay"]) {
-            let original = native.map(|value| value.to_string());
-            assert_eq!(counter(sample, key), original.as_deref(), "native NULL and zero remain different");
+            assert_eq!(counter(sample, key), *native, "native NULL and zero remain different");
         }
         for (clock, key) in
             original.error_clocks.iter().zip(["io_error_at_without_offset", "sql_error_at_without_offset"])
@@ -184,7 +183,7 @@ fn assert_native_channels(fixture: &Fixture, samples: &[&NativeReplicationSample
         assert_eq!(set.properties.get("source_host").map(String::as_str), Some("127.0.0.1"));
         assert!(set.counters.iter().all(|counter| counter.scope == MeasurementScope::Server
             && counter.reset == culprit_model::time::ResetMarker::Unknown));
-        assert_eq!(counter(sample, "configured-delay"), Some("0"));
+        assert_eq!(counter(sample, "configured-delay"), Some(0));
         let read = set
             .counters
             .iter()
@@ -193,14 +192,14 @@ fn assert_native_channels(fixture: &Fixture, samples: &[&NativeReplicationSample
         let current_mysql = fixture.native.flavor == Flavor::Mysql
             && culprit_model::version_at_least(&fixture.native.version, [8, 0, 22]);
         assert_eq!(read.native_name, if current_mysql { "read_source_log_pos" } else { "read_master_log_pos" });
-        if counter(sample, "io-error-code") == Some("0") {
+        if counter(sample, "io-error-code") == Some(0) {
             no_errors += 1;
             assert!(!set.properties.contains_key("io_error_at_without_offset"));
         } else {
             errors += 1;
             assert!(
                 counter(sample, "io-error-code")
-                    .and_then(|value| value.parse::<u32>().ok())
+                    .and_then(|value| u32::try_from(value).ok())
                     .is_some_and(|code| code > 0)
             );
             match fixture.native.flavor {
@@ -234,9 +233,9 @@ fn assert_native_channels(fixture: &Fixture, samples: &[&NativeReplicationSample
     assert_eq!((no_errors, errors), (1, 1), "supervisor supplied one stopped and one real IO-error channel");
 }
 
-pub(super) fn counter<'a>(sample: &'a NativeReplicationSample, key: &str) -> Option<&'a str> {
+pub(super) fn counter(sample: &NativeReplicationSample, key: &str) -> Option<u64> {
     sample.measurements.counters.iter().find(|counter| counter.key == key).map(|counter| match &counter.value {
-        MeasurementValue::Integer(value) => value.as_str(),
+        MeasurementValue::Integer(value) => value.get(),
         MeasurementValue::Real(_) => panic!("SHOW native integers must remain exact integers"),
     })
 }

@@ -202,7 +202,8 @@ pub fn counters_may_be_reset(snapshot: &Snapshot) -> bool {
     })
 }
 
-pub fn counters_may_be_reset_in(snapshot: &Snapshot, profile: &culprit_model::Profile) -> bool {
+#[cfg(test)]
+fn counters_may_be_reset_in(snapshot: &Snapshot, profile: &culprit_model::Profile) -> bool {
     culprit_check_kit::settings::statement_counters_may_have_reset(
         &snapshot.server,
         snapshot.workload.as_ref(),

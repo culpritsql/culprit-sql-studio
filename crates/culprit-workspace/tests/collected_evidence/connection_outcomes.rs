@@ -45,12 +45,9 @@ async fn native_counts_zero_null_absent_layout_and_mysql_attempt_semantics_stay_
     let metric = |kind| analysis.report.entries[0].metrics.iter().find(|metric| metric.kind == kind).unwrap();
     assert_eq!(
         metric(ConnectionOutcomeMetricKind::SessionsEstablished).value,
-        Some(MeasurementValue::Integer("9007199254740993".into()))
+        Some(MeasurementValue::count(9_007_199_254_740_993))
     );
-    assert_eq!(
-        metric(ConnectionOutcomeMetricKind::SessionsLostClient).value,
-        Some(MeasurementValue::Integer("0".into()))
-    );
+    assert_eq!(metric(ConnectionOutcomeMetricKind::SessionsLostClient).value, Some(MeasurementValue::count(0)));
     assert!(metric(ConnectionOutcomeMetricKind::SessionsFatal).value.is_none());
     for (index, expected) in
         [(2, ConnectionOutcomeAvailability::Unsupported), (3, ConnectionOutcomeAvailability::Supported)]
@@ -75,7 +72,7 @@ async fn native_counts_zero_null_absent_layout_and_mysql_attempt_semantics_stay_
             .iter()
             .flat_map(|entry| &entry.metrics)
             .any(|metric| metric.kind == ConnectionOutcomeMetricKind::ConnectionAttempts
-                && metric.value == Some(MeasurementValue::Integer("18446744073709551615".into())))
+                && metric.value == Some(MeasurementValue::count(u64::MAX)))
     );
 }
 

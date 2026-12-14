@@ -387,6 +387,52 @@ async fn a_full_task_roster_cannot_back_an_answer_that_omits_a_checked_request_o
 }
 
 #[tokio::test]
+async fn reopened_task_allocations_and_checked_requests_do_not_depend_on_the_cleanup_body() {
+    use culprit_mssql::source_read::temporary::{TemporaryResourceContribution, TemporaryResourceMechanism};
+
+    let (_, result, episode, answer) = temporary(SourceState::Collected).await;
+    let original = result.verified_original().unwrap();
+    let replay = |answer| {
+        let saved = answered(episode.clone(), answer);
+        IncidentExplanations::new(&[&original]).for_episode_in(&saved, crate::fixture_admission::fixture_roster())
+    };
+    assert_eq!(replay(answer.clone()).unwrap().candidates.len(), 2);
+
+    let mut omitted = answer.clone();
+    omitted.checked_task_context_count -= 1;
+    omitted.checked_task_contexts.pop();
+    let mut count = answer.clone();
+    count.observed_tasks += 1;
+    let mut allocations = answer.clone();
+    let user = TemporaryResourceMechanism::UserAllocations;
+    let contribution = allocations.contributions.iter_mut().find(|row| row.mechanism() == user).unwrap();
+    assert_eq!(contribution.evidence().len(), 2);
+    *contribution = TemporaryResourceContribution::Unresolved { mechanism: user };
+    let mut deallocations = answer;
+    let internal = TemporaryResourceMechanism::InternalAllocations;
+    let contribution = deallocations.contributions.iter_mut().find(|row| row.mechanism() == internal).unwrap();
+    assert!(contribution.evidence().is_empty());
+    *contribution = TemporaryResourceContribution::Observed {
+        mechanism: internal,
+        observations: 2,
+        evidence: deallocations.checked_task_contexts.clone(),
+    };
+    let mut accepted = Vec::new();
+    for (claim, changed) in [
+        ("checked requests", omitted),
+        ("population", count),
+        ("user allocations", allocations),
+        ("deallocations", deallocations),
+    ] {
+        assert!(changed.is_valid());
+        if replay(changed).is_ok() {
+            accepted.push(claim);
+        }
+    }
+    assert!(accepted.is_empty(), "a saved claim contradicted the authenticated task rows: {accepted:?}");
+}
+
+#[tokio::test]
 async fn tempdb_answer_cannot_promote_an_unchecked_or_missing_request_by_asserting_a_checked_row_reference() {
     let (basis, result, episode, mut answer) = temporary(SourceState::Partial).await;
     let original = result.verified_original().unwrap();

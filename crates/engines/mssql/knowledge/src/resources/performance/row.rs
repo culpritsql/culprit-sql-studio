@@ -46,7 +46,7 @@ impl CounterInput {
         &self.identity
     }
     pub fn measurement(self, spec: &PerformanceCounterSpec, scope: MeasurementScope) -> Result<CounterMeasurement> {
-        if self.value < 0 {
+        let Some(value) = culprit_model::Counter::from_i64(self.value) else {
             if spec.ratio.is_none() {
                 return Err(invalid_data());
             }
@@ -58,11 +58,11 @@ impl CounterInput {
                 native_instance: self.instance,
                 native_type: self.native_type.to_string(),
             }));
-        }
+        };
         let (nature, unit) = spec.meaning(self.native_type);
         let sample = NativeCounterSample {
             key: self.key,
-            value: MeasurementValue::Integer(self.value.to_string()),
+            value: MeasurementValue::Integer(value),
             unit,
             nature,
             scope,

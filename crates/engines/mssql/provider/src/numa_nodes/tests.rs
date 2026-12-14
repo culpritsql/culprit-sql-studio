@@ -68,7 +68,7 @@ async fn absent_columns_native_nulls_and_zero_remain_distinct_and_never_trigger_
     let field = |name| kind.fields().iter().find(|field| field.name == name).unwrap();
     assert!(matches!(point.field(field("target_kb")).unwrap(), MssqlNativeFieldValue::ColumnUnavailable));
     assert!(matches!(point.field(field("pages_kb")).unwrap(), MssqlNativeFieldValue::NativeNull));
-    assert!(matches!(point.field(field("locked_page_allocations_kb")).unwrap(), MssqlNativeFieldValue::Observed("0")));
+    assert!(matches!(point.field(field("locked_page_allocations_kb")).unwrap(), MssqlNativeFieldValue::Counter(0)));
     assert_eq!(io.calls.len(), 2);
     assert_eq!(io.close().await, SourceShutdown::Quiescent);
 }

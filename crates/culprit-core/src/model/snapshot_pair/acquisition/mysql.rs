@@ -153,11 +153,7 @@ fn bind_statement_work(read: StatementOutcomeRead) -> Result<StatementCounterSna
         ]
         .into_iter()
         .filter_map(|(key, value)| {
-            Some(StatementCounter {
-                key,
-                unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer(value?.into()),
-            })
+            Some(StatementCounter { key, unit: RuntimeMetricUnit::Count, total: MeasurementValue::Integer(value?) })
         })
         .collect();
         let sample = StatementCounterSample {

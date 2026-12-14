@@ -39,7 +39,7 @@ async fn shared_gateway_policy_is_exact_and_never_becomes_a_database_allocation_
     assert_eq!(first_counters.properties["threshold_factor"], "8");
     let threshold = first_counters.counters.iter().find(|counter| counter.native_name == "threshold").unwrap();
     assert_eq!(threshold.unit, CounterUnit::Bytes);
-    assert_eq!(threshold.value, MeasurementValue::Integer("9007199254740993".into()));
+    assert_eq!(threshold.value, MeasurementValue::count(9_007_199_254_740_993));
     assert_eq!(second_counters.properties["threshold"], "-1");
     assert_eq!(second_counters.properties["is_active"], "0");
     assert!(!second_counters.counters.iter().any(|counter| counter.native_name == "threshold"));

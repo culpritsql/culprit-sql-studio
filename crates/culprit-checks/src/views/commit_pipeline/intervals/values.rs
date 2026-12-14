@@ -78,9 +78,7 @@ fn same_reset(a: &ResetMarker, b: &ResetMarker) -> bool {
 }
 fn difference(before: &MeasurementValue, after: &MeasurementValue, unit: CounterUnit) -> Option<MeasurementValue> {
     if let (MeasurementValue::Integer(before), MeasurementValue::Integer(after)) = (before, after) {
-        return Some(MeasurementValue::Integer(
-            after.parse::<u64>().ok()?.checked_sub(before.parse::<u64>().ok()?)?.to_string(),
-        ));
+        return Some(MeasurementValue::count(after.get().checked_sub(before.get())?));
     }
     if unit != CounterUnit::Milliseconds {
         return None;
@@ -96,7 +94,7 @@ pub(super) fn mechanisms(values: &[CommitPipelineIntervalValue]) -> Vec<CommitPi
         values.iter().any(|value| {
             value.kind == kind
                 && match &value.value {
-                    MeasurementValue::Integer(value) => value.parse::<u64>().is_ok_and(|value| value > 0),
+                    MeasurementValue::Integer(value) => value.get() > 0,
                     MeasurementValue::Real(value) => *value > 0.0,
                 }
         })
@@ -122,11 +120,11 @@ mod tests {
 
     #[test]
     fn exact_delta_above_the_browser_integer_limit_does_not_round_to_zero() {
-        let before = MeasurementValue::Integer("9007199254740992".into());
-        let after = MeasurementValue::Integer("9007199254740993".into());
-        assert_eq!(difference(&before, &after, CounterUnit::Bytes), Some(MeasurementValue::Integer("1".into())));
+        let before = MeasurementValue::count(9_007_199_254_740_992);
+        let after = MeasurementValue::count(9_007_199_254_740_993);
+        assert_eq!(difference(&before, &after, CounterUnit::Bytes), Some(MeasurementValue::count(1)));
         assert_eq!(difference(&after, &before, CounterUnit::Bytes), None);
-        assert_eq!(difference(&after, &after, CounterUnit::Bytes), Some(MeasurementValue::Integer("0".into())));
+        assert_eq!(difference(&after, &after, CounterUnit::Bytes), Some(MeasurementValue::count(0)));
     }
 
     #[test]

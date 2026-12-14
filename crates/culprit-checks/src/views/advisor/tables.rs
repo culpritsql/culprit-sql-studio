@@ -17,6 +17,45 @@ use crate::{
     workload_evidence::RecordedStatements,
 };
 
+use crate::table_catalog::{TableCatalogIndex, TableMatch, folded_key};
+
+pub struct ObservedTables<'a> {
+    rows: Vec<TableActivity<'a>>,
+    positions: TableCatalogIndex,
+}
+
+impl<'a> FromIterator<TableActivity<'a>> for ObservedTables<'a> {
+    fn from_iter<T: IntoIterator<Item = TableActivity<'a>>>(rows: T) -> Self {
+        let rows: Vec<_> = rows.into_iter().collect();
+        let positions = TableCatalogIndex::new(rows.iter().map(|row| folded_key(row.table.schema(), row.table.name())));
+        Self { rows, positions }
+    }
+}
+
+impl<'a> ObservedTables<'a> {
+    pub(super) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    fn lookup(&self, schema: &str, table: &str) -> Option<TableMatch> {
+        let (schema, table) = folded_key(schema, table);
+        self.positions.lookup(Some(schema), table)
+    }
+
+    pub(super) fn unique(&self, schema: &str, table: &str) -> Option<&TableActivity<'a>> {
+        let TableMatch::Unique(position) = self.lookup(schema, table)? else { return None };
+        self.rows.get(position)
+    }
+
+    pub(super) fn ambiguous(&self, schema: &str, table: &str) -> bool {
+        self.lookup(schema, table) == Some(TableMatch::Ambiguous)
+    }
+
+    pub(super) fn roots(&self) -> impl Iterator<Item = &TableActivity<'a>> {
+        self.rows.iter().filter(|row| !row.partition && !self.ambiguous(row.table.schema(), row.table.name()))
+    }
+}
+
 pub struct TableActivity<'a> {
     pub table: &'a dyn RefineTable,
     pub partition: bool,
@@ -25,6 +64,7 @@ pub struct TableActivity<'a> {
     pub seq_rows_read: Option<f64>,
     pub is_heap: Option<bool>,
     pub forwarded_fetches: Option<f64>,
+    pub deletes: Option<f64>,
     pub row_writes: Option<f64>,
 }
 

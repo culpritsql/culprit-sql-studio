@@ -9,7 +9,7 @@ fn point() -> NativeCounterSet {
     numerator.nature = CounterNature::AverageNumerator;
     numerator.unit = CounterUnit::Milliseconds;
     numerator.native_type = Some("1073874176".into());
-    numerator.value = MeasurementValue::Integer("4500".into());
+    numerator.value = MeasurementValue::count(4500);
     numerator.native_object = "SQLServer:Locks".into();
     numerator.native_instance = Some("_Total".into());
     numerator.native_name = "Average Wait Time (ms)".into();
@@ -17,7 +17,7 @@ fn point() -> NativeCounterSet {
     base.native_object = "SQLServer:Locks".into();
     base.native_instance = Some("_Total".into());
     base.native_name = "Average Wait Time Base".into();
-    base.value = MeasurementValue::Integer("3".into());
+    base.value = MeasurementValue::count(3);
     point
 }
 #[test]
@@ -38,9 +38,9 @@ fn an_average_numerator_is_not_a_subset_and_a_complete_original_point_never_beco
     assert!(point.ratios[0].percent(&point).is_none());
     assert_eq!(point.counters[0].value.integer(), Some(4500));
     assert_eq!(point.counters[1].value.integer(), Some(3));
-    point.counters[0].value = MeasurementValue::Integer("0".into());
+    point.counters[0].value = MeasurementValue::count(0);
     assert_eq!(point.ratios[0].issues(&point), [CounterRatioIssue::IntervalRequired]);
-    point.counters[1].value = MeasurementValue::Integer("0".into());
+    point.counters[1].value = MeasurementValue::count(0);
     assert!(point.ratios[0].issues(&point).contains(&CounterRatioIssue::ZeroBase));
     assert!(point.ratios[0].percent(&point).is_none());
 }

@@ -1,6 +1,6 @@
 //! Exact native measurements and input pairing shared by captured and replayed records.
 use crate::{
-    NativeIdentity, Result,
+    Counter, NativeIdentity, Result,
     identity::MAX_NATIVE_QUALIFIERS,
     ids::valid_evidence_key as valid_key,
     time::{ObservationBounds, valid_reset},
@@ -18,19 +18,12 @@ pub use ratios::{
 pub const MAX_EXACT_COUNT: u64 = 1u64 << 53;
 
 pub fn exact_count(value: &str) -> Option<u64> {
-    crate::Counter::from_native_decimal(value).map(crate::Counter::get).filter(|count| *count <= MAX_EXACT_COUNT)
+    Counter::from_native_decimal(value)?.exact_count()
 }
 
-/// Counter value as `f64` when present and parseable.
+/// A workload measurement must preserve all significant digits of the source count.
 pub fn counter_number(set: &NativeCounterSet, key: &str) -> Option<f64> {
-    match &set.counters.iter().find(|sample| sample.key == key)?.value {
-        MeasurementValue::Integer(raw) => raw.parse::<f64>().ok(),
-        MeasurementValue::Real(value) => Some(*value),
-    }
-}
-
-fn valid_counter(value: &str) -> bool {
-    crate::Counter::from_native_decimal(value).is_some()
+    set.counters.iter().find(|sample| sample.key == key)?.value.exact_real()
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
@@ -38,28 +31,32 @@ fn valid_counter(value: &str) -> bool {
 #[engine_owners(api = crate)]
 pub enum MeasurementValue {
     /// Decimal wire encoding preserves integers above JavaScript's exact range.
-    Integer(String),
+    Integer(Counter),
     /// Some engines expose cumulative execution time as a fractional native number.
     Real(f64),
 }
 impl MeasurementValue {
+    pub const fn count(value: u64) -> Self {
+        Self::Integer(Counter::new(value))
+    }
+
     pub fn integer(&self) -> Option<u64> {
         match self {
-            Self::Integer(value) => value.parse().ok(),
+            Self::Integer(value) => Some(value.get()),
             Self::Real(_) => None,
         }
     }
 
     pub fn exact_real(&self) -> Option<f64> {
         match self {
-            Self::Integer(value) => exact_count(value).map(|value| value as f64),
+            Self::Integer(value) => value.exact_count().map(|value| value as f64),
             Self::Real(value) => (value.is_finite() && *value >= 0.0).then_some(*value),
         }
     }
 
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::Integer(value) => valid_counter(value),
+            Self::Integer(_) => true,
             Self::Real(value) => value.is_finite() && *value >= 0.0,
         }
     }
@@ -110,7 +107,7 @@ impl NativeCounterSample {
     ) -> Self {
         Self {
             key: key.into(),
-            value: MeasurementValue::Integer(value.to_string()),
+            value: MeasurementValue::count(value),
             unit,
             nature: CounterNature::Gauge,
             scope,
@@ -202,5 +199,43 @@ impl NativeCounterSet {
             && self.properties.iter().all(|(name, value)| valid_key(name) && value.len() <= 2048)
             && ratios::valid(self)
             && (!self.counters.is_empty() || !self.properties.is_empty() || !self.ratio_gaps.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod measurement_tests {
+    use super::*;
+    use serde_json::{from_value, json, to_value};
+
+    #[test]
+    fn native_integers_remain_exact_through_the_wire_without_rounding_a_workload() {
+        for value in [0, MAX_EXACT_COUNT, MAX_EXACT_COUNT + 1, u64::MAX] {
+            let count = MeasurementValue::count(value);
+            let wire = json!({"kind": "integer", "value": value.to_string()});
+            assert_eq!(to_value(&count).unwrap(), wire);
+            assert_eq!(from_value::<MeasurementValue>(wire).unwrap().integer(), Some(value));
+            assert_eq!(count.exact_real(), (value <= MAX_EXACT_COUNT).then_some(value as f64));
+        }
+        assert_eq!(MeasurementValue::Real(0.25).exact_real(), Some(0.25));
+    }
+
+    #[test]
+    fn native_integers_refuse_ambiguous_spelling_signs_fractions_and_overflow_on_decode() {
+        for value in [
+            json!(""),
+            json!("01"),
+            json!("+1"),
+            json!("-1"),
+            json!("1.0"),
+            json!(" 2"),
+            json!("1e2"),
+            json!("18446744073709551616"),
+            json!(1),
+            json!(false),
+            json!(null),
+        ] {
+            let wire = json!({"kind": "integer", "value": value});
+            assert!(from_value::<MeasurementValue>(wire).is_err(), "{value}");
+        }
     }
 }

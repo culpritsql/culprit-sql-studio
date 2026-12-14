@@ -1,9 +1,6 @@
 use super::*;
 fn number(set: &NativeCounterSet, name: &str) -> Option<f64> {
-    match &set.counters.iter().find(|value| value.key == name)?.value {
-        MeasurementValue::Integer(value) => value.parse().ok(),
-        MeasurementValue::Real(value) => Some(*value),
-    }
+    culprit_model::native_counters::counter_number(set, name)
 }
 fn property(set: &NativeCounterSet, name: &str) -> Option<String> {
     set.properties.get(name).cloned()

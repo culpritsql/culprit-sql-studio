@@ -9,8 +9,8 @@ pub struct ReplicationErrorSample<'a> {
     pub subject: &'a str,
     pub at: &'a str,
     pub reset_at: &'a str,
-    pub value: &'a str,
-    pub subscription_conflicts: BTreeMap<PostgresSubscriptionConflict, String>,
+    pub value: Counter,
+    pub subscription_conflicts: BTreeMap<PostgresSubscriptionConflict, Counter>,
 }
 
 impl PostgresReplicationError {
@@ -34,7 +34,7 @@ impl PostgresReplicationError {
                 .iter()
                 .filter_map(|&kind| {
                     let (reset, count) = native_count(set, kind.native_name())?;
-                    (reset == reset_at).then(|| (kind, count.to_owned()))
+                    (reset == reset_at).then_some((kind, count))
                 })
                 .collect()
         } else {
@@ -76,7 +76,7 @@ fn subject<'a>(
     }
 }
 
-fn native_count<'a>(set: &'a NativeCounterSet, name: &str) -> Option<(&'a str, &'a str)> {
+fn native_count<'a>(set: &'a NativeCounterSet, name: &str) -> Option<(&'a str, Counter)> {
     let sample = set.counters.iter().find(|sample| {
         sample.key == name
             && sample.native_name == name
@@ -88,9 +88,7 @@ fn native_count<'a>(set: &'a NativeCounterSet, name: &str) -> Option<(&'a str, &
             && sample.nature == CounterNature::Cumulative
     })?;
     match (&sample.reset, &sample.value) {
-        (ResetMarker::At(reset), MeasurementValue::Integer(value)) if Counter::parse(value).is_ok() => {
-            Some((reset, value))
-        }
+        (ResetMarker::At(reset), MeasurementValue::Integer(value)) => Some((reset, *value)),
         _ => None,
     }
 }

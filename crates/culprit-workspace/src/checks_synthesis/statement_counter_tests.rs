@@ -32,7 +32,7 @@ use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::delivery::recovery::reopen;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-fn evidence(complete: bool, calls: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
+fn evidence(complete: bool, calls: u64) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, _) =
         crate::capture_fixtures::settings_findings::settings_finding_evidence(SettingsFindingCase::Enabled);
     let SourceObservation::Snapshot {
@@ -68,7 +68,7 @@ fn evidence(complete: bool, calls: &str) -> (CollectionDescription, Vec<Telemetr
             StatementCounter {
                 key: RuntimeMetricKey::Executions,
                 unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer(calls.into()),
+                total: MeasurementValue::count(calls),
             },
             StatementCounter {
                 key: RuntimeMetricKey::Duration,
@@ -134,7 +134,7 @@ fn assessment(output: &DerivedDiagnosis) -> &DerivedFindingAssessment {
 
 #[tokio::test]
 async fn canonical_pg_counter_point_has_explicit_application_analysis_gaps_and_no_fabricated_findings() {
-    let (source, records) = evidence(true, "4");
+    let (source, records) = evidence(true, 4);
     let capture = seal_original(source, records).await;
     assert!(capture.is_read_complete());
     let original = serde_json::to_vec(capture.source()).unwrap();
@@ -170,7 +170,7 @@ async fn canonical_pg_counter_point_has_explicit_application_analysis_gaps_and_n
 
 #[tokio::test]
 async fn native_partial_and_measured_zero_points_do_not_become_healthy_empty_application_workloads() {
-    for (complete, calls) in [(false, "4"), (true, "0")] {
+    for (complete, calls) in [(false, 4), (true, 0)] {
         let (source, records) = evidence(complete, calls);
         let capture = seal_original(source, records).await;
         let output = project(&capture);
@@ -186,11 +186,11 @@ async fn native_partial_and_measured_zero_points_do_not_become_healthy_empty_app
 
 #[tokio::test]
 async fn raw_integer_precision_and_missing_duration_stay_explicit_without_invented_sql_or_origin() {
-    let (source, records) = evidence(true, "9007199254740993");
+    let (source, records) = evidence(true, 9_007_199_254_740_993);
     let capture = seal_original(source, records).await;
     let output = project(&capture);
     assert!(assessment(&output).limitations.contains(&Limit::CounterPrecision));
-    let (source, mut records) = evidence(true, "4");
+    let (source, mut records) = evidence(true, 4);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::StatementCounters(sample) = &mut row.body else { panic!() };
     sample.totals.retain(|counter| counter.key != RuntimeMetricKey::Duration);
@@ -231,7 +231,7 @@ async fn automatic_completed_counter_capture_seals_its_assessment_through_the_ex
     )
     .unwrap();
     let automatic = AutomaticSynthesis::new(Arc::new(policy), CompletedCaptureBudget::default()).unwrap();
-    let (source, records) = evidence(true, "4");
+    let (source, records) = evidence(true, 4);
     let mut fixture = Box::pin(LocalCaptureFixture::with_automatic_synthesis(source, records, &automatic)).await;
     assert_eq!(fixture.manifest.status, CollectionStatus::Complete);
     let original = fixture.original_reference();
@@ -290,7 +290,7 @@ fn counter_row(
             StatementCounter {
                 key: RuntimeMetricKey::Executions,
                 unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer(calls.to_string()),
+                total: MeasurementValue::count(calls),
             },
             StatementCounter {
                 key: RuntimeMetricKey::Duration,
@@ -300,22 +300,22 @@ fn counter_row(
             StatementCounter {
                 key: RuntimeMetricKey::Rows,
                 unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer(rows.to_string()),
+                total: MeasurementValue::count(rows),
             },
             StatementCounter {
                 key: RuntimeMetricKey::Native("postgres.shared-block-hits".into()),
                 unit: RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
-                total: MeasurementValue::Integer(hits.to_string()),
+                total: MeasurementValue::count(hits),
             },
             StatementCounter {
                 key: RuntimeMetricKey::Native("postgres.shared-block-reads".into()),
                 unit: RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
-                total: MeasurementValue::Integer(reads.to_string()),
+                total: MeasurementValue::count(reads),
             },
             StatementCounter {
                 key: RuntimeMetricKey::TemporaryBlocksWritten,
                 unit: RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
-                total: MeasurementValue::Integer("512".into()),
+                total: MeasurementValue::count(512),
             },
         ],
         distributions: vec![],
@@ -421,7 +421,7 @@ fn project_with_context(primary: &EvidenceCapture, context: &[&EvidenceCapture])
 
 #[tokio::test]
 async fn same_owner_pg_definitions_and_counters_emit_performance_findings_without_cross_entry_or_culprit_pollution() {
-    let (mut counter_source, _) = evidence(true, "1");
+    let (mut counter_source, _) = evidence(true, 1);
     let SourceObservation::Snapshot {
         snapshot,
         header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
@@ -574,7 +574,7 @@ async fn same_owner_pg_definitions_and_counters_emit_performance_findings_withou
 
 #[tokio::test]
 async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_deltas_bound_the_interval() {
-    let (mut earlier_source, _) = evidence(true, "1");
+    let (mut earlier_source, _) = evidence(true, 1);
     let SourceObservation::Snapshot {
         snapshot,
         header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
@@ -652,7 +652,7 @@ async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_de
             sample.totals.push(StatementCounter {
                 key: RuntimeMetricKey::Native(key.into()),
                 unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer(value.to_string()),
+                total: MeasurementValue::count(value),
             });
         }
     }
@@ -722,7 +722,7 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
     .unwrap();
     let automatic = AutomaticSynthesis::new(Arc::new(policy), CompletedCaptureBudget::default()).unwrap();
 
-    let (mut counter_source, _) = evidence(true, "1");
+    let (mut counter_source, _) = evidence(true, 1);
     let SourceObservation::Snapshot {
         snapshot,
         header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
@@ -822,7 +822,7 @@ fn measured_counter_point(
     let from = format!("2020-01-01T{hour_minute}:00Z");
     let until = format!("2020-01-01T{hour_minute}:01Z");
     let identity = identity_for("410", "41", true, "2020-01-01T08:00:00Z");
-    let (mut source, _) = evidence(true, "1");
+    let (mut source, _) = evidence(true, 1);
     let SourceObservation::Snapshot {
         snapshot,
         header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
@@ -843,7 +843,7 @@ fn measured_counter_point(
         sample.totals.push(StatementCounter {
             key: RuntimeMetricKey::TemporaryBlocksWritten,
             unit: RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
-            total: MeasurementValue::Integer(blocks.to_string()),
+            total: MeasurementValue::count(blocks),
         });
     }
     if let Some((requested, launched)) = workers {
@@ -851,7 +851,7 @@ fn measured_counter_point(
             sample.totals.push(StatementCounter {
                 key: RuntimeMetricKey::Native(name.into()),
                 unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer(value.to_string()),
+                total: MeasurementValue::count(value),
             });
         }
     }

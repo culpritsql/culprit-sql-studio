@@ -8,7 +8,7 @@ fn counter(key: &str, value: u64) -> StatementCounter {
     StatementCounter {
         key: RuntimeMetricKey::Native(key.into()),
         unit: RuntimeMetricUnit::Count,
-        total: MeasurementValue::Integer(value.to_string()),
+        total: MeasurementValue::count(value),
     }
 }
 

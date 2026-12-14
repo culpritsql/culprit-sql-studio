@@ -314,9 +314,9 @@ pub fn decode_values(source: &str, values: Value, meta: CounterReadContext<'_>) 
             continue;
         }
         let value = if let Some(value) = value.as_u64() {
-            MeasurementValue::Integer(value.to_string())
+            MeasurementValue::count(value)
         } else if let Some(value) = value.as_str() {
-            MeasurementValue::Integer(value.parse::<u64>().map_err(|_| invalid())?.to_string())
+            MeasurementValue::Integer(culprit_model::Counter::from_native_decimal(value).ok_or_else(invalid)?)
         } else {
             MeasurementValue::Real(
                 value.as_f64().filter(|value| value.is_finite() && *value >= 0.0).ok_or_else(invalid)?,

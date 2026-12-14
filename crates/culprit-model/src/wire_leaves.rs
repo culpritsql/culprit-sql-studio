@@ -248,6 +248,11 @@ impl Counter {
         self.0
     }
 
+    /// Restrict conversions to the contiguous range of integers representable by binary64.
+    pub fn exact_count(self) -> Option<u64> {
+        (self.0 <= crate::native_counters::MAX_EXACT_COUNT).then_some(self.0)
+    }
+
     pub fn from_i64(value: i64) -> Option<Self> {
         u64::try_from(value).ok().map(Self)
     }
@@ -261,7 +266,12 @@ impl Counter {
 
     /// Exact canonical decimal for a nonnegative counter stored as a signed SQL BIGINT.
     pub fn parse_i64(value: &str) -> Option<i64> {
-        Self::parse(value).ok().and_then(|counter| i64::try_from(counter.get()).ok())
+        Self::parse(value).ok()?.as_i64()
+    }
+
+    /// None when the count exceeds the range of a signed SQL BIGINT.
+    pub fn as_i64(self) -> Option<i64> {
+        self.get().try_into().ok()
     }
 
     /// Native unsigned readings may include leading zeroes. The portable wire uses canonical decimal.

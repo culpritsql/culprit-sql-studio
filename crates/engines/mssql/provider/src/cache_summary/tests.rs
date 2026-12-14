@@ -31,7 +31,7 @@ async fn cache_entry_counts_and_bytes_keep_precision_scope_and_the_same_app_proj
     assert_eq!(facts.len(), 6);
     assert!(facts.iter().all(NativeCounterSample::is_valid));
     let bytes = &facts[1];
-    assert_eq!(bytes.value, MeasurementValue::Integer("9007199254740993".into()));
+    assert_eq!(bytes.value, MeasurementValue::count(9_007_199_254_740_993));
     assert_eq!(bytes.unit, CounterUnit::Bytes);
     assert_eq!(bytes.scope, MeasurementScope::Database);
     assert_eq!(bytes.nature, CounterNature::Gauge);

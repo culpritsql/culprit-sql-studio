@@ -1,6 +1,6 @@
 //! The current history length and the configured purge-lag target are gauges from the same server read.
 use crate::operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS};
-use culprit_model::{NativeIdentity, parse_utc_instant, valid_digest};
+use culprit_model::{Counter, NativeIdentity, parse_utc_instant, valid_digest};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -17,8 +17,8 @@ pub struct InnodbPurgeReading {
     pub member: String,
     pub enabled_at: String,
     pub observed_at: String,
-    pub limit: String,
-    pub history_length: String,
+    pub limit: Counter,
+    pub history_length: Counter,
     pub reference: DiagnosticEvidenceRef,
 }
 
@@ -26,9 +26,7 @@ impl InnodbPurgeReading {
     pub fn is_valid(&self) -> bool {
         let Ok(expected) = NativeIdentity::new(INNODB_HISTORY_LENGTH).key() else { return false };
         valid_digest(&self.member)
-            && culprit_model::Counter::parse(&self.limit).is_ok()
-            && self.limit != "0"
-            && culprit_model::Counter::parse(&self.history_length).is_ok()
+            && self.limit.get() > 0
             && self.reference.is_valid()
             && matches!(&self.reference.native_key, NativeRecordIdentity::Operational {source, key} if source == INNODB_METRICS && key == &expected)
             && parse_utc_instant(&self.enabled_at)
@@ -38,7 +36,7 @@ impl InnodbPurgeReading {
     }
 
     fn endpoint(&self) -> CounterEndpoint<'_> {
-        CounterEndpoint { reference: &self.reference, at: &self.observed_at, value: &self.history_length }
+        CounterEndpoint { reference: &self.reference, at: &self.observed_at, value: self.history_length }
     }
 }
 
@@ -62,12 +60,9 @@ impl InnodbPurgeBacklog {
         {
             return false;
         }
-        let (Ok(old), Ok(current), Ok(limit)) =
-            (before.history_length.parse::<u64>(), after.history_length.parse::<u64>(), after.limit.parse::<u64>())
-        else {
-            return false;
-        };
-        old <= limit && current > limit && after.endpoint().increase_from(&before.endpoint(), INNODB_METRICS).is_some()
+        before.history_length <= after.limit
+            && after.history_length > after.limit
+            && after.endpoint().increase_from(&before.endpoint(), INNODB_METRICS).is_some()
     }
 
     pub fn between(before: &InnodbPurgeReading, after: &InnodbPurgeReading) -> Option<Self> {
@@ -86,9 +81,9 @@ impl InnodbPurgeBacklog {
     pub fn title(&self) -> Message {
         message!(
             "incident.innodb.purge.backlog",
-            before = MessageValue::Digits(self.before.history_length.clone()),
-            after = MessageValue::Digits(self.after.history_length.clone()),
-            limit = MessageValue::Digits(self.after.limit.clone()),
+            before = MessageValue::Digits(self.before.history_length.to_string()),
+            after = MessageValue::Digits(self.after.history_length.to_string()),
+            limit = MessageValue::Digits(self.after.limit.to_string()),
             from = MessageValue::Timestamp(self.before.observed_at.clone()),
             until = MessageValue::Timestamp(self.after.observed_at.clone())
         )

@@ -39,14 +39,13 @@ fn scan_and_collector_reuse_exact_outcome_columns_and_native_count_decoding() {
     let totals = native.totals.iter().map(|total| (&total.key, total.unit, &total.total)).collect::<Vec<_>>();
     use RuntimeMetricKey::{Duration, Errors, Executions, Warnings};
     use RuntimeMetricUnit::{Count, Picoseconds};
-    let exact = |value: &str| MeasurementValue::Integer(value.into());
     assert_eq!(
         totals,
         [
-            (&Executions, Count, &exact("17")),
-            (&Duration, Picoseconds, &exact("200")),
-            (&Errors, Count, &exact("9007199254740993")),
-            (&Warnings, Count, &exact("0")),
+            (&Executions, Count, &MeasurementValue::count(17)),
+            (&Duration, Picoseconds, &MeasurementValue::count(200)),
+            (&Errors, Count, &MeasurementValue::count(9_007_199_254_740_993)),
+            (&Warnings, Count, &MeasurementValue::count(0)),
         ]
     );
     assert_eq!(point.errors.map(|count| count.get()), Some(9_007_199_254_740_993));
@@ -118,17 +117,16 @@ fn retained_digest_binding_keeps_exact_counts_without_claiming_an_epoch_or_full_
         Duration, Errors, Executions, SortMergePasses, TemporaryDiskTables, TemporaryTables, Warnings,
     };
     use RuntimeMetricUnit::{Count, Picoseconds};
-    let exact = |value: &str| MeasurementValue::Integer(value.into());
     assert_eq!(
         observed,
         [
-            (Executions, Count, exact("17")),
-            (Duration, Picoseconds, exact("200")),
-            (Errors, Count, exact("9007199254740993")),
-            (Warnings, Count, exact("0")),
-            (TemporaryTables, Count, exact("18446744073709551615")),
-            (TemporaryDiskTables, Count, exact("0")),
-            (SortMergePasses, Count, exact("9007199254740993")),
+            (Executions, Count, MeasurementValue::count(17)),
+            (Duration, Picoseconds, MeasurementValue::count(200)),
+            (Errors, Count, MeasurementValue::count(9_007_199_254_740_993)),
+            (Warnings, Count, MeasurementValue::count(0)),
+            (TemporaryTables, Count, MeasurementValue::count(u64::MAX)),
+            (TemporaryDiskTables, Count, MeasurementValue::count(0)),
+            (SortMergePasses, Count, MeasurementValue::count(9_007_199_254_740_993)),
         ]
     );
     assert_eq!(bound.member, None);

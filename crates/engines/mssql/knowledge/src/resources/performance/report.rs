@@ -270,7 +270,7 @@ fn append_entries(
             .field_in_sample(sample, &row.native_object, &row.native_name, row.native_instance.as_deref())
             .ok_or_else(|| locate_error!(invalid()))?;
         let raw = match &row.value {
-            MeasurementValue::Integer(value) => value,
+            MeasurementValue::Integer(value) => value.to_string(),
             _ => return Err(locate_error!(invalid())),
         };
         entries.push(PerformanceCounterEntry {
@@ -294,8 +294,8 @@ fn append_entries(
             nature: row.nature,
             unit: row.unit,
             reset: row.reset.clone(),
-            raw_value: raw.clone(),
-            metric: Metric::said_text(field.label_key, value(raw, row.unit)),
+            metric: Metric::said_text(field.label_key, value(&raw, row.unit)),
+            raw_value: raw,
             explanation: if row.nature == CounterNature::Unknown {
                 t!("view.performance_counters.limit.native_type")
             } else {

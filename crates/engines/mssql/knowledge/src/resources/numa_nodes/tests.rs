@@ -33,7 +33,7 @@ fn sample(kind: MssqlNumaNodeKind) -> NativeCounterSet {
             }
             MssqlNativeFieldKind::Counter { unit, nature } => sample.counters.push(NativeCounterSample {
                 key: field.name.into(),
-                value: MeasurementValue::Integer("9007199254740993".into()),
+                value: MeasurementValue::count(9_007_199_254_740_993),
                 unit,
                 nature,
                 scope: sample.scope,
@@ -76,33 +76,28 @@ fn scalar_zero_native_null_and_unavailable_column_never_collapse() {
     sample.counters.retain(|value| !matches!(value.key.as_str(), "target_kb" | "pages_kb"));
     sample.properties.insert("unavailable_columns".into(), r#"["target_kb"]"#.into());
     sample.properties.insert("native_null_columns".into(), r#"["pages_kb"]"#.into());
-    sample.counters[0].value = MeasurementValue::Integer("0".into());
+    sample.counters[0].value = MeasurementValue::count(0);
     let point = MssqlNumaNodePoint::from_sample(&sample).unwrap();
     let field = |name| kind.fields().iter().find(|field| field.name == name).unwrap();
     assert!(matches!(point.field(field("target_kb")).unwrap(), MssqlNativeFieldValue::ColumnUnavailable));
     assert!(matches!(point.field(field("pages_kb")).unwrap(), MssqlNativeFieldValue::NativeNull));
     assert!(matches!(
         point.field(field("virtual_address_space_reserved_kb")).unwrap(),
-        MssqlNativeFieldValue::Observed("0")
+        MssqlNativeFieldValue::Counter(0)
     ));
 }
 #[test]
 fn names_do_not_override_units_owner_reset_integer_precision_or_complete_roster() {
-    for change in [
-        "scope",
-        "object",
-        "unit",
-        "nature",
-        "reset",
-        "fraction",
-        "float",
-        "negative",
-        "leading-zero",
-        "extra",
-        "missing",
-        "overlap",
-        "node-id",
-    ] {
+    let original = sample(MssqlNumaNodeKind::Memory);
+    let index = 0;
+    for invalid in ["1.00000000000000001", "-1", "01"] {
+        let mut wire = serde_json::to_value(&original).unwrap();
+        wire["counters"][index]["value"]["value"] = serde_json::json!(invalid);
+        assert!(serde_json::from_value::<NativeCounterSet>(wire).is_err());
+    }
+    for change in
+        ["scope", "object", "unit", "nature", "reset", "float", "too-large", "extra", "missing", "overlap", "node-id"]
+    {
         let mut sample = sample(MssqlNumaNodeKind::Memory);
         match change {
             "scope" => sample.scope = MeasurementScope::Database,
@@ -112,10 +107,8 @@ fn names_do_not_override_units_owner_reset_integer_precision_or_complete_roster(
             "unit" => sample.counters[0].unit = CounterUnit::Count,
             "nature" => sample.counters[0].nature = CounterNature::Cumulative,
             "reset" => sample.counters[0].reset = ResetMarker::Generation("unproved".into()),
-            "fraction" => sample.counters[0].value = MeasurementValue::Integer("1.00000000000000001".into()),
             "float" => sample.counters[0].value = MeasurementValue::Real(1.0),
-            "negative" => sample.counters[0].value = MeasurementValue::Integer("-1".into()),
-            "leading-zero" => sample.counters[0].value = MeasurementValue::Integer("01".into()),
+            "too-large" => sample.counters[0].value = MeasurementValue::count(i64::MAX as u64 + 1),
             "extra" => {
                 sample.properties.insert("unrelated-label".into(), "x".into());
             }

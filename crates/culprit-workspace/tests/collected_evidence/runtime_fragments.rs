@@ -53,7 +53,7 @@ async fn unrepresentable_native_count_keeps_exact_count_and_native_extrema_witho
     assert_eq!(totals.executions, "9007199254740993");
     assert!(matches!(totals.duration, CollectedRuntimeTimeTotal::Incomplete));
     assert!(result.workload.is_none());
-    assert!(report.context.records.iter().any(|record|matches!(&record.row.record,TelemetryRecord::QueryRuntime(row) if row.metric(&RuntimeMetricKey::Duration).is_some_and(|metric|metric.last==Some(MeasurementValue::Integer("9007199254740993".into()))))));
+    assert!(report.context.records.iter().any(|record|matches!(&record.row.record,TelemetryRecord::QueryRuntime(row) if row.metric(&RuntimeMetricKey::Duration).is_some_and(|metric|metric.last==Some(MeasurementValue::count(9_007_199_254_740_993))))));
 }
 #[tokio::test]
 async fn complete_native_means_keep_existing_workload_totals_while_missing_archive_rows_withhold_population_counts() {

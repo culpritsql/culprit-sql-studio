@@ -1,5 +1,5 @@
 //! A growing InnoDB wait counter proves an instance experienced waits during the sampled interval.
-use culprit_model::{NativeIdentity, parse_utc_instant, valid_digest};
+use culprit_model::{Counter, NativeIdentity, parse_utc_instant, valid_digest};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -86,7 +86,7 @@ impl InnodbWaitEpoch {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct InnodbWaitReading {
     pub observed_at: String,
-    pub value: String,
+    pub value: Counter,
     pub reference: DiagnosticEvidenceRef,
 }
 
@@ -202,7 +202,7 @@ impl InnodbWaitReadings {
 
 impl InnodbWaitReading {
     fn endpoint(&self) -> CounterEndpoint<'_> {
-        CounterEndpoint { reference: &self.reference, at: &self.observed_at, value: &self.value }
+        CounterEndpoint { reference: &self.reference, at: &self.observed_at, value: self.value }
     }
 }
 

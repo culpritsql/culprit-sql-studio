@@ -146,7 +146,7 @@ fn captured_and_live_clerk_populations_conflict_instead_of_being_pooled_or_overw
 fn changed_original_bytes_or_a_database_target_do_not_gain_captured_clerk_authority() {
     let mut raw = captured();
     let crate::ObservationBody::CounterSet(group) = &mut raw.observations[0].body else { panic!() };
-    group.counters[1].value = MeasurementValue::Integer("9007199254740994".into());
+    group.counters[1].value = MeasurementValue::count(9_007_199_254_740_994);
     assert!(raw.observations[0].is_valid());
     assert!(explain_captured(&raw).is_err());
     let original = captured();

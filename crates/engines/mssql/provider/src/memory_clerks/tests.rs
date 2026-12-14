@@ -22,7 +22,7 @@ async fn component_allocations_are_exact_shared_gauges_without_query_ownership_o
     assert_eq!(sample.scope, MeasurementScope::Server);
     assert!(sample.is_valid());
     let counter = |name: &str| sample.counters.iter().find(|counter| counter.key == name).unwrap();
-    assert_eq!(counter("pages_kb").value, MeasurementValue::Integer("9007199254740993".into()));
+    assert_eq!(counter("pages_kb").value, MeasurementValue::count(9_007_199_254_740_993));
     assert_eq!(counter("pages_kb").unit, CounterUnit::Kibibytes);
     assert_eq!(counter("awe_allocated_kb").value.integer(), Some(0));
     assert_eq!(counter("minimum_page_size_in_bytes").unit, CounterUnit::Bytes);

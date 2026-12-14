@@ -20,7 +20,7 @@ fn unknown_outer_identity_preserves_an_unverified_independent_view_of_exact_nati
     assert_eq!(report.sources[0].state, SourceState::Collected);
     assert_eq!(
         report.entries[0].metrics[0].value,
-        Some(culprit_model::runtime_measurement::MeasurementValue::Integer("9007199254740993".into()))
+        Some(culprit_model::runtime_measurement::MeasurementValue::count(9_007_199_254_740_993))
     );
     assert!(report.limitations.contains(&t!("view.observations.limit.namespace")));
     let read = snapshot.pressure.as_ref().unwrap().native.connection_outcomes.as_ref().unwrap();

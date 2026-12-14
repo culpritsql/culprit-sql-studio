@@ -185,8 +185,8 @@ async fn native_counter_pages_keep_exact_values_reset_epochs_and_nullable_field_
         let TelemetryRecord::Operational(observation) = &record.row().record else { panic!() };
         let culprit_core::ObservationBody::CounterSet(set) = &observation.body else { panic!() };
         assert_eq!(set.scope, culprit_model::MeasurementScope::Server);
-        assert_eq!(set.counters[0].value, MeasurementValue::Integer("0".into()));
-        assert_eq!(set.counters[1].value, MeasurementValue::Integer("9007199254740993".into()));
+        assert_eq!(set.counters[0].value, MeasurementValue::count(0));
+        assert_eq!(set.counters[1].value, MeasurementValue::count(9_007_199_254_740_993));
         assert_eq!(
             set.counters[1].reset,
             culprit_model::time::ResetMarker::At("2020-01-01T01:00:00.000000001Z".into())
@@ -247,7 +247,7 @@ async fn shared_operational_reads_reconstruct_counter_sets_scalars_and_unknown_t
             }
             culprit_core::ObservationBody::CounterSample(counter) => {
                 kinds.insert("counter");
-                assert_eq!(counter.value, MeasurementValue::Integer("0".into()));
+                assert_eq!(counter.value, MeasurementValue::count(0));
                 assert_eq!(counter.unit, CounterUnit::Count);
                 assert_eq!(counter.scope, culprit_model::MeasurementScope::Server);
             }

@@ -67,7 +67,7 @@ fn pool() -> NativeCounterSet {
         native_object: MSSQL_CPU_POOL_OBJECT.into(),
         native_instance: Some("2".into()),
         native_type: None,
-        value: MeasurementValue::Integer("9007199254740993".into()),
+        value: MeasurementValue::count(9_007_199_254_740_993),
         unit: CounterUnit::Milliseconds,
         nature: CounterNature::Cumulative,
         scope: MeasurementScope::Server,
@@ -117,7 +117,7 @@ fn native_pool_counter_keeps_exact_ms_unknown_reset_and_all_logical_capacity_dis
     assert_eq!(point.host_processors(), "64");
     assert_eq!(point.statistics_started(), "2020-01-01T05:00:00.0030000");
     let mut zero = sample.clone();
-    zero.counters[0].value = MeasurementValue::Integer("0".into());
+    zero.counters[0].value = MeasurementValue::count(0);
     assert_eq!(MssqlCpuPoolPoint::from_sample(&zero).unwrap().total_ms(), Some("0"));
     zero.counters.clear();
     assert_eq!(MssqlCpuPoolPoint::from_sample(&zero).unwrap().total_ms(), None);
@@ -140,7 +140,12 @@ fn wrong_native_unit_counter_reset_capacity_and_extra_property_refuse_without_no
             4 => {
                 bad.properties.insert("other_process_cpu".into(), "50".into());
             }
-            _ => bad.counters[0].value = MeasurementValue::Integer("-1".into()),
+            _ => {
+                let mut wire = serde_json::to_value(&bad).unwrap();
+                wire["counters"][0]["value"]["value"] = serde_json::json!("-1");
+                assert!(serde_json::from_value::<culprit_model::native_counters::NativeCounterSet>(wire).is_err());
+                bad.counters[0].value = MeasurementValue::count(i64::MAX as u64 + 1);
+            }
         };
         assert!(MssqlCpuPoolPoint::from_sample(&bad).is_err(), "{case}");
     }

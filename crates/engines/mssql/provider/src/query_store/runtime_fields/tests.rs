@@ -50,9 +50,9 @@ fn every_original_statistic_family_maps_native_bigints_floats_units_and_physical
         let metric = original.metric(key).unwrap();
         assert_eq!(metric.unit, *unit);
         assert_eq!(metric.average, Some(index as f64 + 0.25));
-        assert_eq!(metric.last, Some(MeasurementValue::Integer((9007199254740993u64 + index as u64).to_string())));
-        assert_eq!(metric.minimum, Some(MeasurementValue::Integer(index.to_string())));
-        assert_eq!(metric.maximum, Some(MeasurementValue::Integer((i64::MAX - index as i64).to_string())));
+        assert_eq!(metric.last, Some(MeasurementValue::count(9_007_199_254_740_993u64 + index as u64)));
+        assert_eq!(metric.minimum, Some(MeasurementValue::count(index as u64)));
+        assert_eq!(metric.maximum, Some(MeasurementValue::count(i64::MAX as u64 - index as u64)));
         assert_eq!(
             metric.standard_deviation,
             if *key == Key::PhysicalReadOperations { None } else { Some(index as f64 + 0.75) }
@@ -82,8 +82,8 @@ fn missing_mean_retains_exact_endpoints_count_and_all_five_independent_page_serv
     assert_eq!(original.executions, "1");
     let duration = original.metric(&Key::Duration).unwrap();
     assert_eq!(duration.average, None);
-    assert_eq!(duration.last, Some(MeasurementValue::Integer("9007199254740993".into())));
-    assert_eq!(duration.minimum, Some(MeasurementValue::Integer("1000".into())));
+    assert_eq!(duration.last, Some(MeasurementValue::count(9_007_199_254_740_993)));
+    assert_eq!(duration.minimum, Some(MeasurementValue::count(1000)));
     let pages = original.page_server_reads.unwrap();
     assert_eq!(pages.average_pages, Some(1.25));
     assert_eq!(pages.last_pages.as_deref(), Some("9007199254740993"));

@@ -125,9 +125,9 @@ fn original_governor_rows_and_request_marker_refuse_another_member_process_or_cl
 }
 
 fn sample() -> NativeCounterSet {
-    let counter = |name: &str, value: &str| NativeCounterSample {
+    let counter = |name: &str, value: u64| NativeCounterSample {
         key: name.into(),
-        value: MeasurementValue::Integer(value.into()),
+        value: MeasurementValue::count(value),
         unit: if name == "Memory Grants Pending" { CounterUnit::Count } else { CounterUnit::Kibibytes },
         nature: CounterNature::Gauge,
         scope: MeasurementScope::Server,
@@ -142,8 +142,8 @@ fn sample() -> NativeCounterSet {
             .qualified("native_object", "sys.dm_os_performance_counters"),
         scope: MeasurementScope::Server,
         counters: vec![
-            counter("Granted Workspace Memory (KB)", "9007199254740993"),
-            counter("Memory Grants Pending", "0"),
+            counter("Granted Workspace Memory (KB)", 9_007_199_254_740_993),
+            counter("Memory Grants Pending", 0),
         ],
         ratios: vec![],
         ratio_gaps: vec![],
@@ -282,7 +282,7 @@ fn malformed_scope_type_integer_roster_clock_and_duplicate_native_rows_fail_befo
             "clock" => {
                 set.properties.insert(PERFORMANCE_COUNTER_CLOCK_PROPERTY.into(), "2020-01-01T12:00:00.5Z".into());
             }
-            "bigint" => set.counters[0].value = MeasurementValue::Integer(u64::MAX.to_string()),
+            "bigint" => set.counters[0].value = MeasurementValue::count(u64::MAX),
             _ => {
                 let mut row = set.counters[0].clone();
                 row.key = "different-key-same-native-row".into();
@@ -357,12 +357,12 @@ fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_in
 fn scalar_descriptor_withholding_preserves_existing_same_read_fraction_relationships() {
     let mut set = sample();
     for (name, value, nature, code) in [
-        ("Cache Hit Ratio", "1", CounterNature::FractionNumerator, "537003264"),
-        ("Cache Hit Ratio Base", "2", CounterNature::FractionBase, "1073939712"),
+        ("Cache Hit Ratio", 1, CounterNature::FractionNumerator, "537003264"),
+        ("Cache Hit Ratio Base", 2, CounterNature::FractionBase, "1073939712"),
     ] {
         set.counters.push(NativeCounterSample {
             key: name.into(),
-            value: MeasurementValue::Integer(value.into()),
+            value: MeasurementValue::count(value),
             unit: CounterUnit::Count,
             nature,
             scope: MeasurementScope::Server,

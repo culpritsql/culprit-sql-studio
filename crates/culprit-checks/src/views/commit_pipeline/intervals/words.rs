@@ -20,7 +20,7 @@ pub(in crate::views::commit_pipeline) fn render(report: &mut CommitPipelineRepor
             let MeasurementValue::Integer(value) = &value.value else { continue };
             let text = ReportText::from(Message::catalog(
                 summary_key(*mechanism),
-                &[("count", MessageValue::Digits(value.clone()))],
+                &[("count", MessageValue::Digits(value.to_string()))],
             ));
             super::super::words::append(&mut report.context_summaries, &mut report.facts_limited, text);
             mechanisms.insert(*mechanism);

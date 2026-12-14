@@ -33,10 +33,10 @@ impl<'a> InnodbMetric<'a> {
             .filter(|sample| sample.native_instance.is_none() && sample.native_type.is_none())
     }
 
-    fn gauge(&self, object: &str, name: &str) -> Option<&str> {
+    fn gauge(&self, object: &str, name: &str) -> Option<Counter> {
         let sample = self.count(object, name, CounterNature::Gauge)?;
         let MeasurementValue::Integer(value) = &sample.value else { return None };
-        (sample.reset == ResetMarker::Unknown).then_some(value)
+        (sample.reset == ResetMarker::Unknown).then_some(*value)
     }
 
     fn wait(&self, reference: &DiagnosticEvidenceRef) -> Option<(InnodbWaitEpoch, InnodbWaitReading)> {
@@ -44,14 +44,9 @@ impl<'a> InnodbMetric<'a> {
         let ResetMarker::At(reset) = &sample.reset else { return None };
         let MeasurementValue::Integer(value) = &sample.value else { return None };
         let epoch = InnodbWaitEpoch::from_metric(&self.set.identity.id, &self.set.properties, reset)?;
-        Counter::parse(value).ok()?;
         Some((
             epoch,
-            InnodbWaitReading {
-                observed_at: self.observed_at.into(),
-                value: value.clone(),
-                reference: reference.clone(),
-            },
+            InnodbWaitReading { observed_at: self.observed_at.into(), value: *value, reference: reference.clone() },
         ))
     }
 
@@ -63,8 +58,8 @@ impl<'a> InnodbMetric<'a> {
             member: self.set.properties.get("counter_member")?.clone(),
             enabled_at: self.set.properties.get("time_enabled")?.clone(),
             observed_at: self.observed_at.into(),
-            limit: self.gauge(crate::operations::PURGE_LIMIT_OBJECT, INNODB_PURGE_LIMIT)?.into(),
-            history_length: self.gauge(INNODB_METRICS, INNODB_HISTORY_LENGTH)?.into(),
+            limit: self.gauge(crate::operations::PURGE_LIMIT_OBJECT, INNODB_PURGE_LIMIT)?,
+            history_length: self.gauge(INNODB_METRICS, INNODB_HISTORY_LENGTH)?,
             reference: reference.clone(),
         };
         reading.is_valid().then_some(reading)

@@ -14,13 +14,13 @@ use culprit_mssql::resources::performance::{
 pub(super) fn sample() -> NativeCounterSet {
     let object = "SQLServer:Buffer Manager";
     let counters = [
-        ("hits", "Buffer cache hit ratio", 537003264, CounterNature::FractionNumerator, "3"),
-        ("base", "Buffer cache hit ratio base", 1073939712, CounterNature::FractionBase, "4"),
+        ("hits", "Buffer cache hit ratio", 537003264, CounterNature::FractionNumerator, 3),
+        ("base", "Buffer cache hit ratio base", 1073939712, CounterNature::FractionBase, 4),
     ]
     .into_iter()
     .map(|(key, name, code, nature, value)| NativeCounterSample {
         key: key.into(),
-        value: MeasurementValue::Integer(value.into()),
+        value: MeasurementValue::count(value),
         unit: CounterUnit::Count,
         nature,
         scope: culprit_model::MeasurementScope::Server,
@@ -106,7 +106,7 @@ fn same_read_base_scope_clock_and_native_type_are_independent_requirements() {
                 changed.counters[1].nature = CounterNature::Unknown;
                 changed.counters[1].unit = CounterUnit::Unknown;
             }
-            "base" => changed.counters[1].value = MeasurementValue::Integer("0".into()),
+            "base" => changed.counters[1].value = MeasurementValue::count(0),
             _ => unreachable!(),
         }
         assert!(profile.validate(&changed).is_err() || changed.ratios[0].percent(&changed).is_none(), "{field}");

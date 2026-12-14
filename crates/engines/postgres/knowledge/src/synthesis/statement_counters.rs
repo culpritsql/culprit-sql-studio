@@ -13,7 +13,6 @@ use culprit_model::{
 use culprit_protocol::StatementCounterSample;
 
 pub use culprit_model::native_counters::MAX_EXACT_COUNT;
-use culprit_model::native_counters::exact_count;
 
 /// PostgreSQL-specific block read counts and data-file I/O wait extracted from a statement sample.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -28,7 +27,7 @@ pub struct PostgresSampleMetrics {
 pub fn exact_calls(sample: &StatementCounterSample) -> Option<u64> {
     let counter = sample.totals.iter().find(|counter| counter.key == RuntimeMetricKey::Executions)?;
     let MeasurementValue::Integer(value) = &counter.total else { return None };
-    exact_count(value)
+    value.exact_count()
 }
 
 /// True unless the sample proves zero integer executions.
@@ -37,10 +36,7 @@ pub fn non_zero_executions(sample: &StatementCounterSample) -> bool {
         .totals
         .iter()
         .find(|counter| counter.key == RuntimeMetricKey::Executions)
-        .and_then(|counter| match &counter.total {
-            MeasurementValue::Integer(v) => v.parse::<u128>().ok(),
-            MeasurementValue::Real(_) => None,
-        })
+        .and_then(|counter| counter.total.integer())
         .is_none_or(|calls| calls > 0)
 }
 
@@ -65,9 +61,7 @@ pub fn difference_sample(
         }
         let total = match (&prev.total, &current.total) {
             (MeasurementValue::Integer(a), MeasurementValue::Integer(b)) => {
-                let a = a.parse::<u128>().ok()?;
-                let b = b.parse::<u128>().ok()?;
-                MeasurementValue::Integer(b.checked_sub(a)?.to_string())
+                MeasurementValue::count(b.get().checked_sub(a.get())?)
             }
             (MeasurementValue::Real(a), MeasurementValue::Real(b)) => {
                 let diff = *b - *a;
@@ -120,7 +114,7 @@ fn page_counter(sample: &StatementCounterSample, name: &str) -> Option<u64> {
         return None;
     }
     let MeasurementValue::Integer(value) = &counter.total else { return None };
-    exact_count(value)
+    value.exact_count()
 }
 
 fn io_wait_ms(sample: &StatementCounterSample) -> Option<f64> {

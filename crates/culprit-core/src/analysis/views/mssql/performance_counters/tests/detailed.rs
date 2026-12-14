@@ -15,7 +15,7 @@ fn detailed_sample() -> NativeCounterSet {
         .filter(|field| field.family == PerformanceCounterFamily::AccessMethods)
         .map(|field| NativeCounterSample {
             key: field.id.into(),
-            value: MeasurementValue::Integer("9007199254740993".into()),
+            value: MeasurementValue::count(9_007_199_254_740_993),
             unit: CounterUnit::Count,
             nature: CounterNature::Cumulative,
             scope: MeasurementScope::Server,
@@ -70,7 +70,7 @@ fn detailed_access_explanation_preserves_operation_totals_and_shared_scope_witho
 fn detailed_missing_zero_unknown_native_type_and_wrong_scope_are_independent() {
     let mut sample = detailed_sample();
     sample.counters.truncate(2);
-    sample.counters[0].value = MeasurementValue::Integer("0".into());
+    sample.counters[0].value = MeasurementValue::count(0);
     sample.counters[1].native_type = Some("42".into());
     sample.counters[1].nature = CounterNature::Unknown;
     sample.counters[1].unit = CounterUnit::Unknown;

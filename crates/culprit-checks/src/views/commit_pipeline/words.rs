@@ -208,7 +208,7 @@ pub(super) fn append(summaries: &mut Vec<ReportText>, limited: &mut bool, summar
 }
 fn counter_summary(counter: &NativeCounterSample) -> ReportText {
     let raw = match &counter.value {
-        MeasurementValue::Integer(value) => value.clone(),
+        MeasurementValue::Integer(value) => value.to_string(),
         MeasurementValue::Real(value) => value.to_string(),
     };
     ReportText::from(message!(

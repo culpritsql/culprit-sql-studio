@@ -27,7 +27,7 @@ fn sample() -> NativeCounterSet {
             };
             NativeCounterSample {
                 key: field.id.into(),
-                value: MeasurementValue::Integer("3".into()),
+                value: MeasurementValue::count(3),
                 unit: field.unit,
                 nature: field.nature,
                 scope: culprit_model::MeasurementScope::Server,

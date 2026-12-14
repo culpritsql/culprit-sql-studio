@@ -121,9 +121,9 @@ async fn observe(
     assert_eq!(properties.get("source_uuid"), Some(&topology.source_uuid));
     assert_eq!(properties.get("io_running").map(String::as_str), Some("Yes"));
     assert_eq!(properties.get("sql_running").map(String::as_str), Some("Yes"));
-    assert_eq!(counter(point, "io-error-code"), Some("0"));
-    assert_eq!(counter(point, "sql-error-code"), Some("0"));
-    assert_eq!(counter(point, "source-server-id"), Some("101"));
+    assert_eq!(counter(point, "io-error-code"), Some(0));
+    assert_eq!(counter(point, "sql-error-code"), Some(0));
+    assert_eq!(counter(point, "source-server-id"), Some(101));
     let show = channel_replication::capture::show_work(
         captured.manifest.read_metrics.as_ref().unwrap(),
         Flavor::Mysql,
@@ -134,14 +134,8 @@ async fn observe(
     Coordinates {
         received_file: properties.get("source_log_file").cloned().expect("original received source filename"),
         executed_file: properties.get("relay_source_log_file").cloned().expect("original applied source filename"),
-        received: counter(point, "received-source-log-position")
-            .expect("native received position")
-            .parse()
-            .expect("exact native u64 position"),
-        executed: counter(point, "executed-source-log-position")
-            .expect("native applied position")
-            .parse()
-            .expect("exact native u64 position"),
+        received: counter(point, "received-source-log-position").expect("native received position"),
+        executed: counter(point, "executed-source-log-position").expect("native applied position"),
     }
 }
 

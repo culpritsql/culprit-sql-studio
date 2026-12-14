@@ -34,7 +34,7 @@ fn sample() -> NativeCounterSet {
             }
             MssqlNativeFieldKind::Counter { unit, nature } => sample.counters.push(NativeCounterSample {
                 key: field.name.into(),
-                value: MeasurementValue::Integer("9007199254740993".into()),
+                value: MeasurementValue::count(9_007_199_254_740_993),
                 unit,
                 nature,
                 scope: culprit_model::MeasurementScope::Server,
@@ -59,7 +59,7 @@ fn native_scheduler_fields_preserve_exact_integer_values_and_do_not_create_reset
     assert_eq!(point.scheduler_id(), "0");
     assert!(matches!(
         point.field(field("work_queue_count")).unwrap(),
-        MssqlNativeFieldValue::Observed("9007199254740993")
+        MssqlNativeFieldValue::Counter(9_007_199_254_740_993)
     ));
     assert!(matches!(point.field(field("is_idle")).unwrap(), MssqlNativeFieldValue::Observed("0")));
     assert!(sample.counters.iter().all(|counter| counter.reset == culprit_model::time::ResetMarker::Unknown));
@@ -83,19 +83,14 @@ fn native_null_and_unavailable_columns_are_distinct_from_observed_zero() {
 
 #[test]
 fn counter_units_nature_reset_native_object_and_exact_integer_semantics_are_not_inferred_from_a_name() {
-    for mutation in [
-        "unit",
-        "nature",
-        "reset",
-        "object",
-        "name",
-        "instance",
-        "type",
-        "float",
-        "fraction",
-        "negative",
-        "leading-zero",
-    ] {
+    let original = sample();
+    let index = original.counters.iter().position(|counter| counter.key == "work_queue_count").unwrap();
+    for invalid in ["1.00000000000001", "-1", "01"] {
+        let mut wire = serde_json::to_value(&original).unwrap();
+        wire["counters"][index]["value"]["value"] = serde_json::json!(invalid);
+        assert!(serde_json::from_value::<NativeCounterSet>(wire).is_err());
+    }
+    for mutation in ["unit", "nature", "reset", "object", "name", "instance", "type", "float", "too-large"] {
         let mut sample = sample();
         let counter = sample.counters.iter_mut().find(|counter| counter.key == "work_queue_count").unwrap();
         match mutation {
@@ -107,9 +102,7 @@ fn counter_units_nature_reset_native_object_and_exact_integer_semantics_are_not_
             "instance" => counter.native_instance = Some("another-owner".into()),
             "type" => counter.native_type = Some("65792".into()),
             "float" => counter.value = MeasurementValue::Real(1.0),
-            "fraction" => counter.value = MeasurementValue::Integer("1.00000000000001".into()),
-            "negative" => counter.value = MeasurementValue::Integer("-1".into()),
-            "leading-zero" => counter.value = MeasurementValue::Integer("01".into()),
+            "too-large" => counter.value = MeasurementValue::count(i64::MAX as u64 + 1),
             _ => unreachable!(),
         }
         assert!(MssqlSchedulerPoint::from_sample(&sample).is_err(), "{mutation}");
@@ -198,7 +191,7 @@ fn modern_native_semantics_are_typed_without_turning_spinlock_raw_values_into_me
         "total_waits_completed",
         "total_completed_tasks",
     ] {
-        assert!(matches!(point.field(field(name)).unwrap(), MssqlNativeFieldValue::Observed("9007199254740993")));
+        assert!(matches!(point.field(field(name)).unwrap(), MssqlNativeFieldValue::Counter(9_007_199_254_740_993)));
     }
     for name in ["spinlock_wait_time_ms", "spinlock_max_wait_time_ms", "spinlock_wait_count"] {
         assert!(matches!(

@@ -40,7 +40,7 @@ fn one_show_response_supplies_raw_channels_and_the_same_legacy_projection_withou
         assert_eq!(point.channels.len(), 2);
         let native = &point.channels[0];
         let received = native.counters.iter().find(|counter| counter.key == "received-source-log-position").unwrap();
-        assert_eq!(received.value, MeasurementValue::Integer("9007199254740993".into()));
+        assert_eq!(received.value, MeasurementValue::count(9_007_199_254_740_993));
         assert_eq!(
             native.counters.iter().find(|counter| counter.key == "lag-seconds").unwrap().value.integer(),
             Some(3_630)

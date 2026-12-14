@@ -11,7 +11,7 @@ use crate::{
 };
 use culprit_model::{
     Counter, Coverage, Result, Source, SourceState,
-    native_counters::{CounterNature, MeasurementValue, NativeCounterSet},
+    native_counters::{CounterNature, NativeCounterSet, counter_number},
     resources::{CleanupHolder, ConnectionOutcomeMetricKind, Signal, SignalUnit, signal_id},
     t,
     waits::{SignalScope, WaitClass, WaitSample, WaitStat, compare_wait_duration},
@@ -62,12 +62,7 @@ pub fn statements_io_column(version_num: u32) -> &'static str {
 
 pub fn database_signals(read: &DatabaseOutcomes, p: &mut ScanPressure) {
     let Some(row) = read.observation.as_ref() else { return };
-    let value = |key: &str| {
-        row.counters.counters.iter().find(|counter| counter.key == key).and_then(|counter| match &counter.value {
-            MeasurementValue::Integer(value) => value.parse::<u64>().ok().map(|value| value as f64),
-            MeasurementValue::Real(value) => Some(*value),
-        })
-    };
+    let value = |key: &str| counter_number(&row.counters, key);
     let hours = database_profile(row)
         .and_then(|profile| profile.observed_at(&row.counters))
         .and_then(|at| {

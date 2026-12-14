@@ -23,7 +23,7 @@ fn sample() -> NativeCounterSet {
     base.native_name = "native-base".into();
     base.nature = CounterNature::FractionBase;
     base.native_type = Some("1073939712".into());
-    base.value = MeasurementValue::Integer("9007199254740994".into());
+    base.value = MeasurementValue::count(9_007_199_254_740_994);
     NativeCounterSet {
         identity: NativeIdentity::new("native-counter-read"),
         scope: culprit_model::MeasurementScope::Server,
@@ -46,7 +46,7 @@ fn ratio_keeps_exact_inputs_and_calculates_only_a_checked_aggregate_fraction() {
     assert!(point.is_valid());
     assert_eq!(point.ratios[0].percent(&point).as_deref(), Some("99.99"));
     assert_eq!(point.counters[0].value.integer(), Some(9_007_199_254_740_993));
-    point.counters[0].value = MeasurementValue::Integer("0".into());
+    point.counters[0].value = MeasurementValue::count(0);
     assert_eq!(point.ratios[0].percent(&point).as_deref(), Some("0.00"));
     point.counters[0].value = point.counters[1].value.clone();
     assert_eq!(point.ratios[0].percent(&point).as_deref(), Some("100.00"));
@@ -73,8 +73,8 @@ fn missing_zero_impossible_mismatched_or_unqualified_inputs_never_become_a_cooke
                 point.counters.pop();
                 point.ratios[0].base = None;
             }
-            "zero-base" => point.counters[1].value = MeasurementValue::Integer("0".into()),
-            "outside" => point.counters[1].value = MeasurementValue::Integer("1".into()),
+            "zero-base" => point.counters[1].value = MeasurementValue::count(0),
+            "outside" => point.counters[1].value = MeasurementValue::count(1),
             "object" => point.counters[1].native_object = "another-cache".into(),
             "instance" => point.counters[1].native_instance = Some("another-database".into()),
             "reset" => point.counters[1].reset = culprit_model::time::ResetMarker::Generation("other".into()),

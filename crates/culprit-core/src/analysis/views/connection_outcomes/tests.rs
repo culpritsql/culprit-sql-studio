@@ -42,9 +42,9 @@ pub(crate) fn snapshot(version: u32) -> ConnectionOutcomeSnapshot {
                     ("counter_observed_at".into(), "2020-01-02T00:00:00Z".into()),
                 ]),
                 counters: vec![
-                    count("sessions", "9007199254740993"),
-                    count("sessions_abandoned", "0"),
-                    count("sessions_killed", "7"),
+                    count("sessions", 9_007_199_254_740_993),
+                    count("sessions_abandoned", 0),
+                    count("sessions_killed", 7),
                     NativeCounterSample {
                         key: "active_time".into(),
                         value: MeasurementValue::Real(0.0),
@@ -62,10 +62,10 @@ pub(crate) fn snapshot(version: u32) -> ConnectionOutcomeSnapshot {
         }],
     }
 }
-fn count(key: &str, value: &str) -> NativeCounterSample {
+fn count(key: &str, value: u64) -> NativeCounterSample {
     NativeCounterSample {
         key: key.into(),
-        value: MeasurementValue::Integer(value.into()),
+        value: MeasurementValue::count(value),
         unit: CounterUnit::Count,
         nature: CounterNature::Cumulative,
         scope: MeasurementScope::Database,
@@ -87,18 +87,12 @@ fn native_outcomes_keep_exact_values_distinct_reasons_and_no_invented_query_or_s
     let metric = |kind| metrics.iter().find(|metric| metric.kind == kind).unwrap();
     assert_eq!(
         metric(ConnectionOutcomeMetricKind::SessionsEstablished).value,
-        Some(MeasurementValue::Integer("9007199254740993".into()))
+        Some(MeasurementValue::count(9_007_199_254_740_993))
     );
-    assert_eq!(
-        metric(ConnectionOutcomeMetricKind::SessionsLostClient).value,
-        Some(MeasurementValue::Integer("0".into()))
-    );
+    assert_eq!(metric(ConnectionOutcomeMetricKind::SessionsLostClient).value, Some(MeasurementValue::count(0)));
     assert_eq!(metric(ConnectionOutcomeMetricKind::SessionsFatal).value, None);
     assert_eq!(metric(ConnectionOutcomeMetricKind::SessionsFatal).availability, ConnectionOutcomeAvailability::Unknown);
-    assert_eq!(
-        metric(ConnectionOutcomeMetricKind::SessionsOperatorTerminated).value,
-        Some(MeasurementValue::Integer("7".into()))
-    );
+    assert_eq!(metric(ConnectionOutcomeMetricKind::SessionsOperatorTerminated).value, Some(MeasurementValue::count(7)));
     assert_eq!(metric(ConnectionOutcomeMetricKind::ActiveTime).value, Some(MeasurementValue::Real(0.0)));
     assert_eq!(report.entries[0].reference.observation_key, raw.observations[0].key().unwrap());
     assert!(report.limitations.contains(&t!("view.connection_outcomes.limit.owner")));
@@ -133,7 +127,7 @@ fn older_native_schema_is_unsupported_while_zero_unknown_and_unknown_reset_remai
     }
     let report = explain(&current, true).unwrap();
     assert!(report.entries[0].metrics.iter().all(|metric| metric.rate.is_none()));
-    assert_eq!(report.entries[0].metrics[1].value, Some(MeasurementValue::Integer("0".into())));
+    assert_eq!(report.entries[0].metrics[1].value, Some(MeasurementValue::count(0)));
     assert!(report.limitations.contains(&t!("view.connection_outcomes.limit.lifetime")));
 }
 

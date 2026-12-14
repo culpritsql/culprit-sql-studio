@@ -77,11 +77,8 @@ fn receiver_applier_positions_delay_skip_and_error_codes_remain_exact_native_poi
     ]));
     assert!(point.is_valid());
     assert_eq!(point.scope, MeasurementScope::Server);
-    assert_eq!(
-        counter(&point, "received-source-log-position").value,
-        MeasurementValue::Integer("9007199254740993".into())
-    );
-    assert_eq!(counter(&point, "executed-source-log-position").value, MeasurementValue::Integer(u64::MAX.to_string()));
+    assert_eq!(counter(&point, "received-source-log-position").value, MeasurementValue::count(9_007_199_254_740_993));
+    assert_eq!(counter(&point, "executed-source-log-position").value, MeasurementValue::count(u64::MAX));
     assert_eq!(counter(&point, "remaining-delay").value.integer(), Some(0));
     assert_eq!(counter(&point, "skip-counter").value.integer(), Some(0));
     assert_eq!(counter(&point, "configured-delay").value.integer(), Some(0));

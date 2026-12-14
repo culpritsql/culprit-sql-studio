@@ -84,7 +84,7 @@ pub fn assert_informational_capture(
         match &actual.row().record {
             TelemetryRecord::QueryRuntime(runtime) => assert_eq!(runtime.executions, "9007199254740993"),
             TelemetryRecord::QueryWaits(wait) => {
-                assert_eq!(wait.total, MeasurementValue::Integer("9007199254740993".into()))
+                assert_eq!(wait.total, MeasurementValue::count(9_007_199_254_740_993))
             }
             _ => panic!("only selected native measurements are reconstructed"),
         }

@@ -386,7 +386,7 @@ pub fn decode_temporary_counters(row: &impl NativeRow) -> Result<Vec<StatementCo
             counters.push(StatementCounter {
                 key,
                 unit: RuntimeMetricUnit::Pages { bytes_per_page: bytes_per_block.ok_or_else(invalid)? },
-                total: MeasurementValue::Integer(value.into()),
+                total: MeasurementValue::Integer(value),
             });
         }
     }
@@ -418,7 +418,7 @@ pub fn decode_statement_counters(
                 key: spec.key,
                 unit: spec.unit,
                 total: if spec.integer {
-                    MeasurementValue::Integer(family::integer(row, spec.column)?.ok_or_else(invalid)?.into())
+                    MeasurementValue::Integer(family::integer(row, spec.column)?.ok_or_else(invalid)?)
                 } else {
                     MeasurementValue::Real(family::nonnegative(row, spec.column)?.ok_or_else(invalid)?)
                 },

@@ -25,7 +25,7 @@ fn read() -> Box<StatementCounterSnapshot> {
         totals: vec![StatementCounter {
             key: RuntimeMetricKey::Errors,
             unit: RuntimeMetricUnit::Count,
-            total: MeasurementValue::Integer("9007199254740993".into()),
+            total: MeasurementValue::count(9_007_199_254_740_993),
         }],
         distributions: vec![],
     };

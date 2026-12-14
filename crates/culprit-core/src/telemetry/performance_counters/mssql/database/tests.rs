@@ -79,7 +79,7 @@ fn sample() -> NativeCounterSet {
             reset: ResetMarker::Unknown,
             nature,
             unit,
-            value: MeasurementValue::Integer(if i == 0 { "9007199254740993".into() } else { "0".into() }),
+            value: MeasurementValue::count(if i == 0 { 9_007_199_254_740_993 } else { 0 }),
         });
     }
     NativeCounterSet {

@@ -116,6 +116,7 @@ fn entry(point: &MssqlNumaNodePoint<'_>) -> Result<NumaNodeEntry> {
     for field in point.kind().fields().iter().filter(|field| !matches!(field.kind, MssqlNativeFieldKind::Identity)) {
         let (value, availability) = match point.field(field)? {
             MssqlNativeFieldValue::Observed(value) => (Some(value.into()), Availability::Observed),
+            MssqlNativeFieldValue::Counter(value) => (Some(value.to_string()), Availability::Observed),
             MssqlNativeFieldValue::NativeNull => (None, Availability::NativeNull),
             MssqlNativeFieldValue::ColumnUnavailable => (None, Availability::ColumnUnavailable),
             MssqlNativeFieldValue::Unqualified { .. } => return Err(locate_error!(invalid())),

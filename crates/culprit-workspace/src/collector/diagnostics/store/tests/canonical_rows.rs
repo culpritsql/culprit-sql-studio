@@ -148,7 +148,7 @@ fn a_shared_owner_never_resigns_a_changed_counter_under_the_original_manifest_re
         else {
             panic!()
         };
-        set.counters[0].value = MeasurementValue::Integer("13".into());
+        set.counters[0].value = MeasurementValue::count(13);
     });
     let (actual_reference, actual_source, actual) = files.diagnostic_owner(&capture).unwrap().unwrap();
     assert!(fired.load(Ordering::SeqCst));

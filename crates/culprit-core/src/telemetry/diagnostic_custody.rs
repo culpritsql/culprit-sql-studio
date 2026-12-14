@@ -8,7 +8,7 @@ use super::{
 use culprit_model::error_detail::OutboxProblem;
 use culprit_model::locate_error;
 use culprit_protocol::DiagnosticCapturePolicy;
-use culprit_protocol::{CollectionTarget, ReferenceCoverage, SourcePartition};
+use culprit_protocol::{CollectionTarget, ReferenceCoverage};
 
 fn integrity() -> Error {
     OutboxProblem::Integrity.error()
@@ -85,16 +85,15 @@ pub fn investigation_intent(
 
 pub fn shared_owner_source(source: &CollectionDescription) -> bool {
     matches!(
-        (&source.target, &source.partition, &source.observation),
+        (&source.target, &source.observation),
         (
             CollectionTarget::Shared(resource),
-            SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) },
             SourceObservation::Snapshot {
                 snapshot: StateSnapshotDescription { dataset: SnapshotDataset::Operational, .. },
                 header: None,
                 scope: None,
             }
-        ) if member == resource && source.partition.is_qualified()
+        ) if source.partition.epoch_for_member(resource).is_some()
     )
 }
 

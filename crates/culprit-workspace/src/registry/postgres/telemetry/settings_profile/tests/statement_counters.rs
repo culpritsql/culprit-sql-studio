@@ -148,7 +148,7 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
             "users and nesting are independent populations"
         );
         assert!(counter(&rows[0]).totals.iter().any(|metric| metric.key == RuntimeMetricKey::Executions
-            && metric.total == MeasurementValue::Integer("9007199254740993".into())));
+            && metric.total == MeasurementValue::count(9_007_199_254_740_993)));
         let capture = CaptureIdentity { observation_id: "native-guarded-counters".into(), revision: None };
         let mut observations = Vec::new();
         for row in rows {

@@ -126,7 +126,7 @@ pub fn native<T: Display>(key: &str, label: String, value: Option<T>) -> Replica
 
 pub fn counter(key: &str, label: String, value: Option<&MeasurementValue>) -> ReplicationField {
     let value = value.map(|value| match value {
-        MeasurementValue::Integer(value) => format::digits(value.to_owned()),
+        MeasurementValue::Integer(value) => format::digits(value.to_string()),
         MeasurementValue::Real(value) => format::digits(value.to_string()),
     });
     ReplicationField { key: key.into(), label, value }

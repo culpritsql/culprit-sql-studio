@@ -38,7 +38,7 @@ fn sample() -> Box<ConnectionOutcomeSnapshot> {
             ]),
             counters: vec![NativeCounterSample {
                 key: "sessions".into(),
-                value: MeasurementValue::Integer("9007199254740993".into()),
+                value: MeasurementValue::count(9_007_199_254_740_993),
                 unit: CounterUnit::Count,
                 nature: CounterNature::Cumulative,
                 scope: MeasurementScope::Database,
@@ -284,7 +284,7 @@ fn mapped_and_unmapped_labels_are_masked_without_changing_exact_measurements_or_
     active.value = MeasurementValue::Real(123456.125);
     active.unit = CounterUnit::Milliseconds;
     extra.key = "/private/extra-counter-key".into();
-    extra.value = MeasurementValue::Integer("18446744073709551615".into());
+    extra.value = MeasurementValue::count(u64::MAX);
     mapped.counters.counters.extend([active, extra]);
     add_row(&mut read, unmapped_row("private-native-source/path", "private-native-identity"));
     assert!(read.is_valid());

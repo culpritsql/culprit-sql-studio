@@ -105,11 +105,7 @@ fn sample(case: PerformanceCounterCase) -> NativeCounterSet {
         let descriptor = (object.to_owned(), name.to_owned(), instance.map(str::to_owned));
         counters.push(NativeCounterSample {
             key: digest(&serde_json::to_vec(&descriptor).unwrap()),
-            value: MeasurementValue::Integer(if case == PerformanceCounterCase::MeasuredZero {
-                "0".into()
-            } else {
-                value.to_string()
-            }),
+            value: MeasurementValue::count(if case == PerformanceCounterCase::MeasuredZero { 0 } else { value }),
             unit,
             nature,
             scope: MeasurementScope::Server,

@@ -549,7 +549,7 @@ fn unknown_properties_and_counter_owner_labels_cannot_smuggle_endpoints_through_
         "a recorded invalidation cannot become absent"
     );
     let counter = &sample.measurements.counters[0];
-    assert_eq!(counter.value, MeasurementValue::Integer("9007199254740993".into()));
+    assert_eq!(counter.value, MeasurementValue::count(9_007_199_254_740_993));
     assert_eq!(counter.unit, CounterUnit::Bytes);
     assert_eq!(counter.nature, CounterNature::Gauge);
     assert!(matches!(&counter.reset, ResetMarker::Generation(value) if value.starts_with("redacted-")));
@@ -776,7 +776,7 @@ fn private_replication_sources_cannot_escape_through_coverage_rows_or_their_nati
         assert_eq!(sample.measurements.identity.qualifiers.len(), 4);
         assert!(sample.measurements.identity.qualifiers.contains_key("native_id"));
         assert!(sample.measurements.identity.qualifiers.contains_key("backend_start"));
-        assert_eq!(sample.measurements.counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
+        assert_eq!(sample.measurements.counters[0].value, MeasurementValue::count(9_007_199_254_740_993));
     }
 }
 

@@ -16,7 +16,7 @@ pub fn table(row: &Row, database_oid: &str) -> Result<NativeCounterSet> {
         .map(|counter| NativeCounterSample {
             key: counter.name.into(),
             value: match counter.value {
-                RelationValue::Count(value) => MeasurementValue::Integer(value.to_string()),
+                RelationValue::Count(value) => MeasurementValue::count(value),
                 RelationValue::Real(value) => MeasurementValue::Real(value),
             },
             unit: match counter.unit {

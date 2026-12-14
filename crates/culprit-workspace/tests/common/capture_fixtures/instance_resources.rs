@@ -32,7 +32,7 @@ pub fn instance_resource_cpu_evidence(case: ProcessCpuCase) -> (CollectionDescri
     for counter in &mut sample.counters {
         counter.reset = culprit_model::ResetMarker::Generation(epoch.clone());
         if case == ProcessCpuCase::Zero {
-            counter.value = MeasurementValue::Integer("0".into());
+            counter.value = MeasurementValue::count(0);
         }
     }
     if case == ProcessCpuCase::Null {

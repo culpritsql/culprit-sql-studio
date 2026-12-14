@@ -39,7 +39,7 @@ fn decode(row: &Rec) -> WaitMeasurement {
 #[test]
 fn original_wait_fields_preserve_bigint_precision_native_labels_and_independent_population() {
     let wait = decode(&row());
-    assert_eq!(wait.last, Some(MeasurementValue::Integer("9007199254740993".into())));
+    assert_eq!(wait.last, Some(MeasurementValue::count(9_007_199_254_740_993)));
     assert_eq!(wait.standard_deviation, Some(0.75));
     assert_eq!(wait.category_description.as_deref(), Some("Future wait category"));
     assert_eq!(wait.outcome_description.as_deref(), Some("Aborted"));

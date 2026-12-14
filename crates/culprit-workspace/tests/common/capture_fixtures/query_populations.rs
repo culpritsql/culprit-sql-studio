@@ -55,7 +55,7 @@ pub fn query_population_evidence() -> (CollectionDescription, Vec<TelemetryRecor
     records.retain(|record| matches!(record, TelemetryRecord::QueryDefinition(_) | TelemetryRecord::PlanDefinition(_)));
     let cohort = NativeIdentity::new("same-opaque-native-cohort").qualified("native-outcome", "completed");
     for (value, count, duration, category, wait) in
-        [(FIRST_VALUE, "2", 10.0, "native-lock", "7"), (SECOND_VALUE, "5", 100.0, "native-page-io", "90")]
+        [(FIRST_VALUE, "2", 10.0, "native-lock", 7), (SECOND_VALUE, "5", 100.0, "native-page-io", 90)]
     {
         let key = |id| NativeMeasurementKey {
             native: NativeIdentity::new(id).qualified(POPULATION_DIMENSION, value).qualified("execution_type", "0"),
@@ -81,7 +81,7 @@ pub fn query_population_evidence() -> (CollectionDescription, Vec<TelemetryRecor
             key: key("same-native-wait-fragment-id"),
             category: category.into(),
             unit: RuntimeMetricUnit::Milliseconds,
-            total: MeasurementValue::Integer(wait.into()),
+            total: MeasurementValue::count(wait),
             average: None,
             minimum: None,
             maximum: None,

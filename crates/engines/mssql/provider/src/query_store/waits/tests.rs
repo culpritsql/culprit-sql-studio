@@ -27,7 +27,7 @@ fn unknown_raw_categories_survive_export_while_invalid_native_id_and_time_are_re
         panic!("native wait record")
     };
     assert_eq!(wait.category, "250");
-    assert_eq!(wait.total, MeasurementValue::Integer("40".into()));
+    assert_eq!(wait.total, MeasurementValue::count(40));
     for id in [-1, 256] {
         let row = Rec::of(&[
             ("replica_group_id", Val::Null),

@@ -102,19 +102,12 @@ mod tests {
                 sample.value.clone()
             })
             .collect();
-        assert_eq!(
-            values,
-            vec![
-                MeasurementValue::Integer("8".into()),
-                MeasurementValue::Integer("8".into()),
-                MeasurementValue::Integer("2".into()),
-            ]
-        );
+        assert_eq!(values, vec![MeasurementValue::count(8), MeasurementValue::count(8), MeasurementValue::count(2),]);
 
         let zero = Topology::new(64, 0, 0, None).unwrap();
         let zero_rows = bind_processor_topology(&zero).unwrap();
         assert_eq!(zero_rows.len(), 3);
         let ObservationBody::CounterSample(schedulers) = &zero_rows[1].body else { panic!("scheduler gauge") };
-        assert_eq!(schedulers.value, MeasurementValue::Integer("0".into()));
+        assert_eq!(schedulers.value, MeasurementValue::count(0));
     }
 }

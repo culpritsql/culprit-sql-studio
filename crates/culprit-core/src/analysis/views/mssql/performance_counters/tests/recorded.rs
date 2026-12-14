@@ -105,7 +105,7 @@ fn edited_original_scope_member_epoch_clock_body_and_receipt_withdraw_only_the_s
             }
             "body" => {
                 let crate::ObservationBody::CounterSet(set) = &mut read.observations[0].body else { panic!() };
-                set.counters[0].value = MeasurementValue::Integer("1".into());
+                set.counters[0].value = MeasurementValue::count(1);
             }
             "receipt" => read.origin.positions[0].payload_sha256 = digest(b"foreign-body"),
             _ => {

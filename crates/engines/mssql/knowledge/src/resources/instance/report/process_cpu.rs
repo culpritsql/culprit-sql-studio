@@ -80,8 +80,8 @@ fn fill_point(report: &mut ProcessCpuReport, point: &MssqlProcessCpuPoint<'_>) {
     ];
 }
 
-pub(crate) fn field(key: &str, label: String, value: Option<&str>) -> InstanceResourceField {
-    InstanceResourceField { key: key.into(), label, value: value.map(str::to_owned) }
+pub(crate) fn field(key: &str, label: String, value: Option<impl ToString>) -> InstanceResourceField {
+    InstanceResourceField { key: key.into(), label, value: value.map(|value| value.to_string()) }
 }
 
 pub(crate) fn empty(state: SourceState) -> ProcessCpuReport {

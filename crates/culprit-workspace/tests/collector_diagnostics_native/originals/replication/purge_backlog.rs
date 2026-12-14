@@ -91,7 +91,7 @@ async fn undo_history_must_cross_the_same_native_target_on_the_same_instance_and
             };
             assert_eq!(Some(&change.before.reference.capture), previous.as_ref());
             assert_eq!(change.after.reference.capture, capture);
-            assert_eq!(change.after.history_length, (cap + 1).to_string());
+            assert_eq!(change.after.history_length.get(), cap + 1);
             assert_eq!(revision.episode.scope.measurement_scope, MeasurementScope::Server);
             assert!(revision.inputs.contains(&change.before.reference));
         } else {

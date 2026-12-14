@@ -688,13 +688,13 @@ mod tests {
         );
         let exported = crate::reads::native::statements::counters(&row, &layout, "shop").unwrap();
         for (key, expected) in [
-            (RuntimeMetricKey::TemporaryTables, u64::MAX.to_string()),
-            (RuntimeMetricKey::TemporaryDiskTables, "0".into()),
-            (RuntimeMetricKey::SortMergePasses, "9007199254740993".into()),
+            (RuntimeMetricKey::TemporaryTables, u64::MAX),
+            (RuntimeMetricKey::TemporaryDiskTables, 0),
+            (RuntimeMetricKey::SortMergePasses, 9_007_199_254_740_993),
         ] {
             let counter = exported.totals.iter().find(|counter| counter.key == key).unwrap();
             assert_eq!(counter.unit, RuntimeMetricUnit::Count);
-            assert_eq!(counter.total, MeasurementValue::Integer(expected));
+            assert_eq!(counter.total, MeasurementValue::count(expected));
         }
         assert!(q.costs.is_none(), "a count does not establish spill time or allocation size");
     }
@@ -719,8 +719,10 @@ mod tests {
             })
         );
         let exported = crate::reads::native::statements::counters(&row, &layout, "shop").unwrap();
-        assert!(exported.totals.iter().any(|counter| counter.key == RuntimeMetricKey::TemporaryTables
-            && counter.total == MeasurementValue::Integer("0".into())));
+        assert!(
+            exported.totals.iter().any(|counter| counter.key == RuntimeMetricKey::TemporaryTables
+                && counter.total == MeasurementValue::count(0))
+        );
         assert!(!exported.totals.iter().any(|counter| matches!(
             counter.key,
             RuntimeMetricKey::TemporaryDiskTables | RuntimeMetricKey::SortMergePasses
@@ -810,11 +812,7 @@ mod tests {
             .find(|counter| counter.key == RuntimeMetricKey::Native(LOCK_TIME_METRIC.into()))
             .unwrap();
         assert_eq!(counter.unit, RuntimeMetricUnit::Picoseconds);
-        assert_eq!(
-            counter.total,
-            MeasurementValue::Integer(raw.to_string()),
-            "export never rounds a native counter through f64"
-        );
+        assert_eq!(counter.total, MeasurementValue::count(raw), "export never rounds a native counter through f64");
         assert_eq!(q.spread.as_ref().unwrap().lock_ms, Some(raw as f64 / PICOS_PER_MS));
         assert_eq!(
             q.waits[0].wait_type.as_deref(),

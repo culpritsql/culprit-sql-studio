@@ -57,9 +57,9 @@ pub fn counter_ratio_evidence(case: CounterRatioCase) -> (CollectionDescription,
     };
     match case {
         CounterRatioCase::Exact | CounterRatioCase::PartialSource | CounterRatioCase::PermissionDenied => (),
-        CounterRatioCase::ZeroNumerator => set.counters[0].value = MeasurementValue::Integer("0".into()),
-        CounterRatioCase::ZeroBase => set.counters[1].value = MeasurementValue::Integer("0".into()),
-        CounterRatioCase::OutsideSubset => set.counters[1].value = MeasurementValue::Integer("1".into()),
+        CounterRatioCase::ZeroNumerator => set.counters[0].value = MeasurementValue::count(0),
+        CounterRatioCase::ZeroBase => set.counters[1].value = MeasurementValue::count(0),
+        CounterRatioCase::OutsideSubset => set.counters[1].value = MeasurementValue::count(1),
         CounterRatioCase::MissingBase => {
             set.counters.pop();
             set.ratios[0].base = None;
@@ -67,7 +67,7 @@ pub fn counter_ratio_evidence(case: CounterRatioCase) -> (CollectionDescription,
         CounterRatioCase::MissingBoth => {
             set.counters = vec![NativeCounterSample {
                 key: "batches".into(),
-                value: MeasurementValue::Integer("7".into()),
+                value: MeasurementValue::count(7),
                 unit: CounterUnit::Count,
                 nature: CounterNature::Cumulative,
                 scope: MeasurementScope::Server,
@@ -154,7 +154,7 @@ fn pair(instance: &str, numerator: u64, base: u64) -> Vec<NativeCounterSample> {
     .into_iter()
     .map(|(key, name, value, nature, native_type)| NativeCounterSample {
         key,
-        value: MeasurementValue::Integer(value.to_string()),
+        value: MeasurementValue::count(value),
         unit: CounterUnit::Count,
         nature,
         scope: MeasurementScope::Server,

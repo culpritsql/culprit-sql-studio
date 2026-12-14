@@ -86,13 +86,7 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
                 scope: None,
             } => D::accepts_acquisition(snapshot, execution, settings_context.as_ref()),
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), scope: Some(_) } => {
-                snapshot.is_valid()
-                    && self.matches_execution(
-                        header,
-                        Some(snapshot.dataset),
-                        &snapshot.observed_from,
-                        &snapshot.observed_until,
-                    )
+                self.covers_snapshot_read(snapshot, header)
             }
             Self::QueryHistory(history) => history.is_valid(),
             Self::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } => {
@@ -113,7 +107,7 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
             }
             Self::Activity { snapshot, header: Some(ActivityCaptureHeader::SourceRead(header)), scope } => {
                 scope.as_ref().is_some_and(|scope| scope.is_valid_activity_source_read_header(snapshot, header))
-                    && self.matches_execution(header, None, &snapshot.observed_from, &snapshot.observed_until)
+                    && self.matches_execution(header, None, &snapshot.observed_from, Some(&snapshot.observed_until))
             }
             Self::Snapshot { snapshot, header: None, scope: Some(scope) } => {
                 scope.snapshot_scope_covers_request(snapshot)
@@ -139,12 +133,30 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
             Self::Snapshot { header: Some(_), .. } | Self::PagedSnapshot { .. } => false,
         }
     }
-    fn matches_execution(
+    pub(super) fn covers_snapshot_read(
+        &self,
+        snapshot: &StateSnapshotDescription<DatasetFields<D>>,
+        header: &SourceReadHeader,
+    ) -> bool
+    where
+        Fact: ReadScope,
+        Fact::Question: ReadQuestion<DatasetFields<D>>,
+    {
+        snapshot.is_valid()
+            && self.matches_execution(
+                header,
+                Some(snapshot.dataset),
+                &snapshot.observed_from,
+                Some(&snapshot.observed_until),
+            )
+    }
+
+    pub(super) fn matches_execution(
         &self,
         header: &SourceReadHeader,
         dataset: Option<DatasetFields<D>>,
         from: &str,
-        until: &str,
+        until: Option<&str>,
     ) -> bool
     where
         Fact: ReadScope,
@@ -155,6 +167,6 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
                 .source_read_question()
                 .is_some_and(|question| question.accepts_execution(dataset, &header.execution))
             && same_time(from, &header.execution.observed_from)
-            && same_time(until, &header.execution.observed_until)
+            && until.is_none_or(|end| same_time(end, &header.execution.observed_until))
     }
 }

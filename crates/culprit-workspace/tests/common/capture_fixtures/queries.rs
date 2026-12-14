@@ -135,11 +135,11 @@ pub fn query_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
         },
         category: "native-page-io".into(),
         unit: RuntimeMetricUnit::Microseconds,
-        total: MeasurementValue::Integer("9007199254740993".into()),
+        total: MeasurementValue::count(9_007_199_254_740_993),
         average: Some(1.25),
-        minimum: Some(MeasurementValue::Integer("0".into())),
+        minimum: Some(MeasurementValue::count(0)),
         maximum: None,
-        last: Some(MeasurementValue::Integer("9007199254740993".into())),
+        last: Some(MeasurementValue::count(9_007_199_254_740_993)),
         standard_deviation: Some(0.75),
         category_description: Some("Native Page IO".into()),
         outcome_description: Some("Regular".into()),
@@ -253,7 +253,7 @@ pub fn query_wait_fragment_evidence() -> (CollectionDescription, Vec<TelemetryRe
     fragment.key.native.id = "native-waits-2".into();
     fragment.key.native.qualifiers.insert("execution_type".into(), "3".into());
     fragment.key.native.qualifiers.insert("native-replica".into(), "other-original-member".into());
-    fragment.last = Some(MeasurementValue::Integer("7".into()));
+    fragment.last = Some(MeasurementValue::count(7));
     fragment.standard_deviation = Some(1.25);
     fragment.outcome_description = Some("Aborted".into());
     records.push(TelemetryRecord::QueryWaits(fragment));
@@ -281,18 +281,18 @@ pub fn query_runtime_fragment_evidence(missing_mean: bool) -> (CollectionDescrip
                 key: RuntimeMetricKey::Duration,
                 unit: RuntimeMetricUnit::Microseconds,
                 average: if missing_mean && index == 0 { None } else { Some(1000.0) },
-                minimum: Some(MeasurementValue::Integer("1".into())),
-                maximum: Some(MeasurementValue::Integer(i64::MAX.to_string())),
-                last: Some(MeasurementValue::Integer((9007199254740993u64 + index as u64).to_string())),
+                minimum: Some(MeasurementValue::count(1)),
+                maximum: Some(MeasurementValue::count(i64::MAX as u64)),
+                last: Some(MeasurementValue::count(9_007_199_254_740_993u64 + index as u64)),
                 standard_deviation: Some(index as f64 + 0.75),
             },
             RuntimeMetric {
                 key: RuntimeMetricKey::PhysicalReadOperations,
                 unit: RuntimeMetricUnit::Count,
                 average: Some(1.25),
-                minimum: Some(MeasurementValue::Integer("0".into())),
-                maximum: Some(MeasurementValue::Integer("9".into())),
-                last: Some(MeasurementValue::Integer("7".into())),
+                minimum: Some(MeasurementValue::count(0)),
+                maximum: Some(MeasurementValue::count(9)),
+                last: Some(MeasurementValue::count(7)),
                 standard_deviation: None,
             },
             RuntimeMetric::average(

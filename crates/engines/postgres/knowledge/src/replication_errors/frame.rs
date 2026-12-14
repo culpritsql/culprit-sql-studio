@@ -72,7 +72,7 @@ impl CounterOwner {
         let reading = PostgresErrorReading {
             reference: row.reference.clone(),
             observed_at: sample.at.to_owned(),
-            value: sample.value.to_owned(),
+            value: sample.value,
             subscription_conflicts: sample.subscription_conflicts,
         };
         Some((owner, reading))

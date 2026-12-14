@@ -157,7 +157,7 @@ pub(crate) fn cumulative_queries(destination: &str, schema: &str) -> Recovery {
             StatementCounter {
                 key: RuntimeMetricKey::Executions,
                 unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer("9007199254740993".into()),
+                total: MeasurementValue::count(9_007_199_254_740_993),
             },
             StatementCounter {
                 key: RuntimeMetricKey::Duration,

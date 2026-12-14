@@ -1,10 +1,7 @@
-use super::{
-    ActivityPopulation, CollectionDescription, SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition,
-    StateSourceCoverage,
-};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, SourcePartition, StateSourceCoverage};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{ActivityObservation, ExportedRecord, StateSnapshotDescription, TelemetryRecord};
-use culprit_model::identity::DatabaseIdentity;
+use culprit_model::identity::{DatabaseIdentity, SharedResourceKind};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceIdentity,
     SourceContinuity, TelemetryInterval,
@@ -12,7 +9,7 @@ use culprit_model::{
 use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
-use culprit_protocol::{ActivitySnapshotDescription, QueryHistoryDescription};
+use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, QueryHistoryDescription};
 use serde_json::json;
 
 fn member(name: &str) -> SharedResourceIdentity {
@@ -291,5 +288,63 @@ fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admiss
     for invalid in [source, restored] {
         assert!(!invalid.partition_is_consistent());
         assert!(invalid.captured_range().is_err());
+    }
+}
+
+#[test]
+fn paged_and_completed_snapshots_share_the_native_question_target_and_clock_proof() {
+    use crate::telemetry::{PagedCaptureHeader, PagedSnapshotDescription, SnapshotCaptureHeader};
+    use culprit_protocol::CollectionTarget;
+
+    let (completed, _) = crate::telemetry::source_read::tests::snapshot_request_fixture();
+    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(receipt)), .. } =
+        &completed.observation
+    else {
+        panic!()
+    };
+    let mut paged = completed.clone();
+    paged.observation = SourceObservation::paged_source_read(
+        PagedSnapshotDescription {
+            dataset: snapshot.dataset,
+            observed_from: snapshot.observed_from.clone(),
+            sources: snapshot.sources.iter().map(|source| source.source.clone()).collect(),
+        },
+        completed.observation.source_read_question().unwrap(),
+        receipt.focus_key.clone(),
+        receipt.execution.clone(),
+    );
+    let mut changed_end = completed.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut changed_end.observation else { panic!() };
+    snapshot.observed_until = "2020-01-01T12:00:04Z".into();
+    assert!(snapshot.is_valid());
+    assert!(!changed_end.partition_is_consistent());
+    for original in [paged, completed] {
+        assert!(original.partition_is_consistent());
+        let mut foreign = original.clone();
+        foreign.target = CollectionTarget::Database(DatabaseIdentity::server(
+            original.target.engine(),
+            "foreign",
+            "other.invalid",
+            1433,
+            None,
+        ));
+        assert!(!foreign.partition_is_consistent());
+
+        let mut earlier = original.clone();
+        let receipt = match &mut earlier.observation {
+            SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(header)), .. }
+            | SourceObservation::PagedSnapshot { header: Some(PagedCaptureHeader::SourceRead(header)), .. } => header,
+            _ => panic!(),
+        };
+        receipt.execution.observed_from = "2020-01-01T12:00:01Z".into();
+        assert!(receipt.execution.is_valid());
+        assert!(!earlier.partition_is_consistent());
+
+        let mut unscoped = original;
+        match &mut unscoped.observation {
+            SourceObservation::Snapshot { scope, .. } | SourceObservation::PagedSnapshot { scope, .. } => *scope = None,
+            _ => panic!(),
+        }
+        assert!(!unscoped.partition_is_consistent());
     }
 }

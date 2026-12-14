@@ -157,10 +157,6 @@ pub fn temporary_projection(layout: &Layout) -> String {
     columns.join(", ")
 }
 
-fn integer_value(row: &impl NativeRow, name: &str) -> Result<Option<String>> {
-    family::integer(row, name).map(|value| value.map(String::from))
-}
-
 fn metrics(block_bytes: u32, layout: &Layout) -> Vec<MetricSpec> {
     use RuntimeMetricKey as Key;
     use RuntimeMetricUnit as Unit;
@@ -493,7 +489,7 @@ pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounte
             continue;
         }
         let total = if spec.integer {
-            MeasurementValue::Integer(integer_value(row, spec.column)?.ok_or_else(invalid)?)
+            MeasurementValue::Integer(family::integer(row, spec.column)?.ok_or_else(invalid)?)
         } else {
             MeasurementValue::Real(family::nonnegative(row, spec.column)?.ok_or_else(invalid)?)
         };

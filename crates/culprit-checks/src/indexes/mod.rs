@@ -46,7 +46,7 @@ pub struct CounterReading {
     pub period: CounterPeriod,
     pub days: Option<f64>,
     pub say_per_day: bool,
-    may_have_reset: bool,
+    pub(crate) may_have_reset: bool,
 }
 
 impl CounterReading {

@@ -114,10 +114,11 @@ fn sample(
             let (nature, unit) = spec.meaning(code);
             NativeCounterSample {
                 key: digest(format!("{object}:{}:{name}", spec.native_name).as_bytes()),
-                value: MeasurementValue::Integer(
-                    if case == ResourceGovernorCounterCase::Zero || index == 0 { "0" } else { "9007199254740993" }
-                        .into(),
-                ),
+                value: MeasurementValue::count(if case == ResourceGovernorCounterCase::Zero || index == 0 {
+                    0
+                } else {
+                    9_007_199_254_740_993
+                }),
                 unit,
                 nature,
                 scope: MeasurementScope::Server,

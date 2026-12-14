@@ -2,7 +2,7 @@
 use super::{
     PG_WORKERS_LAUNCHED, PG_WORKERS_REQUESTED, StatementsBase, parallel_workers, scan_identity, temporary_work,
 };
-use crate::family::iso_seconds;
+use crate::family::{iso_seconds, statements as family};
 use crate::row_helpers::{number, opt_text, string};
 use crate::scan::PostgresStatement;
 use culprit_model::{
@@ -112,7 +112,7 @@ pub fn query_stat(row: &impl NativeRow) -> Result<PostgresStatement> {
         ("phys", RuntimeMetricKey::PhysicalReads, RuntimeMetricUnit::Count),
     ] {
         let total = if unit == RuntimeMetricUnit::Count {
-            opt_text(row, column).map(MeasurementValue::Integer)
+            family::integer(row, column)?.map(MeasurementValue::Integer)
         } else {
             number(row, column).map(MeasurementValue::Real)
         };
@@ -123,7 +123,7 @@ pub fn query_stat(row: &impl NativeRow) -> Result<PostgresStatement> {
     for (name, key) in
         [("parallel_workers_to_launch", PG_WORKERS_REQUESTED), ("parallel_workers_launched", PG_WORKERS_LAUNCHED)]
     {
-        if let Some(total) = opt_text(row, name) {
+        if let Some(total) = family::integer(row, name)? {
             counters.push(StatementCounter {
                 key: RuntimeMetricKey::Native(key.into()),
                 unit: RuntimeMetricUnit::Count,

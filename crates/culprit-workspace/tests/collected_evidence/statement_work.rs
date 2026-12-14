@@ -310,12 +310,12 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
     let query = sample.identity.clone();
     let native_source = observation.source.clone();
     for (key, count) in
-        [("ysql.total_retries", "1352"), ("ysql.conflict_retries", "1220"), ("ysql.read_restart_retries", "132")]
+        [("ysql.total_retries", 1352), ("ysql.conflict_retries", 1220), ("ysql.read_restart_retries", 132)]
     {
         sample.totals.push(StatementCounter {
             key: RuntimeMetricKey::Native(key.into()),
             unit: RuntimeMetricUnit::Count,
-            total: MeasurementValue::Integer(count.into()),
+            total: MeasurementValue::count(count),
         });
     }
     let native = culprit_core::native_spec(crate::fixture_admission::fixture_engine(engine_ids::YUGABYTE));
@@ -335,7 +335,7 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
             counter.unit = RuntimeMetricUnit::Milliseconds;
         }
         if matches!(&counter.key, RuntimeMetricKey::Native(k) if k == "ysql.read_restart_retries") {
-            counter.total = MeasurementValue::Integer("9007199254740993".into());
+            counter.total = MeasurementValue::count(9_007_199_254_740_993);
         }
     }
     let (counts, metrics) = native.statement_retries(&native_source, &mixed).unwrap();

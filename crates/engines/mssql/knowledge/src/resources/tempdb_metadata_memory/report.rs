@@ -5,7 +5,7 @@ use culprit_model::{
     ErrorCode, ObservationBounds, Result, SourceState, StateSourceCoverage, locate_error,
     native_counters::NativeCounterSet, t,
 };
-use culprit_protocol::{CollectionStop, NativeReadContext, ObservationReadContext};
+use culprit_protocol::{NativeReadContext, ObservationReadContext};
 
 use super::{
     MSSQL_TEMPDB_METADATA_FEATURE_KIND, TempdbMetadataConsumer, TempdbMetadataFeature, invalid,
@@ -146,9 +146,6 @@ fn entry(observation_key: &str, native: &TempdbMetadataConsumer<'_>) -> Result<T
     } else {
         match (native.allocated_bytes(), native.used_bytes()) {
             (Some(allocated), Some(used)) => {
-                let allocated =
-                    allocated.parse::<u64>().map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
-                let used = used.parse::<u64>().map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
                 if used > allocated {
                     t!("view.tempdb_metadata_memory.usage.inconsistent")
                 } else if allocated == 0 {
@@ -169,8 +166,8 @@ fn entry(observation_key: &str, native: &TempdbMetadataConsumer<'_>) -> Result<T
         native_type_code: native.native_type().to_string(),
         native_type_name: sample.properties["memory_consumer_type_desc"].clone(),
         description: sample.properties.get("memory_consumer_desc").cloned(),
-        allocated_bytes: native.allocated_bytes().map(str::to_owned),
-        used_bytes: native.used_bytes().map(str::to_owned),
+        allocated_bytes: native.allocated_bytes().map(|value| value.to_string()),
+        used_bytes: native.used_bytes().map(|value| value.to_string()),
         explanation,
         investigation: t!("view.tempdb_metadata_memory.investigate"),
         verify: t!("view.tempdb_metadata_memory.verify"),

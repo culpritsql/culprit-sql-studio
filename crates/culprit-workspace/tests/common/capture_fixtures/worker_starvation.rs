@@ -92,7 +92,7 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
                 key: field.name.into(),
                 native_name: field.name.into(),
                 native_object: MSSQL_SCHEDULER_OBJECT.into(),
-                value: MeasurementValue::Integer(if field.name == "work_queue_count" { "2" } else { "0" }.into()),
+                value: MeasurementValue::count(if field.name == "work_queue_count" { 2 } else { 0 }),
                 unit,
                 nature,
                 scope: MeasurementScope::Server,

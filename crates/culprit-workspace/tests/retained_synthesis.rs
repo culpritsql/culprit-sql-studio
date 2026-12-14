@@ -655,7 +655,7 @@ fn an_empty_native_window_is_unavailable_instead_of_a_healthy_empty_analysis() {
 
 async fn with_wait_total(hour: u32, total: MeasurementValue) -> EvidenceCapture {
     let (source, mut rows) = case(hour, Some("controlled-native-database-epoch"));
-    let mut totals = [total, MeasurementValue::Integer("0".into())].into_iter();
+    let mut totals = [total, MeasurementValue::count(0)].into_iter();
     for row in &mut rows {
         if let TelemetryRecord::QueryWaits(wait) = row {
             wait.total = totals.next().unwrap();
@@ -667,7 +667,7 @@ async fn with_wait_total(hour: u32, total: MeasurementValue) -> EvidenceCapture 
 
 #[tokio::test]
 async fn disjoint_zero_waits_are_measured_and_overflow_is_refused() {
-    let first = with_wait_total(6, MeasurementValue::Integer("0".into())).await;
+    let first = with_wait_total(6, MeasurementValue::count(0)).await;
     let second = with_wait_total(7, MeasurementValue::Real(0.0)).await;
     let result = analyze_window(&[&first, &second], &window(6, 8)).unwrap();
     let [section] = result.sections.as_slice() else { panic!() };
@@ -687,8 +687,8 @@ async fn disjoint_positive_wait_fragments_cannot_vanish_into_a_complete_window_i
     use culprit_model::native_counters::MAX_EXACT_COUNT;
 
     for [early, late] in [[1, MAX_EXACT_COUNT], [MAX_EXACT_COUNT, 1]] {
-        let first = with_wait_total(6, MeasurementValue::Integer(early.to_string())).await;
-        let second = with_wait_total(7, MeasurementValue::Integer(late.to_string())).await;
+        let first = with_wait_total(6, MeasurementValue::count(early)).await;
+        let second = with_wait_total(7, MeasurementValue::count(late)).await;
         let result = analyze_window(&[&first, &second], &window(6, 8)).unwrap();
         let [section] = result.sections.as_slice() else { panic!() };
         let [query] = section.analysis.workload.as_ref().unwrap().queries.as_slice() else { panic!() };

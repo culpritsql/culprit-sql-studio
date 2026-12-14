@@ -79,8 +79,8 @@ async fn statement_points_replay_exact_native_node_populations_counts_and_missin
                     let MeasurementValue::Integer(value) = &counter.total else {
                         panic!("native block counts must retain exact integer text")
                     };
-                    large_count |= value.parse::<u64>().unwrap() > 1 << 53;
-                    measured_zero |= value == "0";
+                    large_count |= value.get() > 1 << 53;
+                    measured_zero |= value.get() == 0;
                 }
             }
             partial_source |= source.observation.snapshot().unwrap().sources[0].state

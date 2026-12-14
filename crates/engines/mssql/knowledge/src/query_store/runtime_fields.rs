@@ -1,6 +1,6 @@
 //! Closed runtime metric roster for native projection and decoding, including optional source layouts.
 use super::layout::NativeLayout;
-use crate::row::{NativeRow, invalid_data, optional_counter, optional_nonnegative_number};
+use crate::row::{NativeRow, invalid_data, optional_count, optional_nonnegative_number};
 use culprit_model::{
     Result,
     runtime_measurement::{MeasurementValue, RuntimeMetric, RuntimeMetricKey as Key, RuntimeMetricUnit as Unit},
@@ -126,7 +126,7 @@ impl MetricFields {
     }
     fn decode(self, row: &NativeRow) -> Result<RuntimeMetric> {
         let field = |stat| format!("{stat}_{}", self.name);
-        let endpoint = |stat| optional_counter(row, &field(stat)).map(|value| value.map(MeasurementValue::Integer));
+        let endpoint = |stat| optional_count(row, &field(stat)).map(|value| value.map(MeasurementValue::Integer));
         let metric = RuntimeMetric {
             key: self.key.clone(),
             unit: self.unit,

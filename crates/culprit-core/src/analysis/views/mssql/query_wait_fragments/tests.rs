@@ -75,11 +75,11 @@ fn original(count: usize) -> CapturedQueryHistoryRead {
                 },
                 category: "native-category".into(),
                 unit: RuntimeMetricUnit::Milliseconds,
-                total: MeasurementValue::Integer("9007199254740993".into()),
+                total: MeasurementValue::count(9_007_199_254_740_993),
                 average: Some(1.25),
                 minimum: None,
                 maximum: None,
-                last: Some(MeasurementValue::Integer(if i == 0 { "9007199254740993".into() } else { i.to_string() })),
+                last: Some(MeasurementValue::count(if i == 0 { 9_007_199_254_740_993 } else { i as u64 })),
                 standard_deviation: Some(i as f64 + 0.75),
                 category_description: Some("Native category".into()),
                 outcome_description: Some(if i % 2 == 0 { "Regular".into() } else { "Aborted".into() }),
@@ -188,7 +188,7 @@ fn source_clocks_original_positions_and_changed_fragment_bytes_cannot_be_repaire
     changed.description.source = "different-source".into();
     assert!(explain(&changed).is_err());
     let mut changed = read.clone();
-    wait_mut(&mut changed.rows[0]).last = Some(MeasurementValue::Integer("7".into()));
+    wait_mut(&mut changed.rows[0]).last = Some(MeasurementValue::count(7));
     assert!(explain(&changed).is_err());
     let mut changed = read.clone();
     wait_mut(&mut changed.rows[0]).outcome_description = Some("Regular".repeat(20));

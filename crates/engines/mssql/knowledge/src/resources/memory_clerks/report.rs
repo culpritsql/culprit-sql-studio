@@ -278,7 +278,7 @@ fn entry(group: &Group<'_>) -> MemoryClerkEntry {
                 unit: field.unit,
                 value: sample.counters.iter().find(|counter| counter.key == field.key).and_then(
                     |counter| match &counter.value {
-                        MeasurementValue::Integer(value) => Some(value.clone()),
+                        MeasurementValue::Integer(value) => Some(value.to_string()),
                         _ => None,
                     },
                 ),
@@ -492,7 +492,7 @@ mod tests {
                 "instance" => value.counters[1].native_instance = Some("foreign native instance".into()),
                 "type" => value.counters[1].native_type = Some("65792".into()),
                 "reset" => value.counters[1].reset = ResetMarker::Generation("unrelated-reset".into()),
-                "zero_count" => value.counters[0].value = MeasurementValue::Integer("0".into()),
+                "zero_count" => value.counters[0].value = MeasurementValue::count(0),
                 "duplicate_counter" => value.counters.push(value.counters[0].clone()),
                 "extra_qualifier" => {
                     value.identity.qualifiers.insert("invented discriminator".into(), "second group".into());
@@ -506,7 +506,7 @@ mod tests {
                 "name_hash" => {
                     value.properties.insert("name".into(), "another group".into());
                 }
-                "page_bounds" => value.counters.last_mut().unwrap().value = MeasurementValue::Integer("4096".into()),
+                "page_bounds" => value.counters.last_mut().unwrap().value = MeasurementValue::count(4096),
                 _ => unreachable!(),
             }
             assert!(point(&[value]).is_err(), "{case}");

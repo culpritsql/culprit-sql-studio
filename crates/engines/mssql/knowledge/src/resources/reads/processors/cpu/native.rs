@@ -46,11 +46,11 @@ struct PoolRow {
     pool_id: i32,
     statistics_started_without_offset: String,
     #[serde(deserialize_with = "required_nullable_counter")]
-    total_cpu_usage_ms: Option<String>,
+    total_cpu_usage_ms: Option<culprit_model::Counter>,
 }
 fn required_nullable_counter<'de, D: serde::Deserializer<'de>>(
     value: D,
-) -> std::result::Result<Option<String>, D::Error> {
+) -> std::result::Result<Option<culprit_model::Counter>, D::Error> {
     serde::Deserialize::deserialize(value)
 }
 pub async fn read_pools(

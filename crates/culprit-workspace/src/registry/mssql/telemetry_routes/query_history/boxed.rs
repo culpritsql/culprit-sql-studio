@@ -332,7 +332,7 @@ async fn positive_native_unpartitioned_rows_keep_no_synthetic_group_and_own_the_
         assert_eq!(wait.key.cohort, row.key.cohort);
         assert_eq!(wait.category, "3");
         assert_eq!(wait.unit, RuntimeMetricUnit::Milliseconds);
-        assert_eq!(wait.total, MeasurementValue::Integer("37".into()));
+        assert_eq!(wait.total, MeasurementValue::count(37));
         assert!(wait.last.is_none() && wait.standard_deviation.is_none());
         let final_source = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert_eq!(

@@ -87,8 +87,8 @@ pub fn query_cohort_evidence(case: QueryCohortCase) -> (CollectionDescription, V
         runtime(&query, &slow, "fragment-1", "1", if converged { 10.0 } else { 100.0 }),
         runtime(&query, &slow, "fragment-2", "9", if converged { 10.0 } else { 1000.0 }),
         runtime(&query, &fast, "fragment-3", "40", 10.0),
-        wait(&query, &slow, "wait-1", "25"),
-        wait(&query, &fast, "wait-2", "5"),
+        wait(&query, &slow, "wait-1", 25),
+        wait(&query, &fast, "wait-2", 5),
     ];
     match case {
         QueryCohortCase::UnknownCohort => {
@@ -200,12 +200,12 @@ fn runtime(query: &QueryDefinition, plan: &PlanDefinition, id: &str, count: &str
     })
 }
 
-fn wait(query: &QueryDefinition, plan: &PlanDefinition, id: &str, total_ms: &str) -> TelemetryRecord {
+fn wait(query: &QueryDefinition, plan: &PlanDefinition, id: &str, total_ms: u64) -> TelemetryRecord {
     TelemetryRecord::QueryWaits(WaitMeasurement {
         key: key(query, plan, id),
         category: "native-lock".into(),
         unit: RuntimeMetricUnit::Milliseconds,
-        total: MeasurementValue::Integer(total_ms.into()),
+        total: MeasurementValue::count(total_ms),
         average: None,
         minimum: None,
         maximum: None,
