@@ -9,24 +9,7 @@ impl CollectionDescription {
     /// Native Activity header bounds and source ownership only. The caller authenticates the original capture
     /// and its rows independently; this does not grant native admission or a request generation.
     pub fn activity_read_context(&self) -> Result<NativeReadContext> {
-        let native = self
-            .observation
-            .activity()
-            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
-        if !self.partition_is_consistent() || !native.is_valid() || native.coverage.source != self.source {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        let context = NativeReadContext {
-            target: self.target.clone(),
-            partition: self.partition.clone(),
-            observed_from: native.observed_from.clone(),
-            observed_until: native.observed_until.clone(),
-            database_writable: native.database_writable,
-        };
-        if !context.is_valid() {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        Ok(context)
+        culprit_protocol::ActivitySnapshotDescription::read_context(self)
     }
 
     pub fn snapshot_read_context(&self) -> Result<NativeReadContext> {
