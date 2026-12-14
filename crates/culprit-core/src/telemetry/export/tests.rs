@@ -110,6 +110,8 @@ fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived
             .err()
             .unwrap();
         assert_eq!(outer.diagnostic().unwrap().locator(), Some("telemetry.export.stream_allowed"));
+        let replay = record.validate_retained_native_row(&source).unwrap_err();
+        assert_eq!(replay.diagnostic().unwrap().locator(), outer.diagnostic().unwrap().locator());
         let error = record
             .normalize_for_source(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .unwrap_err();

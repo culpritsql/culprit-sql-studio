@@ -459,36 +459,25 @@ pub fn decide<'a>(
     let per_day_runs = scans.map(|s| s.per_day(s.runs)).or_else(|| rate_per_day_of(w, &[q], q.executions));
     let input = admitted_plan(q, &proof);
     let kind = proof.kind.unwrap_or(StatementKind::Other);
-    // Rows returned measure waste only for a read that returns what it finds: an aggregate returns one row per group
-    // whatever it reads, and a write returns none.
-    let reads_per_row = match (q.reads_per_execution(), q.rows_per_execution()) {
-        (Some(reads), Some(rows)) if kind == StatementKind::Read => Some(reads / rows.max(1.0)),
-        _ => None,
-    };
-    // A read whose runs return less than a row: per row, its reads would be counted against a row it rarely returns,
-    // so they're said per run, once they are more than a lookup that finds nothing reads.
-    let reads_for_nothing = match (q.reads_per_execution(), q.rows_per_execution()) {
-        (Some(reads), Some(rows)) if kind == StatementKind::Read && rows < 1.0 && reads >= NOTHING_READS => {
-            Some((reads, if rows <= 0.0 { Returns::Nothing } else { Returns::LessThanARow }))
-        }
-        _ => None,
-    };
     let profile = cx.profile;
     let idle = idle_time(cx.history.wait_source(w.kind()), q, profile.statement_metrics().reads);
     let hot = input.and_then(|p| Some((p, culprit_plans::insights::working_step_in(p)?))).filter(|_| idle.is_none());
     // A plan that does no real work (a point lookup), run cheaply as measured.
     let cheap_plan = input.is_some() && proof.cheap_plan;
     // A residual filter may explain the reads, but only an actual plan can establish its row counts.
-    let lookups = reads_for_nothing
-        .filter(|_| hot.is_none() && idle.is_none())
-        .and_then(|(reads, returns)| residual_read(cx, input?, reads, returns));
+    let title = title_form(q, kind, idle.is_some());
+    let lookups = match title {
+        TitleForm::ReadsForNothing { reads, returns } if hot.is_none() => {
+            input.and_then(|plan| residual_read(cx, plan, reads, returns))
+        }
+        _ => None,
+    };
     // Costed under the bar every step's share needs, yet not cheap because a step reads a whole table.
     let whole_scan = input
         .map(|plan| plan.wire())
         .filter(|_| hot.is_none() && idle.is_none() && lookups.is_none() && !cheap_plan)
         .and_then(|p| Some((p, whole_table_scan(p)?)));
     let wait = dominant_wait(q).filter(|_| idle.is_none());
-    let title = title_form(idle.is_some(), reads_per_row, reads_for_nothing);
     let mut severity = severity_for_statement_share(w, &[q], impact.share);
     let mut ranked_low = false;
     let mut confidence = Confidence::High;
@@ -594,40 +583,36 @@ pub fn decide<'a>(
     }
 }
 
-fn title_form(idle: bool, reads_per_row: Option<f64>, reads_for_nothing: Option<(f64, Returns)>) -> TitleForm {
-    match (idle, reads_per_row, reads_for_nothing) {
-        (true, _, _) => TitleForm::Share,
-        (false, _, Some((reads, returns))) => TitleForm::ReadsForNothing { reads, returns },
-        (false, Some(reads), _) if reads >= MANY_READS_PER_ROW => TitleForm::ManyReadsPerRow(reads),
-        _ => TitleForm::Share,
+/// Only ordinary reads return what they find. Aggregates and writes do not
+/// measure wasted work by rows returned. A sub-row result is costed per run.
+fn title_form<P, C, V, W>(q: &QueryStat<P, C, V, W>, kind: StatementKind, idle: bool) -> TitleForm {
+    if idle || kind != StatementKind::Read {
+        return TitleForm::Share;
     }
+    let Some((reads, rows)) = q.reads_per_execution().zip(q.rows_per_execution()) else {
+        return TitleForm::Share;
+    };
+    if rows < 1.0 && reads >= NOTHING_READS {
+        let returns = if rows <= 0.0 { Returns::Nothing } else { Returns::LessThanARow };
+        return TitleForm::ReadsForNothing { reads, returns };
+    }
+    let per_row = reads / rows.max(1.0);
+    if per_row >= MANY_READS_PER_ROW { TitleForm::ManyReadsPerRow(per_row) } else { TitleForm::Share }
 }
 
-pub fn title_with_cost(
-    cost: &str,
-    handle: &str,
-    read_shape: Option<(f64, f64)>,
-    idle: Option<&Idle>,
-    stopped: bool,
-    profile: &Profile,
-) -> Option<String> {
-    title_with_cost_message(&culprit_model::i18n::Message::from(cost), handle, read_shape, idle, stopped, profile)
-        .map(|message| message.render())
-}
-
-pub fn title_with_cost_message(
+/// Restate only a share title. A title naming wasted reads is already more specific.
+pub(crate) fn title_with_cost<P, C, V, W: ExaminedWait>(
     cost: &culprit_model::i18n::Message,
+    query: &QueryStat<P, C, V, W>,
     handle: &str,
-    read_shape: Option<(f64, f64)>,
-    idle: Option<&Idle>,
-    stopped: bool,
     profile: &Profile,
+    input: Option<PlanInput<'_>>,
+    source: WaitSource,
+    stopped: bool,
 ) -> Option<culprit_model::i18n::Message> {
-    let per_row = read_shape.map(|(reads, rows)| reads / rows.max(1.0));
-    let for_nothing = read_shape
-        .filter(|(reads, rows)| *rows < 1.0 && *reads >= NOTHING_READS)
-        .map(|(reads, rows)| (reads, if rows <= 0.0 { Returns::Nothing } else { Returns::LessThanARow }));
-    if title_form(idle.is_some(), per_row, for_nothing) != TitleForm::Share {
+    let kind = statement_kind(&query.text, profile, input);
+    let idle = idle_time(source, query, profile.statement_metrics().reads);
+    if title_form(query, kind, idle.is_some()) != TitleForm::Share {
         return None;
     }
     let handle = culprit_check_kit::statement_handle::capitalize(handle);

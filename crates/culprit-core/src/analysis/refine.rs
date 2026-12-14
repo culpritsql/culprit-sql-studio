@@ -9,6 +9,7 @@ use culprit_checks::refine::{
 #[cfg(test)]
 use culprit_model::finding::{FindingCause, SubjectKind};
 
+#[cfg(test)]
 use crate::analysis::support;
 
 #[cfg(test)]
@@ -134,7 +135,15 @@ pub(super) fn with_context<R>(
         crate::analysis::queries::rebuild_plan_insight(source, scan, positions, id)
     };
     let engine = source.access();
-    with_profile(source.wire(), engine.profile(), Some(engine), Some(source.plans()), Some(&rebuild), f)
+    with_profile(
+        source.wire(),
+        engine.profile(),
+        Some(engine),
+        Some(source.plans()),
+        source.policies(),
+        Some(&rebuild),
+        f,
+    )
 }
 
 fn with_profile<R>(
@@ -142,15 +151,14 @@ fn with_profile<R>(
     profile: &'static culprit_model::Profile,
     engine: Option<culprit_model::engine_access::EngineAccess>,
     plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
     rebuild: Option<&culprit_checks::refine::RebuildPlanInsights<'_, Finding>>,
     f: impl FnOnce(&SnapshotRefinement<'_>) -> R,
 ) -> R {
     let inputs = core_inputs(snapshot);
-    let title_with_cost =
-        |position: usize, share: f64, cost: &culprit_model::i18n::Message| -> Option<culprit_model::i18n::Message> {
-            let q = snapshot.queries().get(position)?;
-            crate::analysis::queries::title_with_cost(snapshot, q, share, cost, engine, plans)
-        };
+    let owner = engine
+        .map(|access| crate::engines::native_spec(access.resolved()))
+        .unwrap_or_else(|| crate::engines::native_spec_for_id(profile.id));
     let cx = RefineContext::new(
         core_snapshot(snapshot, snapshot.sizes_before.as_ref()),
         profile,
@@ -158,14 +166,10 @@ fn with_profile<R>(
         &inputs,
         RefineHost {
             dead_explains_bloat: culprit_postgres_knowledge::table_bloat::DEAD_EXPLAINS_BLOAT,
-            statement_handle: support::statement_handle_of,
+            statement_rules: engine.map(|access| policies.plan_for_engine(access.resolved())),
+            history: owner.waits().history,
             rebuild_plan_insights: rebuild,
-            title_with_cost: Some(&title_with_cost),
-            fix_refreshes_statistics: engine
-                .map(|access| crate::engines::native_spec(access.resolved()))
-                .unwrap_or_else(|| crate::engines::native_spec_for_id(profile.id))
-                .sql_lint_contribution()
-                .fix_refreshes_statistics,
+            fix_refreshes_statistics: owner.sql_lint_contribution().fix_refreshes_statistics,
         },
     );
     f(&cx)
@@ -204,9 +208,15 @@ impl RefineFixture for culprit_checks::refine::RefinePolicy {
             let scan = inputs.scan(&contributions).unwrap();
             crate::analysis::queries::rebuild_plan_insight(source, &scan, positions, id)
         };
-        with_profile(snapshot, engine.profile(), Some(engine), Some(plans), Some(&rebuild), |cx| {
-            self.apply(cx, findings)
-        })
+        with_profile(
+            snapshot,
+            engine.profile(),
+            Some(engine),
+            Some(plans),
+            crate::engines::builtin_analysis_policies(),
+            Some(&rebuild),
+            |cx| self.apply(cx, findings),
+        )
     }
 }
 

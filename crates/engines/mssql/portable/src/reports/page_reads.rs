@@ -39,7 +39,7 @@ pub enum PageServerReadAvailability {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct PageServerReadStatistics {
     pub availability: PageServerReadAvailability,

@@ -134,17 +134,13 @@ impl ObjectDefinitionRecord {
 
     /// The caller owns the row and discards it on failure. Verify the original
     /// identity before redaction, then bind the version of the disclosed payload.
-    pub(super) fn normalize_for_export(
-        &mut self,
-        source: &CollectionDescription,
-        profile: &culprit_model::Profile,
-    ) -> Result<()> {
+    pub(super) fn normalize_for_export(&mut self, profile: &culprit_model::Profile) -> Result<()> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         self.fact.redact(profile)?;
         (self.key, self.version) = Self::identity(&self.source, &self.fact)?;
-        self.require_source(source)
+        Ok(())
     }
 
     pub fn new(source: String, fact: ObjectDefinitionFact) -> Result<Self> {

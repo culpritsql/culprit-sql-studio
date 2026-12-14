@@ -2,7 +2,7 @@
 //! the worse, statements that got slower, runs that swing with their values, and spills to temporary files. What several of them share (how a slow log's time is named, the
 //! statement's shape) is here; each check is a file of its own.
 
-pub(crate) use crate::analysis::support::{check_query_plan, find_lock_holder_in, log_lock_waits, query_handle};
+pub(crate) use crate::analysis::support::{check_query_plan, find_lock_holder_in, log_lock_waits};
 pub(crate) use crate::{Finding, QueryStat, SnapshotDraft as Snapshot};
 pub(crate) use culprit_check_kit::lock_advice::LockHolder;
 #[cfg(test)]
@@ -30,7 +30,7 @@ pub(crate) use chatty_query::ChattyQueryCheck;
 pub(crate) use heavy_query::heavy_query;
 #[cfg(test)]
 pub(crate) use heavy_query::slow_log_only;
-pub(crate) use heavy_query::{HeavyQueryCheck, idle_kind_in, late_filter_rewrite_in, title_with_cost};
+pub(crate) use heavy_query::{HeavyQueryCheck, idle_kind_in, late_filter_rewrite_in};
 pub(crate) use parameter_sensitive::ParameterSensitiveCheck;
 pub(crate) use plan_insights::{PlanInsightsCheck, rebuild_plan_insight};
 pub(crate) use plan_warnings::PlanWarningsCheck;
@@ -54,13 +54,6 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
     &ParallelWorkerShortfallCheck,
     &TempSpillCheck,
 ];
-
-/// The share of database time a statement is weighed by for being heavy, the one every surface states
-/// ([`culprit_core::Workload::statement_share`]): over Culprit's scans where they measured it, higher or lower than its
-/// share of the source's totals, otherwise its share of the workload.
-pub(crate) fn heavy_share(snapshot: &Snapshot, q: &QueryStat) -> f64 {
-    snapshot.workload.as_ref().map_or(0.0, |w| w.statement_share(q))
-}
 
 /// A statement's average run as a metric, named for what it is over: over Culprit's scans where they measured it, with
 /// the totals' beside it where the two differ twofold (never for a recent entry, whose totals are those runs diluted);

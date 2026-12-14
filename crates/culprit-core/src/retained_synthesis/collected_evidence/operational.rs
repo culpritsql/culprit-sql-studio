@@ -115,10 +115,8 @@ pub(crate) fn analyze_operational_original_registered(
         contributions = projection.contributions(&read)?;
     } else if let Some(header) = source.observation.snapshot() {
         match header.dataset {
-            SnapshotDataset::Operational => populate_operational(original, &mut snapshot, &mut measured)?,
-            SnapshotDataset::Cleanup => {
-                let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
-                snapshot.apply_cleanup_snapshot(&read)?;
+            SnapshotDataset::Operational | SnapshotDataset::Cleanup => {
+                snapshot.apply_operational_population(original, header, &mut measured)?;
             }
             SnapshotDataset::Native(dataset) => dataset
                 .operational_projection()
@@ -139,15 +137,6 @@ pub(crate) fn analyze_operational_original_registered(
         &mut limitations,
     );
     Ok(RetainedOperationalAnalysis { report, limitations, measured })
-}
-
-fn populate_operational(
-    original: &dyn OriginalProjection<NativeProjection>,
-    snapshot: &mut Snapshot,
-    measured: &mut OperationalEvidence,
-) -> Result<()> {
-    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
-    snapshot.apply_retained_posture(original, &read, measured)
 }
 
 fn record_posture_collected(snapshot: &mut Snapshot) {

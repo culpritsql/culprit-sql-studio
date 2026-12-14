@@ -26,7 +26,7 @@ pub fn explain(evidence: BackupHistoryEvidence<'_>) -> Result<BackupHistoryRepor
     explain_rows(evidence.source, evidence.observations.iter().copied(), evidence.read_complete)
 }
 
-fn explain_rows<'a>(
+pub(crate) fn explain_rows<'a>(
     source: &CollectionDescription,
     observations: impl Iterator<Item = &'a Observation>,
     read_complete: bool,

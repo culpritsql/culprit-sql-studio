@@ -1,10 +1,10 @@
 use super::{
-    CapturedOperationalRead, OriginalProjection, Pressure, Result, StorageRead, TelemetryRecord, invalid,
-    record_posture_collected, set_source_state, source_id,
+    OriginalProjection, Pressure, Result, StorageRead, TelemetryRecord, invalid, record_posture_collected,
+    set_source_state, source_id,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
-use crate::telemetry::NativeDataset;
+use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_evidence::original_projection::finding::OperationalEvidence;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{finding::FindingCause, locate_error};
@@ -13,35 +13,24 @@ use culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
 use culprit_mssql::dataset::{DatabaseAnalysis, DatasetRules};
 use culprit_mssql::operations::reads::cleanup::RetainedCleanup;
 
-fn observation_position(original: &dyn OriginalProjection<NativeProjection>, source: &str, key: &str) -> Result<usize> {
-    original
-        .records()
-        .iter()
-        .position(|record| {
-            record.row().record.operational().is_some_and(|point| point.source == source && point.key == key)
-        })
-        .ok_or_else(|| locate_error!(invalid()))
-}
-
 fn populate_backup_history(
     original: &dyn OriginalProjection<NativeProjection>,
     snapshot: &mut Snapshot,
     measured: &mut OperationalEvidence,
 ) -> Result<()> {
-    let mut observations = Vec::with_capacity(original.records().len());
-    for row in original.records() {
-        let TelemetryRecord::Operational(obs) = &row.row().record else { return Err(locate_error!(invalid())) };
-        observations.push(obs);
-    }
-    let report = crate::analysis::backup_history::explain(crate::analysis::backup_history::BackupHistoryEvidence {
-        source: original.source(),
-        observations: &observations,
-        read_complete: original.is_read_complete(),
-    })?;
+    let points = CapturedRows::<crate::Observation>::verified_points(original)?;
+    let report = crate::analysis::backup_history::explain_rows(
+        original.source(),
+        points.iter().map(|&(_, row)| row),
+        original.is_read_complete(),
+    )?;
     set_source_state(snapshot, MSSQL_BACKUP_HISTORY_SOURCE, report.source_state, original.is_read_complete());
     if let Some(age) = culprit_mssql::backup_history::last_full_backup(&report) {
         if let Some(key) = age.observation_key {
-            let position = observation_position(original, MSSQL_BACKUP_HISTORY_SOURCE, key)?;
+            let &(position, _) = points
+                .iter()
+                .find(|(_, row)| row.source == MSSQL_BACKUP_HISTORY_SOURCE && row.key == key)
+                .ok_or_else(|| locate_error!(invalid()))?;
             measured.record(FindingCause::FullBackupAge, position);
         }
         snapshot.posture_or_insert_default().last_full_backup_days = Some(age.days);
@@ -57,33 +46,28 @@ fn populate_plan_cache(
     snapshot: &mut Snapshot,
     measured: &mut OperationalEvidence,
 ) -> Result<()> {
-    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
-    let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    let samples = read.observations.iter().map(|row| {
+    let points = CapturedRows::<crate::Observation>::verified_points(original)?;
+    let header = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let samples = points.into_iter().map(|(position, row)| {
         let crate::ObservationBody::CounterSample(sample) = &row.body else { return None };
-        (row.key == sample.key
+        (row.source == source_id::PLAN_CACHE_USE
+            && row.key == sample.key
             && row.scope == sample.scope
             && row.identity.is_none()
             && row.window.is_none()
             && row.coverage.is_none())
-        .then_some(sample)
+        .then_some((position, sample))
     });
-    let summary =
-        culprit_mssql::plan_cache::summary::PlanCacheSummary::retained(&header.sources, samples, read.read_complete)?;
-    if summary.is_some() {
-        for (position, row) in original.records().iter().enumerate() {
-            if let Some(point) = row.row().record.operational()
-                && point.source == source_id::PLAN_CACHE_USE
-                && let crate::ObservationBody::CounterSample(sample) = &point.body
-                && culprit_mssql::plan_cache::summary::supports_advice(sample)
-            {
-                measured.record(FindingCause::PlanCache, position);
-            }
+    let complete = original.is_read_complete();
+    let summary = culprit_mssql::plan_cache::summary::PlanCacheSummary::retained(&header.sources, samples, complete)?;
+    snapshot.plan_cache = summary.map(|point| {
+        for position in point.advice_positions {
+            measured.record(FindingCause::PlanCache, position);
         }
-    }
-    snapshot.plan_cache = summary.map(|point| point.application());
-    if let Some(coverage) = read.source_coverage(source_id::PLAN_CACHE_USE) {
-        set_source_state(snapshot, source_id::PLAN_CACHE_USE, coverage.state, original.is_read_complete());
+        point.application
+    });
+    if let Some(coverage) = header.sources.iter().find(|entry| entry.source == source_id::PLAN_CACHE_USE) {
+        set_source_state(snapshot, &coverage.source, coverage.state, complete);
     }
     Ok(())
 }
@@ -123,67 +107,59 @@ impl NativeDataset {
 }
 
 impl Snapshot {
-    fn apply_retained_storage(&mut self, read: &CapturedOperationalRead, complete: bool) -> Result<()> {
-        let Some(header) = read.description.observation.snapshot() else {
+    pub(super) fn apply_operational_population(
+        &mut self,
+        original: &dyn OriginalProjection<NativeProjection>,
+        header: &StateSnapshotDescription,
+        measured: &mut OperationalEvidence,
+    ) -> Result<()> {
+        let points = CapturedRows::<crate::Observation>::verified_points(original)?;
+        let complete = original.is_read_complete();
+        let rows = || points.iter().map(|&(_, row)| row);
+        if self.server.engine == culprit_portable_roster::engine_ids::MSSQL {
+            self.apply_retained_cleanup(rows())?;
+            if header.dataset == SnapshotDataset::Cleanup {
+                for coverage in &header.sources {
+                    if culprit_mssql::operations::reads::cleanup::CleanupFamily::declared(&coverage.source).is_some() {
+                        set_source_state(self, &coverage.source, coverage.state, complete);
+                    }
+                }
+            }
+        }
+        if header.dataset != SnapshotDataset::Operational {
+            return Ok(());
+        }
+        if header.sources.iter().any(|entry| StorageRead::recognizes(&entry.source)) {
+            let storage = StorageRead::from_borrowed(original.source(), rows(), complete)?;
+            self.apply_retained_storage(storage);
+        }
+        let Some(&(position, _)) = points.iter().find(|(_, row)| row.source == DATABASE_PROPERTIES_SOURCE) else {
             return Ok(());
         };
-        if !header.sources.iter().any(|entry| StorageRead::recognizes(&entry.source)) {
-            return Ok(());
+        let properties = crate::telemetry::database_properties_read(original.source(), rows(), complete)?;
+        if let Some(days) = properties.retained_integrity_check_days() {
+            measured.record(FindingCause::IntegrityCheckAge, position);
+            self.posture_or_insert_default().last_integrity_check_days = Some(days);
+            record_posture_collected(self);
         }
-        let storage = StorageRead::from_source(&read.description, read.observations.clone(), read.read_complete)?;
-        for coverage in &storage.sources {
-            set_source_state(self, &coverage.source, coverage.state, complete);
-        }
-        self.set_spaces(crate::facts::mssql::projected_spaces(&storage));
-        crate::facts::mssql::set_storage_read(self, Some(Box::new(storage)));
         Ok(())
     }
 
-    pub(super) fn apply_cleanup_snapshot(&mut self, read: &CapturedOperationalRead) -> Result<()> {
-        if self.server.engine != culprit_portable_roster::engine_ids::MSSQL {
-            return Ok(());
+    fn apply_retained_storage(&mut self, storage: StorageRead) {
+        for coverage in &storage.sources {
+            set_source_state(self, &coverage.source, coverage.state, storage.read_complete);
         }
-        let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-        for coverage in &header.sources {
-            if culprit_mssql::operations::reads::cleanup::CleanupFamily::declared(&coverage.source).is_some() {
-                set_source_state(self, &coverage.source, coverage.state, read.read_complete);
-            }
-        }
-        self.apply_retained_cleanup(read)
+        self.set_spaces(crate::facts::mssql::projected_spaces(&storage));
+        crate::facts::mssql::set_storage_read(self, Some(Box::new(storage)));
     }
 
-    fn apply_retained_cleanup(&mut self, read: &CapturedOperationalRead) -> Result<()> {
-        if self.server.engine != culprit_portable_roster::engine_ids::MSSQL {
-            return Ok(());
-        }
+    fn apply_retained_cleanup<'a>(&mut self, rows: impl Iterator<Item = &'a crate::Observation>) -> Result<()> {
         let mut cleanup = RetainedCleanup::default();
-        for row in &read.observations {
+        for row in rows {
             row.record_cleanup(&mut cleanup)?;
         }
         if let Some(oldest) = cleanup.oldest() {
             self.pressure.get_or_insert_with(Pressure::default).oldest_transaction = Some(oldest);
-        }
-        Ok(())
-    }
-
-    pub(super) fn apply_retained_posture(
-        &mut self,
-        original: &dyn OriginalProjection<NativeProjection>,
-        read: &CapturedOperationalRead,
-        measured: &mut OperationalEvidence,
-    ) -> Result<()> {
-        self.apply_retained_storage(read, original.is_read_complete())?;
-        self.apply_retained_cleanup(read)?;
-        let Some(point) = read.observations.iter().find(|row| row.source == DATABASE_PROPERTIES_SOURCE) else {
-            return Ok(());
-        };
-        let properties =
-            crate::telemetry::database_properties_read(&read.description, &read.observations, read.read_complete)?;
-        if let Some(days) = properties.retained_integrity_check_days() {
-            let position = observation_position(original, &point.source, &point.key)?;
-            measured.record(FindingCause::IntegrityCheckAge, position);
-            self.posture_or_insert_default().last_integrity_check_days = Some(days);
-            record_posture_collected(self);
         }
         Ok(())
     }

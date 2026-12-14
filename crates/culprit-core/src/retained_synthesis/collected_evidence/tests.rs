@@ -1383,6 +1383,9 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
     let point = original.records()[0].row().record.operational().unwrap();
     assert!(std::ptr::eq(observations[0], point));
     let retained = CapturedRows::<crate::Observation>::verified_receipts(&original).unwrap();
+    let positions = CapturedRows::<crate::Observation>::verified_points(&original).unwrap();
+    assert_eq!(positions[0].0, 0);
+    assert!(std::ptr::eq(positions[0].1, point));
     assert_eq!(retained[0].0, original.reference(0).unwrap());
     assert!(std::ptr::eq(retained[0].1, point));
     assert!(CapturedRows::<crate::Observation>::verified_observations(&original, "unrelated").is_err());
@@ -1403,8 +1406,10 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
     assert!(sparse.reason.is_some());
     assert!(observations.is_empty());
     assert!(CapturedRows::<crate::Observation>::verified_receipts(&partial).unwrap().is_empty());
+    assert!(CapturedRows::<crate::Observation>::verified_points(&partial).unwrap().is_empty());
     partial.receipt.source_scope_id = digest(b"foreign backup database");
     assert!(CapturedRows::<crate::Observation>::verified_receipts(&partial).is_err());
+    assert!(CapturedRows::<crate::Observation>::verified_points(&partial).is_err());
     assert!(CapturedRows::<crate::Observation>::verified_observations(&partial, name).is_err());
     partial.receipt = original.original().clone();
     let mut wrong = Vec::new();
@@ -1418,6 +1423,7 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
         if CapturedRows::<crate::Observation>::reconstruct(&partial).is_ok()
             || CapturedRows::<crate::Observation>::verified_observations(&partial, name).is_ok()
             || CapturedRows::<crate::Observation>::verified_receipts(&partial).is_ok()
+            || CapturedRows::<crate::Observation>::verified_points(&partial).is_ok()
         {
             wrong.push(case);
         }

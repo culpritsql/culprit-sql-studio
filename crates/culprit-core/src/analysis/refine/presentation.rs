@@ -25,6 +25,42 @@ mod tests {
         value
     }
     #[test]
+    fn absolute_cost_replaces_a_share_title_but_keeps_observed_wasted_reads() {
+        use crate::analysis::queries::heavy_query::heavy_query;
+
+        for (text, replace_title) in
+            [("SELECT count(*) FROM orders", true), ("SELECT id FROM orders WHERE status = $1", false)]
+        {
+            let mut snapshot: Snapshot =
+                serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
+            let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+            query.text = text.into();
+            query.logical_reads = Some(query.executions * 10_000.0);
+            query.rows = Some(0.0);
+            let id = query.id.clone();
+            let original = heavy_query(&snapshot)
+                .into_iter()
+                .find(|finding| finding.subject.name == id)
+                .expect("a heavy statement");
+            let mut findings = vec![original.clone()];
+            let trace = Rule(Policy::AbsoluteCost).refine_fixture_traced(&snapshot, &mut findings);
+            assert_eq!(trace.len(), 1, "{text}");
+            let measured = &findings[0];
+            assert_eq!(measured.title != original.title, replace_title, "{text}");
+            assert_eq!(measured.impact.db_time_share, original.impact.db_time_share);
+            assert_ne!(measured.summary, original.summary);
+            if replace_title {
+                let title = measured.facts.base.messages.title.as_ref().unwrap();
+                assert_eq!(title.render(), measured.title);
+            }
+
+            let mut unmatched = vec![original];
+            unmatched[0].impact.db_time_share = Some(0.0);
+            assert!(Rule(Policy::AbsoluteCost).refine_fixture_traced(&snapshot, &mut unmatched).is_empty());
+        }
+    }
+
+    #[test]
     fn presentation_changes_neither_analysis_state_nor_fix_sql() {
         let s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
         let mut f = {

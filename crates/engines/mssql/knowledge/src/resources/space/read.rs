@@ -40,9 +40,30 @@ pub struct StorageRead<Row> {
 }
 impl<Row: StorageEvidence> StorageRead<Row> {
     pub fn from_source(source: &impl StorageSource, observations: Vec<Row>, read_complete: bool) -> Result<Self> {
+        let storage = observations.into_iter().filter(Self::is_storage).collect();
+        Self::selected(source, storage, read_complete)
+    }
+
+    /// Retain the native storage population without copying unrelated operational rows.
+    pub fn from_borrowed<'a>(
+        source: &impl StorageSource,
+        observations: impl IntoIterator<Item = &'a Row>,
+        read_complete: bool,
+    ) -> Result<Self>
+    where
+        Row: Clone + 'a,
+    {
+        let storage = observations.into_iter().filter(|row| Self::is_storage(row)).cloned().collect();
+        Self::selected(source, storage, read_complete)
+    }
+
+    fn is_storage(row: &Row) -> bool {
+        recognizes(row.sample_identity().source)
+    }
+
+    fn selected(source: &impl StorageSource, observations: Vec<Row>, read_complete: bool) -> Result<Self> {
         let capture = source.storage_capture()?;
         let sources = capture.sources.iter().filter(|source| recognizes(&source.source)).cloned().collect();
-        let observations = observations.into_iter().filter(|row| recognizes(row.sample_identity().source)).collect();
         let read = Self {
             target: capture.target.clone(),
             context: ObservationReadContext::Native { context: Box::new(capture.context) },

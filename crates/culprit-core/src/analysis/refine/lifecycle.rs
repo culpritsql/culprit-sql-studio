@@ -40,7 +40,15 @@ impl Decision {
         let owner = roster.require(&s.server.engine).unwrap();
         let access = culprit_model::engine_access::EngineAccess::admitted(owner);
         let portable = self.to_portable();
-        with_profile(s, access.profile(), Some(access), None, None, |cx| portable.render(cx, f));
+        with_profile(
+            s,
+            access.profile(),
+            Some(access),
+            None,
+            crate::engines::builtin_analysis_policies(),
+            None,
+            |cx| portable.render(cx, f),
+        );
     }
 }
 
@@ -55,7 +63,7 @@ fn decide(
     profile: impl Fn() -> &'static culprit_model::Profile,
     plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<Decision> {
-    with_profile(s, profile(), None, plans, None, |cx| {
+    with_profile(s, profile(), None, plans, crate::engines::builtin_analysis_policies(), None, |cx| {
         culprit_checks::refine::lifecycle::decide(policy, cx, findings)
             .into_iter()
             .map(Decision::from_portable)
