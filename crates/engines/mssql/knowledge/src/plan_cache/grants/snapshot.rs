@@ -1,10 +1,10 @@
 //! A selected grant read and each of its entries stay in the original cache namespace.
 //! Unidentified members can supply partial rows but never continuity across captures.
-use super::{RetainedGrantRead, STATEMENT_GRANTS, StatementGrantSnapshot, StatementGrantStatistics, valid_entries};
+use super::{RetainedGrantRead, StatementGrantSnapshot, StatementGrantStatistics, valid_entries};
 use crate::plan_cache::runtime::read::{StatementSnapshot, StatementSource, valid_cache_capture};
+use crate::plan_capture::cache::CacheRead;
 use culprit_model::{CaptureIdentity, Result, StateSourceCoverage, plan::digest};
-use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::{CollectionStop, DatasetFields, RetainedRecord, SourcePartition};
+use culprit_protocol::{CollectionStop, RetainedRecord};
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -73,11 +73,8 @@ impl<Source: StatementSource> StatementGrantSnapshot<Source> {
         let [coverage] = header.snapshot.sources.as_slice() else { return Err(invalid()) };
         if !valid_cache_capture(&self.capture)
             || !header.plain
-            || Source::cache_dataset(&header.snapshot.dataset)
-                != Some(DatasetFields::Native(MssqlDataset::StatementGrants))
-            || header.source != STATEMENT_GRANTS.id
-            || coverage.source != header.source
-            || !matches!(header.partition, SourcePartition::InstanceLocal { .. })
+            || header.selection != CacheRead::StatementGrants
+            || !header.selection.accepts_point_source(&self.description, &coverage.source)
             || !header.is_valid()
             || !self.description.partition_is_consistent()
         {

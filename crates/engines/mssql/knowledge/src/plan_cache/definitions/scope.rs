@@ -17,8 +17,8 @@ use culprit_protocol::{
 };
 
 type Dataset = DatasetFields<MssqlDataset>;
-pub(crate) const CACHED: Dataset = Dataset::Native(MssqlDataset::CachedDefinitions);
-pub(crate) const RETAINED: Dataset = Dataset::RetainedPlans;
+pub(crate) const CACHED: Dataset = crate::plan_capture::cache::CacheRead::Definitions.dataset();
+pub(crate) const RETAINED: Dataset = crate::plan_capture::cache::CacheRead::RetainedPlans.dataset();
 
 /// An open page has no end clock yet. The same proof is checked again after EOF.
 pub struct DefinitionCapture<'a> {

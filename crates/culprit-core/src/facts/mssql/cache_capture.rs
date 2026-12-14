@@ -2,7 +2,7 @@
 
 use crate::telemetry::NativeDataset;
 use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 use crate::{
     Observation, ObservationBody,
@@ -17,11 +17,9 @@ use culprit_protocol::SourcePartition;
 use culprit_read::NativePagedCapture;
 use std::convert::Infallible;
 pub const fn cache_dataset(read: CacheRead) -> SnapshotDataset {
-    match read {
-        CacheRead::StatementGrants => SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)),
-        CacheRead::Runtime => SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
-        CacheRead::Definitions => SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
-        CacheRead::RetainedPlans => SnapshotDataset::RetainedPlans,
+    match read.native_dataset() {
+        Some(native) => SnapshotDataset::Native(NativeDataset::Mssql(native)),
+        None => SnapshotDataset::RetainedPlans,
     }
 }
 const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext);
