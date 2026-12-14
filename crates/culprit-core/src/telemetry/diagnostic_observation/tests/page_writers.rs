@@ -669,6 +669,31 @@ fn missing_current_requests_changed_mapping_and_partial_visibility_never_supply_
 }
 
 #[test]
+fn an_absent_writer_body_preserves_the_question_but_a_page_row_cannot_answer_it() {
+    use crate::facts::{EngineFact, MssqlFact};
+    use culprit_mssql::request_work::page_waits::focus::PageFollowup;
+
+    let scenario = scenario(2);
+    let (source, _, _, writer) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
+    let (_, PageFollowup::Writers { focus, observation: Some(_) }) = source.page_followup(Some(&writer)).unwrap()
+    else {
+        panic!()
+    };
+    let (_, PageFollowup::Writers { focus: missing, observation: None }) = source.page_followup(None).unwrap() else {
+        panic!()
+    };
+    assert_eq!(missing, focus);
+
+    let page = scenario.page;
+    let unrelated = crate::Observation::engine_sample(
+        page.source.clone(),
+        page.key().unwrap(),
+        EngineFact::Mssql(MssqlFact::PageWait(Box::new(page))),
+    );
+    assert!(source.page_followup(Some(&unrelated)).is_err());
+}
+
+#[test]
 fn writer_input_validation_rejects_a_replaced_roster_or_an_unsealed_raw_payload() {
     let scenario = scenario(2);
     let (source, input, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);

@@ -10,6 +10,8 @@ use culprit_protocol::{
     },
 };
 
+mod followup;
+pub use followup::PageFollowup;
 pub mod holders;
 mod plan;
 pub mod writers;

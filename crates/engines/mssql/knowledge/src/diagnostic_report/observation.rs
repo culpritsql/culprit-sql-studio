@@ -6,7 +6,7 @@ use crate::{
     facts::MssqlFact,
     request_work::page_waits::{
         PageWaitObservation,
-        focus::{PageCapture, holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
+        focus::{PageCapture, PageFollowup, holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
     },
 };
 use culprit_protocol::{
@@ -97,24 +97,24 @@ where
             ) => (signal.identifies_page_wait(&result.focus) && result.accepts_observation(page)).then_some(
                 ReportObservation::Page(PageEvidence::Wait { page, participant: request, contexts: blocking_contexts }),
             ),
-            (
-                Report::PageWaitWriters { blocking_contexts, .. },
-                Self::PageWaitWritersScope { focus, .. },
-                Self::PageWaitWriters(row),
-            ) => (signal.identifies_page_wait(&focus.waiter)
-                && report.matches_writer_focus(focus)
-                && enrolled.is_some_and(|earlier| earlier.matches_writer_focus(focus))
-                && focus.accepts_observation(context, row))
-            .then_some(ReportObservation::Page(PageEvidence::Writers { focus, contexts: blocking_contexts })),
-            (
-                Report::PageTaskHolders { page, parent, .. },
-                Self::PageTaskHoldersScope { focus, .. },
-                Self::PageTaskHolders(row),
-            ) => (signal.matches_task(history.scope, focus)
-                && page.as_ref() == &focus.page
-                && parent.as_ref() == &request.parent
-                && focus.accepts_observation(context, row))
-            .then_some(ReportObservation::Page(PageEvidence::Holders(focus))),
+            (Report::PageWaitWriters { blocking_contexts, .. }, _, _) => {
+                let PageFollowup::Writers { focus, .. } = self.page_followup(context, Some(point))? else {
+                    return None;
+                };
+                (signal.identifies_page_wait(&focus.waiter)
+                    && report.matches_writer_focus(focus)
+                    && enrolled.is_some_and(|earlier| earlier.matches_writer_focus(focus)))
+                .then_some(ReportObservation::Page(PageEvidence::Writers { focus, contexts: blocking_contexts }))
+            }
+            (Report::PageTaskHolders { page, parent, .. }, _, _) => {
+                let PageFollowup::Holders { focus, .. } = self.page_followup(context, Some(point))? else {
+                    return None;
+                };
+                (signal.matches_task(history.scope, focus)
+                    && page.as_ref() == &focus.page
+                    && parent.as_ref() == &request.parent)
+                    .then_some(ReportObservation::Page(PageEvidence::Holders(focus)))
+            }
             (
                 Report::CompilationAdmission { .. },
                 Self::FocusedCompilationAdmissionScope { result },

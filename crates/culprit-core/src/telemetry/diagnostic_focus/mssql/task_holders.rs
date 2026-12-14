@@ -1,8 +1,9 @@
 //! Guarded current task relationships answer only their own original point question, without recovery claims.
 use super::{
     CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate,
-    DiagnosticInvestigationIntent, DiagnosticOriginalRow, Result, SourceObservation, focused_checkpoint, invalid,
+    DiagnosticInvestigationIntent, DiagnosticOriginalRow, Result, focused_checkpoint, invalid,
 };
+use culprit_mssql::request_work::page_waits::focus::PageFollowup;
 
 pub fn analyze_diagnostic_page_task_holders(
     source: &CollectionDescription,
@@ -13,26 +14,12 @@ pub fn analyze_diagnostic_page_task_holders(
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
     let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
-    let SourceObservation::Snapshot {
-        snapshot: _,
-        header: None,
-        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHoldersScope { focus, .. })),
-    } = &source.observation
-    else {
-        return Err(culprit_model::locate_error!(invalid()));
-    };
-    let context = source.snapshot_read_context()?;
-    if previous.target != focus.participant.target {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
     let row = source.focused_point(input, rows)?.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
-        point,
-    ))) = &row.observation.body
+    let (_, PageFollowup::Holders { focus, observation: Some(point) }) = source.page_followup(Some(row.observation))?
     else {
         return Err(culprit_model::locate_error!(invalid()));
     };
-    if !focus.accepts_observation(&context, point) {
+    if previous.target != focus.participant.target {
         return Err(culprit_model::locate_error!(invalid()));
     }
     checkpoint.apply(
