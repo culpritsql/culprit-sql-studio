@@ -31,12 +31,10 @@ async fn original_replication_family_and_all_hyperscale_roles_replay_locally_wit
         let result = analyze(&reader, "local-evidence", &fixture.manifest.capture.observation_id).await.unwrap();
         let expected = crate::collected_resources::explain_replication_read(
             &source,
-            rows.iter()
-                .map(|row| {
-                    let TelemetryRecord::Replication(row) = row else { panic!() };
-                    row.clone()
-                })
-                .collect(),
+            rows.iter().map(|row| {
+                let TelemetryRecord::Replication(row) = row else { panic!() };
+                row
+            }),
             true,
         )
         .unwrap();

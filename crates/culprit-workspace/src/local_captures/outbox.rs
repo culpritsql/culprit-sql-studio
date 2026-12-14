@@ -463,11 +463,7 @@ fn explain_replication(capture: CompletedSnapshot) -> Result<LocalReplication> {
             Ok((point.clone(), capture.reference(index)?))
         })
         .collect::<Result<Vec<_>>>()?;
-    let report = crate::collected_resources::explain_replication_read(
-        &source,
-        rows.iter().map(|(row, _)| row.clone()).collect(),
-        true,
-    )?;
+    let report = crate::collected_resources::explain_replication_read(&source, rows.iter().map(|(row, _)| row), true)?;
     Ok(LocalReplication {
         source,
         rows,

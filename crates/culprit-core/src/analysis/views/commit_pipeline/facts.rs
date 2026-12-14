@@ -1,7 +1,7 @@
 //! Open native operational and replication unions against validated original receipts.
 use super::{
     ActivityFrameEvidence, CommitPipelineFact, CommitPipelineReport, Inputs, NativeProjection, ReplicationObservation,
-    ReplicationSnapshot, invalid,
+    invalid,
 };
 use culprit_checks::views::commit_pipeline::{
     Capture, CounterFrames, OperationalSample, admit, examine, record_increases,
@@ -107,9 +107,13 @@ fn replica(
     context: &NativeReadContext,
     report: &mut CommitPipelineReport,
 ) -> Result<()> {
-    let observations = points.iter().map(|(point, _)| (*point).clone()).collect();
-    let snapshot = ReplicationSnapshot::from_source(original.source(), observations)?;
-    let interpreted = super::super::replication::explain(&snapshot, original.is_read_complete())?;
+    let source = original.source();
+    let snapshot = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let interpreted = super::super::replication::explain_original(
+        source,
+        points.iter().map(|(point, _)| *point),
+        original.is_read_complete(),
+    )?;
     for entry in interpreted.entries {
         let (_, receipt) = points
             .iter()

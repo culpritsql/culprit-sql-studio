@@ -34,6 +34,12 @@ impl Part {
 }
 
 impl Selection {
+    pub fn declared(source: &str) -> Option<Self> {
+        [Self::AvailabilityGroup, Self::GeoLinks, Self::Hyperscale, Self::AzureLocalState]
+            .into_iter()
+            .find(|selected| selected.source() == source)
+    }
+
     fn family_source(self) -> FamilySource {
         match self {
             Self::AvailabilityGroup => FamilySource::Scan(&crate::sources::AVAILABILITY_GROUP_STATE),

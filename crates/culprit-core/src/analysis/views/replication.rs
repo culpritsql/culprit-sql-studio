@@ -1,6 +1,8 @@
 //! Native replication states are interpreted once, without inventing application ownership or catch-up time.
 
-use crate::telemetry::{ReplicationFact, ReplicationObservation, ReplicationSnapshot};
+use crate::telemetry::{
+    CollectionDescription, ReplicationFact, ReplicationObservation, ReplicationReadContext, ReplicationSnapshot,
+};
 use culprit_check_kit::replication::{Details, NativeSample};
 use culprit_checks::views::replication as portable;
 use culprit_model::Result;
@@ -19,12 +21,33 @@ pub fn explain_bounded(
     read_complete: bool,
     max_entries: usize,
 ) -> Result<ReplicationReport> {
-    let read = snapshot.admitted_read(read_complete).ok_or_else(portable::invalid_read)?;
+    explain_rows(snapshot.context.clone(), &snapshot.sources, &snapshot.observations, read_complete, max_entries)
+}
+
+/// Originals already own their observations. Links and observations stay paired in
+/// the caller, while this view sees the same complete population as an ordinary scan.
+pub(crate) fn explain_original<'a>(
+    source: &'a CollectionDescription,
+    rows: impl IntoIterator<Item = &'a ReplicationObservation>,
+    read_complete: bool,
+) -> Result<ReplicationReport> {
+    let (context, sources) = ReplicationReadContext::from_source(source)?;
+    explain_rows(context, sources, rows, read_complete, portable::MAX_REPLICATION_REPORT_ENTRIES)
+}
+
+fn explain_rows<'a>(
+    context: ReplicationReadContext,
+    sources: &'a [culprit_model::StateSourceCoverage],
+    observations: impl IntoIterator<Item = &'a ReplicationObservation>,
+    read_complete: bool,
+    max_entries: usize,
+) -> Result<ReplicationReport> {
+    let read = context.admit(sources, observations, read_complete).ok_or_else(portable::invalid_read)?;
     portable::explain(
         read,
-        snapshot.context.clone().into_observation(),
+        context.into_observation(),
         max_entries,
-        culprit_mssql::replication::coverage_limitations(&snapshot.sources),
+        culprit_mssql::replication::coverage_limitations(sources),
         conditions,
         describe,
     )
