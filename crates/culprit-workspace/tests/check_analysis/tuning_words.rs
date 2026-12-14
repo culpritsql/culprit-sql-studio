@@ -1188,8 +1188,8 @@ fn a_tuning_recommendation_cannot_use_another_database_seek_on_the_same_named_ta
     }
     let local = observed(false, 1.0);
     let unrelated = observed(true, 1.0);
-    assert!(local.fix.unwrap().sql.is_none(), "a local seek can establish a better existing access path");
-    assert!(unrelated.fix.unwrap().sql.is_some(), "a foreign index cannot suppress the local proposal");
+    assert!(local.fix.as_ref().unwrap().sql.is_none(), "a local seek can establish a better existing access path");
+    assert!(unrelated.fix.as_ref().unwrap().sql.is_some(), "a foreign index cannot suppress the local proposal");
 
     let local = observed(false, 288.0);
     let unrelated = observed(true, 288.0);
