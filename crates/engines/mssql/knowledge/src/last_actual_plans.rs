@@ -18,7 +18,7 @@ const LAST_STATS: &str = "LAST_QUERY_PLAN_STATS";
 const LIVE_PROFILING: &str = "LIGHTWEIGHT_QUERY_PROFILING";
 
 const SETTING_SCORE: f64 = 4.8;
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl =
         CheckDecl::new(culprit_model::CheckId::parse(ID).expect("declared check ID"), Category::Configuration);
     decl.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);

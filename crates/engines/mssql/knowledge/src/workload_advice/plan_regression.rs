@@ -25,9 +25,9 @@ use culprit_model::reports::digest::PlanBaseline;
 use culprit_model::workload::{PlanVariant, QueryStat, Workload};
 
 pub const ID: &str = "plan-regression";
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration(
-        ID,
+        culprit_model::CheckId::parse(ID).expect("declared check ID"),
         FindingRole::PlanRegression,
         &[Requirement::Observed(|scan| {
             scan.base().fields().workload.as_ref().is_some_and(|workload| {

@@ -23,15 +23,13 @@ mod candidates;
 use super::pressure_checks as kit;
 use crate::catalog::index_operations::contention::history::events::ESCALATIONS_METRIC;
 
-pub fn declaration() -> CheckDecl {
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
         kit::declaration(CheckId::parse("lock-escalations").expect("declared check ID"), Category::Indexes);
     declaration.requires = &[Requirement::Source("index contention")];
     declaration.refine_role = Some(FindingRole::LockEscalations);
     declaration
-}
-
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(declaration);
+});
 
 #[derive(EngineOwners)]
 #[engine_owners(api = culprit_model)]
