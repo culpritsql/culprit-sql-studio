@@ -47,13 +47,9 @@ pub fn explain_capture<R: TaskSpaceRequest>(
     engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<TaskSpaceReport> {
     engine.require_owner(crate::ID)?;
-    let database = context.target.database().ok_or_else(invalid)?;
-    let bounds =
-        culprit_model::ObservationBounds::new(&context.observed_from, &context.observed_until).ok_or_else(invalid)?;
-    if context.target.engine() != crate::ID
-        || !context.is_valid()
-        || source.source.as_str() != crate::sources::TASK_SPACE.name
-        || observations.iter().any(|row| !row.within_bounds(&bounds) || !row.fits_database_capture(&database.database))
+    let capture = super::RequestCapture::new(context).ok_or_else(invalid)?;
+    if source.source.as_str() != crate::sources::TASK_SPACE.name
+        || observations.iter().any(|row| !row.matches_capture(&capture))
     {
         return Err(locate_error!(invalid()));
     }

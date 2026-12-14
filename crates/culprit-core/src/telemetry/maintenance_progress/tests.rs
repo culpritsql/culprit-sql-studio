@@ -644,7 +644,7 @@ fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_bindi
 }
 
 #[test]
-fn sharing_visits_every_progress_read_even_when_the_singleton_is_repeated() {
+fn sharing_refuses_a_second_progress_singleton_before_either_can_be_published() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut original = with_progress(private_progress());
     let duplicate = original
@@ -653,11 +653,15 @@ fn sharing_visits_every_progress_read_even_when_the_singleton_is_repeated() {
         .find(|row| row.body.engine_fact().is_some_and(|fact| fact.maintenance_progress().is_some()))
         .unwrap()
         .clone();
-    original.observations.push(duplicate);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let wire = serde_json::to_string(&shared).unwrap();
     assert!(!wire.contains("private-canary"));
     assert!(!wire.contains("owned.invalid"));
+    original.observations.push(duplicate);
+    assert!(matches!(
+        crate::ResolvedSnapshot::resolve(&original, &roster),
+        Err(culprit_model::EngineRefusal::InvalidSource)
+    ));
     assert!(serde_json::to_string(&original).unwrap().contains("private-canary"));
 }
 
@@ -675,18 +679,34 @@ fn sharing_validates_a_progress_read_before_discarding_private_sample_fields() {
 }
 
 #[test]
+fn a_second_private_identity_on_a_progress_point_is_not_silently_discarded_to_gain_membership() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut point = private_progress();
+    assert!(point.is_valid());
+    point.observations[0].identity = Some(NativeIdentity::new("table").qualified("server", "private-progress-node"));
+    assert!(!point.is_valid());
+    let original = with_progress(point);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+    assert!(shared.maintenance_progress().is_none());
+    assert!(shared.sources.iter().any(|outcome| outcome.state == culprit_model::SourceState::Unavailable));
+    assert!(!serde_json::to_string(&shared).unwrap().contains("private-progress-node"));
+    assert!(serde_json::to_string(&original).unwrap().contains("private-progress-node"));
+}
+
+#[test]
 fn sharing_a_valid_progress_row_with_private_labels_preserves_membership() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut point = private_progress();
     point.source = "private-progress-origin".into();
     point.coverage.source = point.source.clone();
     point.observations[0].source = point.source.clone().into();
-    point.observations[0].identity = Some(NativeIdentity::new("table").qualified("server", "private-progress-node"));
     assert!(point.is_valid());
     let original = with_progress(point);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let retained = shared.maintenance_progress().unwrap();
     assert!(retained.is_valid());
     assert!(retained.observations[0].identity.is_none());
+    assert_eq!(retained.result.membership, FocusedRequestMembership::Observed);
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-progress-"));
+    assert!(serde_json::to_string(&original).unwrap().contains("private-progress-origin"));
 }

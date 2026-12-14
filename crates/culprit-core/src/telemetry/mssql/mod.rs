@@ -60,7 +60,6 @@ pub use page_waits::{
     PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, page_wait_fits_source,
 };
 pub use pool_current::mssql_pool_current_authority;
-pub(crate) use request_resources::request_grant_fits_source;
 pub use request_resources::{ExecutionGrantObservation, RequestMemorySnapshot, request_memory_acquisition_context};
 pub(crate) use storage::database_file_fits_source;
 pub use suspect_pages::{retained_suspect_pages, suspect_page_context, suspect_page_observation, suspect_page_sample};

@@ -11,7 +11,7 @@ use culprit_model::t;
 use culprit_mssql::pressure_checks::sync_stats_refresh::SyncStatsRefreshDiagnosis;
 
 pub fn sync_stats_refresh_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    SyncStatsRefreshDiagnosis::declaration().info(
+    culprit_mssql::pressure_checks::sync_stats_refresh::DECLARATION.info(
         engines.roster().engines(),
         t!("check.sync_stats_refresh.info.title"),
         t!("check.sync_stats_refresh.info.description"),

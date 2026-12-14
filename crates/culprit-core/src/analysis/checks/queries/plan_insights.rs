@@ -13,7 +13,7 @@ use culprit_model::finding::CheckInfo;
 use culprit_model::{FindingId, SnapshotBase, t};
 
 pub fn plan_insights_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    PlanInsightsDiagnosis::declaration().info(
+    culprit_checks::plan_insights::DECLARATION.info(
         engines.roster().engines(),
         t!("check.plan_insights.info.title"),
         t!("check.plan_insights.info.description"),

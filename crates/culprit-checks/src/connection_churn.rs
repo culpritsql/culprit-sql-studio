@@ -1,5 +1,7 @@
 //! Interpret admitted connection outcomes using the issuing engine's measured scope and churn policy.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue,
     Scan, Verdict, Wording, Words, evidence::Requirement,
@@ -13,24 +15,23 @@ use culprit_model::{
 
 const RATE: &str = key!("check.connection_churn.metric.rate");
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("connection-churn").expect("declared check ID"), Category::Configuration);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
+    declaration.dashboard_slot = Some(DashboardSignalSlot::ConnectionChurn);
+    declaration.requires = &[Requirement::Observed(|_| false)];
+    declaration
+});
+
 pub struct ConnectionChurnDiagnosis {
-    declaration: CheckDecl,
     /// An owner-qualified period, including a represented read without a usable rate.
     period: Option<Contributed<Option<ConnectionOutcomeRate>>>,
 }
 
 impl ConnectionChurnDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("connection-churn").expect("declared check ID"), Category::Configuration);
-        declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
-        declaration.dashboard_slot = Some(DashboardSignalSlot::ConnectionChurn);
-        declaration.requires = &[Requirement::Observed(|_| false)];
-        declaration
-    }
-
     pub fn bind(period: Option<Contributed<Option<ConnectionOutcomeRate>>>) -> Self {
-        Self { declaration: Self::declaration(), period }
+        Self { period }
     }
 }
 
@@ -38,7 +39,7 @@ impl Diagnosis for ConnectionChurnDiagnosis {
     type Case<'s> = ConnectionChurn;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

@@ -10,7 +10,7 @@ use culprit_model::waits::WaitClass;
 use culprit_model::{Result, t};
 
 pub fn network_wait_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    NetworkWaitDiagnosis::declaration().info(
+    culprit_checks::network_wait::DECLARATION.info(
         engines.roster().engines(),
         t!("check.network_wait.info.title"),
         t!("check.network_wait.info.description"),
@@ -24,7 +24,7 @@ check!(
 );
 
 fn run(context: &CheckContext<'_>) -> Result<Vec<Finding>> {
-    context.evaluate(&NetworkWaitDiagnosis::bind())
+    context.evaluate(&NetworkWaitDiagnosis)
 }
 
 #[cfg(test)]

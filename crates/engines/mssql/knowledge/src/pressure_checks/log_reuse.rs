@@ -1,5 +1,7 @@
 //! Diagnose a filling transaction log from its selected capacity evidence and reuse reason.
 
+use std::sync::LazyLock;
+
 use super::allocation::{AllocationReading, LOG_CAPACITY_SOURCE};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
@@ -16,22 +18,21 @@ use culprit_model::{
 const LOG_REUSE_WARNING_PERCENT: u32 = 75;
 const LOG_REUSE_HIGH_PERCENT: u32 = 85;
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("log-reuse-blocked").expect("declared check ID"), Category::Configuration);
+    declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+    declaration.requires = &[Requirement::Source(LOG_CAPACITY_SOURCE)];
+    declaration
+});
+
 pub struct LogReuseDiagnosis {
-    declaration: CheckDecl,
     readings: Contributed<Vec<AllocationReading>>,
 }
 
 impl LogReuseDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("log-reuse-blocked").expect("declared check ID"), Category::Configuration);
-        declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-        declaration.requires = &[Requirement::Source(LOG_CAPACITY_SOURCE)];
-        declaration
-    }
-
     pub fn bind(readings: Contributed<Vec<AllocationReading>>) -> Self {
-        Self { declaration: Self::declaration(), readings }
+        Self { readings }
     }
 }
 
@@ -39,7 +40,7 @@ impl Diagnosis for LogReuseDiagnosis {
     type Case<'s> = BlockedLog;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

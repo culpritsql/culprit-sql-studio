@@ -254,6 +254,9 @@ fn a_changed_extension_identity_is_rejected_before_it_can_run() {
     let owner = roster.require(&input.server.engine).unwrap();
     let replaced = Arc::new(ObservedDescription { replacement: Some("config"), ..Default::default() });
     let pipeline = Pipeline::builtin().with_check_in(replaced.clone(), crate::CheckEngines::Admitted(&roster));
+    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
+    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    assert!(pipeline.checks().last().unwrap().run_in(&input, access, plans).is_err());
     assert!(pipeline.run_admitted(input, &roster, owner).is_err());
     assert_eq!(replaced.runs.load(Relaxed), 0);
 }

@@ -108,3 +108,31 @@ async fn another_valid_operational_fact_shape_is_not_reinterpreted_as_connection
     let error = culprit_workspace::collected_resources::connection_outcomes(&capture).unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
 }
+
+#[test]
+fn connection_reports_cannot_erase_an_additional_sample_identity_clock_or_coverage() {
+    let (source, records) = connection_outcome_evidence_cases().remove(1);
+    let [TelemetryRecord::Operational(point)] = records.as_slice() else {
+        panic!("one native PostgreSQL counter point");
+    };
+    let original = ConnectionOutcomeSnapshot::from_source(&source, [point]).unwrap();
+    let report = culprit_core::analysis::connection_outcomes::explain(&original, true).unwrap();
+    assert_eq!(report.mapped_rows, 1);
+    let mut conflicting = report.sources[0].clone();
+    conflicting.state = SourceState::Empty;
+    let other_clock = culprit_model::ObservationWindow {
+        observed_from: culprit_model::UtcInstant::parse("2010-01-01T10:00:00Z").unwrap(),
+        observed_until: culprit_model::UtcInstant::parse("2010-01-01T10:05:00Z").unwrap(),
+    };
+
+    for extra in [
+        point.clone().with_identity(culprit_model::NativeIdentity::new("other-session")),
+        point.clone().with_window(other_clock),
+        point.clone().with_coverage(conflicting),
+    ] {
+        // Other operational families can retain these coordinates. A connection
+        // snapshot only retains the source and the counters' own identity and time.
+        assert!(extra.is_valid());
+        assert!(ConnectionOutcomeSnapshot::from_source(&source, [&extra]).is_err());
+    }
+}

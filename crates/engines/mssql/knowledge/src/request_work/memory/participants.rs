@@ -3,10 +3,7 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     ActivityKey, Error, MaintenanceKind, NativeIdentity, Result, SharedResourceKind, SourceOutcome,
-    plan::DefinitionPayload,
-    reports::memory_participants::MemoryParticipantMechanism,
-    t,
-    time::{ObservationBounds, canonical_time},
+    plan::DefinitionPayload, reports::memory_participants::MemoryParticipantMechanism, t, time::canonical_time,
     waits::WaitMechanism,
 };
 use culprit_protocol::{
@@ -16,7 +13,7 @@ use culprit_protocol::{
 };
 
 use super::{ExecutionGrantObservation, ExecutionGrantState, MAX_REQUEST_MEMORY_OBSERVATIONS};
-use crate::request_work::participant::RequestObservation;
+use crate::request_work::participant::{RequestCapture, RequestObservation};
 
 pub struct Participant<'a, Request> {
     observation: &'a ExecutionGrantObservation<Request>,
@@ -126,10 +123,8 @@ pub(crate) fn qualified_participants<'a, N: NativeSessionDetails, L: ActivityLoc
     observations: &[&'a ExecutionGrantObservation<RequestPoint<N, L>>],
     source: Option<&SourceOutcome>,
 ) -> Result<Vec<Participant<'a, RequestPoint<N, L>>>> {
-    let Some(database) = context.target.database() else { return Err(invalid()) };
-    if !context.is_valid()
-        || context.target.engine() != crate::ID
-        || !matches!(context.partition, SourcePartition::InstanceLocal { .. })
+    let capture = RequestCapture::new(context).ok_or_else(invalid)?;
+    if !matches!(context.partition, SourcePartition::InstanceLocal { .. })
         || observations.len() > MAX_REQUEST_MEMORY_OBSERVATIONS
         || !culprit_model::coverage::consistent_source(source, observations.iter().map(|row| row.source.as_str()))
     {
@@ -139,7 +134,6 @@ pub(crate) fn qualified_participants<'a, N: NativeSessionDetails, L: ActivityLoc
         row.has_established_session()
     })?;
     let mut keys = BTreeSet::new();
-    let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until).ok_or_else(invalid)?;
     let mut point = None;
     let shared_admission_scope = has_shared_admission_scope(context);
     observations
@@ -147,9 +141,7 @@ pub(crate) fn qualified_participants<'a, N: NativeSessionDetails, L: ActivityLoc
         .map(|observation| {
             let at = canonical_time(&observation.observed_at).map_err(|_| invalid())?;
             if !observation.is_valid()
-                || !observation.fits_context(context)
-                || !observation.fits_database_capture(&database.database)
-                || !bounds.contains(&observation.observed_at)
+                || !observation.matches_capture(&capture)
                 || point.as_ref().is_some_and(|previous| previous != &at)
             {
                 return Err(invalid());
@@ -164,7 +156,7 @@ pub(crate) fn qualified_participants<'a, N: NativeSessionDetails, L: ActivityLoc
                 .as_ref()
                 .filter(|request| {
                     context.has_qualified_local_owner()
-                        && observation.is_admission_participant(&database.database)
+                        && observation.is_admission_participant(capture.database)
                         && index.has_session_generation_authority(&request.key().session)
                 })
                 .map(|request| request.key());

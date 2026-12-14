@@ -10,7 +10,7 @@ use culprit_checks::{indexes::AdmittedCatalog, stale_statistics::StaleStatsDiagn
 use culprit_portable_roster::BuiltinPlanExt;
 
 pub fn stale_stats_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    StaleStatsDiagnosis::declaration().info(
+    culprit_checks::stale_statistics::DECLARATION.info(
         engines.roster().engines(),
         t!("check.stale_stats.info.title"),
         t!("check.stale_stats.info.description"),

@@ -9,7 +9,7 @@ use culprit_model::finding::CheckInfo;
 use culprit_model::t;
 
 pub fn repeated_request_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    RepeatedRequestDiagnosis::declaration().info(
+    culprit_checks::repeated_request::DECLARATION.info(
         engines.roster().engines(),
         t!("check.repeated_request.info.title"),
         t!("check.repeated_request.info.description"),
@@ -23,7 +23,7 @@ check!(
 );
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&RepeatedRequestDiagnosis::bind())
+    context.evaluate(&RepeatedRequestDiagnosis)
 }
 
 #[cfg(test)]

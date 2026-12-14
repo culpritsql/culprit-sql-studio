@@ -9,7 +9,7 @@ use culprit_model::t;
 use culprit_mysql_knowledge::checks::RowLockWaitsDiagnosis;
 
 pub fn row_lock_waits_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    RowLockWaitsDiagnosis::declaration().info(
+    culprit_mysql_knowledge::checks::ROW_LOCK_WAITS.info(
         engines.roster().engines(),
         t!("check.row_lock_waits.info.title"),
         t!("check.row_lock_waits.info.description"),
@@ -25,7 +25,7 @@ check!(
 );
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&RowLockWaitsDiagnosis::bind())
+    context.evaluate(&RowLockWaitsDiagnosis)
 }
 
 #[cfg(test)]

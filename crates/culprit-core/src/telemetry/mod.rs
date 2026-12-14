@@ -91,8 +91,8 @@ pub use mssql::{
     table_memory_from_original, validate_change_capture, worker_point_fits_source,
 };
 pub(crate) use mssql::{
-    component_fits_source, component_read, database_file_fits_source, request_grant_fits_source,
-    retained_suspect_pages_from_captured, selected_suspect_pages_description,
+    component_fits_source, component_read, database_file_fits_source, retained_suspect_pages_from_captured,
+    selected_suspect_pages_description,
 };
 pub use mssql::{
     database_properties_read, full_text_point_fits_source, instance_resource_read, table_memory_point_fits_source,
@@ -504,6 +504,14 @@ pub type CollectionRead = CollectionReadFields<TelemetryRecord, String>;
 
 fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDescription) -> Result<bool> {
     use crate::ObservationBody;
+    if let Some(SnapshotDataset::Native(dataset)) = source.observation.snapshot_dataset()
+        && let Some(valid) = dataset.unscoped_row_verdict(row, source)
+    {
+        require_rule(valid, || {
+            culprit_model::locate_error!(invalid_page(), "telemetry.export.mssql_operational_row_matches_dataset")
+        })?;
+        return Ok(true);
+    }
     if let Some(accepted) = source.session_memory_verdict(row) {
         return Ok(accepted);
     }

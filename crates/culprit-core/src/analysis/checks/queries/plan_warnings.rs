@@ -8,7 +8,7 @@ use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::plan_warnings::{PlanWarningsDiagnosis, WarningRead};
 
 pub fn plan_warnings_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    PlanWarningsDiagnosis::declaration().info(
+    culprit_checks::plan_warnings::DECLARATION.info(
         engines.roster().engines(),
         t!("check.plan_warnings.info.title"),
         t!("check.plan_warnings.info.description"),

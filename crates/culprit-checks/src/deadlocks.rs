@@ -1,4 +1,6 @@
 //! Derive findings from database-scoped deadlock graphs or an observed counter.
+use std::sync::LazyLock;
+
 use std::collections::BTreeMap;
 
 pub mod incident;
@@ -152,28 +154,21 @@ fn complete_graph_history(scan: &Scan<'_>) -> bool {
             .is_some_and(|report| report.has_database_scope() && report.counted.is_none() && report.note.is_none())
 }
 
-pub struct DeadlocksDiagnosis(CheckDecl);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = CheckDecl::new(CheckId::parse("deadlocks").expect("declared check ID"), Category::Queries);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().deadlocks);
+    declaration.dashboard_slot = Some(DashboardSignalSlot::Deadlocks);
+    declaration.requires = &[Requirement::Observed(complete_graph_history)];
+    declaration
+});
 
-impl DeadlocksDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("deadlocks").expect("declared check ID"), Category::Queries);
-        declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().deadlocks);
-        declaration.dashboard_slot = Some(DashboardSignalSlot::Deadlocks);
-        declaration.requires = &[Requirement::Observed(complete_graph_history)];
-        declaration
-    }
-
-    pub fn bind() -> Self {
-        Self(Self::declaration())
-    }
-}
+pub struct DeadlocksDiagnosis;
 
 impl Diagnosis for DeadlocksDiagnosis {
     type Case<'s> = DeadlockCase<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.0
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

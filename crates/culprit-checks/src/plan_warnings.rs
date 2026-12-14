@@ -1,5 +1,7 @@
 //! Establish portable plan warning findings from admitted statements and their owner evidence.
 
+use std::sync::LazyLock;
+
 use std::sync::Arc;
 
 use culprit_check_kit::{
@@ -115,29 +117,27 @@ impl WarningEvidence {
     }
 }
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl = CheckDecl::new(CheckId::parse("plan-warnings").expect("declared check ID"), Category::Queries);
+    decl.applicability = Applicability::Where(|owner| owner.spec().check_support().query_plans_or_regression);
+    decl.capabilities = &[Capability::QueryPlans];
+    decl.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
+    decl.requires = &[Requirement::Observed(|scan| {
+        let fields = scan.base().fields();
+        fields.workload.as_ref().is_some_and(|workload| {
+            complete_workload(workload, &fields.sources) && workload.queries.iter().any(|query| query.plan.is_some())
+        })
+    })];
+    decl
+});
+
 pub struct PlanWarningsDiagnosis {
-    decl: CheckDecl,
     readings: Contributed<Vec<WarningRead>>,
 }
 
 impl PlanWarningsDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut decl = CheckDecl::new(CheckId::parse("plan-warnings").expect("declared check ID"), Category::Queries);
-        decl.applicability = Applicability::Where(|owner| owner.spec().check_support().query_plans_or_regression);
-        decl.capabilities = &[Capability::QueryPlans];
-        decl.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
-        decl.requires = &[Requirement::Observed(|scan| {
-            let fields = scan.base().fields();
-            fields.workload.as_ref().is_some_and(|workload| {
-                complete_workload(workload, &fields.sources)
-                    && workload.queries.iter().any(|query| query.plan.is_some())
-            })
-        })];
-        decl
-    }
-
     pub fn bind(readings: Contributed<Vec<WarningRead>>) -> Self {
-        Self { decl: Self::declaration(), readings }
+        Self { readings }
     }
 }
 
@@ -170,7 +170,7 @@ struct Shared {
 impl Diagnosis for PlanWarningsDiagnosis {
     type Case<'s> = WarningCase<'s>;
     fn declaration(&self) -> &CheckDecl {
-        &self.decl
+        &DECLARATION
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let readings = scan.contribution(&self.readings)?;
@@ -260,7 +260,7 @@ impl Diagnosis for PlanWarningsDiagnosis {
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         Verdict {
-            category: self.decl.category,
+            category: DECLARATION.category,
             severity: case.severity,
             confidence: case.authority.confidence,
             actionability: if case.authority.informational { Actionability::Information } else { Default::default() },

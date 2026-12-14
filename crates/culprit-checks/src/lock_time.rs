@@ -1,5 +1,7 @@
 //! Assess admitted statement lock measurements without assigning a blocker or elapsed share.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
     engine_policy::AnalysisPolicies,
@@ -26,26 +28,24 @@ const MIN_RECORDED_LOCK_MS: f64 = 10_000.0;
 const MATERIAL_LOCK_RUNTIME_RATIO: f64 = 0.25;
 const MAX_LOCK_FINDINGS: usize = 5;
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = CheckDecl::new(CheckId::parse("lock-time").expect("declared check ID"), Category::Queries);
+    declaration.refine_role = Some(FindingRole::LockTime);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        assesses_all_queries(scan, None, |query| query.measured_wait_ms(WaitClass::Lock).is_some())
+    })];
+    declaration
+});
+
 pub struct LockTimeDiagnosis<'a> {
-    declaration: CheckDecl,
     policies: &'a AnalysisPolicies,
     origin: SectionProvenance,
     log_waits: CaptureWords,
 }
 
 impl<'a> LockTimeDiagnosis<'a> {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("lock-time").expect("declared check ID"), Category::Queries);
-        declaration.refine_role = Some(FindingRole::LockTime);
-        declaration.requires = &[Requirement::Observed(|scan| {
-            assesses_all_queries(scan, None, |query| query.measured_wait_ms(WaitClass::Lock).is_some())
-        })];
-        declaration
-    }
-
     pub fn bind(policies: &'a AnalysisPolicies, origin: SectionProvenance, log_waits: CaptureWords) -> Self {
-        Self { declaration: Self::declaration(), policies, origin, log_waits }
+        Self { policies, origin, log_waits }
     }
 }
 
@@ -64,7 +64,7 @@ impl Diagnosis for LockTimeDiagnosis<'_> {
     type Case<'s> = LockWait<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -128,7 +128,7 @@ impl Diagnosis for LockTimeDiagnosis<'_> {
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         Verdict {
-            category: self.declaration.category,
+            category: DECLARATION.category,
             severity: case.severity,
             confidence: Confidence::High,
             actionability: Default::default(),

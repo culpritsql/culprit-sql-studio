@@ -1,6 +1,8 @@
 //! MySQL and MariaDB checks over qualified catalog and measured evidence. Selection of plan and
 //! workload ownership happens at admission. Wording reads the selected case, not a Core snapshot.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, Requirement},
@@ -50,23 +52,22 @@ fn decide_cluster_reading(health: ClusterHealth) -> Option<ClusterNode> {
     (unavailable || paused.is_some_and(|ratio| ratio >= 0.1)).then_some(ClusterNode { health, unavailable, paused })
 }
 
+pub static CLUSTER_HEALTH: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("cluster-health").expect("declared check ID"), Category::Configuration);
+    declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+    declaration.requires = &[Requirement::Source(crate::reads::sources::CLUSTER_HEALTH.name)];
+    declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
+    declaration
+});
+
 pub struct ClusterHealthDiagnosis {
-    declaration: CheckDecl,
     health: Contributed<Option<ClusterHealth>>,
 }
 
 impl ClusterHealthDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("cluster-health").expect("declared check ID"), Category::Configuration);
-        declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-        declaration.requires = &[Requirement::Source(crate::reads::sources::CLUSTER_HEALTH.name)];
-        declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
-        declaration
-    }
-
     pub fn bind(health: Contributed<Option<ClusterHealth>>) -> Self {
-        Self { declaration: Self::declaration(), health }
+        Self { health }
     }
 }
 
@@ -74,7 +75,7 @@ impl Diagnosis for ClusterHealthDiagnosis {
     type Case<'s> = ClusterNode;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &CLUSTER_HEALTH
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -249,35 +250,28 @@ pub fn decide_row_lock_waits(input: &LockInput<'_>) -> Option<RowLockWaits> {
     })
 }
 
-pub struct RowLockWaitsDiagnosis {
-    declaration: CheckDecl,
-}
+pub static ROW_LOCK_WAITS: LazyLock<CheckDecl> = LazyLock::new(|| {
+    use culprit_model::resources::signal_id;
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("row-lock-waits").expect("declared check ID"), Category::Queries);
+    declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        scan.base()
+            .fields()
+            .pressure
+            .as_ref()
+            .is_some_and(|p| p.signal(&culprit_model::MetricKey::from_static(signal_id::ROW_LOCK_AVG)).is_some())
+    })];
+    declaration
+});
 
-impl RowLockWaitsDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        use culprit_model::resources::signal_id;
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("row-lock-waits").expect("declared check ID"), Category::Queries);
-        declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-        declaration.requires =
-            &[Requirement::Observed(|scan| {
-                scan.base().fields().pressure.as_ref().is_some_and(|p| {
-                    p.signal(&culprit_model::MetricKey::from_static(signal_id::ROW_LOCK_AVG)).is_some()
-                })
-            })];
-        declaration
-    }
-
-    pub fn bind() -> Self {
-        Self { declaration: Self::declaration() }
-    }
-}
+pub struct RowLockWaitsDiagnosis;
 
 impl Diagnosis for RowLockWaitsDiagnosis {
     type Case<'s> = RowLockFinding;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &ROW_LOCK_WAITS
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

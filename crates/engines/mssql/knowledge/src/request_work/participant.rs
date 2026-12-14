@@ -12,6 +12,27 @@ use culprit_protocol::derived_diagnosis::{
 };
 use culprit_protocol::{ActivityWaitClass, DiagnosticEvidenceRef, NativeReadContext};
 
+/// The database and native observation interval come from the same measured request read.
+/// Keep the checked interval when inspecting a population so every point uses the same bounds.
+pub(super) struct RequestCapture<'a> {
+    pub(super) context: &'a NativeReadContext,
+    pub(super) database: &'a str,
+    pub(super) bounds: ObservationBounds,
+}
+
+impl<'a> RequestCapture<'a> {
+    pub(super) fn new(context: &'a NativeReadContext) -> Option<Self> {
+        if context.target.engine() != crate::ID || !context.is_valid() {
+            return None;
+        }
+        Some(Self {
+            context,
+            database: &context.target.database()?.database,
+            bounds: ObservationBounds::new(&context.observed_from, &context.observed_until)?,
+        })
+    }
+}
+
 /// A current statement and a native relationship are separate facts. The latter
 /// identifies a request at this point, never the SQL that acquired the resource.
 pub enum RequestParticipant<'a, Request> {

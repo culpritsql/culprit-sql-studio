@@ -13,7 +13,19 @@ pub fn explain_in(
     explain_read(&read, engine)
 }
 
-pub(crate) fn explain_read(read: &StatementCounterRead<'_>, engine: EngineAccess) -> Result<StatementWorkReport> {
+pub(crate) fn explain_recorded(
+    input: crate::evidence::OperationalRows<'_>,
+    engine: EngineAccess,
+) -> Result<StatementWorkReport> {
+    let read = crate::telemetry::SourceObservation::statement_counter_read(
+        input.source,
+        input.observations.iter().copied().map(Some),
+        input.read_complete,
+    )?;
+    explain_read(&read, engine)
+}
+
+fn explain_read(read: &StatementCounterRead<'_>, engine: EngineAccess) -> Result<StatementWorkReport> {
     if let Some(context) = read.context() {
         engine.require_owner(context.target.engine())?;
     }

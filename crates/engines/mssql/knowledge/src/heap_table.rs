@@ -1,5 +1,7 @@
 //! The cost of SQL Server heap tables from their observed forwarded reads.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording,
     Words,
@@ -14,26 +16,25 @@ const MIN_HEAP_ROWS: f64 = 100_000.0;
 const TITLE_FORWARDED_PER_DAY: f64 = 1_000.0;
 const MEDIUM_FORWARDED_PER_DAY: f64 = 100_000.0;
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let id = CheckId::parse("heap-table").expect("declared check ID");
+    let mut declaration = CheckDecl::new(id, Category::Maintenance);
+    declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
+    declaration.capabilities = &[Capability::TableStats];
+    declaration.requires = &[Requirement::Observed(|scan| {
+        scan.base().fields().tables.iter().any(|table| table.is_heap.is_some() && table.rows.is_some())
+    })];
+    declaration.refine_role = Some(FindingRole::HeapTable);
+    declaration
+});
+
 pub struct HeapTableDiagnosis {
     origin: SectionProvenance,
-    declaration: CheckDecl,
 }
 
 impl HeapTableDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("heap-table").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Maintenance);
-        declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
-        declaration.capabilities = &[Capability::TableStats];
-        declaration.requires = &[Requirement::Observed(|scan| {
-            scan.base().fields().tables.iter().any(|table| table.is_heap.is_some() && table.rows.is_some())
-        })];
-        declaration.refine_role = Some(FindingRole::HeapTable);
-        declaration
-    }
-
     pub fn bind(origin: SectionProvenance) -> Self {
-        Self { origin, declaration: Self::declaration() }
+        Self { origin }
     }
 }
 
@@ -41,7 +42,7 @@ impl Diagnosis for HeapTableDiagnosis {
     type Case<'s> = HeapTable<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

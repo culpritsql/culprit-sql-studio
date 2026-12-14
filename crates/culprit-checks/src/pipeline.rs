@@ -122,6 +122,8 @@ pub fn invalidate_inflated_lock_waits<P, C, V, W: RecordedWait, Wait>(
 
 /// Findings before refinement, with one assessment for every applicable check in registration order.
 pub struct Detection<Output> {
+    /// Includes locked and non-applicable registrations in the same order used for detection.
+    pub registered_checks: Vec<String>,
     pub findings: Vec<Output>,
     pub locked: Vec<LockedCheck>,
     pub assessments: Vec<CheckAssessment>,
@@ -137,16 +139,18 @@ pub fn detect<Slot, Output: culprit_model::EngineOwners<culprit_model::EngineId>
     checks: &[Slot],
     server: &ServerInfo,
     roster: &culprit_model::Roster,
-    describe: impl Fn(&Slot) -> CheckInfo,
+    describe: impl Fn(&Slot) -> culprit_model::Result<CheckInfo>,
     evidence: impl Fn(&Slot) -> CheckEvidence,
     run: impl Fn(&Slot) -> culprit_model::Result<Vec<Output>>,
 ) -> culprit_model::Result<Detection<Output>> {
     roster.require(&server.engine)?;
     let mut findings = Vec::new();
     let mut locked = Vec::new();
+    let mut registered_checks = Vec::with_capacity(checks.len());
     let mut assessments = Vec::with_capacity(checks.len());
     for check in checks {
-        let info = describe(check);
+        let info = describe(check)?;
+        registered_checks.push(info.id.as_str().to_owned());
         if !info.engines.contains(&server.engine) {
             continue;
         }
@@ -172,7 +176,7 @@ pub fn detect<Slot, Output: culprit_model::EngineOwners<culprit_model::EngineId>
             findings.extend(emitted);
         }
     }
-    Ok(Detection { findings, locked, assessments })
+    Ok(Detection { registered_checks, findings, locked, assessments })
 }
 
 /// Build the unavailable assessment and locked-check entry when a check's required capabilities were not collected.

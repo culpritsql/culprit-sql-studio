@@ -20,7 +20,9 @@ impl TryFrom<&crate::Observation> for ConnectionOutcomeObservation {
     type Error = culprit_model::error::Error;
     fn try_from(row: &crate::Observation) -> Result<Self> {
         let crate::ObservationBody::CounterSet(counters) = &row.body else { return Err(invalid()) };
-        if !row.is_valid() {
+        // This snapshot carries only the native counter coordinates. An
+        // additional sample claim cannot be dropped during reconstruction.
+        if !row.observed_sample().is_plain() || !row.is_valid() {
             return Err(invalid());
         }
         Ok(Self { source: row.source.to_string(), counters: counters.as_ref().clone() })

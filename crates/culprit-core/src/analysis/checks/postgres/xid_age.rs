@@ -10,7 +10,7 @@ use culprit_model::t;
 use culprit_postgres_knowledge::xid_age::XidAgeDiagnosis;
 
 pub fn xid_age_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    XidAgeDiagnosis::declaration().info(
+    culprit_postgres_knowledge::xid_age::DECLARATION.info(
         engines.roster().engines(),
         t!("check.xid_age.info.title"),
         t!("check.xid_age.info.description"),
