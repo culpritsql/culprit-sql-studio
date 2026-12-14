@@ -258,6 +258,46 @@ fn native_and_authenticated_captured_rows_share_one_diagnosis_without_fabricatin
 }
 
 #[test]
+fn the_native_cache_and_spill_report_cannot_discard_a_second_sample_identity_clock_or_coverage() {
+    let input = Evidence::runtime(Some("64"));
+    let native = input.runtime_read();
+    let report_for = |read: &CachedRuntimeRead| {
+        let row = CompletedSpillRecord::native_runtime(read.read_key()?, &read.observations[0])?;
+        explain(input.view(&[row]), None)
+    };
+    assert!(native.is_valid());
+    assert!(explain_read(&native).is_ok());
+    assert!(report_for(&native).is_ok());
+    let owner = culprit_portable_roster::builtin_subset(&[native.description.target.engine()]).unwrap();
+    let engine = owner.require(&native.description.target.engine()).unwrap();
+    let export = |row| {
+        ExportedRecord::new_in(
+            &native.description,
+            &input.references[0].capture,
+            TelemetryRecord::Operational(row),
+            engine,
+        )
+    };
+    assert!(export(native.observations[0].clone()).is_ok());
+
+    let mut identity = native.clone();
+    identity.observations[0].identity = Some(NativeIdentity::new("other-entry"));
+    let mut coverage = native.clone();
+    coverage.observations[0].coverage = Some(input.sources[0].clone());
+    let mut clock = native.clone();
+    clock.observations[0].window = Some(culprit_model::ObservationWindow {
+        observed_from: "2020-01-02T00:00:00Z".into(),
+        observed_until: "2020-01-02T00:01:00Z".into(),
+    });
+    for read in [identity, coverage, clock] {
+        assert!(export(read.observations[0].clone()).is_err());
+        assert!(!read.is_valid());
+        assert!(explain_read(&read).is_err());
+        assert!(report_for(&read).is_err());
+    }
+}
+
+#[test]
 fn a_native_position_from_another_read_cannot_authorize_the_same_cache_entry() {
     let input = Evidence::runtime(Some("64"));
     let read = input.runtime_read();
