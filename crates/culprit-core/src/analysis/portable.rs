@@ -139,7 +139,7 @@ fn snapshot_checks<'a>(
         Box::new(indexes::bind_foreign_keys(source, catalog.clone())),
         Box::new(overlap),
         Box::new(over_indexed),
-        Box::new(index_health::bind(source, scans)),
+        Box::new(index_health::bind(scans)),
         Box::new(maintenance::stale_stats::bind(source, scan, catalog.clone())),
         Box::new(checks::tuning::query_family::bind(source, inputs.base())),
         Box::new(checks::queries::temp_spill::bind()),

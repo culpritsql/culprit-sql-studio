@@ -3,7 +3,7 @@ use crate::{QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::engine_access::CheckPlans;
 
-use culprit_check_kit::statement_handle::{Handle, TableAccess, TableTarget};
+use culprit_check_kit::statement_handle::{TableAccess, TableTarget};
 
 pub(crate) fn table_target(snapshot: &Snapshot, schema: &str, table: &str) -> TableTarget {
     TableTarget::from_catalog(
@@ -76,14 +76,4 @@ pub(crate) fn indexed_app_queries<'a>(
     profile: &culprit_model::Profile,
 ) -> impl Iterator<Item = (usize, &'a QueryStat)> {
     culprit_check_kit::statement_handle::indexed_app_queries(snapshot.queries(), profile)
-}
-
-/// "a read from Orders", "an UPDATE of Users" — a short handle for a query in titles.
-pub fn query_handle(q: &QueryStat) -> String {
-    query_handle_of(q).words()
-}
-
-/// What [`query_handle`] names statement `q` by.
-pub fn query_handle_of<P, C, V, W>(q: &culprit_model::workload::QueryStat<P, C, V, W>) -> Handle {
-    culprit_check_kit::statement_handle::query_handle_of_with(q, culprit_mssql::statistics_maintenance_table)
 }

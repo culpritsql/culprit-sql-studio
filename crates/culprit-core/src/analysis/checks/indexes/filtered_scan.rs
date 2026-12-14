@@ -7,7 +7,6 @@ use super::{
     large_includes_in, widen_fix_in,
 };
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::indexed_app_queries;
 use culprit_checks::indexes::{filter_groups::ScanGroup, filtered_scan as portable};
 use culprit_model::t;
 
@@ -65,10 +64,11 @@ pub(crate) fn scan_groups_in<'s>(
     access: culprit_model::engine_access::EngineAccess,
     plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<ScanGroup<'s>> {
-    let admitted = indexed_app_queries(snapshot, access.profile())
-        .filter_map(|(position, query)| Some((position, query, check_query_plan(query, plans)?)));
     use culprit_checks::indexes::filter_groups::{self, PlanReading};
-    let reading = admitted.map(|(position, query, input)| PlanReading { position, query, input: input.portable() });
+    let reading = snapshot.queries().iter().enumerate().filter_map(|(position, query)| {
+        let plan = check_query_plan(query, plans)?;
+        PlanReading::application(position, query, plan.portable())
+    });
     let owner = crate::native_spec(access.resolved());
     filter_groups::select(
         reading,
