@@ -1,8 +1,8 @@
 //! Primary analysis and finite source reads can owe work independently. Native signal bindings
 //! select the question, while recovery and revision rules apply to every eligible read.
-use super::{ReadEpisode, ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
+use super::{ObservationOrdinal, ReadEpisode, ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
 use crate::{
-    DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
+    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
     diagnostic_revision::RevisionEpisode,
 };
 
@@ -13,6 +13,15 @@ pub enum EpisodeQuestion<Question> {
     Followup(Question),
     Observation,
     Unsupported,
+}
+
+/// Which already-observed row may justify a subsequent read. The native trigger
+/// supplies the role. The episode owns the first and latest receipt identities.
+#[derive(Clone, Copy)]
+pub enum FollowupOrigin<'a> {
+    First,
+    Report(&'a DiagnosticEvidenceRef),
+    Continuation,
 }
 
 #[derive(PartialEq)]
@@ -29,9 +38,34 @@ pub struct ReadProgress<'a, Focus: ReadFocus<Answer>, Answer, Report> {
     pub report: Option<StoredReport<'a, Report>>,
 }
 
-impl<Focus: ReadFocus<Answer>, Answer, Report> ReadProgress<'_, Focus, Answer, Report> {
+impl<'a, Focus: ReadFocus<Answer>, Answer, Report> ReadProgress<'a, Focus, Answer, Report> {
     fn lifecycle(&self) -> DiagnosticLifecycle {
         self.episode.history().lifecycle
+    }
+
+    /// Locate a candidate without admitting it. A continuation needs one answered
+    /// initial stage and must use the latest adverse observation of a live episode.
+    pub fn followup_receipt(
+        &self,
+        question: Focus::Question,
+        origin: FollowupOrigin<'a>,
+    ) -> Option<&'a DiagnosticEvidenceRef> {
+        let history = self.episode.history();
+        if !question.can_start_during(history.lifecycle) || !question.accepts_engine(&history.scope.target.engine()) {
+            return None;
+        }
+        let latest = self.episode.read_stages().latest(question);
+        match origin {
+            FollowupOrigin::First => latest.is_none().then_some(history.first),
+            FollowupOrigin::Report(point) => latest.is_none().then_some(point),
+            FollowupOrigin::Continuation => {
+                let initial = latest?;
+                (history.lifecycle == DiagnosticLifecycle::Active
+                    && initial.focus.observation_ordinal() == ObservationOrdinal::Initial
+                    && matches!(initial.state, SourceReadStageState::Answered { .. }))
+                .then_some(history.latest)
+            }
+        }
     }
 
     pub fn qualifies_for_enrollment(&self, focus: &Focus) -> bool {

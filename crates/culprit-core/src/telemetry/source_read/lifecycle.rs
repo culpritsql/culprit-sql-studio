@@ -1,7 +1,7 @@
 //! Each question retains its own answer while the episode keeps one original identity.
 use super::{
     CollectionDescription, ExportedRecord, Result, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, SourceReadStage, SourceReadStageState, invalid, postgres::PostgresQuestionReceipts,
+    SourceReadQuestion, SourceReadStage, SourceReadStageState, invalid,
 };
 use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticReport,
@@ -35,12 +35,12 @@ impl DiagnosticEpisode {
         }
         match question {
             SourceReadQuestion::Mssql(question) => self.nominate_mssql_question(question),
-            SourceReadQuestion::Postgres(question) => question.nominate(self),
+            SourceReadQuestion::Postgres(question) => self.nominate_postgres_question(question),
             SourceReadQuestion::Mysql(_) | SourceReadQuestion::ReadableSecondaryRecovery => None,
         }
     }
 
-    fn read_progress(&self) -> ReadProgress<'_, SourceReadFocus, SourceReadAnswer, DiagnosticReport> {
+    pub(super) fn read_progress(&self) -> ReadProgress<'_, SourceReadFocus, SourceReadAnswer, DiagnosticReport> {
         let question = match &self.signal {
             signal if signal.has_primary_question() => EpisodeQuestion::Primary,
             DiagnosticSignal::ClientResultOutput { .. } => {
