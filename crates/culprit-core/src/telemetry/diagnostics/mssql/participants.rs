@@ -39,7 +39,7 @@ impl DiagnosticEpisode {
             report,
             signal,
             self.native_report(),
-            &self.history(),
+            self.history(),
             &source.snapshot_read_context().ok()?,
         )?;
         Some(match rows {

@@ -107,7 +107,7 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
     pub(super) fn qualifies_for_enrollment(&self, focus: &Focus, episode: &Focus::Episode) -> bool {
         self.get_focus(focus).is_some()
             || super::belongs_to_episode(focus, episode)
-                && (!focus.requires_latest_original() || focus.basis() == episode.history().latest)
+                && (!focus.requires_latest_original() || focus.basis() == &episode.history().latest)
     }
 
     pub fn needs_admission(&self, focus: &Focus, lifecycle: DiagnosticLifecycle) -> bool {

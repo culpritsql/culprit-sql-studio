@@ -44,10 +44,10 @@ where
         let mut active = BTreeMap::new();
         for episode in previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes).chain(historical) {
             let history = episode.history();
-            if prior.insert(history.id, episode).is_some()
+            if prior.insert(history.id.as_str(), episode).is_some()
                 || history.lifecycle != DiagnosticLifecycle::Resolved
                     && history.scope.same_scope(scope)
-                    && active.insert(episode.signal_key()?, episode).is_some()
+                    && active.insert(super::RevisionSignal::key(&history.signal)?, episode).is_some()
             {
                 return Err(culprit_model::locate_error!(invalid_page()));
             }
@@ -79,7 +79,7 @@ where
     }
 
     pub fn record(&mut self, episode: Episode) -> Result<()> {
-        let id = episode.history().id;
+        let id = episode.history().id.as_str();
         if !self.observed.insert(id.to_owned()) {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
@@ -93,7 +93,7 @@ where
     pub fn finish(self) -> Result<DiagnosticCommit<Episode, Episode::Intent>> {
         let mut current = self.prior;
         for revision in &self.revisions {
-            current.insert(revision.episode.history().id, &revision.episode);
+            current.insert(revision.episode.history().id.as_str(), &revision.episode);
         }
         let episodes: Vec<_> =
             current.into_values().filter(|episode| episode.checkpoint_identity().is_some()).cloned().collect();

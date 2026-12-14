@@ -139,18 +139,10 @@ impl MssqlCaptureFact for MssqlFact {
                 }
             }
             Self::MssqlAgentJobsScope { metadata } => Ok(Some(agent_accepts_row(metadata, snapshot, row))),
-            Self::PageTaskHoldersScope { focus, .. } => match &row.body {
-                ObservationBody::Engine(EngineFact::Mssql(Self::PageTaskHolders(point))) => {
-                    Ok(Some(focus.accepts_observation(&source.snapshot_read_context()?, point)))
-                }
-                _ => Ok(Some(false)),
-            },
-            Self::PageWaitWritersScope { focus, .. } => match &row.body {
-                ObservationBody::Engine(EngineFact::Mssql(Self::PageWaitWriters(point))) => {
-                    Ok(Some(focus.accepts_observation(&source.snapshot_read_context()?, point)))
-                }
-                _ => Ok(Some(false)),
-            },
+            Self::PageTaskHoldersScope { .. } | Self::PageWaitWritersScope { .. } => {
+                let ObservationBody::Engine(EngineFact::Mssql(point)) = &row.body else { return Ok(Some(false)) };
+                Ok(Some(self.page_followup(&source.snapshot_read_context()?, Some(point)).is_some()))
+            }
             Self::BackupHistoryScope { .. }
             | Self::TableMemoryScope { .. }
             | Self::ColumnstoreRowgroupsScope { .. }

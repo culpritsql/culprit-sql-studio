@@ -1,7 +1,5 @@
 //! Family adapters borrow the one canonical original read; native acquisition and local ownership are elsewhere.
 
-use culprit_model::coverage::StateSourceCoverage;
-
 mod mssql;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::native_operations::{DeclaredCapture, NativeMeaning};
@@ -104,12 +102,6 @@ pub fn explain_in(
     }
 }
 
-fn required_source<'a>(read: &'a CapturedOperationalRead, name: &str) -> Result<&'a StateSourceCoverage> {
-    read.source_coverage(name).ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())
-}
-fn rows_for<'a>(read: &'a CapturedOperationalRead, source: &StateSourceCoverage) -> Vec<&'a crate::Observation> {
-    read.observations.iter().filter(|row| row.source == source.source).collect()
-}
 /// One native acquisition. Its outer capture label can differ from the
 /// declared source whose coverage and rows are used for interpretation.
 pub(super) struct SingleSource<'a> {

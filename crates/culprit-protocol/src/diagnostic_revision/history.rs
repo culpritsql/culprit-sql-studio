@@ -1,5 +1,6 @@
 //! The original evidence and its native clock survive acquisition, journal writes and reopened revisions.
 use super::{DiagnosticRevision, FocusIntent, RevisionEpisode};
+use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
     DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, activity::ActivityRequestFocus,
     diagnostic_scope::DiagnosticScope,
@@ -9,8 +10,10 @@ use crate::{
     diagnostic_scope::DiagnosticSource,
     replication_pressure::{ReplicationMeasurement, ReplicationPressureTrigger},
 };
+use culprit_model::UtcInstant;
 use culprit_model::{ObservationBounds, valid_digest};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransitionViolation {
@@ -26,22 +29,49 @@ pub enum TransitionViolation {
     Investigation,
 }
 
-pub struct EpisodeHistory<'a, Source, Signal> {
-    pub id: &'a str,
+/// The episode owns its original evidence, read stages and analysis. Every consumer
+/// sees this same record, including a revision read independently from its checkpoint.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct EpisodeHistory<Source, Signal, Report, Stages> {
+    pub id: String,
+    pub scope: DiagnosticScope<Source>,
+    pub signal: Signal,
+    /// Exact decimal revision. A state transition cannot silently overwrite a previous revision.
     pub revision: super::EpisodeRevision,
-    pub event_key: Option<&'a str>,
-    pub scope: &'a DiagnosticScope<Source>,
-    pub signal: &'a Signal,
-    pub first_seen_at: &'a culprit_model::UtcInstant,
-    pub last_seen_at: &'a culprit_model::UtcInstant,
-    pub first: &'a DiagnosticEvidenceRef,
-    pub latest: &'a DiagnosticEvidenceRef,
-    pub peak: Option<&'a DiagnosticEvidenceRef>,
     pub lifecycle: DiagnosticLifecycle,
-    pub analysis: crate::DiagnosticAnalysisStatus,
-    pub issue: Option<&'a crate::collector_fleet::DiagnosticAnalysisIssue>,
-    pub report: Option<&'a DiagnosticEvidenceRef>,
-    pub recovery: Option<&'a DiagnosticRecoveryProof>,
+    pub analysis: DiagnosticAnalysisStatus,
+    pub report: Option<Report>,
+    /// Finite independently owed questions never replace the completed waiter/gateway answer.
+    pub source_reads: Stages,
+    pub issue: Option<DiagnosticAnalysisIssue>,
+    pub first_seen_at: UtcInstant,
+    pub last_seen_at: UtcInstant,
+    pub first: DiagnosticEvidenceRef,
+    pub peak: Option<DiagnosticEvidenceRef>,
+    pub latest: DiagnosticEvidenceRef,
+    /// Recovery is a qualified complete capture; absence does not have a native row receipt.
+    pub recovery: Option<DiagnosticRecoveryProof>,
+    /// Compact reference only; the complete event belongs to immutable revision history.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub investigation_event: Option<String>,
+}
+pub type HistoryOf<E> = EpisodeHistory<
+    <E as RevisionEpisode>::Source,
+    <E as RevisionEpisode>::Signal,
+    <E as RevisionEpisode>::Report,
+    <E as RevisionEpisode>::Stages,
+>;
+
+pub trait RevisionSignal: PartialEq + Serialize {
+    fn is_capture_point(&self) -> bool;
+    fn key(&self) -> culprit_model::Result<String>;
+}
+
+pub trait RevisionReport {
+    fn evidence(&self) -> &DiagnosticEvidenceRef;
 }
 
 /// Native owners select the evidence that can settle their signal. The protocol enforces its clock and custody.
@@ -53,7 +83,73 @@ pub enum RecoveryBasis<'a, Gauge> {
     Replication(&'a ReplicationPressureTrigger<Gauge>),
 }
 
-pub fn episode_id<Source: DiagnosticSource>(
+impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
+    EpisodeHistory<Source, Signal, Report, Stages>
+{
+    pub fn start(
+        scope: DiagnosticScope<Source>,
+        signal: Signal,
+        observed_at: UtcInstant,
+        evidence: DiagnosticEvidenceRef,
+    ) -> culprit_model::Result<Self> {
+        let id = episode_id(&scope, &signal, &evidence)?;
+        let lifecycle = observed_lifecycle(&signal);
+        Ok(Self {
+            id,
+            scope,
+            signal,
+            revision: super::EpisodeRevision::FIRST,
+            lifecycle,
+            analysis: DiagnosticAnalysisStatus::Pending,
+            report: None,
+            source_reads: Stages::default(),
+            issue: None,
+            first_seen_at: observed_at.clone(),
+            last_seen_at: observed_at,
+            first: evidence.clone(),
+            peak: None,
+            latest: evidence,
+            recovery: None,
+            investigation_event: None,
+        })
+    }
+}
+
+fn observed_lifecycle(signal: &impl RevisionSignal) -> DiagnosticLifecycle {
+    if signal.is_capture_point() { DiagnosticLifecycle::Uncertain } else { DiagnosticLifecycle::Active }
+}
+
+impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
+    pub fn observe(&mut self, at: &UtcInstant, reference: &DiagnosticEvidenceRef) -> culprit_model::Result<()> {
+        if self.lifecycle == DiagnosticLifecycle::Resolved
+            || self.last_seen_at.datetime() > at.datetime()
+            || self.latest == *reference && self.last_seen_at != *at
+        {
+            return Err(culprit_model::locate_error!(crate::invalid_page()));
+        }
+        self.lifecycle = observed_lifecycle(&self.signal);
+        self.latest.clone_from(reference);
+        self.last_seen_at.clone_from(at);
+        Ok(())
+    }
+
+    /// Recovery is permanent. A later recurrence needs an independent opening receipt.
+    pub fn mark_absent(&mut self, recovery: Option<DiagnosticRecoveryProof>) -> culprit_model::Result<()> {
+        if self.lifecycle == DiagnosticLifecycle::Resolved {
+            return Err(culprit_model::locate_error!(crate::invalid_page()));
+        }
+        self.lifecycle =
+            if recovery.is_some() { DiagnosticLifecycle::Resolved } else { DiagnosticLifecycle::Uncertain };
+        self.recovery = recovery;
+        Ok(())
+    }
+
+    pub fn retained_in_checkpoint(&self, owes_question: bool) -> bool {
+        owes_question || !self.signal.is_capture_point() && self.lifecycle != DiagnosticLifecycle::Resolved
+    }
+}
+
+fn episode_id<Source: DiagnosticSource>(
     scope: &DiagnosticScope<Source>,
     signal: &impl Serialize,
     evidence: &DiagnosticEvidenceRef,
@@ -61,26 +157,44 @@ pub fn episode_id<Source: DiagnosticSource>(
     capture_digest(&("diagnostic-episode-v1", scope.key()?, signal, evidence.key()?))
 }
 
-impl<Source: DiagnosticSource, Signal: Serialize> EpisodeHistory<'_, Source, Signal> {
+impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
+    pub fn expected_id(&self) -> culprit_model::Result<String> {
+        episode_id(&self.scope, &self.signal, &self.first)
+    }
+
     /// A focused point can have a separate result receipt. Its parent still belongs to the opening population.
     pub fn validates_observations(
         &self,
         origin: &DiagnosticEvidenceRef,
         matches_signal: impl Fn(&DiagnosticEvidenceRef) -> bool,
     ) -> bool {
-        valid_digest(self.id)
-            && self.event_key.is_none_or(valid_digest)
+        valid_digest(&self.id)
+            && self.investigation_event.as_deref().is_none_or(valid_digest)
             && self.first_seen_at.datetime() <= self.last_seen_at.datetime()
+            && (self.first != self.latest || self.first_seen_at == self.last_seen_at)
             && self.scope.receipt_scope_id().is_ok_and(|id| id == origin.source_scope_id)
-            && episode_id(self.scope, self.signal, self.first).is_ok_and(|expected| expected == self.id)
-            && matches_signal(self.first)
-            && [Some(self.latest), self.peak].into_iter().flatten().all(|other| {
+            && self.expected_id().is_ok_and(|expected| expected == self.id)
+            && matches_signal(&self.first)
+            && [Some(&self.latest), self.peak.as_ref()].into_iter().flatten().all(|other| {
                 other.source_scope_id == self.first.source_scope_id && other.is_valid() && matches_signal(other)
             })
     }
 }
 
-impl<Source, Signal> EpisodeHistory<'_, Source, Signal> {
+impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
+    pub fn report_evidence(&self) -> Option<&DiagnosticEvidenceRef>
+    where
+        Report: RevisionReport,
+    {
+        self.report.as_ref().map(RevisionReport::evidence)
+    }
+
+    pub fn has_analysis_evidence(&self) -> bool {
+        (self.analysis != DiagnosticAnalysisStatus::Analyzed || self.report.is_some())
+            && (!matches!(self.analysis, DiagnosticAnalysisStatus::Deferred | DiagnosticAnalysisStatus::Unresolved)
+                || self.issue.is_some())
+    }
+
     /// The caller checks the participant and authenticates the original row separately.
     /// A later revision may have displaced an intermediate observation from the header.
     pub fn matches_request_source<Row>(&self, focus: &ActivityRequestFocus<Row>) -> bool {
@@ -94,14 +208,14 @@ impl<Source, Signal> EpisodeHistory<'_, Source, Signal> {
         let first = self.first_seen_at.datetime();
         let last = self.last_seen_at.datetime();
         (first..=last).contains(&at)
-            && (self.first.capture != parent.capture || self.first == parent && at == first)
-            && (self.latest.capture != parent.capture || self.latest == parent && at == last)
-            && self.peak.is_none_or(|peak| peak.capture != parent.capture || peak == parent)
+            && (self.first.capture != parent.capture || &self.first == parent && at == first)
+            && (self.latest.capture != parent.capture || &self.latest == parent && at == last)
+            && self.peak.as_ref().is_none_or(|peak| peak.capture != parent.capture || peak == parent)
     }
 
     pub fn is_single_point(&self, evidence: &DiagnosticEvidenceRef, at: &str) -> bool {
-        self.first == evidence
-            && self.latest == evidence
+        &self.first == evidence
+            && &self.latest == evidence
             && self.peak.is_none()
             && self.first_seen_at == at
             && self.last_seen_at == at
@@ -110,7 +224,7 @@ impl<Source, Signal> EpisodeHistory<'_, Source, Signal> {
     }
 
     pub fn recovery_is_consistent<Gauge: ReplicationMeasurement>(&self, basis: RecoveryBasis<'_, Gauge>) -> bool {
-        match (self.lifecycle, self.recovery) {
+        match (self.lifecycle, &self.recovery) {
             (DiagnosticLifecycle::Resolved, Some(proof)) => self.accepts_recovery(basis, proof),
             (DiagnosticLifecycle::Active | DiagnosticLifecycle::Uncertain, None) => true,
             _ => false,
@@ -124,9 +238,9 @@ impl<Source, Signal> EpisodeHistory<'_, Source, Signal> {
         proof: &DiagnosticRecoveryProof,
     ) -> bool {
         if !self.scope.partition.is_qualified()
-            || !proof.qualifies(self.first)
+            || !proof.qualifies(&self.first)
             || proof.capture().capture == self.latest.capture
-            || self.peak.is_some_and(|peak| proof.capture().capture == peak.capture)
+            || self.peak.as_ref().is_some_and(|peak| proof.capture().capture == peak.capture)
         {
             return false;
         }
@@ -135,13 +249,15 @@ impl<Source, Signal> EpisodeHistory<'_, Source, Signal> {
             (
                 RecoveryBasis::Subject(subject),
                 DiagnosticRecoveryProof::ObservedHealthySubject { observation, observed_at, .. },
-            ) => subject == &observation.native_key && ObservationBounds::new(self.last_seen_at, observed_at).is_some(),
+            ) => {
+                subject == &observation.native_key && ObservationBounds::new(&self.last_seen_at, observed_at).is_some()
+            }
             (
                 RecoveryBasis::Replication(trigger),
                 DiagnosticRecoveryProof::ReplicationGaugeReturned { point, observed_at, .. },
             ) => {
                 has_epoch
-                    && ObservationBounds::new(self.last_seen_at, observed_at).is_some()
+                    && ObservationBounds::new(&self.last_seen_at, observed_at).is_some()
                     && trigger.accepts_recovery(point)
             }
             (RecoveryBasis::Population | RecoveryBasis::Participant, DiagnosticRecoveryProof::CompleteScope { .. })
@@ -151,7 +267,7 @@ impl<Source, Signal> EpisodeHistory<'_, Source, Signal> {
     }
 }
 
-impl<Source: PartialEq, Signal: PartialEq> EpisodeHistory<'_, Source, Signal> {
+impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
     /// Historical candidates can arrive out of order. Every version must name the same original observation.
     pub fn check_origin(&self, next: &Self) -> Result<(), TransitionViolation> {
         if self.id != next.id {
@@ -199,16 +315,17 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
     pub fn check_predecessor(&self, before: Option<&Episode>) -> Result<(), TransitionViolation> {
         let prior = before.map(Episode::history);
         let current = self.episode.history();
-        if self.previous_revision != prior.as_ref().map(|history| history.revision) {
+        if self.previous_revision != prior.map(|history| history.revision) {
             return Err(TransitionViolation::PreviousRevision);
         }
-        if let Some((before, previous)) = before.zip(prior.as_ref()) {
-            previous.check_successor(&current)?;
+        if let Some((before, previous)) = before.zip(prior) {
+            previous.check_successor(current)?;
             if !before.accepts_read_transition(&self.episode) {
                 return Err(TransitionViolation::SourceRead);
             }
         }
-        let event_changed = prior.and_then(|history| history.event_key) != current.event_key;
+        let event_changed =
+            prior.and_then(|history| history.investigation_event.as_ref()) != current.investigation_event.as_ref();
         if event_changed != self.investigation.is_some()
             || self
                 .investigation

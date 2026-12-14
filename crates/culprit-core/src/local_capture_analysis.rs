@@ -9,10 +9,12 @@ use culprit_protocol::reports::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+// One declaration binds the dataset, native population, typed report and interpreter.
+// Only interpreters that need a resolved engine receive the admitted owner.
 macro_rules! native_analyses {
-    ($kind:ident, $report:ident, specialized { $($other:ident => $plan:expr),* $(,)? },
+    ($kind:ident, $report:ident $(with $owner:ident)?, specialized { $($other:ident => $plan:expr),* $(,)? },
      snapshots { $($name:ident($body:ty) => $datasets:expr
-        $(; $reader:ident($selection:ident, $interpret:expr $(, local = $local:path)?))?),* $(,)? }) => {
+        $(; $reader:ident($selection:ident, $interpret:expr $(, local = $local:path)? $(, owner = $access:ident)?))?),* $(,)? }) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
         #[serde(rename_all = "snake_case")]
         #[ts(export)]
@@ -23,12 +25,14 @@ macro_rules! native_analyses {
                 match self { $(Self::$other => $plan,)* $(Self::$name => crate::LocalCaptureReadPlan::Snapshot($datasets),)* }
             }
 
-            pub(crate) fn report_from_snapshot(self, read: &crate::telemetry::CapturedOperationalRead)
-                -> culprit_model::Result<$report>
-            {
+            pub(crate) fn report_from_snapshot(
+                self,
+                read: &crate::telemetry::CapturedOperationalRead,
+                $($owner: culprit_model::engine_access::EngineAccess,)?
+            ) -> culprit_model::Result<$report> {
                 match self {
                     $(Self::$other => Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error()),)*
-                    $(Self::$name => native_analyses!(@local read, $report, $name $(, $selection, $interpret $(, $local)?)?),)*
+                    $(Self::$name => native_analyses!(@local read, $report, $name $(, $selection, $interpret $(, local = $local)? $(, owner = $access)?)?),)*
                 }
             }
         }
@@ -41,13 +45,14 @@ macro_rules! native_analyses {
         }
 
         $($(
-            pub fn $reader(capture: &crate::evidence::EvidenceCapture)
+            pub fn $reader(capture: &crate::evidence::EvidenceCapture $(, $access: &culprit_model::Roster)?)
                 -> culprit_model::Result<crate::collected_resource_analysis::CollectedResourceAnalysis<Box<$body>>>
             {
-                let interpret: fn(crate::evidence::OperationalRows<'_>) -> culprit_model::Result<$body> = $interpret;
-                capture.snapshot_report($datasets,
+                capture.snapshot_report::<crate::Observation, _>(
+                    $datasets,
                     culprit_evidence::original_projection::state::reports::SnapshotSources::$selection,
-                    interpret)
+                    native_analyses!(@archive $interpret $(, $access)?),
+                )
             }
         )?)*
     };
@@ -55,8 +60,19 @@ macro_rules! native_analyses {
         culprit_evidence::original_projection::state::reports::SnapshotSources::$selection
             .interpret_local($read, $interpret).map(Box::new).map($report::$name)
     };
+    (@archive $interpret:expr) => { $interpret };
+    (@archive $interpret:expr, $roster:ident) => {
+        |rows: crate::evidence::OperationalRows<'_>| {
+            let engine = $roster.require(&rows.source.target.engine())?;
+            $interpret(rows, culprit_model::engine_access::EngineAccess::admitted(engine))
+        }
+    };
+    (@local $read:ident, $report:ident, $name:ident, $selection:ident, $interpret:expr, owner = $access:ident) => {
+        culprit_evidence::original_projection::state::reports::SnapshotSources::$selection
+            .interpret_local($read, |rows| $interpret(rows, $access)).map(Box::new).map($report::$name)
+    };
     // Index reports word incomplete local receipts using their own catalog keys.
-    (@local $read:ident, $report:ident, $name:ident, $selection:ident, $interpret:expr, $local:path) => {
+    (@local $read:ident, $report:ident, $name:ident, $selection:ident, $interpret:expr, local = $local:path) => {
         $local($read).map(Box::new).map($report::$name)
     };
     (@local $read:ident, $report:ident, $name:ident) => {

@@ -56,14 +56,14 @@ impl<'a, Focus: ReadFocus<Answer>, Answer, Report> ReadProgress<'a, Focus, Answe
         }
         let latest = self.episode.read_stages().latest(question);
         match origin {
-            FollowupOrigin::First => latest.is_none().then_some(history.first),
+            FollowupOrigin::First => latest.is_none().then_some(&history.first),
             FollowupOrigin::Report(point) => latest.is_none().then_some(point),
             FollowupOrigin::Continuation => {
                 let initial = latest?;
                 (history.lifecycle == DiagnosticLifecycle::Active
                     && initial.focus.observation_ordinal() == ObservationOrdinal::Initial
                     && matches!(initial.state, SourceReadStageState::Answered { .. }))
-                .then_some(history.latest)
+                .then_some(&history.latest)
             }
         }
     }

@@ -440,6 +440,7 @@ fn export_protocol_declarations() {
     collector_fleet::DiagnosticAnalysisIssue::export(&config).unwrap();
     diagnostic_revision::DiagnosticInvestigationOutcome::export(&config).unwrap();
     diagnostic_revision::DiagnosticInvestigationEvent::<()>::export(&config).unwrap();
+    diagnostic_revision::EpisodeHistory::<(), (), (), ()>::export(&config).unwrap();
     diagnostic_revision::DiagnosticRevision::<(), ()>::export(&config).unwrap();
     DiagnosticCheckpoint::<()>::export(&config).unwrap();
     DiagnosticCheckpointPart::<()>::export(&config).unwrap();

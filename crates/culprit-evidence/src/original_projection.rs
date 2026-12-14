@@ -248,6 +248,16 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
         })
     }
 }
+/// A caller interpreting native evidence reports an integrity failure while
+/// preserving the original diagnostic site, or locating an unannotated refusal.
+pub fn remap_integrity(
+    cause: &culprit_model::Error,
+    locate: impl FnOnce(culprit_model::Error) -> culprit_model::Error,
+) -> culprit_model::Error {
+    let error = invalid();
+    if cause.diagnostic().is_some() { error.with_diagnostic_from(cause) } else { locate(error) }
+}
+
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

@@ -44,10 +44,10 @@ impl RecoveryInventory {
 
     /// The episode checks the recovery basis, epoch and evidence receipts. The inventory
     /// independently verifies that the named native source could establish this observation.
-    pub fn supports<Source: DiagnosticSource, Signal, Gauge: ReplicationMeasurement>(
+    pub fn supports<Source: DiagnosticSource, Signal, Report, Stages, Gauge: ReplicationMeasurement>(
         &self,
         scope: &DiagnosticScope<Source>,
-        history: &EpisodeHistory<'_, Source, Signal>,
+        history: &EpisodeHistory<Source, Signal, Report, Stages>,
         basis: RecoveryBasis<'_, Gauge>,
         key: &NativeRecordIdentity,
         proof: &DiagnosticRecoveryProof,

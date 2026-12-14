@@ -1,14 +1,11 @@
 use super::{
     CapturedOperationalRead, CompilationEvidence, DeliveryProblem, EngineAccess, LocalSnapshotReport, Result,
-    SingleSource, configured_log_rate_read, database_properties_read, invalid, required_source, rows_for,
+    SingleSource, invalid,
 };
 use crate::LocalCaptureAnalysisKind;
 use crate::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
 use culprit_model::locate_error;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
-use culprit_mssql::{
-    catalog::database_properties::DATABASE_PROPERTIES_SOURCE, resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
-};
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_protocol::NativeReadContext;
 
@@ -57,36 +54,10 @@ impl MssqlCaptureAnalysis {
         context: NativeReadContext,
         access: EngineAccess,
     ) -> Result<LocalSnapshotReport> {
-        let source = &read.description;
         match self {
-            MssqlCaptureAnalysis::PerformanceCounters => {
-                let coverage = required_source(read, crate::source_id::PERFORMANCE_COUNTERS)?;
-                let rows = rows_for(read, coverage);
-                Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::PerformanceCounters(Box::new(
-                    culprit_core::analysis::performance_counters::explain_source_in(
-                        source,
-                        coverage,
-                        &rows,
-                        read.read_complete,
-                        access,
-                    )?,
-                ))))
-            }
-            MssqlCaptureAnalysis::TempdbMetadataMemory => {
-                Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TempdbMetadataMemory(Box::new(
-                    culprit_core::analysis::tempdb_metadata_memory::explain_captured(read)?,
-                ))))
-            }
             MssqlCaptureAnalysis::InstanceResources => {
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::InstanceResources(Box::new(
                     culprit_core::analysis::instance_resources::explain_captured(read)?,
-                ))))
-            }
-            MssqlCaptureAnalysis::DatabaseProperties => {
-                required_source(read, DATABASE_PROPERTIES_SOURCE)?;
-                let native = database_properties_read(source, &read.observations, read.read_complete)?;
-                Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::DatabaseProperties(Box::new(
-                    culprit_mssql::catalog::database_properties::explain(&native, access.resolved())?,
                 ))))
             }
             MssqlCaptureAnalysis::Compilation => {
@@ -101,13 +72,6 @@ impl MssqlCaptureAnalysis {
                     })?,
                 ))))
             }
-            MssqlCaptureAnalysis::ConfiguredLogRates => {
-                required_source(read, CONFIGURED_LOG_RATES_SOURCE)?;
-                let native = configured_log_rate_read(source, &read.observations, read.read_complete)?;
-                Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::ConfiguredLogRates(Box::new(
-                    culprit_mssql::configured_log_rates::explain(&native, read.read_complete)?,
-                ))))
-            }
             MssqlCaptureAnalysis::RequestMemory => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(
                 Box::new(SingleSource::local(read, access)?.request_memory()?),
             ))),
@@ -119,7 +83,7 @@ impl MssqlCaptureAnalysis {
                     culprit_mssql::plan_cache::runtime::spills_report::explain_captured(read)?,
                 ))))
             }
-            _ => self.report_from_snapshot(read).map(LocalSnapshotReport::Mssql),
+            _ => self.report_from_snapshot(read, access).map(LocalSnapshotReport::Mssql),
         }
     }
 }

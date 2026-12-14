@@ -88,8 +88,10 @@ pub trait SelectedRead {
 }
 
 /// Use the actual revision for both the original receipts and the enrolled reads.
-pub trait ReadEpisode<Focus, Answer>: RevisionEpisode {
-    fn read_stages(&self) -> &SourceReadStages<Focus, Answer>;
+pub trait ReadEpisode<Focus, Answer>: RevisionEpisode<Stages = SourceReadStages<Focus, Answer>> {
+    fn read_stages(&self) -> &SourceReadStages<Focus, Answer> {
+        &self.history().source_reads
+    }
     fn has_reusable_context(&self, focus: &Focus) -> bool;
 }
 

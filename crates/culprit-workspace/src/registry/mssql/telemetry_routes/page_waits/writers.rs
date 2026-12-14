@@ -126,6 +126,21 @@ async fn writer_source_is_lazy() {
 }
 
 #[tokio::test]
+async fn the_writer_receipt_cannot_replace_the_original_page_source() {
+    let request = writer_request().await;
+    let (mut source, _) = source(writer_replies(), &request, None);
+    let mut description = source.describe().await.unwrap();
+    assert!(description.matches_request(&request).is_ok());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+
+    let SourceObservation::Snapshot { snapshot, .. } = &mut description.observation else { panic!() };
+    description.source = "unrelated-point".into();
+    snapshot.sources[0].source.clone_from(&description.source);
+    assert!(snapshot.is_valid());
+    assert!(description.matches_request(&request).is_err());
+}
+
+#[tokio::test]
 async fn writer_source_publishes_one_partial_aggregate_and_verifies_the_same_owner_before_close() {
     let request = writer_request().await;
     let (mut source, _) = source(writer_replies(), &request, None);

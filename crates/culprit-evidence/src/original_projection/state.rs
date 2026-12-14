@@ -59,7 +59,13 @@ pub trait SnapshotEnvelope {
 pub trait SnapshotRow<Row: RetainedRecord>: Sized {
     const FAMILY: EvidenceFamily;
 
-    fn read<'a>(source: &Row::Source, record: &'a Row) -> Option<(&'a str, &'a Self)>;
+    fn source_name(&self) -> &str;
+    fn member<'a>(source: &Row::Source, record: &'a Row) -> Option<&'a Self>;
+
+    fn read<'a>(source: &Row::Source, record: &'a Row) -> Option<(&'a str, &'a Self)> {
+        let row = Self::member(source, record)?;
+        Some((row.source_name(), row))
+    }
 }
 
 /// One declared source, including empty and unavailable sources. Rows borrow the authenticated capture.
@@ -301,7 +307,7 @@ impl<'a, T> CapturedRows<'a, T> {
         let mut positions = Vec::with_capacity(selected.len());
         let mut observations = Vec::with_capacity(selected.len());
         for (_, record) in selected {
-            let (_, row) = T::read(source, &record.row().record).ok_or_else(|| locate_error!(invalid()))?;
+            let row = T::member(source, &record.row().record).ok_or_else(|| locate_error!(invalid()))?;
             positions.push(CapturedSnapshotPosition {
                 row_ordinal: record.row_ordinal(),
                 payload_sha256: record.native_payload_sha256().into(),

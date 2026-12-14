@@ -1,14 +1,31 @@
 //! Episode lifecycle, evidence joins and the questions eligible for a later observation.
 use super::{
     ActivityCondition, ActivityRequestFocus, ActivityWaitFocus, CollectionTarget, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, PageWaitWriterFocus, Result,
-    SourceReadStages, invalid,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, PageWaitWriterFocus, Result, invalid,
 };
 use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::ReplicationGauge;
-use culprit_protocol::diagnostic_revision::{RecoveryBasis, RevisionEpisode, RevisionEvidence, episode_id};
-use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle};
+use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::diagnostic_revision::{
+    EpisodeHistory, RecoveryBasis, RevisionEpisode, RevisionEvidence, RevisionReport, RevisionSignal,
+};
+
+impl RevisionSignal for DiagnosticSignal {
+    fn is_capture_point(&self) -> bool {
+        Self::is_capture_point(self)
+    }
+
+    fn key(&self) -> Result<String> {
+        Self::key(self)
+    }
+}
+
+impl RevisionReport for DiagnosticReport {
+    fn evidence(&self) -> &DiagnosticEvidenceRef {
+        Self::evidence(self)
+    }
+}
 
 impl DiagnosticSignal {
     pub(super) fn recovery_basis(&self) -> RecoveryBasis<'_, ReplicationGauge> {
@@ -42,9 +59,7 @@ impl DiagnosticEpisode {
     }
 
     fn analysis_is_consistent(&self) -> bool {
-        (self.analysis != DiagnosticAnalysisStatus::Analyzed || self.report.is_some())
-            && (!matches!(self.analysis, DiagnosticAnalysisStatus::Deferred | DiagnosticAnalysisStatus::Unresolved)
-                || self.issue.is_some())
+        self.has_analysis_evidence()
             && self.report.as_ref().is_none_or(|report| {
                 report.is_valid()
                     && report.original_verdict().is_none_or(|verdict| verdict.applies_to(&self.signal))
@@ -75,34 +90,11 @@ impl DiagnosticEpisode {
         observed_at: culprit_model::UtcInstant,
         evidence: DiagnosticEvidenceRef,
     ) -> Result<Self> {
-        let id = episode_id(&scope, &signal, &evidence)?;
-        let lifecycle =
-            if signal.is_capture_point() { DiagnosticLifecycle::Uncertain } else { DiagnosticLifecycle::Active };
-        let value = Self {
-            id,
-            scope,
-            signal,
-            revision: culprit_protocol::EpisodeRevision::FIRST,
-            lifecycle,
-            analysis: DiagnosticAnalysisStatus::Pending,
-            report: None,
-            source_reads: SourceReadStages::new(),
-            issue: None,
-            first_seen_at: observed_at.clone(),
-            last_seen_at: observed_at,
-            first: evidence.clone(),
-            peak: None,
-            latest: evidence,
-            recovery: None,
-            investigation_event: None,
-        };
+        let value = Self(EpisodeHistory::start(scope, signal, observed_at, evidence)?);
         if !value.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(value)
-    }
-    pub fn expected_id(&self) -> Result<String> {
-        episode_id(&self.scope, &self.signal, &self.first)
     }
     /// The caller separately authenticates the original row through its exact evidence receipt.
     fn mssql_request(&self, focus: &ActivityRequestFocus) -> Option<&MssqlDiagnosticSignal> {
@@ -165,8 +157,7 @@ impl DiagnosticEpisode {
             && self.history().matches_request_source(focus)
     }
     pub fn retained_in_checkpoint(&self) -> bool {
-        let owed = self.has_owed_question();
-        if self.signal.is_capture_point() { owed } else { self.lifecycle != DiagnosticLifecycle::Resolved || owed }
+        self.history().retained_in_checkpoint(self.has_owed_question())
     }
 }
 
