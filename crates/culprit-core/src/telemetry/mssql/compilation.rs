@@ -218,16 +218,20 @@ mod tests {
             read.source = PRIVATE.to_owned();
             let key = read.observations[0].key.clone();
             read.observations[0].source = PRIVATE.into();
-            read.observations[0].coverage = Some(culprit_model::coverage::SourceOutcome {
+            let coverage = culprit_model::coverage::SourceOutcome {
                 source: culprit_model::SourceId::parse(PRIVATE).unwrap(),
                 state: culprit_model::coverage::SourceState::Partial,
                 reason: Some(culprit_model::LocalizedText::raw(PRIVATE)),
-            });
+            };
+            original.sources.push(coverage.clone());
+            read.observations[0].coverage = Some(coverage);
             assert!(read.is_valid());
+            // Query compilation permits provider labels. Compiler admission has one registered source.
+            let gateway = super::super::compiler_admission::tests::gateway("2", 7);
             let admission = crate::telemetry::CompilerAdmissionSnapshot {
-                source: PRIVATE.to_owned(),
+                source: gateway.source.to_string(),
                 context: None,
-                observations: Vec::new(),
+                observations: vec![gateway],
             };
             assert!(admission.is_valid());
             set_query_compilation(&mut original, Some(read)).unwrap();
@@ -246,7 +250,12 @@ mod tests {
             assert_eq!(row.key, key);
             assert_eq!(row.source.as_str(), read.source);
             assert_eq!(row.coverage.as_ref().unwrap().source.as_str(), row.source.as_str());
-            assert_eq!(compiler_admission(&public).unwrap().source, read.source);
+            let projected_coverage = public.source_outcome(&read.source).unwrap();
+            assert_eq!(projected_coverage.source.as_str(), read.source);
+            let admission = compiler_admission(&public).unwrap();
+            assert!(admission.is_valid());
+            assert_eq!(admission.source, crate::source_id::COMPILATION_GATEWAYS);
+            assert_eq!(admission.observations[0].source.as_str(), admission.source);
             assert_eq!(culprit_model::RedactionToken::try_from(read.source.clone()).is_ok(), keyed);
             let projected = share(&public);
             assert_eq!(query_compilation(&projected), Some(read));
@@ -354,8 +363,11 @@ mod tests {
             properties: Default::default(),
         };
         changed = value;
-        changed.observations[0].key = counters.key().unwrap();
-        changed.observations[0].body = crate::ObservationBody::CounterSet(Box::new(counters));
+        changed.observations[0] = crate::Observation::sample(
+            changed.source.clone(),
+            counters.key().unwrap(),
+            crate::ObservationBody::CounterSet(Box::new(counters)),
+        );
         assert!(changed.observations[0].is_valid());
         assert!(!changed.is_valid(), "shared compiler admission is a different native fact");
     }
