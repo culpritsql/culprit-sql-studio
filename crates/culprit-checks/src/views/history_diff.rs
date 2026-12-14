@@ -1093,6 +1093,26 @@ mod tests {
     }
 
     #[test]
+    fn a_trigger_clock_does_not_match_another_raw_name_with_the_same_suffix() {
+        let table = EventTable::new("shop", "orders");
+        let recorded = ChangeEvent::<()>::new(EventKind::Code, EventSource::Database, "shop.audit", CHANGED, "created")
+            .table(table.clone())
+            .object("audit")
+            .action(EventAction::Created);
+        let mut inferred = [object_change(
+            EventKind::Code,
+            (START, END),
+            table,
+            "other.audit",
+            "created".into(),
+            EventAction::Created,
+        )];
+        let before = inferred.clone();
+        assert!(!date_scan_events(&recorded, recorded.start(), &mut inferred));
+        assert_eq!(inferred, before);
+    }
+
+    #[test]
     fn one_settings_reload_dates_all_matching_settings_and_keeps_each_identity() {
         let reload = ChangeEvent::<()>::new(EventKind::Setting, EventSource::Database, "reload", CHANGED, "reload");
         let inferred = |name| {

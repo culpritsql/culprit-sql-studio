@@ -397,6 +397,152 @@ fn two_scans() -> (Snapshot, Snapshot) {
     (before, after)
 }
 
+fn sql_server_access() -> culprit_model::engine_access::EngineAccess {
+    culprit_model::engine_access::EngineAccess::admitted(crate::fixture_admission::fixture_engine(engine_ids::MSSQL))
+}
+
+/// Both names used to flatten to "a.b.c", even though each catalog has two distinct tables.
+fn scans_with_dotted_names() -> (Snapshot, Snapshot) {
+    let (mut before, mut after) = two_scans();
+    let source = before.indexes.iter().find(|index| !index.is_primary_key).unwrap().clone();
+    let table = before.tables.iter().find(|t| t.schema == source.schema && t.name == source.table).unwrap().clone();
+    before.tables.clear();
+    before.indexes.clear();
+    for (schema, name) in [("a.b", "c"), ("a", "b.c")] {
+        let mut row = table.clone();
+        row.schema = schema.into();
+        row.name = name.into();
+        row.counters_since = None;
+        row.last_analyze = None;
+        before.tables.push(row);
+        let mut index = source.clone();
+        index.schema = schema.into();
+        index.table = name.into();
+        index.name = "ix.events".into();
+        index.reads = Some(120.0);
+        index.created_at_latest = None;
+        index.counters_since = None;
+        before.indexes.push(index);
+    }
+    after.tables.clone_from(&before.tables);
+    after.indexes.clone_from(&before.indexes);
+    (before, after)
+}
+
+#[test]
+fn dotted_table_resets_keep_distinct_ids_and_only_date_their_own_counters() {
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
+    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
+    let dir = tempfile::tempdir().unwrap();
+    for affected in [[true, false], [false, true], [true, true]] {
+        let (before, mut after) = scans_with_dotted_names();
+        for (index, reset) in after.indexes.iter_mut().zip(affected) {
+            if reset {
+                index.reads = Some(0.0);
+            }
+        }
+        let changes = diff_in(Some(&before), &after, vec![], access);
+        let recorded: Vec<ChangeEvent> = serde_json::from_slice(&serde_json::to_vec(&changes).unwrap()).unwrap();
+        assert_eq!(recorded, changes);
+        let resets: Vec<_> = recorded.iter().filter(|event| is_usage_reset(event)).collect();
+        assert_eq!(resets.len(), affected.iter().filter(|&&reset| reset).count());
+        if resets.len() == 2 {
+            assert_ne!(resets[0].id, resets[1].id);
+            assert_ne!(resets[0].title.text(), resets[1].title.text());
+        }
+        date_new_indexes(&reports::SavedHistory::new(dir.path(), &roster), &mut after, &recorded, owner).unwrap();
+        for ((index, table), reset) in after.indexes.iter().zip(&after.tables).zip(affected) {
+            let owner = index_table(index);
+            let belongs = resets.iter().any(|event| event.table.as_ref() == Some(&owner));
+            assert_eq!(belongs, reset);
+            let expected = reset.then_some(after.taken_at.as_str());
+            assert_eq!(index.counters_since.as_deref(), expected);
+            assert_eq!(index.created_at_latest.as_deref(), expected);
+            assert_eq!(table.counters_since.as_deref(), expected);
+        }
+    }
+}
+
+#[test]
+fn a_recorded_clock_only_dates_the_matching_dotted_index_and_preserves_its_peer() {
+    let access = sql_server_access();
+    let (mut before, after) = scans_with_dotted_names();
+    before.indexes.clear();
+    let created = "2026-10-11T08:30:00Z";
+    let recorded_table = EventTable::new("A.B", "C");
+    let recorded = ChangeEvent::new(
+        EventKind::Index,
+        EventSource::Database,
+        &recorded_table.object_subject("IX.EVENTS"),
+        created,
+        "recorded",
+    )
+    .table(recorded_table)
+    .object("IX.EVENTS")
+    .action(EventAction::Created);
+    let changes = diff_in(Some(&before), &after, vec![recorded], access);
+    let indexes: Vec<_> = changes.iter().filter(|event| event.kind == EventKind::Index).collect();
+    assert_eq!(indexes.len(), 2);
+    let dated = indexes.iter().find(|event| event.source == EventSource::Database).unwrap();
+    let inferred = indexes.iter().find(|event| event.source == EventSource::Scans).unwrap();
+    assert_eq!(dated.table.as_ref(), Some(&index_table(&after.indexes[0])));
+    assert_eq!(dated.at, created);
+    assert_eq!(dated.id, format!(r#"index:"a.b".c."ix.events":{created}"#));
+    assert!(dated.after.is_none());
+    assert_eq!(inferred.table.as_ref(), Some(&index_table(&after.indexes[1])));
+    assert_eq!(inferred.at, after.taken_at);
+    assert_eq!(inferred.id, format!(r#"index:a."b.c"."ix.events":{}"#, after.taken_at));
+    assert_eq!(inferred.after.as_deref(), Some(before.taken_at.as_str()));
+    assert_eq!(latest_creation(&after.indexes[0], &changes, None).as_deref(), Some(created));
+    assert_eq!(latest_creation(&after.indexes[1], &changes, None).as_ref(), Some(&after.taken_at));
+}
+
+#[test]
+fn adding_a_foreign_key_does_not_make_an_existing_index_new() {
+    let access = sql_server_access();
+    let (mut before, after) = two_scans();
+    let added = before.foreign_keys.remove(0);
+    let table = EventTable::new(&added.schema, &added.table);
+    let index = after.indexes.iter().find(|index| table.matches(&index.schema, &index.table)).unwrap();
+    let changes = diff_in(Some(&before), &after, vec![], access);
+    assert!(changes.iter().any(|event| {
+        event.kind == EventKind::Table
+            && event.action == Some(EventAction::Created)
+            && event.table.as_ref() == Some(&table)
+            && event.object.as_ref() == Some(&added.name)
+    }));
+    assert_eq!(latest_creation(index, &changes, None), None);
+
+    before.tables.retain(|row| !table.matches(&row.schema, &row.name));
+    before.indexes.retain(|row| !table.matches(&row.schema, &row.table));
+    let created = diff_in(Some(&before), &after, vec![], access);
+    assert_eq!(latest_creation(index, &created, None).as_ref(), Some(&after.taken_at));
+}
+
+#[test]
+fn statistics_match_qualified_query_components_and_keep_unqualified_candidates() {
+    let access = sql_server_access();
+    let (before, mut after) = scans_with_dotted_names();
+    for row in &mut after.tables {
+        row.last_analyze = Some("2026-10-11T08:30:00Z".into());
+    }
+    for (sql, expected) in [
+        ("SELECT * FROM [a.b].[c]", Some(EventTable::new("a.b", "c"))),
+        ("SELECT * FROM [A].[B.C]", Some(EventTable::new("a", "b.c"))),
+        ("SELECT * FROM [b.c]", Some(EventTable::new("a", "b.c"))),
+        ("SELECT * FROM [foreign].[b.c]", None),
+    ] {
+        let queries = &mut after.workload.as_mut().unwrap().queries;
+        queries.truncate(1);
+        queries[0].text = sql.into();
+        let changes = diff_in(Some(&before), &after, vec![], access);
+        let statistics: Vec<_> = changes.iter().filter(|event| event.kind == EventKind::Statistics).collect();
+        assert_eq!(statistics.len(), usize::from(expected.is_some()), "{sql}");
+        assert_eq!(statistics.first().and_then(|event| event.table.as_ref()), expected.as_ref(), "{sql}");
+    }
+}
+
 #[test]
 fn usage_counters_that_started_over_date_their_indexes() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
