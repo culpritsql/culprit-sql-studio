@@ -54,9 +54,7 @@ fn decode(
         Recipe::Statements => {
             statements::counters(row, layout.ok_or_else(native::invalid)?, meta).map(PageRow::StatementCounters)
         }
-        Recipe::Definitions => {
-            statements::definition(row, meta).map(|(id, statement)| PageRow::StatementDefinition(id, statement))
-        }
+        Recipe::Definitions => statements::definition(row, meta).map(PageRow::StatementDefinition),
     }
 }
 

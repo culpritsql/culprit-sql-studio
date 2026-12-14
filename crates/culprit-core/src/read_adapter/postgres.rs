@@ -61,8 +61,8 @@ fn bind_row(
             sample.key()?,
             ObservationBody::StatementCounters(sample),
         )),
-        PageRow::StatementDefinition(identity, original) => {
-            let definition = header.statement(identity, original, description)?;
+        PageRow::StatementDefinition(original) => {
+            let definition = header.statement(original, description)?;
             TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
                 source.into(),
                 ObjectDefinitionFact::Statement(Box::new(definition)),

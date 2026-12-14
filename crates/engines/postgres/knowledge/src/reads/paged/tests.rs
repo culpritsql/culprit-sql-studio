@@ -116,8 +116,12 @@ fn postgres_sql_text_cannot_follow_a_substituted_statement_key() {
         ("query", Some("select 1")),
         ("source_text_bytes", Some("8")),
     ]);
-    let (key, original) = crate::statements::definition(&statement, &meta).unwrap();
-    let positive = page.statement(key.clone(), original.clone(), &Capture).unwrap();
+    let captured = crate::statements::definition(&statement, &meta).unwrap();
+    let key = captured.identity().clone();
+    let positive = page.statement(captured, &Capture).unwrap();
+    assert_eq!(positive.identity, key);
+    let original = crate::family::statements::definition(&statement, "query").unwrap();
+    let bind = |identity| original.clone().capture("dbid", identity).and_then(|row| page.statement(row, &Capture));
     assert!(positive.is_valid() && positive.matches_source(&Capture).unwrap());
     assert_eq!(positive.source_text_bytes.as_deref(), Some("8"));
     for (field, foreign) in
@@ -125,10 +129,10 @@ fn postgres_sql_text_cannot_follow_a_substituted_statement_key() {
     {
         let mut changed = key.clone();
         changed.qualifiers.insert(field.into(), foreign.into());
-        assert!(page.statement(changed, original.clone(), &Capture).is_err(), "{field}");
+        assert!(bind(changed).is_err(), "{field}");
     }
     let mut another = key.clone();
     another.query_id = "-43".into();
-    assert!(page.statement(another, original.clone(), &Capture).is_err());
-    assert!(header(Recipe::Statements, &meta).statement(key, original, &Capture).is_err());
+    assert!(bind(another).is_err());
+    assert!(header(Recipe::Statements, &meta).statement(original.capture("dbid", key).unwrap(), &Capture).is_err());
 }

@@ -2,9 +2,9 @@
 use super::{PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead};
 use crate::{
     catalog_scan::OriginalRelation,
-    family::{settings::SettingRow, statements::StatementDefinition},
+    family::{settings::SettingRow, statements::CapturedStatement},
     reads::native::invalid,
-    statements::{counter_member, local_identity},
+    statements::counter_member,
 };
 use culprit_model::{
     DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, Result,
@@ -66,18 +66,19 @@ impl PageHeader {
         Ok(sample)
     }
 
-    pub fn statement(
-        &self,
-        identity: NativeQueryIdentity,
-        original: StatementDefinition,
-        source: &impl DefinitionSource,
-    ) -> Result<QueryDefinition> {
+    pub fn statement(&self, original: CapturedStatement, source: &impl DefinitionSource) -> Result<QueryDefinition> {
+        let identity = original.identity();
         if self.read != PageRead::Definitions
-            || identity != local_identity(original.identity, self.database_oid, &self.node)?
+            || !self.owns_query(identity)
+            || counter_member(identity).is_none()
+            || !identity
+                .qualifiers
+                .keys()
+                .all(|field| matches!(field.as_str(), "database_oid" | "userid" | "toplevel" | "node"))
         {
             return Err(invalid());
         }
-        original.bind(identity, source, self.max_sql_bytes, self.owner.grammar())
+        original.bind(source, self.max_sql_bytes, self.owner.grammar())
     }
 
     pub fn setting(&self, row: SettingRow) -> Result<SettingObservation> {

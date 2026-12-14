@@ -4,18 +4,18 @@ use crate::{
     family::{
         catalog::{CatalogRow, DefinitionIdentity},
         settings::SettingRow,
-        statements::StatementDefinition,
+        statements::CapturedStatement,
     },
 };
 use culprit_model::{
-    DatabaseIdentity, NativePlanIdentity, NativeQueryIdentity, ResolvedEngine, native_counters::NativeCounterSample,
+    DatabaseIdentity, NativePlanIdentity, ResolvedEngine, native_counters::NativeCounterSample,
     plan::PayloadUnavailable,
 };
 use culprit_protocol::{CatalogDefinitionKind, DatasetFields, SourcePartition, StatementCounterSample};
 
 mod evidence;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub const PLAN_CACHE: &str = "yb_pg_stat_plans";
 
@@ -95,6 +95,6 @@ pub enum PageRow {
     Catalog(CatalogDefinitionKind, CatalogRow),
     Relation(OriginalCatalogRow),
     StatementCounters(StatementCounterSample),
-    StatementDefinition(NativeQueryIdentity, StatementDefinition),
+    StatementDefinition(CapturedStatement),
     RetainedPlan(RetainedPlanRow),
 }
