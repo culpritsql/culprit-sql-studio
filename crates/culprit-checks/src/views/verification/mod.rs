@@ -38,7 +38,7 @@ impl<'a, P, C, V, W> From<&'a Workload<P, C, V, W>> for History<'a> {
 impl History<'_> {
     fn note(&self, connection: &str) -> String {
         match self {
-            Self::Log(log) => t!("model.verify.still_in_the_log", log = log),
+            Self::Log(log) => t!("model.verify.still_in_the_log", log = *log),
             Self::Window { hours } => {
                 t!("model.verify.still_in_the_window", span = format::duration(hours * MILLIS_PER_HOUR))
             }
