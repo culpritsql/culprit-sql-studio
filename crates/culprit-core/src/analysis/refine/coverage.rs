@@ -16,9 +16,15 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
     let owner = roster.require(&s.server.engine).unwrap();
     let access = culprit_model::engine_access::EngineAccess::admitted(owner);
     let plans = crate::CheckEngines::Admitted(&roster).plans();
-    with_profile(s, access.profile(), Some(access), Some(plans), None, |cx| {
-        culprit_checks::refine::coverage::decide(policy, cx, findings)
-    })
+    with_profile(
+        s,
+        access.profile(),
+        Some(access),
+        Some(plans),
+        crate::engines::builtin_analysis_policies(),
+        None,
+        |cx| culprit_checks::refine::coverage::decide(policy, cx, findings),
+    )
 }
 
 pub(super) fn explained_heavy_query(s: &Snapshot, findings: &mut Vec<Finding>) {

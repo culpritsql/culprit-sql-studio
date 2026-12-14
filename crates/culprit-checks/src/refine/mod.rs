@@ -18,8 +18,10 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use crate::workload_evidence::RecordedStatements;
+use culprit_check_kit::engine_policy::PlanAnalysisPolicy;
 use culprit_check_kit::evidence::query_is_history;
 use culprit_check_kit::maintenance::RetentionSlotProof;
+use culprit_check_kit::recorded_waits::IntervalHistoryPolicy;
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::statement_handle::{Handle, first_verb, statement_handle_of, write_destination};
 use culprit_model::catalog::{ColumnInfo, TableStat};
@@ -34,6 +36,7 @@ use culprit_model::sql::main_statement;
 use culprit_model::waits::WaitStat;
 use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, Workload};
 use culprit_model::{CheckPlans, FindingId, Profile, ServerInfo, SnapshotBase};
+use culprit_plans::insights::PlanInput;
 
 use crate::regression::PlanVariantTiming;
 use culprit_check_kit::sql_lint::{
@@ -256,19 +259,20 @@ pub(crate) fn extend_metrics_from<F: RefinableFinding>(
 
 /// A query plan value that can expose its admitted portable plan to refinement.
 pub trait RefinePlan {
-    fn admitted_portable(&self, plans: Option<CheckPlans<'_>>) -> Option<&PortablePlan>;
+    fn admitted_input(&self, plans: Option<CheckPlans<'_>>) -> Option<PlanInput<'_>>;
 }
 
 impl RefinePlan for PortablePlan {
-    fn admitted_portable(&self, plans: Option<CheckPlans<'_>>) -> Option<&PortablePlan> {
-        plans?.roster().resolve(&self.engine).ok()?;
-        Some(self)
+    fn admitted_input(&self, plans: Option<CheckPlans<'_>>) -> Option<PlanInput<'_>> {
+        let engine = plans?.roster().resolve(&self.engine).ok()?;
+        Some(PlanInput::for_policy(self, engine.plan_policy()))
     }
 }
 
 impl<F: NativePlanFacts> RefinePlan for PlanWire<F> {
-    fn admitted_portable(&self, plans: Option<CheckPlans<'_>>) -> Option<&PortablePlan> {
-        plans?.plan_view(self).ok().flatten().map(|view| view.wire().portable())
+    fn admitted_input(&self, plans: Option<CheckPlans<'_>>) -> Option<PlanInput<'_>> {
+        let view = plans?.plan_view(self).ok().flatten()?;
+        Some(PlanInput::for_policy(view.wire().portable(), view.policy()))
     }
 }
 
@@ -276,7 +280,7 @@ pub(crate) fn admitted_query_plan<'a, P: RefinePlan, C, V, W>(
     q: &'a QueryStat<P, C, V, W>,
     plans: Option<CheckPlans<'_>>,
 ) -> Option<&'a PortablePlan> {
-    q.plan.as_ref()?.admitted_portable(plans)
+    q.plan.as_ref()?.admitted_input(plans).map(PlanInput::wire)
 }
 
 fn normalized_catalog_ident(catalog: &str, grammar: &GrammarProfile) -> String {
@@ -394,19 +398,15 @@ impl<'a, P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'a, P, C, V, W,
 }
 
 pub type RebuildPlanInsights<'a, F> = dyn Fn(&[usize], &FindingId) -> Option<F> + 'a;
-pub type TitleWithCost<'a> =
-    dyn Fn(usize, f64, &culprit_model::i18n::Message) -> Option<culprit_model::i18n::Message> + 'a;
-
 /// Optional host hooks keeping engine-owned thresholds and callbacks outside the portable check crate.
 pub struct RefineHost<'a, F> {
     /// Minimum dead-row share relative to bloat share for dead rows to explain bloat.
     pub dead_explains_bloat: f64,
-    /// Build a short human statement handle from statement text.
-    pub statement_handle: fn(&str) -> Handle,
+    /// Labels, plan grammar and wait attribution for the admitted workload.
+    pub statement_rules: Option<&'static PlanAnalysisPolicy>,
+    pub history: IntervalHistoryPolicy,
     /// Re-run plan insights on a subset of original query positions when an automatic-index finding splits.
     pub rebuild_plan_insights: Option<&'a RebuildPlanInsights<'a, F>>,
-    /// Restate a heavy-query title with absolute cost in place of its time share.
-    pub title_with_cost: Option<&'a TitleWithCost<'a>>,
     /// Engine-declared predicate recognizing engine-native maintenance fixes that already refresh statistics.
     pub fix_refreshes_statistics: Option<fn(&str, &GrammarProfile) -> bool>,
 }
@@ -416,9 +416,9 @@ impl<F> RefineHost<'_, F> {
     pub fn portable() -> Self {
         Self {
             dead_explains_bloat: 0.9,
-            statement_handle: statement_handle_of,
+            statement_rules: None,
+            history: IntervalHistoryPolicy::NONE,
             rebuild_plan_insights: None,
-            title_with_cost: None,
             fix_refreshes_statistics: None,
         }
     }
@@ -498,7 +498,9 @@ impl<'a, F, P: RefinePlan, C, V, W, Tb: RefineTable> RefineContext<'a, F, P, C, 
     }
 
     pub(crate) fn query_handle_of(&self, q: &QueryStat<P, C, V, W>) -> Handle {
-        (self.host.statement_handle)(&q.text)
+        self.host
+            .statement_rules
+            .map_or_else(|| statement_handle_of(&q.text), |rules| rules.statement_handle_of(&q.text))
     }
 
     pub(crate) fn query_handle(&self, q: &QueryStat<P, C, V, W>) -> String {
@@ -574,6 +576,7 @@ impl RefinePolicy {
         P: RefinePlan,
         C: AsRef<QueryCosts>,
         V: RefinePlanVariant,
+        W: crate::heavy_query::ExaminedWait,
         Tb: RefineTable,
     {
         match self {
@@ -600,6 +603,7 @@ where
     P: RefinePlan,
     C: AsRef<QueryCosts>,
     V: RefinePlanVariant,
+    W: crate::heavy_query::ExaminedWait,
     Tb: RefineTable,
 {
     let mut trace = Vec::new();

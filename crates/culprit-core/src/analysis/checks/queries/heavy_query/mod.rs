@@ -1,9 +1,6 @@
 //! Supply admitted statement and catalog evidence to the portable workload diagnosis.
 
-use super::{
-    Category, CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, heavy_share,
-    query_handle, t,
-};
+use super::{Category, CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, t};
 use crate::SnapshotDraft as Snapshot;
 use crate::{
     ResolvedSnapshot,
@@ -104,32 +101,6 @@ pub(crate) fn idle_kind_in(
     profile: &culprit_model::Profile,
 ) -> Option<IdleKind> {
     idle_time(snapshot, query, profile.statement_metrics().reads).map(|idle| idle.kind())
-}
-
-pub(crate) fn title_with_cost(
-    snapshot: &Snapshot,
-    q: &QueryStat,
-    share: f64,
-    cost: &culprit_model::i18n::Message,
-    engine: Option<EngineAccess>,
-    plans: Option<CheckPlans<'_>>,
-) -> Option<culprit_model::i18n::Message> {
-    if (heavy_share(snapshot, q).min(1.0) - share).abs() >= 1e-9 {
-        return None;
-    }
-    let profile = engine?.profile();
-    let kind = portable::statement_kind(&q.text, profile, check_query_plan(q, plans).map(PlanInput::portable));
-    let idle = idle_time(snapshot, q, profile.statement_metrics().reads);
-    let reads_and_rows =
-        (kind == StatementKind::Read).then(|| q.reads_per_execution().zip(q.rows_per_execution())).flatten();
-    portable::title_with_cost_message(
-        cost,
-        &query_handle(q),
-        reads_and_rows,
-        idle.as_ref(),
-        crate::analysis::query_stopped(snapshot, q).is_some(),
-        profile,
-    )
 }
 
 pub(crate) fn late_filter_rewrite_in(
