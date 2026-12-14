@@ -257,7 +257,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
         let recovered = recovery_original.as_ref().unwrap();
         assert_eq!(proof.capture(), &recovered.original);
         assert_eq!(Some(&proof.capture().capture), recovery_capture);
-        assert!(history.latest.accepts_recovery(proof, &recovered.source, &recovered.original, None));
+        assert!(history.latest.matches_recovery_header(proof, &recovered.source, &recovered.original, None));
     } else {
         assert!(active);
         assert!(history.latest.recovery.is_none(), "actor cleanup is not a controller recovery observation");

@@ -242,7 +242,7 @@ mod tests {
         assert!(matches!(&original.source.observation, SourceObservation::Activity { header: None, scope: None, .. }));
         let proof = episode.recovery.as_ref().unwrap();
         let recovery = captured.iter().find(|capture| &capture.original == proof.capture()).unwrap();
-        assert!(episode.accepts_recovery(proof, &recovery.source, &recovery.original, None));
+        assert!(episode.matches_recovery_header(proof, &recovery.source, &recovery.original, None));
         let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &recovery.source.observation
         else {
             panic!()

@@ -92,9 +92,22 @@ use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle};
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 
 impl DiagnosticEpisode {
-    /// Compare a proposed resolution with a reopened receipt, independent of whether the
-    /// episode has already been updated. The caller authenticates any admitted shared intent.
-    pub fn accepts_recovery(
+    /// The complete native inventory must actually exclude this request. A matching manifest
+    /// alone says nothing about which sessions remained visible.
+    pub fn accepts_activity_recovery(
+        &self,
+        proof: &DiagnosticRecoveryProof,
+        frame: &super::ActivityFrameEvidence<'_>,
+    ) -> bool {
+        matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. })
+            && self.signal.activity_key().is_some_and(|key| frame.proves_absence(key))
+            && frame.belongs_to(proof.capture())
+            && self.matches_recovery_header(proof, frame.source(), proof.capture(), None)
+    }
+
+    /// Check only header, receipt and lifecycle compatibility. Original and activity
+    /// recoveries also require the authenticated inventory. Shared intents need their owner.
+    pub fn matches_recovery_header(
         &self,
         proof: &DiagnosticRecoveryProof,
         source: &CollectionDescription,

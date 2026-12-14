@@ -65,15 +65,10 @@ where
         input: &DiagnosticCaptureRef,
         rows: impl ExactSizeIterator<Item = (&'a DiagnosticEvidenceRef, &'a RequestPoint<N, L>)> + Clone,
     ) -> Result<Self> {
-        if !input.is_valid() {
-            return Err(invalid_page());
-        }
         let rows = rows.map(|(reference, observation)| ActivityFrameRow { observation, reference: Some(reference) });
         let frame = Self::validate(source, rows, true, invalid_page)?;
         // validate_reference_shape has already proved that every row belongs to one capture.
-        if frame.scope_id != input.source_scope_id
-            || frame.references.values().next().is_some_and(|receipt| !receipt.belongs_to(input))
-        {
+        if !frame.belongs_to(input) {
             return Err(invalid_page());
         }
         Ok(frame)
@@ -162,6 +157,24 @@ impl<'a, Row: ActivityFrameEntry, Source> ActivityFrameEvidence<'a, Row, Source>
     /// its caller must authenticate the supplied capture header independently.
     pub fn capture_ref(&self) -> Option<DiagnosticCaptureRef> {
         self.references.values().next().map(|reference| reference.capture_ref())
+    }
+
+    /// One frame can establish absence only for a qualified, uninterrupted and fully read population.
+    pub fn proves_absence(&self, key: &ActivityKey) -> bool {
+        self.read_complete
+            && self.is_qualified()
+            && self.native.coverage.fully_observed()
+            && !self.index.by_key().contains_key(key)
+            && !self.index.session_generation_is_disqualified(&key.session)
+    }
+
+    /// The caller authenticates empty capture headers. A nonempty census without receipts
+    /// cannot independently establish membership of any particular capture.
+    pub fn belongs_to(&self, input: &DiagnosticCaptureRef) -> bool {
+        input.is_valid()
+            && self.scope_id == input.source_scope_id
+            && self.references.len() == self.index.by_key().len()
+            && self.references.values().next().is_none_or(|receipt| receipt.belongs_to(input))
     }
 
     pub fn row(&self, key: &ActivityKey) -> Option<ActivityFrameRow<'a, Row>> {

@@ -142,7 +142,7 @@ async fn a_matching_manifest_cannot_upgrade_a_partial_activity_frame_to_complete
     let mut episode = opening(&first);
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     let proof = DiagnosticRecoveryProof::CompleteScope { capture: partial.original().clone() };
-    assert!(!episode.accepts_recovery(&proof, partial.source(), partial.original(), None));
+    assert!(!episode.matches_recovery_header(&proof, partial.source(), partial.original(), None));
     episode.recovery = Some(proof);
     assert!(episode.is_valid());
 
