@@ -1,9 +1,7 @@
 //! The page report determines which authenticated activity frame and earlier page point are needed.
 //! Storage supplies those originals. Local and recovered records go through the same proof.
-use super::{
-    ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, DeliveryProblem, DiagnosticReport, Result,
-};
-use crate::telemetry::NativeDiagnosticReport;
+use super::{ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, DeliveryProblem, Result};
+use crate::telemetry::{DiagnosticReport, NativeDiagnosticReport};
 use crate::telemetry::{PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus, TelemetryRecord};
 use culprit_protocol::DiagnosticEvidenceRef;
 
