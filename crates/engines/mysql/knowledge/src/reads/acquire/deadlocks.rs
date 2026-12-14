@@ -25,7 +25,7 @@ pub struct BlockingEvidence {
     pub notes: Vec<String>,
 }
 
-pub(super) async fn blocking_evidence(conn: &mut impl crate::reads::session::QueryRead) -> BlockingEvidence {
+pub async fn blocking_evidence(conn: &mut impl crate::reads::session::QueryRead) -> BlockingEvidence {
     let version = query_one(conn, VERSION_SQL).await;
     blocking_for_version(conn, version).await
 }

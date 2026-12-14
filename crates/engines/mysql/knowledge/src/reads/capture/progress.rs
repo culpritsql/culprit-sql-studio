@@ -2,7 +2,6 @@
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES;
 pub const MAX_SOURCE_QUERIES: u32 = 24;
-pub const MAX_LIVE_QUERIES: u32 = 25;
 const MAX_STATEMENT_MS: u32 = 1_000;
 const MAX_TOTAL_MS: u32 = 5_000;
 
