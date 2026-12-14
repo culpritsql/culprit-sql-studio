@@ -267,6 +267,26 @@ fn exact_request_counters_and_untimed_linked_stages_roundtrip_without_inventing_
 }
 
 #[test]
+fn current_request_work_requires_database_scope_on_the_snapshot_export_and_reopened_row() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut input = snapshot();
+    let source = source(&input);
+    let engine = crate::test_support::engine(&roster, &source.target.engine());
+    let profile = engine.spec();
+    let row = crate::telemetry::TelemetryRecord::Operational(input.observations[0].clone());
+    assert!(input.is_valid());
+    row.into_export(&source, profile).unwrap().validate_retained_native_row(&source).unwrap();
+
+    input.observations[0].scope = culprit_model::MeasurementScope::Server;
+    assert!(!input.is_valid());
+    let wrong = crate::telemetry::TelemetryRecord::Operational(input.observations.remove(0));
+    let export = wrong.clone().into_export(&source, profile).err().unwrap();
+    let reopened = wrong.validate_retained_native_row(&source).unwrap_err();
+    assert_eq!(export.diagnostic().unwrap().locator(), Some("telemetry.export.current_request_work_matches_source"));
+    assert_eq!(reopened.diagnostic().unwrap().locator(), export.diagnostic().unwrap().locator());
+}
+
+#[test]
 fn current_work_cannot_substitute_a_valid_result_or_clock_from_another_capture() {
     let source = source(&snapshot());
     let (_, header, result) = source.observation.current_request_work_result().unwrap();
