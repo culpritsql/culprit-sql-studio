@@ -1,4 +1,3 @@
-use super::SourceState;
 use crate::analysis::checks::KitCheck;
 use crate::analysis::views::request_memory::tests::{associated, context, observation};
 use crate::telemetry::{ActivitySessionContext, ActivityWait, ExecutionGrantObservation, RequestMemorySnapshot};
@@ -13,7 +12,7 @@ use culprit_model::{
 };
 use culprit_model::{
     check_evidence::CheckStatus,
-    coverage::SourceOutcome,
+    coverage::{SourceOutcome, SourceState},
     resources::{OpenTransaction, TransactionActivity},
 };
 use culprit_mssql::memory_queue::{MAX_DISPLAYED_CONTEXTS, MAX_STATEMENT_CHARACTERS};

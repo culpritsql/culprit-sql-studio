@@ -1,6 +1,6 @@
 //! Table and write relationships are selected from catalog identity and numeric detector facts.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::HashMap;
 
 use culprit_check_kit::evidence::ran_once;
 use culprit_check_kit::table_advice::dead_share;
@@ -12,8 +12,7 @@ use culprit_model::{Metric, Profile, Severity, Unit, format, key, t, wire_name};
 use crate::large_rows::{TableContext, restate as restate_large_rows};
 
 use super::{
-    RefinableFinding, RefineContext, RefinePlan, RefineTable, admitted_query_plan, finding_table, leaf, merge,
-    position_on,
+    RefinableFinding, RefineContext, RefinePlan, RefineTable, WriteTarget, admitted_query_plan, merge, table_subject,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,9 +41,9 @@ impl Policy {
 }
 
 enum Evidence {
-    Bloat(FindingBloat),
+    Bloat { bloat: FindingBloat, table: usize },
     Cold { query: String, rows: f64, log: FindingLogWrite, once: bool },
-    Large,
+    Large { table: usize },
 }
 
 struct Decision {
@@ -58,88 +57,88 @@ struct Decision {
 fn written_table<F, P: RefinePlan, C, V, W, Tb: RefineTable>(
     cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     q: &QueryStat<P, C, V, W>,
-) -> Option<(&'static str, String)> {
+) -> Option<WriteTarget> {
     let target = cx
         .catalog()
         .write_target(q, admitted_query_plan(q, cx.plans), &cx.snapshot.server.database, cx.profile.grammar())
         .ok()??;
-    matches!(target.verb, "insert" | "update" | "merge")
-        .then(|| (target.verb, cx.snapshot.tables[target.table].table_stat().qualified().to_ascii_lowercase()))
+    matches!(target.verb, "insert" | "update" | "merge").then_some(target)
 }
 
-/// Native plans and SQL identify a query's one write target. The lower join sees only this proof.
-struct WriteProof {
-    verb: &'static str,
-    table: String,
-}
-
-fn write_proofs<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
-    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
+fn write_proofs<'a, F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
+    cx: &RefineContext<'a, F, P, C, V, W, Tb>,
     findings: &[F],
-) -> BTreeMap<String, WriteProof> {
+) -> HashMap<&'a str, WriteTarget> {
     findings
         .iter()
         .filter(|finding| finding.facts().refine_role == Some(FindingRole::LogVolume))
         .filter_map(|finding| {
             let queries = cx.snapshot.complete_queries(finding)?;
             let [query] = queries.as_slice() else { return None };
-            let (verb, table) = written_table(cx, query)?;
-            Some((query.id.clone(), WriteProof { verb, table }))
+            Some((query.id.as_str(), written_table(cx, query)?))
         })
         .collect()
+}
+
+fn position_on(findings: &[impl RefinableFinding], cause: FindingCause, table: &impl RefineTable) -> Option<usize> {
+    let identity = table.identity();
+    let mut positions = findings.iter().enumerate().filter_map(|(i, finding)| {
+        (finding.facts().cause == Some(cause) && table_subject(finding) == Some(identity)).then_some(i)
+    });
+    let position = positions.next()?;
+    positions.next().is_none().then_some(position)
 }
 
 fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     policy: Policy,
     cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &[F],
-    writes: &BTreeMap<String, WriteProof>,
+    writes: &HashMap<&str, WriteTarget>,
 ) -> Option<Decision> {
     let tables = cx.snapshot.tables;
     for (from, f_entry) in findings.iter().enumerate() {
         let f_facts = f_entry.facts();
-        let table = finding_table(f_entry);
         let (into, evidence) = match policy {
             Policy::DeadRows if f_facts.refine_role == Some(FindingRole::TableBloat) => {
                 let Some(bloat) = &f_facts.bloat else { continue };
-                if !tables
-                    .iter()
-                    .map(RefineTable::table_stat)
-                    .find(|t| t.qualified().eq_ignore_ascii_case(&table))
-                    .and_then(|table| dead_share(table.dead_rows, table.rows))
+                let Some(table) = cx.observed_table(f_entry) else { continue };
+                let observed = tables[table].table_stat();
+                if !dead_share(observed.dead_rows, observed.rows)
                     .is_some_and(|dead| dead >= bloat.share * cx.host.dead_explains_bloat)
                 {
                     continue;
                 }
-                let Some(into) = position_on(findings, FindingCause::DeadRows, &table) else { continue };
-                (into, Evidence::Bloat(bloat.clone()))
+                let Some(into) = position_on(findings, FindingCause::DeadRows, &tables[table]) else { continue };
+                (into, Evidence::Bloat { bloat: bloat.clone(), table })
             }
             Policy::ColdUpdates | Policy::LargeValues if f_facts.refine_role == Some(FindingRole::LogVolume) => {
                 let Some(linked) = cx.snapshot.complete_queries(f_entry) else { continue };
                 let [q] = linked.as_slice() else { continue };
-                let Some(WriteProof { verb, table }) = writes.get(&q.id) else { continue };
+                let Some(&WriteTarget { verb, table }) = writes.get(q.id.as_str()) else { continue };
+                let observed = &tables[table];
                 let Some(log) = f_facts.log_write.clone() else { continue };
                 if matches!(policy, Policy::ColdUpdates) {
-                    if *verb != "update" {
+                    if verb != "update" {
                         continue;
                     }
-                    let Some(&cold) = cx.inputs.cold_updates.get(table) else {
+                    let Some((updates, hot)) = observed.table_stat().updates.zip(observed.hot_updates()) else {
                         continue;
                     };
+                    let cold = updates - hot;
                     let Some(rows) = q.rows.filter(|rows| cold > 0.0 && *rows >= 0.5 * cold) else { continue };
-                    let Some(into) = position_on(findings, FindingCause::HotUpdates, table) else { continue };
+                    let Some(into) = position_on(findings, FindingCause::HotUpdates, observed) else { continue };
                     (into, Evidence::Cold { query: q.id.clone(), rows, log, once: ran_once(q) })
                 } else {
                     if !log.per_row.is_some_and(|bytes| bytes >= 8192.0) {
                         continue;
                     }
-                    let Some(into) = position_on(findings, FindingCause::LargeRows, table).filter(|&at| {
+                    let Some(into) = position_on(findings, FindingCause::LargeRows, observed).filter(|&at| {
                         findings[at].facts().large_rows.is_some()
                             && cx.snapshot.complete_queries(&findings[at]).is_some()
                     }) else {
                         continue;
                     };
-                    (into, Evidence::Large)
+                    (into, Evidence::Large { table })
                 }
             }
             _ => continue,
@@ -164,8 +163,8 @@ pub fn apply<
     let s = &cx.snapshot;
     let profile = cx.profile;
     let mut trace = Vec::new();
-    let mut joined = BTreeSet::new();
-    let writes = if matches!(policy, Policy::DeadRows) { BTreeMap::new() } else { write_proofs(cx, findings) };
+    let mut joined = HashMap::new();
+    let writes = if matches!(policy, Policy::DeadRows) { HashMap::new() } else { write_proofs(cx, findings) };
     while let Some(d) = decide(policy, cx, findings, &writes) {
         trace.push(merge::trace(policy.id(), findings, d.from, d.into));
         let a = merge::Absorption::decide(s, findings, d.into, d.from);
@@ -175,10 +174,10 @@ pub fn apply<
         }
         let mut note = None;
         match d.evidence {
-            Evidence::Bloat(bloat) => findings[d.into].finding_mut().caveats.push(t!(
+            Evidence::Bloat { bloat, table } => findings[d.into].finding_mut().caveats.push(t!(
                 "refine.writes.bloat_caveat",
                 bytes = format::bytes(bloat.bytes),
-                table = leaf(&finding_table(&a.source)),
+                table = &s.tables[table].table_stat().name,
                 share = format::percent(bloat.share)
             )),
             Evidence::Cold { query, rows, log, once } => {
@@ -213,12 +212,15 @@ pub fn apply<
                     note = Some(t!("refine.writes.cold_note", bytes = format::bytes(log.bytes)));
                 }
             }
-            Evidence::Large => {
-                joined.insert(findings[d.into].finding().id.clone());
+            Evidence::Large { table } => {
+                joined.insert(table, findings[d.into].finding().id.clone());
             }
         }
         a.render(findings, note);
         a.finish(findings);
+    }
+    if joined.is_empty() {
+        return trace;
     }
     let table_context = TableContext {
         profile,
@@ -228,26 +230,21 @@ pub fn apply<
         taken_at: s.taken_at,
         workload: s.statements.workload,
     };
-    for f_entry in findings.iter_mut().filter(|f| joined.contains(&f.finding().id)) {
+    for f_entry in findings.iter_mut().filter(|f| f.facts().cause == Some(FindingCause::LargeRows)) {
+        let Some(table) = cx.observed_table(f_entry) else { continue };
+        if joined.get(&table) != Some(&f_entry.finding().id) {
+            continue;
+        }
         let listed = s.complete_queries(f_entry).expect("complete merged query evidence");
-        let table_key = finding_table(f_entry);
-        let restated = {
-            let f = f_entry.finding();
-            let facts = f_entry.facts().large_rows.clone().expect("retained large rows facts");
-            let found = s
-                .tables
-                .iter()
-                .find(|t| t.table_stat().qualified().eq_ignore_ascii_case(&f.subject.name))
-                .expect("retained table evidence");
-            restate_large_rows(&table_context, found, facts, listed.clone())
-        };
+        let facts = f_entry.facts().large_rows.clone().expect("retained large rows facts");
+        let restated = restate_large_rows(&table_context, &s.tables[table], facts, listed.clone());
         super::replace_summary_text(f_entry, restated);
         let writers: Vec<_> = listed
             .iter()
             .filter_map(|q| {
-                let (verb, written) = written_table(cx, q)?;
+                let written = written_table(cx, q)?;
                 let bytes = q.costs.as_ref()?.as_ref().log_bytes.filter(|b| *b > 0.0)?;
-                (written == table_key).then_some((*q, verb, bytes))
+                (written.table == table).then_some((*q, written.verb, bytes))
             })
             .collect();
         if let Some(said) = log_of_writers_message(cx, &writers) {

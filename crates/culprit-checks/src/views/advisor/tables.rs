@@ -10,7 +10,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     catalog::TableStat,
-    finding::{FindingRole, SubjectKind},
+    finding::FindingRole,
     format, key,
     reports::advice::{AdviceQuery, TableAdvice, TableAdviceKind},
     t,
@@ -18,7 +18,7 @@ use culprit_model::{
 
 use crate::{
     indexes::{catalog::CatalogReview, scan_heavy::full_scans_measured},
-    refine::{RefinableFinding, RefineTable},
+    refine::{RefinableFinding, RefineTable, table_subject},
     workload_evidence::RecordedStatements,
 };
 
@@ -117,11 +117,9 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable +
     let mut by_table = HashMap::<_, Vec<_>>::new();
     for item in findings {
         let finding = item.finding();
-        if finding.subject.kind == SubjectKind::Table
-            && let Some(role @ (FindingRole::ScanHeavy | FindingRole::HeapTable | FindingRole::OverIndexed)) =
-                item.facts().refine_role
-            && let Some((schema, table)) = crate::table_catalog::table_reference(&item.facts().catalog_refs)
-            && finding.subject.name == format!("{schema}.{table}")
+        if let Some(role @ (FindingRole::ScanHeavy | FindingRole::HeapTable | FindingRole::OverIndexed)) =
+            item.facts().refine_role
+            && let Some((schema, table)) = table_subject(item)
         {
             by_table.entry((schema, table)).or_default().push((role, finding));
         }
