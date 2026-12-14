@@ -5,7 +5,7 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
 use crate::{ResolvedSnapshot, analysis::plan_presentation::PlanInput};
 
-use culprit_checks::heavy_query::{self as portable, HeavyDiagnosis, Observations, RewriteCatalog, StatementPlan};
+use culprit_checks::heavy_query::{HeavyDiagnosis, Observations, RewriteCatalog, StatementPlan};
 use culprit_checks::indexes::AdmittedCatalog;
 use culprit_model::engine_access::{CheckPlans, EngineAccess};
 
@@ -15,7 +15,7 @@ use culprit_model::ReadUnit;
 mod tests;
 
 #[cfg(test)]
-use portable::StatementKind;
+use culprit_checks::heavy_query::{self as portable, StatementKind};
 
 check!(HeavyQueryCheck: culprit_checks::heavy_query::DECLARATION, kit = run);
 

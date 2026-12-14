@@ -11,7 +11,7 @@ use crate::capture_fixtures::{
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity,
     coverage::StateSourceCoverage,
-    identity::NativeIdentity,
+    identity::{NativeIdentity, SharedResourceKind},
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::{ActivityClient, DefinitionPayload},
     time::SourceContinuity,
@@ -70,6 +70,10 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
     }
     let fixture = request_memory_investigation_fixture();
     let mut source = fixture.baseline_source;
+    // The request fixture uses a compute node. This history follows a single SQL Server
+    // instance through activity, cleanup horizons and database file measurements.
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { unreachable!() };
+    member.kind = SharedResourceKind::Instance;
     let (files_source, _) = storage_evidence(StorageCase::FileCensus);
     source.target = files_source.target;
     // A same-route catalog fixture alone has no native database generation. Declare the controlled
