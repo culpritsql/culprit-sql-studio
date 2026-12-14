@@ -355,7 +355,6 @@ pub mod source_id {
         ARCHIVER,
         SUBSCRIPTION_ERRORS,
         STANDBY_CONFLICTS,
-        CHECKSUM_FAILURES,
         REDO_PRESSURE,
         CLUSTER_HEALTH,
         WAL_FILE,
@@ -390,6 +389,7 @@ pub mod source_id {
         CLICKHOUSE_ACTIVITY_MINUTES,
         CLICKHOUSE_DISK_SPACE,
         CLICKHOUSE_PART_MINUTES,
+        CHECKSUM_FAILURES,
     ];
 
     pub use culprit_protocol::scan_sources::ARCHIVE_FRAMEWORK_SOURCES;

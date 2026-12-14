@@ -31,13 +31,18 @@ fn archive_source_declarations_cover_the_historical_list_in_order() {
         culprit_model::plan::digest(historical.join("\n").as_bytes()),
         "0ca3fe3772a2ea37f009ae1ed3f696b7949b10851e4eee82cc43dd96746cb632"
     );
+    let archived = historical.iter().copied().chain([source_id::CHECKSUM_FAILURES]);
     let mut union = BTreeSet::new();
     for owner in culprit_portable_roster::builtin_roster().engines() {
         let sources = culprit_core::native_spec(owner).scan_sources().archive;
         assert!(source_id::ARCHIVE_FRAMEWORK_SOURCES.iter().all(|source| sources.contains(source)));
-        let in_order: Vec<_> = historical.iter().copied().filter(|id| sources.contains(id)).collect();
+        assert_eq!(
+            sources.contains(&source_id::CHECKSUM_FAILURES),
+            owner.id() == culprit_portable_roster::engine_ids::POSTGRES
+        );
+        let in_order: Vec<_> = archived.clone().filter(|id| sources.contains(id)).collect();
         assert_eq!(sources, in_order, "{owner:?}");
         union.extend(sources.iter().copied());
     }
-    assert_eq!(union, historical.iter().copied().collect());
+    assert_eq!(union, archived.collect());
 }
