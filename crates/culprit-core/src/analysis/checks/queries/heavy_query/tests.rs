@@ -3947,6 +3947,23 @@ description: Single queries that take a large share of database time, with what 
 ];
 
 #[test]
+fn a_statistics_refresh_label_requires_the_statement_owners_maintenance_rule() {
+    use culprit_check_kit::statement_handle::Handle;
+
+    for (snapshot, refresh) in [(mssql_demo(), true), (postgres_demo(), false)] {
+        let mut query = snapshot.queries()[0].clone();
+        query.text = "UPDATE STATISTICS dbo.orders WITH FULLSCAN".into();
+        query.object_name = None;
+        query.resolved_write_target = None;
+        with_context(&snapshot, &query, |context, _, _, statement, proof| {
+            assert_eq!(proof.statistics_maintenance, refresh);
+            let label = (context.handle)(statement);
+            assert_eq!(matches!(label, Handle::StatisticsRefresh(ref name) if name == "orders"), refresh);
+        });
+    }
+}
+
+#[test]
 fn refused_plan_whole_scan_matches_missing_plan() {
     let mut snapshot = postgres_demo();
     snapshot.indexes.push(index(&snapshot, "apps", "idx_apps_owner", &["owner_id"]));

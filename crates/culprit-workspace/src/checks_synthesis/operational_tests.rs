@@ -1253,6 +1253,100 @@ fn retained_backup_age_links_only_the_latest_eligible_full_backup() {
     }
 }
 
+fn overdue_properties(database: &str) -> DatabasePropertiesObservation {
+    DatabasePropertiesObservation {
+        database: database.into(),
+        native_database_id: "7".into(),
+        catalog_database_id: "7".into(),
+        catalog_created_without_offset: Some("2019-01-01T00:00:00".into()),
+        local_replica_role: Some(MssqlDatabaseReplicaRole::NotInAvailabilityGroup {
+            observed_at: "2020-01-01T12:00:00Z".into(),
+        }),
+        observed_at: "2020-01-01T12:00:00Z".into(),
+        catalog_state: DatabasePropertyCode { code: Some(0), description: Some("ONLINE".into()) },
+        user_access: DatabasePropertyCode { code: Some(0), description: Some("MULTI_USER".into()) },
+        updateability: Some("READ_WRITE".into()),
+        catalog_read_only: Some(false),
+        in_standby: Some(false),
+        collation: None,
+        compatibility_level: Some(160),
+        snapshot_isolation: DatabasePropertyCode { code: None, description: None },
+        read_committed_snapshot: None,
+        auto_shrink: None,
+        auto_create_statistics: None,
+        auto_update_statistics: None,
+        auto_update_statistics_async: None,
+        forced_parameterization: None,
+        query_store_enabled: None,
+        broker_enabled: None,
+        page_verify: DatabasePropertyCode { code: Some(2), description: Some("CHECKSUM".into()) },
+        recovery_model: DatabasePropertyCode { code: Some(1), description: Some("FULL".into()) },
+        delayed_durability: DatabasePropertyCode { code: None, description: None },
+        containment: DatabasePropertyCode { code: None, description: None },
+        encrypted: None,
+        ledger_enabled: None,
+        change_feed_enabled: None,
+        published: None,
+        subscribed: None,
+        merge_published: None,
+        distributor: None,
+        accelerated_recovery_enabled: None,
+        last_good_checkdb_without_offset: Some("2019-11-15T00:00:00".into()),
+        target_recovery_time_seconds: Some(60),
+    }
+}
+
+#[tokio::test]
+async fn retained_checkdb_age_requires_complete_writable_instance_scope() {
+    let mut unexpected = Vec::new();
+    for case in ["instance", "hyperscale-node", "partial", "unidentified", "unknown-writeability", "unknown-role"] {
+        let complete = !matches!(case, "partial" | "unidentified");
+        let mut source = mssql_database_base(
+            SnapshotDataset::Operational,
+            vec![StateSourceCoverage::observed(DATABASE_PROPERTIES_SOURCE.into(), 1, complete)],
+            1,
+        );
+        let mut point = overdue_properties(&source.target.database().unwrap().database);
+        let SourcePartition::InstanceLocal { member, .. } = &mut source.partition else { panic!() };
+        match case {
+            "hyperscale-node" => {
+                let owner = member.as_mut().unwrap();
+                owner.kind = SharedResourceKind::Node;
+                owner.namespace = NativeIdentity::new("logical").qualified("kind", "azure-sql-logical-database");
+                owner.native = NativeIdentity::new("replica").qualified("kind", "azure-sql-hyperscale-replica");
+                point.local_replica_role = None;
+            }
+            "unidentified" => *member = None,
+            "unknown-writeability" => point.updateability = None,
+            "unknown-role" => point.local_replica_role = None,
+            "instance" | "partial" => (),
+            _ => unreachable!(),
+        }
+        let row = TelemetryRecord::Operational(culprit_core::Observation::sample(
+            DATABASE_PROPERTIES_SOURCE,
+            point.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::DatabaseProperties(Box::new(point)),
+            )),
+        ));
+        assert!(source.partition_is_consistent());
+        let capture = seal_operational(source, vec![row]).await;
+        let result = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+        result.validate().unwrap();
+        let finding = result
+            .findings
+            .iter()
+            .find(|row| row.finding.facts.cause == Some(culprit_model::finding::FindingCause::IntegrityCheckAge));
+        if case == "instance" {
+            let selected = finding.expect("qualified SQL Server instance");
+            assert_eq!(selected.inputs, [capture.verified_original().unwrap().reference(0).unwrap()]);
+        } else if finding.is_some() {
+            unexpected.push(case);
+        }
+    }
+    assert!(unexpected.is_empty(), "without authority for integrity advice: {unexpected:?}");
+}
+
 #[tokio::test]
 async fn backup_history_and_database_properties_captures_synthesize_posture_findings_while_withholding_hyperscale_and_azure_checkdb()
  {
@@ -1329,46 +1423,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
 
     // 3. Overdue DBCC CHECKDB on local SQL Server Operational capture synthesizes `integrity-check-overdue`,
     //    whereas Azure SQL Database (`SourcePartition::Target`) skips it.
-    let props_obs = DatabasePropertiesObservation {
-        database: "AppDb".into(),
-        native_database_id: "7".into(),
-        catalog_database_id: "7".into(),
-        catalog_created_without_offset: Some("2019-01-01T00:00:00".into()),
-        local_replica_role: Some(MssqlDatabaseReplicaRole::NotInAvailabilityGroup {
-            observed_at: "2020-01-01T12:00:00Z".into(),
-        }),
-        observed_at: "2020-01-01T12:00:00Z".into(),
-        catalog_state: DatabasePropertyCode { code: Some(0), description: Some("ONLINE".into()) },
-        user_access: DatabasePropertyCode { code: Some(0), description: Some("MULTI_USER".into()) },
-        updateability: Some("READ_WRITE".into()),
-        catalog_read_only: Some(false),
-        in_standby: Some(false),
-        collation: None,
-        compatibility_level: Some(160),
-        snapshot_isolation: DatabasePropertyCode { code: None, description: None },
-        read_committed_snapshot: None,
-        auto_shrink: None,
-        auto_create_statistics: None,
-        auto_update_statistics: None,
-        auto_update_statistics_async: None,
-        forced_parameterization: None,
-        query_store_enabled: None,
-        broker_enabled: None,
-        page_verify: DatabasePropertyCode { code: Some(2), description: Some("CHECKSUM".into()) },
-        recovery_model: DatabasePropertyCode { code: Some(1), description: Some("FULL".into()) },
-        delayed_durability: DatabasePropertyCode { code: None, description: None },
-        containment: DatabasePropertyCode { code: None, description: None },
-        encrypted: None,
-        ledger_enabled: None,
-        change_feed_enabled: None,
-        published: None,
-        subscribed: None,
-        merge_published: None,
-        distributor: None,
-        accelerated_recovery_enabled: None,
-        last_good_checkdb_without_offset: Some("2019-11-15T00:00:00".into()),
-        target_recovery_time_seconds: Some(60),
-    };
+    let props_obs = overdue_properties("AppDb");
     let local_source = mssql_database_base(
         SnapshotDataset::Operational,
         vec![StateSourceCoverage::collected(DATABASE_PROPERTIES_SOURCE.into(), 1)],
