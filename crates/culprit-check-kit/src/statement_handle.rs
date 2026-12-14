@@ -249,6 +249,48 @@ pub fn check_query_plan_view<'a, F: NativePlanFacts, C, V, W>(
     plans?.plan_view(q.plan.as_ref()?).ok().flatten()
 }
 
+/// An admitted pasted plan supplies its own SQL dialect and monitoring rules.
+/// Missing and refused plans both leave only the workload owner's text evidence.
+pub struct ApplicationPlan<'a, F: NativePlanFacts> {
+    pub view: Option<PlanView<'a, F>>,
+    pub grammar: &'static GrammarProfile,
+}
+
+impl<'a, F: NativePlanFacts> ApplicationPlan<'a, F> {
+    pub fn for_query<C, V, W>(
+        query: &'a QueryStat<PlanWire<F>, C, V, W>,
+        owner: &Profile,
+        plans: Option<CheckPlans<'_>>,
+    ) -> Option<Self> {
+        let view = check_query_plan_view(query, plans);
+        let grammar = match view {
+            Some(plan) if !plan.policy().is_monitoring_text(&query.text) => plan.policy().grammar(),
+            None if !owner.is_monitoring_text(&query.text) => owner.grammar(),
+            _ => return None,
+        };
+        Some(Self { view, grammar })
+    }
+
+    pub fn portable(&self) -> Option<&'a culprit_model::plan::PortablePlan> {
+        self.view.map(|view| view.wire().portable())
+    }
+}
+
+/// Pair the entire native acquisition before an engine consumes the first
+/// statement. Filtering preserves positions in the original workload.
+pub fn application_plan_rows<'a, F: NativePlanFacts, C, V, W>(
+    base: &'a culprit_model::SnapshotBase,
+    originals: &'a [QueryStat<PlanWire<F>, C, V, W>],
+    plans: CheckPlans<'_>,
+) -> culprit_model::Result<impl Iterator<Item = (usize, &'a QueryStat, ApplicationPlan<'a, F>)>> {
+    verify_plan_rows(base, originals)?;
+    let owner = plans.roster().require(&base.fields().server.engine)?.spec();
+    Ok(base.queries().iter().zip(originals).enumerate().filter_map(move |(position, (query, original))| {
+        let plan = ApplicationPlan::for_query(original, owner, Some(plans))?;
+        Some((position, query, plan))
+    }))
+}
+
 /// A captured modification must identify the same destination throughout the plan. If it has
 /// none, admit the statement's resolved target through exactly the same catalog lookup.
 pub fn write_destination<T: Eq>(

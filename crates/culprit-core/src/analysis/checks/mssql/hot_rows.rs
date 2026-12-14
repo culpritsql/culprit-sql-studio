@@ -1,16 +1,14 @@
 //! Qualify index counter deltas and statement links for the SQL Server owner.
 
 use culprit_model::{
-    engine_access::EngineAccess,
     finding::{Category, CheckInfo},
     t,
 };
 
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::check_queries_touching;
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::{Contributed, Scan};
-use culprit_mssql::catalog::index_operations::contention::history::IndexPopulation;
+use culprit_mssql::catalog::index_operations::contention::{history::IndexPopulation, workload::IndexWorkload};
 use culprit_mssql::hot_rows::{ContentionRead, HotRowsDiagnosis};
 
 const ID: &str = "hot-rows";
@@ -32,37 +30,30 @@ check!(
     evidence = &[Evidence::Source(crate::source_id::INDEX_CONTENTION)],
 );
 
-fn contention(
-    snapshot: &Snapshot,
-    counters: &IndexPopulation<'_>,
-    access: EngineAccess,
-    plans: culprit_model::engine_access::CheckPlans<'_>,
-) -> ContentionRead {
+fn contention(snapshot: &Snapshot, counters: &IndexPopulation<'_>, workload: &IndexWorkload<'_>) -> ContentionRead {
     ContentionRead::observe(
         counters,
         snapshot.contention_before.as_ref(),
         snapshot.options.as_ref().map(|o| o.window_in_minutes()),
-        |schema, table| {
-            check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans))
-                .map(|row| (row.query.id.as_str(), row.query.observed_wait_ms(culprit_model::waits::WaitClass::Lock)))
-        },
+        workload,
     )
 }
 
 pub(crate) fn bind(
     source: crate::ResolvedSnapshot<'_>,
-    base: &culprit_model::SnapshotBase,
+    workload: &IndexWorkload<'_>,
     counters: &IndexPopulation<'_>,
 ) -> HotRowsDiagnosis {
     HotRowsDiagnosis::bind(Contributed::new(
-        crate::analysis::portable::scan_origin(source, base),
-        contention(source.wire(), counters, source.access(), source.plans()),
+        crate::analysis::portable::scan_origin(source, workload.base()),
+        contention(source.wire(), counters, workload),
     ))
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     let counters = source.wire().index_counters();
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base(), &counters))
+    let workload = super::index_workload(source.wire(), scan.base(), source.plans())?;
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, &workload, &counters))
 }
 
 #[cfg(test)]
@@ -118,11 +109,15 @@ fn refused_plan_table_links_match_missing_plan() {
     });
     let id = query.id.clone();
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let access = EngineAccess::admitted(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap());
     let plans = crate::CheckEngines::Admitted(&roster).plans();
-    let foreign = contention(&snapshot, &snapshot.index_counters(), access, plans);
+    let read = |snapshot: &Snapshot| {
+        let paired = snapshot.checked_pair().unwrap();
+        let workload = super::index_workload(snapshot, paired.base(), plans).unwrap();
+        contention(snapshot, &snapshot.index_counters(), &workload)
+    };
+    let foreign = read(&snapshot);
     snapshot.workload.as_mut().unwrap().queries[0].plan = None;
-    let absent = contention(&snapshot, &snapshot.index_counters(), access, plans);
+    let absent = read(&snapshot);
     assert_eq!(
         foreign.statements.iter().map(|row| &row.id).collect::<Vec<_>>(),
         absent.statements.iter().map(|row| &row.id).collect::<Vec<_>>()

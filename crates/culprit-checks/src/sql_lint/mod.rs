@@ -9,6 +9,7 @@ mod alter_table;
 mod index_ddl;
 #[cfg(test)]
 mod tests;
+pub mod workload;
 
 use std::any::Any;
 use std::cell::OnceCell;

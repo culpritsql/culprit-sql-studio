@@ -3,7 +3,10 @@
 use std::{collections::BTreeMap, sync::LazyLock};
 
 use super::pressure_checks as kit;
-use crate::catalog::index_operations::contention::history::{ContentionBaseline, IndexPopulation};
+use crate::catalog::index_operations::contention::{
+    history::{ContentionBaseline, IndexPopulation},
+    workload::IndexWorkload,
+};
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement,
     query_health::per_execution, workload_finding::total_wait,
@@ -36,11 +39,11 @@ pub struct ContentionRead {
 }
 
 impl ContentionRead {
-    pub fn observe<'a, I: Iterator<Item = (&'a str, Option<f64>)>>(
+    pub fn observe(
         current: &IndexPopulation<'_>,
         earlier: Option<&ContentionBaseline>,
         minutes: Option<u32>,
-        statements: impl Fn(&str, &str) -> I,
+        workload: &IndexWorkload<'_>,
     ) -> Self {
         let mut tables = std::collections::BTreeSet::new();
         let indexes = current
@@ -62,11 +65,16 @@ impl ContentionRead {
         let statements = tables
             .into_iter()
             .flat_map(|(schema, table)| {
-                statements(schema, table).filter_map(move |(id, wait_ms)| {
+                let target = workload.target(schema, table);
+                workload.statements.iter().filter_map(move |row| {
+                    if !row.touches(&target) {
+                        return None;
+                    }
+                    let wait_ms = row.query.observed_wait_ms(culprit_model::waits::WaitClass::Lock);
                     Some(LockedStatement {
                         schema: schema.to_owned(),
                         table: table.to_owned(),
-                        id: id.to_owned(),
+                        id: row.query.id.clone(),
                         wait_ms: wait_ms.filter(|ms| *ms > 0.0)?,
                     })
                 })

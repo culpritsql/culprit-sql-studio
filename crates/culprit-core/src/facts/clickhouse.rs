@@ -193,6 +193,30 @@ pub fn investigation_focus(selection: &CollectionSelection) -> Option<&ClickHous
     }
 }
 
+pub fn bind_focused_activity(
+    frame: culprit_clickhouse_knowledge::reads::ActivityFrame,
+    focus: &ActivityRequestFocus,
+) -> culprit_model::Result<crate::read_adapter::FrozenObservation> {
+    use culprit_model::error_detail::CollectionStop;
+    if !focus.matches_original_scope(frame.context()) {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    let read = frame.focused(&focus.original.key, &focus.statement_identity)?;
+    let snapshot = CurrentRequestWorkSnapshot::from_read(
+        CurrentRequestWorkProfile::ClickHouseProcess,
+        read,
+        Some(Box::new(focus.clone())),
+        |sample, source| {
+            let (native, key, fact) = sample.into_parts();
+            if native != source.as_str() {
+                return Err(CollectionStop::InvalidPage.error());
+            }
+            Ok(Observation::engine_sample(source, key, fact.into()))
+        },
+    )?;
+    Ok(crate::read_adapter::FrozenObservation::current_work(snapshot))
+}
+
 pub fn operational_observation(
     snapshot: StateSnapshotDescription,
     focus: Option<&ClickHouseInvestigation>,

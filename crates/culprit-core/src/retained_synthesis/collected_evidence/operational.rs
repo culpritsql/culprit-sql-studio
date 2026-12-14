@@ -163,7 +163,7 @@ fn populate_deadlocks(
 ) -> Result<()> {
     let history = crate::deadlock::retained(original.source(), engine.owner())?;
     let events = original.records().iter().map(|row| match &row.row().record {
-        TelemetryRecord::Deadlock(event) => Ok(event),
+        TelemetryRecord::Deadlock(event) => Ok((row.row_ordinal(), event)),
         _ => Err(locate_error!(invalid())),
     });
     let complete = original.is_read_complete();

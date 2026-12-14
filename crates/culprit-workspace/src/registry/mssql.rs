@@ -26,6 +26,7 @@ use culprit_core::{
     ChangeEvent, LiveState, LockWait, PopulationAcquisition, Provider, ProviderReads, QueryProgress, ServerStatement,
     SnapshotAcquisition, TelemetryProvider, WaitSample,
     facts::mssql::bind_plan,
+    read_adapter::bind_profiled_source,
     telemetry::{
         CollectionRequest, FocusedRecipeKind, RecipeSelector, RetainedActualPlan, SourceProfileAdmission,
         TelemetryCollection, TelemetrySource,
@@ -147,15 +148,11 @@ impl MssqlBinding {
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {
-        use culprit_core::read_adapter::GuardedTelemetrySource;
         let guard = builtin_guard(request, admission)?;
         let focus = culprit_core::facts::mssql::cache_entry_focus(request)?.clone();
         let reader = self.0.open_cache_entry(focus, &request.budget, guard.clone())?;
         let source = culprit_core::facts::mssql::bind_cache_entry_capture(reader, request)?;
-        match guard {
-            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
-            None => Ok(Box::new(source)),
-        }
+        Ok(bind_profiled_source(source, guard))
     }
 
     fn page_writers_source(
@@ -163,18 +160,12 @@ impl MssqlBinding {
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {
-        use culprit_core::{
-            facts::mssql::{bind_writer_capture, writer_request, writer_wire_size},
-            read_adapter::GuardedTelemetrySource,
-        };
+        use culprit_core::facts::mssql::{bind_writer_capture, writer_request, writer_wire_size};
         let guard = builtin_guard(request, admission)?;
         let lookup = writer_request(request)?;
         let reader = self.0.open_page_writers(lookup, &request.budget, writer_wire_size, guard.clone())?;
         let source = bind_writer_capture(reader, request)?;
-        match guard {
-            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
-            None => Ok(Box::new(source)),
-        }
+        Ok(bind_profiled_source(source, guard))
     }
 
     fn page_holders_source(
@@ -182,18 +173,12 @@ impl MssqlBinding {
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {
-        use culprit_core::{
-            facts::mssql::{bind_holder_capture, holder_request, holder_wire_size},
-            read_adapter::GuardedTelemetrySource,
-        };
+        use culprit_core::facts::mssql::{bind_holder_capture, holder_request, holder_wire_size};
         let guard = builtin_guard(request, admission)?;
         let lookup = holder_request(request)?;
         let reader = self.0.open_page_holders(lookup, &request.budget, holder_wire_size, guard.clone())?;
         let source = bind_holder_capture(reader, request)?;
-        match guard {
-            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
-            None => Ok(Box::new(source)),
-        }
+        Ok(bind_profiled_source(source, guard))
     }
 
     fn page_population_source(
@@ -201,15 +186,11 @@ impl MssqlBinding {
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {
-        use culprit_core::read_adapter::GuardedTelemetrySource;
         let population = culprit_core::facts::mssql::page_population_request(request)?;
         let guard = builtin_guard(request, admission)?;
         let reader = self.0.open_page_population(population, &request.budget, guard.clone())?;
         let source = culprit_core::facts::mssql::bind_page_population_capture(reader, request)?;
-        match guard {
-            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
-            None => Ok(Box::new(source)),
-        }
+        Ok(bind_profiled_source(source, guard))
     }
 
     fn task_space_source(
@@ -217,15 +198,11 @@ impl MssqlBinding {
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {
-        use culprit_core::read_adapter::GuardedTelemetrySource;
         let guard = builtin_guard(request, admission)?;
         let scope = culprit_core::facts::mssql::task_space_request(request)?;
         let reader = self.0.open_task_space(scope, &request.budget, guard.clone())?;
         let source = culprit_core::facts::mssql::bind_task_space_capture(reader, request)?;
-        match guard {
-            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
-            None => Ok(Box::new(source)),
-        }
+        Ok(bind_profiled_source(source, guard))
     }
 
     fn worker_source(
@@ -233,15 +210,11 @@ impl MssqlBinding {
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {
-        use culprit_core::read_adapter::GuardedTelemetrySource;
         let guard = builtin_guard(request, admission)?;
         let expected = culprit_core::facts::mssql::worker_request(request)?;
         let reader = self.0.open_worker(expected, &request.budget, guard.clone())?;
         let source = culprit_core::facts::mssql::bind_worker_capture(reader, request)?;
-        match guard {
-            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
-            None => Ok(Box::new(source)),
-        }
+        Ok(bind_profiled_source(source, guard))
     }
 
     fn readable_secondary_source(
@@ -249,18 +222,12 @@ impl MssqlBinding {
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {
-        use culprit_core::{
-            facts::mssql::{bind_recovery_capture, recovery_request},
-            read_adapter::GuardedTelemetrySource,
-        };
+        use culprit_core::facts::mssql::{bind_recovery_capture, recovery_request};
         let (origin, scope) = recovery_request(request)?;
         let guard = builtin_guard(request, admission)?;
         let reader = self.0.open_recovery(origin, scope, &request.budget, guard.clone())?;
         let source = bind_recovery_capture(reader, request)?;
-        match guard {
-            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
-            None => Ok(Box::new(source)),
-        }
+        Ok(bind_profiled_source(source, guard))
     }
 
     fn execution_profile_source(
@@ -268,18 +235,12 @@ impl MssqlBinding {
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {
-        use culprit_core::{
-            facts::mssql::{bind_execution_capture, execution_profile_request},
-            read_adapter::GuardedTelemetrySource,
-        };
+        use culprit_core::facts::mssql::{bind_execution_capture, execution_profile_request};
         let guard = builtin_guard(request, admission)?;
         let focus = execution_profile_request(request)?;
         let reader = self.0.open_execution_profile(focus, &request.budget, guard.clone())?;
         let source = bind_execution_capture(reader, request)?;
-        match guard {
-            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
-            None => Ok(Box::new(source)),
-        }
+        Ok(bind_profiled_source(source, guard))
     }
 
     fn current_work_source(
@@ -287,18 +248,12 @@ impl MssqlBinding {
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {
-        use culprit_core::{
-            facts::mssql::{bind_current_work_capture, current_work_request},
-            read_adapter::GuardedTelemetrySource,
-        };
+        use culprit_core::facts::mssql::{bind_current_work_capture, current_work_request};
         let guard = builtin_guard(request, admission)?;
         let origin = current_work_request(request)?;
         let reader = self.0.open_current_work(origin, &request.budget, guard.clone())?;
         let source = bind_current_work_capture(reader, request)?;
-        match guard {
-            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
-            None => Ok(Box::new(source)),
-        }
+        Ok(bind_profiled_source(source, guard))
     }
 
     fn compiler_source(
@@ -306,15 +261,11 @@ impl MssqlBinding {
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {
-        use culprit_core::read_adapter::GuardedTelemetrySource;
         let guard = builtin_guard(request, admission)?;
         let lookup = culprit_core::facts::mssql::compiler_request(request)?;
         let reader = self.0.open_compiler(lookup, &request.budget, guard.clone())?;
         let source = culprit_core::facts::mssql::bind_compiler_capture(reader, request)?;
-        match guard {
-            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
-            None => Ok(Box::new(source)),
-        }
+        Ok(bind_profiled_source(source, guard))
     }
 
     fn request_memory_source(
@@ -322,15 +273,11 @@ impl MssqlBinding {
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {
-        use culprit_core::read_adapter::GuardedTelemetrySource;
         let guard = builtin_guard(request, admission)?;
         let lookup = culprit_core::facts::mssql::grant_request(request)?;
         let reader = self.0.open_request_memory(lookup, &request.budget, guard.clone())?;
         let source = culprit_core::facts::mssql::bind_grant_capture(reader, request)?;
-        match guard {
-            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
-            None => Ok(Box::new(source)),
-        }
+        Ok(bind_profiled_source(source, guard))
     }
 
     fn blocking_source(

@@ -1,18 +1,15 @@
 //! Bind measured lock counters and admitted statement candidates to SQL Server's escalation diagnosis.
 
 use culprit_model::{
-    engine_access::EngineAccess,
     finding::{Category, CheckInfo},
     t,
 };
-use culprit_portable_roster::BuiltinPlanExt;
 
+use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::{check_monitoring_query, check_queries_touching, check_query_plan};
-use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::{Contributed, Scan};
-use culprit_mssql::catalog::index_operations::contention::history::IndexPopulation;
-use culprit_mssql::lock_escalations::{self as owner, EscalationRead, LockEscalationsDiagnosis};
+use culprit_mssql::catalog::index_operations::contention::{history::IndexPopulation, workload::IndexWorkload};
+use culprit_mssql::lock_escalations::{EscalationRead, LockEscalationsDiagnosis};
 
 const ID: &str = "lock-escalations";
 
@@ -33,55 +30,29 @@ check!(
     evidence = &[Evidence::Source(crate::source_id::INDEX_CONTENTION)],
 );
 
-fn read_candidates(
-    snapshot: &Snapshot,
-    access: EngineAccess,
-    plans: culprit_model::engine_access::CheckPlans<'_>,
-    schema: &str,
-    table: &str,
-) -> Vec<(usize, Option<owner::ReadLockEvidence>)> {
-    let target = crate::analysis::support::table_target(snapshot, schema, table);
-    check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans))
-        .filter(|row| {
-            !check_monitoring_query(row.query, row.plan, access.profile())
-                && culprit_model::sql::read_destination_for_grammar(&row.query.text, access.profile().grammar())
-                    .is_some()
-        })
-        .map(|row| {
-            let plan = row.plan.and_then(|input| {
-                let wire = input.wire();
-                Some((wire.portable(), wire.mssql_facts()?))
-            });
-            (row.position, owner::read_lock_evidence(&target, &row.query.text, plan))
-        })
-        .collect()
-}
-
 pub(crate) fn bind(
     source: crate::ResolvedSnapshot<'_>,
-    scan: &Scan<'_>,
+    workload: &IndexWorkload<'_>,
     counters: &IndexPopulation<'_>,
 ) -> LockEscalationsDiagnosis {
     let snapshot = source.wire();
-    let plans = source.plans();
     let evidence = EscalationRead::observe(
-        scan,
         counters,
         snapshot.escalations_before.as_ref(),
         snapshot.options.as_ref().map(|options| options.window_in_minutes()),
-        |position| check_query_plan(snapshot.queries().get(position)?, Some(plans)).map(|view| view.wire().portable()),
-        |schema, table| read_candidates(snapshot, source.access(), plans, schema, table),
+        workload,
         |fk| crate::analysis::indexes::fk_is_indexed(snapshot, fk),
     );
     LockEscalationsDiagnosis::bind(Contributed::new(
-        crate::analysis::portable::scan_origin(source, scan.base()),
+        crate::analysis::portable::scan_origin(source, workload.base()),
         evidence,
     ))
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     let counters = source.wire().index_counters();
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan, &counters))
+    let workload = super::index_workload(source.wire(), scan.base(), source.plans())?;
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, &workload, &counters))
 }
 
 #[cfg(test)]
@@ -139,7 +110,16 @@ mod unindexed_fk_escalation_tests {
 
 #[cfg(test)]
 mod read_lock_tests {
-    use super::{EngineAccess, owner::ReadLockEvidence, read_candidates};
+    use culprit_mssql::lock_escalations::ReadLockEvidence;
+
+    fn read_candidates(
+        snapshot: &Snapshot,
+        plans: culprit_model::CheckPlans<'_>,
+    ) -> Vec<(usize, Option<ReadLockEvidence>)> {
+        let paired = snapshot.checked_pair().unwrap();
+        let workload = super::super::index_workload(snapshot, paired.base(), plans).unwrap();
+        workload.read_candidates("shop", "orders")
+    }
     use crate::SnapshotDraft as Snapshot;
 
     #[test]
@@ -148,7 +128,6 @@ mod read_lock_tests {
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
                 .unwrap();
         let roster = culprit_portable_roster::builtin_roster();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
         let plans = crate::CheckEngines::Admitted(&roster).plans();
         let queries = &mut snapshot.workload.as_mut().unwrap().queries;
         queries.truncate(1);
@@ -197,7 +176,7 @@ mod read_lock_tests {
                 assert!(facts.is_empty());
             }
             snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
-            let rows = read_candidates(&snapshot, EngineAccess::admitted(owner), plans, "shop", "orders");
+            let rows = read_candidates(&snapshot, plans);
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].1 == Some(ReadLockEvidence::Prefetch), expected, "{flag} {note} {lookup}");
             for versioned in [None, Some(false), Some(true)] {
@@ -216,7 +195,6 @@ mod read_lock_tests {
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
                 .unwrap();
         let roster = culprit_portable_roster::builtin_roster();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
         let plans = crate::CheckEngines::Admitted(&roster).plans();
         let queries = &mut snapshot.workload.as_mut().unwrap().queries;
         let mut query = queries[0].clone();
@@ -238,7 +216,7 @@ mod read_lock_tests {
             query.text = text.to_owned();
             queries.push(query.clone());
         }
-        let candidates = read_candidates(&snapshot, EngineAccess::admitted(owner), plans, "shop", "orders");
+        let candidates = read_candidates(&snapshot, plans);
         let positions = candidates.iter().map(|(position, _)| *position).collect::<Vec<_>>();
         assert_eq!(positions, (1..statements.len()).collect::<Vec<_>>());
         for (position, proof) in candidates {

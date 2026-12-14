@@ -18,6 +18,21 @@ pub(crate) mod sync_stats_refresh;
 pub(crate) mod tier_limit;
 pub(crate) mod tuning_advice;
 
+/// Read contention and escalation links from one admitted workload.
+pub(crate) fn index_workload<'a>(
+    snapshot: &'a crate::SnapshotDraft,
+    base: &'a culprit_model::SnapshotBase,
+    plans: culprit_model::CheckPlans<'_>,
+) -> culprit_model::Result<culprit_mssql::catalog::index_operations::contention::workload::IndexWorkload<'a>> {
+    use culprit_portable_roster::BuiltinPlanExt;
+    culprit_mssql::catalog::index_operations::contention::workload::IndexWorkload::observe(
+        base,
+        snapshot.queries(),
+        plans,
+        |wire| wire.mssql_facts(),
+    )
+}
+
 /// Both optimizer roles use the same admitted positions and native parent evidence.
 pub(crate) fn optimizer_inputs<'a>(
     source: crate::ResolvedSnapshot<'a>,

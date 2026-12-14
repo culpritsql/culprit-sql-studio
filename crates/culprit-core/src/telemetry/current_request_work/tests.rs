@@ -468,6 +468,57 @@ pub(in crate::telemetry) fn focused_snapshot_request_fixture() -> (CollectionDes
 }
 
 #[test]
+fn the_current_work_receipt_and_wire_rows_keep_the_original_request_and_population() {
+    use crate::read_adapter::FrozenObservation;
+    use culprit_protocol::request_work::FocusedRequestRead;
+    let mut original = snapshot();
+    original.result.focus = Some(Box::new(focus(&original, original.context.partition.clone())));
+    original.result.binding = FocusedRequestBinding::Matched;
+    assert!(original.is_valid());
+    let mut read = FocusedRequestRead {
+        context: original.context.clone(),
+        coverage: original.coverage.clone(),
+        outcome: original.result.outcome(),
+        observations: vec![mysql_point()],
+    };
+    let bind = |read| {
+        CurrentRequestWorkSnapshot::from_read(
+            original.profile,
+            read,
+            original.result.focus.clone(),
+            bind_mysql_request_work,
+        )
+    };
+    let snapshot = bind(read.clone()).unwrap();
+    assert_eq!(snapshot, original);
+    let frame = FrozenObservation::current_work(snapshot);
+    assert_eq!(serde_json::to_vec(&frame.description).unwrap(), serde_json::to_vec(&source(&original)).unwrap());
+    assert_eq!(frame.records, vec![TelemetryRecord::Operational(original.observations[0].clone())]);
+
+    read.coverage.records = 0;
+    assert!(bind(read.clone()).is_err());
+    read.coverage = original.coverage.clone();
+    read.observations.clear();
+    assert!(bind(read).is_err());
+}
+
+#[test]
+fn the_database_request_focus_belongs_to_one_dataset_and_partition() {
+    let (_, request) = focused_snapshot_request_fixture();
+    let dataset = SnapshotDataset::CurrentRequestWork;
+    let selected = &request.selection;
+    let original = selected.database_request_focus(dataset).unwrap();
+    assert_eq!(selected.focus(), Some(original));
+    assert!(selected.database_request_focus(SnapshotDataset::MaintenanceProgress).is_none());
+    let shared = CollectionSelection::shared_request_snapshot(dataset, original.clone(), original.partition.clone());
+    assert_eq!(shared.focus(), Some(original));
+    assert!(shared.database_request_focus(dataset).is_none());
+    let blocking = CollectionSelection::focused_blocking(original.clone());
+    assert_eq!(blocking.focus(), Some(original));
+    assert!(blocking.database_request_focus(dataset).is_none());
+}
+
+#[test]
 fn current_work_export_reports_source_admission_fact_kind_and_owner_separately() {
     let roster = culprit_portable_roster::builtin_roster();
     use crate::{

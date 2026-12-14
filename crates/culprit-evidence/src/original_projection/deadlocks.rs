@@ -40,27 +40,33 @@ impl<'a> History<'a> {
 
     pub fn report<'e>(
         &self,
-        events: impl Iterator<Item = Result<&'e DeadlockEvent>>,
+        events: impl Iterator<Item = Result<(u32, &'e DeadlockEvent)>>,
         read_complete: bool,
         evidence: &mut super::finding::OperationalEvidence,
     ) -> Result<Option<DeadlockReport>> {
-        let mut deadlocks = Vec::new();
+        let mut delivered = Vec::new();
         let mut seen = HashSet::new();
-        for row in events {
-            let event = row?;
+        for (position, row) in events.enumerate() {
+            let (ordinal, event) = row?;
             if !seen.insert((&event.position, event.graph_ordinal)) {
                 return Err(locate_error!(invalid()));
             }
-            deadlocks.push(self.graph(event)?);
+            delivered.push((ordinal, position, event));
         }
+        // Transport order can differ from both native order and event time.
+        // Keep the delivery position for receipt lookup, even through gaps.
+        delivered.sort_unstable_by_key(|&(ordinal, ..)| ordinal);
+        if delivered.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(locate_error!(invalid()));
+        }
+        let mut deadlocks = delivered.iter().map(|&(_, _, event)| self.graph(event)).collect::<Result<Vec<_>>>()?;
         if self.description.unavailable_error.is_some() {
             return Ok(None);
         }
-        // Bind before report ordering. A receipt must identify the original event, even on ties.
-        for (position, graph) in deadlocks.iter().enumerate() {
+        for ((_, position, _), graph) in delivered.into_iter().zip(&deadlocks) {
             evidence.record_graph(graph.group(), position);
         }
-        // Export timestamps use fixed-width UTC. Preserve native order across simultaneous graphs.
+        // Export timestamps use fixed-width UTC. A stable sort preserves native order for ties.
         deadlocks.sort_by(|a, b| b.at.cmp(&a.at));
         Ok(Some(DeadlockReport {
             scope: Some(self.scope),

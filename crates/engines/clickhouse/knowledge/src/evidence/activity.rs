@@ -2,7 +2,8 @@
 use super::*;
 use crate::reads::{Activity, DeclaredRead, Identity, ProcessRow};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Counter, EngineId, NativeActivityIdentity, plan::PayloadUnavailable,
+    ActivityKey, ActivityScopeBasis, Counter, EngineId, NativeActivityIdentity, identity::FocusedRequestBinding,
+    plan::PayloadUnavailable,
 };
 use culprit_protocol::request_work::{
     RequestWorkEvidence, RequestWorkPoint, request_work_key, valid_request_work_fields,
@@ -94,7 +95,7 @@ impl ClickHouseProcessInterval {
         (instant > 0 && instant <= self.observed_from()).then(|| instant.to_string())
     }
 
-    pub fn binding(&self, elapsed_us: i64, original: &str) -> Result<CurrentRequestBinding> {
+    pub fn binding(&self, elapsed_us: i64, original: &str) -> Result<FocusedRequestBinding> {
         let at: i64 = original
             .parse()
             .ok()
@@ -103,9 +104,9 @@ impl ClickHouseProcessInterval {
         let (earliest, latest) =
             self.start_bounds(elapsed_us).ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
         if latest < at && at <= self.observed_from() {
-            Ok(CurrentRequestBinding::Matched)
+            Ok(FocusedRequestBinding::Matched)
         } else if earliest > at {
-            Ok(CurrentRequestBinding::ParticipantChanged)
+            Ok(FocusedRequestBinding::ParticipantChanged)
         } else {
             Err(CollectionStop::SourceUnavailable.error())
         }
@@ -191,13 +192,6 @@ pub fn verifies_partition(identity: &Identity, original: &culprit_protocol::Sour
     Ok(&checked == original)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CurrentRequestBinding {
-    Matched,
-    ParticipantMissing,
-    ParticipantChanged,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
 #[serde(deny_unknown_fields)]
@@ -266,7 +260,7 @@ impl CurrentRequestWork {
             && CURRENT_REQUEST_WORK.matches_identity(&self.actor, self.scope.into(), &self.statement_identity)
             && self.actor.request.as_ref().is_some_and(|request| {
                 i64::try_from(self.work.elapsed_us.get()).is_ok_and(|elapsed| {
-                    matches!(self.interval.binding(elapsed, &request.generation), Ok(CurrentRequestBinding::Matched))
+                    matches!(self.interval.binding(elapsed, &request.generation), Ok(FocusedRequestBinding::Matched))
                 })
             })
     }
@@ -338,13 +332,13 @@ impl ProcessRow {
         original: &ActivityKey,
         interval: ClickHouseProcessInterval,
         observed_at: &str,
-    ) -> Result<(CurrentRequestBinding, Option<CurrentRequestWork>)> {
+    ) -> Result<(FocusedRequestBinding, Option<CurrentRequestWork>)> {
         let request = original.request.as_ref().ok_or_else(|| CollectionStop::InvalidPage.error())?;
         if self.user != original.session.id || self.query_id != request.id {
             return Err(CollectionStop::SourceChanged.error());
         }
         let binding = interval.binding(self.elapsed_us, &request.generation)?;
-        let work = if binding == CurrentRequestBinding::Matched {
+        let work = if binding == FocusedRequestBinding::Matched {
             Some(
                 self.work(original.clone(), interval, observed_at)
                     .ok_or_else(|| CollectionStop::InvalidPage.error())?,

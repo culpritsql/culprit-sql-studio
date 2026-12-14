@@ -1,11 +1,7 @@
 //! Attach the admitted recipe and capture custody to the driver's native results.
 
-use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{
-    coverage::StateSourceCoverage,
-    error_detail::CollectionStop,
-    identity::{FocusedRequestBinding, FocusedRequestMembership, SharedResourceKind},
-    time::SourceContinuity,
+    coverage::StateSourceCoverage, error_detail::CollectionStop, identity::SharedResourceKind, time::SourceContinuity,
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, CollectionSubject, NativeReadContext,
@@ -18,13 +14,14 @@ use std::sync::Arc;
 use super::ClickHouseBinding;
 use super::recipes::telemetry_recipes;
 use culprit_clickhouse_provider::{
-    ActivityFocus, ActivityFrame, ActivitySamples, CURRENT_REQUEST_WORK, Capture, CaptureReader, CaptureSelection,
-    CapturedFact, ClickHouseInvestigation, CurrentRequestBinding, CurrentRequestWork, FocusedSample,
-    OperationalCapture,
+    ActivityFocus, ActivitySamples, CURRENT_REQUEST_WORK, Capture, CaptureReader, CaptureSelection, CapturedFact,
+    ClickHouseInvestigation, CurrentRequestWork, OperationalCapture,
 };
 use culprit_core::{
     Observation, TelemetryProvider,
-    facts::clickhouse::{check_operational_capture, investigation_focus, operational_observation},
+    facts::clickhouse::{
+        bind_focused_activity, check_operational_capture, investigation_focus, operational_observation,
+    },
     read_adapter::{FrozenObservation, FrozenSource, ObservationReader},
     telemetry::*,
 };
@@ -97,7 +94,7 @@ fn selection(request: &CollectionRequest) -> CaptureSelection {
     if matches!(&request.selection, CollectionSelection::Activity { focus: None }) {
         return CaptureSelection::Activity(None);
     }
-    if let Some(focus) = activity_focus(&request.selection) {
+    if let Some(focus) = request.selection.database_request_focus(SnapshotDataset::CurrentRequestWork) {
         return CaptureSelection::Activity(Some(Box::new(ActivityFocus {
             target: focus.target.clone(),
             partition: focus.partition.clone(),
@@ -108,16 +105,6 @@ fn selection(request: &CollectionRequest) -> CaptureSelection {
         })));
     }
     CaptureSelection::Operational(investigation_focus(&request.selection).cloned().map(Box::new))
-}
-
-fn activity_focus(selection: &CollectionSelection) -> Option<&ActivityRequestFocus> {
-    match selection {
-        CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::CurrentRequestWork,
-            input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
-        } => Some(focus),
-        _ => None,
-    }
 }
 
 struct Reader {
@@ -132,10 +119,12 @@ impl ObservationReader for Reader {
             Capture::Operational(captured) => {
                 operational(captured, investigation_focus(&request.selection), self.owner)
             }
-            Capture::Activity(captured) => match activity_focus(&request.selection) {
-                Some(focus) => focused(captured, focus),
-                None => Ok(activity(captured.activity())),
-            },
+            Capture::Activity(captured) => {
+                match request.selection.database_request_focus(SnapshotDataset::CurrentRequestWork) {
+                    Some(focus) => bind_focused_activity(captured, focus),
+                    None => Ok(activity(captured.activity())),
+                }
+            }
         }
     }
 
@@ -208,38 +197,6 @@ fn activity(captured: ActivitySamples) -> FrozenObservation {
         coverage,
     };
     freeze(captured.context, SourceObservation::plain_activity(snapshot), records)
-}
-
-fn focused(frame: ActivityFrame, focus: &ActivityRequestFocus) -> Result<FrozenObservation> {
-    if !focus.matches_original_scope(frame.context()) {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    let FocusedSample { context, binding, sample } = frame.focused(&focus.original.key, &focus.statement_identity)?;
-    let records: Vec<_> = sample.into_iter().map(bind_sample).collect();
-    let count = records.len() as u32;
-    let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::CurrentRequestWork,
-        observed_from: context.observed_from.clone(),
-        observed_until: context.observed_until.clone(),
-        records: count,
-        sources: vec![StateSourceCoverage::observed(SOURCE.into(), count, true)],
-    };
-    let result = FocusedRequestResult {
-        focus: Some(Box::new(focus.clone())),
-        database_writable: None,
-        binding: match binding {
-            CurrentRequestBinding::Matched => FocusedRequestBinding::Matched,
-            CurrentRequestBinding::ParticipantChanged => FocusedRequestBinding::ParticipantChanged,
-            CurrentRequestBinding::ParticipantMissing => FocusedRequestBinding::ParticipantMissing,
-        },
-        membership: if count == 0 { FocusedRequestMembership::NotObserved } else { FocusedRequestMembership::Observed },
-    };
-    let observation = SourceObservation::current_request_work(
-        CurrentRequestWorkProfile::ClickHouseProcess,
-        snapshot,
-        Box::new(result),
-    );
-    Ok(freeze(context, observation, records))
 }
 
 fn freeze(

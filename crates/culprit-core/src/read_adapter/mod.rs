@@ -4,6 +4,7 @@ mod frozen;
 mod mysql;
 mod pgwire_activity;
 mod profile;
+mod request_work;
 mod snapshot;
 pub use pgwire_activity::{bind_postgres_activity, bind_yugabyte_activity};
 mod yugabyte;
@@ -19,7 +20,7 @@ pub use mysql::{
     bind_mysql_progress, mysql_instance_discovery_budget, mysql_profile_selectors, mysql_read_catalog,
     prepare_mysql_capture, prepare_mysql_profile,
 };
-pub use profile::GuardedTelemetrySource;
+pub use profile::bind_profiled_source;
 pub use snapshot::{PageBinding, SnapshotRecheck, SnapshotRecord, SnapshotSource};
 
 mod postgres;
@@ -31,3 +32,6 @@ pub use postgres_progress::{
     BoundPostgresProgress, PostgresProgressRead, bind_postgres_focused_frame, bind_postgres_progress,
     postgres_progress_focus,
 };
+
+#[cfg(test)]
+mod activity_tests;

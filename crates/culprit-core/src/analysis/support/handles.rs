@@ -1,6 +1,5 @@
 use crate::analysis::plan_presentation::PlanInput;
 use crate::{QueryStat, SnapshotDraft as Snapshot};
-use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::engine_access::CheckPlans;
 
 use culprit_check_kit::statement_handle::TableTarget;
@@ -14,45 +13,10 @@ pub(crate) fn table_target(snapshot: &Snapshot, schema: &str, table: &str) -> Ta
     )
 }
 
-/// A table match keeps its position in the original workload even when earlier queries were filtered.
-pub(crate) struct TableQuery<'a> {
-    pub position: usize,
-    pub query: &'a QueryStat,
-    pub plan: Option<PlanInput<'a>>,
-}
-
-/// Like the saved table relation lookup, with excluded plans following its text branch.
-pub(crate) fn check_queries_touching<'a, 'g, 'p>(
-    snapshot: &'a Snapshot,
-    schema: &str,
-    table: &str,
-    grammar: &'g GrammarProfile,
-    plans: Option<CheckPlans<'p>>,
-) -> impl Iterator<Item = TableQuery<'a>> + use<'a, 'g, 'p> {
-    let target = table_target(snapshot, schema, table);
-    snapshot.queries().iter().enumerate().filter_map(move |(position, query)| {
-        let plan = check_query_plan(query, plans);
-        target.access(&query.text, plan.map(|plan| plan.wire().portable()), grammar)?;
-        Some(TableQuery { position, query, plan })
-    })
-}
-
 /// A preparation step can replace a plan after pipeline admission, and a public check can be
 /// called directly. In either case a plan refused by the roster cannot provide query evidence.
 pub(crate) fn check_query_plan<'a>(q: &'a QueryStat, plans: Option<CheckPlans<'_>>) -> Option<PlanInput<'a>> {
     culprit_check_kit::statement_handle::check_query_plan_view(q, plans).map(PlanInput::from_view)
-}
-
-pub(crate) fn check_monitoring_query(
-    q: &QueryStat,
-    plan: Option<PlanInput<'_>>,
-    owner: &culprit_model::Profile,
-) -> bool {
-    plan.map_or_else(|| owner.is_monitoring_text(&q.text), |plan| is_monitoring_query_in(q, plan))
-}
-
-pub fn is_monitoring_query_in(q: &QueryStat, plan: PlanInput<'_>) -> bool {
-    plan.policy().is_monitoring_text(&q.text)
 }
 
 /// The application's queries in the snapshot, without monitoring and catalog statements.
