@@ -363,6 +363,28 @@ fn fetched_plan_requires_application_evidence_for_rewrite_advice() {
     assert!(scoped.items.iter().any(|item| item.rule == culprit_model::PortablePlanRule::CrossTableOr.id()));
 }
 
+#[test]
+fn a_mixed_catalog_join_stays_in_the_workload_without_union_advice_on_either_path() {
+    let snapshot = with_rewrite_query(postgres_demo(), Some(2_000.0));
+    let mut query = snapshot.queries()[0].clone();
+    query.text =
+        "SELECT a.id FROM apps a JOIN pg_class s ON s.oid = a.id WHERE a.owner_id = $1 OR s.relname = $2".into();
+    let access = test_access(&snapshot);
+    assert!(!access.profile().is_monitoring_text(&query.text));
+
+    for label in ["pg_catalog.pg_class", "pg_class"] {
+        crate::analysis::plan_fixture::edit(query.plan.as_mut().unwrap(), |plan| {
+            let join = &mut plan.root.children[0];
+            join.children[0].object = Some(label.into());
+            join.children[0].names.relation = crate::analysis::plan_fixture::relation("pg_catalog.pg_class");
+            join.predicate = Some("(a.owner_id = $1 OR s.relname = $2)".into());
+        });
+        assert!(rewrite_for_fixture(&snapshot, &query, query.plan.as_ref().unwrap()).is_none());
+        let fix = fix_for_scan(&snapshot, &query);
+        assert!(!fix.summary.contains("UNION rewrite"), "{}", fix.summary);
+    }
+}
+
 fn with_rewrite_query(mut snapshot: Snapshot, rows: Option<f64>) -> Snapshot {
     // The catalog contains the rewrite's index definition without unrelated usage measurements.
     let mut owner_index = index(&snapshot, "apps", "idx_apps_owner", &["owner_id"]);
