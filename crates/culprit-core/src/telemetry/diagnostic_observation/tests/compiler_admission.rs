@@ -144,11 +144,25 @@ fn a_retained_compiler_roster_requires_the_snapshot_that_observed_the_waiter_and
         report.matches_compiler_admission_input(source, rows.iter().map(|(receipt, row)| (receipt, row)))
     };
     assert!(matches(&source));
+    let different_measurement = super::super::super::compiler_admission::tests::gateway("2", 4);
+    assert_eq!(rows[1].1.key, different_measurement.key);
+    assert!(
+        !report.matches_compiler_admission_input(
+            &source,
+            [(&rows[0].0, &rows[0].1), (&rows[1].0, &different_measurement)]
+        )
+    );
     let mut later = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut later.observation else { panic!() };
     snapshot.observed_until = "2020-01-01T00:02:30Z".into();
     assert!(snapshot.is_valid());
     assert!(!matches(&later));
+    let mut relabeled = source.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut relabeled.observation else { panic!() };
+    snapshot.sources[0].source = crate::source_id::TASK_SPACE.into();
+    assert!(snapshot.is_valid());
+    assert!(!relabeled.observation.covers_request());
+    assert!(!matches(&relabeled));
     let mut unrelated = source;
     unrelated.source = crate::source_id::TASK_SPACE.into();
     assert!(!matches(&unrelated));

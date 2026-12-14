@@ -181,31 +181,22 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
 
     pub fn report<'a, Row: CompilerEvidence<Request = RequestPoint<N, L>> + 'a>(
         &self,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a Row)>,
+        rows: impl IntoIterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a Row)>>,
     ) -> Result<Option<CompilationAdmissionReport>>
     where
         RequestPoint<N, L>: 'a,
     {
         let invalid = || culprit_model::locate_error!(CollectionStop::InvalidPage.error());
-        self.point().ok_or_else(invalid)?.report(rows.into_iter().map(|(receipt, row)| {
+        self.point().ok_or_else(invalid)?.report(rows.into_iter().map(|row| {
+            let (receipt, row) = row?;
             let input = row.compiler_input().ok_or_else(invalid)?;
             Ok((receipt, input))
         }))
     }
 
-    pub fn matches_report<'a, Row: CompilerEvidence<Request = RequestPoint<N, L>> + 'a>(
-        &self,
-        expected: &CompilationAdmissionReport,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a Row)>,
-    ) -> bool
-    where
-        RequestPoint<N, L>: 'a,
-    {
-        self.report(rows).is_ok_and(|report| report.is_some_and(|report| report.same_inputs(expected)))
-    }
-
     pub(crate) fn matches_snapshot<D>(&self, snapshot: &StateSnapshotDescription<D>) -> bool {
         self.is_valid()
+            && matches!(snapshot.sources.as_slice(), [coverage] if coverage.source == COMPILATION_GATEWAYS.id)
             && crate::request_work::compiler::validates_focused_admission_header(
                 snapshot.records,
                 self.gateways.len(),

@@ -796,11 +796,10 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
     rebound.prerequisite = foreign.focus.prerequisite.clone();
     assert!(rebound.is_valid());
     assert!(
-        foreign
-            .prerequisite_source
-            .focused_compilation_admission()
-            .unwrap()
-            .matches_report(rebound.prerequisite.compilation_admission().unwrap(), prerequisite_rows(&foreign),)
+        foreign.prerequisite_source.matches_compiler_report(
+            rebound.prerequisite.compilation_admission().unwrap(),
+            prerequisite_rows(&foreign)
+        )
     );
     assert!(!rebound.matches_prerequisite_input(
         &original.source,
