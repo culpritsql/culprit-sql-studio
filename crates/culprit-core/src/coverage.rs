@@ -134,6 +134,7 @@ pub mod source_id {
     pub const ARCHIVER: &str = culprit_postgres_knowledge::scan_sources::ARCHIVER.name;
     pub const SUBSCRIPTION_ERRORS: &str = culprit_postgres_knowledge::scan_sources::SUBSCRIPTION_ERRORS.name;
     pub const STANDBY_CONFLICTS: &str = culprit_postgres_knowledge::scan_sources::STANDBY_CONFLICTS.name;
+    pub const CHECKSUM_FAILURES: &str = culprit_postgres_knowledge::scan_sources::CHECKSUM_FAILURES.name;
     pub const REDO_PRESSURE: &str = culprit_mysql_knowledge::reads::sources::REDO_PRESSURE.name;
     pub const CLUSTER_HEALTH: &str = culprit_mysql_knowledge::reads::sources::CLUSTER_HEALTH.name;
     pub const WAL_FILE: &str = culprit_sqlite_knowledge::reads::WAL_FILE;
@@ -354,6 +355,7 @@ pub mod source_id {
         ARCHIVER,
         SUBSCRIPTION_ERRORS,
         STANDBY_CONFLICTS,
+        CHECKSUM_FAILURES,
         REDO_PRESSURE,
         CLUSTER_HEALTH,
         WAL_FILE,
