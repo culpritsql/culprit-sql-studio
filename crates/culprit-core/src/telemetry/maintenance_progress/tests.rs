@@ -405,6 +405,43 @@ fn source(snapshot: &MaintenanceProgressSnapshot) -> CollectionDescription {
 }
 
 #[test]
+fn a_consistently_relabelled_index_point_cannot_borrow_the_vacuum_coverage() {
+    let mut read = snapshot();
+    let point = &read.observations[0];
+    assert!(read.is_valid());
+    assert!(point.maintenance_progress_fits(&source(&read)));
+
+    let vacuum = culprit_postgres_knowledge::maintenance_progress::VACUUM_PROGRESS_SOURCE;
+    read.source = vacuum.into();
+    read.coverage.source = vacuum.into();
+    read.observations[0].source = vacuum.into();
+    assert!(pg_point(&read).is_valid(), "the native point itself is unchanged");
+    let substituted = source(&read);
+    assert!(!read.is_valid(), "a CREATE INDEX result cannot be observed by pg_stat_progress_vacuum");
+    assert!(!read.observations[0].maintenance_progress_fits(&substituted));
+    assert!(crate::analysis::maintenance_progress::explain(&read, true).is_err());
+}
+
+#[test]
+fn a_missing_maintenance_row_still_requires_a_declared_native_source() {
+    for complete in [true, false] {
+        let mut read = snapshot();
+        read.observations.clear();
+        if complete {
+            read.coverage = StateSourceCoverage::observed(read.source.clone(), 0, false);
+            read.result.membership = FocusedRequestMembership::NotObserved;
+        }
+        assert!(read.is_valid_read(complete));
+        assert!(source(&read).partition_is_consistent());
+        read.source = "pg_stat_progress_copy".into();
+        read.coverage.source.clone_from(&read.source);
+        assert!(!read.is_valid_read(complete), "COPY is a request-work source, even with no supplied body");
+        assert!(!source(&read).partition_is_consistent());
+        assert!(crate::analysis::maintenance_progress::explain(&read, complete).is_err());
+    }
+}
+
+#[test]
 fn the_maintenance_route_preserves_its_distinct_native_command_source_and_original_receipt() {
     use culprit_postgres_knowledge::request_work::acquisition::{PostgresProgressFrame, ProgressRead};
     use culprit_protocol::request_work::FocusedRequestRead;
