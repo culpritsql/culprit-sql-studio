@@ -23,7 +23,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         CheckId::parse("log-reuse-blocked").expect("declared check ID"),
         Category::Configuration,
-        &[Requirement::Observed(Observation::Spaces, &[crate::pressure_checks::allocation::LOG_CAPACITY_SOURCE])],
+        &[Requirement::Observed(Observation::Spaces, &[LOG_CAPACITY_SOURCE])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.log_reuse_blocked.info.title"),
             description: culprit_model::t!("check.log_reuse_blocked.info.description"),

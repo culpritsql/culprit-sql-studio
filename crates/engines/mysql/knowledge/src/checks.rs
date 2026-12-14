@@ -261,11 +261,7 @@ pub static ROW_LOCK_WAITS: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         CheckId::parse("row-lock-waits").expect("declared check ID"),
         Category::Queries,
-        &[Requirement::Pressure {
-            signal: Some(culprit_model::resources::signal_id::ROW_LOCK_AVG),
-            timed_files: false,
-            complete: true,
-        }],
+        &[Requirement::Pressure { signal: Some(signal_id::ROW_LOCK_AVG), timed_files: false, complete: true }],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.row_lock_waits.info.title"),
             description: culprit_model::t!("check.row_lock_waits.info.description"),
