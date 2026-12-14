@@ -1,6 +1,8 @@
 //! Native replication gauges and their original measurement bindings.
+use crate::{capture_dataset::MysqlCaptureDataset, resource_discovery::InstanceRead};
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
 use culprit_model::{EngineId, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage, i18n::Message};
+use culprit_protocol::DatasetFields;
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
     StateSnapshotDescription,
@@ -212,32 +214,46 @@ pub enum ReplicationMemberFailure<'a> {
 }
 
 impl ReplicationCaptureScope<'_> {
+    pub(crate) fn covers_snapshot<D: From<MysqlCaptureDataset> + PartialEq>(
+        &self,
+        snapshot: &StateSnapshotDescription<DatasetFields<D>>,
+    ) -> bool {
+        snapshot.is_valid()
+            && match self {
+                Self::Group(metadata, coverage) => {
+                    snapshot.dataset == InstanceRead::GroupReplication.dataset()
+                        && snapshot.sources == *coverage
+                        && crate::group_replication::describes_population(snapshot.records, coverage)
+                        && metadata.is_valid()
+                }
+                Self::Galera(metadata, coverage) => {
+                    snapshot.dataset == InstanceRead::Galera.dataset()
+                        && snapshot.sources.first() == Some(*coverage)
+                        && crate::galera::describes_population(snapshot.records, &snapshot.sources)
+                        && metadata.is_valid()
+                }
+            }
+    }
+
     /// One member's qualified acquisition and native availability, including zero and partial coverage.
-    pub fn bind<D>(
+    pub fn bind<D: From<MysqlCaptureDataset> + PartialEq>(
         &self,
         target: &CollectionTarget,
         partition: &SourcePartition,
         source: &str,
         continuity: &SourceContinuity,
-        snapshot: &StateSnapshotDescription<D>,
+        snapshot: &StateSnapshotDescription<DatasetFields<D>>,
     ) -> Option<NativeReadContext> {
-        if *continuity != SourceContinuity::Unverified || !snapshot.is_valid() {
+        if *continuity != SourceContinuity::Unverified || !self.covers_snapshot(snapshot) {
             return None;
         }
         let context = snapshot.read_context(target, partition, None);
         let matching = match self {
             Self::Group(metadata, coverage) => {
                 source == crate::group_replication::MYSQL_GROUP_REPLICATION_SOURCE
-                    && snapshot.sources == *coverage
-                    && crate::group_replication::describes_population(snapshot.records, coverage)
                     && metadata.admits_context(&context, coverage)
             }
-            Self::Galera(metadata, coverage) => {
-                source == MARIADB_GALERA_SOURCE
-                    && crate::galera::describes_population(snapshot.records, &snapshot.sources)
-                    && snapshot.sources.first() == Some(*coverage)
-                    && metadata.admits(&context, coverage)
-            }
+            Self::Galera(metadata, coverage) => source == MARIADB_GALERA_SOURCE && metadata.admits(&context, coverage),
         };
         matching.then_some(context)
     }

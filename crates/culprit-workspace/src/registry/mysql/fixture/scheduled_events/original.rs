@@ -86,7 +86,7 @@ impl Original {
         if self.error.is_some()
             || self.manifest.status != CollectionStatus::Complete
             || snapshot.records != rows
-            || !event_metadata_matches_source(metadata, source, snapshot)
+            || metadata.source_context(source, snapshot).is_none()
             || !metadata.database_event_visibility
             || metadata.layout != MysqlEventCatalogLayout::Available
         {

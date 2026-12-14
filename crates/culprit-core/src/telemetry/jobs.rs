@@ -10,11 +10,7 @@ mod postgres;
 
 pub use mssql::{MAX_MSSQL_AGENT_JOB_OBSERVATIONS, MssqlAgentJobsSnapshot};
 pub(crate) use mssql::{agent_accepts_row, agent_metadata_matches_source};
-pub(crate) use mysql::event_metadata_matches_snapshot;
-pub use mysql::{
-    MAX_MYSQL_SCHEDULED_EVENTS, MysqlEventsSnapshot, bind_event_acquisition, check_mysql_event_wire_size,
-    event_fits_source, event_metadata_matches_source,
-};
+pub use mysql::{MAX_MYSQL_SCHEDULED_EVENTS, MysqlEventsSnapshot, bind_event_acquisition, check_mysql_event_wire_size};
 pub use postgres::TimescaleJobsSnapshot;
 pub(crate) use postgres::{
     timescale_metadata_accepts, timescale_metadata_matches_snapshot, timescale_metadata_matches_source,

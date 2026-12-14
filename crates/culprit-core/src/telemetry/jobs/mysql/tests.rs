@@ -1,9 +1,8 @@
-use super::{
-    CollectionDescription, MysqlEventsSnapshot, SnapshotDataset, SourceContinuity, SourceObservation,
-    StateSnapshotDescription, StateSourceCoverage,
-};
+use super::MysqlEventsSnapshot;
+use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use crate::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
 use culprit_mysql_knowledge::jobs::{
     MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType, MysqlEventsMetadata,

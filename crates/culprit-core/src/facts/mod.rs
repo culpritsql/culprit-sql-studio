@@ -485,7 +485,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.scope_partition_is_consistent(source, snapshot),
             Self::Postgres(fact) => fact.scope_partition_is_consistent(source, snapshot),
-            Self::Mysql(fact) => fact.scope_partition_is_consistent(source, snapshot),
+            Self::Mysql(fact) => fact.matches_selection_scope(source, snapshot),
             Self::Yugabyte(_) => false,
             Self::Clickhouse(fact) => fact.scope_partition_is_consistent(source, snapshot),
             Self::Sqlite(_) => false,
@@ -588,7 +588,7 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.fits_unscoped_operational_source(source),
             Self::Postgres(fact) => fact.fits_unscoped_operational_source(source),
-            Self::Mysql(fact) => fact.fits_unscoped_operational_source(source),
+            Self::Mysql(fact) => fact.permits_unscoped_sample(),
             Self::Yugabyte(fact) => fact.fits_unscoped_operational_source(source),
             Self::Clickhouse(fact) => fact.fits_unscoped_operational_source(source),
             Self::Sqlite(_) => false,
