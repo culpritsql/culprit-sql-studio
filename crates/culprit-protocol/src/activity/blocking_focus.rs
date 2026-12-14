@@ -75,26 +75,11 @@ impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoin
             ) || self.membership == FocusedRequestMembership::NotObserved)
     }
 
-    pub fn context(
-        &self,
-        source: &impl ActivityFocusSource,
-        snapshot: &ActivitySnapshotDescription,
-    ) -> NativeReadContext {
-        let (target, partition) = source.target_partition();
-        NativeReadContext {
-            target: target.clone(),
-            partition: partition.clone(),
-            observed_from: snapshot.observed_from.clone(),
-            observed_until: snapshot.observed_until.clone(),
-            database_writable: snapshot.database_writable,
-        }
-    }
-
     /// Partition validation must not recurse through the enclosing source's validation methods.
     pub fn is_valid_source(&self, source: &impl ActivityFocusSource, snapshot: &ActivitySnapshotDescription) -> bool {
         let outcome = FocusedRequestOutcome { binding: self.binding, membership: self.membership };
         self.is_valid_header(snapshot)
-            && outcome.fits_context(Some(self.focus.request_origin()), &self.context(source, snapshot))
+            && outcome.fits_context(Some(self.focus.request_origin()), &snapshot.context(source))
     }
 
     pub fn accepts_row(&self, row: &RequestPoint<N, L>) -> bool {
