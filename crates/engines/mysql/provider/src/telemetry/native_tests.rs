@@ -13,7 +13,7 @@ use culprit_mysql_knowledge::{
     resource_discovery::InstanceRead,
 };
 use culprit_protocol::{
-    CollectionReadFields, TelemetryStream,
+    CollectionReadFields,
     activity::{ActivityBlockingStatus, ActivityFrame, ActivityPopulation},
     connection::ConnectionSpec,
 };
@@ -114,7 +114,7 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
         panic!("typed runtime distribution")
     };
     let initial_queries = source.query_count();
-    let mut buffer = FrozenStream::new(TelemetryStream::OperationalSamples, points);
+    let mut buffer = FrozenStream::new(points);
     let mut cursor = None;
     let mut records = Vec::new();
     loop {

@@ -8,14 +8,10 @@ use crate::telemetry::{NativeDataset, catalog::BoundPlan};
 use crate::{CachedPlanEntry, CachedPlanIdentity, CollectedCachedPlanAnalysis};
 use culprit_checks::plan_presentation::cached;
 use culprit_evidence::original_projection::state::CapturedRows;
-use culprit_model::{Roster, locate_error, plan::DefinitionPayload};
+use culprit_model::{Roster, locate_error};
 use culprit_mssql::source_read::relational_input::RelationalInputAnswer;
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
-use culprit_protocol::query_definitions::NativeRetainedPlan;
-use culprit_protocol::reports::cached_plans::CachedPlanPayload;
-use std::collections::BTreeSet;
 
 pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<CollectedCachedPlanAnalysis> {
     let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } = &capture.source().observation
@@ -23,22 +19,10 @@ pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<Col
         return Err(DeliveryProblem::UnsupportedSchema.error());
     };
     require_plan_dataset(native.dataset)?;
-    let inputs = CapturedRows::<ObjectDefinitionRecord>::sources(capture, native.dataset)?;
-    let mut keys = BTreeSet::new();
-    let mut selected = Vec::new();
-    let mut sources = Vec::new();
-    for input in inputs {
-        input.database()?;
-        input.bounds()?;
-        sources.push(input.outcome()?);
-        for definition in input.into_rows() {
-            if !keys.insert((&definition.source, &definition.key)) {
-                return Err(locate_error!(invalid()));
-            }
-            let input = definition.bind_source(capture.source()).map_err(|_| locate_error!(invalid()))?;
-            selected.push((definition, input));
-        }
-    }
+    let (sources, selected) =
+        CapturedRows::<ObjectDefinitionRecord>::bind_definitions(capture, native.dataset, |definition, source| {
+            Ok((definition, BoundPlan::bind(definition, source)?))
+        })?;
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let entries = selected
         .into_iter()
@@ -61,14 +45,14 @@ pub fn explain_cached_plan_original_in(
     captured_plan(source, definition, roster).map(|(_, entry)| entry)
 }
 
-impl ObjectDefinitionRecord {
+impl BoundPlan<'_> {
     pub(in crate::retained_synthesis) fn retained_plan_incident(
-        &self,
+        definition: &ObjectDefinitionRecord,
         source: &CollectionDescription,
         answer: &RelationalInputAnswer,
         roster: &Roster,
     ) -> Result<IncidentExplanation<crate::DerivedIncidentQuery>> {
-        let (BoundPlan::Statement(statement), entry) = captured_plan(source, self, roster)? else {
+        let (BoundPlan::Statement(statement), entry) = captured_plan(source, definition, roster)? else {
             return Err(locate_error!(invalid()));
         };
         let view = entry.plan.as_ref().map(|plan| crate::engines::PlanView::resolve(plan, roster)).transpose()?;
@@ -89,7 +73,7 @@ fn captured_plan<'a>(
     if !definition.is_valid() {
         return Err(locate_error!(invalid()));
     }
-    let input = definition.bind_source(source).map_err(|_| locate_error!(invalid()))?;
+    let input = BoundPlan::bind(definition, source).map_err(|_| locate_error!(invalid()))?;
     let engine = RetainedAccess::resolve(roster, source.target.engine())?;
     let entry = explain_definition(definition, &input, engine)?;
     Ok((input, entry))
@@ -108,56 +92,34 @@ fn explain_definition(
     input: &BoundPlan<'_>,
     engine: RetainedAccess<'_>,
 ) -> Result<CachedPlanEntry> {
-    let mut entry = CachedPlanEntry {
-        source: definition.source.clone(),
-        definition_key: definition.key.clone(),
-        definition_version: definition.version.clone(),
-        identity: None,
-        plan: None,
-        limitations: Vec::new(),
+    let view = cached::Presentation {
+        policy: engine.owner().plan_policy(),
+        scope: crate::analysis::plan_presentation::scope(engine.roster()),
     };
     match input {
         BoundPlan::Statement(native) => {
             let (context, statement) = native.statement();
-            entry.identity = Some(CachedPlanIdentity::Mssql(context.identity.clone()));
-            cached::payload_available(&statement.payload, CachedPlanPayload::Statement, &mut entry);
-            let (kind, payload) = native.plan();
-            if cached::payload_available(payload, kind, &mut entry) {
-                #[cfg(any(test, feature = "native-plan-codecs"))]
-                {
-                    crate::analysis::plan_presentation::scope(engine.roster())
-                        .require_codec(&engine.id(), culprit_mssql_portable::plan::CODEC_SHOWPLAN_XML.tag)
-                        .map_err(|refusal| culprit_plans::PlanReadError::from(refusal).into_error())?;
-                    let parsed = native.parse().and_then(crate::facts::mssql::bind_plan);
-                    cached::parsed(&mut entry, parsed_statement(parsed)?);
-                }
-                #[cfg(not(any(test, feature = "native-plan-codecs")))]
-                return Err(culprit_model::EngineRefusal::ParserNotInstalled { id: engine.id() }.into());
-            }
+            view.statement(
+                definition,
+                CachedPlanIdentity::Mssql(context.identity.clone()),
+                &statement.payload,
+                native.plan(),
+                || {
+                    #[cfg(any(test, feature = "native-plan-codecs"))]
+                    {
+                        view.scope
+                            .require_codec(&engine.id(), culprit_mssql_portable::plan::CODEC_SHOWPLAN_XML.tag)
+                            .map_err(|refusal| culprit_plans::PlanReadError::from(refusal).into_error())?;
+                        native.parse_for_report()?.map(crate::facts::mssql::bind_plan).transpose()
+                    }
+                    #[cfg(not(any(test, feature = "native-plan-codecs")))]
+                    Err(culprit_model::EngineRefusal::ParserNotInstalled { id: engine.id() }.into())
+                },
+            )
         }
         BoundPlan::Retained(native) => {
-            entry.identity = Some(CachedPlanIdentity::Native(native.definition.identity.clone()));
-            if cached::payload_available(&native.definition.plan, CachedPlanPayload::RetainedPlan, &mut entry) {
-                cached::parsed(&mut entry, parsed_native(native, engine)?);
-            }
+            view.retained(definition, native, CachedPlanIdentity::Native(native.definition.identity.clone()))
         }
-        BoundPlan::Unsupported => {}
+        BoundPlan::Unsupported => view.unsupported(definition),
     }
-    cached::present(entry, engine.owner().plan_policy(), culprit_portable_roster::PLAN_REGISTRATIONS)
-}
-
-#[cfg(any(test, feature = "native-plan-codecs"))]
-fn parsed_statement(parsed: Result<Plan>) -> Result<Option<Plan>> {
-    match parsed {
-        Ok(plan) => Ok(Some(plan)),
-        Err(error) if error.detail == Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)) => {
-            Err(error)
-        }
-        Err(_) => Ok(None),
-    }
-}
-
-fn parsed_native(native: &NativeRetainedPlan, engine: RetainedAccess<'_>) -> Result<Option<Plan>> {
-    let DefinitionPayload::Available { text, .. } = &native.definition.plan else { return Ok(None) };
-    crate::analysis::plan_presentation::scope(engine.roster()).read_cache_definition(text, &engine.id())
 }

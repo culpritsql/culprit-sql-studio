@@ -1,7 +1,7 @@
 use super::*;
 use crate::{native::scheduled_events::test_support::*, read::test_support::Read};
 use culprit_mysql_knowledge::{jobs::event_budget as bounded_budget, reads::capture::database::ScheduledEvents};
-use culprit_protocol::{CollectionReadFields, CollectionStop, TelemetryStream};
+use culprit_protocol::{CollectionReadFields, CollectionStop};
 use culprit_read::FrozenStream;
 
 use culprit_protocol::connection::ConnectionSpec;
@@ -45,7 +45,7 @@ async fn actual_event_source_constructor_is_idle_and_frozen_pages_keep_one_origi
     assert!(events.is_valid_read(true));
     assert_eq!(events.observations.len(), 2);
     assert_eq!(reader.query_count(), 20);
-    let mut buffer = FrozenStream::new(TelemetryStream::OperationalSamples, events.observations);
+    let mut buffer = FrozenStream::new(events.observations);
     let CollectionReadFields::Page { records, next_cursor: Some(cursor) } = buffer.page(None, &budget()).unwrap()
     else {
         panic!("first scheduled event page")

@@ -48,7 +48,7 @@ async fn a_pinned_read_view_grows_undo_history_past_the_configured_purge_lag_tar
         })
         .collect();
     let [change] = changes.as_slice() else { panic!("expected one native purge target crossing") };
-    assert_eq!(change.after.limit, target.to_string());
+    assert_eq!(change.after.limit.get(), target);
     assert!(change.exceeded_limit());
     assert_eq!(change.before.reference.capture, before.manifest.capture);
     assert_eq!(change.after.reference.capture, after.manifest.capture);

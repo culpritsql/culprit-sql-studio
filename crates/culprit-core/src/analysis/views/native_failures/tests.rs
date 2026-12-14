@@ -29,34 +29,6 @@ fn mysql_evidence(rows: Vec<MysqlErrorLogObservation>) -> EngineFact {
     })))
 }
 
-#[test]
-fn restored_native_failures_require_the_original_source_key_and_scope_before_extracting_a_row() {
-    let point = row(8, Some("MY-010935"));
-    let original = crate::Observation::engine_sample(
-        "native-failures",
-        point.key().unwrap(),
-        MysqlFact::MysqlErrorLog(Box::new(point)).into(),
-    );
-    let restore = |source: &str, original: &crate::Observation| {
-        EngineFact::native_failures_from_observations(
-            culprit_mysql_knowledge::ID,
-            source.into(),
-            "2026-11-13T10:00:00Z".into(),
-            "2026-11-13T10:00:01Z".into(),
-            None,
-            [original],
-        )
-    };
-    assert!(restore("native-failures", &original).is_ok());
-    assert!(restore("a-different-source", &original).is_err());
-    let mut altered = original.clone();
-    altered.key = row(9, Some("MY-010935")).key().unwrap();
-    assert!(restore("native-failures", &altered).is_err());
-    let mut altered = original;
-    altered.scope = culprit_model::MeasurementScope::Database;
-    assert!(restore("native-failures", &altered).is_err());
-}
-
 fn postgres_evidence(rows: Vec<PostgresLogFailureObservation>) -> EngineFact {
     EngineFact::Postgres(PostgresFact::LogFailures(Box::new(PostgresLogFailuresSnapshot {
         source: "native-failures".into(),
@@ -83,6 +55,25 @@ fn source(evidence: &EngineFact, state: SourceState) -> SourceOutcome {
         state,
         reason: None,
     }
+}
+
+#[test]
+fn empty_unowned_log_batches_still_require_the_native_event_owner() {
+    fn check<Event: culprit_model::native_failures::NativeFailureEvent>(owner: culprit_model::EngineId) {
+        let batch = culprit_model::native_failures::NativeFailureBatch::<Event>::from_observations(
+            "native-failures".into(),
+            "2026-11-13T10:00:00Z".into(),
+            "2026-11-13T10:00:01Z".into(),
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        let claims = culprit_model::OwnerVisitor::collect(&batch).unwrap();
+        assert_eq!(claims.owners(), &[owner]);
+    }
+    check::<MysqlErrorLogObservation>(culprit_mysql_knowledge::ID);
+    check::<PostgresLogFailureObservation>(culprit_postgres_knowledge::ID);
+    check::<MssqlExtendedEventObservation>(culprit_mssql::ID);
 }
 
 #[test]

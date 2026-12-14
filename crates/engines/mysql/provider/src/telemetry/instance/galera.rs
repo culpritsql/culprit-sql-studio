@@ -7,8 +7,7 @@ type Reader<R> = InstanceReader<R, Galera>;
 use crate::rows::Value;
 use crate::{native::galera::tests as rows, read::test_support::Read};
 use culprit_protocol::{
-    CollectionReadFields, CollectionTarget, NativeReadContext, SourcePartition, TelemetryStream,
-    connection::ConnectionSpec,
+    CollectionReadFields, CollectionTarget, NativeReadContext, SourcePartition, connection::ConnectionSpec,
 };
 use culprit_read::FrozenStream;
 
@@ -48,7 +47,7 @@ async fn original_native_point_admits_its_context_and_final_owner_closes_the_sam
     let point = point.unwrap();
     assert!(point.matches_capture(&context, &metadata, &coverage));
     assert!(point.key().is_ok());
-    let mut buffer = FrozenStream::new(TelemetryStream::OperationalSamples, vec![point]);
+    let mut buffer = FrozenStream::new(vec![point]);
     assert!(matches!(
         buffer.page(None, &budget()).unwrap(),
         CollectionReadFields::Page { records, next_cursor: None } if records.len() == 1

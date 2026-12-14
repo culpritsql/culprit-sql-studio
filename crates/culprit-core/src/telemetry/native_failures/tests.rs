@@ -113,18 +113,8 @@ fn a_shared_diagnostic_record_cannot_acquire_member_database_or_pool_ownership()
     assert!(!observed.is_valid());
 }
 
-#[test]
-fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_native_row() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let native = row(0);
-    let record = TelemetryRecord::Operational(crate::Observation::sample(
-        crate::source_id::NATIVE_FAILURES,
-        native.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlErrorLog(
-            Box::new(native.clone()),
-        ))),
-    ));
-    let source = CollectionDescription {
+fn collection() -> CollectionDescription {
+    CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,
         source: "native-server-diagnostics".into(),
         target: CollectionTarget::Shared(resource()),
@@ -136,7 +126,92 @@ fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_n
             records: 1,
             sources: vec![StateSourceCoverage::collected(crate::source_id::NATIVE_FAILURES.into(), 1)],
         }),
+    }
+}
+
+#[test]
+fn restored_native_failures_require_the_original_source_key_and_scope_before_extracting_a_row() {
+    use crate::facts::{MysqlFact, NativeFailureRead};
+    let point = row(8);
+    let source = collection();
+    let read = NativeFailureRead::bind(&source).unwrap();
+    let original = crate::Observation::engine_sample(
+        crate::source_id::NATIVE_FAILURES,
+        point.key().unwrap(),
+        MysqlFact::MysqlErrorLog(Box::new(point)).into(),
+    );
+    assert!(read.restore([&original]).is_ok());
+    let mut altered = original.clone();
+    altered.source = "a-different-source".into();
+    assert!(read.restore([&altered]).is_err());
+    let mut altered = original.clone();
+    altered.key = row(9).key().unwrap();
+    assert!(read.restore([&altered]).is_err());
+    let mut altered = original.clone();
+    altered.scope = culprit_model::MeasurementScope::Database;
+    assert!(read.restore([&altered]).is_err());
+    assert!(read.restore([&original.with_identity(NativeIdentity::new("other-native-id"))]).is_err());
+}
+
+#[test]
+fn an_original_incident_must_belong_to_the_declared_native_failure_population() {
+    use crate::{facts::MysqlFact, telemetry::DiagnosticOriginalCondition};
+    let mut source = collection();
+    source.partition = culprit_protocol::SourcePartition::InstanceLocal {
+        member: Some(resource()),
+        epoch: Some("native-start".into()),
     };
+    let point = row(8);
+    let original = crate::Observation::engine_sample(
+        crate::source_id::NATIVE_FAILURES,
+        point.key().unwrap(),
+        MysqlFact::MysqlErrorLog(Box::new(point)).into(),
+    );
+    let classify = |source: &CollectionDescription, row| {
+        DiagnosticOriginalCondition::from_record(source, &TelemetryRecord::Operational(row))
+    };
+    assert!(matches!(classify(&source, original.clone()), Some(DiagnosticOriginalCondition::MysqlError)));
+    let mut other = original.clone();
+    other.source = "another-native-diagnostic".into();
+    assert!(classify(&source, other).is_none());
+    let mut other = original.clone();
+    other.key = row(4).key().unwrap();
+    assert!(classify(&source, other).is_none());
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+    snapshot.records = 0;
+    snapshot.sources[0] = StateSourceCoverage::collected(crate::source_id::NATIVE_FAILURES.into(), 0);
+    assert!(classify(&source, original).is_none());
+}
+
+#[test]
+fn a_native_failure_read_rejects_an_extra_event_even_with_a_distinct_native_position() {
+    use crate::facts::{MysqlFact, NativeFailureRead};
+    let source = collection();
+    let read = NativeFailureRead::bind(&source).unwrap();
+    let rows = [row(3), row(12)].map(|point| {
+        crate::Observation::engine_sample(
+            crate::source_id::NATIVE_FAILURES,
+            point.key().unwrap(),
+            MysqlFact::MysqlErrorLog(Box::new(point)).into(),
+        )
+    });
+    assert!(read.restore(&rows[..1]).is_ok());
+    assert!(read.restore(&rows).is_err());
+    assert!(read.restore([]).is_ok(), "an incomplete archive may lack all bodies");
+}
+
+#[test]
+fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_native_row() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let native = row(0);
+    let record = TelemetryRecord::Operational(crate::Observation::sample(
+        crate::source_id::NATIVE_FAILURES,
+        native.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlErrorLog(
+            Box::new(native.clone()),
+        ))),
+    ));
+    let source = collection();
     let capture = CaptureIdentity { observation_id: "fixture-capture".into(), revision: None };
     let exported = ExportedRecord::new_in(
         &source,

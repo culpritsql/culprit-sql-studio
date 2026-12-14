@@ -1,9 +1,8 @@
-use culprit_core::facts::EngineFact;
+use culprit_core::facts::{EngineFact, NativeFailureRead};
 #[test]
 fn owner_batches_reopen_in_native_order_and_refuse_duplicate_or_foreign_rows() {
     use crate::capture_fixtures::native_failures::native_failure_evidence_cases;
     use culprit_core::telemetry::TelemetryRecord;
-    use culprit_protocol::CollectionTarget;
 
     let rows = |records: &[TelemetryRecord]| {
         records
@@ -16,18 +15,8 @@ fn owner_batches_reopen_in_native_order_and_refuse_duplicate_or_foreign_rows() {
     };
     let cases = native_failure_evidence_cases();
     for (i, (source, records)) in cases.iter().enumerate() {
-        let header = source.observation.snapshot().unwrap();
-        let CollectionTarget::Shared(resource) = &source.target else { panic!("original owner fixture shape") };
-        let qualify = |rows: &[culprit_core::Observation]| {
-            EngineFact::native_failures_from_observations(
-                source.target.engine(),
-                header.sources[0].source.clone(),
-                header.observed_from.clone(),
-                header.observed_until.clone(),
-                Some(resource.clone()),
-                rows,
-            )
-        };
+        let read = NativeFailureRead::bind(source).expect("a bound native failure collection");
+        let qualify = |rows: &[culprit_core::Observation]| read.restore(rows);
         let original = rows(records);
         let mut reversed = original.clone();
         reversed.reverse();

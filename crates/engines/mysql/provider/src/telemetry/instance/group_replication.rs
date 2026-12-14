@@ -9,7 +9,7 @@ use crate::{
     read::test_support::Read,
 };
 use culprit_model::SourceState;
-use culprit_protocol::{CollectionReadFields, TelemetryStream, connection::ConnectionSpec};
+use culprit_protocol::{CollectionReadFields, connection::ConnectionSpec};
 use culprit_read::FrozenStream;
 
 fn source_reader() -> Reader<Read> {
@@ -47,7 +47,7 @@ async fn original_frozen_group_read_uses_one_native_decoder_and_no_page_requery(
         point.key().is_ok() && point.fits_capture(&metadata, &owner.observed_from, &owner.observed_until)
     }));
     assert_eq!(reader.query_count(), 10);
-    let mut buffer = FrozenStream::new(TelemetryStream::OperationalSamples, points);
+    let mut buffer = FrozenStream::new(points);
     let budget = CollectionBudget { page_rows: 1, ..budget() };
     let CollectionReadFields::Page { records, next_cursor: Some(cursor) } = buffer.page(None, &budget).unwrap() else {
         panic!("first group replication page")

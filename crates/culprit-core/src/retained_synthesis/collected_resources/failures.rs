@@ -1,16 +1,15 @@
 //! Preserve the authenticated failure buffer and its native row positions. A source
 //! gap and an incomplete warehouse read both qualify the report without erasing rows.
 use super::{
-    CapturedState, DeliveryProblem, EvidenceCapture, EvidenceFamily, NativeProjection, Result, Roster, SnapshotDataset,
-    invalid, mssql::memory_failures::MemoryBuffer, remap_integrity,
+    CapturedState, DeliveryProblem, EvidenceCapture, EvidenceFamily, NativeProjection, Result, Roster, invalid,
+    mssql::memory_failures::MemoryBuffer, remap_integrity,
 };
 use crate::{
-    RetainedFailureReport, collected_resource_analysis::CollectedResourceAnalysis, facts::EngineFact,
+    RetainedFailureReport, collected_resource_analysis::CollectedResourceAnalysis, facts::NativeFailureRead,
     telemetry::CollectionDescription,
 };
 use culprit_evidence::original_projection::{admit_records_in, validate_native_records};
-use culprit_model::{SharedResourceIdentity, SharedResourceKind, locate_error};
-use culprit_protocol::CollectionTarget;
+use culprit_model::locate_error;
 
 pub fn memory_failures(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<RetainedFailureReport>> {
     Buffer::memory(capture.source())?.collected(capture, None)
@@ -48,7 +47,7 @@ fn unsupported() -> culprit_model::Error {
 
 enum Buffer<'a> {
     Memory(MemoryBuffer<'a>),
-    Events(Option<&'a SharedResourceIdentity>),
+    Events(NativeFailureRead<'a>),
 }
 
 impl<'a> Buffer<'a> {
@@ -57,21 +56,7 @@ impl<'a> Buffer<'a> {
     }
 
     fn events(source: &'a CollectionDescription) -> Result<Self> {
-        let native = source.observation.snapshot().ok_or_else(unsupported)?;
-        if native.dataset != SnapshotDataset::NativeFailures {
-            return Err(unsupported());
-        }
-        match &source.target {
-            CollectionTarget::Shared(resource) if resource.kind == SharedResourceKind::Instance => {
-                Ok(Self::Events(Some(resource)))
-            }
-            CollectionTarget::Database(database)
-                if culprit_mssql::native_failures::extended_events::owns_database_events(database, &source.source) =>
-            {
-                Ok(Self::Events(None))
-            }
-            _ => Err(unsupported()),
-        }
+        NativeFailureRead::bind(source).map(Self::Events).ok_or_else(unsupported)
     }
 
     fn collected(
@@ -88,7 +73,6 @@ impl<'a> Buffer<'a> {
 
     fn replay(self, original: &NativeProjection<'_>, roster: Option<&Roster>) -> Result<RetainedFailureReport> {
         let source = original.source();
-        let native = source.observation.snapshot().ok_or_else(unsupported)?;
         let [input]: [CapturedState<'_>; 1] =
             CapturedState::from_original(original)?.try_into().map_err(|_| locate_error!(invalid()))?;
         let outcome = input.outcome()?;
@@ -103,16 +87,10 @@ impl<'a> Buffer<'a> {
                 let snapshot = buffer.replay(input)?;
                 culprit_mssql::memory_failures::explain(&snapshot, Some(&outcome), qualification)
             }
-            Self::Events(resource) => {
-                let evidence = EngineFact::native_failures_from_observations(
-                    source.target.engine(),
-                    input.coverage.source.clone(),
-                    native.observed_from.clone(),
-                    native.observed_until.clone(),
-                    resource.cloned(),
-                    input.into_rows(),
-                )
-                .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+            Self::Events(read) => {
+                let evidence = read
+                    .restore(input.into_rows())
+                    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
                 crate::analysis::native_failures::explain_qualified(&evidence, Some(&outcome), qualification)
             }
         }

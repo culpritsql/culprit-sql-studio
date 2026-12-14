@@ -8,7 +8,7 @@ use culprit_mysql_knowledge::reads::{
     native::runtime_distributions as distributions,
 };
 use culprit_protocol::CollectionStop;
-use culprit_protocol::{CollectionReadFields, TelemetryStream, connection::ConnectionSpec};
+use culprit_protocol::{CollectionReadFields, connection::ConnectionSpec};
 use culprit_read::FrozenStream;
 
 const DIGEST: &str = "0123456789abcdef0123456789abcdef";
@@ -125,7 +125,7 @@ async fn independent_native_populations_keep_own_clocks_and_freeze_before_paging
     assert_eq!(points.len(), 2);
     assert_eq!(coverage.len(), 2);
     assert!(coverage.iter().all(|source| source.state == SourceState::Partial && !source.complete_scope));
-    let mut stream = FrozenStream::new(TelemetryStream::OperationalSamples, points);
+    let mut stream = FrozenStream::new(points);
     let CollectionReadFields::Page { records, next_cursor: Some(cursor) } = stream.page(None, &budget()).unwrap()
     else {
         panic!("first population")
@@ -224,7 +224,7 @@ async fn a_one_row_cap_marks_the_omitted_population_and_skips_its_native_read() 
     assert_eq!(histogram.records, 0);
     assert_eq!(histogram.state, SourceState::Partial);
     assert_eq!(source.query_count(), 4);
-    let mut stream = FrozenStream::new(TelemetryStream::OperationalSamples, points);
+    let mut stream = FrozenStream::new(points);
     let CollectionReadFields::Page { records, next_cursor: None } = stream.page(None, &budget()).unwrap() else {
         panic!("one retained population")
     };

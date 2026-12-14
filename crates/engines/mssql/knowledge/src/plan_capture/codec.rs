@@ -3,6 +3,8 @@ use super::stored::{Definition, StoredStatement};
 use crate::plan_cache::definitions::scope::OriginalDefinitions;
 use culprit_model::{
     Result,
+    error::ErrorDetail,
+    error_detail::DeliveryProblem,
     plan::{ParsedPlan, PlanRegistration, PlanWire},
 };
 use culprit_mssql_portable::plan::{self, ExtendedEventsBatch, MssqlPlanFacts};
@@ -76,6 +78,16 @@ pub fn parse_retained_definition_plan(
 }
 
 impl StoredStatement<'_> {
+    /// Preserve a malformed or ambiguous native plan as an unavailable view.
+    /// Contradictory original proofs invalidate the read, even if XML parsing succeeded.
+    pub fn parse_for_report(&self) -> Result<Option<MssqlPlan>> {
+        match self.parse() {
+            Ok(plan) => Ok(Some(plan)),
+            Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)) => Err(error),
+            Err(_) => Ok(None),
+        }
+    }
+
     pub fn parse(&self) -> Result<MssqlPlan> {
         let (context, statement) = self.statement();
         let (_, payload) = self.plan();

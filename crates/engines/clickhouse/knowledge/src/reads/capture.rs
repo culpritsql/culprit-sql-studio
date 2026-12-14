@@ -39,7 +39,7 @@ pub struct OperationalCapture {
 
 enum CapturePhase {
     Ready(CaptureSelection),
-    Observed(DatabaseIdentity),
+    Observed { target: DatabaseIdentity, partition: SourcePartition },
     Finished,
 }
 
@@ -165,7 +165,11 @@ impl<S: Session> CaptureReader<S> {
         }
 
         let capture = self.capture(selection, &owner, &target).await?;
-        self.phase = CapturePhase::Observed(target);
+        let partition = match &capture {
+            Capture::Operational(observation) => &observation.partition,
+            Capture::Activity(activity) => &activity.context().partition,
+        };
+        self.phase = CapturePhase::Observed { target, partition: partition.clone() };
         Ok(capture)
     }
 
@@ -206,15 +210,17 @@ impl<S: Session> CaptureReader<S> {
         }))
     }
 
-    pub async fn verify(&mut self, partition: &SourcePartition) -> Result<bool> {
-        let CapturePhase::Observed(identity) = std::mem::replace(&mut self.phase, CapturePhase::Finished) else {
+    /// Only the partition held by this reader can attest the original capture.
+    pub async fn verify(&mut self) -> Result<bool> {
+        let CapturePhase::Observed { target, partition } = std::mem::replace(&mut self.phase, CapturePhase::Finished)
+        else {
             return Err(CollectionStop::InvalidPage.error());
         };
         let owner = self.owner().await?;
-        if identity != owner.target(&self.host, self.port) {
+        if target != owner.target(&self.host, self.port) {
             return Ok(false);
         }
-        match partition {
+        match &partition {
             SourcePartition::Target => Ok(true),
             scoped => crate::evidence::verifies_partition(&owner, scoped),
         }

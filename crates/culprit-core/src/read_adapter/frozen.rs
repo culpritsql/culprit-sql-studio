@@ -77,12 +77,10 @@ impl<F: Send, W: Send + Into<ReadWorkMetrics>> ObservationReader for BoundFrozen
 }
 
 pub struct FrozenSource<R: ObservationReader> {
-    envelope: RecordEnvelope,
     reader: R,
     request: CollectionRequest,
     description: Option<CollectionDescription>,
-    streams: Vec<FrozenStream<TelemetryRecord>>,
-    progress: PagedProgress,
+    progress: PagedProgress<FrozenStream<TelemetryRecord>>,
 }
 impl<R: ObservationReader> FrozenSource<R> {
     pub fn new(reader: R, request: &CollectionRequest) -> Result<Self> {
@@ -91,12 +89,10 @@ impl<R: ObservationReader> FrozenSource<R> {
     pub fn with_envelope(reader: R, request: &CollectionRequest, envelope: RecordEnvelope) -> Result<Self> {
         request.validate()?;
         Ok(Self {
-            envelope,
             reader,
             request: request.clone(),
             description: None,
-            streams: vec![],
-            progress: PagedProgress::new(request.collection().source_streams()),
+            progress: PagedProgress::frozen(request.collection().source_streams(), envelope),
         })
     }
 }
@@ -108,21 +104,8 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
         if let Err(mismatch) = frame.description.matches_request(&self.request) {
             return Err(invalid_source().with_diagnostic_from(&mismatch));
         }
-        let mut streams: Vec<_> = self
-            .request
-            .collection()
-            .source_streams()
-            .iter()
-            .map(|stream| FrozenStream::with_envelope(*stream, vec![], self.envelope))
-            .collect();
-        for record in frame.records {
-            let stream =
-                streams.iter_mut().find(|stream| stream.stream() == record.stream()).ok_or_else(invalid_source)?;
-            stream.push(record);
-        }
-        self.streams = streams;
+        pending.freeze(frame.records.into_iter().map(|record| (record.stream(), record)))?;
         self.description = Some(frame.description.clone());
-        pending.accept();
         Ok(frame.description)
     }
     fn query_count(&self) -> u32 {
@@ -134,19 +117,13 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
         let pending = self.progress.reading(stream, cursor)?;
         self.reader.check_lifetime()?;
-        let result = self
-            .streams
-            .iter_mut()
-            .find(|family| family.stream() == stream)
-            .ok_or_else(invalid_source)?
-            .page(cursor, &self.request.budget);
-        pending.deliver(result)
+        pending.deliver_frozen(&self.request.budget)
     }
     async fn finish(&mut self) -> Result<SourceCompletion> {
         self.progress.verifying()?;
         let description = self.description.as_ref().ok_or_else(invalid_source)?;
-        let unchanged = self.reader.verify(description).await?;
-        if !unchanged || !self.streams.iter().all(FrozenStream::is_drained) {
+        self.reader.check_lifetime()?;
+        if !self.reader.verify(description).await? {
             return Ok(SourceCompletion::Changed);
         }
         // A frozen history reader verifies this exact original acquisition header. Keep its typed final
@@ -160,27 +137,10 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
     }
     async fn close(&mut self) -> SourceShutdown {
         self.progress.close();
-        self.streams.clear();
         self.description = None;
         self.reader.close().await
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::{CollectionRead, FrozenStream};
-    use culprit_protocol::{CollectionBudget, TelemetryStream};
-    #[test]
-    fn empty_frozen_stream_finishes_and_rejects_a_second_read() {
-        let mut stream =
-            FrozenStream::<crate::telemetry::TelemetryRecord>::new(TelemetryStream::ActivityObservations, vec![]);
-        assert!(matches!(
-            stream.page(None, &CollectionBudget::default()).unwrap(),
-            CollectionRead::Page { next_cursor: None, .. }
-        ));
-        assert!(stream.page(None, &CollectionBudget::default()).is_err());
-    }
-}
-
 #[cfg(test)]
 mod history_completion_tests {
     use super::{
@@ -202,9 +162,13 @@ mod history_completion_tests {
         unchanged: bool,
         reads: u32,
         verifications: u32,
+        held: bool,
     }
     #[async_trait::async_trait]
     impl ObservationReader for Reader {
+        fn check_lifetime(&self) -> Result<()> {
+            self.held.then_some(()).ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())
+        }
         async fn observe(&mut self, _: &CollectionRequest) -> Result<FrozenObservation> {
             self.reads += 1;
             Ok(FrozenObservation { description: self.source.clone(), records: vec![] })
@@ -275,7 +239,8 @@ mod history_completion_tests {
             },
             budget: CollectionBudget::default(),
         };
-        FrozenSource::new(Reader { source: description, unchanged, reads: 0, verifications: 0 }, &request).unwrap()
+        FrozenSource::new(Reader { source: description, unchanged, reads: 0, verifications: 0, held: true }, &request)
+            .unwrap()
     }
     async fn drain(source: &mut FrozenSource<Reader>) {
         for stream in TelemetryCollection::QueryHistory.source_streams() {
@@ -301,6 +266,34 @@ mod history_completion_tests {
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
         }
     }
+    #[tokio::test]
+    async fn losing_the_held_reader_fences_buffered_pages_and_the_final_native_recheck() {
+        use culprit_protocol::CollectionStop;
+
+        for before_finish in [false, true] {
+            let mut source = source(true, true);
+            source.describe().await.unwrap();
+            if before_finish {
+                drain(&mut source).await;
+            }
+            source.reader.held = false;
+            let lost = if before_finish {
+                source.finish().await.err()
+            } else {
+                source.read_page(TelemetryStream::QueryRuntime, None).await.err()
+            };
+            assert_eq!(
+                CollectionStop::from_error(&lost.expect("the held session changed")),
+                CollectionStop::SourceChanged
+            );
+            source.reader.held = true;
+            assert!(source.finish().await.is_err());
+            assert!(source.read_page(TelemetryStream::QueryRuntime, None).await.is_err());
+            assert_eq!(source.reader.verifications, 0);
+            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        }
+    }
+
     #[tokio::test]
     async fn missing_stream_or_changed_original_never_produces_a_verified_history_header() {
         let mut undrained = source(true, true);

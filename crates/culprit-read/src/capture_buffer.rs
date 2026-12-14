@@ -5,7 +5,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     serialization::{JsonSizeError, json_size},
 };
-use culprit_protocol::{CollectionBudget, CollectionReadFields, SnapshotRecord, TelemetryStream};
+use culprit_protocol::{CollectionBudget, CollectionReadFields, SnapshotRecord};
 use serde::Serialize;
 use std::collections::VecDeque;
 
@@ -106,7 +106,6 @@ impl<R> SnapshotBuffer<R> {
 
 pub struct FrozenStream<R> {
     envelope: RecordEnvelope,
-    stream: TelemetryStream,
     records: VecDeque<R>,
     /// A page may end before a measured record. Retain its charge for the next page or retry.
     measured: VecDeque<usize>,
@@ -115,19 +114,15 @@ pub struct FrozenStream<R> {
 }
 
 impl<R> FrozenStream<R> {
-    pub fn new(stream: TelemetryStream, records: Vec<R>) -> Self {
-        Self::with_envelope(stream, records, RecordEnvelope::default())
+    pub fn new(records: Vec<R>) -> Self {
+        Self::with_envelope(records, RecordEnvelope::default())
     }
 
-    pub fn with_envelope(stream: TelemetryStream, records: Vec<R>, envelope: RecordEnvelope) -> Self {
-        Self { envelope, stream, records: records.into(), measured: VecDeque::new(), position: 0, finished: false }
+    pub(crate) fn with_envelope(records: Vec<R>, envelope: RecordEnvelope) -> Self {
+        Self { envelope, records: records.into(), measured: VecDeque::new(), position: 0, finished: false }
     }
 
-    pub fn stream(&self) -> TelemetryStream {
-        self.stream
-    }
-
-    pub fn push(&mut self, record: R) {
+    pub(crate) fn push(&mut self, record: R) {
         self.records.push_back(record);
     }
 
@@ -142,6 +137,10 @@ impl<R: Serialize> FrozenStream<R> {
         if self.finished || cursor != expected.as_deref() {
             return Err(invalid_source());
         }
+        self.next_page(budget)
+    }
+
+    pub(crate) fn next_page(&mut self, budget: &CollectionBudget) -> Result<CollectionReadFields<R, String>> {
         budget.validate()?;
         let sizes = self.records.iter().enumerate().map(|(index, record)| {
             if let Some(size) = self.measured.get(index) {

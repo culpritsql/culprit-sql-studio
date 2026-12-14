@@ -477,6 +477,27 @@ mod tests {
         let report = super::observations(&pg).unwrap();
         assert_eq!(report.scope, WaitScope::Statements);
         assert!(report.notes.iter().any(|n| n.contains("track_io_timing")));
+        assert!(report.notes.iter().all(|note| !note.contains("ALTER SYSTEM")), "{:?}", report.notes);
+    }
+
+    #[test]
+    fn conflicting_or_session_only_timing_settings_never_authorize_a_global_change() {
+        let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+        snapshot.waits = vec![wait("Other", "statement time", 1000.0)];
+        let check = |snapshot: &Snapshot| {
+            let report = super::observations(snapshot).unwrap();
+            assert!(report.notes.iter().all(|note| !note.contains("track_io_timing")), "{:?}", report.notes);
+        };
+        let row = snapshot.settings.iter_mut().find(|setting| setting.name == "track_io_timing").unwrap();
+        let other = row.clone();
+        row.value = "off".into();
+        row.scope = "session".into();
+        check(&snapshot);
+        snapshot.settings.iter_mut().find(|row| row.name == "track_io_timing").unwrap().scope = "server".into();
+        snapshot.settings.push(other);
+        check(&snapshot);
+        snapshot.settings.reverse();
+        check(&snapshot);
     }
 
     #[test]
