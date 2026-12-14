@@ -12,7 +12,7 @@ use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::{FindingId, engine_access::EngineAccess};
 
 use crate::analysis::indexes::{
-    diagnosis, filtered_scan_finding_id, foreign_key_measurements, scan_groups_in, unindexed_fk_finding_id,
+    diagnosis, filtered_scan_finding_id, foreign_key_coverage, scan_groups_in, unindexed_fk_finding_id,
 };
 use crate::analysis::support::{app_queries_with_profile, check_query_plan};
 
@@ -79,7 +79,8 @@ pub(super) fn index_advice_with(
         scans: scan_groups_in(s, engine, Some(plans)),
         engine_built: engine_built(s, profile, plans),
         constraints: &s.constraints,
-        foreign_keys: foreign_key_measurements(source, plans),
+        catalog_for_key: foreign_key_coverage(source),
+        plans,
     };
     let catalog = diagnosis::catalog_review(s, profile);
     let tables = ObservedTables::new(&s.tables);

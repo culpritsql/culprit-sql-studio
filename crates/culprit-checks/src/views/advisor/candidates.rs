@@ -5,7 +5,7 @@ use crate::indexes::{
     catalog::SearchIndex,
     filter_groups::{ScanCatalog, ScanGroup, selected_queries},
     filtered_scan::{disabled_leading_index, leading_index},
-    foreign_keys::{Measurements, observed_keys, parent_quiet, quiet_parent_sentence},
+    foreign_keys::{observed_keys, parent_quiet, quiet_parent_sentence},
 };
 use crate::refine::{RefinableFinding, RefineTable};
 use crate::workload_evidence::RecordedStatements;
@@ -222,13 +222,17 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         &self,
         candidates: &mut Vec<IndexCandidate>,
         statements: &RecordedStatements<'_, P, C, V, W>,
-        measurements: &impl Measurements,
+        catalog_for_key: impl Fn(&culprit_model::catalog::ForeignKey) -> bool,
+        plans: culprit_model::CheckPlans<'_>,
         constraints: &[ConstraintIssue],
         links: &impl FindingLinks,
-    ) -> usize {
+    ) -> usize
+    where
+        P: crate::refine::RefinePlan,
+    {
         let missing = self.catalog.unindexed_keys(
             observed_keys(self.catalog.foreign_keys, constraints, |schema, table| self.tables.ambiguous(schema, table)),
-            |key| measurements.catalog_for_key(key),
+            catalog_for_key,
             |key| self.tables.unique(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows)),
         );
         let small = missing.iter().filter_map(|lookup| lookup.small_table()).count();
@@ -236,20 +240,16 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         for lookup in missing {
             let Some(rows) = lookup.large_table() else { continue };
             let fk = lookup.key;
-            let evidence = measurements.touching(fk);
-            let Some(through) = selected_queries(workload, evidence.iter().map(|read| read.position)) else {
-                continue;
-            };
+            let evidence = self.catalog.key_reads(fk, self.database(), self.tables.identities(), workload, plans);
             if let Some(planned) = candidates.iter_mut().find(|c| {
                 covered(c, &fk.schema, &fk.table, &fk.columns)
                     && c.filter.is_none()
                     && !admission::all_historical(c, statements)
             }) {
-                let slowed = through
+                let slowed = evidence
                     .iter()
-                    .zip(&evidence)
-                    .filter(|(_, read)| read.plan_reads_child)
-                    .map(|(query, _)| advice_query(self.workload, query));
+                    .filter(|read| read.plan_reads_child)
+                    .map(|read| advice_query(self.workload, read.query));
                 let added = add_queries(&mut planned.queries, slowed);
                 if added > 0 {
                     planned.db_time_share =
@@ -302,7 +302,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
                 sql: self.create_index(&fk.schema, &fk.table, &fk.columns),
                 filter: None,
                 widens: None,
-                queries: through.into_iter().take(5).map(|query| advice_query(self.workload, query)).collect(),
+                queries: evidence.into_iter().take(5).map(|read| advice_query(self.workload, read.query)).collect(),
                 requests: Vec::new(),
                 db_time_share: None,
                 lookups: None,

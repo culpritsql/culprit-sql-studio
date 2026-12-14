@@ -43,35 +43,23 @@ fn run(
 pub(crate) fn bind_foreign_keys<'a>(
     source: crate::ResolvedSnapshot<'a>,
     catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
-) -> portable::ForeignKeyCheck<'a, impl portable::Measurements> {
+) -> impl culprit_check_kit::Check + 'a {
     portable::ForeignKeyCheck::bind(
         catalog,
-        foreign_key_measurements(source, source.plans()),
+        foreign_key_coverage(source),
+        source.plans(),
         declared_id(),
         source.policies(),
     )
 }
 
-pub(crate) fn foreign_key_measurements<'a>(
+pub(crate) fn foreign_key_coverage<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    plans: culprit_model::engine_access::CheckPlans<'a>,
-) -> impl portable::Measurements {
-    ForeignKeys { snapshot: source.wire(), access: source.access(), plans }
-}
-
-struct ForeignKeys<'a> {
-    snapshot: &'a Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-    plans: culprit_model::engine_access::CheckPlans<'a>,
-}
-
-impl portable::Measurements for ForeignKeys<'_> {
-    fn catalog_for_key(&self, key: &ForeignKey) -> bool {
-        crate::analysis::evidence::index_catalog_for_table_in(self.snapshot, &key.schema, &key.table, self.access)
-            .is_none()
-    }
-    fn touching(&self, key: &ForeignKey) -> Vec<portable::KeyRead> {
-        through_foreign_key_in(self.snapshot, key, self.access, self.plans)
+) -> impl Fn(&ForeignKey) -> bool + Send + Sync + 'a {
+    let access = source.access();
+    let snapshot = source.wire();
+    move |key| {
+        crate::analysis::evidence::index_catalog_for_table_in(snapshot, &key.schema, &key.table, access).is_none()
     }
 }
 
@@ -99,25 +87,19 @@ pub(crate) fn fk_is_indexed(snapshot: &Snapshot, fk: &ForeignKey) -> bool {
     snapshot.indexes_on(&fk.schema, &fk.table).any(|index| diagnosis::search_index(index).serves_foreign_key(fk))
 }
 
-/// Keep text-only references to show a relation in use. When a plan is present,
-/// retain the statement only if its read is one this index would serve.
-fn through_foreign_key_in(
-    snapshot: &Snapshot,
+#[cfg(test)]
+fn through_foreign_key_in<'a>(
+    snapshot: &'a Snapshot,
     fk: &ForeignKey,
     access: culprit_model::engine_access::EngineAccess,
     plans: culprit_model::engine_access::CheckPlans<'_>,
-) -> Vec<portable::KeyRead> {
-    let target = crate::analysis::support::table_target(snapshot, &fk.schema, &fk.table);
-    let statements = snapshot.queries().iter().enumerate().map(|(position, query)| {
-        let plan = crate::analysis::support::check_query_plan(query, Some(plans));
-        (position, query.text.as_str(), plan)
-    });
-    portable::key_reads(
+) -> Vec<portable::KeyRead<'a, crate::QueryStat>> {
+    diagnosis::catalog_review(snapshot, access.profile()).key_reads(
         fk,
-        &target,
-        access.grammar(),
-        statements,
-        snapshot.indexes_on(&fk.schema, &fk.table).map(|row| &row.base),
+        &snapshot.server.database,
+        snapshot.tables.iter().map(|table| (table.schema.as_str(), table.name.as_str())),
+        snapshot.queries(),
+        plans,
     )
 }
 
@@ -317,7 +299,7 @@ mod admitted_policy_tests {
         let plans = crate::CheckEngines::Admitted(&roster).plans();
         let keyed = through_foreign_key_in(&snapshot, &fk, access(culprit_portable_roster::engine_ids::MSSQL), plans);
         assert_eq!(keyed.len(), 1);
-        assert_eq!(keyed[0].position, 1);
+        assert!(std::ptr::eq(keyed[0].query, &snapshot.queries()[1]));
         assert!(!keyed[0].plan_reads_child, "text alone cannot establish time lost to the missing index");
         assert!(
             through_foreign_key_in(&snapshot, &fk, access(culprit_portable_roster::engine_ids::CLICKHOUSE), plans)
