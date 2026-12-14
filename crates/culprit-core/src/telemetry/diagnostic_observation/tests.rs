@@ -535,6 +535,31 @@ fn revision_construction_cannot_rewrite_the_start_regress_the_clock_or_reopen_a_
 }
 
 #[test]
+fn a_declared_complete_activity_frame_cannot_prove_absence_after_a_stop_or_source_error() {
+    let first = observe(&frame(1, vec![actor()], true), None);
+    let active = &first.checkpoint.episodes[0];
+    for (error, stop) in [
+        (Some(culprit_model::ErrorCode::PermissionDenied), None),
+        (None, Some(culprit_model::error_detail::CollectionStop::Cancelled)),
+    ] {
+        let mut later = frame(2, vec![], true);
+        let SourceObservation::Activity { snapshot, .. } = &mut later.0.observation else { panic!() };
+        snapshot.coverage.error_code = error;
+        snapshot.coverage.stopped = stop;
+        later.1.source_scope_id = later.0.captured_range().unwrap().scope_id;
+        let proposed = DiagnosticRecoveryProof::CompleteScope { capture: later.1.clone() };
+        assert!(!active.accepts_recovery(&proposed, &later.0, &later.1, None));
+        let next = observe(&later, Some(&first.checkpoint));
+        let uncertain = &next.checkpoint.episodes[0];
+        assert_eq!(uncertain.lifecycle, DiagnosticLifecycle::Uncertain);
+        assert!(uncertain.recovery.is_none());
+        assert_eq!(uncertain.latest, active.latest);
+        let recovered = observe(&frame(3, vec![], true), Some(&next.checkpoint));
+        assert_eq!(recovered.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Resolved);
+    }
+}
+
+#[test]
 fn partial_absence_never_resolves_and_later_qualified_evidence_can_finish_recovery() {
     let first = observe(&frame(1, vec![actor()], true), None);
     let partial = observe(&frame(2, vec![], false), Some(&first.checkpoint));
