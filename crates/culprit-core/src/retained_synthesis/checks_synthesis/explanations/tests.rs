@@ -105,6 +105,34 @@ async fn a_capture_only_recovery_must_match_the_reopened_empty_original() {
 }
 
 #[tokio::test]
+async fn a_complete_recovery_roster_cannot_still_contain_the_original_request() {
+    use culprit_protocol::{DiagnosticLifecycle, DiagnosticRecoveryProof};
+    let first = scheduled_activity(1, false).await;
+    let first = first.verified_original().unwrap();
+    let (mut source, rows) = captures::blocking_context();
+    let mut snapshot = source.observation.activity().unwrap().clone();
+    let at = "2020-01-01T12:00:04Z";
+    snapshot.observed_from = at.into();
+    snapshot.observed_until = at.into();
+    snapshot.at = at.into();
+    snapshot.coverage = culprit_model::StateSourceCoverage::collected(snapshot.coverage.source, snapshot.observations);
+    source.observation = SourceObservation::plain_activity(snapshot);
+    let later = ReadOnlyFixture::capture_selected(source, rows, 2, at, &[EvidenceFamily::ActivityObservations]).await;
+    let later = later.verified_original().unwrap();
+    let mut episode = opening(&first);
+    assert_eq!(episode.latest.native_key, later.reference(0).unwrap().native_key);
+    episode.lifecycle = DiagnosticLifecycle::Resolved;
+    episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: later.original().clone() });
+    assert!(episode.is_valid());
+
+    let inputs: [&dyn OriginalProjection<NativeProjection>; 2] = [&first, &later];
+    let explanations = IncidentExplanations::new(&inputs);
+    let roster = culprit_portable_roster::builtin_roster();
+    assert!(explanations.for_episode_in(&episode, &roster).is_err());
+    assert!(explanations.explanation_started.get().is_none());
+}
+
+#[tokio::test]
 async fn a_matching_manifest_cannot_upgrade_a_partial_activity_frame_to_complete_recovery() {
     use culprit_protocol::{DiagnosticLifecycle, DiagnosticRecoveryProof};
     let first = scheduled_activity(1, false).await;
