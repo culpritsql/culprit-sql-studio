@@ -6,6 +6,7 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals;
 use culprit_mssql::resources::{
     instance::INSTANCE_RESOURCES_SOURCE,
     native_fields::MssqlNativeFieldKind,
@@ -619,7 +620,7 @@ fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_rece
     let culprit_core::ObservationBody::CounterSet(sample) = &mut row.body else { panic!() };
     sample.counters[0].value = MeasurementValue::count(2001);
     assert!(!changed.is_valid());
-    assert!(culprit_core::analysis::instance_resources::compare_cpu_originals(&first, &changed).is_err());
+    assert!(compare_cpu_originals(&first, &changed).is_err());
     for input in ["process_utilization", "system_idle"] {
         let mut altered = first.clone();
         let row = altered.observations.iter_mut().find(|row| row.source == MSSQL_CPU_HISTORY_SOURCE).unwrap();
@@ -636,7 +637,7 @@ fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_rece
     let SourcePartition::InstanceLocal { epoch, .. } = &mut foreign.description.partition else { panic!() };
     *epoch = Some(digest(b"foreign-process"));
     assert!(!foreign.is_valid());
-    assert!(culprit_core::analysis::instance_resources::compare_cpu_originals(&first, &foreign).is_err());
+    assert!(compare_cpu_originals(&first, &foreign).is_err());
 }
 
 fn replay_cpu_originals(

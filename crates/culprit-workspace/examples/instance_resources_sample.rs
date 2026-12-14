@@ -1,5 +1,6 @@
 //! Controlled native-shaped points through the same common view; no native cost or current-owner claim.
 
+use culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals;
 use culprit_workspace::fixture_admission;
 #[path = "../tests/common/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
@@ -114,8 +115,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
             *culprit_core::analysis::instance_resources::explain_captured(&first)?.process_cpu.unwrap(),
             *report.process_cpu.take().unwrap(),
         ]);
-        report.process_cpu_interval =
-            Some(Box::new(culprit_core::analysis::instance_resources::compare_cpu_originals(&first, &second)?));
+        report.process_cpu_interval = Some(Box::new(compare_cpu_originals(&first, &second)?));
         cases.insert(format!("cpu_profile_{case:?}").to_lowercase(), serde_json::json!({"read":null,"report":report}));
     }
     let path = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| {

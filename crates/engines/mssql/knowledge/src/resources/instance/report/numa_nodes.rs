@@ -1,6 +1,6 @@
 //! Current source positions, not physical-topology joins, CPU percentages or memory pressure causes.
 
-use crate::resources::numa_nodes::NumaNodeRead;
+use crate::resources::{numa_nodes::NumaNodeRead, sample::ResourceSample};
 use std::collections::BTreeSet;
 
 use culprit_model::{
@@ -23,7 +23,25 @@ pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
 
 const DISPLAY_NODES: usize = 256;
 
-pub fn explain_populations(
+pub fn explain_rows<'a, Row: ResourceSample + 'a>(
+    context: NativeReadContext,
+    coverages: &[StateSourceCoverage],
+    observations: impl IntoIterator<Item = &'a Row>,
+    total_records: u32,
+    complete: bool,
+) -> Result<InstanceResourceReport> {
+    let mut samples = Vec::new();
+    for row in observations {
+        if samples.len() >= total_records as usize || !row.is_valid() {
+            return Err(locate_error!(invalid()));
+        }
+        let counters = row.counter_set().ok_or_else(|| locate_error!(invalid()))?;
+        samples.push((row.sample_identity().source.as_str(), counters));
+    }
+    explain_populations(context, coverages, &samples, total_records, complete)
+}
+
+fn explain_populations(
     context: NativeReadContext,
     coverages: &[StateSourceCoverage],
     rows: &[(&str, &NativeCounterSet)],
