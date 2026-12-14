@@ -117,10 +117,25 @@ impl RequestOrigin<'_> {
     /// The current connection supplies no native member or epoch missing in the original.
     pub fn matches_scope(&self, context: &NativeReadContext) -> bool {
         context.has_qualified_local_owner()
-            && matches!(self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
-            && self.target.same_resource(&context.target)
-            && *self.partition == context.partition
-            && self.database_writable == context.database_writable
+            && self.matches_owner(&context.target, &context.partition, context.database_writable)
+    }
+
+    /// Reject a contradictory lookup before opening a reader. A matching
+    /// execution declaration does not replace the live context check.
+    pub fn matches_execution(&self, scope: &crate::LocalResourceReadScope) -> bool {
+        scope.is_valid()
+            && self.matches_owner(
+                &CollectionTarget::Database(scope.target.clone()),
+                &scope.partition,
+                Some(scope.database_writable),
+            )
+    }
+
+    fn matches_owner(&self, target: &CollectionTarget, partition: &SourcePartition, writable: Option<bool>) -> bool {
+        matches!(self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
+            && self.target.same_resource(target)
+            && self.partition == partition
+            && self.database_writable == writable
     }
 
     pub fn matches_point(&self, actor: &ActivityKey, statement: Option<&NativeIdentity>, observed_at: &str) -> bool {

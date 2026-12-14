@@ -394,3 +394,45 @@ async fn a_readable_secondary_cannot_run_a_reader_on_a_different_local_epoch() {
     assert!(scope.is_valid());
     assert!(culprit_core::facts::mssql::recovery_request(&request).is_err());
 }
+
+#[tokio::test]
+async fn recovery_focus_and_execution_validate_mssql_sessions_statement_identity_and_read_only_scope() {
+    use culprit_core::facts::mssql::recovery_request as native_request;
+    use culprit_model::error_detail::CollectionStop;
+    let original = recovery_request("AABB").await;
+    native_request(&original).unwrap();
+    for defect in ["participant", "engine", "source", "statement", "question", "role", "target"] {
+        let mut selected = original.clone();
+        let CollectionSelection::SourceRead { focus, execution } = &mut selected.selection else { panic!() };
+        let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!() };
+        let SourceReadPrerequisite::ObservedReadableSecondaryReader { request } = &mut focus.prerequisite else {
+            panic!()
+        };
+        match defect {
+            "participant" => request.original.key.request = None,
+            "engine" => {
+                request.target = CollectionTarget::Database(culprit_model::DatabaseIdentity::server(
+                    culprit_model::EngineId::from_static("other-engine"),
+                    "app",
+                    "fixture.invalid",
+                    5432,
+                    None,
+                ))
+            }
+            "source" => request.source = "other-source".into(),
+            "statement" => {
+                request.statement_identity = NativeIdentity::new("not-a-handle");
+                request.original.statement_identity = Some(request.statement_identity.clone());
+            }
+            "question" => {
+                focus.question =
+                    SourceReadQuestion::Mssql(culprit_mssql_portable::capture::MssqlQuestion::WorkerStarvation)
+            }
+            "role" => scope.database_writable = true,
+            "target" => scope.target.database = "unrelated".into(),
+            _ => unreachable!(),
+        }
+        let Err(refusal) = native_request(&selected) else { panic!("accepted {defect}") };
+        assert_eq!(CollectionStop::from_error(&refusal), CollectionStop::InvalidPage, "{defect}");
+    }
+}

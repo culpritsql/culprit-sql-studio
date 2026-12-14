@@ -49,6 +49,37 @@ impl<D, Row, Target, Focus, Execution> CollectionRequestFields<CollectionSelecti
     }
 }
 
+impl<D, Row, Target, Focus, Shared> CollectionSelection<D, Row, Target, Focus, SourceReadExecutionScope<Shared>>
+where
+    Focus: SelectedRead<Dataset = D, Question: ReadQuestion<SharedAuthority = Shared>>,
+    Shared: SharedReadAuthority,
+{
+    /// Project the requested operation from an admitted collection. A reader
+    /// cannot take the scope belonging to a different question.
+    pub fn selected_read(&self, native: Focus::Question) -> Result<(&Focus, &SourceReadExecutionScope<Shared>)> {
+        match self {
+            Self::SourceRead { focus, execution } if focus.question() == native => Ok((focus, execution)),
+            _ => Err(invalid_page()),
+        }
+    }
+
+    pub fn local_read(&self, native: Focus::Question) -> Result<(&Focus, &crate::LocalResourceReadScope)> {
+        let (focus, execution) = self.selected_read(native)?;
+        let SourceReadExecutionScope::Local(scope) = execution else { return Err(invalid_page()) };
+        Ok((focus, scope))
+    }
+
+    /// The frozen result must have been collected on the admitted owner.
+    /// The reader still names its actual operation when describing the snapshot.
+    pub fn captured_read(&self, context: &crate::NativeReadContext) -> Result<&Focus> {
+        let Self::SourceRead { focus, execution } = self else { return Err(invalid_page()) };
+        if !execution.matches_context(context) {
+            return Err(crate::CollectionStop::SourceChanged.error());
+        }
+        Ok(focus)
+    }
+}
+
 impl<D, N, L, Target, Focus, Shared>
     CollectionRequestFields<CollectionSelection<D, RequestPoint<N, L>, Target, Focus, SourceReadExecutionScope<Shared>>>
 where

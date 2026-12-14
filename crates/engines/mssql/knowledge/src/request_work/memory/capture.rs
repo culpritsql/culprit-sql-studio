@@ -47,7 +47,10 @@ impl GrantLookup {
         if focus.source != ACTIVITY_SESSIONS_SOURCE
             || !focus.is_request_memory_focus()
             || focus.database_writable.is_none()
-            || execution.is_some() && !focus.output_memory_wait().is_some_and(is_result_output)
+            || execution.is_some_and(|scope| {
+                !focus.request_origin().matches_execution(scope)
+                    || !focus.output_memory_wait().is_some_and(is_result_output)
+            })
         {
             return Err(CollectionStop::InvalidPage.error());
         }
