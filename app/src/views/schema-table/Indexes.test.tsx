@@ -4,6 +4,7 @@ import type { Engine } from "../../gen/Engine";
 import type { IndexStat } from "../../gen/IndexStat";
 import type { Report } from "../../gen/Report";
 import type { TableStat } from "../../gen/TableStat";
+import { t } from "../../lib/i18n";
 import { partial } from "../../test/fixtures";
 import { Indexes } from "./Indexes";
 
@@ -24,4 +25,27 @@ test("inline key details keep their position and only the owner renders the plac
   expect(keys("sqlite")).toBe(columns + includedAndFilter);
   index.docdb = { hash_columns: [], tablets: null };
   expect(keys("yugabyte")).toBe(`${columns}<div class="muted">range sharded</div>${includedAndFilter}`);
+});
+
+test("the index panel counts plans but shows uses only for the exact recorded catalog index", () => {
+  const table = partial<TableStat>({ schema: "sales.eu", name: "orders" });
+  const index = partial<IndexStat>({ schema: table.schema, table: table.name, name: "by_id", columns: ["id"], include: [] });
+  const plan = {
+    get root(): never {
+      throw new Error("plan display fields cannot supply index evidence");
+    },
+  };
+  const query = { id: "q", text: "select 1", plan };
+  const report = partial<Report>({
+    sections: [],
+    snapshot: { server: { engine: "sqlite" }, workload: { queries: [query] } },
+    summary: { index_notes: [] },
+  });
+  const render = () => renderToStaticMarkup(<Indexes report={report} table={table} indexes={[index]} />);
+  const use = { schema: table.schema, table: table.name, index: index.name, query_id: query.id, ops: ["Seek"] };
+  expect(render()).toContain(t("ui.indexes.no_query"));
+  report.summary.index_usage = [{ ...use, schema: "sales", table: "eu.orders" }];
+  expect(render()).toContain(t("ui.indexes.no_query"));
+  report.summary.index_usage = [use];
+  expect(render()).toContain(t("ui.indexes.used_by_title", { n: 1, count: "1", index: index.name }));
 });
