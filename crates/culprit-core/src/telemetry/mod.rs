@@ -242,6 +242,7 @@ pub use observation::{
     SourceObservation, SourceObservationEnvelope, TelemetryCollection,
 };
 pub use outbox::{OutboxEntry, OutboxStatus};
+pub(crate) use read_metrics::NativeSessionSummary;
 pub use read_metrics::{
     MssqlQualificationReadWork, MssqlSessionReadWork, NativeSessionReadWork, ReadPhaseAccounting, ReadWorkMetrics,
     ReadWorkSummary,

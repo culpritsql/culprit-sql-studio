@@ -1,8 +1,7 @@
-import type { HistoricalSourceOverhead } from "../gen/HistoricalSourceOverhead";
-import type { NativeSessionReadSummary } from "../gen/NativeSessionReadSummary";
+import type { HistoricalSourceOverhead } from "../lib/acquisition";
 import { t } from "../lib/i18n";
 export const ACQUISITION_TEMPLATE_ID = "a".repeat(64);
-export function historicalAcquisition(index = 0): HistoricalSourceOverhead<NativeSessionReadSummary> {
+export function historicalAcquisition(index = 0): HistoricalSourceOverhead {
   return { kind: "available", manifest_sha256: "private-manifest-digest", report: {
     title: t("view.source_overhead.title"), summary: `original-metadata-${index}`,
     evidence: { capture: { observation_id: `original-capture-${index}`, revision: null }, engine: null,

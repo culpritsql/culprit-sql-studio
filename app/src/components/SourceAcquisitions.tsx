@@ -1,5 +1,4 @@
-import type { HistoricalSourceOverhead } from "../gen/HistoricalSourceOverhead";
-import type { NativeSessionReadSummary } from "../gen/NativeSessionReadSummary";
+import type { HistoricalSourceOverhead } from "../lib/acquisition";
 import { contextPreview } from "../lib/context-preview";
 import { digits } from "../lib/format";
 import { t } from "../lib/i18n";
@@ -7,7 +6,7 @@ import { ObservationList } from "./ObservationList";
 import { ConnectionWorkDetails, NativeReadDetails, ReadTemplateValues } from "./ReadWorkDetails";
 
 /** Historical capture acquisition only. No current database, native owner or request scope is inferred. */
-export function SourceAcquisitions({ reports }: { reports: HistoricalSourceOverhead<NativeSessionReadSummary>[] }) {
+export function SourceAcquisitions({ reports }: { reports: HistoricalSourceOverhead[] }) {
   if (reports.length === 0) return null;
   const entries = reports.map((entry, index) => ({
     entry,

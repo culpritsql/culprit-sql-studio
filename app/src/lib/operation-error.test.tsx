@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ScanFailure } from "../components/ScanFailure";
-import type { ObservedScanAttempt } from "../gen/ObservedScanAttempt";
+import type { ObservedScanAttempt } from "./acquisition";
 import type { Error as WireError } from "../gen/Error";
 import { OutputPane } from "../views/editor/OutputPane";
 import { desktopRejection, type DesktopError, type DesktopWireError, errorMessage, operationError } from "./api";

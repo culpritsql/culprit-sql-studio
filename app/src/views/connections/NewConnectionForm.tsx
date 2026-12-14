@@ -1,5 +1,5 @@
 import { NativeErrorDetail } from "../../components/NativeErrorDetail";
-import type { ProviderAcquisitionReport } from "../../gen/ProviderAcquisitionReport";
+import type { ProviderAcquisitionReport } from "../../lib/acquisition";
 import { ProviderAcquisition } from "../../components/ProviderAcquisition";
 import { Check, Database, FolderOpen } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";

@@ -1,11 +1,9 @@
 //! Bind portable source accounting to the metrics recorded by this host.
-use crate::telemetry::NativeSessionReadWork;
+use crate::telemetry::{NativeSessionReadWork, NativeSessionSummary};
 use culprit_protocol::source_overhead;
-
-pub(crate) type NativeSummary = <NativeSessionReadWork as culprit_protocol::read_metrics::NativeWork>::Summary;
 
 pub type SourceOverheadEvidence =
     source_overhead::SourceOverheadEvidence<crate::telemetry::CollectionDescription, NativeSessionReadWork>;
-pub type SourceOverheadCaptureSummary = source_overhead::SourceOverheadCaptureSummary<NativeSummary>;
-pub type SourceOverheadReport = source_overhead::SourceOverheadReport<NativeSummary>;
-pub type CollectedSourceOverheadAnalysis = source_overhead::CollectedSourceOverheadAnalysis<NativeSummary>;
+pub type SourceOverheadCaptureSummary = source_overhead::SourceOverheadCaptureSummary<NativeSessionSummary>;
+pub type SourceOverheadReport = source_overhead::SourceOverheadReport<NativeSessionSummary>;
+pub type CollectedSourceOverheadAnalysis = source_overhead::CollectedSourceOverheadAnalysis<NativeSessionSummary>;

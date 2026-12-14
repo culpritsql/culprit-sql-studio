@@ -1,8 +1,7 @@
 import type { ScanRecoveryRoute } from "../../gen/ScanRecoveryRoute";
 import type { ScanRecoveryStatus } from "../../gen/ScanRecoveryStatus";
 import type { SavedAdmissionTarget } from "../../gen/SavedAdmissionTarget";
-import type { ProviderAcquisitionReport } from "../../gen/ProviderAcquisitionReport";
-import type { ObservedScanAttempt } from "../../gen/ObservedScanAttempt";
+import type { ObservedScanAttempt, ProviderAcquisitionReport } from "../acquisition";
 import type { Dashboard } from "../../gen/Dashboard";
 import type { Drift } from "../../gen/Drift";
 import type { IndexAdvice } from "../../gen/IndexAdvice";

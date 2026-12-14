@@ -9,6 +9,9 @@ use culprit_model::{Error, ErrorCode, error_detail::CollectionStop};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod report;
+pub use report::{ObservedProbeAttempt, ObservedScanAttempt, ProviderAcquisitionReport, RecordedProviderAcquisition};
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]

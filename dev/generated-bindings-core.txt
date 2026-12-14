@@ -60,15 +60,14 @@ NativeSessionReadWork.ts NativeSettingsContext.ts
 NativeSettingsFormat.ts
 NothingToCheck.ts
 ObjectDefinitionFact.ts
-Observation.ts ObservationBody.ts ObservedProbeAttempt.ts
-ObservedScanAttempt.ts OpenTransaction.ts
+Observation.ts ObservationBody.ts
+OpenTransaction.ts
 NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
 OutboxEntry.ts OutboxStatus.ts
 PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCopyWorkObservation.ts
 Pressure.ts
-ProviderAcquisitionReport.ts
 ProviderIncident.ts ProviderIncidentSource.ts
 QueryCosts.ts
 QueryHint.ts
@@ -79,7 +78,6 @@ ReadableSecondaryRecoveryAnswer.ts
 RecipeQualificationState.ts
 RecipeQualificationSummary.ts RecipeSelector.ts RecommendedIndex.ts
 RecordedExecutionFocus.ts RecordedExecutionLookup.ts
-RecordedProviderAcquisition.ts
 ReferenceCoverage.ts
 Replica.ts ReplicaCondition.ts ReplicaRole.ts
 ReplicationFact.ts

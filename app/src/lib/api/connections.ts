@@ -1,5 +1,4 @@
-import type { ProviderAcquisitionReport } from "../../gen/ProviderAcquisitionReport";
-import type { ObservedProbeAttempt } from "../../gen/ObservedProbeAttempt";
+import type { ObservedProbeAttempt, ProviderAcquisitionReport } from "../acquisition";
 import type { ConnectionSettings } from "../../gen/ConnectionSettings";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import type { ImportCandidate } from "../../gen/ImportCandidate";
