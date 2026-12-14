@@ -249,6 +249,7 @@ PostgreSQL
   archiver                  shared WAL archive failure counters · adds detail
   subscription_errors       logical subscription error counters (15+) · adds detail
   standby_conflicts         standby query cancellation counters · adds detail
+  checksum_failures         data page checksum failures in this database (12+) · adds detail
   sequence_capacity         visible sequence allocation limits · adds detail
   workload                  pg_stat_statements · pg_stat_statements
   tables                    table statistics · Table statistics, Optimizer statistics
