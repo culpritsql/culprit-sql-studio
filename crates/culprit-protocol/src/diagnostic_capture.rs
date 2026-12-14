@@ -240,6 +240,36 @@ impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
     }
 }
 
+impl<S: crate::diagnostic_scope::DiagnosticSource>
+    DiagnosticCaptureDescription<crate::diagnostic_scope::DiagnosticScope<S>>
+{
+    /// Analysis time belongs to the controller update, independently of the episode's
+    /// observation clocks. A revision ID alone does not bind it to that update.
+    pub fn validate_revision<E: crate::diagnostic_revision::RevisionEpisode<Source = S>>(
+        &self,
+        target: &CollectionTarget,
+        revision: &crate::diagnostic_revision::DiagnosticRevision<E, E::Intent>,
+    ) -> Result<()> {
+        if revision.controller_version != self.controller_version {
+            return Err(culprit_model::locate_error!(invalid_page(), "telemetry.export.revision_controller_matches"));
+        }
+        if revision.analyzed_at != self.analyzed_at {
+            return Err(culprit_model::locate_error!(
+                invalid_page(),
+                "telemetry.export.revision_analysis_time_matches"
+            ));
+        }
+        let scope = revision.episode.history().scope;
+        if scope.target.telemetry_id()? != target.telemetry_id()? {
+            return Err(culprit_model::locate_error!(invalid_page(), "telemetry.export.revision_target_matches"));
+        }
+        if !self.accepts_scope(scope) {
+            return Err(culprit_model::locate_error!(invalid_page(), "telemetry.export.revision_scope_matches"));
+        }
+        Ok(())
+    }
+}
+
 /// Only validated, retained episodes can supply their checkpoint identity.
 pub trait CheckpointEpisode {
     const CONTROLLER_VERSION: u32;
