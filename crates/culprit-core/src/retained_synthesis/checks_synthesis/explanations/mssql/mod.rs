@@ -1,11 +1,10 @@
 use super::{
-    DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact, Explanation, OriginalProjection, ResolvedEngine,
-    Result, RetainedAccess, Roster, invalid, operational_point,
+    DiagnosticEpisode, DiagnosticReport, EngineFact, Explanation, OriginalProjection, ResolvedEngine, Result,
+    RetainedAccess, Roster, invalid, operational_point,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::operational_reports::SingleSource;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
@@ -256,23 +255,6 @@ impl DiagnosticEpisode {
         row: &ExportedRecord,
         originals: &super::IncidentReferences<'_>,
     ) -> Result<Option<bool>> {
-        let scope = &self.scope;
-        if let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
-            page, key, statement_identity, task, ..
-        }) = &self.signal
-            && page.as_ref() == reference
-        {
-            return Ok(Some(
-                source.target == scope.target
-                    && source.partition == scope.partition
-                    && page_observation(row).is_some_and(|point| {
-                        crate::telemetry::page_wait_fits_source(point, source)
-                            && &point.request.key == key
-                            && point.statement_identity.as_ref() == Some(statement_identity)
-                            && point.task_wait.as_ref() == Some(task.as_ref())
-                    }),
-            ));
-        }
         if let Some(report) = &self.report
             && let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { page, .. })
             | DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders { page, .. }) = report
