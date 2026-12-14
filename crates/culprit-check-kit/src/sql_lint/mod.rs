@@ -7,7 +7,7 @@ use std::any::Any;
 use std::cell::OnceCell;
 use std::fmt;
 
-use culprit_model::catalog::ColumnInfo;
+use culprit_model::catalog::{ColumnInfo, IndexStat, TableStat};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{Category, Confidence, Finding, FindingFacts, Impact, QueryRef, Subject};
 use culprit_model::{CheckId, FindingId, Metric, Profile, ServerInfo, Severity, Unit, format, key, t};
@@ -82,7 +82,19 @@ pub struct LintTable<'a> {
     pub kind: Option<&'a str>,
 }
 
-impl LintTable<'_> {
+impl<'a> LintTable<'a> {
+    pub fn observed<S>(table: &'a TableStat<S>, planner_rows: Option<f64>) -> Self {
+        Self {
+            schema: &table.schema,
+            name: &table.name,
+            rows: table.rows,
+            planner_rows,
+            total_bytes: table.total_bytes,
+            data_bytes: table.data_bytes,
+            kind: table.kind.as_deref(),
+        }
+    }
+
     pub fn qualified(&self) -> String {
         format!("{}.{}", self.schema, self.name)
     }
@@ -98,11 +110,23 @@ pub struct LintIndex<'a> {
     pub is_disabled: bool,
 }
 
+impl<'a> From<&'a IndexStat> for LintIndex<'a> {
+    fn from(index: &'a IndexStat) -> Self {
+        Self {
+            schema: &index.schema,
+            table: &index.table,
+            name: &index.name,
+            columns: &index.columns,
+            is_disabled: index.is_disabled,
+        }
+    }
+}
+
 /// Borrowed catalog view over either a portable `SnapshotBase` or a host-projected snapshot.
 pub struct SqlLintCatalog<'a> {
     pub server: &'a ServerInfo,
-    pub tables: &'a [LintTable<'a>],
-    pub indexes: &'a [LintIndex<'a>],
+    pub tables: Vec<LintTable<'a>>,
+    pub indexes: Vec<LintIndex<'a>>,
     pub columns: &'a [ColumnInfo],
 }
 

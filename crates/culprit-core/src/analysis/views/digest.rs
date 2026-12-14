@@ -899,6 +899,46 @@ mod tests {
     }
 
     #[test]
+    fn digest_maintenance_labels_require_the_admitted_engine_policy() {
+        let mut report = report();
+        let workload = report.snapshot.workload.as_mut().unwrap();
+        workload.queries.truncate(1);
+        let query = &mut workload.queries[0];
+        query.text = "UPDATE STATISTICS dbo.[Orders]".into();
+        query.object_name = None;
+        query.resolved_write_target = None;
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedReport::resolve(&report, &roster).unwrap();
+        let label = |source: crate::ResolvedReport<'_>| {
+            let view = super::DigestView::original(&source);
+            super::heaviest_queries(&view, &[], 1, source.snapshot().engine().spec()).unwrap().remove(0).label
+        };
+        let portable = culprit_check_kit::engine_policy::AnalysisPolicies::default();
+        assert_eq!(label(source), "a statistics refresh on Orders");
+        assert_ne!(label(source.with_policies(&portable)), "a statistics refresh on Orders");
+    }
+
+    #[test]
+    fn digest_rejects_late_display_substitutions_before_selecting_the_top_query() {
+        let mut report = report();
+        let rows = &mut report.snapshot.workload.as_mut().unwrap().queries;
+        rows.truncate(3);
+        for (position, row) in rows.iter_mut().enumerate() {
+            row.id = "same native label".into();
+            row.query_hash = Some(format!("observed-{position}"));
+            row.text = "SELECT * FROM shop.orders".into();
+        }
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedReport::resolve(&report, &roster).unwrap();
+        let mut view = super::DigestView::for_publication(&source, |_| {}).unwrap();
+        let top =
+            |view: &super::DigestView<'_>| super::heaviest_queries(view, &[], 1, source.snapshot().engine().spec());
+        assert_eq!(top(&view).unwrap().len(), 1);
+        view.snapshot.to_mut().workload.as_mut().unwrap().queries.swap(1, 2);
+        assert!(top(&view).is_err(), "A shared label cannot prove the identity of a displayed statement");
+    }
+
+    #[test]
     fn monitoring_queries_keep_application_evidence_at_its_original_positions() {
         let mut report = report();
         let workload = report.snapshot.workload.as_mut().unwrap();

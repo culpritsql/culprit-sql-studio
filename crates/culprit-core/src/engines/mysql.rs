@@ -110,7 +110,7 @@ impl NativeEngineSpec for Mysql {
         Ok(vec![
             Box::new(cluster_health::bind(source, base)),
             Box::new(row_lock_waits::bind()),
-            Box::new(missing_histogram::bind(source, base)),
+            Box::new(missing_histogram::bind(source, base)?),
         ])
     }
 

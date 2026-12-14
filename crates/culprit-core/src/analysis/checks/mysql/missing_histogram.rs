@@ -1,17 +1,17 @@
 //! Bind the histogram owner's typed plan evidence to this admitted acquisition.
 
+use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::{check_query_plan, indexed_app_queries};
-use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
-use culprit_model::engine_access::EngineAccess;
 use culprit_model::{
     SnapshotBase,
     finding::{Category, CheckInfo},
     t,
 };
-use culprit_mysql_knowledge::histograms::{HistogramDiagnosis, HistogramQuery, histogram_steps};
+#[cfg(test)]
+use culprit_mysql_knowledge::histograms::histogram_steps;
+use culprit_mysql_knowledge::histograms::{HistogramDiagnosis, histogram_queries};
 
 pub fn missing_histogram_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     engines.restrict(CheckInfo {
@@ -30,34 +30,16 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::Histograms)],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> HistogramDiagnosis {
-    let access = EngineAccess::admitted(source.engine());
-    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let evidence = histogram_queries(source.wire(), base, access, plans);
-    HistogramDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), evidence))
+pub(crate) fn bind(
+    source: crate::ResolvedSnapshot<'_>,
+    base: &SnapshotBase,
+) -> culprit_model::Result<HistogramDiagnosis> {
+    let evidence = histogram_queries(base, source.wire().queries(), source.plans())?;
+    Ok(HistogramDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), evidence)))
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
-}
-
-fn histogram_queries(
-    snapshot: &Snapshot,
-    base: &SnapshotBase,
-    access: EngineAccess,
-    plans: culprit_model::engine_access::CheckPlans<'_>,
-) -> Vec<HistogramQuery> {
-    indexed_app_queries(snapshot, access.profile())
-        .filter_map(|(position, query)| {
-            let plan = check_query_plan(query, Some(plans))?.wire();
-            Some(HistogramQuery {
-                id: query.id.clone(),
-                position,
-                total_time_ms: query.total_time_ms,
-                steps: histogram_steps(base, &query.text, plan.portable()),
-            })
-        })
-        .collect()
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base())?)
 }
 
 #[cfg(test)]
@@ -159,13 +141,14 @@ fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
     }));
     queries.push(query);
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
-    let access = EngineAccess::admitted(roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap());
     let paired = snapshot.checked_pair().unwrap();
-    let readings = histogram_queries(&snapshot, paired.base(), access, crate::CheckEngines::Admitted(&roster).plans());
+    let readings =
+        histogram_queries(paired.base(), snapshot.queries(), crate::CheckEngines::Admitted(&roster).plans()).unwrap();
     assert_eq!(readings.len(), 20);
     assert!(!readings.iter().any(|reading| reading.id == "excluded"));
     let all = culprit_portable_roster::builtin_roster();
-    let readings = histogram_queries(&snapshot, paired.base(), access, crate::CheckEngines::Admitted(&all).plans());
+    let readings =
+        histogram_queries(paired.base(), snapshot.queries(), crate::CheckEngines::Admitted(&all).plans()).unwrap();
     assert_eq!(readings.len(), 20, "A foreign plan cannot spend a local histogram slot");
     assert_eq!(readings.last().unwrap().id, "last-admitted");
     assert_eq!(readings.last().unwrap().position, 20, "Keep positions in the original workload");

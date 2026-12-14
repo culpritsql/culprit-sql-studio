@@ -4,13 +4,13 @@ use super::{BulkWrite, EscalationRead, ParentForeignKey, ReadLockEvidence, Table
 use crate::catalog::index_operations::contention::{
     IndexContention,
     history::{EscalationBaseline, IndexPopulation},
+    workload::IndexWorkload,
 };
 use culprit_check_kit::{
-    Scan,
     index_findings::enforced_foreign_keys,
-    statement_handle::{TableTarget, first_verb, write_destination},
+    statement_handle::{first_verb, write_destination},
 };
-use culprit_model::{ResetMarker, catalog::ForeignKey, plan::PortablePlan, sql::main_statement};
+use culprit_model::{ResetMarker, catalog::ForeignKey, sql::main_statement};
 use std::collections::BTreeMap;
 
 impl TableEscalations {
@@ -39,14 +39,24 @@ impl BulkWrite {
     }
 }
 
+impl IndexWorkload<'_> {
+    pub fn read_candidates(&self, schema: &str, table: &str) -> Vec<(usize, Option<ReadLockEvidence>)> {
+        let target = self.target(schema, table);
+        self.statements
+            .iter()
+            .filter(|row| row.touches(&target))
+            .filter(|row| culprit_model::sql::read_destination_for_grammar(&row.query.text, row.grammar).is_some())
+            .map(|row| (row.position, super::read_lock_evidence(&target, &row.query.text, row.plan.zip(row.facts))))
+            .collect()
+    }
+}
+
 impl EscalationRead {
-    pub fn observe<'a>(
-        scan: &Scan<'_>,
+    pub fn observe(
         current: &IndexPopulation<'_>,
         before: Option<&EscalationBaseline>,
         minutes: Option<u32>,
-        admitted_plan: impl Fn(usize) -> Option<&'a PortablePlan>,
-        reads: impl Fn(&str, &str) -> Vec<(usize, Option<ReadLockEvidence>)>,
+        workload: &IndexWorkload<'_>,
         indexed: impl Fn(&ForeignKey) -> bool,
     ) -> Self {
         let mut by_table = BTreeMap::<(&str, &str), TableEscalations>::new();
@@ -58,8 +68,8 @@ impl EscalationRead {
         let tables = if by_table.is_empty() {
             Vec::new()
         } else {
-            let statements = TableWrites::collect(scan, admitted_plan);
-            let fields = scan.base().fields();
+            let statements = TableWrites::collect(workload);
+            let fields = workload.base.fields();
             let foreign_keys = enforced_foreign_keys(&fields.foreign_keys, &fields.constraints)
                 .filter(|key| by_table.contains_key(&(key.schema.as_str(), key.table.as_str())) && !indexed(key))
                 .collect::<Vec<_>>();
@@ -85,7 +95,7 @@ impl EscalationRead {
                         counts,
                         delta: before.and_then(|before| before.since(current, schema, table)),
                         writes: statements.on(schema, table).collect(),
-                        reads: reads(schema, table),
+                        reads: workload.read_candidates(schema, table),
                         foreign_keys: parents,
                     }
                 })
@@ -105,34 +115,27 @@ impl EscalationRead {
 
 /// Keep positions in the original workload. A reference in another catalog, a joined
 /// input, or a label on a plan node cannot supply a missing destination.
-struct TableWrites<'a> {
-    database: &'a str,
-    tables: &'a [culprit_model::catalog::TableStat],
+struct TableWrites<'a, 'q> {
+    workload: &'a IndexWorkload<'q>,
     writes: Vec<(usize, culprit_model::PlanRelationName, BulkWrite)>,
 }
 
-impl<'a> TableWrites<'a> {
-    fn collect<'p>(scan: &Scan<'a>, admitted_plan: impl Fn(usize) -> Option<&'p PortablePlan>) -> Self {
-        let grammar = scan.engine().spec().grammar();
-        let writes = scan
-            .application_queries()
-            .filter_map(|(position, query)| {
-                let target =
-                    write_destination(&query.text, admitted_plan(position), grammar, |name| Some(name.clone()))?;
-                Some((position, target, BulkWrite::for_statement(&query.text)))
+impl<'a, 'q> TableWrites<'a, 'q> {
+    fn collect(workload: &'a IndexWorkload<'q>) -> Self {
+        let writes = workload
+            .statements
+            .iter()
+            .filter_map(|row| {
+                let text = &row.query.text;
+                let target = write_destination(text, row.plan, row.grammar, |name| Some(name.clone()))?;
+                Some((row.position, target, BulkWrite::for_statement(text)))
             })
             .collect();
-        let fields = scan.base().fields();
-        Self { database: &fields.server.database, tables: &fields.tables, writes }
+        Self { workload, writes }
     }
 
     fn on(&self, schema: &str, table: &str) -> impl Iterator<Item = (usize, BulkWrite)> + '_ {
-        let target = TableTarget::from_catalog(
-            self.database,
-            schema,
-            table,
-            self.tables.iter().map(|row| (row.schema.as_str(), row.name.as_str())),
-        );
+        let target = self.workload.target(schema, table);
         self.writes
             .iter()
             .filter_map(move |(position, name, verb)| target.matches_relation(name).then_some((*position, *verb)))

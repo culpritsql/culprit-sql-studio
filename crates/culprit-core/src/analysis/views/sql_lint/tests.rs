@@ -2729,6 +2729,30 @@ fn lint_declines_opaque_table_names() {
     assert!(findings[0].fix.as_ref().and_then(|fix| fix.sql.as_ref()).is_none());
 }
 
+/// The statement path used by native checks sees the same identifiable
+/// relation as migration lint, including a refused plan's text fallback.
+fn native_statement_count(
+    snapshot: &Snapshot,
+    schema: &str,
+    table: &str,
+    profile: &culprit_model::Profile,
+    plans: culprit_model::CheckPlans<'_>,
+) -> usize {
+    let target = crate::analysis::support::table_target(snapshot, schema, table);
+    snapshot
+        .queries()
+        .iter()
+        .filter(|query| {
+            let Some(reading) =
+                culprit_check_kit::statement_handle::ApplicationPlan::for_query(query, profile, Some(plans))
+            else {
+                return false;
+            };
+            target.access(&query.text, reading.portable(), reading.grammar).is_some()
+        })
+        .count()
+}
+
 #[test]
 fn plan_free_workload_requires_an_identifiable_relation() {
     use culprit_check_kit::sql_lint::SqlLintWorkload;
@@ -2750,20 +2774,16 @@ fn plan_free_workload_requires_an_identifiable_relation() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         let profile = super::EngineAccess::admitted(owner).profile();
         let plans = crate::CheckEngines::Admitted(&roster).plans();
-        let workload = super::SnapshotWorkload { snapshot, profile, plans: Some(plans) };
-        let count = workload.active_queries_touching("sample", "records", None).len();
-        assert_eq!(
-            count,
-            crate::analysis::support::check_queries_touching(
-                snapshot,
-                "sample",
-                "records",
-                profile.grammar(),
-                Some(plans)
-            )
-            .count(),
-            "{sql}"
+        let catalog = super::catalog(snapshot);
+        let workload = culprit_checks::sql_lint::workload::observe(
+            &catalog,
+            snapshot.workload.as_ref(),
+            &snapshot.sources,
+            profile,
+            plans,
         );
+        let count = workload.active_queries_touching("sample", "records", None).len();
+        assert_eq!(count, native_statement_count(snapshot, "sample", "records", profile, plans), "{sql}");
         count
     };
 
@@ -2802,6 +2822,38 @@ fn plan_free_workload_requires_an_identifiable_relation() {
     snapshot.tables.push(other);
     assert_eq!(references(&mut snapshot, engine_ids::POSTGRES, "SELECT * FROM records"), 0);
     assert_eq!(references(&mut snapshot, engine_ids::POSTGRES, "SELECT * FROM sample.records"), 1);
+}
+
+#[test]
+fn repeated_ddl_targets_link_only_live_queries_on_each_observed_column() {
+    let mut snapshot = lint_target_snapshot("shop", "orders");
+    let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+    let mut row = queries[0].clone();
+    row.plan = None;
+    row.last_seen = None;
+    queries.clear();
+    for (id, sql, executions) in [
+        ("price", "SELECT price FROM shop.orders", 10.0),
+        ("once", "SELECT price, quantity FROM shop.orders", 1.0),
+        ("elsewhere", "SELECT quantity FROM reporting.orders", 10.0),
+        ("quantity", "SELECT quantity FROM shop.orders /* price */", 10.0),
+    ] {
+        row.id = id.into();
+        row.text = sql.into();
+        row.executions = executions;
+        queries.push(row.clone());
+    }
+    let roster = culprit_portable_roster::builtin_roster();
+    let access = culprit_model::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    let statements = "ALTER TABLE shop.orders DROP COLUMN price; ALTER TABLE shop.orders DROP COLUMN quantity;";
+    let result =
+        super::lint_sql_outcome_in(&snapshot, statements, access, culprit_model::CheckPlans::new(&roster)).unwrap();
+    assert!(result.limitations.is_empty());
+    for name in ["price", "quantity"] {
+        let expected = format!("sql-lint:workload-break:shop.orders.{name}");
+        let finding = result.findings.iter().find(|f| f.id.as_str() == expected).unwrap();
+        assert_eq!(finding.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), [name]);
+    }
 }
 
 #[test]
@@ -3168,16 +3220,17 @@ fn admitted_plan_references_require_the_recorded_relation_in_both_consumers() {
         crate::analysis::plan_fixture::edit(plan, |plan| {
             plan.root.names.relation = crate::analysis::plan_fixture::relation(name);
         });
-        let workload = super::SnapshotWorkload { snapshot, profile, plans: Some(plans) };
-        assert_eq!(workload.active_queries_touching("shop", "orders", None).len(), expected, "{name}");
-        let touching = crate::analysis::support::check_queries_touching(
-            snapshot,
-            "shop",
-            "orders",
-            profile.grammar(),
-            Some(plans),
+        let catalog = super::catalog(snapshot);
+        let workload = culprit_checks::sql_lint::workload::observe(
+            &catalog,
+            snapshot.workload.as_ref(),
+            &snapshot.sources,
+            profile,
+            plans,
         );
-        assert_eq!(touching.count(), expected, "{name}");
+        assert_eq!(workload.active_queries_touching("shop", "orders", None).len(), expected, "{name}");
+        let touching = native_statement_count(snapshot, "shop", "orders", profile, plans);
+        assert_eq!(touching, expected, "{name}");
     };
     for name in ["app.shop.orders", "shop.orders", "orders"] {
         check(&mut snapshot, name, 1);
