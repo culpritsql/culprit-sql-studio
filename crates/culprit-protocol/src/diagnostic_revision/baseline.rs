@@ -33,10 +33,10 @@ where
         Episode::Signal: 'a,
     {
         DiagnosticCheckpoint::check_observation(previous, &scope.target, input, analyzed_at)?;
-        let key = scope.key()?;
-        if historical
-            .iter()
-            .any(|episode| !episode.is_valid() || !episode.history().scope.target.same_resource(&scope.target))
+        if !scope.is_valid()
+            || historical
+                .iter()
+                .any(|episode| !episode.is_valid() || !episode.history().scope.target.same_resource(&scope.target))
         {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
@@ -46,7 +46,7 @@ where
             let history = episode.history();
             if prior.insert(history.id, episode).is_some()
                 || history.lifecycle != DiagnosticLifecycle::Resolved
-                    && history.scope.key()? == key
+                    && history.scope.same_scope(scope)
                     && active.insert(episode.signal_key()?, episode).is_some()
             {
                 return Err(culprit_model::locate_error!(invalid_page()));

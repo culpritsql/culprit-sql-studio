@@ -65,7 +65,9 @@ impl<Source> DiagnosticScope<Source> {
 }
 impl<Source: DiagnosticSource> DiagnosticScope<Source> {
     pub fn is_valid(&self) -> bool {
-        self.partition.is_valid_for(&self.target)
+        // A configured connection identifies an attempt. Only an observed resource can own an episode.
+        !matches!(self.target, CollectionTarget::ConfiguredConnection(_))
+            && self.partition.is_valid_for(&self.target)
             && self.population.is_valid()
             && valid_key(&self.source)
             && self.native_epoch.as_deref().is_none_or(valid_key)
@@ -110,9 +112,17 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
             && self.source == other.source
             && self.partition.same_member(&other.partition)
     }
-    /// Absence of either key is insufficient evidence, even when both scopes are malformed.
+    /// Compare the typed inputs to the persisted key. Neither invalid owners nor missing source
+    /// names can establish identity, even when the malformed values are identical.
     pub fn same_scope(&self, other: &Self) -> bool {
-        matches!((self.key(), other.key()), (Ok(current), Ok(original)) if current == original)
+        self.source == other.source
+            && self.partition == other.partition
+            && self.native_epoch == other.native_epoch
+            && self.measurement_scope == other.measurement_scope
+            && self.population == other.population
+            && self.is_valid()
+            && other.is_valid()
+            && self.target.same_resource(&other.target)
     }
 }
 impl<Source: DiagnosticSource> DiagnosticScopeKey for DiagnosticScope<Source> {

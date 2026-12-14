@@ -121,9 +121,17 @@ impl CollectionTarget {
     /// Compare qualified owners, allowing a server rename when the engine retains
     /// the same native database incarnation. Missing identities never establish equality.
     pub fn same_resource(&self, other: &Self) -> bool {
-        std::mem::discriminant(self) == std::mem::discriminant(other)
-            && self.engine() == other.engine()
-            && matches!((self.telemetry_id(), other.telemetry_id()), (Ok(left), Ok(right)) if left == right)
+        if !self.is_valid() || !other.is_valid() {
+            return false;
+        }
+        match (self, other) {
+            (Self::Database(left), Self::Database(right)) => DatabaseScope::of(left) == DatabaseScope::of(right),
+            (Self::Shared(left), Self::Shared(right)) => left == right,
+            (Self::ConfiguredConnection(left), Self::ConfiguredConnection(right)) => {
+                left.engine == right.engine && left.id == right.id
+            }
+            _ => false,
+        }
     }
 
     /// The canonical target key used in immutable records and checkpoint indexes.
@@ -449,20 +457,31 @@ pub(crate) fn same_time(first: &str, second: &str) -> bool {
     matches!((parse_utc_instant(first), parse_utc_instant(second)), (Ok(first), Ok(second)) if first == second)
 }
 
-pub fn scoped_id(domain: &str, database: &DatabaseIdentity, source: &str, identity: &impl Serialize) -> Result<String> {
-    #[derive(Serialize)]
-    #[serde(untagged)]
-    enum DatabaseScope<'a> {
-        Native { engine: EngineId, incarnation: &'a str },
-        Endpoint(&'a DatabaseIdentity),
+/// The same borrowed identity owns comparisons and the persisted database key. A server rename may
+/// preserve an incarnation. A file always requires its own endpoint, even if an incarnation was supplied.
+#[derive(Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+enum DatabaseScope<'a> {
+    Native { engine: &'a EngineId, incarnation: &'a str },
+    Endpoint(&'a DatabaseIdentity),
+}
+
+impl<'a> DatabaseScope<'a> {
+    fn of(database: &'a DatabaseIdentity) -> Self {
+        match database.incarnation.as_deref() {
+            Some(incarnation)
+                if !incarnation.is_empty()
+                    && !matches!(database.location, culprit_model::DatabaseLocation::File { .. }) =>
+            {
+                Self::Native { engine: &database.engine, incarnation }
+            }
+            _ => Self::Endpoint(database),
+        }
     }
-    let database =
-        match database.incarnation.as_deref().filter(|value| {
-            !value.is_empty() && !matches!(database.location, culprit_model::DatabaseLocation::File { .. })
-        }) {
-            Some(incarnation) => DatabaseScope::Native { engine: database.engine.clone(), incarnation },
-            None => DatabaseScope::Endpoint(database),
-        };
+}
+
+pub fn scoped_id(domain: &str, database: &DatabaseIdentity, source: &str, identity: &impl Serialize) -> Result<String> {
+    let database = DatabaseScope::of(database);
     culprit_model::Digest::json(&(domain, database, source, identity))
         .map(culprit_model::Digest::into_string)
         .map_err(|_| Error::internal(t!("collection.invalid_source")))
