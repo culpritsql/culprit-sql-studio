@@ -153,6 +153,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ResourceLimitBasis ResourceMetricSample ResourceStatistic ResourceUnit
     ResourceMeasurement ResourceSample
     StoragePointRef
+    SpaceUsage SpacePart
     IndexUsageScope
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
     WaitStat WaitSample
