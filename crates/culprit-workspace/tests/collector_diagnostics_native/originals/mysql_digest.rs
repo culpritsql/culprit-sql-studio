@@ -12,6 +12,23 @@ fn digest_frame(second: u32, calls: u64, elapsed_ms: u64, tables: u64, birth: &s
     Frame { source, records }
 }
 
+#[test]
+fn digest_history_keeps_two_predecessors_but_stops_at_an_unqualified_database_capture() {
+    let [first, mut middle, current] =
+        crate::capture_fixtures::mysql_digest::mysql_digest_windows().map(|(source, _)| source);
+    let series = culprit_protocol::capture_digest(&("mysql-digest-cost-history-v1", &current.target)).unwrap();
+    assert_eq!(counter_history_series_key(&current, "current-scope").unwrap(), series);
+    assert_eq!(counter_history_depth(&current), 2);
+    assert_eq!(counter_history_predecessors(&current, [(1, &middle), (0, &first)]).unwrap(), [1, 0]);
+
+    middle.partition = SourcePartition::Target;
+    middle.observation = SourceObservation::plain_snapshot(middle.observation.snapshot().unwrap().clone());
+    assert_eq!(counter_history_series_key(&middle, "unknown-scope").unwrap(), series);
+    assert_eq!(counter_history_depth(&middle), 0);
+    assert!(counter_history_barrier(&middle));
+    assert!(counter_history_predecessors(&current, [(1, &middle), (0, &first)]).unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn two_windows_open_one_regression_and_offline_replay_authenticates_all_three_originals() {
     let mut history = sealed_history::SealedHistory::new().await;

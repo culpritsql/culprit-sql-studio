@@ -20,9 +20,7 @@ pub fn counter_history_predecessors<'a>(
             current.partition == source.partition && CounterHistorySource::for_capture(source) == Some(family);
         let interruption = if admitted {
             None
-        } else if family == CounterHistorySource::MysqlDigests
-            && CounterHistorySource::database_series(source) == Some(family)
-        {
+        } else if CounterHistorySource::database_series(source) == Some(family) {
             // A closer raw digest capture must block comparisons, even when its physical owner was lost.
             Some(HistoryBoundary::UnqualifiedCapture)
         } else {

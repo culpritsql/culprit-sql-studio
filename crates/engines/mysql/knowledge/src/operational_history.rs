@@ -59,6 +59,10 @@ pub struct OperationalReadings {
 }
 
 impl OperationalReadings {
+    pub const HISTORY_NAMESPACE: &'static str = "native-counter-history-v1";
+    /// An operational change compares the latest reading to its immediate predecessor.
+    pub const HISTORY_DEPTH: u32 = 1;
+
     pub fn from_capture<'a, D>(
         snapshot: &StateSnapshotDescription<D>,
         rows: impl IntoIterator<Item = (&'a str, &'a NativeCounterSet, &'a DiagnosticEvidenceRef)>,

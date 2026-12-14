@@ -71,16 +71,17 @@ impl CounterHistorySource {
 
     fn depth(self) -> u32 {
         match self {
-            Self::MysqlDigests => 2,
-            Self::PostgresStatistics | Self::MysqlOperational => 1,
+            Self::PostgresStatistics => PostgresErrorReadings::HISTORY_DEPTH,
+            Self::MysqlOperational => OperationalReadings::HISTORY_DEPTH,
+            Self::MysqlDigests => MysqlDigestFrame::HISTORY_DEPTH,
         }
     }
 
     fn namespace(self) -> &'static str {
         match self {
-            Self::PostgresStatistics => "postgres-error-history-v1",
-            Self::MysqlOperational => "native-counter-history-v1",
-            Self::MysqlDigests => "mysql-digest-cost-history-v1",
+            Self::PostgresStatistics => PostgresErrorReadings::HISTORY_NAMESPACE,
+            Self::MysqlOperational => OperationalReadings::HISTORY_NAMESPACE,
+            Self::MysqlDigests => MysqlDigestFrame::HISTORY_NAMESPACE,
         }
     }
 }

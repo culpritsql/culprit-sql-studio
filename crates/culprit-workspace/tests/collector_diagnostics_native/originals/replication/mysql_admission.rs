@@ -41,6 +41,14 @@ fn status(second: u32, count: u64, age: Option<u64>, instance: &str) -> Frame {
     Frame { source: header, records }
 }
 
+#[test]
+fn mysql_status_reopens_only_the_nearest_predecessor_in_the_existing_scope() {
+    assert_scoped_counter_history(
+        "native-counter-history-v1",
+        [0, 3, 6].map(|second| status(second, 9, Some(100), "server-a").source),
+    );
+}
+
 #[tokio::test]
 async fn capacity_refusals_require_positive_growth_on_the_same_instance_without_an_intervening_status_reset() {
     let mut history = sealed_history::SealedHistory::new().await;
