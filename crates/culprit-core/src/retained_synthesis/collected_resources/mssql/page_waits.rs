@@ -1,7 +1,5 @@
 //! Capture-local page proof remains independent from later requester/wait changes. Original waiters are not owners.
-use super::super::{
-    CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, SourceObservation, invalid,
-};
+use super::super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, invalid};
 use crate::PageWaitActivityEvidence;
 use crate::collected_resource_analysis::CollectedPageWaitAnalysis;
 use crate::telemetry::NativeDataset;
@@ -15,13 +13,9 @@ pub fn page_waits_in(
 ) -> Result<CollectedPageWaitAnalysis> {
     let input =
         CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)))?;
-    if let SourceObservation::Snapshot {
-        header: None,
-        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
-        ..
-    } = &capture.source().observation
-        && !result.focus.matches_capture_scope(capture.source())
-    {
+    let description = capture.source();
+    let focused = description.investigation_snapshot().and_then(crate::facts::MssqlFact::page_wait_focus_result);
+    if focused.is_some_and(|result| !result.focus.matches_capture_scope(description)) {
         return Err(locate_error!(invalid()));
     }
     if let Some(parent) = activity {
@@ -43,16 +37,8 @@ pub fn page_waits_in(
         .map(|row| {
             let observation = row.body.page_wait().ok_or_else(|| locate_error!(invalid()))?;
             // The authenticated source binds shared authority, original request scope and native bounds together.
-            if !crate::telemetry::page_wait_fits_source(observation, capture.source()) {
-                return Err(locate_error!(invalid()));
-            }
-            if let SourceObservation::Snapshot {
-                header: None,
-                scope:
-                    Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
-                ..
-            } = &capture.source().observation
-                && !result.accepts_observation(observation)
+            if !crate::telemetry::page_wait_fits_source(observation, description)
+                || focused.is_some_and(|result| !result.accepts_observation(observation))
             {
                 return Err(locate_error!(invalid()));
             }
@@ -60,16 +46,7 @@ pub fn page_waits_in(
         })
         .collect::<Result<Vec<_>>>()?;
     let source = input.outcome()?;
-    let participation = frame.as_ref().map(|frame| match &capture.source().observation {
-        SourceObservation::Snapshot {
-            header: None,
-            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
-            ..
-        } => {
-            PageWaitActivityEvidence::Focused { source: capture.source(), original: result.focus.participant(), frame }
-        }
-        _ => PageWaitActivityEvidence::Tasks { source: capture.source(), frame },
-    });
+    let participation = frame.as_ref().map(|frame| PageWaitActivityEvidence::from_frame(description, frame));
     culprit_evidence::original_projection::admit_captures_in(std::iter::once(capture).chain(activity), roster)?;
     let engine =
         culprit_model::engine_access::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
