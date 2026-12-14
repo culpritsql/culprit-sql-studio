@@ -154,9 +154,9 @@ Replicas reported behind or stopped, PostgreSQL slots with no active consumer an
 
 // ── storage-capacity ───────────────────────────────────────────────────────────────────────────────
 
-fn space(kind: FileKind, scope: FileScope, total_gb: f64, used_gb: f64) -> culprit_core::operations::SpaceUsage {
+fn space(kind: FileKind, scope: FileScope, total_gb: f64, used_gb: f64) -> culprit_model::resources::SpaceUsage {
     const GB: f64 = 1024.0 * 1024.0 * 1024.0;
-    culprit_core::operations::SpaceUsage {
+    culprit_model::resources::SpaceUsage {
         origin: None,
         parts: Vec::new(),
         name: "shop".into(),
@@ -171,7 +171,7 @@ fn space(kind: FileKind, scope: FileScope, total_gb: f64, used_gb: f64) -> culpr
     }
 }
 
-fn storage_capacity(spaces: Vec<culprit_core::operations::SpaceUsage>) -> Vec<OwnedFinding> {
+fn storage_capacity(spaces: Vec<culprit_model::resources::SpaceUsage>) -> Vec<OwnedFinding> {
     let mut s = fixture("mssql-demo");
     s.set_spaces(spaces);
     run("storage-capacity", &s)
@@ -181,7 +181,7 @@ fn storage_capacity(spaces: Vec<culprit_core::operations::SpaceUsage>) -> Vec<Ow
 fn storage_capacity_at_a_hard_limit() {
     let mut data = space(FileKind::Data, FileScope::Database, 100.0, 97.0);
     data.growth_enabled = Some(false);
-    data.parts = vec![culprit_core::operations::SpacePart {
+    data.parts = vec![culprit_model::resources::SpacePart {
         name: "shop_data".into(),
         name_token: None,
         bytes: 97.0 * 1024.0 * 1024.0 * 1024.0,

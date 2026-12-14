@@ -810,6 +810,37 @@ impl StoragePointRef {
     }
 }
 
+/// Display quantities from an allocation sample. An attached origin keeps the exact native measurements authoritative.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct SpaceUsage {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<StoragePointRef>,
+    pub parts: Vec<SpacePart>,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub name_token: Option<crate::RedactionToken>,
+    pub kind: FileKind,
+    pub scope: FileScope,
+    pub total_bytes: f64,
+    pub used_bytes: f64,
+    pub growth_enabled: Option<bool>,
+    pub limit_bytes: Option<f64>,
+    pub reuse_wait: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct SpacePart {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub name_token: Option<crate::RedactionToken>,
+    pub bytes: f64,
+}
+
 /// Identity of a measured storage source, without its display wording or counters.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash, crate::EngineOwners)]
 #[engine_owners(api = crate)]

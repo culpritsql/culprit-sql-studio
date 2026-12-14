@@ -5,7 +5,8 @@ use culprit_protocol::provider_observation::ProviderReadKind;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot, operations::SpaceUsage};
+use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_model::resources::SpaceUsage;
 use culprit_model::{
     AuthKind, FileKind, ServerInfo,
     error::{Error, ErrorCode, Result},
