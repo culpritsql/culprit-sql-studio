@@ -10,16 +10,25 @@ use crate::plan_cache::runtime::{
 use culprit_model::{Result, locate_error};
 use culprit_protocol::{DiagnosticEvidenceRef, RetainedRecord, TelemetryStream};
 
-#[derive(Clone)]
 pub struct SpillRecord<'a, S: StatementSource> {
     pub reference: CompletedSpillReference,
     original: Original<'a, S>,
 }
 
-#[derive(Clone)]
 enum Original<'a, S: StatementSource> {
     Captured(&'a S::Record),
     Native(&'a S::Runtime),
+}
+
+// The record borrows the native row. Copying a reference must not require a clonable reader or payload.
+impl<S: StatementSource> Clone for SpillRecord<'_, S> {
+    fn clone(&self) -> Self {
+        let original = match self.original {
+            Original::Captured(row) => Original::Captured(row),
+            Original::Native(row) => Original::Native(row),
+        };
+        Self { reference: self.reference.clone(), original }
+    }
 }
 
 impl<'a, S: StatementSource> SpillRecord<'a, S> {
