@@ -15,6 +15,8 @@ SHARED_ID_OWNERS = {
     "culprit_clickhouse_knowledge": "crates/engines/clickhouse/knowledge/src",
     "culprit_mysql_knowledge": "crates/engines/mysql/knowledge/src",
     "culprit_postgres_knowledge": "crates/engines/postgres/knowledge/src",
+    "culprit_sqlite_knowledge": "crates/engines/sqlite/knowledge/src",
+    "culprit_yugabyte_knowledge": "crates/engines/yugabyte/knowledge/src",
 }
 SOURCE = r"(?:(?:culprit_core|culprit_model)\s*::\s*)?Source"
 SOURCE_LIST = rf"&\s*\[\s*{SOURCE}\s*\]"
@@ -206,7 +208,7 @@ def sql_source_exports(text, owner):
         yield name, (sources[original], line)
 
 
-def resolve_export(owner, path, seen=()):
+def resolve_export(root, owner, path, seen=()):
     """Follow a named public export or source descriptor to its declaring module."""
     if path in seen:
         raise ValueError(f"circular source export through {'::'.join(path)}")
@@ -219,17 +221,18 @@ def resolve_export(owner, path, seen=()):
             if seen:
                 raise ValueError(f"missing parent source {name}")
             raise ValueError(f"cannot resolve source ID {symbol}")
-        return literal_id(descriptor_id(declarations[name], {}), string_constants(text))
+        read = scan_id_reader(root, owner) if modules == ["scan_sources"] else descriptor_id
+        return literal_id(read(declarations[name], {}), string_constants(text))
     constants = string_constants(text)
     if symbol in constants:
         value = constants[symbol]
         if parent := re.fullmatch(r"super::(\w+\.name)", value):
-            return resolve_export(owner, (*modules[:-1], parent[1]), (*seen, path))
+            return resolve_export(root, owner, (*modules[:-1], parent[1]), (*seen, path))
         return literal_id(symbol, constants)
     for exported, alias in source_imports(text, public_only=True):
         if alias == symbol:
             target = exported[1:] if exported[0] == "crate" else (*modules, *exported)
-            return resolve_export(owner, target, (*seen, path))
+            return resolve_export(root, owner, target, (*seen, path))
     raise ValueError(f"cannot resolve source ID {symbol} in {'::'.join(path)}")
 
 
@@ -246,7 +249,7 @@ def shared_id(root, constants, reference):
         return literal_id(value, constants)
     crate, *path = value.split("::")
     if crate in SHARED_ID_OWNERS and path:
-        return resolve_export(root / SHARED_ID_OWNERS[crate], tuple(path))
+        return resolve_export(root, root / SHARED_ID_OWNERS[crate], tuple(path))
     raise ValueError(f"cannot resolve source ID {reference} via {value}")
 
 
@@ -338,18 +341,15 @@ def declared_read_ids(owner, enum):
     return ids
 
 
-def check_scan_sources(root, owner, descriptors, shared_ids, owners):
-    inventory = owner / "scan_sources.rs"
-    text = read_module(owner, "scan_sources")
-    imported = {}
-    timescale = imports(text, "crate::timescale::jobs")
-    if timescale:
-        declarations = dict((key, value) for key, value, _ in constant_values(read_module(owner, "timescale", "jobs"), SOURCE))
-        for name, line in timescale.items():
-            if name not in declarations:
-                raise ValueError(f"re-export {name} has no owner Source declaration")
-            imported[name] = declarations[name], line
+def scan_id_reader(root, owner):
+    """Resolve the same read selector for a provider and for an imported catalog ID."""
+    engine = owner.parents[1].name
+    owners = {
+        "postgres": {"PostgresRead": owner, "FamilyRead": root / "crates/engines/postgres-family/knowledge/src"},
+        "yugabyte": {"DocdbRead": owner},
+    }.get(engine, {})
     selectors = {}
+
     def declared_id(value, descriptors):
         if reference := re.fullmatch(r"(?:Source\s*\{\s*delivers\s*:\s*&\[[^]]*\],\s*\.\.)?"
                                      r"(\w+)::(\w+)\.source\(\)\s*\}?", value):
@@ -363,6 +363,21 @@ def check_scan_sources(root, owner, descriptors, shared_ids, owners):
             return selectors[enum][selector]
         return descriptor_id(value, descriptors)
 
+    return declared_id
+
+
+def check_scan_sources(root, owner, descriptors, shared_ids):
+    inventory = owner / "scan_sources.rs"
+    text = read_module(owner, "scan_sources")
+    imported = {}
+    timescale = imports(text, "crate::timescale::jobs")
+    if timescale:
+        declarations = dict((key, value) for key, value, _ in constant_values(read_module(owner, "timescale", "jobs"), SOURCE))
+        for name, line in timescale.items():
+            if name not in declarations:
+                raise ValueError(f"re-export {name} has no owner Source declaration")
+            imported[name] = declarations[name], line
+
     def verify_id(name, expression, _value):
         if reference := re.fullmatch(r"crate::(\w+)::(\w+)", expression):
             expression = literal_id(reference[2], string_constants(read_module(owner, reference[1])))
@@ -373,7 +388,7 @@ def check_scan_sources(root, owner, descriptors, shared_ids, owners):
 
     listed = paths(array_items(text, "ALL", SOURCE_LIST))
     yield from check_list(root, inventory, text, verify_id, descriptors, imported=imported, reexported=listed,
-                          source_id=declared_id)
+                          source_id=scan_id_reader(root, owner))
 
 
 def exports_source_list(text, source):
@@ -394,7 +409,7 @@ def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
             driver = read_module(sources_file.parent, "lib")
             if engine != "yugabyte" or not re.search(r"\bpub use culprit_yugabyte_knowledge::scan_sources as sources\s*;", driver):
                 raise ValueError("provider has no source inventory")
-            yield from check_scan_sources(root, owner, descriptors, shared_ids, {"DocdbRead": owner})
+            yield from check_scan_sources(root, owner, descriptors, shared_ids)
             return
         text = mask_tokens(sources_file.read_text(encoding="utf-8"))
         if engine == "mssql":
@@ -405,9 +420,7 @@ def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
         if engine == "postgres" and "scan_sources" in text:
             if not re.fullmatch(r"\s*pub use culprit_postgres_knowledge::scan_sources::\*\s*;\s*", text):
                 raise ValueError("expected the provider to expose the complete PostgreSQL scan source inventory")
-            yield from check_scan_sources(root, owner, descriptors, shared_ids, {
-                "PostgresRead": owner, "FamilyRead": root / "crates/engines/postgres-family/knowledge/src",
-            })
+            yield from check_scan_sources(root, owner, descriptors, shared_ids)
         elif engine == "mysql":
             exported = imports(text, "culprit_mysql_knowledge::reads::sources")
             if "ALL" not in exported:
