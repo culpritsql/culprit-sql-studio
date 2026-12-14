@@ -728,20 +728,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
         FactShareDisposition::Keep
     }
 
-    pub fn visit_native_sensitive(
-        &self,
-        visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str),
-        visit_request: impl Fn(&RequestPoint<NativeSession, Lock>, &mut dyn FnMut(culprit_model::SensitiveKind, &str)),
-    ) {
-        match self {
-            Self::MemoryFailures(evidence) => crate::redact::visit_memory_failures(evidence, visit),
-            Self::ExtendedEvents(evidence) => crate::redact::visit_extended_events(evidence, visit),
-            Self::PageWaits(read) => read.visit_sensitive(visit, visit_request),
-            Self::TaskSpaceRead(read) => read.visit_sensitive(visit, visit_request),
-            _ => {}
-        }
-    }
-
     pub fn redact_compilation_sample(
         &mut self,
         grammar: &culprit_model::GrammarProfile,
@@ -750,24 +736,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
         match self {
             Self::CompilerWaiter(waiter) => redact_request(&mut waiter.request),
             Self::MssqlQueryCompilation(compilation) => compilation.statement.redact_for_grammar(grammar),
-            _ => {}
-        }
-    }
-
-    pub fn redact_native_for_sharing(
-        &mut self,
-        lookup: &culprit_model::StampLookup<'_>,
-        source_label: impl FnOnce(&str) -> String,
-    ) {
-        match self {
-            Self::MemoryFailures(evidence) => {
-                evidence.source = source_label(&evidence.source);
-                crate::redact::redact_memory_failures(evidence, lookup);
-            }
-            Self::ExtendedEvents(evidence) => {
-                evidence.source = source_label(&evidence.source);
-                crate::redact::redact_extended_events(evidence, lookup);
-            }
             _ => {}
         }
     }

@@ -23,12 +23,6 @@ pub(in crate::facts) trait SharedSnapshot {
 
 impl SharedSnapshot for MssqlFact {
     fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-        let compiler_row = |row: &Observation, visit: &mut dyn FnMut(SensitiveKind, &str)| {
-            visit_observation(row, visit);
-            if let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::CompilerWaiter(waiter))) = &row.body {
-                visit_activity_context(&waiter.request, visit);
-            }
-        };
         match self {
             MssqlFact::CachedRuntime(read) => {
                 let description = &read.description;
@@ -39,33 +33,11 @@ impl SharedSnapshot for MssqlFact {
                     &description.source,
                     sources,
                     &read.observations,
-                    |row, visit| {
-                        visit_observation(row, visit);
-                        match &row.body {
-                            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCachedRuntime(runtime))) => {
-                                Some(runtime.as_ref())
-                            }
-                            _ => None,
-                        }
-                    },
+                    visit_observation,
                     visit,
                 );
             }
-            MssqlFact::CompilerAdmission(read) => snapshot::visit_compilation(
-                &read.source,
-                read.context.as_ref(),
-                &read.observations,
-                compiler_row,
-                visit,
-            ),
-            MssqlFact::QueryCompilation(read) => snapshot::visit_compilation(
-                &read.source,
-                read.context.as_ref(),
-                &read.observations,
-                compiler_row,
-                visit,
-            ),
-            _ => self.visit_native_sensitive(visit, visit_activity_context),
+            _ => self.visit_native_sensitive(visit, visit_activity_context, visit_observation),
         }
     }
 
@@ -89,67 +61,10 @@ impl SharedSnapshot for MssqlFact {
         match self {
             MssqlFact::CachedRuntime(read) => {
                 let result = labels.try_read(|labels| project_cache(read, labels, lookup));
-                return snapshot::cached_runtime_disposition(source, result);
+                snapshot::cached_runtime_disposition(source, result)
             }
-            MssqlFact::AgentJobs { snapshot, read_complete } => {
-                return snapshot::agent_jobs_disposition(snapshot.is_valid_read(*read_complete));
-            }
-            MssqlFact::CompilerAdmission(read) => {
-                let result = labels.project_database_read(
-                    read.as_mut(),
-                    &database.database,
-                    |read, database| read.is_valid() && read.fits_database(database),
-                    |read, labels| {
-                        snapshot::redact_compilation(
-                            &mut read.source,
-                            read.context.as_mut(),
-                            &mut read.observations,
-                            labels,
-                            lookup,
-                            compiler_row,
-                        )
-                    },
-                );
-                return snapshot::RequestRead::CompilerAdmission.disposition(result);
-            }
-            MssqlFact::QueryCompilation(read) => {
-                let result = labels.try_read(|labels| {
-                    if !read.is_valid_for_database(database) {
-                        return Err(CollectionStop::InvalidPage.error());
-                    }
-                    snapshot::redact_compilation(
-                        &mut read.source,
-                        read.context.as_mut(),
-                        &mut read.observations,
-                        labels,
-                        lookup,
-                        compiler_row,
-                    );
-                    read.is_valid().then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
-                });
-                return snapshot::RequestRead::QueryCompilation.disposition(result);
-            }
-            MssqlFact::PageWaits(read) => {
-                let result = labels.project_database_read(
-                    read.as_mut(),
-                    &database.database,
-                    |read, database| read.is_valid_for_database(database),
-                    |read, labels| read.redact_for_sharing(labels, lookup, request),
-                );
-                return snapshot::RequestRead::PageWaits.disposition(result);
-            }
-            MssqlFact::TaskSpaceRead(read) => {
-                let result = labels.project_database_read(
-                    read.as_mut(),
-                    &database.database,
-                    |read, database| read.is_valid_for_database(database),
-                    |read, labels| read.redact_for_sharing(labels, request),
-                );
-                return snapshot::RequestRead::TaskSpace.disposition(result);
-            }
-            _ => self.redact_native_for_sharing(lookup, |raw| labels.name(raw)),
+            _ => self.redact_native_for_sharing(database, labels, lookup, request, compiler_row),
         }
-        FactShareDisposition::Keep
     }
 }
 
