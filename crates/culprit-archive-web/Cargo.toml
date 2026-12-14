@@ -40,7 +40,7 @@ tokio = { workspace = true, features = ["io-util", "signal"] }
 tokio-util.workspace = true
 
 [dev-dependencies]
-culprit-evidence = { workspace = true, features = ["test-support"] }
+culprit-core = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"
