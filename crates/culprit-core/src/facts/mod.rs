@@ -1094,30 +1094,6 @@ mod publication;
 
 impl SelectionTarget<crate::telemetry::ActivityObservation> for EngineFact {
     type Dataset = crate::telemetry::NativeDataset;
-    type Source = crate::telemetry::CollectionDescription;
-
-    fn matches_selection_scope(
-        &self,
-        source: &Self::Source,
-        snapshot: &crate::telemetry::StateSnapshotDescription,
-        subject: &culprit_protocol::CollectionSubject,
-        input: Option<&crate::telemetry::SnapshotInput>,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.matches_selection_scope(source, snapshot, subject, input),
-            Self::Postgres(fact) => input.is_none() && fact.matches_selection_scope(source, snapshot),
-            Self::Mysql(fact) => input.is_none() && fact.matches_selection_scope(source, snapshot),
-            Self::Clickhouse(fact) => {
-                let Some(crate::telemetry::SnapshotInput::Target(target)) = input else {
-                    return false;
-                };
-                let Self::Clickhouse(selected) = target.as_ref() else { return false };
-                fact.matches_selection_scope(source, snapshot, selected)
-            }
-            Self::Yugabyte(_) | Self::Sqlite(_) => false,
-        }
-    }
-
     fn is_valid_snapshot_selection(
         &self,
         subject: &culprit_protocol::CollectionSubject,

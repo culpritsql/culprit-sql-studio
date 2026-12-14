@@ -42,7 +42,18 @@ pub trait SampleProof {
     fn coverage_state(self) -> Result<SourceState>;
 }
 
-pub trait SnapshotProof<D> {
+pub trait SnapshotProof<D>: Sized {
+    type Source;
+    type Row;
+    /// The caller has checked the requested dataset and bounded population.
+    /// The owner verifies the native scope against this exact selection.
+    fn matches_selection_scope(
+        &self,
+        source: &Self::Source,
+        snapshot: &StateSnapshotDescription<D>,
+        subject: &crate::CollectionSubject,
+        input: Option<&crate::collection_selection::SnapshotInput<Self::Row, Self>>,
+    ) -> bool;
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription<D>) -> TelemetryCollection<D>;
     fn scope_focus_key(&self) -> Result<Option<String>>;
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription<D>) -> bool;

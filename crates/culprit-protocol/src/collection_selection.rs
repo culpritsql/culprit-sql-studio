@@ -22,18 +22,8 @@ pub enum SnapshotInput<Row, Target> {
     Target(Box<Target>),
 }
 
-pub trait SelectionTarget<Row>: Sized {
+pub trait SelectionTarget<Row> {
     type Dataset;
-    type Source;
-    /// The caller has checked the requested dataset and bounded population.
-    /// The owner verifies the native scope against this exact selection.
-    fn matches_selection_scope(
-        &self,
-        source: &Self::Source,
-        snapshot: &crate::StateSnapshotDescription<DatasetFields<Self::Dataset>>,
-        subject: &crate::CollectionSubject,
-        input: Option<&SnapshotInput<Row, Self>>,
-    ) -> bool;
     fn is_valid_snapshot_selection(
         &self,
         subject: &crate::CollectionSubject,
