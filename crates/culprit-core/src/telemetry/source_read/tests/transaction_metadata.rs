@@ -485,3 +485,47 @@ fn actual_intent_uses_the_same_exact_observation_key_and_unqualified_or_foreign_
         .is_err()
     );
 }
+
+#[test]
+fn the_activity_and_focused_receipts_keep_their_original_wire_domains_and_tuple_order() {
+    use culprit_protocol::{SnapshotCaptureHeader, capture_digest};
+
+    let trial = trial();
+    let source = &trial.source;
+    let SourceObservation::Activity { snapshot, header: None, scope: None } = &source.observation else {
+        panic!("expected an ordinary activity read")
+    };
+    let TelemetryRecord::Activity(row) = &trial.original.record else { panic!("expected activity") };
+    let target = source.target.telemetry_id().unwrap();
+    let scope = (&snapshot.epoch, snapshot.population, snapshot.scope, ());
+    let activity_scope =
+        capture_digest(&("outbox-source-v1", &target, &source.source, (&source.partition, scope))).unwrap();
+    let expected = format!(r#"{{"scope_id":"{activity_scope}","range":{{"kind":"current"}}}}"#);
+    assert_eq!(serde_json::to_vec(&source.captured_range().unwrap()).unwrap(), expected.as_bytes());
+
+    let position = (&trial.original.capture.observation_id, &row.key);
+    let native = (&snapshot.epoch, snapshot.population, snapshot.scope, position);
+    let activity_id =
+        capture_digest(&("activity-observation-v1", &target, &source.source, (&source.partition, native))).unwrap();
+    assert_eq!(trial.original.record_id, Some(activity_id));
+
+    let source = &trial.point_source;
+    let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } =
+        &source.observation
+    else {
+        panic!("expected the focused source")
+    };
+    let TelemetryRecord::Operational(point) = &trial.point.record else { panic!("expected the native point") };
+    assert_eq!(source.partition, SourcePartition::Target);
+    let focus = &header.focus_key;
+    let focused_scope = capture_digest(&("outbox-source-v1", &target, &source.source, (focus, ()))).unwrap();
+    let expected = format!(r#"{{"scope_id":"{focused_scope}","range":{{"kind":"focused","key":"{focus}"}}}}"#);
+    assert_eq!(serde_json::to_vec(&source.captured_range().unwrap()).unwrap(), expected.as_bytes());
+
+    let position = (&trial.point.capture.observation_id, &point.source, &point.key);
+    let point_id = capture_digest(&("state-observation-v1", &target, &source.source, (focus, position))).unwrap();
+    assert_eq!(trial.point.record_id, Some(point_id));
+    let observation = trial.answer.observation.as_ref().unwrap();
+    assert_eq!(trial.point.record_id.as_ref(), Some(&observation.record_id));
+    assert_eq!(trial.point.payload_sha256().unwrap(), observation.payload_sha256);
+}

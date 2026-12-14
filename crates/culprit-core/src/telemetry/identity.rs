@@ -294,6 +294,7 @@ impl TelemetryRecord {
 
 #[cfg(test)]
 mod tests {
+    mod wire;
     use super::{CaptureIdentity, CollectionDescription, ExportedRecord, TelemetryRecord, canonical_time};
     use crate::telemetry::DatabaseIdentityExt;
     use culprit_model::identity::DatabaseIdentity;
