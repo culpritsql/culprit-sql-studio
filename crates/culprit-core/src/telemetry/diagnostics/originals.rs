@@ -2,8 +2,8 @@
 
 use super::{
     CollectionDescription, CollectionTarget, DIAGNOSTICS_SOURCE, Deserialize, DiagnosticEpisode, DiagnosticReport,
-    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeRecordIdentity, ObservationBounds, Result, Serialize,
-    SourcePartition, TS, TelemetryRecord, diagnostic_baseline_can_resolve, invalid,
+    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeRecordIdentity, Result, Serialize, SourcePartition,
+    TS, TelemetryRecord, invalid,
 };
 use crate::telemetry::NativeDataset;
 use culprit_model::{
@@ -11,6 +11,7 @@ use culprit_model::{
     message,
 };
 use culprit_mssql::dataset::DatasetRules;
+use culprit_protocol::diagnostic_revision::{RecoveryInventory, RevisionEpisode};
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection};
@@ -371,41 +372,48 @@ impl DiagnosticEpisode {
 /// Acquisition bounds qualify when Culprit observed the original; they are never the event or query interval.
 pub fn diagnostic_original_observed_until(source: &CollectionDescription) -> Option<&str> {
     diagnostic_original_source_kind(source)?;
+    source.observation.snapshot().map(|snapshot| snapshot.observed_until.as_str()).or_else(|| point_observed_at(source))
+}
+
+fn point_observed_at(source: &CollectionDescription) -> Option<&str> {
     source
         .observation
-        .snapshot()
-        .map(|snapshot| snapshot.observed_until.as_str())
-        .or_else(|| source.observation.events().map(|events| events.observed_at.as_str()))
+        .events()
+        .map(|events| events.observed_at.as_str())
         .or_else(|| source.query_history()?.acquisition_owner.as_deref().map(|owner| owner.observed_until.as_str()))
 }
-impl DiagnosticEpisode {
-    pub(crate) fn original_scope_can_resolve(&self, source: &CollectionDescription) -> bool {
-        let DiagnosticSignal::OriginalObservation { condition, native_key } = &self.signal else {
-            return false;
-        };
-        if !condition.has_current_lifecycle() {
-            return false;
+
+/// History can carry a valid acquisition clock without establishing a current population.
+pub(in crate::telemetry) enum OriginalAcquisition {
+    Point(Option<culprit_model::UtcInstant>),
+    Snapshot(RecoveryInventory),
+}
+
+impl OriginalAcquisition {
+    pub(in crate::telemetry) fn from_qualified(source: &CollectionDescription) -> Result<Self> {
+        match source.observation.snapshot() {
+            Some(snapshot) => RecoveryInventory::from_snapshot(snapshot).map(Self::Snapshot),
+            None => Ok(Self::Point(point_observed_at(source).map(culprit_model::UtcInstant::parse).transpose()?)),
         }
-        let (NativeRecordIdentity::Operational { source: native_source, .. }
-        | NativeRecordIdentity::Replication { source: native_source, .. }) = native_key
-        else {
-            return false;
-        };
-        source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&self.scope))
-            && diagnostic_original_observed_until(source)
-                .is_some_and(|at| ObservationBounds::new(&self.last_seen_at, at).is_some())
-            && source.observation.snapshot().is_some_and(|snapshot| {
-                snapshot.sources.iter().any(|coverage| {
-                    coverage.source == *native_source
-                        && (diagnostic_baseline_can_resolve(&self.scope, coverage.state, coverage.complete_scope)
-                            || self.signal.generation_bound_subject().is_some()
-                                && coverage.complete_scope
-                                && coverage.state == culprit_model::coverage::SourceState::Collected
-                                && ObservationBounds::new(&self.last_seen_at, &snapshot.observed_from).is_some())
-                        && coverage.error_code.is_none()
-                        && coverage.stopped.is_none()
-                })
-            })
+    }
+
+    pub(in crate::telemetry) fn observed_at(&self) -> Option<&culprit_model::UtcInstant> {
+        match self {
+            Self::Point(at) => at.as_ref(),
+            Self::Snapshot(inventory) => Some(inventory.observed_at()),
+        }
+    }
+}
+
+impl DiagnosticEpisode {
+    pub(in crate::telemetry) fn accepts_original_recovery(
+        &self,
+        scope: &DiagnosticScope,
+        inventory: &RecoveryInventory,
+        proof: &culprit_protocol::DiagnosticRecoveryProof,
+    ) -> bool {
+        let DiagnosticSignal::OriginalObservation { native_key, .. } = &self.signal else { return false };
+        inventory.supports(scope, &self.history(), self.signal.recovery_basis(), native_key, proof)
     }
 }
 

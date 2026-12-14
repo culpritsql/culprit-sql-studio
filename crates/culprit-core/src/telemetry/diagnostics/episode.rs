@@ -2,7 +2,7 @@
 use super::{
     ActivityCondition, ActivityRequestFocus, ActivityWaitFocus, CollectionTarget, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, PageWaitWriterFocus, Result,
-    SourceReadStages, SourceState, invalid,
+    SourceReadStages, invalid,
 };
 use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDiagnosticReport;
@@ -11,7 +11,7 @@ use culprit_protocol::diagnostic_revision::{RecoveryBasis, RevisionEpisode, Revi
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle};
 
 impl DiagnosticSignal {
-    fn recovery_basis(&self) -> RecoveryBasis<'_, ReplicationGauge> {
+    pub(super) fn recovery_basis(&self) -> RecoveryBasis<'_, ReplicationGauge> {
         if self.is_capture_point() {
             RecoveryBasis::PointOnly
         } else if let Some(subject) = self.generation_bound_subject() {
@@ -180,17 +180,4 @@ impl culprit_protocol::CheckpointEpisode for DiagnosticEpisode {
     fn visit_checkpoint_originals<'a>(&'a self, receipts: &mut RevisionEvidence<'a>) -> Result<()> {
         self.visit_originals(None, receipts)
     }
-}
-
-/// Only positive evidence is admitted from partial input; unknown visibility cannot clear older episodes.
-pub fn diagnostic_baseline_can_resolve(
-    scope: &DiagnosticScope,
-    source_state: SourceState,
-    complete_scope: bool,
-) -> bool {
-    scope.is_valid()
-        && scope.native_epoch.is_some()
-        && scope.partition.is_qualified()
-        && complete_scope
-        && matches!(source_state, SourceState::Collected | SourceState::Empty)
 }

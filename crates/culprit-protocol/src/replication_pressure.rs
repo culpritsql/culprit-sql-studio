@@ -40,15 +40,7 @@ pub trait ReplicationSource {
 pub fn replication_scope_complete(source: &impl ReplicationSource) -> bool {
     source.replication_header().is_some_and(|header| {
         !header.snapshot.sources.is_empty()
-            && header.snapshot.sources.iter().all(|coverage| {
-                coverage.complete_scope
-                    && coverage.error_code.is_none()
-                    && coverage.stopped.is_none()
-                    && matches!(
-                        coverage.state,
-                        culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Empty
-                    )
-            })
+            && header.snapshot.sources.iter().all(culprit_model::coverage::StateSourceCoverage::fully_observed)
     })
 }
 
