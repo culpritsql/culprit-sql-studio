@@ -155,7 +155,8 @@ impl PostgresRecords for PostgresFact {
 
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
         match self {
-            PostgresFact::TimescaleJobState(_)
+            PostgresFact::PostgresLog(_)
+            | PostgresFact::TimescaleJobState(_)
             | PostgresFact::TimescaleJobRun(_)
             | PostgresFact::TimescaleContinuousAggregate(_)
             | PostgresFact::CurrentRequestWork(_)
