@@ -63,8 +63,14 @@ impl<'a> QueryPositions<'a> {
         self.positions.values().all(|entry| matches!(entry, QueryMatch::Unique(_)))
     }
 
+    /// Keep a missing workload entry distinct from a contradictory one for callers
+    /// that can use absence as evidence.
+    pub fn selection(&self, id: &str) -> QueryMatch<usize> {
+        self.positions.get(id).copied().unwrap_or_else(|| QueryMatch::for_id(id))
+    }
+
     pub fn position(&self, id: &str) -> Option<usize> {
-        self.positions.get(id).copied()?.unique()
+        self.selection(id).unique()
     }
 }
 
@@ -87,9 +93,11 @@ mod tests {
             }
             for invalid in ["Q", "", "  ", "\t"] {
                 assert_eq!(select_query(&rows, invalid, String::as_str), QueryMatch::Invalid);
+                assert_eq!(positions.selection(invalid), QueryMatch::Invalid);
                 assert_eq!(positions.position(invalid), None);
             }
             assert_eq!(select_query(&rows, "missing", String::as_str), QueryMatch::Missing);
+            assert_eq!(positions.selection("missing"), QueryMatch::Missing);
             assert_eq!(positions.position("missing"), None);
             rows.reverse();
         }

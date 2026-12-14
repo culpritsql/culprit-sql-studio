@@ -15,7 +15,7 @@ use culprit_model::finding::{
     SubjectKind,
 };
 use culprit_model::plan::{NodeKind, PlanNode, PortablePlan};
-use culprit_model::workload::{QueryStat, Workload};
+use culprit_model::workload::{QueryMatch, QueryPositions, QueryStat, Workload};
 use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, SensitiveKind, SuggestedSql};
 use culprit_model::{
     Fix, MetricKey, ResolvedServer, Result, Severity, SnapshotBaseFields, Unit, WorkloadKind, format, key, t,
@@ -317,7 +317,15 @@ struct ForcingFails<'s> {
 }
 
 /// A day or more between `last` and the end of the scan's data, as (seconds, `last`).
-fn quiet_since<'a>(workload: Option<&Workload>, last: Option<&'a str>) -> Option<(f64, &'a str)> {
+fn quiet_since<'a>(
+    workload: Option<&Workload>,
+    selected: QueryMatch<usize>,
+    last: Option<&'a str>,
+) -> Option<(f64, &'a str)> {
+    // Duplicate peers prove neither that a statement is absent nor when it last ran.
+    if !matches!(selected, QueryMatch::Missing) {
+        return None;
+    }
     let last = last?;
     let end = workload?.window_end.as_deref().and_then(format::epoch_seconds)?;
     let silence = end - format::epoch_seconds(last)?;
@@ -333,10 +341,14 @@ fn waiting(r: &TuningRecommendation) -> bool {
 fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
     let ScanInput { tuning, workload, .. } = *input;
     let mut out: Vec<_> = index_advice::cases(input).collect();
+    let rows = workload.map(|w| w.queries.as_slice()).unwrap_or_default();
+    let positions = std::cell::LazyCell::new(|| QueryPositions::new(rows.iter().map(|query| query.id.as_str())));
+    let query_at = |position: usize| &rows[position];
 
     for r in tuning.recommendations.iter().filter(|r| waiting(r)) {
         let (Some(query_id), Some(plan_id)) = (&r.query_id, &r.recommended_plan_id) else { continue };
-        let query = workload.and_then(|w| w.query(query_id));
+        let selected = positions.selection(query_id);
+        let query = selected.unique().map(query_at);
         let impact = query.and_then(|q| input.impact(q));
         out.push(TuningFinding::ForcePlan(ForcePlan {
             r,
@@ -353,7 +365,7 @@ fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
             impact,
             // Not among the window's queries, and Query Store says it hasn't run for over a day: most likely a
             // deploy replaced the statement, and the advice is about code that is gone.
-            gone: query.is_none().then(|| quiet_since(workload, r.last_execution.as_deref())).flatten(),
+            gone: quiet_since(workload, selected, r.last_execution.as_deref()),
             // Turning automatic plan correction on is advice only where it is off: on, it applies its own
             // recommendations, and forcing by hand is what the note says it is.
             correcting: input.correcting == Some(true),
@@ -361,12 +373,13 @@ fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
     }
 
     for p in tuning.forced_plans.iter().filter(|p| p.failures.is_finite() && p.failures > 0.0) {
-        let query = workload.and_then(|w| w.query(&p.query_id));
+        let selected = positions.selection(&p.query_id);
+        let query = selected.unique().map(query_at);
         out.push(TuningFinding::ForcingFails(ForcingFails {
             plan: p,
             query,
             hint: p.last_failure_reason.as_deref().and_then(FailureHint::of),
-            gone: query.is_none().then(|| quiet_since(workload, p.last_execution.as_deref())).flatten(),
+            gone: quiet_since(workload, selected, p.last_execution.as_deref()),
             severity: if p.failures >= 100.0 { Severity::Medium } else { Severity::Low },
         }));
     }
@@ -374,8 +387,8 @@ fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
     // Forced plans that apply: SQL Server runs each as it is, also after an index is added or the data grows.
     let mut kept: Vec<Forced<'_>> = Vec::new();
     for p in tuning.forced_plans.iter().filter(|p| p.failures == 0.0) {
-        let indexed = workload.and_then(|w| w.queries.iter().enumerate().find(|(_, query)| query.id == p.query_id));
-        let q = indexed.map(|(_, query)| query);
+        let selected = positions.selection(&p.query_id);
+        let indexed = selected.unique().map(|position| (position, query_at(position)));
         let applied = tuning.recommendations.iter().find(|r| {
             r.query_id.as_deref() == Some(p.query_id.as_str())
                 && r.recommended_plan_id.as_deref() == Some(p.plan_id.as_str())
@@ -394,13 +407,9 @@ fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
             Some((q, scan)) => out.push(TuningFinding::ForcedScan(ForcedScan::of(input, p, q, how, forced_at, scan))),
             None => kept.push(Forced {
                 plan: p,
-                query: q,
+                query: indexed.map(|(_, query)| query),
                 how,
-                quiet: q
-                    .is_none()
-                    .then(|| quiet_since(workload, p.last_execution.as_deref()))
-                    .flatten()
-                    .map(|(_, l)| l),
+                quiet: quiet_since(workload, selected, p.last_execution.as_deref()).map(|(_, last)| last),
             }),
         }
     }
