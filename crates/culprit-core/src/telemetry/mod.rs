@@ -504,6 +504,10 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
     if dataset == Some(SnapshotDataset::NativeFailures) {
         return Ok(crate::facts::NativeFailureRead::bind(source).is_some_and(|read| read.accepts(row)));
     }
+    if dataset == Some(SnapshotDataset::StatementCounters) {
+        return Ok(matches!(&row.body, ObservationBody::StatementCounters(point)
+            if SourceObservation::accepts_statement_counter(source, point)));
+    }
     if let Some(SnapshotDataset::Native(dataset)) = dataset
         && let Some(valid) = dataset.unscoped_row_verdict(row, source)
     {
@@ -512,7 +516,7 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
         })?;
         return Ok(true);
     }
-    if let Some(accepted) = source.session_memory_verdict(row) {
+    if let Some(accepted) = source.mysql_sample_verdict(row) {
         return Ok(accepted);
     }
     Ok(match &row.body {
@@ -527,10 +531,23 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
                 )
         }
         ObservationBody::OperationalSpace(point) => point.fits_source(source),
-        ObservationBody::StatementCounters(point) => SourceObservation::accepts_statement_counter(source, point),
-        ObservationBody::DiagnosticRevision(_) | ObservationBody::DeclaredSample(_) => false,
+        ObservationBody::Sequence(_) => {
+            matches!(dataset, Some(SnapshotDataset::Operational | SnapshotDataset::Sequences))
+        }
+        ObservationBody::CounterSample(_) => {
+            matches!(dataset, Some(SnapshotDataset::Operational | SnapshotDataset::Cleanup))
+        }
+        ObservationBody::CatalogCounters(_) => matches!(
+            dataset,
+            Some(
+                SnapshotDataset::Sequences
+                    | SnapshotDataset::Tables
+                    | SnapshotDataset::Indexes
+                    | SnapshotDataset::Statistics
+            )
+        ),
         ObservationBody::Engine(fact) => fact.fits_unscoped_operational_source(source),
-        _ => true,
+        _ => false,
     })
 }
 
