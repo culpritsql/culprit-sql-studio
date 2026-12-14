@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use crate::{Finding, Report, ResolvedReport};
 use culprit_checks::views::digest::{
-    self as portable, DigestBaseline, DigestComposeInput, DigestFindingInput, DigestQueryCandidate,
+    self as portable, DigestBaseline, DigestComposeInput, DigestFindingInput, DigestWorkload,
 };
 use culprit_model::Profile;
 #[cfg(test)]
@@ -146,7 +146,7 @@ fn build(
     let finding_inputs: Vec<_> = view.inputs().collect();
     let previous_at = baseline.as_ref().and_then(DigestBaseline::observed_at);
     let paired = view.snapshot.checked_pair()?;
-    let top_queries = heaviest_queries(view, &finding_inputs, top_queries, profile)?;
+    let top_queries = heaviest_queries(view, &finding_inputs, top_queries)?;
     let (native_creates, native_drops) = report
         .snapshot
         .tuning
@@ -200,27 +200,17 @@ fn heaviest_queries(
     view: &DigestView<'_>,
     findings: &[DigestFindingInput<'_, crate::FindingFacts>],
     n: usize,
-    profile: &Profile,
 ) -> culprit_model::error::Result<Vec<DigestTopQuery>> {
-    let s = &view.source.wire().snapshot;
-    let Some(w) = &s.workload else { return Ok(Vec::new()) };
-    let mut candidates = Vec::new();
-    for (position, q) in crate::analysis::support::indexed_app_queries(s, profile) {
-        let query = view
-            .snapshot
-            .queries()
-            .get(position)
-            .filter(|masked| masked.id == q.id)
-            .ok_or(culprit_model::EngineRefusal::InvalidSource)?;
-        candidates.push(DigestQueryCandidate {
-            query,
-            is_history: crate::analysis::query_is_history(s, q),
-            stopped: crate::analysis::query_stopped(s, q).is_some(),
-            statement_share: w.statement_share(q),
-            statement_mean_ms: w.statement_mean_ms(q),
-        });
+    let source = view.source.snapshot();
+    let snapshot = source.wire();
+    DigestWorkload {
+        observed: snapshot.workload.as_ref(),
+        sources: &snapshot.sources,
+        display: view.snapshot.workload.as_ref(),
+        engine: source.engine(),
+        policies: source.policies(),
     }
-    Ok(portable::heaviest_queries(candidates, findings, w.total_time_ms, profile.grammar(), n))
+    .heaviest(findings, n)
 }
 
 fn deadlocks(view: &DigestView<'_>, previous_at: Option<&str>, top: usize, profile: &Profile) -> DigestDeadlocks {
@@ -911,7 +901,7 @@ mod tests {
         let source = crate::ResolvedReport::resolve(&report, &roster).unwrap();
         let label = |source: crate::ResolvedReport<'_>| {
             let view = super::DigestView::original(&source);
-            super::heaviest_queries(&view, &[], 1, source.snapshot().engine().spec()).unwrap().remove(0).label
+            super::heaviest_queries(&view, &[], 1).unwrap().remove(0).label
         };
         let portable = culprit_check_kit::engine_policy::AnalysisPolicies::default();
         assert_eq!(label(source), "a statistics refresh on Orders");
@@ -931,9 +921,19 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let source = crate::ResolvedReport::resolve(&report, &roster).unwrap();
         let mut view = super::DigestView::for_publication(&source, |_| {}).unwrap();
-        let top =
-            |view: &super::DigestView<'_>| super::heaviest_queries(view, &[], 1, source.snapshot().engine().spec());
-        assert_eq!(top(&view).unwrap().len(), 1);
+        let top = |view: &super::DigestView<'_>| super::heaviest_queries(view, &[], 1);
+        let ranked = top(&view).unwrap();
+        assert_eq!(ranked.len(), 1);
+        for query in &mut view.snapshot.to_mut().workload.as_mut().unwrap().queries {
+            query.total_time_ms = 0.0;
+            query.executions = 1.0;
+            query.text = "SELECT * FROM public.displayed".into();
+        }
+        let masked = top(&view).unwrap();
+        assert_eq!(masked[0].total_ms, ranked[0].total_ms);
+        assert_eq!(masked[0].runs, ranked[0].runs);
+        assert!(masked[0].statement.contains("displayed"));
+        assert!(!masked[0].statement.contains("orders"));
         view.snapshot.to_mut().workload.as_mut().unwrap().queries.swap(1, 2);
         assert!(top(&view).is_err(), "A shared label cannot prove the identity of a displayed statement");
     }
@@ -955,7 +955,7 @@ mod tests {
         let scan = inputs.scan(&contributions).unwrap();
         assert_eq!(scan.application_queries().map(|(position, _)| position).collect::<Vec<_>>(), [1, 3]);
         let view = super::DigestView::for_publication(&source, |_| {}).unwrap();
-        let top = super::heaviest_queries(&view, &[], 4, source.snapshot().engine().spec()).unwrap();
+        let top = super::heaviest_queries(&view, &[], 4).unwrap();
         assert_eq!(top.len(), 2);
         for position in [1, 3] {
             assert!(top.iter().any(|q| q.id == report.snapshot.queries()[position].id));

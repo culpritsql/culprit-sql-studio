@@ -268,7 +268,7 @@ pub use settings::{
     mssql_pool_settings_membership, validate_mssql_pool_settings_read,
 };
 pub use state::{NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription};
-pub use statement_counters::{StatementCounterEvidence, StatementCounterSnapshot};
+pub use statement_counters::StatementCounterSnapshot;
 pub use subject::{CollectionResource, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, ResourceDiscoveryRequest};
 pub use task_space::{TaskSpaceObservation, TaskSpaceSnapshot};
 pub use tuning::{TuningFact, TuningObservation};
@@ -508,7 +508,7 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
     Ok(match &row.body {
         ObservationBody::CounterSet(sample) => {
             let native_source = row.source.as_str();
-            source.accepts_unscoped_counter_set(sample, native_source)?
+            source.accepts_unscoped_counter_set(sample, &row.observed_sample())?
                 && culprit_mysql_knowledge::reads::native::operational::counter_set_fits(
                     &source.target,
                     source.observation.collection(),
@@ -517,7 +517,7 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
                 )
         }
         ObservationBody::OperationalSpace(point) => point.fits_source(source),
-        ObservationBody::StatementCounters(point) => point.fits_source_scope(source),
+        ObservationBody::StatementCounters(point) => SourceObservation::accepts_statement_counter(source, point),
         ObservationBody::DiagnosticRevision(_) | ObservationBody::DeclaredSample(_) => false,
         ObservationBody::Engine(fact) => fact.fits_unscoped_operational_source(source),
         _ => true,

@@ -280,7 +280,7 @@ fn attribute<'a, P, C, V, W: WaitReading>(
     for (position, q) in wait_statements(workload, profile) {
         let display = display
             .and_then(|rows| rows.queries.get(position))
-            .filter(|row| row.id == q.id && row.query_hash == q.query_hash);
+            .filter(|row| crate::workload_evidence::same_display_key(q, row));
         let mut per_key: BTreeMap<WaitClass, f64> = BTreeMap::new();
         for w in &q.waits {
             if let Some(ms) = w.measured_wait_ms() {

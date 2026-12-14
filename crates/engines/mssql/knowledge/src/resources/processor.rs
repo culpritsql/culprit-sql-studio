@@ -5,7 +5,7 @@ use culprit_model::{
     time::{canonical_time, valid_local_time},
     valid_digest,
 };
-use culprit_protocol::{CollectionStop, NativeReadContext};
+use culprit_protocol::{CollectionStop, NativeReadContext, ObservedSample};
 
 /// Source of the native instance topology counters associated with a process CPU profile.
 pub const PROCESSOR_TOPOLOGY_SOURCE: &str = "processor topology";
@@ -91,7 +91,7 @@ impl<'a> MssqlProcessCpuPoint<'a> {
         if !sample.is_valid()
             || sample.scope != MeasurementScope::Server
             || sample.identity.qualifiers.len() != 4
-            || !process_cpu_candidate(sample)
+            || sample.identity.qualifiers.get("kind").map(String::as_str) != Some(MSSQL_PROCESS_CPU_KIND)
             || sample.identity.qualifiers.get("native_object").map(String::as_str) != Some(MSSQL_PROCESS_CPU_OBJECT)
             || sample.identity.qualifiers.get("instance_id").is_none_or(|value| !valid_digest(value))
             || sample.identity.qualifiers.get("instance_epoch").is_none_or(|value| !valid_digest(value))
@@ -140,15 +140,14 @@ impl<'a> MssqlProcessCpuPoint<'a> {
 
     pub fn from_original(sample: &'a NativeCounterSet, context: &NativeReadContext) -> Result<Self> {
         let point = Self::from_sample(sample)?;
-        if !context.contains_instance_point(
-            crate::ID,
-            &sample.identity.qualifiers["instance_id"],
-            &sample.identity.qualifiers["instance_epoch"],
-            point.observed_at(),
-        ) {
+        if !point.fits(context) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(point)
+    }
+
+    pub fn fits(&self, context: &NativeReadContext) -> bool {
+        fits_point(self.sample, context)
     }
 
     pub fn process_id(&self) -> &'a str {
@@ -194,7 +193,11 @@ const FULL_CPU_PERCENT: u32 = 100;
 const COMMON: [&str; 5] = ["observed_at", "started_at_ticks", "sample_ms_ticks", "engine_edition", "major"];
 
 pub(crate) fn process_cpu_candidate(sample: &NativeCounterSet) -> bool {
-    sample.identity.qualifiers.get("kind").map(String::as_str) == Some(MSSQL_PROCESS_CPU_KIND)
+    candidate(sample, MSSQL_PROCESS_CPU_KIND, MSSQL_PROCESS_CPU_OBJECT)
+        || sample.counters.iter().any(|counter| {
+            counter.native_object == MSSQL_PROCESS_CPU_OBJECT
+                && MSSQL_PROCESS_CPU_COUNTERS.contains(&counter.native_name.as_str())
+        })
 }
 
 pub fn cpu_pool_candidate(sample: &NativeCounterSet) -> bool {
@@ -206,15 +209,14 @@ pub fn cpu_history_candidate(sample: &NativeCounterSet) -> bool {
 
 /// Operational and dedicated CPU captures use the same source, gauge and process binding.
 pub struct CpuProfileRow<'a> {
-    pub source: &'a str,
-    pub key: &'a str,
-    pub sample: CpuSample<'a>,
+    pub(super) source: &'a str,
+    pub(super) key: &'a str,
+    point: ProcessorPoint<'a>,
 }
 
-#[derive(Clone, Copy)]
-pub enum CpuSample<'a> {
-    Gauge(&'a NativeCounterSample),
-    Counters(&'a NativeCounterSet),
+enum ProcessorPoint<'a> {
+    NumaNode,
+    Cpu(CpuPoint<'a>),
 }
 
 pub(super) enum CpuPoint<'a> {
@@ -225,28 +227,50 @@ pub(super) enum CpuPoint<'a> {
 }
 
 impl<'a> CpuProfileRow<'a> {
-    pub fn fits(&self, context: &NativeReadContext) -> bool {
-        self.point(context).is_ok()
+    pub fn from_gauge(original: ObservedSample<'a>, gauge: &NativeCounterSample) -> Result<Self> {
+        if !original.is_plain_at(gauge.scope)
+            || !gauge.is_valid()
+            || !Topology::accepts_gauge(original.source, original.key, gauge)
+        {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(Self { source: original.source, key: original.key, point: ProcessorPoint::Cpu(CpuPoint::Gauge) })
     }
 
-    pub(super) fn point(&self, context: &NativeReadContext) -> Result<CpuPoint<'a>> {
-        match (self.source, self.sample) {
-            (PROCESSOR_TOPOLOGY_SOURCE, CpuSample::Gauge(gauge))
-                if Topology::accepts_gauge(self.source, self.key, gauge) =>
-            {
-                Ok(CpuPoint::Gauge)
-            }
-            (PROCESSOR_TOPOLOGY_SOURCE, CpuSample::Counters(sample)) => {
-                MssqlProcessCpuPoint::from_original(sample, context).map(CpuPoint::Totals)
-            }
-            (MSSQL_CPU_POOLS_SOURCE, CpuSample::Counters(sample)) => {
-                MssqlCpuPoolPoint::from_original(sample, context).map(CpuPoint::Pool)
-            }
-            (MSSQL_CPU_HISTORY_SOURCE, CpuSample::Counters(sample)) => {
-                MssqlCpuHistoryPoint::from_original(sample, context).map(CpuPoint::History)
-            }
-            _ => Err(culprit_model::locate_error!(invalid())),
+    pub fn from_counters(original: ObservedSample<'a>, counters: &'a NativeCounterSet) -> Result<Self> {
+        use super::counter_samples::CounterReadBinding;
+        let binding = CounterReadBinding::from_observation(counters, &original).ok_or_else(invalid)?;
+        let point = match binding {
+            CounterReadBinding::NumaNode => ProcessorPoint::NumaNode,
+            CounterReadBinding::ProcessCpu(point) => ProcessorPoint::Cpu(CpuPoint::Totals(point)),
+            CounterReadBinding::CpuPool(point) => ProcessorPoint::Cpu(CpuPoint::Pool(point)),
+            CounterReadBinding::CpuHistory(point) => ProcessorPoint::Cpu(CpuPoint::History(point)),
+            _ => return Err(culprit_model::locate_error!(invalid())),
+        };
+        Ok(Self { source: original.source, key: original.key, point })
+    }
+
+    pub(super) fn is_numa_node(&self) -> bool {
+        matches!(self.point, ProcessorPoint::NumaNode)
+    }
+
+    pub fn fits(&self, context: &NativeReadContext) -> bool {
+        let ProcessorPoint::Cpu(point) = &self.point else { return false };
+        match point {
+            CpuPoint::Gauge => true,
+            CpuPoint::Totals(totals) => totals.fits(context),
+            CpuPoint::Pool(pool) => fits_point(pool.sample, context),
+            CpuPoint::History(history) => fits_point(history.sample, context),
         }
+    }
+
+    pub(super) fn into_point(self, context: &NativeReadContext) -> Result<CpuPoint<'a>> {
+        if self.fits(context)
+            && let ProcessorPoint::Cpu(point) = self.point
+        {
+            return Ok(point);
+        }
+        Err(culprit_model::locate_error!(invalid()))
     }
 }
 

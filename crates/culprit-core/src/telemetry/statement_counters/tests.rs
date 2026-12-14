@@ -1,8 +1,5 @@
-use super::{
-    CollectionDescription, NativeQueryIdentity, NativeReadContext, SharedResourceIdentity, SharedResourceKind,
-    SnapshotDataset, SourceObservation, SourcePartition, StateSourceCoverage, StatementCounterSnapshot,
-};
-use crate::telemetry::StatementCounterEvidence as _;
+use super::StatementCounterSnapshot;
+use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation};
 use crate::telemetry::{
     ExportedRecord, PagedSnapshotDescription, SnapshotCaptureHeader, SourceCompletion, StateSnapshotDescription,
     TelemetryRecord,
@@ -10,6 +7,8 @@ use crate::telemetry::{
 use culprit_model::runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit};
 use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity};
 use culprit_model::{MeasurementScope, coverage::SourceState, identity::DatabaseIdentity, time::ResetMarker};
+use culprit_model::{NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 use culprit_protocol::{StatementCounter, StatementCounterSample};
 
 fn sample(errors: Option<u64>, warnings: Option<u64>) -> StatementCounterSample {
@@ -272,8 +271,8 @@ fn export_admission_requires_the_original_typed_member_and_native_point_bounds()
             point.observed_at = culprit_model::UtcInstant::parse("2020-01-01T11:59:59Z").unwrap();
         }
         assert!(point.is_valid());
-        assert!(!point.fits_source_scope(&source));
-        assert!(!point.fits_source_scope(&staged));
+        assert!(!SourceObservation::accepts_statement_counter(&source, point));
+        assert!(!SourceObservation::accepts_statement_counter(&staged, point));
         assert!(
             ExportedRecord::new_in(
                 &source,
@@ -403,9 +402,21 @@ fn acquired_counter_rows_use_their_native_member_clock_and_preserve_actual_read_
             None,
         ),
     };
-    let restored = StatementCounterSnapshot::from_source(&source, input.observations.clone()).unwrap();
+    let restored = SourceObservation::statement_counter_snapshot(&source, input.observations.clone()).unwrap();
     assert!(restored.is_valid());
     assert_eq!(restored.context, input.context);
+
+    // Partial retention can omit a point. It cannot turn a non-counter row into that omission.
+    let omitted =
+        SourceObservation::statement_counter_read::<crate::Observation>(&source, std::iter::empty(), false).unwrap();
+    assert!(omitted.points().is_empty());
+    assert_eq!(omitted.coverage().records, 1);
+    assert!(
+        SourceObservation::statement_counter_read::<crate::Observation>(&source, [None].into_iter(), false).is_err()
+    );
+    assert!(
+        SourceObservation::statement_counter_read::<crate::Observation>(&source, std::iter::empty(), true).is_err()
+    );
     assert_eq!(source.snapshot_read_context().unwrap().database_writable, None);
     let record = TelemetryRecord::Operational(input.observations[0].clone());
     let capture = CaptureIdentity { observation_id: "native-counter-acquisition".into(), revision: None };

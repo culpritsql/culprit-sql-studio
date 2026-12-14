@@ -49,13 +49,13 @@ pub struct OperationalBatch {
 impl OperationalBatch {
     /// Recheck fallible native keys and source semantics before a family spends more of the caller's budget.
     pub fn validate(&self) -> culprit_model::Result<()> {
-        use crate::resources::counter_samples::counter_set_matches_source;
+        use crate::resources::counter_samples::CounterReadBinding;
         use culprit_model::ids::valid_evidence_key;
         match &self.population {
             OperationalPopulation::Counters(rows) => {
                 for row in rows {
                     let key = row.key()?;
-                    if !valid_evidence_key(&key) || !counter_set_matches_source(row, self.source) {
+                    if !valid_evidence_key(&key) || CounterReadBinding::from_source(row, self.source).is_none() {
                         return Err(culprit_protocol::CollectionStop::InvalidPage.error());
                     }
                 }

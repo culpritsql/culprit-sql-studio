@@ -84,6 +84,11 @@ fn process_cpu_totals_cannot_become_portable_by_changing_their_kind() {
     sample.identity.qualifiers.insert("kind".into(), "generic-counter".into());
     assert!(MssqlProcessCpuPoint::from_sample(&sample).is_err());
     assert!(crate::Observation::from_counters(crate::source_id::PROCESSOR_TOPOLOGY, sample.clone()).is_err());
+    let mut renamed = sample.clone();
+    renamed.identity.qualifiers.remove("native_object");
+    assert!(crate::Observation::from_counters("independent", renamed.clone()).is_err());
+    renamed.counters.clear();
+    assert!(crate::Observation::from_counters(crate::source_id::PROCESSOR_TOPOLOGY, renamed).is_err());
     sample.counters.clear();
     assert!(crate::Observation::from_counters("independent", sample).is_err());
 }
@@ -95,6 +100,19 @@ fn a_process_read_cannot_ignore_an_additional_unverified_acquisition_identity() 
     assert!(row.cpu_profile_row().unwrap().fits(&context));
     let unrelated = row.with_identity(NativeIdentity::new("other-process"));
     assert!(unrelated.cpu_profile_row().is_err());
+    assert!(!unrelated.is_valid());
+    let source = operational_source(context, 1);
+    let roster = culprit_portable_roster::builtin_roster();
+    let capture = CaptureIdentity { observation_id: "unrelated-cpu".into(), revision: None };
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::Operational(unrelated),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_err()
+    );
 }
 
 #[test]

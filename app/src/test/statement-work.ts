@@ -1,6 +1,6 @@
 import type { StatementWorkReport } from "../components/StatementWork";
 import type { Observation } from "../gen/Observation";
-import type { StatementCounterSnapshot } from "../gen/StatementCounterSnapshot";
+import type { StatementCounterSnapshot } from "../lib/observations";
 import { partial } from "./fixtures";
 
 export const STATEMENT_SOURCE = "performance_schema.events_statements_summary_by_digest";

@@ -25,12 +25,9 @@ pub use snapshot::{PageBinding, SnapshotRecheck, SnapshotRecord, SnapshotSource}
 
 mod postgres;
 pub use postgres::{
-    PostgresPageBinding, bind_postgres_blocking, bind_postgres_jobs, bind_postgres_recovery, bind_postgres_transaction,
-};
-mod postgres_progress;
-pub use postgres_progress::{
-    BoundPostgresProgress, PostgresProgressRead, bind_postgres_focused_frame, bind_postgres_progress,
-    postgres_progress_focus,
+    BoundPostgresProgress, PostgresPageBinding, PostgresProgressRead, bind_postgres_blocking,
+    bind_postgres_focused_frame, bind_postgres_jobs, bind_postgres_progress, bind_postgres_recovery,
+    bind_postgres_transaction, postgres_progress_focus,
 };
 
 #[cfg(test)]

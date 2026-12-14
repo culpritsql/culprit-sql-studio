@@ -410,7 +410,7 @@ async fn cli_and_mcp_publish_the_same_native_statement_counters_and_denied_sourc
             row
         })
         .collect();
-    let measured = StatementCounterSnapshot::from_source(&source, rows).unwrap();
+    let measured = culprit_core::telemetry::SourceObservation::statement_counter_snapshot(&source, rows).unwrap();
     let denied = StatementCounterSnapshot::unavailable(&measured.source, ErrorCode::PermissionDenied, None);
     let owner = ws.roster().require(&snapshot.server.engine).unwrap();
     let server = culprit_mcp::CulpritMcp::new(ws.clone(), Default::default());

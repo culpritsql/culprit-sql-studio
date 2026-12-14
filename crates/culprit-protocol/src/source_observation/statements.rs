@@ -1,0 +1,82 @@
+//! A streamed counter has only a lower time bound. Completed reads bind the complete
+//! native clock and population before a point can participate in comparisons.
+use super::{CollectionSource, SnapshotProof, SourceObservation};
+use crate::{
+    DatasetFields, PagedCaptureHeader, StatementCounterRead, StatementCounterSample, StatementCounterSnapshot,
+    StatementObservation, invalid_page,
+};
+use culprit_model::{Result, time::ObservationBounds};
+use std::borrow::Cow;
+
+impl<D, Settings, Profile, Request, Blocking, Scope, Fact: SnapshotProof<DatasetFields<D>>>
+    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+{
+    pub fn accepts_statement_counter(
+        source: &impl CollectionSource<Observation = Self>,
+        sample: &StatementCounterSample,
+    ) -> bool {
+        let (target, partition) = source.target_partition();
+        if !sample.is_valid() || target.database().is_none() {
+            return false;
+        }
+        let observation = source.observation();
+        match observation {
+            Self::PagedSnapshot {
+                snapshot,
+                header: None | Some(PagedCaptureHeader::Acquisition { .. } | PagedCaptureHeader::SourceRead(_)),
+                scope: None,
+            } => {
+                matches!(snapshot.dataset, DatasetFields::StatementCounters)
+                    && snapshot.is_valid()
+                    && source.partition_is_consistent()
+                    && ObservationBounds::new(&snapshot.observed_from, &sample.observed_at).is_some()
+                    && sample.matches_partition(partition, partition.is_qualified())
+            }
+            Self::Snapshot { snapshot, .. } if matches!(snapshot.dataset, DatasetFields::StatementCounters) => {
+                Self::snapshot_read_context(source).is_ok_and(|context| {
+                    snapshot.observation_bounds().is_some_and(|bounds| bounds.contains(&sample.observed_at))
+                        && sample.matches_population(&context)
+                })
+            }
+            _ => false,
+        }
+    }
+
+    /// Keep a missing or foreign point visible to admission. Filtering it out would turn
+    /// malformed evidence into a legitimate gap on a partial read.
+    pub fn statement_counter_read<'a, Row: StatementObservation + 'a>(
+        source: &'a impl CollectionSource<Observation = Self>,
+        rows: impl ExactSizeIterator<Item = Option<&'a Row>>,
+        read_complete: bool,
+    ) -> Result<StatementCounterRead<'a>>
+    where
+        Self: 'a,
+    {
+        let observation = source.observation();
+        let snapshot = observation.snapshot().ok_or_else(invalid_page)?;
+        let [coverage] = snapshot.sources.as_slice() else { return Err(invalid_page()) };
+        if !matches!(snapshot.dataset, DatasetFields::StatementCounters) {
+            return Err(invalid_page());
+        }
+        let context = match observation.snapshot_acquisition_context() {
+            Some(context) if snapshot.is_valid() && source.partition_is_consistent() => Cow::Borrowed(context),
+            Some(_) => return Err(invalid_page()),
+            None => Cow::Owned(Self::snapshot_read_context(source)?),
+        };
+        let points = rows.map(|row| row?.statement_point());
+        StatementCounterRead::admit(&coverage.source, Some(context), coverage, points, read_complete)
+    }
+
+    pub fn statement_counter_snapshot<Row: StatementObservation>(
+        source: &impl CollectionSource<Observation = Self>,
+        observations: Vec<Row>,
+    ) -> Result<StatementCounterSnapshot<Row>> {
+        let read = Self::statement_counter_read(source, observations.iter().map(Some), false)?;
+        Ok(StatementCounterSnapshot {
+            source: read.coverage().source.clone(),
+            context: read.context().cloned().map(Box::new),
+            coverage: read.coverage().clone(),
+            observations,
+        })
+    }
+}

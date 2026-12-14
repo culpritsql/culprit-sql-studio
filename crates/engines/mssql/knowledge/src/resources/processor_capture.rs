@@ -30,12 +30,9 @@ impl ProcessorRead {
         row: &super::processor::CpuProfileRow<'_>,
         context: impl FnOnce() -> culprit_model::Result<NativeReadContext>,
     ) -> bool {
-        use super::counter_samples::{CounterReadBinding, counter_read_binding, counter_set_matches_source};
-        use super::processor::CpuSample;
         match self {
             Self::ProcessCpu => context().is_ok_and(|context| row.fits(&context)),
-            Self::NumaNodes => matches!(row.sample, CpuSample::Counters(sample)
-                if matches!(counter_read_binding(sample),CounterReadBinding::NumaNode) && counter_set_matches_source(sample,row.source)),
+            Self::NumaNodes => row.is_numa_node(),
         }
     }
 

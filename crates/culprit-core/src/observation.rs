@@ -9,6 +9,7 @@
 #[cfg(test)]
 export_bindings!(Observation, ObservationBody, DeclaredSample,);
 
+use culprit_protocol::StatementObservation;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -63,6 +64,13 @@ pub struct Observation {
     #[ts(optional)]
     pub coverage: Option<SourceOutcome>,
     pub body: ObservationBody,
+}
+
+impl StatementObservation for Observation {
+    fn statement_point(&self) -> Option<culprit_protocol::StatementPoint<'_>> {
+        let ObservationBody::StatementCounters(sample) = &self.body else { return None };
+        culprit_protocol::StatementPoint::bind(self.observed_sample(), sample)
+    }
 }
 
 impl Observation {
@@ -195,11 +203,6 @@ impl Observation {
             identity: self.identity.as_ref(),
             window: self.window.as_ref(),
         }
-    }
-
-    pub(crate) fn statement_point(&self) -> Option<culprit_protocol::StatementPoint<'_>> {
-        let ObservationBody::StatementCounters(sample) = &self.body else { return None };
-        culprit_protocol::StatementPoint::bind(self.observed_sample(), sample)
     }
 
     pub fn is_valid_sample(&self) -> bool {
@@ -338,8 +341,8 @@ impl ObservationBody {
             Self::RuntimeDistribution(point) => point.distribution.source == source && same_key(point.key()),
             Self::DiagnosticRevision(revision) => revision.id == sample.key && revision.is_valid(),
             Self::CounterSet(counters) => {
-                same_key(counters.key())
-                    && culprit_mssql::resources::counter_samples::counter_set_matches_source(counters, source)
+                culprit_mssql::resources::counter_samples::CounterReadBinding::from_observation(counters, sample)
+                    .is_some()
             }
             Self::CatalogCounters(point) => point.is_valid() && same_key(point.catalog.key()),
             Self::StatementCounters(_)

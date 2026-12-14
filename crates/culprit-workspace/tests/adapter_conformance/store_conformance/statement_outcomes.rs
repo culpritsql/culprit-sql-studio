@@ -60,7 +60,8 @@ pub async fn a_missing_outcome_point_preserves_original_count_and_unknown_values
     assert_eq!(capture.source(), &source);
     assert_eq!(source.observation.snapshot().unwrap().sources[0].records, 1);
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
-    let input = StatementCounterSnapshot::from_source(&source, vec![]).unwrap();
+    let input: StatementCounterSnapshot =
+        culprit_core::telemetry::SourceObservation::statement_counter_snapshot(&source, vec![]).unwrap();
     assert!(input.is_valid_read(false) && !input.is_valid());
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
 }

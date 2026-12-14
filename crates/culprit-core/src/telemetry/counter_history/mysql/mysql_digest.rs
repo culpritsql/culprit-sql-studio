@@ -1,17 +1,14 @@
 //! Bind the host's authenticated statement-counter record to its native digest.
 use super::super::CounterIncidentFrame;
 use super::{CollectionDescription, DiagnosticOriginalRow, Result};
-use crate::telemetry::StatementCounterEvidence as _;
+use crate::telemetry::SourceObservation;
 use culprit_mysql_knowledge::digest_history::{DigestOriginal, MysqlDigestFrame, MysqlDigestRegression};
 
 fn recorded_digest<'a>(row: &DiagnosticOriginalRow<'a>, source: &CollectionDescription) -> Option<DigestOriginal<'a>> {
     let op = row.record.operational()?;
     let crate::ObservationBody::StatementCounters(sample) = &op.body else { return None };
-    (sample.fits_source_scope(source) && op.key == sample.key().ok()?).then_some(DigestOriginal {
-        source: &op.source,
-        sample,
-        reference: row.reference,
-    })
+    (SourceObservation::accepts_statement_counter(source, sample) && op.key == sample.key().ok()?)
+        .then_some(DigestOriginal { source: &op.source, sample, reference: row.reference })
 }
 
 impl CollectionDescription {

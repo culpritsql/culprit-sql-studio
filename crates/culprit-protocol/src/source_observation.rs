@@ -26,6 +26,7 @@ mod publication;
 mod range;
 mod request_match;
 mod response;
+mod statements;
 mod window;
 pub use binding::*;
 pub use identity::RecordKey;

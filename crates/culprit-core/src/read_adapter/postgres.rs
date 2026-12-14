@@ -101,3 +101,9 @@ pub use transaction::bind_postgres_transaction;
 
 mod blocking;
 pub use blocking::bind_postgres_blocking;
+
+mod progress;
+pub use progress::{
+    BoundPostgresProgress, PostgresProgressRead, bind_postgres_focused_frame, bind_postgres_progress,
+    postgres_progress_focus,
+};

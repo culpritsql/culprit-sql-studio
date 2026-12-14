@@ -58,7 +58,7 @@ where
         if read.points().len() != records.len() {
             return Err(locate_error!(invalid()));
         }
-        let rows = records
+        let mut rows = records
             .iter()
             .zip(read.points())
             .enumerate()
@@ -67,7 +67,10 @@ where
                 record_id: record.row().record_id.as_deref(),
                 sample: point.sample(),
             })
-            .collect();
+            .collect::<Vec<_>>();
+        // Native aggregation and coverage follow the captured sequence. Each contribution
+        // still identifies its exact position in the delivered records and admitted read.
+        rows.sort_unstable_by_key(|row| records[row.position].row_ordinal());
         Ok(Self { original, read, rows })
     }
 
@@ -89,8 +92,8 @@ where
     }
 
     fn reference(&self, position: usize, identity: &NativeQueryIdentity) -> Result<DiagnosticEvidenceRef> {
-        let row = self.rows.get(position).ok_or_else(|| locate_error!(invalid()))?;
-        if &row.sample.identity != identity {
+        let point = self.read.points().get(position).ok_or_else(|| locate_error!(invalid()))?;
+        if &point.sample().identity != identity {
             return Err(locate_error!(invalid()));
         }
         self.original.reference(position)

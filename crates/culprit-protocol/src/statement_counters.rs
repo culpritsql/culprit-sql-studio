@@ -12,8 +12,10 @@ use ts_rs::TS;
 mod query_metrics;
 pub use query_metrics::StatementQueryMetrics;
 mod read;
+mod snapshot;
 mod temporary_work;
 pub use read::{StatementCounterRead, StatementPoint};
+pub use snapshot::{StatementCounterSnapshot, StatementObservation};
 
 pub use culprit_model::runtime_measurement::StatementCounter;
 

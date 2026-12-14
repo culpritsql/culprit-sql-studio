@@ -1,10 +1,71 @@
 //! The member that actually executed the read can differ from the stable namespace of its data.
-use super::{AcquisitionPolicy, SourceObservation};
+use super::{AcquisitionPolicy, CollectionSource, SnapshotProof, SourceObservation};
 use crate::{
-    CollectionTarget, DatasetFields, NativeReadContext, PagedCaptureHeader, SnapshotCaptureHeader, SourcePartition,
-    StateSnapshotDescription, subject::same_time,
+    CollectionTarget, DatasetFields, FocusedSnapshotHeader, NativeReadContext, PagedCaptureHeader,
+    SnapshotCaptureHeader, SourcePartition, StateSnapshotDescription, invalid_page, subject::same_time,
 };
-use culprit_model::SharedResourceKind;
+use culprit_model::{Result, SharedResourceKind};
+
+impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact: SnapshotProof<Dataset>>
+    SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+{
+    /// A guarded read needs the actual executor's role. An activity scope keeps its
+    /// original census clock, while a snapshot follow-up retains the execution header.
+    pub fn investigation_read_context(
+        source: &impl crate::activity::ActivityFocusSource<Observation = Self>,
+    ) -> Result<NativeReadContext> {
+        let observation = source.observation();
+        if let Self::Activity { .. } = observation {
+            return crate::ActivitySnapshotDescription::read_context(source);
+        }
+        if observation.engine_scope().is_some()
+            && let Some(execution) = observation.execution_context()
+        {
+            if !source.partition_is_consistent() || !execution.is_valid() {
+                return Err(invalid_page());
+            }
+            return Ok(execution.clone());
+        }
+        let mut context = Self::snapshot_read_context(source)?;
+        if let Self::Snapshot { header: None, scope: Some(scope), .. } = observation
+            && let Some(writable) =
+                scope.investigation_database_writable(matches!(context.target, CollectionTarget::Shared(_)))
+        {
+            context.database_writable = writable;
+        }
+        Ok(context)
+    }
+
+    /// A snapshot inherits the recorded target and partition. Only a declared native role
+    /// can distinguish a writable database from one whose role was not collected.
+    pub fn snapshot_read_context(source: &impl CollectionSource<Observation = Self>) -> Result<NativeReadContext> {
+        let observation = source.observation();
+        let snapshot = observation.snapshot().ok_or_else(invalid_page)?;
+        if !source.partition_is_consistent() || !snapshot.is_valid() {
+            return Err(invalid_page());
+        }
+        let database_writable = match observation {
+            Self::Snapshot {
+                header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+                scope: None,
+                ..
+            } => Some(*database_writable),
+            Self::Snapshot {
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
+                scope: None,
+                ..
+            } => result.database_writable,
+            Self::Snapshot { header: None, scope: Some(scope), .. } => scope.scope_database_writable(),
+            _ => None,
+        };
+        let (target, partition) = source.target_partition();
+        let context = snapshot.read_context(target, partition, database_writable);
+        if !context.is_valid() {
+            return Err(invalid_page());
+        }
+        Ok(context)
+    }
+}
 
 impl<D> DatasetFields<D> {
     fn acquisition_namespace<'a, Settings>(
