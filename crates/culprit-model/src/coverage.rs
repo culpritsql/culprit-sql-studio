@@ -550,6 +550,11 @@ impl StateSourceCoverage {
         self.records > 0 && self.is_valid()
     }
 
+    /// Only an uninterrupted inventory can establish absence, including a measured empty set.
+    pub fn fully_observed(&self) -> bool {
+        self.complete_scope && self.error_code.is_none() && self.stopped.is_none() && self.is_valid()
+    }
+
     pub fn is_valid(&self) -> bool {
         let observed = match self.state {
             SourceState::Collected => self.records > 0 && self.complete_scope,

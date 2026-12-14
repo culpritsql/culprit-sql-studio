@@ -403,6 +403,26 @@ fn source(snapshot: &MaintenanceProgressSnapshot) -> CollectionDescription {
 }
 
 #[test]
+fn maintenance_progress_requires_database_scope_on_the_snapshot_export_and_reopened_row() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut input = snapshot();
+    let source = source(&input);
+    let engine = crate::test_support::engine(&roster, &source.target.engine());
+    let profile = engine.spec();
+    let row = crate::telemetry::TelemetryRecord::Operational(input.observations[0].clone());
+    assert!(input.is_valid());
+    row.into_export(&source, profile).unwrap().validate_retained_native_row(&source).unwrap();
+
+    input.observations[0].scope = culprit_model::MeasurementScope::Server;
+    assert!(!input.is_valid());
+    let wrong = crate::telemetry::TelemetryRecord::Operational(input.observations.remove(0));
+    let export = wrong.clone().into_export(&source, profile).err().unwrap();
+    let reopened = wrong.validate_retained_native_row(&source).unwrap_err();
+    assert_eq!(export.diagnostic().unwrap().locator(), Some("telemetry.export.maintenance_progress_matches_source"));
+    assert_eq!(reopened.diagnostic().unwrap().locator(), export.diagnostic().unwrap().locator());
+}
+
+#[test]
 fn source_and_raw_carrier_require_the_same_local_owner_for_complete_positive_or_empty_coverage() {
     for records in [0, 1] {
         let mut point = snapshot();

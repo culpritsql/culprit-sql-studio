@@ -3,7 +3,6 @@ use super::{
     ActivityEvidence, ActivityFrameEvidence, ActivityObservation, CollectionDescription, DiagnosticCheckpoint,
     DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticRecoveryProof, DiagnosticRevision,
     DiagnosticScope, DiagnosticSignal, Error, ReferencedObservation, Result, TelemetryRecord,
-    diagnostic_baseline_can_resolve,
 };
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::{
@@ -51,12 +50,11 @@ impl DiagnosticEpisode {
         previous: Option<&Self>,
         scope: &DiagnosticScope,
         signal: &DiagnosticSignal,
-        at: &str,
+        at: &culprit_model::UtcInstant,
         reference: &culprit_protocol::DiagnosticEvidenceRef,
     ) -> Result<Self> {
-        let at = culprit_model::UtcInstant::parse(at).map_err(|_| culprit_model::locate_error!(invalid()))?;
         let Some(previous) = previous else {
-            return Self::start(scope.clone(), signal.clone(), at, reference.clone());
+            return Self::start(scope.clone(), signal.clone(), at.clone(), reference.clone());
         };
         if previous.last_seen_at.datetime() > at.datetime() {
             return Err(culprit_model::locate_error!(invalid()));
@@ -65,7 +63,7 @@ impl DiagnosticEpisode {
         next.lifecycle =
             if next.signal.is_capture_point() { DiagnosticLifecycle::Uncertain } else { DiagnosticLifecycle::Active };
         next.latest = reference.clone();
-        next.last_seen_at = at;
+        next.last_seen_at = at.clone();
         Ok(next)
     }
 
@@ -95,6 +93,7 @@ pub fn observe_diagnostic_activity(
     let frame =
         ActivityFrameEvidence::from_capture(source, input, rows.iter().map(|row| (row.reference, row.observation)))?;
     let native = frame.native();
+    let at = culprit_model::UtcInstant::parse(&native.at).map_err(|_| culprit_model::locate_error!(invalid()))?;
     let scope = source.diagnostic_scope()?;
     let mut batch = Baseline::admit(previous, &[], &scope, input, analyzed_at)?;
     let mut focuses = Vec::new();
@@ -114,7 +113,7 @@ pub fn observe_diagnostic_activity(
             source.target.engine(),
         ) {
             let before = batch.active(&signal.key()?);
-            let mut episode = DiagnosticEpisode::observed(before, &scope, &signal, &native.at, row.reference)?;
+            let mut episode = DiagnosticEpisode::observed(before, &scope, &signal, &at, row.reference)?;
             match episode.plan_focus(source, row.observation, row.reference)? {
                 DiagnosticFocusPlan::Ready(focus) => focuses.push((episode.id.clone(), *focus)),
                 DiagnosticFocusPlan::Unavailable(issue) if before.is_none() => {
@@ -129,7 +128,7 @@ pub fn observe_diagnostic_activity(
             batch.record(episode)?;
         }
     }
-    let can_resolve = diagnostic_baseline_can_resolve(&scope, native.coverage.state, native.coverage.complete_scope);
+    let can_resolve = scope.can_resolve_activity(&native.coverage);
     for episode in batch.unobserved() {
         if !scope.partition.is_qualified() || episode.signal.is_capture_point() || !episode.scope.same_member(&scope) {
             continue;

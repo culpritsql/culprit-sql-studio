@@ -2,7 +2,6 @@ use super::{
     ActivityKey, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, DiagnosticCheckpoint,
     DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport,
     DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity, SourceObservation,
-    SourceState, diagnostic_baseline_can_resolve,
 };
 use crate::telemetry::ActivityWaitFocusResult;
 use crate::telemetry::MssqlDiagnosticSignal;
@@ -185,11 +184,17 @@ fn resolution_and_analysis_are_independent_and_missing_scope_cannot_prove_recove
     let scope = episode.scope.clone();
     episode.scope.native_epoch = None;
     assert!(!episode.is_valid());
-    for state in [SourceState::Partial, SourceState::Unavailable, SourceState::NotApplicable] {
-        assert!(!diagnostic_baseline_can_resolve(&scope, state, false));
+    use culprit_model::coverage::StateSourceCoverage;
+    for coverage in [
+        StateSourceCoverage::observed(scope.source.clone(), 1, false),
+        StateSourceCoverage::unavailable(scope.source.clone(), culprit_model::ErrorCode::Timeout, None),
+        StateSourceCoverage::not_applicable(scope.source.clone()),
+        StateSourceCoverage::collected("another-source".into(), 0),
+    ] {
+        assert!(!scope.can_resolve_activity(&coverage));
     }
-    assert!(diagnostic_baseline_can_resolve(&scope, SourceState::Empty, true));
-    assert!(!diagnostic_baseline_can_resolve(&scope, SourceState::Collected, false));
+    assert!(scope.can_resolve_activity(&StateSourceCoverage::collected(scope.source.clone(), 0)));
+    assert!(scope.can_resolve_activity(&StateSourceCoverage::collected(scope.source.clone(), 1)));
 }
 #[test]
 fn analysis_success_requires_a_durable_typed_result_and_contiguous_revision() {

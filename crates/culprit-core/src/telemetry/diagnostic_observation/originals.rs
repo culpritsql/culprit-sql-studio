@@ -4,10 +4,10 @@ use super::{
     DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticScope, DiagnosticSignal,
     ReplicationPressureFrame, Result, TelemetryRecord, invalid,
 };
-use crate::telemetry::diagnostics::OriginalCaptureClassifier;
+use crate::telemetry::diagnostics::{OriginalAcquisition, OriginalCaptureClassifier};
 use crate::telemetry::{
     CounterIncidentFrame, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticSourceKind,
-    MAX_DIAGNOSTIC_INPUTS, OriginalObservationVerdict, ProviderIncident, diagnostic_original_observed_until,
+    MAX_DIAGNOSTIC_INPUTS, OriginalObservationVerdict, ProviderIncident,
 };
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticOriginals, NativeRecordIdentity};
@@ -19,7 +19,7 @@ pub type DiagnosticOriginalRow<'a> = culprit_protocol::DiagnosticOriginalRow<'a,
 /// The caller still authenticates the original manifest; this owner never opens a source or grants an action.
 pub struct DiagnosticOriginalEvidence {
     parent: DiagnosticCaptureRef,
-    source: CollectionDescription,
+    acquisition: OriginalAcquisition,
     cleared_boundary_source: Option<String>,
     healthy_subjects: std::collections::HashMap<NativeRecordIdentity, DiagnosticEvidenceRef>,
     pressure: Option<ReplicationPressureFrame>,
@@ -107,7 +107,7 @@ impl DiagnosticOriginalEvidence {
         }
         Ok(Self {
             parent: input.clone(),
-            source: source.clone(),
+            acquisition: OriginalAcquisition::from_qualified(originals.source())?,
             cleared_boundary_source: cleared_boundary_source(kind, source, rows),
             healthy_subjects,
             pressure: ReplicationPressureFrame::from_verified(&originals)?,
@@ -223,17 +223,14 @@ impl DiagnosticOriginalEvidence {
     }
     pub fn recovery_proof(&self, episode: &DiagnosticEpisode) -> Option<DiagnosticRecoveryProof> {
         let DiagnosticSignal::OriginalObservation { condition, native_key } = &episode.signal else { return None };
-        if !episode.original_scope_can_resolve(&self.source) {
-            return None;
-        }
+        let OriginalAcquisition::Snapshot(inventory) = &self.acquisition else { return None };
         let proof = match (condition, native_key) {
             (
                 DiagnosticOriginalCondition::Provider { incident: ProviderIncident::ReplicationPressure { trigger } },
                 _,
             ) => DiagnosticRecoveryProof::ReplicationGaugeReturned {
                 capture: self.parent.clone(),
-                observed_at: culprit_model::UtcInstant::parse(&self.source.observation.snapshot()?.observed_until)
-                    .ok()?,
+                observed_at: inventory.observed_at().clone(),
                 point: Box::new(self.pressure.as_ref()?.recovery(trigger)?),
             },
             (DiagnosticOriginalCondition::Mssql(native), NativeRecordIdentity::Operational { source, .. })
@@ -245,8 +242,7 @@ impl DiagnosticOriginalEvidence {
                 DiagnosticRecoveryProof::ObservedHealthySubject {
                     observation: Box::new(self.healthy_subjects.get(native_key)?.clone()),
                     capture: self.parent.clone(),
-                    observed_at: culprit_model::UtcInstant::parse(&self.source.observation.snapshot()?.observed_until)
-                        .ok()?,
+                    observed_at: inventory.observed_at().clone(),
                 }
             }
             (DiagnosticOriginalCondition::Provider { .. }, _) if self.healthy_subjects.contains_key(native_key) => {
@@ -254,7 +250,7 @@ impl DiagnosticOriginalEvidence {
             }
             _ => return None,
         };
-        episode.accepts_recovery(&proof, &self.source, &self.parent, None).then_some(proof)
+        episode.accepts_original_recovery(&self.scope, inventory, &proof).then_some(proof)
     }
 
     pub fn can_resolve(&self, episode: &DiagnosticEpisode) -> bool {
@@ -286,11 +282,10 @@ impl DiagnosticOriginalEvidence {
         historical: &[DiagnosticEpisode],
         analyzed_at: &str,
     ) -> Result<DiagnosticObservationUpdate> {
-        if previous.is_some_and(|checkpoint| checkpoint.target != self.source.target) {
+        if previous.is_some_and(|checkpoint| checkpoint.target != self.scope.target) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let at =
-            diagnostic_original_observed_until(&self.source).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        let at = self.acquisition.observed_at().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         if !historical.is_empty() {
             let keys = self.group_keys()?.into_iter().collect::<BTreeSet<_>>();
             for episode in historical {

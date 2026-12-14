@@ -17,6 +17,8 @@ mod number;
 pub use number::EpisodeRevision;
 mod investigations;
 pub use investigations::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome};
+mod original;
+pub use original::RecoveryInventory;
 mod history;
 pub use history::{EpisodeHistory, RecoveryBasis, TransitionViolation, episode_id};
 

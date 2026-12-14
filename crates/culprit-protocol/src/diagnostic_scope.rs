@@ -76,6 +76,16 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
                 SourcePartition::InstanceLocal { epoch, .. } => epoch == &self.native_epoch,
             }
     }
+    /// Unknown actor visibility is never recovery. The source must have finished reading this generation.
+    pub fn can_resolve_activity(&self, coverage: &culprit_model::coverage::StateSourceCoverage) -> bool {
+        matches!(self.population, DiagnosticPopulation::Activity { .. })
+            && self.source == coverage.source
+            && self.is_valid()
+            && self.native_epoch.is_some()
+            && self.partition.is_qualified()
+            && coverage.fully_observed()
+    }
+
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));

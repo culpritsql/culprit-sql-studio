@@ -8,14 +8,12 @@ use super::{
     FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus, Result, Serialize, SnapshotCaptureHeader,
     SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
-use culprit_model::coverage::SourceState;
 use culprit_model::{
     ActivityKey,
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, NativeIdentity},
     time::ObservationBounds,
 };
-use culprit_protocol::replication_pressure::replication_scope_complete;
 
 pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
@@ -26,19 +24,18 @@ use culprit_protocol::{
     collector_fleet::ActivityPolicy,
 };
 mod episode;
-pub use episode::diagnostic_baseline_can_resolve;
 mod mssql;
 mod participants;
 pub use mssql::ReportActivityEvidence;
 mod originals;
 mod tasks;
-pub(super) use originals::OriginalCaptureClassifier;
 pub use originals::{
     DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSourceKind,
     OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource, ReplicationIncident,
     diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
     mysql_purged_gtids_from_observation, original_revision,
 };
+pub(super) use originals::{OriginalAcquisition, OriginalCaptureClassifier};
 
 use culprit_protocol::DiagnosticInputs;
 pub use culprit_protocol::DiagnosticRecoveryProof;
@@ -105,11 +102,22 @@ impl DiagnosticEpisode {
         intent: Option<&DiagnosticInvestigationIntent>,
     ) -> bool {
         if proof.capture() != capture
-            || !self.accepts_recovery_receipt(proof)
             || !self.scope.is_valid()
             || source.captured_range().ok().map(|range| range.scope_id).as_deref()
                 != Some(capture.source_scope_id.as_str())
         {
+            return false;
+        }
+        if matches!(self.signal, DiagnosticSignal::OriginalObservation { .. }) {
+            return intent.is_none_or(|intent| intent.shared_owner.is_none())
+                && source.diagnostic_scope().is_ok_and(|scope| {
+                    source.observation.snapshot().is_some_and(|snapshot| {
+                        culprit_protocol::diagnostic_revision::RecoveryInventory::from_snapshot(snapshot)
+                            .is_ok_and(|inventory| self.accepts_original_recovery(&scope, &inventory, proof))
+                    })
+                });
+        }
+        if !self.accepts_recovery_receipt(proof) {
             return false;
         }
         if let Some(intent) = intent.filter(|intent| intent.shared_owner.is_some()) {
@@ -119,32 +127,13 @@ impl DiagnosticEpisode {
             return false;
         }
         match proof {
-            DiagnosticRecoveryProof::ObservedHealthySubject { observed_at, .. } => {
-                self.original_scope_can_resolve(source)
-                    && source.observation.snapshot().is_some_and(|snapshot| &snapshot.observed_until == observed_at)
-            }
-            DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, .. } => {
-                self.original_scope_can_resolve(source)
-                    && replication_scope_complete(source)
-                    && source.observation.snapshot().is_some_and(|header| {
-                        &header.observed_until == observed_at
-                            && ObservationBounds::new(&self.last_seen_at, &header.observed_from).is_some()
-                    })
-            }
-            DiagnosticRecoveryProof::CompleteScope { .. }
-                if matches!(self.signal, DiagnosticSignal::OriginalObservation { .. }) =>
-            {
-                self.original_scope_can_resolve(source)
-            }
+            DiagnosticRecoveryProof::ObservedHealthySubject { .. }
+            | DiagnosticRecoveryProof::ReplicationGaugeReturned { .. } => false,
             DiagnosticRecoveryProof::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
                 snapshot.is_valid()
                     && ObservationBounds::new(&self.last_seen_at, &snapshot.at).is_some()
                     && source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&self.scope))
-                    && diagnostic_baseline_can_resolve(
-                        &self.scope,
-                        snapshot.coverage.state,
-                        snapshot.coverage.complete_scope,
-                    )
+                    && self.scope.can_resolve_activity(&snapshot.coverage)
             }),
             DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } => {
                 source.focused_page_wait().is_some_and(|result| {
