@@ -50,10 +50,7 @@ impl<'a> NativeFailureRead<'a> {
         let source = self.acquisition.source();
         Ok(match self.family {
             FailureHistory::ExtendedEvents => {
-                let rows = native_failure_rows(source, observations, |fact| {
-                    let EngineFact::Mssql(native) = fact else { return None };
-                    native.failure_point()
-                })?;
+                let rows = native_failure_rows(source, observations, EngineFact::mssql_failure_point)?;
                 self.acquisition.restore(rows)?.into()
             }
             FailureHistory::PostgresLog => {

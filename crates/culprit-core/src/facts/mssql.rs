@@ -255,6 +255,13 @@ pub use telemetry::{
     resource_pool_settings_selection, resource_pool_settings_selector, table_memory_selection,
 };
 
+impl EngineFact {
+    pub(super) fn mssql_failure_point(&self) -> Option<&culprit_mssql_portable::plan::MssqlExtendedEventObservation> {
+        let Self::Mssql(native) = self else { return None };
+        native.failure_point()
+    }
+}
+
 impl From<MssqlExtendedEventsSnapshot> for EngineFact {
     fn from(snapshot: MssqlExtendedEventsSnapshot) -> Self {
         MssqlFact::ExtendedEvents(Box::new(snapshot)).into()

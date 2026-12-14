@@ -4,8 +4,7 @@ use culprit_checks::views::retained_failures::FailurePoint;
 
 impl EngineFact {
     pub(crate) fn retained_failure_point(&self) -> Option<FailurePoint<'_>> {
-        if let Self::Mssql(fact) = self {
-            let event = fact.failure_point()?;
+        if let Some(event) = self.mssql_failure_point() {
             return Some(FailurePoint::observed(event.position, &event.statement, event.client.as_ref()));
         }
         if let Some(event) = self.postgres_failure_point() {
