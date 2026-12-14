@@ -16,12 +16,15 @@ pub enum CatalogRead {
     Partitions,
 }
 impl CatalogRead {
-    /// Index operation counters use a native dataset outside the structural catalog.
-    pub const fn retained_dataset<D>(self) -> Option<DatasetFields<D>> {
-        Some(match self {
+    /// Only operation counters need a native slot. The caller supplies its installed namespace.
+    pub const fn dataset<D>(self, index_operations: D) -> DatasetFields<D>
+    where
+        D: Copy,
+    {
+        match self {
             Self::Tables => DatasetFields::Tables,
             Self::Indexes => DatasetFields::Indexes,
-            Self::IndexOperations => return None,
+            Self::IndexOperations => DatasetFields::Native(index_operations),
             Self::Statistics => DatasetFields::Statistics,
             Self::Columns => DatasetFields::Columns,
             Self::CheckConstraints => DatasetFields::CheckConstraints,
@@ -29,7 +32,7 @@ impl CatalogRead {
             Self::Objects => DatasetFields::Objects,
             Self::Triggers => DatasetFields::Triggers,
             Self::Partitions => DatasetFields::Partitions,
-        })
+        }
     }
 
     pub fn source(self) -> &'static str {

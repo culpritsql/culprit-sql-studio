@@ -17,10 +17,7 @@ use culprit_mssql::catalog::capture::{CatalogHeader, CatalogRead, CatalogRow};
 use culprit_read::NativePagedCapture;
 use std::convert::Infallible;
 pub const fn catalog_dataset(read: CatalogRead) -> SnapshotDataset {
-    match read.retained_dataset() {
-        Some(dataset) => dataset,
-        None => SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::IndexOperations)),
-    }
+    read.dataset(NativeDataset::Mssql(MssqlDataset::IndexOperations))
 }
 
 pub struct CatalogBinding;
