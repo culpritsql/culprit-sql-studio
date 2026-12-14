@@ -176,14 +176,26 @@ class RecursiveExports(unittest.TestCase):
                 root = Path(temporary)
                 destination = root / "merged"
                 destination.mkdir()
-                origins = {}
-                for writer in (first, last):
-                    source = root / writer
-                    source.mkdir()
-                    (source / "TableStorage.ts").write_text(writer)
-                bindings.merge_recursive_exports(destination, root / first, first, origins)
-                with self.assertRaisesRegex(ValueError, f"TableStorage.ts from {first} and {last}"):
-                    bindings.merge_recursive_exports(destination, root / last, last, origins)
+                writers = []
+
+                def export(args, *, cwd, env, check):
+                    _, flag, writer = args
+                    self.assertEqual(flag, "--exact")
+                    stage = Path(env["TS_RS_EXPORT_DIR"])
+                    self.assertEqual(list(stage.iterdir()), [])
+                    writers.append(writer)
+                    (stage / "TableStorage.ts").write_text(writer)
+
+                package, filters = bindings.WRITERS["core"]
+                listing = f"{first}: test\n{last}: test\n"
+                with (
+                    patch.object(subprocess, "check_output", return_value=listing),
+                    patch.object(subprocess, "run", export),
+                    self.assertRaisesRegex(ValueError, f"TableStorage.ts from {first} and {last}"),
+                ):
+                    bindings.export_recursive_bindings("core", Path(package), filters, destination, {})
+                self.assertEqual(writers, [first, last])
+                self.assertEqual((destination / "TableStorage.ts").read_text(), first)
 
     def test_identical_references_collapse_and_namespaces_stay_distinct(self):
         with tempfile.TemporaryDirectory() as temporary:
