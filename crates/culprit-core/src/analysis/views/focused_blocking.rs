@@ -132,7 +132,7 @@ fn explain_with<'a>(
         None
     };
 
-    let closure = FocusedClosure { frame: super::activity_read(frame), result };
+    let closure = FocusedClosure { frame, result };
     closure.report(relationships, blocking, maintenance, maintenance_progress, metadata_queue, output_retention)
 }
 

@@ -1,5 +1,5 @@
 //! Group only a consistent session across all its current requests, using one original activity census.
-use super::{ActivityRead, ClientReports};
+use super::{ActivityFrameEvidence, ClientReports};
 use culprit_model::{format, t};
 use culprit_protocol::activity::ActivityFrameEntry;
 use culprit_protocol::reports::session_census_report::{
@@ -52,18 +52,18 @@ struct Group<'source, 'session, R> {
     requests: u32,
 }
 
-pub fn explain<'a, Row: ActivityFrameEntry + 'a, R>(
-    frame: &ActivityRead<'_, 'a, Row>,
+pub fn explain<'a, Row: ActivityFrameEntry + 'a, R, Source>(
+    frame: &ActivityFrameEvidence<'a, Row, Source>,
     project: impl Fn(&'a Row) -> Option<ClientObservation<'a, R>>,
     policy: RecentPolicy<R>,
 ) -> culprit_model::Result<ClientReports> {
-    let identities = frame.index.by_session();
+    let identities = frame.index().by_session();
     let observed = identities.len() as u32;
-    let verified = frame.qualified && frame.read_complete;
+    let verified = frame.is_qualified() && frame.read_complete();
     let sessions = if verified {
         identities
             .iter()
-            .filter(|(identity, _)| frame.index.has_session_generation_authority(identity))
+            .filter(|(identity, _)| frame.has_session_generation_authority(identity))
             .filter_map(|(_, rows)| consistent_session(rows, &project, &policy))
             .collect::<Vec<_>>()
     } else {

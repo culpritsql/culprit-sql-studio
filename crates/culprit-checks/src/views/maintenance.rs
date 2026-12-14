@@ -1,6 +1,6 @@
 //! The session generation determines whether a maintenance request can be related to a lock wait.
-use super::activity::ActivityRead;
 use culprit_model::{MaintenanceKind, Metric, NativeActivityIdentity, SourceState, format, key, t};
+use culprit_protocol::activity::ActivityFrameEvidence;
 use culprit_protocol::activity::{ActivityCounters, ActivityFrameEntry, ActivityLock, ActivityPoint, ActivitySession};
 use culprit_protocol::maintenance::{
     MAX_MAINTENANCE_ENTRIES, MAX_MAINTENANCE_REFERENCES_PER_ENTRY, MaintenanceClassification, MaintenanceDirection,
@@ -13,13 +13,13 @@ type Dependents<'a, Row> = BTreeMap<NativeActivityIdentity, RelatedRequests<'a, 
 
 /// Iterate the original presentation order. The frame index includes every captured participant,
 /// even when that participant falls outside the displayed maintenance population.
-pub fn explain<'a, S: ActivitySession + 'a, L: ActivityLock + 'a>(
-    frame: ActivityRead<'_, 'a, ActivityPoint<S, L>>,
+pub fn explain<'a, S: ActivitySession + 'a, L: ActivityLock + 'a, Source>(
+    frame: &ActivityFrameEvidence<'a, ActivityPoint<S, L>, Source>,
     requests: impl IntoIterator<Item = &'a ActivityPoint<S, L>>,
 ) -> culprit_model::Result<MaintenanceReport> {
-    let native = frame.native;
-    let read_complete = frame.read_complete;
-    let qualified = frame.qualified;
+    let native = frame.native();
+    let read_complete = frame.read_complete();
+    let qualified = frame.is_qualified();
     let mut dependents = BTreeMap::new();
     let mut maintenance = Vec::new();
     let mut maintenance_observations = 0u32;
@@ -28,9 +28,9 @@ pub fn explain<'a, S: ActivitySession + 'a, L: ActivityLock + 'a>(
         let key = request.activity_key();
         let waiting = key.request.is_some()
             && request.waiting_on_lock == Some(true)
-            && frame.index.has_session_generation_authority(&key.session);
+            && frame.has_session_generation_authority(&key.session);
         if qualified && waiting && request.blocking_status == ActivityBlockingStatus::Known {
-            record_dependents(request, &frame, &mut dependents);
+            record_dependents(request, frame, &mut dependents);
         }
         match MaintenanceClassification::from_activity(request) {
             MaintenanceClassification::Maintenance { kind } => {
@@ -45,7 +45,7 @@ pub fn explain<'a, S: ActivitySession + 'a, L: ActivityLock + 'a>(
     }
     let entries = maintenance
         .into_iter()
-        .map(|(request, kind, waiting)| render(request, kind, waiting, &frame, &dependents))
+        .map(|(request, kind, waiting)| render(request, kind, waiting, frame, &dependents))
         .collect();
     let source_state = frame.outcome()?.state;
     let mut limitations = vec![
@@ -77,14 +77,14 @@ pub fn explain<'a, S: ActivitySession + 'a, L: ActivityLock + 'a>(
             .push(t!("view.maintenance.limit.entries", count = format::digits(MAX_MAINTENANCE_ENTRIES.to_string())));
     }
     Ok(MaintenanceReport {
-        source: frame.source.to_owned(),
-        context: frame.context,
+        source: frame.source_name().to_owned(),
+        context: frame.context().clone(),
         native_epoch: native.epoch.clone(),
         population: native.population,
         source_state,
         source_reason: native.coverage.stopped.map(|stop| stop.error().message),
         read_complete,
-        observed_rows: frame.index.by_key().len() as u32,
+        observed_rows: frame.index().by_key().len() as u32,
         native_rows: native.native_rows,
         maintenance_observations,
         unclassified_requests,
@@ -113,17 +113,17 @@ impl<'a, Row> RelatedRequests<'a, Row> {
     }
 }
 
-fn record_dependents<'a, Row: ActivityFrameEntry>(
+fn record_dependents<'a, Row: ActivityFrameEntry, Source>(
     row: &'a Row,
-    frame: &ActivityRead<'_, 'a, Row>,
+    frame: &ActivityFrameEvidence<'a, Row, Source>,
     dependents: &mut Dependents<'a, Row>,
 ) {
     let owners = row.blocking_owners().iter().filter_map(ActivityWaitOwner::session).collect::<BTreeSet<_>>();
     for owner in owners {
         if owner == row.activity_key().session
-            || !frame.index.has_session_generation_authority(&owner)
+            || !frame.has_session_generation_authority(&owner)
             || !frame
-                .index
+                .index()
                 .by_session()
                 .get(&owner)
                 .is_some_and(|peers| peers.iter().any(|peer| peer.activity_key().request.is_some()))
@@ -134,18 +134,18 @@ fn record_dependents<'a, Row: ActivityFrameEntry>(
     }
 }
 
-fn render<'a, S: ActivitySession, L: ActivityLock>(
+fn render<'a, S: ActivitySession, L: ActivityLock, Source>(
     row: &'a ActivityPoint<S, L>,
     kind: MaintenanceKind,
     waiting: bool,
-    frame: &ActivityRead<'_, 'a, ActivityPoint<S, L>>,
+    frame: &ActivityFrameEvidence<'a, ActivityPoint<S, L>, Source>,
     dependents: &Dependents<'a, ActivityPoint<S, L>>,
 ) -> MaintenanceParticipation {
     let key = row.activity_key();
     let reference = |other: &ActivityPoint<S, L>| MaintenanceReference {
         activity: other.activity_key().clone(),
         statement: other.current_statement_identity().cloned(),
-        evidence: frame.references.get(other.activity_key()).copied().cloned(),
+        evidence: frame.references().get(other.activity_key()).copied().cloned(),
     };
     let affected = dependents.get(&key.session);
     let affected_count = affected.map_or(0, |entry| entry.total);
@@ -157,15 +157,15 @@ fn render<'a, S: ActivitySession, L: ActivityLock>(
     };
 
     let mut competing = RelatedRequests::new();
-    if frame.index.has_session_generation_authority(&key.session) {
-        for &peer in frame.index.by_session().get(&key.session).into_iter().flatten() {
+    if frame.has_session_generation_authority(&key.session) {
+        for &peer in frame.index().by_session().get(&key.session).into_iter().flatten() {
             if peer.activity_key().request.is_some() && peer.activity_key() != key {
                 competing.push(peer);
             }
         }
     }
     let mut issues = Vec::new();
-    if !frame.qualified {
+    if !frame.is_qualified() {
         issues.push(MaintenanceRelationIssue::NativeScopeUnqualified);
     }
     if affected_count > 0 {
@@ -179,7 +179,7 @@ fn render<'a, S: ActivitySession, L: ActivityLock>(
             .iter()
             .filter(|owner| match owner {
                 ActivityWaitOwner::Session { .. } => {
-                    owner.session().is_some_and(|session| frame.index.has_session_generation_authority(&session))
+                    owner.session().is_some_and(|session| frame.has_session_generation_authority(&session))
                 }
                 _ => true,
             })

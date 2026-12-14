@@ -1,6 +1,5 @@
 //! Portable report views built over findings and snapshots without adding new findings.
 
-pub mod activity;
 pub mod advisor;
 pub mod brief;
 pub mod cleanup;

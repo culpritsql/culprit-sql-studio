@@ -1,6 +1,6 @@
 //! Report a retained census using its session index, preserving request and session lifetimes.
-use super::activity::ActivityRead;
 use culprit_model::{ActivityScopeBasis, Result, format, identity::SessionLifecycle, t};
+use culprit_protocol::activity::ActivityFrameEvidence;
 use culprit_protocol::{
     ActivityPopulation, ActivityWaitOwner, DiagnosticEvidenceRef,
     activity::{ActivityCounters, ActivityFrameEntry, ActivityIdentity, ActivitySessionContext},
@@ -19,28 +19,28 @@ pub struct ClientReports {
     pub recent: SessionCensusRecentClients,
 }
 
-pub fn explain<'a, Row: ActivityFrameEntry + 'a>(
-    frame: ActivityRead<'_, 'a, Row>,
+pub fn explain<'a, Row: ActivityFrameEntry + 'a, Source>(
+    frame: &ActivityFrameEvidence<'a, Row, Source>,
     clients: ClientReports,
     idle: impl Fn(&Row) -> bool,
     native_limitation: Option<culprit_model::i18n::Message>,
     entry: impl Fn(&'a Row, Option<&'a DiagnosticEvidenceRef>) -> SessionCensusEntry,
 ) -> Result<SessionCensusReport> {
-    let native = frame.native;
-    let rows = frame.index.by_key();
-    let sessions = frame.index.by_session();
+    let native = frame.native();
+    let rows = frame.index().by_key();
+    let sessions = frame.index().by_session();
     let observed_sessions = sessions.len() as u32;
     let observed_requests = rows.keys().filter(|key| key.request.is_some()).count() as u32;
-    let observed_active_sessions = frame.index.sessions_with(|row| !idle(row));
+    let observed_active_sessions = frame.index().sessions_with(|row| !idle(row));
     let observed_blocked_sessions =
-        frame.index.sessions_with(|row| row.blocking_owners().iter().any(ActivityWaitOwner::is_blocker));
+        frame.index().sessions_with(|row| row.blocking_owners().iter().any(ActivityWaitOwner::is_blocker));
     let entries = rows
         .iter()
         .take(MAX_CENSUS_PRESENTED_ROWS)
-        .map(|(key, &row)| entry(row, frame.references.get(key).copied()))
+        .map(|(key, &row)| entry(row, frame.references().get(key).copied()))
         .collect();
     let limited = rows.len() > MAX_CENSUS_PRESENTED_ROWS;
-    let gap = !frame.read_complete || rows.len() as u32 != native.observations;
+    let gap = !frame.read_complete() || rows.len() as u32 != native.observations;
     let mut outcome = frame.outcome()?;
     outcome.reason = (if gap {
         Some(culprit_model::message!("view.session_census.limit.read"))
@@ -67,7 +67,7 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a>(
         limitations.push(t!("view.session_census.limit.presentation"));
     }
     Ok(SessionCensusReport {
-        context: frame.context,
+        context: frame.context().clone(),
         observed_at: native.at.clone(),
         scope: native.scope,
         population: native.population,
@@ -80,7 +80,7 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a>(
         observed_active_sessions,
         observed_blocked_sessions,
         presented_rows: rows.len().min(MAX_CENSUS_PRESENTED_ROWS) as u32,
-        read_complete: frame.read_complete,
+        read_complete: frame.read_complete(),
         entries_limited: limited,
         title: t!("view.session_census.title"),
         summary: if rows.is_empty() {
