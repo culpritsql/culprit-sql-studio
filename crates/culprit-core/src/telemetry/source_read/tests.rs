@@ -729,7 +729,7 @@ fn source_completion_retains_one_actual_result_capture_and_never_completes_the_w
 fn a_fresh_activity_route_can_prove_the_same_execution_owner_but_not_a_logical_snapshot_or_changed_updateability() {
     let original = original();
     let expected = RecipeCostScope::NativeRead(original.execution.clone().into());
-    assert!(expected.matches_source(&original.source));
+    assert!(original.source.matches_recipe_scope(&expected));
     for defect in ["updateability", "unknown-updateability", "unknown-owner", "process", "database"] {
         let mut current = original.source.clone();
         let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut current.observation
@@ -750,11 +750,11 @@ fn a_fresh_activity_route_can_prove_the_same_execution_owner_but_not_a_logical_s
                 target.incarnation = Some("another-native-database".into());
             }
         }
-        assert!(!expected.matches_source(&current), "{defect}");
+        assert!(!current.matches_recipe_scope(&expected), "{defect}");
     }
     let mut logical = description(&original, "2020-01-01T12:00:03Z");
     logical.observation = SourceObservation::plain_snapshot(logical.observation.snapshot().unwrap().clone());
-    assert!(!expected.matches_source(&logical));
+    assert!(!logical.matches_recipe_scope(&expected));
 }
 
 #[test]
