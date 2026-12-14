@@ -1058,11 +1058,18 @@ fn explicit_index_diagnostics_follow_the_named_schema_in_either_catalog_order() 
             snapshot.tables.reverse();
         }
         for command in ["DROP INDEX", "REINDEX INDEX"] {
-            let findings = index_lint(&snapshot, &format!(r#"{command} east."order";"#));
+            let sql = format!(r#"{command} east."order";"#);
+            let findings = index_lint(&snapshot, &sql);
             assert_eq!(findings.len(), 1);
             assert_eq!(findings[0].subject.name, "east.orders.order");
             assert!(findings[0].summary.contains("east.orders"));
             assert!(!findings[0].summary.contains("west.orders"));
+            let edit = if command == "DROP INDEX" {
+                r#"DROP INDEX CONCURRENTLY IF EXISTS east."order";"#
+            } else {
+                r#"REINDEX INDEX CONCURRENTLY east."order";"#
+            };
+            assert_lint_rewrite(&snapshot, &sql, Some(edit));
         }
     }
 }
@@ -1076,6 +1083,21 @@ fn a_missing_qualified_index_or_on_table_cannot_borrow_a_local_warning_or_edit()
     snapshot.server.engine = culprit_portable_roster::engine_ids::MYSQL;
     assert_no_index_owner(&snapshot, "DROP INDEX `order` ON missing.orders;");
     assert_no_index_owner(&snapshot, "DROP INDEX `order` ON west.unknown;");
+}
+
+#[test]
+fn conflicting_qualified_index_or_owner_records_never_authorize_an_edit() {
+    let source = index_targets();
+    let mut conflicting = source.clone();
+    conflicting.indexes.push(source.indexes[2].clone());
+    let mut duplicate_owner = source.clone();
+    let owner = source.tables.iter().find(|table| table.schema == "east").unwrap();
+    duplicate_owner.tables.push(owner.clone());
+    for snapshot in [&conflicting, &duplicate_owner] {
+        for command in ["DROP INDEX", "REINDEX INDEX"] {
+            assert_no_index_owner(snapshot, &format!(r#"{command} east."order";"#));
+        }
+    }
 }
 
 #[test]
@@ -1098,7 +1120,7 @@ fn postgres_index_edits_require_the_diagnostic_index_and_keep_its_source_spellin
         [("DROP INDEX", "DROP INDEX CONCURRENTLY IF EXISTS"), ("REINDEX INDEX", "REINDEX INDEX CONCURRENTLY")]
     {
         for (first, target, subject) in [
-            (0, r#"east."order""#, "west.orders.order"),
+            (0, r#"east."order""#, "east.orders.order"),
             (1, r#"east."Order""#, "east.orders.Order"),
             (2, r#"EAST."order""#, "east.orders.order"),
             (3, r#"public."order""#, "public.orders.order"),
@@ -1126,32 +1148,26 @@ fn postgres_index_edits_require_the_diagnostic_index_and_keep_its_source_spellin
                 "{sql}"
             );
             let expected = format!("{rewritten} {target};");
-            if first == 0 {
-                assert_lint_rewrite(&snapshot, &sql, None);
-            } else {
-                assert_lint_rewrite(&snapshot, &sql, Some(&expected));
-                assert_eq!(
-                    {
-                        let snapshot: &crate::SnapshotDraft = &snapshot;
-                        let roster =
-                            culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine))
-                                .unwrap();
-                        let owner = roster.require(&snapshot.server.engine).unwrap();
-                        crate::analysis::apply_sql_fixes_in(
-                            snapshot,
-                            &sql,
-                            culprit_model::engine_access::EngineAccess::admitted(owner),
-                            crate::CheckEngines::Admitted(&roster).plans(),
-                        )
-                        .unwrap()
-                    },
-                    (expected, 1)
-                );
-            }
+            assert_lint_rewrite(&snapshot, &sql, Some(&expected));
+            assert_eq!(
+                {
+                    let snapshot: &crate::SnapshotDraft = &snapshot;
+                    let roster =
+                        culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+                    let owner = roster.require(&snapshot.server.engine).unwrap();
+                    crate::analysis::apply_sql_fixes_in(
+                        snapshot,
+                        &sql,
+                        culprit_model::engine_access::EngineAccess::admitted(owner),
+                        crate::CheckEngines::Admitted(&roster).plans(),
+                    )
+                    .unwrap()
+                },
+                (expected, 1)
+            );
         }
-        for target in [r#""order""#, r#"missing."order""#] {
-            assert_lint_rewrite(&source, &format!("{command} {target};"), None);
-        }
+        assert_lint_rewrite(&source, &format!(r#"{command} "order";"#), None);
+        assert_no_index_owner(&source, &format!(r#"{command} missing."order";"#));
     }
 }
 
@@ -1512,11 +1528,11 @@ fn mysql_edits_resolve_exact_table_and_index_within_the_on_clause() {
         },
         (replacement.into(), 1)
     );
+    assert_no_index_owner(&snapshot, "DROP INDEX `order` ON missing.orders;");
     for sql in [
         "DROP INDEX `order` ON east.orders;",
         "DROP INDEX `order` ON orders;",
         "DROP INDEX `order` ON west.Orders;",
-        "DROP INDEX `order` ON missing.orders;",
         "DROP INDEX `order`;",
     ] {
         assert_lint_rewrite(&snapshot, sql, None);

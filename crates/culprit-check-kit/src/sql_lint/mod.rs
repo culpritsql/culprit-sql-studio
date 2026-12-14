@@ -22,7 +22,7 @@ pub use rewrite::{
     AcceptedSpan, ConfirmedStatement, CursorToken, LintScript, RewriteCursor, SourceName, confirmed_statement_spans,
     try_confirmed_statement_spans,
 };
-pub use target::{established_index, established_table};
+pub use target::{IndexTarget, established_index, established_table};
 
 pub const LARGE_TABLE_ROWS: f64 = 100_000.0;
 pub const HIGH_TABLE_ROWS: f64 = 1_000_000.0;
@@ -128,12 +128,6 @@ pub struct SqlLintCatalog<'a> {
     pub tables: Vec<LintTable<'a>>,
     pub indexes: Vec<LintIndex<'a>>,
     pub columns: &'a [ColumnInfo],
-}
-
-impl<'a> SqlLintCatalog<'a> {
-    pub fn table(&self, schema: &str, name: &str) -> Option<&LintTable<'a>> {
-        self.tables.iter().find(|t| t.schema.eq_ignore_ascii_case(schema) && t.name.eq_ignore_ascii_case(name))
-    }
 }
 
 /// Host-supplied workload queries that touch a catalog target.
