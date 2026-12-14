@@ -239,6 +239,28 @@ fn diagnostics_request_reports_parent_controller_step_and_budget_in_order() {
 }
 
 #[test]
+fn history_matching_preserves_exact_instants_across_offsets_and_rejects_one_nanosecond_changes() {
+    let source = source(SourceObservation::retained_samples(SampleHistoryDescription {
+        from: "2020-01-01T01:00:00.000000001+01:00".into(),
+        until: "2020-01-01T02:00:00.000000001+01:00".into(),
+        observed_at: "2020-01-01T02:00:00.000000002+01:00".into(),
+        available_from: None,
+        available_until: None,
+        expected_samples: 0,
+        nominal_period_ms: None,
+    }));
+    let selection = |from: &str, until: &str| {
+        request(CollectionSelection::ResourceHistory { from: from.into(), until: until.into() })
+    };
+    let start = "2020-01-01T00:00:00.000000001Z";
+    let end = "2020-01-01T01:00:00.000000001Z";
+    source.matches_request(&selection(start, end)).unwrap();
+    for changed in [selection(FROM, end), selection(start, UNTIL)] {
+        assert_rule(source.matches_request(&changed), "telemetry.request.history_window_matches");
+    }
+}
+
+#[test]
 fn history_reports_invalid_native_windows_and_retains_defensive_source_checks() {
     let events = EventHistoryDescription {
         from: FROM.into(),
