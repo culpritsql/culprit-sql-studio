@@ -5897,6 +5897,7 @@
   "model.verify.still_in_the_log": "It is measured from the {log} log Culprit read, which still includes runs from before the change. Scan again with a log written since.",
   "model.verify.still_in_the_totals": "{source} keeps running totals since its statistics were reset ({span} ago), so runs from before the change still count, and it stays listed. What changed, with Since at the ship time (`culprit changes {connection} --since <ship time>`), compares the runs since then with the runs before, from Culprit's scans.",
   "model.verify.still_in_the_window": "It is measured over the last {span} of workload, which still includes runs from before the change. Check again once that window has moved past it, or scan with a shorter window.",
+  "model.verify.unreported": "Neither the latest scan nor the new one reports it: it may have been fixed before the latest scan. Current ids come from `culprit findings`.",
   "model.when.across_days": "between {from_day}, {from} and {to_day}, {to} UTC",
   "model.when.at": "on {day} at {time} UTC",
   "model.when.between": "between {from} and {to}",
