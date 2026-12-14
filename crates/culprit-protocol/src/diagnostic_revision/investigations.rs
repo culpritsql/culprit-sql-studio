@@ -63,6 +63,11 @@ impl<Intent: FocusIntent> DiagnosticInvestigationEvent<Intent> {
         crate::capture_digest(&("diagnostic-investigation-event-v1", self))
     }
 
+    /// The preceding episode owns the question. The successor must retain the outcome of that exact attempt.
+    pub(super) fn recorded_on(&self, episode: &Intent::Episode) -> bool {
+        self.matches_episode(episode) && self.intent.accepts_outcome(episode, &self.outcome)
+    }
+
     /// A newer revision can still owe an earlier question, including after native symptom recovery.
     /// The caller independently authenticates the original row and the selected source's cost artifact.
     pub fn matches_episode(&self, episode: &Intent::Episode) -> bool {

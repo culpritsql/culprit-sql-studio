@@ -6,7 +6,7 @@ use crate::{
     facts::MssqlFact,
     request_work::page_waits::{
         PageWaitObservation,
-        focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
+        focus::{PageCapture, holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
     },
 };
 use culprit_protocol::{
@@ -49,6 +49,22 @@ impl<'a, Request> PageEvidence<'a, Request> {
             Self::Wait { .. } => None,
             Self::Writers { focus, .. } => Some(&focus.page),
             Self::Holders(focus) => Some(&focus.page),
+        }
+    }
+}
+
+impl<N: RequestSession, L: ActivityLock> PageEvidence<'_, RequestPoint<N, L>> {
+    /// An earlier point must be the page the admitted follow-up actually selected.
+    pub fn matches_related_page(
+        &self,
+        source: &impl PageCapture<RequestPoint<N, L>>,
+        row: &PageWaitObservation<RequestPoint<N, L>>,
+        receipt: &DiagnosticEvidenceRef,
+    ) -> bool {
+        match self {
+            Self::Writers { focus, .. } => focus.matches_page(source, row, receipt),
+            Self::Holders(focus) => focus.matches_page(source, row, receipt),
+            Self::Wait { .. } => false,
         }
     }
 }

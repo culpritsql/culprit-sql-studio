@@ -663,7 +663,7 @@ fn finite_source_admission_is_question_specific_and_requires_exact_native_cost_s
     assert!(owner.checked_intent().is_err());
 }
 
-fn enrolled_collection() -> (Original, crate::telemetry::DiagnosticEpisode, DiagnosticInvestigationIntent) {
+fn enrolled_collection() -> (Original, DiagnosticEpisode, DiagnosticInvestigationIntent) {
     let original = original();
     let enrolled = original.episode.enroll_source_read(original.focus.clone()).unwrap();
     let (recipe, component) = recipe(&original);

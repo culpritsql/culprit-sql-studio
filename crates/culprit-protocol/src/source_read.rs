@@ -205,6 +205,21 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
         self.needs_work() && !self.awaits_recovery(lifecycle)
     }
 
+    /// A captured answer can materialize native facts, but must keep the original attempt's receipt.
+    pub fn records_outcome(&self, outcome: &crate::diagnostic_revision::DiagnosticInvestigationOutcome) -> bool
+    where
+        Answer: ReadAnswer,
+    {
+        use crate::diagnostic_revision::DiagnosticInvestigationOutcome as Outcome;
+        match outcome {
+            Outcome::Captured { capture } => self.result() == Some(capture),
+            Outcome::Admitted => matches!(self.state, SourceReadStageState::Collecting),
+            Outcome::Stopped { issue } => {
+                matches!(&self.state,SourceReadStageState::Stopped{issue:actual} if issue==actual)
+            }
+        }
+    }
+
     pub fn result(&self) -> Option<&DiagnosticCaptureRef>
     where
         Answer: ReadAnswer,

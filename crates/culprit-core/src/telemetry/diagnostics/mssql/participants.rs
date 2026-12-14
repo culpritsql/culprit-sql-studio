@@ -64,6 +64,17 @@ impl ReportActivityEvidence<'_> {
         self.proof.related_page()
     }
 
+    pub(in crate::telemetry::diagnostics) fn matches_related_page(
+        &self,
+        source: &CollectionDescription,
+        row: &TelemetryRecord,
+        receipt: &DiagnosticEvidenceRef,
+    ) -> bool {
+        row.operational()
+            .and_then(|point| point.body.page_wait())
+            .is_some_and(|page| self.proof.matches_related_page(source, page, receipt))
+    }
+
     pub fn verify(
         &self,
         frame: &ActivityFrameEvidence<'_>,
