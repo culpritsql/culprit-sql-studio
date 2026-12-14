@@ -23,6 +23,9 @@ pub const CHECKSUM_FAILURES: Source = Source {
     reads: culprit_model::key!("provider.postgres.source.checksum_failures"),
     delivers: &[],
 };
+/// These are the independent sources of cumulative operational failures on PostgreSQL.
+pub const OPERATIONAL_COUNTER_SOURCES: &[&str] =
+    &[ARCHIVER.name, SUBSCRIPTION_ERRORS.name, STANDBY_CONFLICTS.name, CHECKSUM_FAILURES.name];
 pub const SEQUENCE_CAPACITY: Source = FamilyRead::Sequences.source();
 
 /// Statement statistics: runs, time, rows and buffers per normalized statement.
