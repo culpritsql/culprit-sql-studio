@@ -208,6 +208,29 @@ async fn reopened_recovery_points_cannot_be_omitted_when_the_basis_expires() {
 }
 
 #[tokio::test]
+async fn a_detached_secondary_answer_cannot_reassign_the_only_point_to_a_later_ordinal() {
+    use culprit_core::telemetry::SourceReadStages;
+
+    for (index, case) in [Case::PostgresRelation, Case::MssqlRedo].into_iter().enumerate() {
+        let (_, _, episode) = scenario(case, 963_060 + index as u64 * 10).await;
+        let mut stage = episode.source_reads.get(SourceReadQuestion::ReadableSecondaryRecovery).unwrap().clone();
+        assert!(stage.is_valid());
+        let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!("expected an answer") };
+        let SourceReadAnswer::ReadableSecondaryRecovery(recovery) = answer.as_mut() else {
+            panic!("expected secondary evidence")
+        };
+        let point = recovery.observation.as_mut().unwrap();
+        assert_eq!(point.row_ordinal, 0);
+        point.row_ordinal = 1;
+        assert!(point.belongs_to(&recovery.result));
+        assert!(!recovery.is_valid(), "{case:?} recovery is a singleton");
+        assert!(!stage.is_valid());
+        let wire = serde_json::to_vec(&[stage]).unwrap();
+        assert!(serde_json::from_slice::<SourceReadStages>(&wire).is_err());
+    }
+}
+
+#[tokio::test]
 async fn restored_secondary_answers_cannot_replace_the_readers_process_or_original_clock() {
     use culprit_core::telemetry::SourceReadStages;
 
