@@ -323,12 +323,15 @@ fn matched_native_work_retains_exact_raw_evidence_without_rewriting_the_symptom_
     let report = next.report.as_ref().unwrap();
     assert_eq!(report.evidence(), &captured.2[0].0);
     assert_eq!(report.references().count(), 1);
-    assert!(
-        report.matches_current_request_work_input(
+    let [(reference, row)] = captured.2.as_slice() else { panic!() };
+    let record = TelemetryRecord::Operational(row.clone());
+    report
+        .verify_focused_rows(
+            next,
             &captured.0,
-            captured.2.iter().map(|(reference, row)| (reference, row))
+            &[crate::telemetry::DiagnosticOriginalRow { reference, record: &record }],
         )
-    );
+        .unwrap();
     assert!(update.revisions[0].inputs.contains(&focus.parent));
     assert!(update.revisions[0].inputs.contains(&captured.2[0].0));
     let baseline = current_frame(1, vec![current_actor()], true);
@@ -438,10 +441,15 @@ fn a_valid_point_from_an_undeclared_native_source_cannot_supply_the_report() {
     let report = update.checkpoint.episodes[0].report.as_ref().unwrap();
     captured.2[0].1.source = "another-native-source".into();
     assert!(captured.2[0].1.is_valid());
+    let [(reference, row)] = captured.2.as_slice() else { panic!() };
+    let record = TelemetryRecord::Operational(row.clone());
     assert!(
-        !report.matches_current_request_work_input(
-            &captured.0,
-            captured.2.iter().map(|(reference, row)| (reference, row))
-        )
+        report
+            .verify_focused_rows(
+                &update.checkpoint.episodes[0],
+                &captured.0,
+                &[crate::telemetry::DiagnosticOriginalRow { reference, record: &record }]
+            )
+            .is_err()
     );
 }

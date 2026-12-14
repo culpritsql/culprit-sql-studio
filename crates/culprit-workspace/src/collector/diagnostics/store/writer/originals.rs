@@ -42,7 +42,7 @@ impl CommitOriginals {
         &mut self,
         files: &mut Files,
         reference: &DiagnosticEvidenceRef,
-    ) -> Result<(CollectionDescription, ExportedRecord)> {
+    ) -> Result<(&CollectionDescription, &ExportedRecord)> {
         let key = reference.key()?;
         let parent = reference.capture_ref();
         if parent.capture.observation_id == self.current.parent.capture.observation_id {
@@ -54,7 +54,7 @@ impl CommitOriginals {
                 if row.reference != *reference {
                     return Err(locate_error!(integrity()));
                 }
-                return Ok((self.current.source.clone(), row.row.clone()));
+                return Ok((&self.current.source, &row.row));
             }
         }
         // A SourceRead input may intentionally retain only its closed answer roster. Resolve a reference
@@ -65,7 +65,7 @@ impl CommitOriginals {
         if row.reference != *reference {
             return Err(locate_error!(integrity()));
         }
-        Ok((original.original.source.clone(), row.row.clone()))
+        Ok((&original.original.source, &row.row))
     }
 
     pub(super) fn input(

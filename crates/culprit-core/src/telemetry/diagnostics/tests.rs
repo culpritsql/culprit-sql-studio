@@ -2,7 +2,7 @@ use super::{
     ActivityKey, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, DiagnosticCheckpoint,
     DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport,
     DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity, SourceObservation,
-    SourceState, TelemetryStream, diagnostic_baseline_can_resolve,
+    SourceState, diagnostic_baseline_can_resolve,
 };
 use crate::telemetry::ActivityWaitFocusResult;
 use crate::telemetry::MssqlDiagnosticSignal;
@@ -14,7 +14,7 @@ use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, So
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
-use culprit_protocol::ActivityPopulation;
+use culprit_protocol::{ActivityPopulation, TelemetryStream};
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
 };

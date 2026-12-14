@@ -501,7 +501,16 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
         assert!(revision.inputs.contains(&scenario.page_ref));
         assert!(revision.inputs.contains(&scenario.refs[0]));
         assert!(revision.inputs.contains(&reference));
-        assert!(episode.report.as_ref().unwrap().matches_task_holder_input(&source, [(&reference, row)]));
+        episode
+            .report
+            .as_ref()
+            .unwrap()
+            .verify_focused_rows(
+                episode,
+                &source,
+                &[crate::telemetry::DiagnosticOriginalRow { reference: &reference, record: &exported.record }],
+            )
+            .unwrap();
         let mut wrong = episode.clone();
         wrong.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
             observation: reference,

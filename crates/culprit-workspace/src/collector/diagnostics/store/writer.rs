@@ -313,7 +313,7 @@ impl Files {
                     let shared_owner = shared_intent.is_some_and(|intent| {
                         intent.matches_episode(&revision.episode)
                             && matches!(&intent.execution, DiagnosticExecutionBinding::Shared { owner } if owner.as_ref() == reference)
-                            && intent.matches_shared_owner(&source, &row)
+                            && intent.matches_shared_owner(source, row)
                     });
                     if source.target.telemetry_id()? != revision.episode.scope.target.telemetry_id()? && !shared_owner {
                         return Err(locate_error!(integrity()));
@@ -335,10 +335,9 @@ impl Files {
                     .and_then(|checkpoint| checkpoint.episodes.iter().find(|episode| episode.id == revision.episode.id))
                     .and_then(|episode| episode.report.as_ref());
                 if previous_report != Some(report) {
-                    let (source, row) = originals.reference(self, report.evidence())?;
-                    if !report.matches_observation(&revision.episode, &source, &row) {
-                        return Err(locate_error!(integrity()));
-                    }
+                    let report_input =
+                        originals.input(self, &report.evidence().capture_ref(), input.controller_version)?;
+                    let source = &report_input.source;
                     let focus = source.focus();
                     if !matches!(report, DiagnosticReport::OriginalObservation { .. }) && focus.is_none() {
                         return Err(locate_error!(integrity()));
@@ -350,11 +349,8 @@ impl Files {
                     {
                         self.verify_focus_parent(focus)?;
                     }
-                    let report_input =
-                        originals.input(self, &report.evidence().capture_ref(), input.controller_version)?;
                     let report_intent = report_input.investigation_intent()?;
-                    if report_input.parent != report.evidence().capture_ref()
-                        || report_input.source != source
+                    if !report.evidence().belongs_to(&report_input.parent)
                         || report_input.controller_target()?.telemetry_id()?
                             != revision.episode.scope.target.telemetry_id()?
                         || report_intent.as_ref().is_some_and(|intent| !intent.matches_episode(&revision.episode))
@@ -365,8 +361,6 @@ impl Files {
                     self.validate_report_participants(
                         report,
                         &revision.episode,
-                        &source,
-                        &row,
                         &report_input,
                         original_source.as_ref(),
                     )?;
@@ -421,24 +415,28 @@ impl Files {
         &mut self,
         report: &DiagnosticReport,
         episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
-        row: &ExportedRecord,
         input: &DiagnosticInput,
         original: Option<&DiagnosticOriginalEvidence>,
     ) -> Result<()> {
+        let source = &input.source;
         if let DiagnosticReport::OriginalObservation { observation, .. } = report {
+            let primary = input
+                .rows
+                .iter()
+                .find(|entry| entry.reference == *observation)
+                .ok_or_else(|| locate_error!(integrity()))?;
             if !original.ok_or_else(|| locate_error!(integrity()))?.matches_episode(episode)
-                || observation.capture_ref() != input.parent
-                || !input.rows.iter().any(|entry| entry.reference == *observation && entry.row == *row)
-                || !report.matches_observation(episode, source, row)
+                || !report.matches_observation(episode, source, &primary.row)
             {
                 return Err(locate_error!(integrity()));
             }
             return Ok(());
         }
-        report.verify_focused_rows(episode, source, &input.original_rows()).map_err(|_| locate_error!(integrity()))?;
+        let primary = report
+            .verify_focused_rows(episode, source, &input.original_rows())
+            .map_err(|_| locate_error!(integrity()))?;
         if let Some(required) =
-            report.required_activity_evidence(source, &row.record).map_err(|_| locate_error!(integrity()))?
+            report.required_activity_evidence(source, primary).map_err(|_| locate_error!(integrity()))?
         {
             let parent = self.diagnostic_input(&required.activity.capture.observation_id, input.controller_version)?;
             if parent.parent != required.activity.capture_ref() {

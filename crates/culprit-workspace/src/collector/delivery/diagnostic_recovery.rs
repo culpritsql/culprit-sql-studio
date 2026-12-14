@@ -360,19 +360,12 @@ async fn authenticate_report_participants(
         return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.participant.manifest_digest_matches"));
     }
     let rows = input_rows(&input)?;
-    let primary = rows
-        .iter()
-        .find(|(reference, _)| reference == report.evidence())
-        .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.participant.report_row_present"))?;
-    if !report.matches_observation(episode, &manifest.source, primary.1) {
-        return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.participant.report_matches_observation"));
-    }
     let originals = rows
         .iter()
         .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.record })
         .collect::<Vec<_>>();
-    report.verify_focused_rows(episode, &manifest.source, &originals)?;
-    if let Some(required) = report.required_activity_evidence(&manifest.source, &primary.1.record)? {
+    let primary = report.verify_focused_rows(episode, &manifest.source, &originals)?;
+    if let Some(required) = report.required_activity_evidence(&manifest.source, primary)? {
         let parent =
             load_diagnostic_input(store, &range_id_for(&manifest.contract, &required.activity.capture)?).await?;
         verify_reference(parent.range().manifest(), required.activity)?;

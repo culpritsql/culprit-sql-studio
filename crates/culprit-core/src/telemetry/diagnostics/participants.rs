@@ -6,15 +6,39 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::DiagnosticEvidenceRef;
 
 impl DiagnosticReport {
-    pub fn verify_focused_rows(
+    /// Only return the primary observation after the entire result is accounted for.
+    /// Any earlier Activity or page evidence still belongs to the storage owner.
+    pub fn verify_focused_rows<'r>(
         &self,
         episode: &DiagnosticEpisode,
         source: &CollectionDescription,
-        rows: &[DiagnosticOriginalRow<'_>],
-    ) -> Result<()> {
+        rows: &[DiagnosticOriginalRow<'r>],
+    ) -> Result<&'r TelemetryRecord> {
+        let primary = rows.iter().find(|row| row.reference == self.evidence()).ok_or_else(|| {
+            culprit_model::locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "delivery.diagnostic_recovery.participant.report_row_present"
+            )
+        })?;
+        if !self.is_valid() || !self.matches_record(episode, source, primary.record) {
+            return Err(culprit_model::locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "delivery.diagnostic_recovery.participant.report_matches_observation"
+            ));
+        }
         let valid = match self {
             Self::OriginalObservation { .. } => false,
-            Self::Native(NativeDiagnosticReport::PageWait { .. }) => true, // Its selected point and original Activity frame supply the proof.
+            Self::CurrentRequestWork { .. }
+            | Self::Native(
+                NativeDiagnosticReport::PageWait { .. }
+                | NativeDiagnosticReport::PageWaitWriters { .. }
+                | NativeDiagnosticReport::PageTaskHolders { .. },
+            ) => {
+                rows.len() == 1
+                    && source.observation.covers_request()
+                    && source.observation.snapshot().is_some_and(|snapshot| snapshot.records == 1)
+                    && primary.reference.validate_canonical_record(source, primary.record).is_ok()
+            }
             Self::Blocking { .. } => {
                 self.matches_blocking_input(episode, source, select(rows, TelemetryRecord::activity_observation)?)
             }
@@ -22,20 +46,11 @@ impl DiagnosticReport {
                 source,
                 select(rows, |record| record.operational()?.body.execution_grant())?,
             ),
-            Self::CurrentRequestWork { .. } => {
-                self.matches_current_request_work_input(source, select(rows, TelemetryRecord::operational)?)
-            }
             Self::Native(NativeDiagnosticReport::CompilationAdmission { .. }) => {
                 self.matches_compiler_admission_input(source, select(rows, TelemetryRecord::operational)?)
             }
-            Self::Native(NativeDiagnosticReport::PageWaitWriters { .. }) => {
-                self.matches_writer_input(source, select(rows, TelemetryRecord::operational)?)
-            }
-            Self::Native(NativeDiagnosticReport::PageTaskHolders { .. }) => {
-                self.matches_task_holder_input(source, select(rows, TelemetryRecord::operational)?)
-            }
         };
-        valid.then_some(()).ok_or_else(|| DeliveryProblem::Integrity.error())
+        valid.then_some(primary.record).ok_or_else(|| DeliveryProblem::Integrity.error())
     }
 }
 

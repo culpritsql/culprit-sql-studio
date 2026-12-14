@@ -115,8 +115,8 @@ fn other_report_references_and_their_input_share_one_canonical_body_with_exact_r
     for _ in 0..3 {
         for expected in &other.rows {
             let (source, row) = originals.reference(&mut files, &expected.reference).unwrap();
-            assert_eq!(source, other.source);
-            assert_eq!(row, expected.row);
+            assert_eq!(source, &other.source);
+            assert_eq!(row, &expected.row);
         }
         let input = originals.input(&mut files, &other.parent, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         assert_eq!(input.parent, other.parent);
@@ -170,7 +170,7 @@ fn a_verified_view_preserves_original_bytes_but_a_new_commit_rejects_same_length
     assert_eq!(text.len(), changed.len());
     std::fs::write(&path, changed).unwrap();
     let (_, row) = originals.reference(&mut files, &expected.reference).unwrap();
-    assert_eq!(row, expected.row, "already verified bytes cannot be replaced after their hash");
+    assert_eq!(row, &expected.row, "already verified bytes cannot be replaced after their hash");
     drop(originals);
     assert!(files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).is_err());
     assert_eq!(files.journal.capture(&capture.observation_id).unwrap().state, OutboxCaptureState::Quarantined);
@@ -273,7 +273,7 @@ fn changing_foreign_captures_releases_the_previous_input_and_returning_revalidat
     originals.reference(&mut files, &second.rows[0].reference).unwrap();
     assert!(previous.upgrade().is_none(), "foreign input bodies cannot accumulate across captures");
     let (_, restored) = originals.reference(&mut files, &first.rows[0].reference).unwrap();
-    assert_eq!(restored, first.rows[0].row);
+    assert_eq!(restored, &first.rows[0].row);
     assert_eq!(artifacts::validation_count() - before, 3, "an evicted foreign body is verified again");
 }
 
