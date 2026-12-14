@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use culprit_core::engines::PlanView;
 use culprit_core::{BlockNode, Changes, Finding, LiveState, QueryStat, Report, Workload};
+use culprit_model::events::qualified_subject;
 use culprit_model::{
     SensitiveKind,
     disclosure::{SqlDisclosure, SqlFragment},
@@ -33,6 +34,8 @@ use crate::disclosure::unproven_fix_sql;
 use culprit_checks::query_ranking::QueryOrder;
 #[cfg(test)]
 mod columnstore_tests;
+#[cfg(test)]
+mod index_usage_tests;
 #[cfg(test)]
 mod type_schema_tests;
 
@@ -612,9 +615,33 @@ pub fn live(live: &LiveState, policy: SqlDisclosure, masker: &IdentityMasker<'_>
     })
 }
 
-/// Strip quoting so `[dbo].[Orders]`, `"public"."orders"` and `` `shop`.`orders` `` compare equal.
-fn bare(name: &str) -> String {
-    name.chars().filter(|c| !matches!(c, '[' | ']' | '"' | '`')).collect::<String>().to_lowercase()
+/// A user may select a table using a name from the list or SQL identifier syntax.
+/// Resolve that selector once. The returned catalog spelling owns every evidence join.
+fn selected_tables<'a>(
+    tables: &'a [culprit_core::TableStat],
+    wanted: &str,
+    owner: culprit_model::ResolvedEngine,
+) -> Vec<&'a culprit_core::TableStat> {
+    let exact: Vec<_> = tables
+        .iter()
+        .filter(|table| {
+            qualified_subject(&table.schema, &table.name) == wanted || qualified_subject("", &table.name) == wanted
+        })
+        .collect();
+    if !exact.is_empty() {
+        return exact;
+    }
+    let Some(parts) = culprit_model::dialect::catalog_identifier_parts_for_grammar(owner.grammar(), wanted) else {
+        return Vec::new();
+    };
+    tables
+        .iter()
+        .filter(|table| match parts.as_slice() {
+            [name] => name.could_name(&table.name),
+            [schema, name] => schema.could_name(&table.schema) && name.could_name(&table.name),
+            _ => false,
+        })
+        .collect()
 }
 
 pub fn tables(
@@ -624,19 +651,19 @@ pub fn tables(
     masker: &IdentityMasker<'_>,
 ) -> Value {
     let s = &report.snapshot;
-    let mut indexes: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut indexes: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     for i in &s.indexes {
-        *indexes.entry((bare(&i.schema), bare(&i.table))).or_default() += 1;
+        *indexes.entry((&i.schema, &i.table)).or_default() += 1;
     }
     let mut tables: Vec<_> = s.tables.iter().collect();
     tables.sort_by(|a, b| b.total_bytes.unwrap_or(0.0).total_cmp(&a.total_bytes.unwrap_or(0.0)));
     json!({
         "scan": scan_header(report, engine, policy, masker),
         "tables": tables.into_iter().take(300).map(|t| json!({
-            "table": format!("{}.{}", t.schema, t.name),
+            "table": qualified_subject(&t.schema, &t.name),
             "rows": t.rows,
             "size": t.total_bytes.map(format::bytes),
-            "indexes": indexes.get(&(bare(&t.schema), bare(&t.name))).copied().unwrap_or(0),
+            "indexes": indexes.get(&(t.schema.as_str(), t.name.as_str())).copied().unwrap_or(0),
             "primary_key": t.has_primary_key,
         })).collect::<Vec<_>>(),
     })
@@ -653,30 +680,24 @@ pub fn table_at_publication(
     culprit_model::ResolvedServer::open(&s.server, owner)?;
     let policy = policy.for_owner(owner);
     let native_catalog = NativeCatalog::from_snapshot(s, owner);
-    let wanted = bare(wanted);
-    let matches: Vec<_> = s
-        .tables
-        .iter()
-        .filter(|t| bare(&format!("{}.{}", t.schema, t.name)) == wanted || bare(&t.name) == wanted)
-        .collect();
+    let matches = selected_tables(&s.tables, wanted, owner);
     let t = match matches.as_slice() {
         [one] => *one,
         [] => {
-            return Err(Error::not_found(culprit_model::t!("mcp.error.no_table", wanted = policy.opaque(&wanted)))
+            return Err(Error::not_found(culprit_model::t!("mcp.error.no_table", wanted = policy.opaque(wanted)))
                 .with_hint(culprit_model::t!("mcp.error.no_table_hint")));
         }
         many => {
-            let names: Vec<String> = many.iter().map(|t| format!("{}.{}", t.schema, t.name)).collect();
+            let names: Vec<String> = many.iter().map(|t| qualified_subject(&t.schema, &t.name)).collect();
             return Err(Error::invalid(culprit_model::t!(
                 "mcp.error.ambiguous_table",
-                wanted = &wanted,
+                wanted = policy.opaque(wanted),
                 tables = names.join(", ")
             )));
         }
     };
-    let (schema, name) = (bare(&t.schema), bare(&t.name));
-    let mine = |s2: &str, t2: &str| bare(s2) == schema && bare(t2) == name;
-    let usage = index_usage(report, &schema, &name, policy);
+    let mine = |schema: &str, table: &str| schema == t.schema && table == t.name;
+    let usage = index_usage(report, t, policy);
     let columns: Vec<Value> = {
         let mut cols: Vec<_> = s.columns.iter().filter(|c| mine(&c.schema, &c.table)).collect();
         cols.sort_by_key(|c| c.ordinal);
@@ -692,7 +713,7 @@ pub fn table_at_publication(
             let configuration = culprit_core::analysis::index_configuration::explain_index(s, i)?
                 .as_ref()
                 .map(|config| culprit_workspace::presentation::waits::wire::index_configuration::value_with(config, policy, masker));
-            let used_by = usage.get(&bare(&i.name)).cloned().unwrap_or_default();
+            let used_by = usage.get(i.name.as_str()).map(Vec::as_slice).unwrap_or_default();
             Ok(json!({
                 "name": i.name,
                 "kind": i.kind,
@@ -756,7 +777,7 @@ pub fn table_at_publication(
     let planned = s.workload.as_ref().map(|w| w.queries.iter().filter(|q| q.plan.is_some()).count()).unwrap_or(0);
     let mut out = json!({
         "scan": scan_header(report, owner, policy, masker),
-        "table": format!("{}.{}", t.schema, t.name),
+        "table": qualified_subject(&t.schema, &t.name),
         "rows": t.rows,
         "size": t.total_bytes.map(format::bytes),
         "writes": json!({ "inserts": t.inserts, "updates": t.updates, "deletes": t.deletes }),
@@ -800,23 +821,21 @@ pub fn table_at_publication(
 }
 
 /// For each index on the table: which captured query plans read it, and with which operators.
-fn index_usage(report: &Report, schema: &str, table: &str, policy: SqlDisclosure) -> BTreeMap<String, Vec<Value>> {
-    let mut out: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    let Some(w) = report.snapshot.workload.as_ref() else { return out };
-    let computed;
-    let uses = if report.summary.index_usage.is_empty() {
-        computed = culprit_core::snapshot_index_usage(&report.snapshot);
-        &computed
-    } else {
-        &report.summary.index_usage
-    };
-    let prefix = format!("{}.{}.", bare(schema), bare(table));
-    for item in uses {
-        let Some(index) = item.key.strip_prefix(&prefix) else { continue };
-        let share = w.query(&item.query_id).map(|q| pct(w.statement_share(q))).unwrap_or(0.0);
-        out.entry(index.to_string()).or_default().push(json!({
+fn index_usage<'a>(
+    report: &'a Report,
+    table: &culprit_core::TableStat,
+    policy: SqlDisclosure,
+) -> BTreeMap<&'a str, Vec<Value>> {
+    let mut out: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
+    let Some(workload) = report.snapshot.workload.as_ref() else { return out };
+    for item in &report.summary.index_usage {
+        if item.schema != table.schema || item.table != table.name {
+            continue;
+        }
+        let Some(query) = workload.query(&item.query_id) else { continue };
+        out.entry(&item.index).or_default().push(json!({
             "query_id": item.query_id,
-            "db_time_pct": share,
+            "db_time_pct": pct(workload.statement_share(query)),
             "operators": item.ops.iter().map(|text| policy.opaque(text)).collect::<Vec<_>>(),
         }));
     }
@@ -1217,8 +1236,6 @@ mod tests {
     fn clipping_collapses_whitespace_and_marks_the_cut() {
         assert_eq!(clip("SELECT  a,\n  b\tFROM t", 100), "SELECT a, b FROM t");
         assert_eq!(clip("abcdef", 3), "abc…");
-        assert_eq!(bare("[dbo].[Orders]"), "dbo.orders");
-        assert_eq!(bare("`shop`.`orders`"), "shop.orders");
     }
 
     #[test]

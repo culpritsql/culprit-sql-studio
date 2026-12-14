@@ -1531,7 +1531,9 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         ],
     )];
     r.summary.index_usage = vec![PlanIndexUse {
-        key: "canary_usage_schema.canary_usage_table.ix_canary_usage".into(),
+        schema: "canary_usage_schema".into(),
+        table: "canary_usage_table".into(),
+        index: "ix_canary_usage".into(),
         query_id: "100".into(),
         ops: vec!["Index Seek".into()],
     }];
