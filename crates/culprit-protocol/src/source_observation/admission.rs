@@ -1,5 +1,6 @@
 //! Family-specific admission and cardinality of completed observations.
 use super::*;
+use crate::source_read::ReadQuestion;
 impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
     SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
 {
@@ -64,7 +65,7 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
     where
         D: PartialEq + AcquisitionPolicy<Settings>,
         Fact: ReadScope + SnapshotProof<DatasetFields<D>> + SampleScope + ActivityScope<Blocking>,
-        Fact::Question: ReadQuestion<DatasetFields<D>>,
+        Fact::Question: ReadQuestion<Dataset = DatasetFields<D>>,
         Blocking: BlockingReceipt,
         Request: RequestReceipt<DatasetFields<D>, Profile>,
         Scope: DiagnosticScopeKey,
@@ -140,7 +141,7 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
     ) -> bool
     where
         Fact: ReadScope,
-        Fact::Question: ReadQuestion<DatasetFields<D>>,
+        Fact::Question: ReadQuestion<Dataset = DatasetFields<D>>,
     {
         snapshot.is_valid()
             && self.matches_execution(
@@ -160,7 +161,7 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
     ) -> bool
     where
         Fact: ReadScope,
-        Fact::Question: ReadQuestion<DatasetFields<D>>,
+        Fact::Question: ReadQuestion<Dataset = DatasetFields<D>>,
     {
         valid_digest(&header.focus_key)
             && self

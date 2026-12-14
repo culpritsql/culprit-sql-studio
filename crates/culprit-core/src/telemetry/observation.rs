@@ -3,6 +3,7 @@
 export_bindings!(CollectionDescription,);
 
 use crate::telemetry::MetadataLockContextReceipt;
+use culprit_protocol::source_read::ReadQuestion;
 
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, CurrentRequestWorkProfile, Deserialize,

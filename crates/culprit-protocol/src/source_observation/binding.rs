@@ -13,10 +13,6 @@ pub trait ReadScope: Sized {
     fn question_for(&self, owner: EngineId) -> Option<Self::Question>;
 }
 
-pub trait ReadQuestion<D> {
-    fn accepts_execution(self, dataset: Option<D>, execution: &NativeReadContext) -> bool;
-}
-
 pub trait SampleScope {
     type Proof<'a>: SampleProof
     where

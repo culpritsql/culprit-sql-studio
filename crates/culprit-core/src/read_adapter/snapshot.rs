@@ -3,6 +3,7 @@
 use super::invalid_source;
 use crate::telemetry::*;
 use culprit_model::error::Result;
+use culprit_protocol::source_read::ReadQuestion;
 use culprit_protocol::{SourceShutdown, TelemetryStream};
 use culprit_read::{NativePagedCapture, PagedProgress, SnapshotPages};
 

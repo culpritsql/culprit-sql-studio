@@ -1,7 +1,8 @@
 //! Structural checks shared by export, replay and live partition admission.
-use super::{ReadQuestion, ReadScope, SourceObservation};
+use super::{ReadScope, SourceObservation};
 use crate::ActivityPopulation;
 use crate::diagnostic_scope::{DiagnosticScope, DiagnosticSource};
+use crate::source_read::ReadQuestion;
 use crate::{
     ActivityCaptureHeader, CollectionTarget, DatasetFields, NativeDatasetRules, PagedCaptureHeader,
     SampleHistoryHeader, SnapshotCaptureHeader, SourcePartition,
@@ -59,7 +60,7 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
     SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
 where
     Fact: ReadScope,
-    Fact::Question: ReadQuestion<DatasetFields<D>>,
+    Fact::Question: ReadQuestion<Dataset = DatasetFields<D>>,
 {
     /// Paged and completed source reads must match the same target, request and
     /// native start time. Only the completed snapshot carries a final timestamp.

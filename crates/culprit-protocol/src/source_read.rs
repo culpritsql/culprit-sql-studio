@@ -24,9 +24,18 @@ pub enum ObservationOrdinal {
 
 /// Recovery closes admission to new live work. A previously admitted read still owns its result.
 pub trait ReadQuestion: Copy + Eq {
+    type Dataset;
+    type SharedAuthority: SharedReadAuthority;
+
     fn admission_owner(&self) -> Option<culprit_model::EngineId>;
+    fn accepts_dataset(self, dataset: Self::Dataset) -> bool;
     fn policy(self) -> ReadPolicy;
     fn admit_before(self) -> Option<Self>;
+
+    fn accepts_execution(self, dataset: Option<Self::Dataset>, execution: &crate::NativeReadContext) -> bool {
+        dataset.is_none_or(|dataset| self.accepts_dataset(dataset))
+            && SourceReadExecutionScope::<Self::SharedAuthority>::from_context(self, execution).is_ok()
+    }
 
     fn requires_live_episode(self) -> bool {
         self.policy().needs_live_episode
