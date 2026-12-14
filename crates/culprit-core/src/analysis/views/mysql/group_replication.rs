@@ -1,7 +1,6 @@
 //! Bind original catalog telemetry to the owner's native interpretation.
 use crate::telemetry::{
-    CapturedOperationalRead, CollectionDescription, RecordedOperationalRead, SourceObservation,
-    group_replication_context,
+    CapturedOperationalRead, RecordedOperationalRead, SourceObservation, group_replication_context,
 };
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
@@ -9,22 +8,19 @@ use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplic
 use culprit_mysql_knowledge::replication_reports::group_replication::unavailable;
 use culprit_mysql_knowledge::replication_reports::{MemberRead, MemberRow, group_replication as owner};
 
-pub struct GroupReplicationEvidence<'a> {
-    pub source: &'a CollectionDescription,
-    pub observations: &'a [&'a crate::Observation],
-    pub read_complete: bool,
-}
+use crate::evidence::OperationalRows;
+
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<GroupReplicationReport> {
     if !read.is_valid() {
         return Err(locate_error!(invalid()));
     }
-    explain(GroupReplicationEvidence {
+    explain(OperationalRows {
         source: &read.description,
         observations: &read.observations.iter().collect::<Vec<_>>(),
         read_complete: read.read_complete,
     })
 }
-pub fn explain(evidence: GroupReplicationEvidence<'_>) -> Result<GroupReplicationReport> {
+pub fn explain(evidence: OperationalRows<'_>) -> Result<GroupReplicationReport> {
     let context = group_replication_context(evidence.source)?;
     let SourceObservation::Snapshot {
         snapshot,

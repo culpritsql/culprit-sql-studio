@@ -19,7 +19,7 @@ fn report(case: GaleraCase) -> GaleraReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::galera::explain(culprit_core::analysis::galera::GaleraEvidence {
+    culprit_core::analysis::galera::explain(culprit_core::evidence::OperationalRows {
         source: &source,
         observations: &rows,
         read_complete: true,

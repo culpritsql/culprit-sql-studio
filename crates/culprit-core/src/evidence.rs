@@ -27,4 +27,9 @@ pub type SelectedEvidenceRecords = analytical::evidence::SelectedEvidenceRecords
 pub type VerifiedEvidenceRecord = analytical::evidence::VerifiedEvidenceRecord<TelemetryRecord>;
 pub type EvidenceDefinitionLink = analytical::evidence::EvidenceDefinitionLink<NativeRange>;
 pub type NativeProjection<'a> = original_projection::OriginalProjection<'a, TelemetryRecord>;
+pub type OperationalRows<'a> = original_projection::state::reports::SnapshotEvidence<
+    'a,
+    crate::telemetry::CollectionDescription,
+    crate::Observation,
+>;
 pub type OriginalProjectionRecord<'a> = original_projection::OriginalProjectionRecord<'a, ExportedRecord>;

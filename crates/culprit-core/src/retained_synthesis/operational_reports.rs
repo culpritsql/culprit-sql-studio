@@ -3,7 +3,6 @@
 use culprit_model::coverage::StateSourceCoverage;
 
 mod mssql;
-mod mysql;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::native_operations::{DeclaredCapture, NativeMeaning};
 use crate::{ConnectionOutcomeSnapshot, LocalCaptureAnalysisKind, LocalSnapshotReport, telemetry::*};
@@ -101,7 +100,7 @@ pub fn explain_in(
         | LocalCaptureAnalysisKind::CatalogMeasurements
         | LocalCaptureAnalysisKind::Blocking => Err(DeliveryProblem::UnsupportedSchema.error()),
         LocalCaptureAnalysisKind::Mssql(kind) => kind.explain_retained_read(read, context, access),
-        LocalCaptureAnalysisKind::Mysql(kind) => kind.explain_retained_read(read),
+        LocalCaptureAnalysisKind::Mysql(kind) => kind.report_from_snapshot(read).map(LocalSnapshotReport::Mysql),
     }
 }
 
