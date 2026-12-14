@@ -43,6 +43,11 @@ impl<Row: CompilationSample> CompilationSnapshot<Row> {
     pub fn fits_database(&self, database: &culprit_model::identity::DatabaseIdentity) -> bool {
         self.context.as_ref().is_none_or(|context| native_context_fits_database(context, database))
     }
+    /// Validate the read against its unmasked logical database before interpreting or sharing its rows.
+    pub fn is_valid_for_database(&self, database: &culprit_model::identity::DatabaseIdentity) -> bool {
+        self.is_valid() && self.fits_database(database)
+    }
+
     pub fn is_valid(&self) -> bool {
         valid_read_bounds(self.context.as_ref(), &self.observed_from, &self.observed_until, self.observations.len())
             && original_rows(&self.source, &self.observations, |row| row.compilation().is_some())
