@@ -220,7 +220,8 @@ impl RefineFixture for culprit_checks::refine::RefinePolicy {
     }
 }
 
-pub(crate) fn query_stopped<'q>(snapshot: &Snapshot, q: &'q QueryStat) -> Option<(f64, &'q str)> {
+#[cfg(test)]
+fn query_stopped<'q>(snapshot: &Snapshot, q: &'q QueryStat) -> Option<(f64, &'q str)> {
     let workload = snapshot.workload.as_ref()?;
     evidence::query_stopped(workload, q, complete_workload(workload, &snapshot.sources))
 }

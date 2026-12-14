@@ -3,7 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use culprit_check_kit::statement_handle::query_handle;
+use crate::workload_evidence::{RecordedStatements, same_display_key};
+use culprit_check_kit::{
+    engine_policy::AnalysisPolicies, evidence::query_stopped, statement_handle::indexed_app_queries,
+};
 use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::digest::{
     Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern, DigestDeadlocks, DigestFinding,
@@ -18,7 +21,7 @@ use culprit_model::{
     identity::ScanReference,
     sql, t,
     time::MeasurementContext,
-    workload::{QueryStat, Workload},
+    workload::Workload,
 };
 
 /// A statement this long is cut: enough to recognise it in a chat message, where the label says what it does.
@@ -162,12 +165,21 @@ pub struct DigestComposeInput<'a, Facts> {
     pub top: usize,
 }
 
-pub struct DigestQueryCandidate<'a, P, C, V, W> {
-    pub query: &'a QueryStat<P, C, V, W>,
-    pub is_history: bool,
-    pub stopped: bool,
-    pub statement_share: f64,
-    pub statement_mean_ms: f64,
+/// Ranking and rates come from the original observations. Only the paired
+/// display workload may provide statement text, object names and labels.
+pub struct DigestWorkload<'a, P, C, V, W> {
+    pub observed: Option<&'a Workload<P, C, V, W>>,
+    pub sources: &'a [culprit_model::SourceOutcome],
+    pub display: Option<&'a Workload<P, C, V, W>>,
+    pub engine: culprit_model::Engine,
+    pub policies: &'a AnalysisPolicies,
+}
+
+struct Candidate<'a, Query> {
+    observed: &'a Query,
+    display: &'a Query,
+    is_history: bool,
+    statement_share: f64,
 }
 
 pub fn compose<Facts>(
@@ -218,45 +230,68 @@ pub fn one_line(text: &str, grammar: &GrammarProfile) -> String {
     sql::scanner::one_line_template(text, grammar, STATEMENT_CHARS)
 }
 
-/// The `n` application queries that use the most database time, ranked active-first then by share.
-pub fn heaviest_queries<P, C, V, W, Facts>(
-    mut candidates: Vec<DigestQueryCandidate<'_, P, C, V, W>>,
-    findings: &[DigestFindingInput<'_, Facts>],
-    total_time_ms: f64,
-    grammar: &GrammarProfile,
-    n: usize,
-) -> Vec<DigestTopQuery> {
-    candidates.retain(|c| c.query.total_time_ms > 0.0);
-    candidates.sort_by(|a, b| a.is_history.cmp(&b.is_history).then(b.statement_share.total_cmp(&a.statement_share)));
-    candidates
-        .into_iter()
-        .take(n)
-        .map(|c| {
-            let q = c.query;
-            DigestTopQuery {
-                id: q.id.clone(),
-                label: query_handle(q),
-                statement: one_line(&q.text, grammar),
-                tables: sql::tables_in_for_grammar(&q.text, grammar),
-                object: q.object_name.clone(),
-                db_time_share: (total_time_ms > 0.0).then(|| c.statement_share.min(1.0)),
-                total_ms: q.total_time_ms,
-                runs: q.executions,
-                mean_ms: c.statement_mean_ms,
-                stopped: c.stopped,
-                findings: findings
-                    .iter()
-                    .map(|input| input.evidence)
-                    .filter(|finding| finding.is_actionable())
-                    .filter(|finding| {
-                        (finding.subject.kind == SubjectKind::Query && finding.subject.name == q.id)
-                            || finding.queries.iter().any(|reference| reference.id == q.id)
-                    })
-                    .map(|finding| finding.id.to_string())
-                    .collect(),
-            }
-        })
-        .collect()
+impl<P, C, V, W> DigestWorkload<'_, P, C, V, W> {
+    pub fn heaviest<Facts>(
+        &self,
+        findings: &[DigestFindingInput<'_, Facts>],
+        n: usize,
+    ) -> culprit_model::Result<Vec<DigestTopQuery>> {
+        let (source, display) = match (self.observed, self.display) {
+            (Some(source), Some(display)) => (source, display),
+            (None, None) => return Ok(Vec::new()),
+            _ => return Err(culprit_model::EngineRefusal::InvalidSource.into()),
+        };
+        let observed = RecordedStatements::new(Some(source), self.sources);
+        let rows = observed.queries();
+        if rows.len() != display.queries.len()
+            || rows.iter().zip(&display.queries).any(|(q, d)| !same_display_key(q, d))
+        {
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
+        }
+        let profile = self.engine.spec();
+        let rules = self.policies.plan_for_engine(self.engine);
+        let mut candidates: Vec<_> = indexed_app_queries(rows, profile)
+            .filter(|(_, q)| q.total_time_ms > 0.0)
+            .map(|(position, q)| Candidate {
+                observed: q,
+                display: &display.queries[position],
+                is_history: observed.is_history(q),
+                statement_share: source.statement_share(q),
+            })
+            .collect();
+        candidates
+            .sort_by(|a, b| a.is_history.cmp(&b.is_history).then(b.statement_share.total_cmp(&a.statement_share)));
+        let grammar = profile.grammar();
+        Ok(candidates
+            .into_iter()
+            .take(n)
+            .map(|c| {
+                let q = c.display;
+                DigestTopQuery {
+                    id: q.id.clone(),
+                    label: rules.query_handle_of(q).words(),
+                    statement: one_line(&q.text, grammar),
+                    tables: sql::tables_in_for_grammar(&q.text, grammar),
+                    object: q.object_name.clone(),
+                    db_time_share: (source.total_time_ms > 0.0).then(|| c.statement_share.min(1.0)),
+                    total_ms: c.observed.total_time_ms,
+                    runs: c.observed.executions,
+                    mean_ms: source.statement_mean_ms(c.observed),
+                    stopped: c.is_history && query_stopped(source, c.observed, observed.complete).is_some(),
+                    findings: findings
+                        .iter()
+                        .map(|input| input.evidence)
+                        .filter(|finding| finding.is_actionable())
+                        .filter(|finding| {
+                            (finding.subject.kind == SubjectKind::Query && finding.subject.name == q.id)
+                                || finding.queries.iter().any(|reference| reference.id == q.id)
+                        })
+                        .map(|finding| finding.id.to_string())
+                        .collect(),
+                }
+            })
+            .collect())
+    }
 }
 
 /// Native recommendations follow the advisor’s ranked lists. Count every recommendation before capping each list.
