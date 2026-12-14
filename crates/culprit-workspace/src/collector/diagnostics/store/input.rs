@@ -151,7 +151,7 @@ impl CaptureStore {
             .map(|original| {
                 let evidence =
                     DiagnosticOriginalEvidence::new(&original.source, &original.parent, &original.original_rows())?;
-                evidence.counter_frame().cloned().ok_or_else(|| locate_error!(integrity()))
+                evidence.into_counter_frame().ok_or_else(|| locate_error!(integrity()))
             })
             .collect()
     }

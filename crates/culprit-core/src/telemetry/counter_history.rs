@@ -5,14 +5,14 @@ use super::{
     TelemetryRecord, diagnostic_original_source_kind,
 };
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
-use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mysql_knowledge::diagnostic_incident::MysqlDiagnosticIncident;
 use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
 use culprit_mysql_knowledge::member_history::ReplicationMemberInterval;
 use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
 use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 use culprit_postgres_knowledge::replication_errors::PostgresErrorInterval;
-use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticOriginals};
+use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticOriginals, capture_digest};
 mod history;
 mod mysql;
 use culprit_mysql_knowledge::admission_history::MysqlConnectionRefusalInterval;
@@ -31,7 +31,11 @@ enum CounterHistorySource {
 }
 impl CounterHistorySource {
     fn for_capture(source: &CollectionDescription) -> Option<Self> {
-        match diagnostic_original_source_kind(source)? {
+        Self::for_kind(diagnostic_original_source_kind(source)?)
+    }
+
+    fn for_kind(kind: DiagnosticSourceKind) -> Option<Self> {
+        match kind {
             DiagnosticSourceKind::Provider(ProviderIncidentSource::Postgres(PostgresIncidentFamily::Database)) => {
                 Some(Self::PostgresStatistics)
             }
@@ -61,10 +65,10 @@ impl CounterHistorySource {
         .then_some(Self::MysqlDigests)
     }
 
-    fn same_series(self, current: &CollectionDescription, candidate: &CollectionDescription) -> bool {
+    fn depth(self) -> u32 {
         match self {
-            Self::MysqlDigests => Self::database_series(candidate) == Some(self),
-            _ => current.partition == candidate.partition && counter_history_source(candidate),
+            Self::MysqlDigests => 2,
+            Self::PostgresStatistics | Self::MysqlOperational => 1,
         }
     }
 
@@ -101,14 +105,12 @@ pub fn counter_history_barrier(source: &CollectionDescription) -> bool {
 /// Digest heads share a database series across role or member changes so that the nearest incompatible
 /// capture acts as a boundary. Other families retain their historical scope keys.
 pub fn counter_history_series_key(source: &CollectionDescription, scope_id: &str) -> Result<String> {
-    let key = if let Some(family) = CounterHistorySource::database_series(source) {
-        serde_json::to_vec(&(family.namespace(), &source.target))
-    } else {
-        let family = counter_history_namespace(source)
-            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
-        serde_json::to_vec(&(family, scope_id))
-    };
-    key.map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    if let Some(family) = CounterHistorySource::database_series(source) {
+        return capture_digest(&(family.namespace(), &source.target));
+    }
+    let family = CounterHistorySource::for_capture(source)
+        .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
+    capture_digest(&(family.namespace(), scope_id))
 }
 
 pub fn counter_history_source(source: &CollectionDescription) -> bool {
@@ -117,16 +119,7 @@ pub fn counter_history_source(source: &CollectionDescription) -> bool {
 
 /// Number of adjacent original captures required to answer this source's counter question.
 pub fn counter_history_depth(source: &CollectionDescription) -> u32 {
-    match CounterHistorySource::for_capture(source) {
-        Some(CounterHistorySource::MysqlDigests) => 2,
-        Some(_) => 1,
-        None => 0,
-    }
-}
-
-/// Stable namespace for persisted counter history, including heads from earlier collector versions.
-pub fn counter_history_namespace(source: &CollectionDescription) -> Option<&'static str> {
-    CounterHistorySource::for_capture(source).map(CounterHistorySource::namespace)
+    CounterHistorySource::for_capture(source).map_or(0, CounterHistorySource::depth)
 }
 
 #[derive(Clone, Copy)]
@@ -178,6 +171,9 @@ impl<'a> CounterIncidentInterval<'a> {
         earlier: &DiagnosticOriginalEvidence,
         later: &DiagnosticOriginalEvidence,
     ) -> Result<bool> {
+        if baseline.is_some() != self.baseline().is_some() {
+            return Ok(false);
+        }
         match self {
             Self::MysqlDigest(regression) => {
                 let (

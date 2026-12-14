@@ -177,6 +177,11 @@ impl DiagnosticOriginalEvidence {
     pub fn counter_frame(&self) -> Option<&CounterIncidentFrame> {
         self.counter_history.as_ref()
     }
+    /// Transfer the verified history when a journal pin is needed solely as a predecessor.
+    pub fn into_counter_frame(self) -> Option<CounterIncidentFrame> {
+        self.counter_history
+    }
+
     pub fn replication_frame(&self) -> Option<&ReplicationPressureFrame> {
         self.pressure.as_ref()
     }
