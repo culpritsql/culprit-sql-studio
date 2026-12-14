@@ -2,10 +2,9 @@
 import type { CollectionBudget } from "./CollectionBudget";
 import type { RecipeAdmission } from "./RecipeAdmission";
 import type { RecipePurpose } from "./RecipePurpose";
-import type { RecipeSelector } from "./RecipeSelector";
 import type { RecipeSubject } from "./RecipeSubject";
 
-export type RecipeDescriptor = { id: string, version: number, purpose: RecipePurpose, selector: RecipeSelector, subjects: Array<RecipeSubject>, 
+export type RecipeDescriptor<S, Scope, Work> = { id: string, version: number, purpose: RecipePurpose, selector: S, subjects: Array<RecipeSubject>, 
 /**
  * The same source-owned clamp supplies native construction and this declared upper envelope.
  */
@@ -13,4 +12,4 @@ budget: CollectionBudget,
 /**
  * An implementation declaration does not establish live product/version/permission availability.
  */
-admission: RecipeAdmission, };
+admission: RecipeAdmission<S, Scope, Work>, };

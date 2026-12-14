@@ -6,16 +6,13 @@ import type { BlockingRequestState } from "./BlockingRequestState";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { FocusedRequestBinding } from "./FocusedRequestBinding";
 import type { FocusedRequestMembership } from "./FocusedRequestMembership";
-import type { MaintenanceProgressEntry } from "./MaintenanceProgressEntry";
 import type { MaintenanceReport } from "./MaintenanceReport";
-import type { MetadataQueueReport } from "./MetadataQueueReport";
 import type { NativeReadContext } from "./NativeReadContext";
-import type { OutputBlockingReport } from "./OutputBlockingReport";
 import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 
-export type BlockingReport = { source: string, context: NativeReadContext, source_state: SourceState, source_reason: string | null, read_complete: boolean, native_rows: number, observed_rows: number, original: DiagnosticEvidenceRef, binding: FocusedRequestBinding, membership: FocusedRequestMembership, request_end: BlockingRequestState, closure: BlockingClosureDescription, relationships: Array<BlockingObservation>, blocking: Blocking | null, maintenance: MaintenanceReport | null, 
+export type BlockingReport<Lock, Progress, Queue, Output> = { source: string, context: NativeReadContext, source_state: SourceState, source_reason: string | null, read_complete: boolean, native_rows: number, observed_rows: number, original: DiagnosticEvidenceRef, binding: FocusedRequestBinding, membership: FocusedRequestMembership, request_end: BlockingRequestState, closure: BlockingClosureDescription, relationships: Array<BlockingObservation>, blocking: Blocking<Lock> | null, maintenance: MaintenanceReport | null, 
 /**
  * Progress for the original waiter, independently timed from the observed edges.
  */
-maintenance_progress?: MaintenanceProgressEntry, metadata_queue: MetadataQueueReport, output_retention: OutputBlockingReport, title: string, summary: ReportText, limitations: Array<ReportText>, investigation: ReportText, verify: ReportText, };
+maintenance_progress?: Progress, metadata_queue: Queue, output_retention: Output, title: string, summary: ReportText, limitations: Array<ReportText>, investigation: ReportText, verify: ReportText, };

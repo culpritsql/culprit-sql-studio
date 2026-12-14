@@ -2,7 +2,11 @@
 import type { MssqlTableExt } from "./MssqlTableExt";
 import type { TableStorage } from "./TableStorage";
 
-export type TableStat = { schema: string, name: string, rows: number | null, total_bytes: number | null, data_bytes: number | null, index_bytes: number | null, has_primary_key: boolean, is_heap: boolean | null, seq_scans: number | null, seq_rows_read: number | null, index_scans: number | null, inserts: number | null, updates: number | null, deletes: number | null, dead_rows: number | null, modifications_since_analyze: number | null, last_vacuum: string | null, last_analyze: string | null, forwarded_records: number | null, xid_age: number | null, 
+export type TableStat = { 
+/**
+ * SQL Server table-scoped catalog metadata; absent on other engines or when none was collected.
+ */
+mssql?: MssqlTableExt, schema: string, name: string, rows: number | null, total_bytes: number | null, data_bytes: number | null, index_bytes: number | null, has_primary_key: boolean, is_heap: boolean | null, seq_scans: number | null, seq_rows_read: number | null, index_scans: number | null, inserts: number | null, updates: number | null, deletes: number | null, dead_rows: number | null, modifications_since_analyze: number | null, last_vacuum: string | null, last_analyze: string | null, forwarded_records: number | null, xid_age: number | null, 
 /**
  * Reads of a heap that followed a forwarding pointer to the row's new page, since the table's metadata was cached
  * (SQL Server).
@@ -12,10 +16,6 @@ forwarded_fetches: number | null,
  * How updates land on its pages and how much is empty space (PostgreSQL).
  */
 storage: TableStorage | null, 
-/**
- * SQL Server table-scoped catalog metadata; absent on other engines or when none was collected.
- */
-mssql?: MssqlTableExt, 
 /**
  * Bytes of the table's own rows (its heap or clustered index) kept in the rows' pages. With `lob_bytes` and
  * `overflow_bytes`, how its data splits between the rows and the large values kept apart from them. `None` where

@@ -2,4 +2,4 @@
 import type { ProviderAcquisitionSummary } from "./ProviderAcquisitionSummary";
 import type { ProviderReaderExplanation } from "./ProviderReaderExplanation";
 
-export type ProviderAcquisitionReport = { "kind": "available", evidence: ProviderAcquisitionSummary, title: string, summary: string, settlement: string, coverage: string, total_admissions: string | null, readers: Array<ProviderReaderExplanation>, limitations: Array<string>, } | { "kind": "unavailable", reason: string, };
+export type ProviderAcquisitionReport<Summary> = { "kind": "available", evidence: ProviderAcquisitionSummary<Summary>, title: string, summary: string, settlement: string, coverage: string, total_admissions: string | null, readers: Array<ProviderReaderExplanation>, limitations: Array<string>, } | { "kind": "unavailable", reason: string, };

@@ -2,8 +2,9 @@
 import type { ChangeEvent } from "./ChangeEvent";
 import type { ImportedEventDeadlock } from "./ImportedEventDeadlock";
 import type { ImportedEventLocation } from "./ImportedEventLocation";
+import type { JobExecutionIdentity } from "./JobExecutionIdentity";
 
 /**
  * UTC placement uses only the event's own explicit offset or session clock. Unplaced positions retain their native clock in evidence.
  */
-export type ImportedNativeEvents = { timeline: Array<ChangeEvent>, unplaced_positions: Array<number>, deadlocks: Array<ImportedEventDeadlock>, locations: Array<ImportedEventLocation>, };
+export type ImportedNativeEvents = { timeline: Array<ChangeEvent<JobExecutionIdentity>>, unplaced_positions: Array<number>, deadlocks: Array<ImportedEventDeadlock>, locations: Array<ImportedEventLocation>, };

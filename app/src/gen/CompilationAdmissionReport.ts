@@ -2,6 +2,6 @@
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 
 /**
- * Closed original compiler context. It contains bounded receipts only, never SQL, Activity frames, or history rows.
+ * Closed original compiler context. It contains bounded receipts only, never SQL or Activity frames.
  */
 export type CompilationAdmissionReport = { observation: DiagnosticEvidenceRef, gateways: Array<DiagnosticEvidenceRef>, };

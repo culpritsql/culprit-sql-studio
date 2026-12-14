@@ -4,4 +4,4 @@ import type { ProviderReaderDisposition } from "./ProviderReaderDisposition";
 import type { ProviderSetupAccounting } from "./ProviderSetupAccounting";
 import type { ReadWorkSummary } from "./ReadWorkSummary";
 
-export type ProviderReaderSummary = { reader_id: number, engine: Engine, setup_accounting: ProviderSetupAccounting, queries: number | null, setup_queries: number | null, work: ReadWorkSummary | null, setup_work: ReadWorkSummary | null, disposition: ProviderReaderDisposition, };
+export type ProviderReaderSummary<Summary> = { reader_id: number, engine: Engine, setup_accounting: ProviderSetupAccounting, queries: number | null, setup_queries: number | null, work: ReadWorkSummary<Summary> | null, setup_work: ReadWorkSummary<Summary> | null, disposition: ProviderReaderDisposition, };

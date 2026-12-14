@@ -3,11 +3,11 @@ import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { FocusedRequestBinding } from "./FocusedRequestBinding";
 import type { FocusedRequestMembership } from "./FocusedRequestMembership";
 
-export type FocusedRequestResult = { 
+export type FocusedRequestResult<Row> = { 
 /**
  * Retained once in the source descriptor. It is absent for an independent live point.
  */
-focus: ActivityRequestFocus | null, 
+focus: ActivityRequestFocus<Row> | null, 
 /**
  * Native role observed by this read, not the original role, login permissions or configured routing intent.
  */

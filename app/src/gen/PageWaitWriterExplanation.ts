@@ -2,15 +2,13 @@
 import type { ActivityClient } from "./ActivityClient";
 import type { ActivityKey } from "./ActivityKey";
 import type { DefinitionPayload } from "./DefinitionPayload";
-import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
-import type { MaintenanceClassification } from "./MaintenanceClassification";
 import type { MssqlPageWriteAccess } from "./MssqlPageWriteAccess";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { PageWaitRequestState } from "./PageWaitRequestState";
 import type { PageWriterRelation } from "./PageWriterRelation";
 import type { ReportText } from "./ReportText";
 
-export type PageWaitWriterExplanation = { parent: DiagnosticEvidenceRef, request: ActivityKey, statement: NativeIdentity, 
+export type PageWaitWriterExplanation<EvidenceRef, Maintenance> = { parent: EvidenceRef, request: ActivityKey, statement: NativeIdentity, 
 /**
  * Fresh redacted payload and client labels only when exact request and native generation are qualified.
  */
@@ -19,4 +17,4 @@ sql: DefinitionPayload | null, client: ActivityClient | null, request_state: Pag
  * Current guarded SQL can identify maintenance syntax. This does not identify who acquired a latch or
  * establish that this statement allocated earlier temporary objects or caused another request's wait.
  */
-maintenance: MaintenanceClassification, title: ReportText, explanation: ReportText, investigation: ReportText, verify: ReportText, };
+maintenance: Maintenance, title: ReportText, explanation: ReportText, investigation: ReportText, verify: ReportText, };

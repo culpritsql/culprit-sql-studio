@@ -2,10 +2,9 @@
 import type { CollectionBudget } from "./CollectionBudget";
 import type { ComponentVersion } from "./ComponentVersion";
 import type { RecipePurpose } from "./RecipePurpose";
-import type { RecipeSelector } from "./RecipeSelector";
 
 /**
  * Structural policy identity only. The selected trusted registration must compare the exact source policy;
  * deserializing these fields, choosing a small budget or recognizing a provider name grants no admission.
  */
-export type BuiltinRecipeSafety = { id: string, version: number, recipe_id: string, recipe_version: number, purpose: RecipePurpose, selector: RecipeSelector, component: ComponentVersion, templates_sha256: string, budget: CollectionBudget, };
+export type BuiltinRecipeSafety<S> = { id: string, version: number, recipe_id: string, recipe_version: number, purpose: RecipePurpose, selector: S, component: ComponentVersion, templates_sha256: string, budget: CollectionBudget, };

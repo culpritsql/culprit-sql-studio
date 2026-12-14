@@ -5,6 +5,7 @@ import type { ResetMarker } from "./ResetMarker";
 import type { SharedResourceIdentity } from "./SharedResourceIdentity";
 import type { StatementCounter } from "./StatementCounter";
 import type { StatementDistribution } from "./StatementDistribution";
+import type { UtcInstant } from "./UtcInstant";
 
 export type StatementCounterSample = { 
 /**
@@ -14,7 +15,7 @@ member?: SharedResourceIdentity, identity: NativeQueryIdentity,
 /**
  * A database observed on one distributed node is not a database-wide or cluster-wide total.
  */
-scope: MeasurementScope, observed_at: string, 
+scope: MeasurementScope, observed_at: UtcInstant, 
 /**
  * Unknown remains unknown: two observations alone do not establish a safe delta.
  */

@@ -4,4 +4,4 @@ import type { DerivedDiagnosisDescription } from "./DerivedDiagnosisDescription"
 import type { DerivedFinding } from "./DerivedFinding";
 import type { DerivedIncident } from "./DerivedIncident";
 
-export type DerivedDiagnosis = { description: DerivedDiagnosisDescription, incidents: Array<DerivedIncident>, findings: Array<DerivedFinding>, changes: Array<DerivedChange>, };
+export type DerivedDiagnosis<Session, Cached, F, Identity> = { description: DerivedDiagnosisDescription, incidents: Array<DerivedIncident<Session, Cached>>, findings: Array<DerivedFinding<F>>, changes: Array<DerivedChange<Identity>>, };

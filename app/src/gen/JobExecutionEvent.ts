@@ -5,4 +5,4 @@ import type { JobExecutionStatus } from "./JobExecutionStatus";
 /**
  * Typed native verdict attached to one timeline record, independent of translated wording.
  */
-export type JobExecutionEvent = { reference: JobExecutionReference, status: JobExecutionStatus, };
+export type JobExecutionEvent<Identity> = { reference: JobExecutionReference<Identity>, status: JobExecutionStatus, };

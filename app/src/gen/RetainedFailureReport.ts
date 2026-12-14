@@ -4,7 +4,7 @@ import type { ReportText } from "./ReportText";
 import type { RetainedFailureExplanation } from "./RetainedFailureExplanation";
 import type { SourceState } from "./SourceState";
 
-export type RetainedFailureReport = { incident_input: DiagnosticInputQualification, incident_input_explanation: string, source_state: SourceState | null, source_reason: ReportText | null, title: ReportText, summary: string, limitations: Array<ReportText>, 
+export type RetainedFailureReport<Source> = { incident_input: DiagnosticInputQualification<Source>, incident_input_explanation: string, source_state: SourceState | null, source_reason: ReportText | null, title: ReportText, summary: string, limitations: Array<ReportText>, 
 /**
  * One explanation per native row. Equal native observations retain distinct capture-local positions.
  */

@@ -3,9 +3,11 @@ import type { DiagnosticAnalysisIssue } from "./DiagnosticAnalysisIssue";
 import type { DiagnosticAnalysisStatus } from "./DiagnosticAnalysisStatus";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { DiagnosticLifecycle } from "./DiagnosticLifecycle";
+import type { EpisodeRevision } from "./EpisodeRevision";
 import type { IncidentHistoryEvidence } from "./IncidentHistoryEvidence";
 import type { MeasurementScope } from "./MeasurementScope";
 import type { ReportText } from "./ReportText";
+import type { UtcInstant } from "./UtcInstant";
 
 export type IncidentHistoryEntry = { controller_version: number, revision_id: string, episode_id: string, 
 /**
@@ -15,11 +17,11 @@ target_id: string, target_scope: MeasurementScope, scope_id: string, source: str
 /**
  * Controller revision order remains an exact decimal; JavaScript numbers cannot replace it.
  */
-revision: string, previous_revision: string | null, predecessor_selected: boolean, lifecycle: DiagnosticLifecycle, analysis: DiagnosticAnalysisStatus, title: ReportText, phase: ReportText, first_seen_at: string, last_seen_at: string, 
+revision: EpisodeRevision, previous_revision: EpisodeRevision | null, predecessor_selected: boolean, lifecycle: DiagnosticLifecycle, analysis: DiagnosticAnalysisStatus, title: ReportText, phase: ReportText, first_seen_at: UtcInstant, last_seen_at: UtcInstant, 
 /**
  * Collector analysis time, never an invented native recovery or event timestamp.
  */
-recorded_at: string, original: DiagnosticEvidenceRef | null, evidence: Array<IncidentHistoryEvidence>, input_references: number, 
+recorded_at: UtcInstant, original: DiagnosticEvidenceRef | null, evidence: Array<IncidentHistoryEvidence>, input_references: number, 
 /**
  * The recorded attempt's recipe, without its private focus/approval or any executable authority.
  */

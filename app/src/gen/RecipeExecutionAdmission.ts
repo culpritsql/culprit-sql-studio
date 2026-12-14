@@ -2,10 +2,9 @@
 import type { BuiltinRecipeSafety } from "./BuiltinRecipeSafety";
 import type { CollectionBudget } from "./CollectionBudget";
 import type { RecipeCostReceipt } from "./RecipeCostReceipt";
-import type { RecipeCostScope } from "./RecipeCostScope";
 
 /**
  * Native measurements and built-in safety are deliberately different authorities. A built-in question carries
  * its exact authenticated ORIGINAL scope; its policy does not contain or invent a portable native epoch.
  */
-export type RecipeExecutionAdmission = { "kind": "measured", receipt: RecipeCostReceipt, } | { "kind": "builtin-safety", policy: BuiltinRecipeSafety, scope: RecipeCostScope, budget: CollectionBudget, };
+export type RecipeExecutionAdmission<S, Scope, Work> = { "kind": "measured", receipt: RecipeCostReceipt<S, Scope, Work>, } | { "kind": "builtin-safety", policy: BuiltinRecipeSafety<S>, scope: Scope, budget: CollectionBudget, };

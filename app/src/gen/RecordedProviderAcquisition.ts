@@ -2,4 +2,4 @@
 import type { Message } from "./Message";
 import type { ProviderAcquisitionSummary } from "./ProviderAcquisitionSummary";
 
-export type RecordedProviderAcquisition = { "kind": "available", summary: ProviderAcquisitionSummary, } | { "kind": "unavailable", reason: Message, };
+export type RecordedProviderAcquisition<Summary> = { "kind": "available", summary: ProviderAcquisitionSummary<Summary>, } | { "kind": "unavailable", reason: Message, };

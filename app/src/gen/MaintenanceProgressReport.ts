@@ -6,4 +6,4 @@ import type { NativeReadContext } from "./NativeReadContext";
 import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 
-export type MaintenanceProgressReport = { source: string, context: NativeReadContext, source_state: SourceState, source_reason: ReportText | null, read_complete: boolean, native_rows: number, observed_rows: number, binding: FocusedRequestBinding, membership: FocusedRequestMembership, title: ReportText, summary: string, limitations: Array<string>, entries: Array<MaintenanceProgressEntry>, };
+export type MaintenanceProgressReport<Command, Wait> = { source: string, context: NativeReadContext, source_state: SourceState, source_reason: ReportText | null, read_complete: boolean, native_rows: number, observed_rows: number, binding: FocusedRequestBinding, membership: FocusedRequestMembership, title: ReportText, summary: string, limitations: Array<string>, entries: Array<MaintenanceProgressEntry<Command, Wait>>, };

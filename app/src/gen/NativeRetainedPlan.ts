@@ -2,4 +2,7 @@
 import type { NativeCounterSet } from "./NativeCounterSet";
 import type { PlanDefinition } from "./PlanDefinition";
 
+/**
+ * Native plan-cache counters have a lifetime independent of a statement’s running totals.
+ */
 export type NativeRetainedPlan = { definition: PlanDefinition, counters: NativeCounterSet, first_used: string | null, last_used: string | null, };

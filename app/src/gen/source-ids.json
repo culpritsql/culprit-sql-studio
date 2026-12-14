@@ -28,6 +28,7 @@
   "CURRENT_REQUEST_MEMORY": "current request memory",
   "DATABASE_PROPERTIES": "database-properties",
   "FILE_CAPACITY": "file_capacity",
+  "GRANTS": "memory grants per query",
   "HYPERSCALE_LOG_COMPONENTS": "hyperscale-log-components",
   "INDEXES": "indexes",
   "INSTANCE_RESOURCES": "instance-resources",

@@ -6,8 +6,8 @@ import type { MssqlPageTaskWait } from "./MssqlPageTaskWait";
 import type { NativeReadContext } from "./NativeReadContext";
 import type { PageWaitAddress } from "./PageWaitAddress";
 
-export type PageTaskHolderFocus = { 
+export type PageTaskHolderFocus<Row> = { 
 /**
  * The original request owns its generations. A parallel task need not share its coordinator's wait type.
  */
-participant: ActivityRequestFocus, page: DiagnosticEvidenceRef, address: PageWaitAddress, task: MssqlPageTaskWait, target: MappedPageTarget<NativeReadContext>, original_observed_until: string, };
+participant: ActivityRequestFocus<Row>, page: DiagnosticEvidenceRef, address: PageWaitAddress, task: MssqlPageTaskWait, target: MappedPageTarget<NativeReadContext>, original_observed_until: string, };

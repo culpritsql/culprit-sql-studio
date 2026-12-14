@@ -6,4 +6,4 @@ import type { NativeReadContext } from "./NativeReadContext";
 import type { PageWaitAddress } from "./PageWaitAddress";
 import type { PageWaitWriterRequest } from "./PageWaitWriterRequest";
 
-export type PageWaitWriterFocus = { waiter: ActivityWaitFocus, page: DiagnosticEvidenceRef, address: PageWaitAddress, target: MappedPageTarget<NativeReadContext>, candidates: Array<PageWaitWriterRequest>, };
+export type PageWaitWriterFocus<Row> = { waiter: ActivityWaitFocus<Row>, page: DiagnosticEvidenceRef, address: PageWaitAddress, target: MappedPageTarget<NativeReadContext>, candidates: Array<PageWaitWriterRequest>, };

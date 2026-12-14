@@ -2,11 +2,7 @@
 import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { CaptureIdentity } from "./CaptureIdentity";
 import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
-import type { EngineFact } from "./EngineFact";
-import type { SnapshotDataset } from "./SnapshotDataset";
-import type { SnapshotSelectionFocus } from "./SnapshotSelectionFocus";
-import type { SourcePartition } from "./SourcePartition";
-import type { SourceReadExecutionScope } from "./SourceReadExecutionScope";
-import type { SourceReadFocus } from "./SourceReadFocus";
+import type { SnapshotInput } from "./SnapshotInput";
+import type { Dataset } from "./protocol/Dataset";
 
-export type CollectionSelection = { "kind": "query-history", from: string, until: string, } | { "kind": "resource-history", from: string, until: string, } | { "kind": "deadlock-history", from: string, until: string, } | { "kind": "activity", focus?: ActivityRequestFocus, } | { "kind": "snapshot", dataset: SnapshotDataset, source?: string, focus?: SnapshotSelectionFocus, target?: EngineFact, partition?: SourcePartition, } | { "kind": "source-read", focus: SourceReadFocus, execution: SourceReadExecutionScope, } | { "kind": "collector-connection", attempt: CaptureIdentity, } | { "kind": "diagnostics", parent: DiagnosticCaptureRef, controller_version: number, step_id: string, } | { "kind": "derived-diagnosis", analysis_id: string, };
+export type CollectionSelection<D, Row, Target, Focus, Execution> = { "kind": "query-history", from: string, until: string, } | { "kind": "resource-history", from: string, until: string, } | { "kind": "deadlock-history", from: string, until: string, } | { "kind": "activity", focus?: ActivityRequestFocus<Row>, } | { "kind": "snapshot", dataset: Dataset<D>, input?: SnapshotInput<Row, Target>, } | { "kind": "source-read", focus: Focus, execution: Execution, } | { "kind": "collector-connection", attempt: CaptureIdentity, } | { "kind": "diagnostics", parent: DiagnosticCaptureRef, controller_version: number, step_id: string, } | { "kind": "derived-diagnosis", analysis_id: string, };

@@ -4,7 +4,7 @@ import type { FocusSourceState } from "./FocusSourceState";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { RequestMemoryMembership } from "./RequestMemoryMembership";
 
-export type ActivityRequestMemoryFocusResult = { focus: ActivityRequestFocus, observed_from: string, observed_until: string, source: FocusSourceState, membership: RequestMemoryMembership, 
+export type ActivityRequestMemoryFocusResult<Row> = { focus: ActivityRequestFocus<Row>, observed_from: string, observed_until: string, source: FocusSourceState, membership: RequestMemoryMembership, 
 /**
  * Exact original native grant; other rows cannot replace the retained activity participant.
  */

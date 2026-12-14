@@ -3,6 +3,7 @@ import type { AdviceFacts } from "./AdviceFacts";
 import type { CatalogObjectRef } from "./CatalogObjectRef";
 import type { CleanupHorizon } from "./CleanupHorizon";
 import type { DashboardSignalSlot } from "./DashboardSignalSlot";
+import type { DeadlockGroup } from "./DeadlockGroup";
 import type { ElapsedTimeExplanation } from "./ElapsedTimeExplanation";
 import type { FileReference } from "./FileReference";
 import type { FindingBloat } from "./FindingBloat";
@@ -27,7 +28,7 @@ export type FindingFacts = {
 /**
  * An exact original cached grant entry, independent of workload query references or current ownership.
  */
-statement_grant?: StatementGrantReference, plan_baseline?: PlanBaseline, 
+statement_grant?: StatementGrantReference, 
 /**
  * Advice intent selected with the evidence, independent of translated prose or SQL comments.
  */
@@ -47,7 +48,11 @@ table?: string,
 /**
  * Exact typed catalog objects establishing this finding, used to link supporting source rows without guessing.
  */
-catalog_refs?: Array<CatalogObjectRef>, histogram_columns: Array<string>, index_keys: Array<string>, lock_wait: FindingLockWait | null, plan_change: FindingPlanChange | null, recommended_plan: FindingPlanRecommendation | null, 
+catalog_refs?: Array<CatalogObjectRef>, histogram_columns: Array<string>, index_keys: Array<string>, 
+/**
+ * The graph group selected by the check, independent of public ID spelling and display names.
+ */
+deadlock_group?: DeadlockGroup, lock_wait: FindingLockWait | null, plan_change: FindingPlanChange | null, recommended_plan: FindingPlanRecommendation | null, 
 /**
  * Recorded performance variation selects an investigation; it does not establish parameter sensitivity.
  */
@@ -98,4 +103,8 @@ focuses_plan_view?: boolean,
 /**
  * Recorded catalog messages for finding fields whose arguments carry classified values (such as engine error text).
  */
-messages?: FindingMessages, };
+messages?: FindingMessages, 
+/**
+ * Earlier fast-plan measurements retained to verify recovery after the plan leaves the selected window.
+ */
+plan_baseline?: PlanBaseline, };

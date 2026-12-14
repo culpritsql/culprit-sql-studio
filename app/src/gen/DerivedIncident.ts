@@ -9,7 +9,7 @@ import type { IncidentDatabaseSelector } from "./IncidentDatabaseSelector";
 import type { IncidentHistoryEntry } from "./IncidentHistoryEntry";
 import type { TelemetryInterval } from "./TelemetryInterval";
 
-export type DerivedIncident = { analysis_id: string, database: IncidentDatabaseSelector | null, display: DerivedDisplayContext, entry: IncidentHistoryEntry, original_interval: TelemetryInterval | null, revision_reference: DiagnosticEvidenceRef, victim_summary: string, affected_queries: Array<DerivedIncidentQuery>, culprit_queries: Array<DerivedIncidentQuery>, candidate_queries: Array<DerivedIncidentQuery>, attribution_status: DerivedAttributionStatus, mechanism: string | null, developer_action: string, verification: string, caller: DerivedCaller | null, 
+export type DerivedIncident<Session, Cached> = { analysis_id: string, database: IncidentDatabaseSelector | null, display: DerivedDisplayContext, entry: IncidentHistoryEntry, original_interval: TelemetryInterval | null, revision_reference: DiagnosticEvidenceRef, victim_summary: string, affected_queries: Array<DerivedIncidentQuery<Session, Cached>>, culprit_queries: Array<DerivedIncidentQuery<Session, Cached>>, candidate_queries: Array<DerivedIncidentQuery<Session, Cached>>, attribution_status: DerivedAttributionStatus, mechanism: string | null, developer_action: string, verification: string, caller: DerivedCaller<Session> | null, 
 /**
  * Every saved sentence is the rendering of a typed recipe, checked before replay.
  */

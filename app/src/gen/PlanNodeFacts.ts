@@ -15,6 +15,10 @@ import type { RelationalInput } from "./RelationalInput";
 
 export type PlanNodeFacts = { 
 /**
+ * Positive native row-lock operation. This describes the requested work, not observed contention.
+ */
+locks_rows?: boolean, 
+/**
  * A native index spool established by the plan reader. The portable spool kind alone cannot establish this.
  */
 index_spool?: PlanIndexSpool, 

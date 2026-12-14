@@ -3,4 +3,4 @@ import type { ChangeEvent } from "./ChangeEvent";
 import type { JobExecution } from "./JobExecution";
 import type { JobExecutionAssessment } from "./JobExecutionAssessment";
 
-export type JobExecutionProjection = { assessment: JobExecutionAssessment, entries: Array<JobExecution>, events: Array<ChangeEvent>, };
+export type JobExecutionProjection<Identity, Time, Diagnostics> = { assessment: JobExecutionAssessment, entries: Array<JobExecution<Identity, Time, Diagnostics>>, events: Array<ChangeEvent<Identity>>, };

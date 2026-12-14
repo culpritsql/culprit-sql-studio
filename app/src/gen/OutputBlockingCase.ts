@@ -3,4 +3,4 @@ import type { ActivityKey } from "./ActivityKey";
 import type { NativeBlockingOwnerContext } from "./NativeBlockingOwnerContext";
 import type { OutputBlockingDependency } from "./OutputBlockingDependency";
 
-export type OutputBlockingCase = { key: string, observed_at: string, waiter: ActivityKey, owner: NativeBlockingOwnerContext, dependency: OutputBlockingDependency, object_label: string | null, };
+export type OutputBlockingCase<Relation> = { key: string, observed_at: string, waiter: ActivityKey, owner: NativeBlockingOwnerContext, dependency: OutputBlockingDependency<Relation>, object_label: string | null, };

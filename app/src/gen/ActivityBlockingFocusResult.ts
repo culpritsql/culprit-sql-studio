@@ -5,7 +5,7 @@ import type { BlockingRequestState } from "./BlockingRequestState";
 import type { FocusedRequestBinding } from "./FocusedRequestBinding";
 import type { FocusedRequestMembership } from "./FocusedRequestMembership";
 
-export type ActivityBlockingFocusResult = { focus: ActivityRequestFocus, binding: FocusedRequestBinding, membership: FocusedRequestMembership, 
+export type ActivityBlockingFocusResult<Row> = { focus: ActivityRequestFocus<Row>, binding: FocusedRequestBinding, membership: FocusedRequestMembership, 
 /**
  * Final request guard, separate from the earlier native point and from incident recovery.
  */

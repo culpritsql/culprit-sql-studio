@@ -2,9 +2,8 @@
 import type { ActivityKey } from "./ActivityKey";
 import type { MetadataQueueAffected } from "./MetadataQueueAffected";
 import type { MetadataQueueHolder } from "./MetadataQueueHolder";
-import type { MetadataQueueResource } from "./MetadataQueueResource";
 
-export type MetadataQueueCascade = { key: string, observed_at: string, resource: MetadataQueueResource, 
+export type MetadataQueueCascade<Resource> = { key: string, observed_at: string, resource: Resource, 
 /**
  * Native name captured with this point; never a historical/current schema or action authority.
  */

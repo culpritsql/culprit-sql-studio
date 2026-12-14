@@ -7,7 +7,10 @@ import type { PeriodStats } from "./PeriodStats";
 import type { QueryChange } from "./QueryChange";
 import type { TimelineSource } from "./TimelineSource";
 
-export type Changes = { connection: string, engine: Engine, source: TimelineSource, population: NativeIdentity | null, baseline: Period, recent: Period, baseline_total: PeriodStats, recent_total: PeriodStats, baseline_coverage: number, min_executions: number, 
+/**
+ * One admitted engine's measured periods and their correlated native timeline.
+ */
+export type Changes<Identity> = { connection: string, engine: Engine, source: TimelineSource, population: NativeIdentity | null, baseline: Period, recent: Period, baseline_total: PeriodStats, recent_total: PeriodStats, baseline_coverage: number, min_executions: number, 
 /**
  * How much slower or faster (×) counts as a change.
  */
@@ -32,4 +35,4 @@ periods_from_scans?: string,
 /**
  * What changed around the two periods (marks, schema, settings, restarts, throttling), oldest first.
  */
-events: Array<ChangeEvent>, };
+events: Array<ChangeEvent<Identity>>, };

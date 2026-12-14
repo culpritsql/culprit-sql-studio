@@ -5,4 +5,4 @@ import type { DerivedCausalRole } from "./DerivedCausalRole";
 import type { DerivedQueryIdentity } from "./DerivedQueryIdentity";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 
-export type DerivedIncidentQuery = { causal_role: DerivedCausalRole | null, identity: DerivedQueryIdentity | null, sql: DefinitionPayload, caller: DerivedCaller | null, evidence: Array<DiagnosticEvidenceRef>, };
+export type DerivedIncidentQuery<Session, Cached> = { causal_role: DerivedCausalRole | null, identity: DerivedQueryIdentity<Cached> | null, sql: DefinitionPayload, caller: DerivedCaller<Session> | null, evidence: Array<DiagnosticEvidenceRef>, };

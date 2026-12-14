@@ -2,4 +2,4 @@
 import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { ActivityWaitFocus } from "./ActivityWaitFocus";
 
-export type SnapshotSelectionFocus = { "kind": "request", "data": ActivityRequestFocus } | { "kind": "wait", "data": ActivityWaitFocus };
+export type SnapshotSelectionFocus<Row> = { "kind": "request", "data": ActivityRequestFocus<Row> } | { "kind": "wait", "data": ActivityWaitFocus<Row> };

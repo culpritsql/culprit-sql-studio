@@ -2,21 +2,18 @@
 import type { CollectionBudget } from "./CollectionBudget";
 import type { ComponentVersion } from "./ComponentVersion";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
-import type { ReadWorkMetrics } from "./ReadWorkMetrics";
-import type { RecipeCostScope } from "./RecipeCostScope";
 import type { RecipePurpose } from "./RecipePurpose";
-import type { RecipeSelector } from "./RecipeSelector";
 
 /**
  * Approval issued by the selected source registration for one measured native context and exact tested budget.
  * Before native admission, the caller must authenticate `evidence` and run that registration's pure verifier
  * against the recovered native artifact. Client read metrics alone establish neither native cost nor safety.
  */
-export type RecipeCostReceipt = { recipe_id: string, recipe_version: number, 
+export type RecipeCostReceipt<S, Scope, Work> = { recipe_id: string, recipe_version: number, 
 /**
  * Qualification names source work; an incident is required only by an investigation intent.
  */
-purpose: RecipePurpose, selector: RecipeSelector, scope: RecipeCostScope, 
+purpose: RecipePurpose, selector: S, scope: Scope, 
 /**
  * Exact native-reader/qualification authority identity supplied by the selected registration.
  */
@@ -28,4 +25,4 @@ evidence: DiagnosticEvidenceRef,
 /**
  * Successful, settled client accounting for that experiment; it is not a native CPU/I/O measurement.
  */
-read_metrics: ReadWorkMetrics, };
+read_metrics: Work, };

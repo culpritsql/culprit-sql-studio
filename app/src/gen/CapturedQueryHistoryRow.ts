@@ -2,4 +2,4 @@
 import type { CapturedRecordReference } from "./CapturedRecordReference";
 import type { QueryHistoryFragment } from "./QueryHistoryFragment";
 
-export type CapturedQueryHistoryRow = { reference: CapturedRecordReference, fragment: QueryHistoryFragment, };
+export type CapturedQueryHistoryRow<PageStatistics> = { reference: CapturedRecordReference, fragment: QueryHistoryFragment<PageStatistics>, };

@@ -4,7 +4,7 @@ import type { DiagnosticPopulation } from "./DiagnosticPopulation";
 import type { MeasurementScope } from "./MeasurementScope";
 import type { SourcePartition } from "./SourcePartition";
 
-export type DiagnosticScope = { target: CollectionTarget, partition: SourcePartition, source: string, population: DiagnosticPopulation, measurement_scope: MeasurementScope, 
+export type DiagnosticScope<Source> = { target: CollectionTarget, partition: SourcePartition, source: string, population: DiagnosticPopulation<Source>, measurement_scope: MeasurementScope, 
 /**
  * A verified native generation, never a collector epoch or a fabricated uptime identity.
  */

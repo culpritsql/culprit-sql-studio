@@ -9,7 +9,11 @@ export type IndexStat = {
 /**
  * SQL Server index-scoped catalog metadata; absent on other engines or when none was collected.
  */
-mssql?: MssqlIndexExt, schema: string, table: string, name: string, kind: string, columns: Array<string>, include: Array<string>, filter: string | null, is_unique: boolean, is_primary_key: boolean, is_clustered: boolean, is_disabled: boolean, 
+mssql?: MssqlIndexExt, 
+/**
+ * Lock and latch waits on this index (SQL Server).
+ */
+contention: IndexContention | null, docdb?: DocdbIndex, schema: string, table: string, name: string, kind: string, columns: Array<string>, include: Array<string>, filter: string | null, is_unique: boolean, is_primary_key: boolean, is_clustered: boolean, is_disabled: boolean, 
 /**
  * Engine-specific availability. `is_disabled` remains the compatibility flag for optimizer unavailability.
  */
@@ -22,10 +26,6 @@ maintained: boolean | null,
  * Whether this index has a sqlite_stat1 entry; unknown on other engines or an unread catalog.
  */
 has_statistics: boolean | null, size_bytes: number | null, reads: number | null, writes: number | null, seeks: number | null, scans: number | null, lookups: number | null, last_read: string | null, definition: string | null, 
-/**
- * Lock and latch waits on this index (SQL Server).
- */
-contention: IndexContention | null, 
 /**
  * The latest it may have been created (UTC), set by a scan only when something says it may be new: an earlier
  * scan saw its table without it, or the database dated a change to its table that no earlier scan was there to
@@ -52,4 +52,4 @@ opclasses: Array<string> | null,
  * the time before it; `created_at_latest` moves to it too, so a check that waits for a young index waits for these
  * counters as well. `None`: as old as the server's counters, as far as anyone knows.
  */
-counters_since: string | null, filter_facts?: IndexFilterFacts, docdb?: DocdbIndex, };
+counters_since: string | null, filter_facts?: IndexFilterFacts, };

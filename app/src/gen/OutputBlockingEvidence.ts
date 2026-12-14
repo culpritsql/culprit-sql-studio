@@ -3,4 +3,4 @@ import type { OutputBlockingCase } from "./OutputBlockingCase";
 import type { OutputBlockingIssue } from "./OutputBlockingIssue";
 import type { OutputBlockingStatus } from "./OutputBlockingStatus";
 
-export type OutputBlockingEvidence = { status: OutputBlockingStatus, cases: Array<OutputBlockingCase>, issues: Array<OutputBlockingIssue>, };
+export type OutputBlockingEvidence<Relation> = { status: OutputBlockingStatus, cases: Array<OutputBlockingCase<Relation>>, issues: Array<OutputBlockingIssue>, };

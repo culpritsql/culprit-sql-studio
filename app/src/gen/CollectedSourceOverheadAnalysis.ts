@@ -6,4 +6,4 @@ import type { SourceOverheadReport } from "./SourceOverheadReport";
 /**
  * This metadata-only archive read has no selected native rows or payload recovery. Its metrics describe archive I/O.
  */
-export type CollectedSourceOverheadAnalysis = { range_id: string, recovery_manifest_sha256: string, capture_manifest_sha256: string, read_gaps: Array<EvidenceGap>, metrics: CollectedEvidenceMetrics, report: SourceOverheadReport, };
+export type CollectedSourceOverheadAnalysis<Summary> = { range_id: string, recovery_manifest_sha256: string, capture_manifest_sha256: string, read_gaps: Array<EvidenceGap>, metrics: CollectedEvidenceMetrics, report: SourceOverheadReport<Summary>, };

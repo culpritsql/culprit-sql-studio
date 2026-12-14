@@ -2,7 +2,7 @@
 import type { SourceAcquisitionSeal } from "./SourceAcquisitionSeal";
 import type { SourceOverheadCaptureSummary } from "./SourceOverheadCaptureSummary";
 
-export type CapturedSourceAcquisition = { manifest_sha256: string, seal: SourceAcquisitionSeal, summary: SourceOverheadCaptureSummary, 
+export type CapturedSourceAcquisition<Summary> = { manifest_sha256: string, seal: SourceAcquisitionSeal, summary: SourceOverheadCaptureSummary<Summary>, 
 /**
  * Saved-body consistency only. Public metadata cannot restore original native proof.
  */

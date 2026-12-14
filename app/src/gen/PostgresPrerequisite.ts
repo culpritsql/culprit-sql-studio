@@ -4,4 +4,4 @@ import type { NativeIdentity } from "./NativeIdentity";
 import type { TransactionMetadataContinuation } from "./TransactionMetadataContinuation";
 import type { TransactionMetadataWait } from "./TransactionMetadataWait";
 
-export type PostgresPrerequisite = { "kind": "observed-transaction-metadata-wait", key: ActivityKey, statement_identity: NativeIdentity, mechanism: TransactionMetadataWait, } | { "kind": "observed-transaction-metadata-continuation", continuation: TransactionMetadataContinuation, };
+export type PostgresPrerequisite<Row> = { "kind": "observed-transaction-metadata-wait", key: ActivityKey, statement_identity: NativeIdentity, mechanism: TransactionMetadataWait, } | { "kind": "observed-transaction-metadata-continuation", continuation: TransactionMetadataContinuation<Row>, };

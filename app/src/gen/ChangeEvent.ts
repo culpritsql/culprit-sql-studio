@@ -2,13 +2,14 @@
 import type { EventAction } from "./EventAction";
 import type { EventKind } from "./EventKind";
 import type { EventSource } from "./EventSource";
+import type { EventTable } from "./EventTable";
 import type { JobExecutionEvent } from "./JobExecutionEvent";
 import type { LocalizedText } from "./LocalizedText";
 
 /**
  * One thing that changed, and when.
  */
-export type ChangeEvent = { 
+export type ChangeEvent<Identity> = { 
 /**
  * Opaque identity for matching an event across reads.
  */
@@ -34,9 +35,9 @@ title: LocalizedText,
  */
 detail: LocalizedText | null, 
 /**
- * The table it touches (`schema.table`, as the database names it), so it can be tied to the queries that use it.
+ * The table it touches, with the original component boundaries.
  */
-table: string | null, 
+table: EventTable | null, 
 /**
  * The object it is about, when that isn't a table (a procedure, a view, a setting).
  */
@@ -56,4 +57,4 @@ mark_id?: string,
 /**
  * Original native slot and acquisition namespace; historical worker/definition ownership is not inferred.
  */
-job_execution: JobExecutionEvent | null, };
+job_execution: JobExecutionEvent<Identity> | null, };

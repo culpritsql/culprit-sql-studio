@@ -2,12 +2,11 @@
 import type { BlockNode } from "./BlockNode";
 import type { HeadKind } from "./HeadKind";
 import type { LockWait } from "./LockWait";
-import type { NativeLockEvidence } from "./NativeLockEvidence";
 
 /**
  * Everyone waiting, directly or through others, on one head blocker.
  */
-export type BlockingChain = { head: string, head_kind: HeadKind, 
+export type BlockingChain<Native> = { head: string, head_kind: HeadKind, 
 /**
  * How long the head has been idle (idle heads) or running (running heads).
  */
@@ -27,7 +26,7 @@ wait_type: string | null,
 /**
  * The lock most of the head's direct waiters want.
  */
-lock: LockWait<NativeLockEvidence> | null, 
+lock: LockWait<Native> | null, 
 /**
  * One sentence: who, for how long, how many wait, on what.
  */
@@ -35,4 +34,4 @@ headline: string,
 /**
  * What this kind of head usually means and what to do, in plain language.
  */
-advice: string, tree: BlockNode, };
+advice: string, tree: BlockNode<Native>, };

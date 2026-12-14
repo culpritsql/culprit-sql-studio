@@ -3,4 +3,4 @@ import type { Changes } from "./Changes";
 import type { CollectedComparisonGap } from "./CollectedComparisonGap";
 import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 
-export type CollectedWindowComparison = { rules_version: string, baseline_inputs: Array<DiagnosticCaptureRef>, recent_inputs: Array<DiagnosticCaptureRef>, changes: Changes | null, gaps: Array<CollectedComparisonGap>, };
+export type CollectedWindowComparison<Identity> = { rules_version: string, baseline_inputs: Array<DiagnosticCaptureRef>, recent_inputs: Array<DiagnosticCaptureRef>, changes: Changes<Identity> | null, gaps: Array<CollectedComparisonGap>, };

@@ -3,4 +3,4 @@ import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { MssqlParallelExchangeWait } from "./MssqlParallelExchangeWait";
 
-export type CurrentExecutionPrerequisite = { observation: DiagnosticEvidenceRef, request: ActivityRequestFocus, observed_until: string, exchange_wait: MssqlParallelExchangeWait | null, };
+export type CurrentExecutionPrerequisite<Row> = { observation: DiagnosticEvidenceRef, request: ActivityRequestFocus<Row>, observed_until: string, exchange_wait: MssqlParallelExchangeWait | null, };

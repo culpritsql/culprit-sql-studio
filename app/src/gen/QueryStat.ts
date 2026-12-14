@@ -12,9 +12,10 @@ import type { QueryWaitCoverage } from "./QueryWaitCoverage";
 import type { RequestEvidence } from "./RequestEvidence";
 import type { Spread } from "./Spread";
 import type { StatementTemporaryWork } from "./StatementTemporaryWork";
+import type { WaitClass } from "./WaitClass";
 import type { WaitStat } from "./WaitStat";
 
-export type QueryStat<P = PortablePlan, C = QueryCosts, V = PlanVariant<NoRemoteReads>, W = WaitStat> = { 
+export type QueryStat<P = PortablePlan, C = QueryCosts, V = PlanVariant<NoRemoteReads>, W = WaitStat<WaitClass | null>> = { 
 /**
  * Exact source-owned statement identity. Missing when a runtime row combines several native statements.
  */

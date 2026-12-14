@@ -5,17 +5,10 @@ import type { CollectedAnalysisLimitation } from "./CollectedAnalysisLimitation"
 import type { CollectedQueryInput } from "./CollectedQueryInput";
 import type { CollectedQueryPopulation } from "./CollectedQueryPopulation";
 import type { CollectedQueryRuntimeTotals } from "./CollectedQueryRuntimeTotals";
-import type { Finding } from "./Finding";
 import type { LockedCheck } from "./LockedCheck";
-import type { PageServerReadSummary } from "./PageServerReadSummary";
-import type { Plan } from "./Plan";
-import type { PlanVariant } from "./PlanVariant";
-import type { QueryCosts } from "./QueryCosts";
-import type { WaitStat } from "./WaitStat";
-import type { Workload } from "./Workload";
 
-export type CollectedQueryAnalysisResult = { 
+export type CollectedQueryAnalysisResult<Workload, Finding> = { 
 /**
  * Exact counts survive an unavailable time denominator. Totals are confined to this original population.
  */
-runtime_totals: CollectedQueryRuntimeTotals | null, population: CollectedQueryPopulation, query_inputs: Array<CollectedQueryInput>, workload: Workload<Plan, QueryCosts, PlanVariant<PageServerReadSummary>, WaitStat> | null, findings: Array<Finding>, assessments: Array<CheckAssessment>, locked: Array<LockedCheck>, limitations: Array<CollectedAnalysisLimitation>, provenance: AnalysisProvenance | null, };
+runtime_totals: CollectedQueryRuntimeTotals | null, population: CollectedQueryPopulation, query_inputs: Array<CollectedQueryInput>, workload: Workload | null, findings: Array<Finding>, assessments: Array<CheckAssessment>, locked: Array<LockedCheck>, limitations: Array<CollectedAnalysisLimitation>, provenance: AnalysisProvenance | null, };

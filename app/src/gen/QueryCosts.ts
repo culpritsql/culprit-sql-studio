@@ -6,10 +6,9 @@ import type { ParallelWorkerCounts } from "./ParallelWorkerCounts";
 import type { StatementWorkBaseline } from "./StatementWorkBaseline";
 
 /**
- * What a statement's runs cost besides elapsed time, as far as the engine keeps it. Totals cover all its runs in the
- * workload's window (or since its statistics began, for sources that keep running totals).
+ * Common statement measurements accompanied by the admitted engine's observations.
  */
-export type QueryCosts = { preceding_work?: StatementWorkBaseline, parallel_workers?: ParallelWorkerCounts, clickhouse?: ClickHouseQueryResources, 
+export type QueryCosts = { clickhouse?: ClickHouseQueryResources, compile_history: CompileHistory | null, docdb?: DocdbStatementMetrics, preceding_work?: StatementWorkBaseline, parallel_workers?: ParallelWorkerCounts, 
 /**
  * Runs that ended in an error (SQL Server Query Store "exception"; MySQL/MariaDB statements that raised errors).
  */
@@ -62,4 +61,4 @@ log_full_pages: number | null,
 /**
  * Estimated bytes per returned row, from the plan's output width (SQL Server AvgRowSize, PostgreSQL width).
  */
-row_bytes: number | null, compile_history: CompileHistory | null, docdb?: DocdbStatementMetrics, };
+row_bytes: number | null, };

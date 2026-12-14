@@ -4,7 +4,7 @@ import type { CompilationAdmissionMembership } from "./CompilationAdmissionMembe
 import type { FocusSourceState } from "./FocusSourceState";
 import type { NativeIdentity } from "./NativeIdentity";
 
-export type ActivityCompilationAdmissionFocusResult = { focus: ActivityRequestFocus, observed_from: string, observed_until: string, source: FocusSourceState, membership: CompilationAdmissionMembership, 
+export type ActivityCompilationAdmissionFocusResult<Row> = { focus: ActivityRequestFocus<Row>, observed_from: string, observed_until: string, source: FocusSourceState, membership: CompilationAdmissionMembership, 
 /**
  * Exact independently read gateway roster. Membership of the affected request in these pools is unknown.
  */

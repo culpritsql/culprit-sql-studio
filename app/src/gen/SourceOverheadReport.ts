@@ -3,11 +3,11 @@ import type { SourceConnectionExplanation } from "./SourceConnectionExplanation"
 import type { SourceNativeIntervalExplanation } from "./SourceNativeIntervalExplanation";
 import type { SourceOverheadCaptureSummary } from "./SourceOverheadCaptureSummary";
 
-export type SourceOverheadReport = { connection_work: SourceConnectionExplanation | null, 
+export type SourceOverheadReport<Summary> = { connection_work: SourceConnectionExplanation | null, 
 /**
  * Numerical measurements occur once. SQL previews are withheld; authentication does not establish safe text.
  */
-evidence: SourceOverheadCaptureSummary, 
+evidence: SourceOverheadCaptureSummary<Summary>, 
 /**
  * Indices into evidence.read_metrics.templates, ordered by descending client elapsed time, then template SHA.
  */

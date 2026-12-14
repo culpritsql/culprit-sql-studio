@@ -4,4 +4,7 @@ import type { FileScope } from "./FileScope";
 import type { SpacePart } from "./SpacePart";
 import type { StoragePointRef } from "./StoragePointRef";
 
+/**
+ * Display quantities from an allocation sample. An attached origin keeps the exact native measurements authoritative.
+ */
 export type SpaceUsage = { origin?: StoragePointRef, parts: Array<SpacePart>, name: string, kind: FileKind, scope: FileScope, total_bytes: number, used_bytes: number, growth_enabled: boolean | null, limit_bytes: number | null, reuse_wait: string | null, };

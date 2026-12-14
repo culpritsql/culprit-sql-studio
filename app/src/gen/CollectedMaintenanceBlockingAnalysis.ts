@@ -3,6 +3,14 @@ import type { CollectedEvidenceContext } from "./CollectedEvidenceContext";
 import type { CollectionDescription } from "./CollectionDescription";
 import type { ExportedRecord } from "./ExportedRecord";
 import type { MaintenanceBlockingReport } from "./MaintenanceBlockingReport";
+import type { MaintenanceCommand } from "./MaintenanceCommand";
+import type { MetadataQueueCandidate } from "./MetadataQueueCandidate";
+import type { MetadataQueueReport } from "./MetadataQueueReport";
+import type { MetadataQueueResource } from "./MetadataQueueResource";
+import type { NativeLockEvidence } from "./NativeLockEvidence";
+import type { OutputBlockingReport } from "./OutputBlockingReport";
+import type { PostgresIndexBuildWait } from "./PostgresIndexBuildWait";
+import type { PostgresRelationLockTag } from "./PostgresRelationLockTag";
 import type { TelemetryRecord } from "./TelemetryRecord";
 
-export type CollectedMaintenanceBlockingAnalysis = { maintenance_context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, blocking_context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: MaintenanceBlockingReport, };
+export type CollectedMaintenanceBlockingAnalysis = { maintenance_context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, blocking_context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: MaintenanceBlockingReport<NativeLockEvidence, MaintenanceCommand, PostgresIndexBuildWait, MetadataQueueReport<MetadataQueueResource, MetadataQueueCandidate>, OutputBlockingReport<PostgresRelationLockTag>>, };

@@ -2,4 +2,4 @@
 import type { ProbeOutcome } from "./ProbeOutcome";
 import type { ProviderAcquisitionReport } from "./ProviderAcquisitionReport";
 
-export type ObservedProbeAttempt = { outcome: ProbeOutcome, acquisition: ProviderAcquisitionReport, };
+export type ObservedProbeAttempt<Summary> = { outcome: ProbeOutcome, acquisition: ProviderAcquisitionReport<Summary>, };

@@ -4,4 +4,4 @@ import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 import type { StatementWorkEntry } from "./StatementWorkEntry";
 
-export type StatementWorkReport = { source: string, context: NativeReadContext | null, source_state: SourceState | null, source_reason: ReportText | null, title: ReportText, summary: string, limitations: Array<string>, entries: Array<StatementWorkEntry>, };
+export type StatementWorkReport<Retries> = { source: string, context: NativeReadContext | null, source_state: SourceState | null, source_reason: ReportText | null, title: ReportText, summary: string, limitations: Array<string>, entries: Array<StatementWorkEntry<Retries>>, };

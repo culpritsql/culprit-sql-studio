@@ -6,4 +6,4 @@ import type { NativeReadContext } from "./NativeReadContext";
 import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 
-export type CurrentRequestWorkReport = { source: string, context: NativeReadContext, source_state: SourceState, source_reason: string | null, read_complete: boolean, native_rows: number, observed_rows: number, binding: FocusedRequestBinding, membership: FocusedRequestMembership, title: string, summary: string, limitations: Array<ReportText>, entries: Array<CurrentRequestWorkEntry>, };
+export type CurrentRequestWorkReport = { source: string, context: NativeReadContext, source_state: SourceState, source_reason: ReportText | null, read_complete: boolean, native_rows: number, observed_rows: number, binding: FocusedRequestBinding, membership: FocusedRequestMembership, title: string, summary: string, limitations: Array<ReportText>, entries: Array<CurrentRequestWorkEntry>, };

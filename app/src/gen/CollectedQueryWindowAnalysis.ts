@@ -4,8 +4,8 @@ import type { CollectedWindowSection } from "./CollectedWindowSection";
 import type { CollectedWindowSupersession } from "./CollectedWindowSupersession";
 import type { PublishedResourceWindow } from "./PublishedResourceWindow";
 
-export type CollectedQueryWindowAnalysis = { rules_version: string, requested: PublishedResourceWindow, 
+export type CollectedQueryWindowAnalysis<Workload, Finding, Identity> = { rules_version: string, requested: PublishedResourceWindow, 
 /**
  * No joint total across sections. Each carries its own compatible source/native execution population.
  */
-sections: Array<CollectedWindowSection>, superseded: Array<CollectedWindowSupersession>, gaps: Array<CollectedWindowGap>, };
+sections: Array<CollectedWindowSection<Workload, Finding, Identity>>, superseded: Array<CollectedWindowSupersession>, gaps: Array<CollectedWindowGap>, };

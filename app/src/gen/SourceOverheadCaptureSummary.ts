@@ -4,4 +4,4 @@ import type { CollectionStatus } from "./CollectionStatus";
 import type { Engine } from "./Engine";
 import type { ReadWorkSummary } from "./ReadWorkSummary";
 
-export type SourceOverheadCaptureSummary = { capture: CaptureIdentity, engine: Engine | null, status: CollectionStatus, started_at: string, finished_at: string | null, source_queries: number | null, read_metrics: ReadWorkSummary | null, };
+export type SourceOverheadCaptureSummary<Summary> = { capture: CaptureIdentity, engine: Engine | null, status: CollectionStatus, started_at: string, finished_at: string | null, source_queries: number | null, read_metrics: ReadWorkSummary<Summary> | null, };

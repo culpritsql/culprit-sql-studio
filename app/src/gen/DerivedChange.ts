@@ -4,4 +4,4 @@ import type { DerivedDisplayContext } from "./DerivedDisplayContext";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { IncidentDatabaseSelector } from "./IncidentDatabaseSelector";
 
-export type DerivedChange = { analysis_id: string, database: IncidentDatabaseSelector | null, display: DerivedDisplayContext, change: ChangeEvent, inputs: Array<DiagnosticEvidenceRef>, };
+export type DerivedChange<Identity> = { analysis_id: string, database: IncidentDatabaseSelector | null, display: DerivedDisplayContext, change: ChangeEvent<Identity>, inputs: Array<DiagnosticEvidenceRef>, };

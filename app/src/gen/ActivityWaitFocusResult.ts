@@ -4,4 +4,4 @@ import type { FocusSourceState } from "./FocusSourceState";
 import type { PageWaitRelation } from "./PageWaitRelation";
 import type { PageWaitRequestState } from "./PageWaitRequestState";
 
-export type ActivityWaitFocusResult = { focus: ActivityWaitFocus, observed_from: string, observed_until: string, source: FocusSourceState, request: PageWaitRequestState, wait: PageWaitRelation, };
+export type ActivityWaitFocusResult<Row> = { focus: ActivityWaitFocus<Row>, observed_from: string, observed_until: string, source: FocusSourceState, request: PageWaitRequestState, wait: PageWaitRelation, };

@@ -2,6 +2,5 @@
 import type { ActivityClient } from "./ActivityClient";
 import type { ActivitySessionContext } from "./ActivitySessionContext";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
-import type { SessionNativeContext } from "./SessionNativeContext";
 
-export type DerivedCaller = { client: ActivityClient | null, session_context: ActivitySessionContext<SessionNativeContext> | null, evidence: DiagnosticEvidenceRef, };
+export type DerivedCaller<Session> = { client: ActivityClient | null, session_context: ActivitySessionContext<Session> | null, evidence: DiagnosticEvidenceRef, };

@@ -2,4 +2,4 @@
 import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { ObservedWaitResource } from "./ObservedWaitResource";
 
-export type ActivityWaitFocus = { participant: ActivityRequestFocus, resource: ObservedWaitResource, };
+export type ActivityWaitFocus<Row> = { participant: ActivityRequestFocus<Row>, resource: ObservedWaitResource, };

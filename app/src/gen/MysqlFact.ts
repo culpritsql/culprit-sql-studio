@@ -5,16 +5,17 @@ import type { MariadbGaleraPoint } from "./MariadbGaleraPoint";
 import type { MetadataLockContextDescription } from "./MetadataLockContextDescription";
 import type { MysqlCurrentRequestWorkObservation } from "./MysqlCurrentRequestWorkObservation";
 import type { MysqlErrorLogObservation } from "./MysqlErrorLogObservation";
-import type { MysqlErrorLogSnapshot } from "./MysqlErrorLogSnapshot";
 import type { MysqlEventsMetadata } from "./MysqlEventsMetadata";
-import type { MysqlEventsSnapshot } from "./MysqlEventsSnapshot";
 import type { MysqlGroupReplicationMetadata } from "./MysqlGroupReplicationMetadata";
 import type { MysqlGroupReplicationPoint } from "./MysqlGroupReplicationPoint";
 import type { MysqlScheduledEvent } from "./MysqlScheduledEvent";
+import type { NativeFailureBatch } from "./NativeFailureBatch";
+import type { RecordedRead } from "./RecordedRead";
+import type { SchedulerSnapshot } from "./SchedulerSnapshot";
 import type { SessionMemoryObservation } from "./SessionMemoryObservation";
 import type { SessionMemorySnapshot } from "./SessionMemorySnapshot";
 
 /**
  * Closed catalog of MySQL and MariaDB facts across live scans, captures, and warehouse storage.
  */
-export type MysqlFact<Row, Receipt, Focus> = { "kind": "cluster-health", "data": ClusterHealth } | { "kind": "session-memory-snapshot", "data": SessionMemorySnapshot } | { "kind": "group-replication", "data": Receipt } | { "kind": "galera", "data": Receipt } | { "kind": "scheduled-events", "data": { snapshot: MysqlEventsSnapshot<Row>, read_complete: boolean, } } | { "kind": "error-log", "data": MysqlErrorLogSnapshot } | { "kind": "mysql-error-log", "data": MysqlErrorLogObservation } | { "kind": "mysql-scheduled-event", "data": MysqlScheduledEvent } | { "kind": "mysql-group-replication", "data": MysqlGroupReplicationPoint } | { "kind": "mariadb-galera", "data": MariadbGaleraPoint } | { "kind": "session-memory", "data": SessionMemoryObservation } | { "kind": "current-request-work", "data": MysqlCurrentRequestWorkObservation } | { "kind": "mysql-events-scope", "data": { metadata: MysqlEventsMetadata, } } | { "kind": "group-replication-scope", "data": { metadata: MysqlGroupReplicationMetadata, } } | { "kind": "galera-scope", "data": { metadata: MariadbGaleraMetadata, } } | { "kind": "metadata-lock-context-scope", "data": MetadataLockContextDescription<Focus> };
+export type MysqlFact<Row, Read, Focus> = { "kind": "cluster-health", "data": ClusterHealth } | { "kind": "session-memory-snapshot", "data": SessionMemorySnapshot } | { "kind": "group-replication", "data": RecordedRead<Read> } | { "kind": "galera", "data": RecordedRead<Read> } | { "kind": "scheduled-events", "data": { snapshot: SchedulerSnapshot<MysqlEventsMetadata, Row>, read_complete: boolean, } } | { "kind": "error-log", "data": NativeFailureBatch<MysqlErrorLogObservation> } | { "kind": "mysql-error-log", "data": MysqlErrorLogObservation } | { "kind": "mysql-scheduled-event", "data": MysqlScheduledEvent } | { "kind": "mysql-group-replication", "data": MysqlGroupReplicationPoint } | { "kind": "mariadb-galera", "data": MariadbGaleraPoint } | { "kind": "session-memory", "data": SessionMemoryObservation } | { "kind": "current-request-work", "data": MysqlCurrentRequestWorkObservation } | { "kind": "mysql-events-scope", "data": { metadata: MysqlEventsMetadata, } } | { "kind": "group-replication-scope", "data": { metadata: MysqlGroupReplicationMetadata, } } | { "kind": "galera-scope", "data": { metadata: MariadbGaleraMetadata, } } | { "kind": "metadata-lock-context-scope", "data": MetadataLockContextDescription<Focus> };

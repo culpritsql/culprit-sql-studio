@@ -2,4 +2,4 @@
 import type { BuiltinRecipeSafety } from "./BuiltinRecipeSafety";
 import type { RecipeCostReceipt } from "./RecipeCostReceipt";
 
-export type RecipeAdmission = "unqualified" | { "builtin-safety": BuiltinRecipeSafety } | { "measured": RecipeCostReceipt };
+export type RecipeAdmission<S, Scope, Work> = "unqualified" | { "builtin-safety": BuiltinRecipeSafety<S> } | { "measured": RecipeCostReceipt<S, Scope, Work> };

@@ -3,8 +3,8 @@ import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { TransactionMetadataWait } from "./TransactionMetadataWait";
 
-export type TransactionMetadataContinuation = { 
+export type TransactionMetadataContinuation<Row> = { 
 /**
  * Exact first selected native point. Its body is authenticated separately before a new native admission.
  */
-previous: DiagnosticEvidenceRef, request: ActivityRequestFocus, mechanism: TransactionMetadataWait, };
+previous: DiagnosticEvidenceRef, request: ActivityRequestFocus<Row>, mechanism: TransactionMetadataWait, };

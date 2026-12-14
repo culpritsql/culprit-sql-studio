@@ -7,7 +7,7 @@ import type { DerivedContextIssue } from "./DerivedContextIssue";
 import type { DerivedInputReference } from "./DerivedInputReference";
 import type { PublishedResourceWindow } from "./PublishedResourceWindow";
 
-export type CollectedWindowSection = { analysis_id: string, scope_id: string, 
+export type CollectedWindowSection<Workload, Finding, Identity> = { analysis_id: string, scope_id: string, 
 /**
  * Original namespace/member generation is known. This grants no current/native read authority.
  */
@@ -15,8 +15,8 @@ native_scope_qualified: boolean, population: CollectedQueryPopulation,
 /**
  * Whole native intervals; an edge is never prorated to the requested time.
  */
-observed: PublishedResourceWindow, inputs: Array<CollectedWindowInput>, catalog_inputs: Array<DerivedInputReference>, context_issues: Array<DerivedContextIssue>, analysis: CollectedQueryAnalysisResult, 
+observed: PublishedResourceWindow, inputs: Array<CollectedWindowInput>, catalog_inputs: Array<DerivedInputReference>, context_issues: Array<DerivedContextIssue>, analysis: CollectedQueryAnalysisResult<Workload, Finding>, 
 /**
  * Whole, compatible native periods use the same original statistics and existing change rules.
  */
-comparison: CollectedWindowComparison, };
+comparison: CollectedWindowComparison<Identity>, };
