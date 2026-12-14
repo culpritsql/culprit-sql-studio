@@ -18,6 +18,7 @@ use culprit_model::{
     Capability, Coverage, Environment, ResolvedEngine, Result, SnapshotBaseFields, UtcInstant,
     snapshot_options::SnapshotOptions,
 };
+use culprit_protocol::CollectionStop;
 use std::time::Instant;
 
 pub struct ScanRequest<'a> {
@@ -85,8 +86,20 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
         session::finish(&mut client, Ok(server)).await
     }
 
+    /// Return the connection to the statistics pool only after the history read settles.
     pub async fn resources(&self) -> Result<ResourcePart> {
-        resources::collect(self.sessions, &self.probe).await
+        if !self.probe.is_azure_sql_database() {
+            return Ok(ResourcePart::default());
+        }
+        let mut io = self.sessions.resource_history();
+        let result = resources::snapshot_from(&mut io).await;
+        if result
+            .as_ref()
+            .is_err_and(|error| CollectionStop::from_error(error) == CollectionStop::CancellationUnconfirmed)
+        {
+            return Err(CollectionStop::CancellationUnconfirmed.error());
+        }
+        Ok(resources::resource_part(result, self.probe.can_read_dmvs(), &self.probe.grant_hint()))
     }
 
     pub async fn finish(
