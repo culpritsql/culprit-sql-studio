@@ -18,8 +18,8 @@ use culprit_mssql_provider::{
     },
 };
 use culprit_protocol::{
-    ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef,
-    NativeReadContext, SourceShutdown, TelemetryStream,
+    ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionSubject, CollectionTarget,
+    DiagnosticEvidenceRef, NativeReadContext, SourceShutdown, TelemetryStream,
 };
 
 const ID: &str = "11111111-2222-3333-4444-555555555555";
