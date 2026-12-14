@@ -93,15 +93,15 @@ native_analyses!(
         ConfiguredLogRates(ConfiguredLogRateReport) => &[Dataset::Operational];
             configured_log_rates(All, configured_rates),
         Cdc(CdcReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::Cdc))];
-            cdc(All, |rows| crate::telemetry::cdc_from_original(rows.source, rows.observations.iter().copied(), rows.read_complete)),
+            cdc(All, |rows: OperationalRows<'_>| crate::telemetry::cdc_from_original(rows.source, rows.observations.iter().copied(), rows.read_complete)),
         ChangeFeed(ChangeFeedReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::ChangeFeed))];
-            change_feed(All, |rows| crate::telemetry::change_feed_from_original(rows.source, rows.observations.iter().copied(), rows.read_complete)),
+            change_feed(All, |rows: OperationalRows<'_>| crate::telemetry::change_feed_from_original(rows.source, rows.observations.iter().copied(), rows.read_complete)),
         ColumnstoreRowgroups(ColumnstoreRowgroupReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::ColumnstoreRowgroups))];
             columnstore_rowgroups(Sole, crate::analysis::columnstore_rowgroups::explain),
         FullTextPopulations(FullTextPopulationReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::FullTextPopulations))];
-            full_text_populations(Sole, |rows| crate::telemetry::full_text_populations_from_original(rows.source, rows.observations, rows.read_complete)),
+            full_text_populations(Sole, |rows: OperationalRows<'_>| crate::telemetry::full_text_populations_from_original(rows.source, rows.observations, rows.read_complete)),
         TableMemory(TableMemoryReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::TableMemory))];
-            table_memory(Sole, |rows| crate::telemetry::table_memory_from_original(rows.source, rows.observations, rows.read_complete)),
+            table_memory(Sole, |rows: OperationalRows<'_>| crate::telemetry::table_memory_from_original(rows.source, rows.observations, rows.read_complete)),
         BackupHistory(BackupHistoryReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory))];
             backup_history(Sole, crate::analysis::backup_history::explain),
         RequestMemory(MemoryParticipantsReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory))],
