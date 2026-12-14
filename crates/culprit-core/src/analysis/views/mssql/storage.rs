@@ -25,7 +25,7 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<StorageReport>
     if !read.is_valid() {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    explain(&StorageRead::from_source(&read.description, read.observations.clone(), read.read_complete)?)
+    explain(&StorageRead::from_borrowed(&read.description, &read.observations, read.read_complete)?)
 }
 
 pub fn explain(read: &StorageRead) -> Result<StorageReport> {
