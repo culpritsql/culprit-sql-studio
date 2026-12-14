@@ -178,7 +178,7 @@ fn a_reopened_warning_must_match_the_step_count_in_its_original_evidence() {
         panic!("missing early warning")
     };
     assert_eq!(
-        incident.title().render(),
+        incident.native().title().render(),
         "From the allocation high-water mark for public.invoice_id, only 1 step remains before the effective sequence limit."
     );
     let (_, other_row) =
@@ -198,7 +198,7 @@ fn a_reopened_warning_must_match_the_step_count_in_its_original_evidence() {
         panic!("missing early warning")
     };
     assert_eq!(
-        incident.title().render(),
+        incident.native().title().render(),
         "At the captured increment, only 9 steps remain from the next AUTO_INCREMENT value for app.invoice.id to the column limit."
     );
 }

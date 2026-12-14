@@ -69,6 +69,7 @@ where
 /// the original read, even if a warehouse delivered the rows out of order.
 pub struct RecordedActivity<'a, Source, Point> {
     source: &'a Source,
+    capture: &'a DiagnosticCaptureRef,
     points: ReferencedRows<'a, Point>,
 }
 
@@ -91,7 +92,7 @@ impl<'a, Source: ActivityFocusSource, Point> RecordedActivity<'a, Source, Point>
         if points.entries().len() != original.records().len() {
             return Err(locate_error!(invalid()));
         }
-        Ok(Self { source, points })
+        Ok(Self { source, capture: original.original(), points })
     }
 
     pub fn source(&self) -> &'a Source {
@@ -119,7 +120,15 @@ where
     Source::Record: From<RequestPoint<N, L>>,
 {
     pub fn frame(&self) -> Result<ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>> {
-        ActivityFrameEvidence::new(self.source, &self.rows(), self.is_read_complete())
+        if !self.is_read_complete() {
+            return ActivityFrameEvidence::new(self.source, &self.rows(), false);
+        }
+        // A complete read may prove absence. Bind even an empty roster to its original receipt.
+        ActivityFrameEvidence::from_capture(
+            self.source,
+            self.capture,
+            self.points.entries().iter().map(|(row, receipt)| (receipt, *row)),
+        )
     }
 
     /// A frame-wide generation refusal also applies to an individually cited

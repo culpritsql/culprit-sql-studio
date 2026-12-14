@@ -69,18 +69,11 @@ impl explanations::IncidentExplanations<'_> {
                     return Err(locate_error!(invalid()));
                 }
             } else {
-                let rows = queries::activity_rows(original)?;
-                let references = (0..rows.len())
-                    .map(|index| culprit_evidence::original_projection::references::reference_at(original, index))
-                    .collect::<Result<Vec<_>>>()?;
-                if !original.is_read_complete() {
+                let activity = crate::retained_synthesis::activity::recorded(original)?;
+                if !activity.is_read_complete() {
                     return Err(locate_error!(invalid()));
                 }
-                let frame = super::ActivityFrameEvidence::from_capture(
-                    original.source(),
-                    original.original(),
-                    references.iter().zip(rows.iter().map(|row| row.observation)),
-                )?;
+                let frame = activity.frame()?;
                 if !episode.accepts_activity_recovery(proof, &frame) {
                     return Err(locate_error!(invalid()));
                 }
