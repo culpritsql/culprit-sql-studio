@@ -1,8 +1,8 @@
 //! Episode lifecycle, evidence joins and the questions eligible for a later observation.
 use super::{
     ActivityCondition, ActivityRequestFocus, ActivityWaitFocus, CollectionTarget, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ObservationBounds,
-    PageWaitWriterFocus, Result, SourceReadStages, SourceState, invalid,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, PageWaitWriterFocus, Result,
+    SourceReadStages, SourceState, invalid,
 };
 use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDiagnosticReport;
@@ -114,13 +114,7 @@ impl DiagnosticEpisode {
                 if *key == focus.participant().original.key
                     && statement_identity.as_ref() == Some(&focus.participant().statement_identity)
                     && *resource == focus.resource)
-            && self.scope.source == focus.participant().source
-            && self.scope.native_epoch.as_deref() == Some(focus.participant().epoch.as_str())
-            && self.scope.partition == focus.participant().partition
-            && self.scope.target.same_resource(&focus.participant().target)
-            && self.first.source_scope_id == focus.participant().parent.source_scope_id
-            && ObservationBounds::new(&self.first_seen_at, &self.last_seen_at)
-                .is_some_and(|bounds| bounds.contains(&focus.participant().original_observed_at))
+            && self.history().matches_request_source(focus.participant())
     }
     pub fn matches_focus(&self, focus: &DiagnosticFocus) -> bool {
         match focus {
@@ -178,13 +172,7 @@ impl DiagnosticEpisode {
     pub(in crate::telemetry) fn matches_recorded_request_origin(&self, focus: &ActivityRequestFocus) -> bool {
         focus.is_valid()
             && self.signal.activity_key() == Some(&focus.original.key)
-            && self.scope.source == focus.source
-            && self.scope.native_epoch.as_deref() == Some(focus.epoch.as_str())
-            && self.scope.partition == focus.partition
-            && self.scope.target.same_resource(&focus.target)
-            && self.first.source_scope_id == focus.parent.source_scope_id
-            && ObservationBounds::new(&self.first_seen_at, &self.last_seen_at)
-                .is_some_and(|bounds| bounds.contains(&focus.original_observed_at))
+            && self.history().matches_request_source(focus)
     }
     pub fn retained_in_checkpoint(&self) -> bool {
         let owed = self.has_owed_question();

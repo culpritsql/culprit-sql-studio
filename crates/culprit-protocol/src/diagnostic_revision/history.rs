@@ -1,6 +1,9 @@
 //! The original evidence and its native clock survive acquisition, journal writes and reopened revisions.
 use super::{DiagnosticRevision, RevisionEpisode, RevisionEvent};
-use crate::{DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, diagnostic_scope::DiagnosticScope};
+use crate::{
+    DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, activity::ActivityRequestFocus,
+    diagnostic_scope::DiagnosticScope,
+};
 use crate::{
     NativeRecordIdentity, capture_digest,
     diagnostic_scope::DiagnosticSource,
@@ -75,6 +78,27 @@ impl<Source: DiagnosticSource, Signal: Serialize> EpisodeHistory<'_, Source, Sig
 }
 
 impl<Source, Signal> EpisodeHistory<'_, Source, Signal> {
+    /// The caller checks the participant and authenticates the original row separately.
+    /// A later revision may have displaced an intermediate observation from the header.
+    pub fn matches_request_source<Row>(&self, focus: &ActivityRequestFocus<Row>) -> bool {
+        self.scope.source == focus.source
+            && self.scope.native_epoch.as_deref() == Some(focus.epoch.as_str())
+            && self.scope.partition == focus.partition
+            && self.scope.target.same_resource(&focus.target)
+            && self.first.source_scope_id == focus.parent.source_scope_id
+            && self.matches_activity_receipt(&focus.parent, &focus.original_observed_at)
+    }
+
+    fn matches_activity_receipt(&self, parent: &DiagnosticEvidenceRef, observed_at: &str) -> bool {
+        let Ok(at) = culprit_model::parse_utc_instant(observed_at) else { return false };
+        let first = self.first_seen_at.datetime();
+        let last = self.last_seen_at.datetime();
+        (first..=last).contains(&at)
+            && (self.first.capture != parent.capture || self.first == parent && at == first)
+            && (self.latest.capture != parent.capture || self.latest == parent && at == last)
+            && self.peak.is_none_or(|peak| peak.capture != parent.capture || peak == parent)
+    }
+
     pub fn is_single_point(&self, evidence: &DiagnosticEvidenceRef, at: &str) -> bool {
         self.first == evidence
             && self.latest == evidence
