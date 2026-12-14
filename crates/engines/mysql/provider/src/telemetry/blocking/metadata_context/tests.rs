@@ -57,15 +57,15 @@ async fn deep_both_flavor_frame_pays_thirty_seven_phases_and_never_invents_a_pen
         let observed = observe_blocking(&mut reader).await.unwrap();
         assert_eq!(reader.query_count(), 37);
         assert_eq!(reader.io.queries.len(), 17);
-        assert_eq!(observed.activity.rows.len(), 3);
+        assert_eq!(observed.frame.rows.len(), 3);
         assert_eq!(observed.closure.max_participants, request.budget.max_snapshot_rows);
         assert_eq!(
-            observed.activity.snapshot.coverage.source,
+            observed.frame.snapshot.coverage.source,
             culprit_mysql_knowledge::source_question::MYSQL_METADATA_LOCK_CONTEXT_SOURCE
         );
-        assert_eq!(observed.activity.snapshot.epoch.as_deref(), observed.activity.context.partition.native_epoch());
-        assert!(!observed.activity.snapshot.coverage.complete_scope);
-        let root = observed.activity.rows.iter().find(|actor| actor.key.session.id == "1").unwrap();
+        assert_eq!(observed.frame.snapshot.epoch.as_deref(), observed.frame.context.partition.native_epoch());
+        assert!(!observed.frame.snapshot.coverage.complete_scope);
+        let root = observed.frame.rows.iter().find(|actor| actor.key.session.id == "1").unwrap();
         assert!(
             root.statement.is_available(),
             "the narrower cohort SQL cap cannot erase the independently retained root payload"
@@ -93,8 +93,8 @@ async fn unknown_event_changed_ticket_ended_request_prefix_and_conversion_preser
         let mut reader = reader(&request, "8.4.6");
         damage_custody_fixture(&mut reader, defect);
         let observed = observe_blocking(&mut reader).await.unwrap();
-        assert!(observed.activity.context.has_qualified_local_owner(), "{defect}");
-        assert!(!observed.activity.rows.is_empty(), "{defect} still carries the admitted context");
+        assert!(observed.frame.context.has_qualified_local_owner(), "{defect}");
+        assert!(!observed.frame.rows.is_empty(), "{defect} still carries the admitted context");
         assert_eq!(reader.query_count(), 37);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
@@ -170,7 +170,7 @@ async fn a_completed_or_idle_native_event_cannot_donate_previous_sql_even_if_a_t
         );
     }
     let result = observe_blocking(&mut reader).await.unwrap();
-    let holder = result.activity.rows.iter().find(|actor| actor.key.session.id == "2").unwrap();
+    let holder = result.frame.rows.iter().find(|actor| actor.key.session.id == "2").unwrap();
     assert!(holder.idle && holder.key.request.is_none() && holder.statement_identity.is_none());
     assert!(!holder.statement.is_available());
     assert_eq!(reader.query_count(), 37);
@@ -227,7 +227,7 @@ pub async fn acquire_blocking_fixture(
     if let Some(defect) = defect {
         damage_custody_fixture(&mut reader, defect);
     }
-    let frame = observe_blocking(&mut reader).await?;
+    let capture = observe_blocking(&mut reader).await?;
     assert!(reader.verify().await.unwrap());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     Ok((request.original, frame))

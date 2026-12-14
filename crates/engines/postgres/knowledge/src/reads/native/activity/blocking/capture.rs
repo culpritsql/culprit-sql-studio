@@ -150,7 +150,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
             max_depth: MAX_BLOCKING_DEPTH,
             max_participants: budget.max_snapshot_rows,
         },
-        maintenance: maintenance_progress,
+        detail: maintenance_progress,
     })
 }
 pub fn pid(value: &str) -> Result<u32> {
