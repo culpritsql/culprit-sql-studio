@@ -12,7 +12,7 @@ use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 use crate::telemetry::RecordedOperationalRead;
 use culprit_model::resources::OperationalCounterKind;
 use culprit_model::workload::LoggedFailure;
-use culprit_model::{FileKind, resources::FileScope};
+use culprit_model::{FileKind, MeasurementScope, resources::FileScope};
 use culprit_mysql_knowledge::galera::ClusterHealth;
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_sqlite_knowledge::file::SqliteFileHealth;
@@ -157,7 +157,6 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
 #[test]
 fn replacing_a_snapshot_entry_collapses_duplicates_without_touching_other_observations() {
     use super::sqlite::{file_health, set_file_health};
-    use culprit_model::MeasurementScope;
 
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
