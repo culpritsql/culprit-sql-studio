@@ -2,7 +2,7 @@
 //! must prove that every required prior observation already exists.
 use std::marker::PhantomData;
 
-use super::{ObservationOrdinal, ReadEpisode, ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
+use super::{ObservationOrdinal, ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
 use crate::{DiagnosticLifecycle, diagnostic_revision::RevisionEpisode, invalid_page};
 use culprit_model::Result;
 use serde::{Deserialize, Serialize};

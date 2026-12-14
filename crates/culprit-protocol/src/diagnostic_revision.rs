@@ -12,7 +12,7 @@ pub use focus::{FocusIntent, FocusPlan, FocusedCheckpoint};
 mod baseline;
 pub use baseline::ObservationBatch;
 mod receipts;
-pub use receipts::RevisionEvidence;
+pub use receipts::{DiagnosticReferences, RevisionEvidence};
 mod number;
 pub use number::EpisodeRevision;
 mod investigations;
@@ -63,16 +63,17 @@ pub trait RevisionEpisode: crate::CheckpointEpisode + PartialEq + Serialize + Si
     type Source: crate::diagnostic_scope::DiagnosticSource;
     type Signal: RevisionSignal;
     type Report: RevisionReport<Self::Signal>;
-    type Stages;
+    type Focus: crate::source_read::ReadFocus<Self::Answer, Episode = Self>;
+    type Answer: crate::source_read::ReadAnswer;
 
     fn history(&self) -> &HistoryOf<Self>;
     fn history_mut(&mut self) -> &mut HistoryOf<Self>;
     fn accepts_read_transition(&self, next: &Self) -> bool;
-    fn visit_originals<'a>(
-        &'a self,
-        event: Option<&'a DiagnosticInvestigationEvent<Self::Intent>>,
-        evidence: &mut RevisionEvidence<'a>,
-    ) -> Result<()>;
+    fn has_reusable_context(&self, focus: &Self::Focus) -> bool;
+
+    fn read_stages(&self) -> &crate::source_read::SourceReadStages<Self::Focus, Self::Answer> {
+        &self.history().source_reads
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -122,7 +123,7 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
             return Err(DeliveryProblem::Integrity.error());
         }
         let mut walk = RevisionEvidence::from_inputs(&self.inputs)?;
-        self.episode.visit_originals(self.investigation.as_deref(), &mut walk)?;
+        walk.visit_episode(&self.episode, self.investigation.as_deref())?;
         walk.verified_links()
     }
 
@@ -194,7 +195,7 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
             next.history_mut().revision = number;
         }
         let mut walk = RevisionEvidence::default();
-        next.visit_originals(investigation.as_deref(), &mut walk)
+        walk.visit_episode(&next, investigation.as_deref())
             .map_err(|_| culprit_model::locate_error!(invalid_page()))?;
         // Supplemental parent and shared-owner receipts follow the episode inputs in the
         // existing digest order. Admit them before signing, under the same uniqueness and count limits.

@@ -1,6 +1,6 @@
 //! Primary analysis and finite source reads can owe work independently. Native signal bindings
 //! select the question, while recovery and revision rules apply to every eligible read.
-use super::{ObservationOrdinal, ReadEpisode, ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
+use super::{ObservationOrdinal, ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
 use crate::{
     DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
     diagnostic_revision::{ReportOrigin, RevisionEpisode},

@@ -62,10 +62,10 @@ pub type HistoryOf<E> = EpisodeHistory<
     <E as RevisionEpisode>::Source,
     <E as RevisionEpisode>::Signal,
     <E as RevisionEpisode>::Report,
-    <E as RevisionEpisode>::Stages,
+    crate::source_read::SourceReadStages<<E as RevisionEpisode>::Focus, <E as RevisionEpisode>::Answer>,
 >;
 
-pub trait RevisionSignal: PartialEq + Serialize {
+pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
     fn is_capture_point(&self) -> bool;
     fn key(&self) -> culprit_model::Result<String>;
 }
@@ -77,7 +77,7 @@ pub enum ReportOrigin {
     Analysis,
 }
 
-pub trait RevisionReport<Signal>: PartialEq {
+pub trait RevisionReport<Signal>: PartialEq + super::DiagnosticReferences {
     fn evidence(&self) -> &DiagnosticEvidenceRef;
     fn origin_for(&self, signal: &Signal) -> Option<ReportOrigin>;
 }
