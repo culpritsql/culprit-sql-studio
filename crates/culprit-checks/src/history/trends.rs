@@ -8,7 +8,7 @@
 //! had counted with them. Such a step's total is unknown: it holds only what the statements Culprit tracks grew by, and
 //! says so, rather than everything since the last reset in one bucket.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use super::{HistoryReader, HistoryWindow};
 use culprit_model::{
@@ -17,7 +17,7 @@ use culprit_model::{
     period::epoch,
     plan::PortablePlan,
     resources::CountBaseline,
-    workload::{PER_DAY_MIN_HOURS, QueryStat, QueryTrend, Timeline, TimelineSource, Workload},
+    workload::{PER_DAY_MIN_HOURS, QueryTrend, Timeline, TimelineSource, Workload},
 };
 use serde::{Deserialize, Serialize};
 
@@ -168,6 +168,13 @@ fn short_object(name: &str) -> String {
     name.rsplit('.').next().unwrap_or(name).trim_matches(|c| matches!(c, '[' | ']' | '"' | '`')).to_string()
 }
 
+/// Only ID-addressable statements can cross scans. The full workload still
+/// contributes to database totals and any native row-bound measurements.
+fn identified_positions<P, C, V, W>(workload: &Workload<P, C, V, W>) -> impl Iterator<Item = usize> {
+    let positions = workload.query_positions();
+    workload.queries.iter().filter_map(move |query| positions.position(&query.id))
+}
+
 impl Counters {
     pub fn scan_reference(&self) -> culprit_model::ScanReference {
         self.reference
@@ -237,7 +244,12 @@ impl Counters {
             database: database.into(),
             total_time_ms: workload.total_time_ms,
             total_executions: workload.total_executions,
-            queries: workload.queries.iter().map(|q| (q.id.clone(), [q.total_time_ms, q.executions])).collect(),
+            queries: identified_positions(workload)
+                .map(|position| {
+                    let query = &workload.queries[position];
+                    (query.id.clone(), [query.total_time_ms, query.executions])
+                })
+                .collect(),
             meta: BTreeMap::new(),
             evictions: workload.eviction_rounds,
         }
@@ -249,10 +261,9 @@ impl Counters {
         workload: &Workload<P, C, V, W>,
         mark: impl Fn(&P) -> (String, PlanHotspot),
     ) -> Self {
-        self.meta = workload
-            .queries
-            .iter()
-            .map(|q| {
+        self.meta = identified_positions(workload)
+            .map(|position| {
+                let q = &workload.queries[position];
                 let (shape, hot) = q.plan.as_ref().map(&mark).unzip();
                 let meta = QueryMeta {
                     text: q.text.chars().take(300).collect(),
@@ -419,18 +430,21 @@ fn timeline_from_scans<P, C, V, W>(
         points.iter().map(|(_, c)| c.baseline_reference(culprit_model::BaselinePurpose::WorkloadTrend)),
     );
 
-    let mut tracked: Vec<&QueryStat<P, C, V, W>> = workload.queries.iter().collect();
-    tracked.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
+    let mut tracked: Vec<usize> = identified_positions(workload).collect();
+    let rows = &workload.queries;
+    tracked.sort_by(|&a, &b| rows[b].total_time_ms.total_cmp(&rows[a].total_time_ms));
     let mut rest = tracked.split_off(TREND_QUERIES.min(tracked.len()));
     // What each grew by since the oldest scan: all of it for an entry that scan didn't have.
     let oldest = points[0].1;
-    let grown = |q: &QueryStat<P, C, V, W>| q.total_time_ms - oldest.queries.get(&q.id).map_or(0.0, |v| v[0]);
+    let grown = |&position: &usize| {
+        let q = &rows[position];
+        q.total_time_ms - oldest.queries.get(&q.id).map_or(0.0, |v| v[0])
+    };
     rest.sort_by(|a, b| grown(b).total_cmp(&grown(a)));
     tracked.extend(rest.into_iter().filter(|q| grown(q) > 0.0).take(RECENT_QUERIES));
-    let ids: Vec<String> = tracked.iter().map(|q| q.id.clone()).collect();
-    let first_seen: HashMap<&str, f64> =
-        tracked.iter().filter_map(|q| Some((q.id.as_str(), epoch(q.first_seen.as_deref()?)?))).collect();
 
+    let tracked: Vec<_> =
+        tracked.into_iter().map(|position| (position, rows[position].first_seen.as_deref().and_then(epoch))).collect();
     let following = points.iter().copied().skip(1).chain(std::iter::once((now, current)));
     let steps: Vec<Step> = points
         .iter()
@@ -438,8 +452,10 @@ fn timeline_from_scans<P, C, V, W>(
         .zip(following)
         .map(|((ta, a), (tb, b))| {
             let kind = step_kind(a, b);
-            let first = |id: &str| first_seen.get(id).copied();
-            let queries = ids.iter().map(|id| query_step(kind, ta, a, b, id, first(id))).collect();
+            let queries = tracked
+                .iter()
+                .map(|&(position, first)| query_step(kind, ta, a, b, &rows[position].id, first))
+                .collect();
             let (time_ms, executions) = match kind {
                 StepKind::Reset => (b.total_time_ms, b.total_executions),
                 StepKind::Growth => (b.total_time_ms - a.total_time_ms, b.total_executions - a.total_executions),
@@ -456,7 +472,7 @@ fn timeline_from_scans<P, C, V, W>(
 
     let span = now - steps[0].start;
     let min_width = (span / MAX_BUCKETS).max(MIN_BUCKET_SECONDS);
-    let merged = merge(steps, min_width, ids.len());
+    let merged = merge(steps, min_width, tracked.len());
 
     workload.timeline = Some(Timeline {
         source: TimelineSource::Scans,
@@ -466,13 +482,11 @@ fn timeline_from_scans<P, C, V, W>(
         executions: merged.iter().map(|s| Some(s.executions.round())).collect(),
         unknown: merged.iter().any(|s| s.unknown).then(|| merged.iter().map(|s| s.unknown).collect()),
     });
-    for (i, id) in ids.iter().enumerate() {
-        if let Some(q) = workload.queries.iter_mut().find(|q| &q.id == id) {
-            q.trend = Some(QueryTrend {
-                time_ms: merged.iter().map(|s| s.queries[i].map(|v| round(v[0]))).collect(),
-                executions: merged.iter().map(|s| s.queries[i].map(|v| v[1].round())).collect(),
-            });
-        }
+    for (i, (position, _)) in tracked.into_iter().enumerate() {
+        workload.queries[position].trend = Some(QueryTrend {
+            time_ms: merged.iter().map(|s| s.queries[i].map(|v| round(v[0]))).collect(),
+            executions: merged.iter().map(|s| s.queries[i].map(|v| v[1].round())).collect(),
+        });
     }
 }
 
@@ -535,8 +549,12 @@ fn last_seen_from_scans<P, C, V, W>(
     // Visit newest first, preserving the original order of scans with tied collection clocks.
     points.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut visited = std::collections::BTreeSet::new();
-    for q in workload.queries.iter_mut().filter(|q| q.last_seen.is_none()) {
-        q.last_seen = last_ran(points, current, &q.id, q.executions, &mut visited);
+    let positions: Vec<_> = identified_positions(workload).collect();
+    for position in positions {
+        let query = &mut workload.queries[position];
+        if query.last_seen.is_none() {
+            query.last_seen = last_ran(points, current, &query.id, query.executions, &mut visited);
+        }
     }
     if !visited.is_empty() {
         workload.history_inputs.retain(|r| r.purpose != culprit_model::BaselinePurpose::QueryActivity);
@@ -630,7 +648,8 @@ fn infer_window<P, C, V, W>(
                 && workload.kind() == Some(WorkloadKind::StatementStats) => {}
         _ => return,
     }
-    let start = if started_over(before, workload) { Some(scan.taken_at.clone()) } else { before.window_start.clone() };
+    let Some(restarted) = started_over(before, workload) else { return };
+    let start = if restarted { Some(scan.taken_at.clone()) } else { before.window_start.clone() };
     if let Some(start) = start
         && let (Some(s), Some(n)) = (epoch(&start), epoch(&current.taken_at))
         && n > s
@@ -649,22 +668,28 @@ fn infer_window<P, C, V, W>(
 
 /// Whether running totals started over between two scans: they shrank, and the statements both tracked counted less
 /// (an eviction shrinks the totals too, but the entries that stay keep counting).
-fn started_over<P, C, V, W>(before: &Workload<P, C, V, W>, after: &Workload<P, C, V, W>) -> bool {
+fn started_over<P, C, V, W>(before: &Workload<P, C, V, W>, after: &Workload<P, C, V, W>) -> Option<bool> {
     let shrank = after.total_executions < before.total_executions || after.total_time_ms < before.total_time_ms - 0.5;
     if !shrank {
-        return false;
+        return Some(false);
+    }
+    // Dropping ambiguous rows here can make the populations look disjoint and
+    // manufacture a reset. A shrinking population needs unambiguous membership.
+    let later = after.query_positions();
+    if !later.is_complete() || !before.query_positions().is_complete() {
+        return None;
     }
     let common: Vec<(f64, bool)> = before
         .queries
         .iter()
         .filter_map(|b| {
-            let a = after.queries.iter().find(|a| a.id == b.id)?;
+            let a = &after.queries[later.position(&b.id)?];
             Some((b.total_time_ms.max(1.0), a.executions < b.executions))
         })
         .collect();
     let weight: f64 = common.iter().map(|(w, _)| w).sum();
     let fell: f64 = common.iter().filter(|(_, fell)| *fell).map(|(w, _)| w).sum();
-    common.is_empty() || fell * 2.0 > weight
+    Some(common.is_empty() || fell * 2.0 > weight)
 }
 
 #[cfg(test)]

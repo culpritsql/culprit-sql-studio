@@ -36,9 +36,8 @@ impl<'a, P, C, V, W> RecordedStatements<'a, P, C, V, W> {
 
     /// Build the complete index only when a rule follows an ID-only reference.
     pub(crate) fn position(&self, id: &str) -> Option<usize> {
-        self.positions
-            .get_or_init(|| QueryPositions::new(self.queries().iter().map(|query| query.id.as_str())))
-            .position(id)
+        let workload = self.workload?;
+        self.positions.get_or_init(|| workload.query_positions()).position(id)
     }
 
     pub(crate) fn query(&self, id: &str) -> Option<&'a QueryStat<P, C, V, W>> {

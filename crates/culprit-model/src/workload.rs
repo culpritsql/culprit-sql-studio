@@ -681,6 +681,11 @@ impl<P, C, V, W> Workload<P, C, V, W> {
         (time_ms / self.total_time_ms).clamp(0.0, 1.0)
     }
 
+    /// Index the whole workload before linking any filtered set of observations.
+    pub fn query_positions(&self) -> QueryPositions<'_> {
+        QueryPositions::new(self.queries.iter().map(|query| query.id.as_str()))
+    }
+
     pub fn query(&self, id: &str) -> Option<&QueryStat<P, C, V, W>> {
         select_query(&self.queries, id, |query| &query.id).unique()
     }
