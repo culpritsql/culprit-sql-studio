@@ -1106,7 +1106,7 @@ async fn reordered_activity_incidents_keep_the_actor_statement_and_caller_on_the
             })
         );
         assert_eq!(query.sql, observation.statement);
-        assert_eq!(query.evidence, [receipt.clone()]);
+        assert_eq!(query.evidence.as_slice(), std::slice::from_ref(&receipt));
         let caller = query.caller.unwrap();
         assert_eq!(caller.evidence, receipt);
         assert_eq!(caller.session_context, observation.session_context);

@@ -5,10 +5,6 @@ mod group_replication;
 mod mariadb_thread_pool;
 mod metadata_lock_context;
 mod replication_original;
-#[cfg(test)]
-mod session_memory {
-    mod tests;
-}
 
 pub use galera::{galera_context, galera_point_fits_source};
 pub use group_replication::{group_point_fits_source, group_replication_context};
@@ -45,4 +41,9 @@ impl CollectionDescription {
             _ => false,
         })
     }
+}
+
+#[cfg(test)]
+mod session_memory {
+    mod tests;
 }

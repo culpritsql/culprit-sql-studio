@@ -5,13 +5,13 @@ use culprit_model::{Capability, CheckId};
 use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
 use std::cell::RefCell;
 
-fn describe(id: &&str) -> CheckInfo {
+fn describe(id: &str) -> CheckInfo {
     CheckInfo {
-        id: CheckId::parse(*id).unwrap(),
-        title: (*id).into(),
+        id: CheckId::parse(id).unwrap(),
+        title: id.into(),
         category: Category::Queries,
-        engines: if *id == "elsewhere" { vec![POSTGRES] } else { vec![MSSQL] },
-        requires: if *id == "locked" { vec![Capability::TableStats] } else { vec![] },
+        engines: if id == "elsewhere" { vec![POSTGRES] } else { vec![MSSQL] },
+        requires: if id == "locked" { vec![Capability::TableStats] } else { vec![] },
         description: String::new(),
     }
 }

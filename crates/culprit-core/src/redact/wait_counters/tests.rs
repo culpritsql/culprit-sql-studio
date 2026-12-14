@@ -184,7 +184,7 @@ fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
     crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let read = shared.pressure.as_ref().unwrap().native.wait_counters.as_ref().unwrap();
-    assert!(crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::MSSQL).is_some());
+    assert!(crate::telemetry::checked_wait_counters(read, &culprit_portable_roster::engine_ids::MSSQL).is_some());
     assert!(shared.sources.iter().any(|source| *source.source == *read.sources[0].source));
     let encoded = serde_json::to_string(&shared).unwrap();
     assert!(!encoded.contains("private-host-canary"));
