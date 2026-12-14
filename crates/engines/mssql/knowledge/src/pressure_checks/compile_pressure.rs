@@ -5,32 +5,30 @@ use culprit_model::finding::{Category, Confidence, FindingRole, SubjectKind};
 use culprit_model::resources::signal_id;
 use culprit_model::workload::RATE_MIN_HOURS;
 use culprit_model::{CheckId, Fix, Platform, Result, Severity, Unit, format, key, t};
+use std::sync::LazyLock;
 
-pub struct CompilePressureDiagnosis(CheckDecl);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        super::declaration(CheckId::parse("compile-pressure").expect("declared check ID"), Category::Configuration);
+    declaration.refine_role = Some(FindingRole::CompilePressure);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        scan.base()
+            .fields()
+            .pressure
+            .as_ref()
+            .and_then(|pressure| pressure.signal(&culprit_model::MetricKey::from_static(signal_id::COMPILES_PER_BATCH)))
+            .is_some()
+    })];
+    declaration
+});
 
-impl CompilePressureDiagnosis {
-    pub fn new(id: CheckId) -> Self {
-        let mut declaration = super::declaration(id, Category::Configuration);
-        declaration.refine_role = Some(FindingRole::CompilePressure);
-        declaration.requires = &[Requirement::Observed(|scan| {
-            scan.base()
-                .fields()
-                .pressure
-                .as_ref()
-                .and_then(|pressure| {
-                    pressure.signal(&culprit_model::MetricKey::from_static(signal_id::COMPILES_PER_BATCH))
-                })
-                .is_some()
-        })];
-        Self(declaration)
-    }
-}
+pub struct CompilePressureDiagnosis;
 
 impl Diagnosis for CompilePressureDiagnosis {
     type Case<'s> = CompileContext;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.0
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<CompileContext>>> {

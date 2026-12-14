@@ -3,24 +3,16 @@
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, t};
+use culprit_model::finding::CheckInfo;
+use culprit_model::t;
 use culprit_postgres_knowledge::checkpoint_pressure::CheckpointPressureDiagnosis;
 
-const ID: &str = "checkpoint-pressure";
-
-pub(crate) static CHECKPOINT_DIAGNOSIS: std::sync::LazyLock<CheckpointPressureDiagnosis> =
-    std::sync::LazyLock::new(|| CheckpointPressureDiagnosis::new(CheckId::parse(ID).expect("declared check ID")));
-
 pub fn checkpoint_pressure_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    engines.restrict(CheckInfo {
-        id: CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.checkpoint_pressure.info.title"),
-        category: Category::Configuration,
-        engines: vec![culprit_portable_roster::engine_ids::POSTGRES],
-        requires: vec![],
-        description: t!("check.checkpoint_pressure.info.description"),
-    })
+    culprit_postgres_knowledge::checkpoint_pressure::DECLARATION.info(
+        engines.roster().engines(),
+        t!("check.checkpoint_pressure.info.title"),
+        t!("check.checkpoint_pressure.info.description"),
+    )
 }
 
 check!(
@@ -34,7 +26,7 @@ check!(
 );
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&*CHECKPOINT_DIAGNOSIS)
+    context.evaluate(&CheckpointPressureDiagnosis)
 }
 
 #[cfg(test)]
