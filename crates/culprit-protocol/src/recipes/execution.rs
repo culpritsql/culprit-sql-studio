@@ -57,15 +57,9 @@ impl<S: RecipeSelection> RecipeExecutionAdmission<S, S::Scope, S::Work> {
         }
     }
     pub fn matches_recipe(&self, recipe: &RecipeDescriptor<S, S::Scope, S::Work>) -> bool {
-        match (self, &recipe.admission) {
-            (Self::Measured { receipt }, RecipeAdmission::Measured(selected)) => {
-                receipt.matches_recipe(recipe)
-                    && receipt.key().is_ok_and(|key| selected.key().is_ok_and(|selected| key == selected))
-            }
-            (Self::BuiltinSafety { policy, .. }, RecipeAdmission::BuiltinSafety(selected)) => {
-                policy == selected && policy.matches_recipe(recipe)
-            }
-            _ => false,
+        match self {
+            Self::Measured { receipt } => recipe.admits_measured(receipt),
+            Self::BuiltinSafety { policy, .. } => recipe.admits_builtin(policy),
         }
     }
     pub fn measured(&self) -> Option<&RecipeCostReceipt<S, S::Scope, S::Work>> {

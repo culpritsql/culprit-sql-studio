@@ -1,5 +1,5 @@
 //! The template fingerprint binds built-in safety to one exact declared read.
-use super::{RecipeAdmission, RecipeDescriptor, RecipeSelection};
+use super::{RecipeDescriptor, RecipeSelection};
 use crate::{CollectionBudget, RecipePurpose, valid_key};
 use culprit_model::{Result, error_detail::CollectionStop, valid_digest};
 use serde::{Deserialize, Serialize};
@@ -80,10 +80,7 @@ impl<S: RecipeSelection> BuiltinRecipeSafety<S> {
 
     /// Authorize exactly the policy published by the selected registration.
     pub fn is_registered_in(&self, catalog: &[RecipeDescriptor<S, S::Scope, S::Work>]) -> bool {
-        catalog.iter().any(|recipe| {
-            self.matches_recipe(recipe)
-                && matches!(&recipe.admission, RecipeAdmission::BuiltinSafety(expected) if expected.as_ref() == self)
-        })
+        catalog.iter().any(|recipe| recipe.admits_builtin(self))
     }
 
     pub fn key(&self) -> Result<String> {

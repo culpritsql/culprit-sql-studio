@@ -1,7 +1,7 @@
 //! Standard enrollment is policy; only a selected registration and authenticated native evidence grant admission.
 use super::{
-    BuiltinRecipeSafety, CollectionRequest, CollectionSelection, RecipeAdmission, RecipeCostReceipt, RecipeCostScope,
-    RecipeDescriptor, RecipeSelector, Result,
+    BuiltinRecipeSafety, CollectionRequest, CollectionSelection, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
+    RecipeSelector, Result,
 };
 use crate::telemetry::SnapshotInput;
 use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, valid_digest};
@@ -119,14 +119,9 @@ impl SourceProfileAdmission {
     }
     pub fn matches_recipe(&self, recipe: &RecipeDescriptor) -> bool {
         self.budget.intersection(&recipe.budget) == self.budget
-            && match (&self.approval, &recipe.admission) {
-                (SourceProfileApproval::Measured(receipt), RecipeAdmission::Measured(selected)) => {
-                    receipt.key().is_ok_and(|key| selected.key().is_ok_and(|selected| key == selected))
-                }
-                (SourceProfileApproval::Builtin { policy, .. }, RecipeAdmission::BuiltinSafety(selected)) => {
-                    policy == selected && policy.matches_recipe(recipe)
-                }
-                _ => false,
+            && match &self.approval {
+                SourceProfileApproval::Measured(receipt) => recipe.admits_measured(receipt),
+                SourceProfileApproval::Builtin { policy, .. } => recipe.admits_builtin(policy),
             }
     }
     pub fn matches_request(&self, request: &CollectionRequest) -> bool {
@@ -232,7 +227,7 @@ impl std::fmt::Debug for SourceProfileAdmission {
         formatter
             .debug_struct("SourceProfileAdmission")
             .field("selector", &self.selector())
-            .field("approval_active", &self.approval_is_active())
+            .field("retired", &self.retired.load(std::sync::atomic::Ordering::Acquire))
             .finish_non_exhaustive()
     }
 }
