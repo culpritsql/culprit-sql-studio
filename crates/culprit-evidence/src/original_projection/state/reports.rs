@@ -73,6 +73,35 @@ impl<D: EvidenceDomain> EvidenceCapture<D>
 where
     D::Source: SnapshotEnvelope,
 {
+    /// One focused database request may have no row, a missing row or its
+    /// original singleton. A partial selection of a wider population is invalid.
+    pub fn focused_database_rows<T: SnapshotRow<D::Row>>(
+        &self,
+        dataset: <D::Source as SnapshotEnvelope>::Dataset,
+    ) -> Result<&[T]> {
+        crate::original_projection::references::validate_capture(self)?;
+        let input = CapturedRows::<T>::new(self, dataset)?;
+        input.database()?;
+        culprit_protocol::require_capture_owner(self.source(), &self.source().target().engine())
+            .map_err(invalid_receipt)?;
+        Ok(match input.single_row()? {
+            Some(row) => std::slice::from_ref(row),
+            None => &[],
+        })
+    }
+
+    /// The report and a composition using this point must see the same
+    /// membership and independent read-completeness flag.
+    pub fn focused_database_report<T: SnapshotRow<D::Row>, Report>(
+        &self,
+        dataset: <D::Source as SnapshotEnvelope>::Dataset,
+        interpret: impl FnOnce(&D::Source, &[T], bool) -> Result<Report>,
+    ) -> Result<CollectedResourceAnalysis<D::Source, ExportedRecord<D::Row>, Report>> {
+        let rows = self.focused_database_rows(dataset)?;
+        let report = interpret(self.source(), rows, self.is_read_complete()).map_err(invalid_receipt)?;
+        Ok(self.with_report(report))
+    }
+
     /// Check the selected stream, declared source count, and every native row before
     /// interpretation. Partial populations keep their original coverage and read gaps.
     pub fn snapshot_report<T, Report>(
