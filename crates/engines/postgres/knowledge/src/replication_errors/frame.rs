@@ -47,6 +47,7 @@ impl CounterOwner {
         let NativeRecordIdentity::Operational { source, key } = &row.reference.native_key else { return None };
         if database.engine != crate::ID
             || source != native
+            || !row.sample.is_plain_at(row.counters.scope)
             || row.sample.source.as_str() != native
             || row.sample.key != key
             || row.sample.key != row.counters.key().ok()?

@@ -248,7 +248,7 @@ mod tests {
         let source = ObservedSourceId::new(native);
         let key = counters.key().unwrap();
         let row = || PostgresErrorRow {
-            sample: ObservedSample { source: &source, key: &key, identity: None, window: None },
+            sample: ObservedSample::plain(&source, &key, counters.scope),
             counters: &counters,
             reference: &interval.after.reference,
         };

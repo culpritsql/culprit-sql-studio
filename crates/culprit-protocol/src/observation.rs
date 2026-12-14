@@ -1,7 +1,7 @@
 //! Source and sample coordinates carried into a declared read from a recorded observation.
 use std::{borrow::Borrow, fmt, ops::Deref};
 
-use culprit_model::{NativeIdentity, ObservationWindow, Result, SourceId, UtcInstant};
+use culprit_model::{MeasurementScope, NativeIdentity, ObservationWindow, Result, SourceId, SourceOutcome, UtcInstant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -127,11 +127,27 @@ pub trait SamplePayload {
 pub struct ObservedSample<'a> {
     pub source: &'a ObservedSourceId,
     pub key: &'a str,
+    pub scope: MeasurementScope,
+    pub coverage: Option<&'a SourceOutcome>,
     pub identity: Option<&'a NativeIdentity>,
     pub window: Option<&'a ObservationWindow>,
 }
 
-impl ObservedSample<'_> {
+impl<'a> ObservedSample<'a> {
+    pub fn plain(source: &'a ObservedSourceId, key: &'a str, scope: MeasurementScope) -> Self {
+        Self { source, key, scope, identity: None, window: None, coverage: None }
+    }
+
+    /// The typed point already owns its native identity and clock. No second acquisition
+    /// context can be silently discarded when reopening it.
+    pub fn is_plain(&self) -> bool {
+        self.identity.is_none() && self.window.is_none() && self.coverage.is_none()
+    }
+
+    pub fn is_plain_at(&self, scope: MeasurementScope) -> bool {
+        self.scope == scope && self.is_plain() && self.is_valid()
+    }
+
     pub fn is_valid(&self) -> bool {
         valid_key(self.source)
             && valid_key(self.key)
@@ -140,9 +156,9 @@ impl ObservedSample<'_> {
     }
 
     /// The enclosing label can never widen or narrow the native measurement.
-    pub fn matches_payload(&self, scope: culprit_model::MeasurementScope, payload: &dyn SamplePayload) -> bool {
+    pub fn matches_payload(&self, payload: &dyn SamplePayload) -> bool {
         self.is_valid()
-            && scope == payload.sample_scope()
+            && self.scope == payload.sample_scope()
             && payload.valid_sample_from(self.source)
             && payload.matches_sample_key(self.key)
     }
@@ -166,7 +182,7 @@ mod tests {
         let wire = r#""Custom stats / primary""#;
         let source: ObservedSourceId = serde_json::from_str(wire).unwrap();
         assert_eq!(serde_json::to_string(&source).unwrap(), wire);
-        let sample = ObservedSample { source: &source, key: "row/01", identity: None, window: None };
+        let sample = ObservedSample::plain(&source, "row/01", MeasurementScope::Database);
         let observed_at = UtcInstant::parse("2025-03-04T10:11:12.123456789Z").unwrap();
         let row = sample.bind(observed_at.clone(), 42_u32).unwrap();
         assert_eq!(row.source.as_str(), source.as_str());

@@ -88,15 +88,10 @@ impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>
     }
 
     /// Current work and maintenance are database observations even when the actor runs on a shared server.
-    pub fn accepts_sample(
-        &self,
-        source: &str,
-        sample: crate::ObservedSample<'_>,
-        scope: culprit_model::MeasurementScope,
-    ) -> bool {
+    pub fn accepts_sample(&self, source: &str, sample: crate::ObservedSample<'_>) -> bool {
         self.membership == FocusedRequestMembership::Observed
             && sample.source.as_str() == source
-            && scope == culprit_model::MeasurementScope::Database
+            && sample.is_plain_at(culprit_model::MeasurementScope::Database)
     }
 
     pub fn accepts_read(&self, context: &NativeReadContext, coverage: &StateSourceCoverage) -> bool {

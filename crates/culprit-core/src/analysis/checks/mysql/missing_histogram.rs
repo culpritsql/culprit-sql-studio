@@ -164,6 +164,11 @@ fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
     let readings = histogram_queries(&snapshot, paired.base(), access, crate::CheckEngines::Admitted(&roster).plans());
     assert_eq!(readings.len(), 20);
     assert!(!readings.iter().any(|reading| reading.id == "excluded"));
+    let all = culprit_portable_roster::builtin_roster();
+    let readings = histogram_queries(&snapshot, paired.base(), access, crate::CheckEngines::Admitted(&all).plans());
+    assert_eq!(readings.len(), 20, "A foreign plan cannot spend a local histogram slot");
+    assert_eq!(readings.last().unwrap().id, "last-admitted");
+    assert_eq!(readings.last().unwrap().position, 20, "Keep positions in the original workload");
     let queries = &mut snapshot.workload.as_mut().unwrap().queries;
     queries.remove(0);
     let findings = crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &snapshot);

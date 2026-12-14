@@ -155,8 +155,8 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
 
 #[test]
 fn scan_opt_ins_do_not_switch_to_background_reads() {
-    // All seven requests are accounted for by the generic 0.15 backstop, not by ordinary ClickHouse reads.
-    assert!(SNAPSHOT_OPT_IN_SATISFYING_SOURCES.is_empty());
+    // The host accounts for each optional request when the engine declares no satisfying read.
+    assert_eq!(SCAN_SOURCES.optional, culprit_protocol::scan_sources::OptionalSources::NONE);
     let recipes: Vec<_> = recipes().collect();
     let node: Vec<_> = recipes[4].reads().map(|read| read.source.name).collect();
     assert_eq!(node, ["system.asynchronous_metric_log", "system.metric_log.global-worker-queue"]);
@@ -237,7 +237,7 @@ fn restored_health_samples_keep_native_time_and_close_at_the_settled_clock() {
     let original = database_capture(node_minute(minute, Some(0.0)).into());
     let row = &original.rows[0];
     let source = ObservedSourceId::new(row.source.as_str());
-    let sample = || ObservedSample { source: &source, key: &row.key, identity: None, window: None };
+    let sample = || ObservedSample::plain(&source, &row.key, culprit_model::MeasurementScope::Server);
     let restored =
         Operational::bind_snapshot(original.description.clone(), [(sample(), Some(&row.row))], true).unwrap();
     assert_eq!(restored.rows[0].observed_at.as_str(), UNTIL);
@@ -246,6 +246,9 @@ fn restored_health_samples_keep_native_time_and_close_at_the_settled_clock() {
     let frame = &original.description;
     assert!(check_operational(&restored, &frame.target, &frame.partition, &roster()).is_ok());
     assert!(Operational::bind_snapshot(frame.clone(), [(sample(), None)], true).is_err());
+    let mut relabelled = sample();
+    relabelled.scope = culprit_model::MeasurementScope::Database;
+    assert!(Operational::bind_snapshot(frame.clone(), [(relabelled, Some(&row.row))], true).is_err());
     let repeated = [(sample(), Some(&row.row)), (sample(), Some(&row.row))];
     assert!(Operational::bind_snapshot(frame.clone(), repeated, false).is_err());
     let mut wrong = frame.clone();
