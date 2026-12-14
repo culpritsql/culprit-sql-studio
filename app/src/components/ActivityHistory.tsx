@@ -3,11 +3,11 @@ import type { ActivityCategory } from "../gen/ActivityCategory";
 import type { ActivityReport } from "../gen/ActivityReport";
 import { count, percent, when } from "../lib/format";
 import { t } from "../lib/i18n";
-import { setState } from "../lib/store";
+import type { QueryLink } from "../lib/query-navigation";
 import { waitColor } from "../lib/waits";
 
-export function ActivityHistoryView({ activity, selected, onSelect, onClose }: {
-  activity: ActivityReport; selected?: string | null; onSelect: (key: string) => void; onClose: () => void;
+export function ActivityHistoryView({ activity, selected, onSelect, queryLink }: {
+  activity: ActivityReport; selected?: string | null; onSelect: (key: string) => void; queryLink: QueryLink;
 }) {
   const current = activity.categories.find((c) => c.key === selected) ?? activity.categories[0];
   const p = activity.period;
@@ -28,13 +28,13 @@ export function ActivityHistoryView({ activity, selected, onSelect, onClose }: {
           <span className="waits-row-num"><b>{percent(c.share)}</b><span>{t("ui.activity_history.weight", { weight: count(c.weighted_observations) })}</span></span>
         </button>)}
       </div>
-      <ActivityDetail key={current.key} category={current} onClose={onClose} />
+      <ActivityDetail key={current.key} category={current} queryLink={queryLink} />
     </div>}
   </section>;
 }
 
 const PAGE_SIZE = 25;
-function ActivityDetail({ category: c, onClose }: { category: ActivityCategory; onClose: () => void }) {
+function ActivityDetail({ category: c, queryLink }: { category: ActivityCategory; queryLink: QueryLink }) {
   const [page, setPage] = useState(0);
   const currentPage = Math.min(page, Math.max(0, Math.ceil(c.events.length / PAGE_SIZE) - 1));
   const events = c.events.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
@@ -50,9 +50,8 @@ function ActivityDetail({ category: c, onClose }: { category: ActivityCategory; 
       <button type="button" className="btn" disabled={(currentPage + 1) * PAGE_SIZE >= c.events.length} onClick={() => setPage(currentPage + 1)}>{t("ui.common.next")}</button>
     </div>}
     <h4 className="section-title">{t("ui.activity_history.queries")}</h4>
-    <div className="wq-list">{c.queries.map((q) => <button type="button" className="wq-row" key={q.id} disabled={!q.text}
-      title={q.text ? t("ui.common.open_in_queries") : t("ui.activity_history.outside_workload")}
-      onClick={() => { setState({ view: "queries", query: q.id }); onClose(); }}>
+    <div className="wq-list">{c.queries.map((q) => <button type="button" className="wq-row" key={q.id}
+      {...(q.text ? queryLink(q.id) : { disabled: true, title: t("ui.activity_history.outside_workload") })}>
       <span className="wq-share">{percent(q.share_of_category)}</span><span>{t("ui.common.query_id", { id: q.id })}<br />{q.text ?? t("ui.activity_history.not_retained")}</span>
     </button>)}</div>
     {!c.queries.length && <p className="muted">{t("ui.activity_history.no_statement")}</p>}

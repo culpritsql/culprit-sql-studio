@@ -1,3 +1,4 @@
+import { queryLinks, type QueryLink } from "../lib/query-navigation";
 import { ArrowUpRight, Info, Lightbulb, Radio, RotateCw, X } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import type { Report } from "../gen/Report";
@@ -49,6 +50,7 @@ export default function WaitsPanel(props: WaitsPanelProps) {
 
 function WaitsContents({ report, initialTab, initialCategory, onClose, Health, waitHistoryReason }: WaitsPanelProps) {
   const connection = report.snapshot.connection;
+  const queryLink = useMemo(() => queryLinks(report, onClose), [report, onClose]);
   const reportId = report.snapshot.id;
   const language = useLanguage();
   const windowMinutes = useStore((s) => s.windowMinutes);
@@ -150,11 +152,11 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
                 {loaded.error.hint && <p>{loaded.error.hint}</p>}
               </div>
             ) : activity ? (
-              <ActivityHistoryView activity={activity} selected={selected} onSelect={setSelected} onClose={onClose} />
+              <ActivityHistoryView activity={activity} selected={selected} onSelect={setSelected} queryLink={queryLink} />
             ) : !loaded.report || !current ? (
               <NoHistory report={report} engine={report.snapshot.server.engine} product={report.snapshot.server.product} reason={waitHistoryReason} onSample={sampling ? () => setTab("now") : undefined} />
             ) : (
-              <WaitsView report={loaded.report} current={current} onSelect={setSelected} onClose={onClose} onSample={() => setTab("now")} />
+              <WaitsView report={loaded.report} current={current} onSelect={setSelected} queryLink={queryLink} onSample={() => setTab("now")} />
             ))}
           {tab === "now" && <RightNow key={connection} connection={connection} onSample={readSample} failure={sampleFailure} history={loaded.status === "ready" ? loaded.report : null} engine={report.snapshot.server.engine} />}
           {tab === "health" && (
@@ -222,19 +224,15 @@ export function WaitsView({
   report,
   current,
   onSelect,
-  onClose,
+  queryLink,
   onSample,
 }: {
   report: WaitsReport;
   current: WaitCategory;
   onSelect: (key: string) => void;
-  onClose: () => void;
+  queryLink: QueryLink;
   onSample: () => void;
 }) {
-  const openQuery = (id: string) => {
-    setState({ view: "queries", query: id });
-    onClose();
-  };
   return (
     <div className="waits-grid">
       <div className="waits-list" role="listbox" aria-label={t("ui.waits_panel.categories_label")}>
@@ -291,7 +289,7 @@ export function WaitsView({
         {current.queries.length ? (
           <div className="wq-list">
             {current.queries.map((q) => (
-              <button type="button" key={q.id} className="wq-row" onClick={() => openQuery(q.id)} title={t("ui.common.open_in_queries")}>
+              <button type="button" key={q.id} className="wq-row" {...queryLink(q.id)}>
                 <span className="wq-time">
                   <b>{duration(q.wait_ms)}</b>
                 </span>

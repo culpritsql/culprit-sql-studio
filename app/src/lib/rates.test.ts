@@ -6,7 +6,7 @@ import { partial } from "../test/fixtures";
 
 const q = { id: "new-upsert", executions: 3917, total_time_ms: 4000, mean_time_ms: 1 } as QueryStat;
 const report = partial<Report>({
-  snapshot: { workload: { windowed: false, window_hours: 1282 * 24, total_time_ms: 4000000, window_start: "2023-04-17T00:00:00Z" } },
+  snapshot: { workload: { queries: [q], windowed: false, window_hours: 1282 * 24, total_time_ms: 4000000, window_start: "2023-04-17T00:00:00Z" } },
   summary: { runs_said: [], over_scans: [{ query: q.id, share: 0.001, mean_ms: 1, counted: 825, runs: "at least 825 runs observed over 14 hours between scans", runs_per_day: null, over: null, totals: null, activity: { runs: 825, time_ms: 700, incomplete: true, over: "14 hours between scans" } }] },
 });
 
@@ -21,7 +21,7 @@ test("rates: repeated list lookups stay linear and replaced summaries invalidate
   let reads = 0;
   const queries = Array.from({ length: 500 }, (_, i) => ({ ...q, id: `q${i}` }));
   const large = partial<Report>({
-    snapshot: report.snapshot,
+    snapshot: { workload: { ...report.snapshot.workload, queries } },
     summary: {
       runs_said: queries.map((q) => ({ query: q.id, runs: "10 runs" })),
       over_scans: queries.map((q) => ({ get query() { reads++; return q.id; }, share: 0.25, mean_ms: 2 })),
@@ -67,4 +67,34 @@ test("older reports show measured totals without extrapolating from a long windo
   });
   expect(honest(legacy).perDay).toBe(false);
   expect(figures(legacy, q)).toMatchObject({ runs: q.executions, perDay: false, shareBand: null });
+});
+
+test("ambiguous IDs cannot attach history but keep their position-bound measurements", () => {
+  const peer = { ...q, plan: null, mean_time_ms: 2 };
+  for (const queries of [[q, peer], [peer, q]]) {
+    const sample = partial<Report>({
+      snapshot: { workload: { queries } },
+      summary: { ...report.summary, runs_said: [{ query: q.id, runs: "unbound" }], workload_assessment: {
+        statements: [{ share: 0.2, runs_per_day: 28 }, { share: 0.7, runs_per_day: 37 }],
+      } },
+    });
+    expect(figures(sample, queries[0]!)).toMatchObject({ share: 0.2, runs: 28, activity: null, said: null });
+    expect(figures(sample, queries[1]!)).toMatchObject({ share: 0.7, runs: 37, activity: null, said: null });
+    sample.summary.over_scans = [];
+    expect(figures(sample, queries[0]!).said).toBeNull();
+    sample.snapshot.workload!.queries = [q];
+    expect(figures(sample, q).said).toBe("unbound");
+  }
+});
+
+test("repeated history entries cannot select first or last measurements", () => {
+  const scan = report.summary.over_scans[0]!;
+  const sample = partial<Report>({
+    snapshot: { workload: { queries: [q] } },
+    summary: {
+      over_scans: [scan, { ...scan, mean_ms: 501 }],
+      runs_said: [{ query: q.id, runs: "first" }, { query: q.id, runs: "last" }],
+    },
+  });
+  expect(figures(sample, q)).toMatchObject({ mean: q.mean_time_ms, runs: q.executions, said: null, activity: null });
 });

@@ -1,4 +1,4 @@
-import type { QueryStat, Workload } from "./report-workload";
+import { queryLookup, uniqueByQueryId, type QueryStat, type Workload } from "./report-workload";
 import type { Capability } from "../gen/Capability";
 import { firstAvailable } from "./engine-adapters";
 import * as readNotes from "./providers/workload";
@@ -54,13 +54,6 @@ export function windowPhrase(w: Workload): string {
   return byPeriod(hours, { day: key("ui.rates.window.since_reset_days"), hour: key("ui.rates.window.since_reset_hours"), minute: key("ui.rates.window.since_reset_minutes") });
 }
 
-/** How the runs of statements a rate a day would misstate are said, by query id: those that came in bursts ("750 runs
- * on Oct 11, 15:51–15:55 UTC") and those that ran fewer times than the window has days (the core's `Summary::runs_said`,
- * from `Workload::cadence`). */
-export function runsSaid(summary: { runs_said: { query: string; runs: string }[] }): Map<string, string> {
-  return new Map(summary.runs_said.map((r) => [r.query, r.runs]));
-}
-
 /** Use a daily unit only when the report supplied measured daily figures. */
 export function honest(report: Report): Honest {
   const perDay = report.summary.workload_assessment?.per_day != null;
@@ -89,23 +82,23 @@ export type Figures = {
 };
 
 type Summary = Report["summary"];
-type FigureIndex = {
-  scansSource: Summary["over_scans"];
-  saidSource: Summary["runs_said"];
-  scans: Map<string, Summary["over_scans"][number]>;
-  said: Map<string, string>;
-};
-const figureIndexes = new WeakMap<Summary, FigureIndex>();
+const figureIndexes = new WeakMap<Summary, ReturnType<typeof indexFigures>>();
 
-function figureIndex(summary: Summary): FigureIndex {
+function indexFigures(summary: Summary, queries: Workload["queries"]) {
+  return {
+    queries,
+    scansSource: summary.over_scans,
+    saidSource: summary.runs_said,
+    query: queryLookup(queries),
+    scans: uniqueByQueryId(summary.over_scans, (row) => row.query),
+    said: uniqueByQueryId(summary.runs_said, (row) => row.query),
+  };
+}
+
+function figureIndex(summary: Summary, queries: Workload["queries"]) {
   const cached = figureIndexes.get(summary);
-  if (cached && cached.scansSource === summary.over_scans && cached.saidSource === summary.runs_said) return cached;
-  const scans = new Map<string, Summary["over_scans"][number]>();
-  for (const scan of summary.over_scans) {
-    // Preserve the first matching entry, as the earlier array lookup did.
-    if (!scans.has(scan.query)) scans.set(scan.query, scan);
-  }
-  const index = { scansSource: summary.over_scans, saidSource: summary.runs_said, scans, said: runsSaid(summary) };
+  if (cached && cached.queries === queries && cached.scansSource === summary.over_scans && cached.saidSource === summary.runs_said) return cached;
+  const index = indexFigures(summary, queries);
   figureIndexes.set(summary, index);
   return index;
 }
@@ -132,8 +125,9 @@ export function assessmentFor(report: Report, query: QueryStat): StatementAssess
 export function figures(report: Report, q: QueryStat): Figures {
   const w = report.snapshot.workload!;
   const assessment = assessmentFor(report, q);
-  const index = figureIndex(report.summary);
-  const scans = index.scans.get(q.id);
+  const index = figureIndex(report.summary, w.queries);
+  const identified = index.query(q.id) === q;
+  const scans = identified ? index.scans(q.id) : undefined;
   const figures = {
     share: assessment?.share ?? scans?.share ?? (w.total_time_ms > 0 ? q.total_time_ms / w.total_time_ms : 0),
     shareBand: assessment?.share_band ?? null,
@@ -143,7 +137,7 @@ export function figures(report: Report, q: QueryStat): Figures {
     activity: scans?.activity ?? null,
   };
   if (scans?.activity) return { ...figures, runs: scans.activity.runs, perDay: false, said: scans.runs };
-  const said = index.said.get(q.id) ?? null;
+  const said = identified ? index.said(q.id)?.runs ?? null : null;
   const rate = said == null ? assessment?.runs_per_day ?? scans?.runs_per_day : null;
   return { ...figures, runs: rate ?? scans?.counted ?? q.executions, perDay: rate != null, said };
 }

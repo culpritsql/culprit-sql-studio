@@ -5,6 +5,8 @@ import type { Engine } from "../gen/Engine";
 import type { WaitCategory } from "../gen/WaitCategory";
 import type { WaitsReport } from "../gen/WaitsReport";
 import { partial } from "../test/fixtures";
+import { queryLinks } from "./query-navigation";
+import type { Report } from "../gen/Report";
 import { ENGINES } from "./engines";
 
 function recorded(engine: Engine, mean: number | null, executions: number): WaitsReport {
@@ -20,8 +22,9 @@ function recorded(engine: Engine, mean: number | null, executions: number): Wait
   return { engine, scope: "window", source: "Native source", total_ms: 6_000, categories: [category], notes: [] };
 }
 
-function show(report: WaitsReport): string {
-  return renderToStaticMarkup(<WaitsView report={report} current={report.categories[0]!} onSelect={() => {}} onClose={() => {}} onSample={() => {}} />);
+function show(report: WaitsReport, ids = ["query-1"]): string {
+  const queryLink = queryLinks(partial<Report>({ snapshot: { workload: { queries: ids.map(id => ({ id })) } } }));
+  return renderToStaticMarkup(<WaitsView report={report} current={report.categories[0]!} onSelect={() => {}} queryLink={queryLink} onSample={() => {}} />);
 }
 
 test("parallel accumulated waits keep total and average without an elapsed-share or run-duration claim", () => {
@@ -69,4 +72,15 @@ test("independent category and query totals never become a query contribution pe
   expect(html).toContain("1 min accumulated per execution on average");
   expect(html).not.toContain("wq-share");
   expect(html).not.toContain("accounts for");
+});
+
+test("an ambiguous wait attribution keeps its measurement without a query link", () => {
+  const report = recorded("mssql", 3_000, 2);
+  expect(show(report)).not.toContain('class="wq-row" disabled');
+  for (const ids of [[], ["query-1", "query-1"]]) {
+    const html = show(report, ids);
+    expect(html).toContain('class="wq-row" disabled');
+    expect(html).toContain("SELECT id FROM orders");
+    expect(html).toContain("6.0 s");
+  }
 });
