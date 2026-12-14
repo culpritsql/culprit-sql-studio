@@ -11,7 +11,7 @@ import { ago, bytes, count, percent } from "../../lib/format";
 import { tableSignalWarning } from "../../lib/health";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
-import { tableFindings, tableKey } from "../../lib/schema-model";
+import { tableFindings, tableLabel } from "../../lib/schema-model";
 import { setState } from "../../lib/store";
 
 /** The table's name, size, activity and what Culprit found about it, above the tabs. */
@@ -59,13 +59,13 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
   return (
     <header className="td-head">
       <div className="td-title">
-        <h2 title={tableKey(table)}>
+        <h2 title={tableLabel(table)}>
           <span className="td-schema">{table.schema}.</span>
           {table.name}
         </h2>
         {table.kind === "virtual" && <span className="tag">{t("ui.table_header.virtual")}</span>}
         {heading?.badge && <span className="tag">{heading.badge}</span>}
-        <button type="button" className="btn ghost icon" title={t("ui.table_header.copy_name")} onClick={() => copyAndTell(tableKey(table), t("ui.table_header.copied_name"))}>
+        <button type="button" className="btn ghost icon" title={t("ui.table_header.copy_name")} onClick={() => copyAndTell(tableLabel(table), t("ui.table_header.copied_name"))}>
           <Copy size={13} />
         </button>
         {health.map((h) => (

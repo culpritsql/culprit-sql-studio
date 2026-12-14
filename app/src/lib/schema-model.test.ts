@@ -1,15 +1,26 @@
-import { test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Report } from "../gen/Report";
 import type { Snapshot } from "../gen/Snapshot";
 import type { TableDdl } from "../gen/TableDdl";
 import type { TableStat } from "../gen/TableStat";
-import { nextColumnSort, relations, tableDdl } from "./schema-model";
+import { nextColumnSort, relations, tableDdl, tableKey, tableLabel } from "./schema-model";
 import nativeSnapshot from "../../../fixtures/yugabyte-demo.json";
 import { t } from "./i18n";
 import { fromRust, partial } from "../test/fixtures";
 
 const check = (condition: boolean, message: string) => { if (!condition) throw new Error(message); };
 const table = { schema: "main", name: "search", kind: "virtual", definition: "CREATE VIRTUAL TABLE search USING fts5(title, tokenize = 'unicode61')" } as TableStat;
+
+test("schema selection keeps dotted catalog components distinct from the label used for search", () => {
+  const first = { schema: "a.b", name: "c" };
+  const second = { schema: "a", name: "b.c" };
+  expect(tableLabel(first)).toBe("a.b.c");
+  expect(tableLabel(second)).toBe(tableLabel(first));
+  expect(tableKey(first)).not.toBe(tableKey(second));
+  expect(tableKey(first)).not.toBe(tableKey({ schema: "a%2Eb", name: "c" }));
+  expect(tableKey({ schema: "shop", name: "orders" })).toBe("shop.orders");
+  expect(tableKey({ schema: "a", name: "many words" })).not.toContain(" ");
+});
 
 test("Schema DDL renders Rust-built Summary.table_ddls items and localized notes without a frontend SQL dialect", () => {
   const ddls: TableDdl[] = [

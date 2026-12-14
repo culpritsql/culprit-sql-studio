@@ -1,6 +1,6 @@
 import { ArrowRight } from "lucide-react";
 import { t } from "../../lib/i18n";
-import type { TableRelations } from "../../lib/schema-model";
+import { tableKey, type TableRelations } from "../../lib/schema-model";
 
 /** The foreign keys from this table, with whether an index backs each, and those that point to it. */
 export function Relations({ links, onOpenTable }: { links: TableRelations; onOpenTable: (key: string) => void }) {
@@ -18,7 +18,7 @@ export function Relations({ links, onOpenTable }: { links: TableRelations; onOpe
               <span className="mono rel-columns" title={fk.columns.join(", ")}>{fk.columns.join(", ")}</span>
               <ArrowRight size={14} className="muted" />
               <div className="rel-endpoint">
-                <button type="button" className="rel-target" title={`${fk.ref_schema}.${fk.ref_table}`} onClick={() => onOpenTable(`${fk.ref_schema}.${fk.ref_table}`)}>
+                <button type="button" className="rel-target" title={`${fk.ref_schema}.${fk.ref_table}`} onClick={() => onOpenTable(tableKey({ schema: fk.ref_schema, name: fk.ref_table }))}>
                   {fk.ref_schema}.{fk.ref_table}
                 </button>
                 <span className="mono muted rel-columns" title={fk.ref_columns.join(", ")}>({fk.ref_columns.join(", ")})</span>
@@ -52,7 +52,7 @@ export function Relations({ links, onOpenTable }: { links: TableRelations; onOpe
           <div key={`${fk.schema}.${fk.table}.${fk.name}`} className="rel-row">
             <div className="rel-path">
               <div className="rel-endpoint">
-                <button type="button" className="rel-target" title={`${fk.schema}.${fk.table}`} onClick={() => onOpenTable(`${fk.schema}.${fk.table}`)}>
+                <button type="button" className="rel-target" title={`${fk.schema}.${fk.table}`} onClick={() => onOpenTable(tableKey({ schema: fk.schema, name: fk.table }))}>
                   {fk.schema}.{fk.table}
                 </button>
                 <span className="mono muted rel-columns" title={fk.columns.join(", ")}>({fk.columns.join(", ")})</span>

@@ -7,7 +7,13 @@ import type { TableStat } from "../gen/TableStat";
 import type { ColumnSort } from "../gen/ColumnSort";
 import { t } from "./i18n";
 
-export const tableKey = (t: { schema: string; name: string }) => `${t.schema}.${t.name}`;
+type TableName = Pick<TableStat, "schema" | "name">;
+
+export const tableLabel = (t: TableName) => `${t.schema}.${t.name}`;
+
+// List keys also serve as DOM ids. Escape each component before inserting the separator.
+const keyPart = (name: string) => encodeURIComponent(name).replaceAll(".", "%2E");
+export const tableKey = (t: TableName) => `${keyPart(t.schema)}.${keyPart(t.name)}`;
 
 /** A table-level recommendation contributes one index to the advisor entry's add count. */
 export function isIndexAddition(finding: Finding): boolean {
@@ -26,7 +32,7 @@ const bare = (column: string) =>
 
 /** Findings about a table: its own, its indexes', and table-level ones named without the schema (`customers.email`). */
 export function tableFindings(report: Report, table: TableStat): Finding[] {
-  const qualified = tableKey(table).toLowerCase();
+  const qualified = tableLabel(table).toLowerCase();
   const short = table.name.toLowerCase();
   return report.findings.filter((f) => {
     if (f.subject.kind !== "table" && f.subject.kind !== "index") return false;

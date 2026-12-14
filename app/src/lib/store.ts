@@ -39,7 +39,7 @@ export type State = {
   saved: SavedQuery[] | null;
   /** Open Schema on the index advisor (from the dashboard). */
   advisor: boolean;
-  /** Open Schema on this table (`schema.table`, from the palette). */
+  /** Table key supplied by the command palette to open Schema. */
   schemaTable: string | null;
   dismissed: Record<string, true>;
   windowMinutes: WindowMinutes;
