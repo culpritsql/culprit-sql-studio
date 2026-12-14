@@ -43,16 +43,8 @@ pub(super) async fn parents(
     {
         return Ok(None);
     }
-    let rows = context
-        .rows
-        .iter()
-        .map(|row| match &row.row.record {
-            TelemetryRecord::Operational(native) => Ok((&row.reference, native)),
-            _ => Err(locate_error!(DeliveryProblem::Integrity.error())),
-        })
-        .collect::<Result<Vec<_>>>()?;
     if context.parent != prerequisite.capture_ref()
-        || !focus.matches_prerequisite_input(&original.source, &original.row, &context.source, rows)
+        || !focus.matches_prerequisite_input(&original.source, &original.row, &context.source, &context.original_rows())
     {
         return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }

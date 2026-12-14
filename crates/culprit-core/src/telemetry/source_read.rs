@@ -178,12 +178,12 @@ impl SourceReadFocus {
     }
     /// Consistency over separately caller-authenticated original bodies. The existing native request key
     /// compares full source/request/statement ownership, without using display SQL, IDs alone or poll clocks.
-    pub fn matches_prerequisite_input<'a>(
+    pub fn matches_prerequisite_input(
         &self,
         original_source: &CollectionDescription,
         original_row: &ExportedRecord,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
+        rows: &[crate::telemetry::DiagnosticOriginalRow<'_>],
     ) -> bool {
         match &self.prerequisite {
             SourceReadPrerequisite::Mssql(proof) => {

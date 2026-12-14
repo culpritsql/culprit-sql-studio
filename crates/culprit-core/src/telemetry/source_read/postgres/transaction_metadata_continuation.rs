@@ -33,21 +33,20 @@ impl SourceReadFocus {
         })
     }
 
-    pub(in crate::telemetry::source_read) fn matches_metadata_input<'a>(
+    pub(in crate::telemetry::source_read) fn matches_metadata_input(
         &self,
         continuation: &TransactionMetadataContinuation,
         original_source: &CollectionDescription,
         original: &ExportedRecord,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
+        rows: &[crate::telemetry::DiagnosticOriginalRow<'_>],
     ) -> bool {
         let TelemetryRecord::Activity(actor) = &original.record else {
             return false;
         };
-        let mut rows = rows.into_iter();
-        let Some((reference, row)) = rows.next() else {
-            return false;
-        };
+        let [original_point] = rows else { return false };
+        let reference = original_point.reference;
+        let Some(row) = original_point.record.operational() else { return false };
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::PostgresTransactionMetadata(point),
         )) = &row.body
@@ -57,10 +56,9 @@ impl SourceReadFocus {
         let Ok(context) = source.source_read_context() else {
             return false;
         };
-        rows.next().is_none()
-            && continuation.request.matches_parent(original_source, actor, &self.basis)
+        continuation.request.matches_parent(original_source, actor, &self.basis)
             && continuation.matches_original(reference, &context, point)
-            && reference.validate_canonical_record(source, &TelemetryRecord::Operational(row.clone())).is_ok()
+            && reference.validate_canonical_record(source, original_point.record).is_ok()
             && transaction_metadata_fits_source(point, source)
     }
 }

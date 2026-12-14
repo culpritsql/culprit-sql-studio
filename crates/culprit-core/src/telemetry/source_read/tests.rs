@@ -4,6 +4,7 @@ use super::{
     SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages, TelemetryRecord,
 };
 use crate::telemetry::DiagnosticFocusPlan;
+use crate::telemetry::DiagnosticOriginalRow;
 use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
@@ -197,13 +198,16 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     });
     let report =
         DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report: prerequisite.clone() });
-    assert!(report.matches_compiler_admission_input(
-        &result_source,
-        references.iter().zip(&result_rows).map(|(reference, row)| {
-            let TelemetryRecord::Operational(native) = &row.record else { panic!() };
-            (reference, native)
-        })
-    ));
+    assert!(
+        report.matches_compiler_admission_input(
+            &result_source,
+            &references
+                .iter()
+                .zip(&result_rows)
+                .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.record })
+                .collect::<Vec<_>>()
+        )
+    );
     episode.report = Some(report);
     let focus = SourceReadFocus {
         basis: Box::new(basis),
@@ -750,16 +754,13 @@ fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
     );
 }
 
-fn prerequisite_rows(original: &Original) -> Vec<(&DiagnosticEvidenceRef, &crate::Observation)> {
+fn prerequisite_rows(original: &Original) -> Vec<DiagnosticOriginalRow<'_>> {
     original
         .focus
         .prerequisite
         .references()
         .zip(&original.prerequisite_rows)
-        .map(|(reference, row)| {
-            let TelemetryRecord::Operational(native) = &row.record else { panic!() };
-            (reference, native)
-        })
+        .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.record })
         .collect()
 }
 
@@ -789,13 +790,13 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
         &original.source,
         &original.row,
         &original.prerequisite_source,
-        prerequisite_rows(&original)
+        &prerequisite_rows(&original)
     ));
     assert!(!original.focus.matches_prerequisite_input(
         &original.source,
         &original.row,
         &original.prerequisite_source,
-        []
+        &[]
     ));
     let foreign = original_in_epoch(Some("another-native-process"));
     let mut rebound = original.focus.clone();
@@ -804,14 +805,14 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
     assert!(
         foreign.prerequisite_source.matches_compiler_report(
             rebound.prerequisite.compilation_admission().unwrap(),
-            prerequisite_rows(&foreign)
+            &prerequisite_rows(&foreign)
         )
     );
     assert!(!rebound.matches_prerequisite_input(
         &original.source,
         &original.row,
         &foreign.prerequisite_source,
-        prerequisite_rows(&foreign)
+        &prerequisite_rows(&foreign)
     ));
     let mut changed = original.focus.clone();
     let SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission { report }) = &mut changed.prerequisite
@@ -824,7 +825,7 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
         &original.source,
         &original.row,
         &original.prerequisite_source,
-        prerequisite_rows(&original)
+        &prerequisite_rows(&original)
     ));
     let enrolled = original.episode.enroll_source_read(original.focus.clone()).unwrap();
     let mut replaced = enrolled.clone();

@@ -1,13 +1,10 @@
 //! A later compiler-admission read explains the retained affected request without asserting recovery or ownership.
 use super::{
     CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate,
-    DiagnosticInvestigationIntent, ReferencedObservation, Result, TelemetryRecord, focused_checkpoint, invalid,
+    DiagnosticInvestigationIntent, DiagnosticOriginalRow, Result, focused_checkpoint, invalid,
 };
 use crate::telemetry::{ActivityCompilationAdmissionFocusResult, StateSnapshotDescription};
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
-use culprit_protocol::DiagnosticEvidenceRef;
-
-pub type DiagnosticCompilerRow<'a> = ReferencedObservation<'a, crate::Observation>;
 
 struct CompilerCapture<'a> {
     snapshot: &'a StateSnapshotDescription,
@@ -18,9 +15,10 @@ struct CompilerCapture<'a> {
 impl CollectionDescription {
     /// Live analysis and retained prerequisites must use the same source, observation bounds
     /// and exact waiter/gateway receipts, even when storage returns the gateways out of order.
-    fn compiler_capture<'r>(
+    fn compiler_capture(
         &self,
-        rows: impl IntoIterator<Item = (&'r DiagnosticEvidenceRef, &'r crate::Observation)>,
+        input: &DiagnosticCaptureRef,
+        rows: &[DiagnosticOriginalRow<'_>],
     ) -> Result<CompilerCapture<'_>> {
         let invalid = || culprit_model::locate_error!(invalid());
         let snapshot = self.observation.snapshot().ok_or_else(invalid)?;
@@ -31,36 +29,33 @@ impl CollectionDescription {
         {
             return Err(invalid());
         }
-        let report = result.report(rows.into_iter().map(|(reference, row)| {
-            reference.validate_canonical_record(self, &TelemetryRecord::Operational(row.clone()))?;
-            Ok((reference, row))
+        let report = result.report(rows.iter().map(|row| {
+            let observation = row.verify(self, input)?.operational().ok_or_else(invalid)?;
+            Ok((row.reference, observation))
         }))?;
         Ok(CompilerCapture { snapshot, result, report })
     }
 
-    pub(in crate::telemetry) fn matches_compiler_report<'r>(
+    pub(in crate::telemetry) fn matches_compiler_report(
         &self,
         expected: &CompilationAdmissionReport,
-        rows: impl IntoIterator<Item = (&'r DiagnosticEvidenceRef, &'r crate::Observation)>,
+        rows: &[DiagnosticOriginalRow<'_>],
     ) -> bool {
-        self.compiler_capture(rows).is_ok_and(|input| input.report.is_some_and(|report| report.same_inputs(expected)))
+        self.compiler_capture(&expected.observation.capture_ref(), rows)
+            .is_ok_and(|input| input.report.is_some_and(|report| report.same_inputs(expected)))
     }
 }
 
 pub fn analyze_diagnostic_compilation_admission(
     source: &CollectionDescription,
     input: &DiagnosticCaptureRef,
-    rows: &[DiagnosticCompilerRow<'_>],
+    rows: &[DiagnosticOriginalRow<'_>],
     previous: &DiagnosticCheckpoint,
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
     let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
-    if !rows.iter().all(|row| row.reference.belongs_to(input)) {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    let CompilerCapture { snapshot, result, report } =
-        source.compiler_capture(rows.iter().map(|row| (row.reference, row.observation)))?;
+    let CompilerCapture { snapshot, result, report } = source.compiler_capture(input, rows)?;
     if previous.target != result.focus.target {
         return Err(culprit_model::locate_error!(invalid()));
     }

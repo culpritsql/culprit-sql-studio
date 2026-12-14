@@ -447,10 +447,10 @@ impl DiagnosticReport {
         correct_roles && inputs.originals_agree()
     }
 
-    pub fn matches_compiler_admission_input<'a>(
+    pub fn matches_compiler_admission_input(
         &self,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
+        rows: &[DiagnosticOriginalRow<'_>],
     ) -> bool {
         let Self::Native(NativeDiagnosticReport::CompilationAdmission { report }) = self else { return false };
         source.matches_compiler_report(report, rows)

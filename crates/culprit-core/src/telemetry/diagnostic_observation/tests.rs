@@ -38,6 +38,10 @@ mod planning;
 mod request_memory;
 mod session_authority;
 
+fn operational_records(rows: &[(DiagnosticEvidenceRef, crate::Observation)]) -> Vec<TelemetryRecord> {
+    rows.iter().map(|(_, observation)| TelemetryRecord::Operational(observation.clone())).collect()
+}
+
 fn original_rows<'a, T>(
     rows: &'a [(DiagnosticEvidenceRef, T)],
     records: &'a [TelemetryRecord],

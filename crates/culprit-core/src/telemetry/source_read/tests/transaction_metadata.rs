@@ -209,28 +209,28 @@ fn prior_point_authentication_cannot_be_replaced_by_another_canonical_source_or_
     else {
         panic!()
     };
+    let prior =
+        || crate::telemetry::DiagnosticOriginalRow { reference: &continuation.previous, record: &trial.point.record };
     let TelemetryRecord::Operational(point) = &trial.point.record else { panic!() };
-    assert!(focus.matches_prerequisite_input(&source, &row, &trial.point_source, [(&continuation.previous, point)]));
+    assert!(focus.matches_prerequisite_input(&source, &row, &trial.point_source, &[prior()]));
     let mut changed = point.clone();
     changed.key = digest(b"changed prior point");
     assert!(!focus.matches_prerequisite_input(
         &source,
         &row,
         &trial.point_source,
-        [(&continuation.previous, &changed)]
+        &[crate::telemetry::DiagnosticOriginalRow {
+            reference: &continuation.previous,
+            record: &TelemetryRecord::Operational(changed)
+        }]
     ));
-    assert!(!focus.matches_prerequisite_input(&source, &row, &trial.point_source, []));
-    assert!(!focus.matches_prerequisite_input(
-        &source,
-        &row,
-        &trial.point_source,
-        [(&continuation.previous, point), (&continuation.previous, point)]
-    ));
+    assert!(!focus.matches_prerequisite_input(&source, &row, &trial.point_source, &[]));
+    assert!(!focus.matches_prerequisite_input(&source, &row, &trial.point_source, &[prior(), prior()]));
     let mut wrong = trial.point_source.clone();
     wrong.target =
         DatabaseIdentity::server(culprit_portable_roster::engine_ids::POSTGRES, "other", "fixture.invalid", 5432, None)
             .into();
-    assert!(!focus.matches_prerequisite_input(&source, &row, &wrong, [(&continuation.previous, point)]));
+    assert!(!focus.matches_prerequisite_input(&source, &row, &wrong, &[prior()]));
 }
 
 fn qualified_recipe(

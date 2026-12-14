@@ -961,9 +961,13 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
         )),
     };
     assert!(candidate.is_valid());
-    let TelemetryRecord::Operational(operational) = &work.record else { panic!() };
     assert_eq!(
-        candidate.matches_prerequisite_input(&basis_source, &basis, &description, [(&observation, operational)]),
+        candidate.matches_prerequisite_input(
+            &basis_source,
+            &basis,
+            &description,
+            &[culprit_core::telemetry::DiagnosticOriginalRow { reference: &observation, record: &work.record }]
+        ),
         defect.is_none() && matches!(origin, StatementOrigin::Application | StatementOrigin::Unknown),
         "replay must apply the same current-work and origin checks as nomination"
     );

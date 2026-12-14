@@ -86,24 +86,23 @@ impl SourceReadFocus {
         Ok(Some(focus))
     }
 
-    pub(super) fn matches_current_work_input<'a>(
+    pub(super) fn matches_current_work_input(
         &self,
         original_source: &CollectionDescription,
         original_row: &ExportedRecord,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
+        rows: &[crate::telemetry::DiagnosticOriginalRow<'_>],
     ) -> bool {
         let SourceReadQuestion::Mssql(question) = self.question else { return false };
         let TelemetryRecord::Activity(original) = &original_row.record else { return false };
-        let mut rows = rows.into_iter();
-        let (Some((reference, row)), None) = (rows.next(), rows.next()) else { return false };
+        let [row] = rows else { return false };
+        let reference = row.reference;
         if self.prerequisite.observation() != Some(reference) || !self.matches_original(original_source, original_row) {
             return false;
         }
-        let record = TelemetryRecord::Operational(row.clone());
-        let Ok(Some((request, selection))) = selected_work(question, source, &record) else { return false };
+        let Ok(Some((request, selection))) = selected_work(question, source, row.record) else { return false };
         request.matches_parent(original_source, original, &self.basis)
-            && reference.validate_canonical_record(source, &record).is_ok()
+            && reference.validate_canonical_record(source, row.record).is_ok()
             && self.prerequisite
                 == SourceReadPrerequisite::Mssql(MssqlPrerequisite::from_selected_work(reference, request, selection))
     }

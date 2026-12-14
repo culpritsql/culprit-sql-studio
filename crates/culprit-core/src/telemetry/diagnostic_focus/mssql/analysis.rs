@@ -1,6 +1,6 @@
 use super::super::analysis::PriorEpisode;
 use super::{
-    DiagnosticCheckpoint, DiagnosticFocusUpdate, Result, TelemetryRecord, analyze_diagnostic_compilation_admission,
+    DiagnosticCheckpoint, DiagnosticFocusUpdate, Result, analyze_diagnostic_compilation_admission,
     analyze_diagnostic_memory, analyze_diagnostic_page_task_holders, analyze_diagnostic_page_wait,
     analyze_diagnostic_page_writers,
 };
@@ -78,11 +78,10 @@ fn memory(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -
 }
 
 fn compilation(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate> {
-    let rows = input.observations(TelemetryRecord::operational)?;
     analyze_diagnostic_compilation_admission(
         input.source,
         input.capture,
-        &rows,
+        input.rows,
         checkpoint,
         input.analyzed_at,
         input.intent,

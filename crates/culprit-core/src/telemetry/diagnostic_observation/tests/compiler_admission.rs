@@ -7,7 +7,7 @@ use super::{
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
-    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, CompilerWaiterObservation, DiagnosticCompilerRow,
+    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, CompilerWaiterObservation, DiagnosticOriginalRow,
     DiagnosticReport, analyze_diagnostic_compilation_admission,
 };
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
@@ -134,6 +134,7 @@ fn captured(
 fn a_retained_compiler_roster_requires_the_snapshot_that_observed_the_waiter_and_gateways() {
     let (_, focus) = question();
     let (source, _, rows) = captured(focus, true);
+    let records = super::operational_records(&rows);
     let report = DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission {
         report: Box::new(CompilationAdmissionReport {
             observation: rows[0].0.clone(),
@@ -141,17 +142,15 @@ fn a_retained_compiler_roster_requires_the_snapshot_that_observed_the_waiter_and
         }),
     });
     let matches = |source: &CollectionDescription| {
-        report.matches_compiler_admission_input(source, rows.iter().map(|(receipt, row)| (receipt, row)))
+        report.matches_compiler_admission_input(source, &super::original_rows(&rows, &records))
     };
     assert!(matches(&source));
     let different_measurement = super::super::super::compiler_admission::tests::gateway("2", 4);
     assert_eq!(rows[1].1.key, different_measurement.key);
-    assert!(
-        !report.matches_compiler_admission_input(
-            &source,
-            [(&rows[0].0, &rows[0].1), (&rows[1].0, &different_measurement)]
-        )
-    );
+    assert!(!report.matches_compiler_admission_input(
+        &source,
+        &super::original_rows(&rows, &[records[0].clone(), TelemetryRecord::Operational(different_measurement)])
+    ));
     let mut later = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut later.observation else { panic!() };
     snapshot.observed_until = "2020-01-01T00:02:30Z".into();
@@ -172,13 +171,18 @@ fn a_retained_compiler_roster_requires_the_snapshot_that_observed_the_waiter_and
 fn retained_compiler_receipts_must_name_the_observed_native_waiter_and_gateways() {
     let (_, focus) = question();
     let (source, _, rows) = captured(focus, true);
+    let records = super::operational_records(&rows);
     let prerequisite = CompilationAdmissionReport { observation: rows[0].0.clone(), gateways: vec![rows[1].0.clone()] };
     let matches = |prerequisite: &CompilationAdmissionReport| {
         let report = DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission {
             report: Box::new(prerequisite.clone()),
         });
-        let observed = prerequisite.references().zip(rows.iter().map(|(_, row)| row));
-        report.matches_compiler_admission_input(&source, observed)
+        let observed = prerequisite
+            .references()
+            .zip(&records)
+            .map(|(reference, record)| DiagnosticOriginalRow { reference, record })
+            .collect::<Vec<_>>();
+        report.matches_compiler_admission_input(&source, &observed)
     };
     assert!(matches(&prerequisite));
 
@@ -210,10 +214,8 @@ fn exact_compiler_waiter_produces_a_distinct_question_and_retains_every_gateway_
     assert!(focus.is_compilation_admission_focus());
     assert!(!focus.is_request_memory_focus());
     let (source, input, rows) = captured(focus.clone(), true);
-    let rows = rows
-        .iter()
-        .map(|(reference, observation)| DiagnosticCompilerRow { reference, observation })
-        .collect::<Vec<_>>();
+    let records = super::operational_records(&rows);
+    let rows = super::original_rows(&rows, &records);
     let update =
         analyze_diagnostic_compilation_admission(&source, &input, &rows, &checkpoint, "2020-01-01T00:03:00Z", None)
             .unwrap();
@@ -223,16 +225,17 @@ fn exact_compiler_waiter_produces_a_distinct_question_and_retains_every_gateway_
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Analyzed);
     let report = episode.report.as_ref().unwrap();
     assert_eq!(report.references().count(), 2);
-    assert!(report.matches_compiler_admission_input(&source, rows.iter().map(|row| (row.reference, row.observation))));
+    assert!(report.matches_compiler_admission_input(&source, &rows));
     let retained: DiagnosticReport = serde_json::from_slice(&serde_json::to_vec(report).unwrap()).unwrap();
-    assert!(
-        retained.matches_compiler_admission_input(&source, rows.iter().map(|row| (row.reference, row.observation)))
-    );
+    assert!(retained.matches_compiler_admission_input(&source, &rows));
     assert!(!retained.matches_compiler_admission_input(
         &source,
-        [(rows[1].reference, rows[0].observation), (rows[0].reference, rows[1].observation),]
+        &[
+            DiagnosticOriginalRow { reference: rows[1].reference, record: rows[0].record },
+            DiagnosticOriginalRow { reference: rows[0].reference, record: rows[1].record }
+        ]
     ));
-    assert!(!retained.matches_compiler_admission_input(&source, [(rows[0].reference, rows[0].observation)]));
+    assert!(!retained.matches_compiler_admission_input(&source, &rows[..1]));
     let revision = update.revisions.iter().find(|revision| revision.episode.id == episode.id).unwrap();
     assert!(revision.inputs.contains(&focus.parent));
     assert!(report.references().all(|reference| revision.inputs.contains(reference)));
@@ -272,10 +275,8 @@ fn missing_waiter_missing_gateway_duplicate_or_replaced_statement_never_settles_
                 }
             }
         }
-        let rows = native
-            .iter()
-            .map(|(reference, observation)| DiagnosticCompilerRow { reference, observation })
-            .collect::<Vec<_>>();
+        let records = super::operational_records(&native);
+        let rows = super::original_rows(&native, &records);
         assert!(
             analyze_diagnostic_compilation_admission(&source, &input, &rows, &checkpoint, "2020-01-01T00:03:00Z", None)
                 .is_err(),
