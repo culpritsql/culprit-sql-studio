@@ -1,22 +1,18 @@
-//! Bind the owner diagnosis to resolved plan and workload evidence without moving Core's report union.
-
-use crate::analysis::checks::queries::*;
+//! Register SQL Server's Query Store regression diagnosis.
+use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_check_kit::{evidence::severity_for_recent_time, settings::parse_epoch_seconds};
-use culprit_model::reports::digest::PlanBaseline;
 use culprit_model::{
     Capability,
     finding::{Category, CheckInfo},
-    plan::NodeKind,
     t,
 };
-use culprit_mssql::workload_advice::plan_regression::{self as owner, Measurement, PlanRegression};
+use culprit_mssql::workload_advice::plan_regression::{ID, PlanRegression};
 
 pub fn plan_regression_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     let _ = engines;
     CheckInfo {
-        id: culprit_model::CheckId::parse("plan-regression").expect("declared check ID"),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.plan_regression.info.title"),
         category: Category::Queries,
         engines: vec![culprit_portable_roster::engine_ids::MSSQL],
@@ -31,135 +27,19 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::PlanVariants)],
 );
 
-pub(crate) fn bind<'s>(
-    source: crate::ResolvedSnapshot<'s>,
-    base: &'s culprit_model::SnapshotBase,
-) -> PlanRegression<'s> {
-    let snapshot = source.wire();
-    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
-    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let measurements =
-        app_queries_in(snapshot, access).filter_map(|query| measurement(snapshot, query, plans)).collect();
-    PlanRegression::bind(base, measurements)
-}
-
 fn run(
     source: crate::ResolvedSnapshot<'_>,
     scan: &culprit_check_kit::Scan<'_>,
 ) -> culprit_model::error::Result<Vec<Finding>> {
-    if source.engine().id() != culprit_portable_roster::engine_ids::MSSQL {
-        return Ok(Vec::new());
-    }
-    let diagnosis = bind(source, scan.base());
-    let findings = culprit_checks::analyze(scan, source.roster(), &[&diagnosis])?;
-    Ok(findings
-        .into_iter()
-        .map(|finding| {
-            let baseline = finding.facts.plan_change.as_ref().and_then(|change| {
-                let (mean_ms, at) = diagnosis.baseline(&finding.subject.name, change)?;
-                Some(PlanBaseline { query: finding.subject.name.clone(), mean_ms, observed_until: at.into() })
-            });
-            let mut finding = Finding::from(finding);
-            finding.facts.plan_baseline = baseline;
-            finding
-        })
-        .collect())
-}
-
-fn plan_run(plan: &PlanVariant) -> culprit_mssql::plan_replacement::PlanRun<'_> {
-    culprit_mssql::plan_replacement::PlanRun {
-        executions: plan.executions,
-        cpu_time_ms: plan.cpu_time_ms,
-        logical_reads: plan.logical_reads,
-        first_seen: plan.first_seen.as_deref(),
-        last_seen: plan.last_seen.as_deref(),
-        is_forced: plan.is_forced,
-        mean_time_ms: plan.mean_time_ms,
-    }
-}
-
-fn replaced_plan(query: &QueryStat) -> Option<(&PlanVariant, &PlanVariant)> {
-    culprit_mssql::plan_replacement::replaced_plan(query.workload_plans(), owner::PLAN_MIN_RUNS, plan_run)
-}
-
-fn portable_plan(plan: &PlanVariant) -> owner::Plan<'_> {
-    owner::Plan {
-        id: &plan.id,
-        mean_time_ms: plan.mean_time_ms,
-        executions: plan.executions,
-        first_seen: plan.first_seen.as_deref(),
-        last_seen: plan.last_seen.as_deref(),
-    }
-}
-
-fn measurement<'s>(
-    snapshot: &'s Snapshot,
-    query: &'s QueryStat,
-    plans: culprit_model::engine_access::CheckPlans<'_>,
-) -> Option<Measurement<'s>> {
-    let workload = snapshot.workload.as_ref()?;
-    let (best, latest) = replaced_plan(query)?;
-    let impact = query_impact(snapshot, &[query])?;
-    let wasted = (latest.mean_time_ms - best.mean_time_ms) * latest.executions;
-    let since = latest.first_seen.as_deref().and_then(parse_epoch_seconds);
-    let end = workload.window_end.as_deref().or(Some(snapshot.taken_at.as_str())).and_then(parse_epoch_seconds);
-    let graded_amount = match (since, end) {
-        (Some(since), Some(end)) => {
-            severity_for_recent_time(burst_hours(snapshot, query, (end - since) / 3600.0), latest.total_time_ms, 1.0)
-        }
-        _ => severity_for_time_of(snapshot, &[query], latest.total_time_ms, 1.0),
-    };
-    Some(Measurement {
-        query: &query.id,
-        handle: query_handle_of(query),
-        best: portable_plan(best),
-        latest: portable_plan(latest),
-        share: impact.share,
-        latest_share: workload.share_of(latest.total_time_ms, query),
-        wasted_share: workload.share_of(wasted, query),
-        graded_amount,
-        end,
-        stopped: crate::analysis::query_stopped(snapshot, query).is_some(),
-        gone: table_gone(snapshot, query, Some(plans)),
-    })
-}
-
-/// A table the statement's plan reads that the catalog no longer has (dropped or renamed since), by its name as the
-/// plan writes it. `None` when the scan read no tables at all (the catalog wasn't readable), for temporary tables and
-/// table variables, and for a name the plan doesn't qualify with its schema.
-fn table_gone(
-    snapshot: &Snapshot,
-    q: &QueryStat,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
-) -> Option<String> {
-    if snapshot.tables.is_empty() {
-        return None;
-    }
-    let input = check_query_plan(q, plans)?;
-    let plan = input.wire();
-    if plan.engine != snapshot.server.engine {
-        return None;
-    }
-    plan.nodes().into_iter().filter(|n| matches!(n.kind, NodeKind::Scan | NodeKind::Seek | NodeKind::Lookup)).find_map(
-        |n| {
-            let (schema, table) = culprit_checks::indexes::filtered_scan::plan_target_in(
-                &snapshot.server.database,
-                input.policy().plan,
-                n,
-            )?;
-            if table.starts_with(['#', '@']) {
-                return None;
-            }
-            crate::TableStat::lookup(&snapshot.tables, &schema, &table).is_none().then(|| format!("{schema}.{table}"))
-        },
-    )
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &PlanRegression::bind(scan.base()))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{bind, replaced_plan, run};
+    use super::{PlanRegression, run};
     use crate::SnapshotDraft as Snapshot;
     use culprit_model::t;
+    use culprit_mssql::plan_replacement::{recovery_problem, replaced_plan};
 
     fn plan_regression_timeline(snapshot: &Snapshot) -> culprit_model::finding::PlanTimelineWording {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
@@ -200,11 +80,14 @@ mod tests {
     fn missing_workload_leaves_plan_recovery_unverified_in_the_requested_language() {
         let mut snapshot = replaced();
         snapshot.workload = None;
-        let baseline =
-            super::PlanBaseline { query: "8".into(), mean_ms: 9.0, observed_until: "2026-10-11T12:13:00Z".into() };
+        let baseline = culprit_model::reports::digest::PlanBaseline {
+            query: "8".into(),
+            mean_ms: 9.0,
+            observed_until: "2026-10-11T12:13:00Z".into(),
+        };
         let reason = |language| {
             culprit_model::i18n::scope(language, || {
-                crate::finding_facts::plan_recovery_problem(&baseline, &snapshot).unwrap()
+                recovery_problem(&baseline, snapshot.workload.as_ref(), &snapshot.sources).unwrap()
             })
         };
         assert_eq!(
@@ -216,15 +99,50 @@ mod tests {
     }
 
     #[test]
+    fn a_replacement_needs_distinct_plan_ids_and_chronological_intervals() {
+        let baseline = replaced();
+        let query = baseline.workload.as_ref().unwrap().queries.iter().find(|query| query.id == "8").unwrap();
+        assert!(replaced_plan(query.workload_plans()).is_some());
+        let mut same = query.clone();
+        same.plans[1].id = same.plans[0].id.clone();
+        assert!(replaced_plan(same.workload_plans()).is_none());
+        for index in 0..query.plans.len() {
+            let mut changed = query.clone();
+            let plan = &mut changed.plans[index];
+            std::mem::swap(&mut plan.first_seen, &mut plan.last_seen);
+            assert!(replaced_plan(changed.workload_plans()).is_none());
+        }
+    }
+
+    #[test]
+    fn ambiguous_tables_are_not_proof_a_regressed_plan_read_a_dropped_table() {
+        let mut snapshot = replaced();
+        let mut alias = snapshot.tables.iter().find(|t| t.name == "orders").unwrap().clone();
+        alias.name = "ORDERS".into();
+        snapshot.tables.push(alias);
+        let roster = culprit_portable_roster::builtin_roster();
+        for _ in 0..2 {
+            let resolved = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+            let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
+            let slots = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
+            let scan = culprit_checks::open_scan(&roster, inputs.base(), &slots).unwrap();
+            let findings = run(resolved, &scan).unwrap();
+            let regression = findings.iter().find(|f| f.id == "plan-regression:8").unwrap();
+            assert!(regression.facts.nothing_to_check.is_none());
+            snapshot.tables.reverse();
+        }
+    }
+
+    #[test]
     fn unforced_advice_requires_native_false_for_both_observed_plans() {
         let baseline = replaced();
         let query = baseline.workload.as_ref().unwrap().queries.iter().find(|query| query.id == "8").unwrap();
-        assert!(replaced_plan(query).is_some());
+        assert!(replaced_plan(query.workload_plans()).is_some());
         for index in 0..query.plans.len() {
             for unknown_or_forced in [None, Some(true)] {
                 let mut changed = query.clone();
                 changed.plans[index].is_forced = unknown_or_forced;
-                assert!(replaced_plan(&changed).is_none());
+                assert!(replaced_plan(changed.workload_plans()).is_none());
             }
         }
     }
@@ -319,20 +237,22 @@ mod tests {
             assert!(fix.summary.contains(&t!("check.tuning_advice.hand_forcing_note")));
             assert!(!crate::test_support::granted_fix(&live.snapshot, fix).unwrap().contains("raw_native_plan_script"));
         }
-        let regression = live.findings.iter().find(|finding| finding.id == "plan-regression:8").unwrap();
-        assert_eq!(regression.facts.plan_baseline.as_ref().unwrap().mean_ms, 9.0);
-        assert!(regression.facts.plan_timeline.is_none(), "assembled reports keep only final wording");
+        let live_regression = live.findings.iter().find(|finding| finding.id == "plan-regression:8").unwrap();
+        assert_eq!(live_regression.facts.plan_baseline.as_ref().unwrap().mean_ms, 9.0);
+        assert!(live_regression.facts.plan_timeline.is_none(), "assembled reports keep only final wording");
 
         let resolved = crate::ResolvedSnapshot::open(&live.snapshot, &roster, engine).unwrap();
         let inputs = ScanInputs::new(resolved).unwrap();
         let slots = inputs.contributions(&supplied).unwrap();
         let scan = culprit_checks::open_scan(&roster, inputs.base(), &slots).unwrap();
-        let regression = bind(resolved, inputs.base());
+        let regression = PlanRegression::bind(inputs.base());
         let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(resolved, &scan).unwrap();
         let advice = super::super::tuning_advice::bind(resolved, catalog).unwrap();
         let portable = culprit_checks::analyze(&scan, &roster, &[&regression, &advice]).unwrap();
         assert_eq!(portable.iter().filter(|f| f.id == "tuning-advice:force:7").count(), 1);
-        assert!(portable.iter().any(|f| f.id == "plan-regression:8" && f.facts.plan_change.is_some()));
+        let owner_facts = &portable.iter().find(|f| f.id == "plan-regression:8").unwrap().facts;
+        assert!(owner_facts.plan_change.is_some());
+        assert_eq!(owner_facts.plan_baseline, live_regression.facts.plan_baseline);
 
         let copy = live.snapshot.checked_pair().unwrap();
         let other_scan = culprit_checks::open_scan(&roster, copy.base(), &slots).unwrap();

@@ -141,7 +141,7 @@ impl RetainedScenario {
             0,
         )
         .unwrap();
-        plan_page_task_holder_focus(&self.page_source, &self.page, &reference, &self.frame(receipts)).unwrap()
+        plan_page_task_holder_focus(&self.page_source, &exported.record, &reference, &self.frame(receipts)).unwrap()
     }
 }
 

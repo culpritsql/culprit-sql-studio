@@ -48,11 +48,10 @@ fn tasks(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) ->
     if input.rows.len() > MAX_DIAGNOSTIC_INPUTS {
         return Err(culprit_model::locate_error!(DeliveryProblem::Capacity.error()));
     }
-    let rows = input.observations(|record| record.operational()?.body.page_wait())?;
     let update = observe_diagnostic_page_tasks(
         input.source,
         input.capture,
-        &rows,
+        input.rows,
         original,
         Some(checkpoint),
         input.analyzed_at,

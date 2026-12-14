@@ -42,7 +42,8 @@ fn secondary_recovery_uses_the_captured_window_and_the_exact_original_statement(
         let (source, records) = readable_secondary_evidence(case);
         let [record @ TelemetryRecord::Operational(row)] = records.as_slice() else { panic!("one recovery point") };
         let fact = row.body.engine_fact().unwrap();
-        let (_, original) = fact.recovery_reader(&source).unwrap();
+        let window = fact.recovery_reader(&source).unwrap();
+        let original = &window.focus().original;
         let fields = record.definition_payloads().collect::<Vec<_>>();
         let [statement] = fields.as_slice() else { panic!("one original statement") };
         assert_eq!(statement.kind, DefinitionContentKind::Sql);

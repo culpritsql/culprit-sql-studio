@@ -13,10 +13,18 @@ use culprit_model::finding::{
 use culprit_model::{EngineRefusal, Fix, Result, Severity, SnapshotBase, Unit, format, key, t};
 
 use super::{PlanCommand, QueryStoreScope, decision, declaration, metric, verdict};
-use crate::plan_replacement::{PlanRun, plan_span};
+use crate::plan_replacement::replaced_plan;
+use culprit_check_kit::evidence::{
+    complete_workload, query_stopped, requirements::measured_plan_variants, severity_for_recent_time,
+};
+use culprit_check_kit::index_findings::relation_target_in;
+use culprit_check_kit::statement_handle::query_handle_of_with;
+use culprit_check_kit::workload_finding::{burst_hours, severity_for_time_of};
+use culprit_model::plan::NodeKind;
+use culprit_model::reports::digest::PlanBaseline;
+use culprit_model::workload::{PlanVariant, QueryStat, Workload};
 
 pub const ID: &str = "plan-regression";
-pub const PLAN_MIN_RUNS: f64 = 5.0;
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration(
         ID,
@@ -24,59 +32,18 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         &[Requirement::Observed(|scan| {
             scan.base().fields().workload.as_ref().is_some_and(|workload| {
                 !workload.queries.is_empty()
-                    && workload.queries.iter().all(|query| {
-                        let plans = query.workload_plans();
-                        plans.len() >= 2
-                            && plans.iter().all(|p| {
-                                p.executions >= PLAN_MIN_RUNS
-                                    && p.mean_time_ms.is_finite()
-                                    && plan_span(PlanRun {
-                                        executions: p.executions,
-                                        cpu_time_ms: p.cpu_time_ms,
-                                        logical_reads: p.logical_reads,
-                                        first_seen: p.first_seen.as_deref(),
-                                        last_seen: p.last_seen.as_deref(),
-                                        is_forced: p.is_forced,
-                                        mean_time_ms: p.mean_time_ms,
-                                    })
-                                    .is_some()
-                            })
-                    })
+                    && workload.queries.iter().all(|q| measured_plan_variants(q.workload_plans()))
             })
         })],
     )
 });
 
-#[derive(Clone, Copy)]
-pub struct Plan<'a> {
-    pub id: &'a str,
-    pub mean_time_ms: f64,
-    pub executions: f64,
-    pub first_seen: Option<&'a str>,
-    pub last_seen: Option<&'a str>,
-}
-
-/// The host supplies shared workload measurements and qualified catalog answers from the same scan.
-pub struct Measurement<'a> {
-    pub query: &'a str,
-    pub handle: Handle,
-    pub best: Plan<'a>,
-    pub latest: Plan<'a>,
-    pub share: f64,
-    pub latest_share: f64,
-    pub wasted_share: f64,
-    pub graded_amount: Severity,
-    pub end: Option<f64>,
-    pub stopped: bool,
-    pub gone: Option<String>,
-}
-
 #[derive(Clone)]
 pub struct Regression<'a> {
     query: &'a str,
     handle: Handle,
-    best: Plan<'a>,
-    latest: Plan<'a>,
+    best: &'a PlanVariant,
+    latest: &'a PlanVariant,
     share: f64,
     factor: f64,
     wasted: f64,
@@ -91,26 +58,16 @@ pub struct Regression<'a> {
 
 pub struct PlanRegression<'a> {
     base: &'a SnapshotBase,
-    measurements: Vec<Measurement<'a>>,
 }
 
 impl<'a> PlanRegression<'a> {
-    pub fn bind(base: &'a SnapshotBase, measurements: Vec<Measurement<'a>>) -> Self {
-        let mut queries = BTreeSet::new();
-        let measurements = measurements.into_iter().filter(|row| queries.insert(row.query)).collect();
-        Self { base, measurements }
-    }
-    pub fn baseline(&self, query: &str, change: &FindingPlanChange) -> Option<(f64, &str)> {
-        let row = self.measurements.iter().find(|row| row.query == query)?;
-        if row.best.id != change.from || row.latest.id != change.to {
-            return None;
-        }
-        Some((row.best.mean_time_ms, row.latest.last_seen?))
+    pub fn bind(base: &'a SnapshotBase) -> Self {
+        Self { base }
     }
 }
 
-impl<'a> Diagnosis for PlanRegression<'a> {
-    type Case<'s> = Regression<'a>;
+impl Diagnosis for PlanRegression<'_> {
+    type Case<'s> = Regression<'s>;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
@@ -120,18 +77,19 @@ impl<'a> Diagnosis for PlanRegression<'a> {
         if scan.engine().id() != culprit_mssql_portable::ID || !std::ptr::eq(scan.base(), self.base) {
             return Err(EngineRefusal::InvalidSource.into());
         }
-        let correcting = scan.automatic_plan_correction() == Some(true);
-        let manage = self.base.fields().workload.as_ref().and_then(|workload| {
-            let scope = match &workload.population {
-                Some(population) => QueryStoreScope::ReplicaGroup { id: population.id.clone() },
-                None => QueryStoreScope::Local,
-            };
-            scope.can_manage(self.base.fields(), Some(workload)).then_some(scope)
-        });
-        Ok(self
-            .measurements
-            .iter()
-            .filter_map(|input| evaluate(input, correcting, manage.as_ref()))
+        let fields = self.base.fields();
+        let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
+        let scope = match &workload.population {
+            Some(population) => QueryStoreScope::ReplicaGroup { id: population.id.clone() },
+            None => QueryStoreScope::Local,
+        };
+        let manage = scope.can_manage(fields, Some(workload)).then_some(scope);
+        let complete = complete_workload(workload, &fields.sources);
+        let mut queries = BTreeSet::new();
+        Ok(scan
+            .application_queries()
+            .filter_map(|(_, query)| evaluate(scan, workload, query, complete, manage.as_ref()))
+            .filter(|case| queries.insert(case.query))
             .map(finding)
             .collect())
     }
@@ -150,53 +108,86 @@ impl<'a> Diagnosis for PlanRegression<'a> {
 
 culprit_check_kit::diagnose!(PlanRegression<'_>);
 
-fn evaluate<'a>(input: &Measurement<'a>, correcting: bool, manage: Option<&QueryStoreScope>) -> Option<Regression<'a>> {
-    if input.wasted_share < 0.01 && input.latest_share < 0.03 {
+fn evaluate<'a>(
+    scan: &Scan<'a>,
+    workload: &Workload,
+    query: &'a QueryStat,
+    complete: bool,
+    manage: Option<&QueryStoreScope>,
+) -> Option<Regression<'a>> {
+    let (best, latest) = replaced_plan(query.workload_plans())?;
+    let wasted = (latest.mean_time_ms - best.mean_time_ms) * latest.executions;
+    let latest_share = workload.share_of(latest.total_time_ms, query);
+    let wasted_share = workload.share_of(wasted, query);
+    if wasted_share < 0.01 && latest_share < 0.03 {
         return None;
     }
-    let factor = input.latest.mean_time_ms / input.best.mean_time_ms.max(0.001);
-    let wasted = (input.latest.mean_time_ms - input.best.mean_time_ms) * input.latest.executions;
-    let since = input.latest.first_seen.and_then(format::epoch_seconds);
-    let until = if input.stopped { input.latest.last_seen.and_then(format::epoch_seconds) } else { input.end };
-    let wasted_per_day = match (since, until) {
-        (Some(since), Some(until)) if (until - since) / 3600.0 >= culprit_model::workload::PER_DAY_MIN_HOURS => {
-            Some(wasted * 86_400.0 / (until - since))
-        }
-        _ => None,
+    let factor = latest.mean_time_ms / best.mean_time_ms.max(0.001);
+    let stopped = query_stopped(workload, query, complete).is_some();
+    let since = format::epoch_seconds(latest.first_seen.as_deref()?)?;
+    let end = format::epoch_seconds(workload.window_end.as_deref().unwrap_or(scan.taken_at().as_str()));
+    let until = if stopped { latest.last_seen.as_deref().and_then(format::epoch_seconds) } else { end };
+    let wasted_per_day = until
+        .filter(|until| (until - since) / 3600.0 >= culprit_model::workload::PER_DAY_MIN_HOURS)
+        .map(|until| wasted * 86_400.0 / (until - since));
+    let amount = match end {
+        Some(end) => severity_for_recent_time(
+            burst_hours(Some(workload), query, (end - since) / 3600.0),
+            latest.total_time_ms,
+            1.0,
+        ),
+        None => severity_for_time_of(Some(workload), &[query], latest.total_time_ms, 1.0),
     };
-    let amount = input.graded_amount;
-    let mut severity = if input.latest_share >= 0.15 {
+    let mut severity = if latest_share >= 0.15 {
         Severity::High
-    } else if input.latest_share >= 0.03 {
+    } else if latest_share >= 0.03 {
         Severity::Medium
     } else {
         Severity::Low
     }
     .min(amount);
-    if factor >= 3.0 && input.wasted_share >= 0.05 {
+    if factor >= 3.0 && wasted_share >= 0.05 {
         severity = severity.max(Severity::Medium.min(amount));
     }
     Some(Regression {
-        query: input.query,
-        handle: input.handle.clone(),
-        best: input.best,
-        latest: input.latest,
-        share: input.share,
+        query: &query.id,
+        handle: query_handle_of_with(query, crate::statistics_maintenance_table),
+        best,
+        latest,
+        share: workload.statement_share(query),
         factor,
         wasted,
         wasted_per_day,
-        score_share: input.latest_share.max(input.wasted_share),
+        score_share: latest_share.max(wasted_share),
         severity,
-        stopped: input.stopped,
-        gone: input.gone.clone(),
-        correcting,
+        stopped,
+        gone: missing_table(scan, query),
+        correcting: scan.automatic_plan_correction() == Some(true),
         manage: manage.cloned(),
     })
 }
 
+/// A missing permanent relation is meaningful only in the owner's measured database catalog.
+fn missing_table(scan: &Scan<'_>, query: &QueryStat) -> Option<String> {
+    let plan = query.plan.as_ref().filter(|plan| plan.engine == scan.engine().id())?;
+    if scan.base().fields().tables.is_empty() {
+        return None;
+    }
+    let profile = scan.engine().plan_policy().plan;
+    plan.nodes().into_iter().filter(|n| matches!(n.kind, NodeKind::Scan | NodeKind::Seek | NodeKind::Lookup)).find_map(
+        |node| {
+            let (schema, table) = relation_target_in(&scan.server().database, node.advice_relation(profile)?)?;
+            if table.starts_with(['#', '@']) {
+                return None;
+            }
+            scan.base().table_match(Some(schema), table).is_none().then(|| format!("{schema}.{table}"))
+        },
+    )
+}
+
 impl Regression<'_> {
     fn plan_change(&self) -> FindingPlanChange {
-        FindingPlanChange { from: self.best.id.into(), to: self.latest.id.into() }
+        FindingPlanChange { from: self.best.id.clone(), to: self.latest.id.clone() }
     }
 }
 
@@ -205,10 +196,15 @@ fn finding(case: Regression<'_>) -> Decision<Regression<'_>> {
     let mut decided = decision(case, query, SubjectKind::Query, query);
     let case = &decided.case;
     decided.facts.focuses_plan_view = true;
-    if case.gone.is_none() && case.manage.as_ref().is_some_and(|scope| scope.can_target_plan(query, case.best.id)) {
+    if case.gone.is_none() && case.manage.as_ref().is_some_and(|scope| scope.can_target_plan(query, &case.best.id)) {
         decided.facts.fix_kind = Some(culprit_model::finding::FixActionKind::PinPlan);
     }
     decided.facts.plan_change = Some(case.plan_change());
+    decided.facts.plan_baseline = case.latest.last_seen.as_ref().map(|observed_until| PlanBaseline {
+        query: query.to_owned(),
+        mean_ms: case.best.mean_time_ms,
+        observed_until: observed_until.clone(),
+    });
     if case.gone.is_some() {
         decided.facts.nothing_to_check = Some(NothingToCheck::UntilItReturns);
         decided.tense = Tense::Historical;
@@ -262,7 +258,7 @@ fn words(regression: &Regression<'_>) -> Words {
     // A plan forced onto a table that is gone can't apply: there is nothing to force.
     if let Some(gone) = &regression.gone {
         f.fix = Some(Fix {
-            summary: t!("check.plan_regression.fix.table_gone", table = gone, plan = best.id),
+            summary: t!("check.plan_regression.fix.table_gone", table = gone, plan = best.id.as_str()),
             sql: None,
             cost: None,
         });
@@ -273,14 +269,14 @@ fn words(regression: &Regression<'_>) -> Words {
     let mut fix = vec![t!("check.plan_regression.fix.force")];
     if regression.correcting {
         fix.push(t!("check.tuning_advice.hand_forcing_note"));
-        fix.push(t!("check.plan_regression.fix.not_forced_yet", plan = best.id));
+        fix.push(t!("check.plan_regression.fix.not_forced_yet", plan = best.id.as_str()));
     }
     f.fix = Some(Fix {
         summary: fix.join(" "),
         sql: regression
             .manage
             .as_ref()
-            .and_then(|scope| scope.force_command(PlanCommand::Force, q, best.id))
+            .and_then(|scope| scope.force_command(PlanCommand::Force, q, &best.id))
             .map(culprit_model::SuggestedSql::advice),
         cost: None,
     });
@@ -297,10 +293,12 @@ fn words(regression: &Regression<'_>) -> Words {
 fn plan_change_sentence(regression: &Regression<'_>, told_elsewhere: Option<bool>) -> String {
     let (q, best, latest) = (regression.query, regression.best, regression.latest);
     let when = |at: Option<&str>| at.map(format::short_when).unwrap_or_default();
-    let (fast, fast_ms, until) = (best.id, format::duration(best.mean_time_ms), when(best.last_seen));
-    let (slow, slow_ms, runs) = (latest.id, format::duration(latest.mean_time_ms), format::count(latest.executions));
+    let (fast, fast_ms, until) =
+        (best.id.as_str(), format::duration(best.mean_time_ms), when(best.last_seen.as_deref()));
+    let (slow, slow_ms, runs) =
+        (latest.id.as_str(), format::duration(latest.mean_time_ms), format::count(latest.executions));
     let named = if told_elsewhere == Some(true) { "yes" } else { "no" };
-    match (regression.stopped, latest.first_seen, latest.last_seen) {
+    match (regression.stopped, latest.first_seen.as_deref(), latest.last_seen.as_deref()) {
         // A statement that stopped ran the slow plan for a while, not "since".
         (true, Some(first), Some(last)) => {
             let span = format::span_when(first, last);
@@ -330,7 +328,7 @@ fn plan_change_sentence(regression: &Regression<'_>, told_elsewhere: Option<bool
             }
         }
         _ => {
-            let since = when(latest.first_seen);
+            let since = when(latest.first_seen.as_deref());
             match told_elsewhere {
                 None => t!(
                     "check.plan_regression.summary.running",

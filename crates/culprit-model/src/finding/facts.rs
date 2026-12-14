@@ -109,6 +109,10 @@ pub struct FindingFacts {
     /// Recorded catalog messages for finding fields whose arguments carry classified values (such as engine error text).
     #[serde(default, skip_serializing_if = "FindingMessages::is_empty")]
     pub messages: FindingMessages,
+    /// Earlier fast-plan measurements retained to verify recovery after the plan leaves the selected window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan_baseline: Option<crate::reports::digest::PlanBaseline>,
 }
 
 /// Recorded catalog messages for finding prose and metric texts so redaction masks arguments by their declared kind.

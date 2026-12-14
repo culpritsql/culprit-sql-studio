@@ -4113,6 +4113,12 @@ fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
             Some("Some runtime intervals could not be read"),
         );
         assert_unknown(failed);
+        let mut empty = s.clone();
+        crate::check_analysis::record(&mut empty, "query_store", SourceState::Empty, None);
+        assert_unknown(empty);
+        let mut omitted = s.clone();
+        omitted.sources.retain(|source| source.source != "query_store");
+        assert_unknown(omitted);
         let mut future = s.clone();
         query(&mut future, "8").plans[0].last_seen = Some("2026-10-12T12:30:00Z".into());
         assert_unknown(future);

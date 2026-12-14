@@ -56,7 +56,8 @@ pub fn append(
                 value.append_retained(selected.result, originals, episode, &mut followup)
             }
             SourceReadAnswer::ReadableSecondaryRecovery(value) => {
-                readable_secondary_recovery::append(selected.result, value, &mut followup)
+                followup = readable_secondary_recovery::explain(selected.result, value)?;
+                Ok(())
             }
         }?;
         explanation.merge_followup(followup);

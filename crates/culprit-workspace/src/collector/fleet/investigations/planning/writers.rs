@@ -60,9 +60,6 @@ impl EvidencePlanner<'_> {
         let Some(result) = source.focused_page_wait() else {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         };
-        let Some(page) = row.record.operational().and_then(|row| row.body.page_wait()) else {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        };
         let original = &result.focus.participant;
         // Recover the exact original Activity capture through its existing bounded cache owner before borrowing it.
         if resolve_optional_evidence(outbox, &target.connection, &original.parent, self.recovery, self.cancellation)
@@ -78,7 +75,7 @@ impl EvidencePlanner<'_> {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         let frame = parent.activity_frame()?;
-        match episode.plan_page_wait_writers(&source, page, reference, &result.focus, &frame)? {
+        match episode.plan_page_wait_writers(&source, &row.record, reference, &result.focus, &frame)? {
             DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported) => {
                 // An outside-database or unsupported mapping still owes its original question on a separately
                 // admitted explicit shared owner. It never authorizes a writer lookup or a new database owner.
