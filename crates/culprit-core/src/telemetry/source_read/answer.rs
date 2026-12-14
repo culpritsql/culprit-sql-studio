@@ -138,32 +138,11 @@ impl SourceReadAnswer {
         focus: &SourceReadFocus,
         source: &CollectionDescription,
     ) -> Result<Option<SourceReadExecutionScope>> {
-        if !self.matches_focus(focus)
-            || source.observation.source_read_question() != Some(focus.question)
-            || !source.observation.covers_request()
-        {
+        if !self.matches_focus(focus) {
             return Ok(None);
         }
-        let (header, state) = match self {
-            Self::Mysql(_) => {
-                let Some((frame, header, result)) = source.metadata_lock_context() else { return Ok(None) };
-                if !source.partition_is_consistent() || focus.metadata_lock_request() != Some(&result.request.focus) {
-                    return Ok(None);
-                }
-                (header, frame.coverage.state)
-            }
-            Self::ReadableSecondaryRecovery(_) | Self::Mssql(_) | Self::Postgres(_) => {
-                let Some((snapshot, header)) = source.bound_read_snapshot(focus.question) else { return Ok(None) };
-                (header, snapshot.coverage_state()?)
-            }
-        };
         let (context, expected) = self.response();
-        if header.focus_key != focus.key()? || header.execution.as_ref() != context || state != expected {
-            return Ok(None);
-        }
-        Ok(SourceReadExecutionScope::from_context(focus.question, context)
-            .ok()
-            .filter(|scope| scope.matches_target(&focus.target)))
+        focus.response_scope(source, context, expected)
     }
 
     fn response(&self) -> (&culprit_protocol::NativeReadContext, culprit_model::SourceState) {
@@ -194,6 +173,42 @@ impl SourceReadAnswer {
                 Self::Mssql(answer) => answer.matches_participant(focus),
                 Self::Postgres(answer) => answer.matches_participant(focus),
             }
+    }
+}
+
+impl SourceReadFocus {
+    /// A response must belong to this precise question and request, including the
+    /// acquisition clock and native coverage before any gaps during archive replay.
+    pub(crate) fn response_scope(
+        &self,
+        source: &CollectionDescription,
+        context: &culprit_protocol::NativeReadContext,
+        expected: culprit_model::SourceState,
+    ) -> Result<Option<SourceReadExecutionScope>> {
+        if source.observation.source_read_question() != Some(self.question) || !source.observation.covers_request() {
+            return Ok(None);
+        }
+        let (header, state) = match self.question {
+            SourceReadQuestion::Mysql(_) => {
+                let Some((frame, header, result)) = source.metadata_lock_context() else { return Ok(None) };
+                if !source.partition_is_consistent() || self.metadata_lock_request() != Some(&result.request.focus) {
+                    return Ok(None);
+                }
+                (header, frame.coverage.state)
+            }
+            SourceReadQuestion::ReadableSecondaryRecovery
+            | SourceReadQuestion::Mssql(_)
+            | SourceReadQuestion::Postgres(_) => {
+                let Some((snapshot, header)) = source.bound_read_snapshot(self.question) else { return Ok(None) };
+                (header, snapshot.coverage_state()?)
+            }
+        };
+        if header.focus_key != self.key()? || header.execution.as_ref() != context || state != expected {
+            return Ok(None);
+        }
+        Ok(SourceReadExecutionScope::from_context(self.question, context)
+            .ok()
+            .filter(|scope| scope.matches_target(&self.target)))
     }
 }
 

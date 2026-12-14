@@ -6,7 +6,7 @@ use culprit_model::reports::memory_participants::{MemoryParticipantMechanism, Me
 use culprit_mssql_portable::reports::memory::{OutputGrantRetentionReport, OutputGrantRetentionStatus};
 
 /// Only the selected reservation can establish retention. A peer may qualify independently.
-pub fn render(
+pub(crate) fn render(
     memory: MemoryParticipantsReport,
     subject_key: Option<String>,
     read_complete: bool,

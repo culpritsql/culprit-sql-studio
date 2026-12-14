@@ -53,7 +53,8 @@ impl MssqlAnswer {
             }
             Self::OutputGrantRetention(answer) => {
                 let request = focus.output_request().ok_or_else(|| locate_error!(invalid()))?;
-                return answer.verify_selection(request, response.records, complete, &response.grant_rows()?);
+                answer.verify_selection(request, response.records, complete, &response.grant_rows()?)?;
+                return Ok(());
             }
             Self::RelationalInputs(answer) if response.missing_singleton() => answer.selection.expects_definition(),
             Self::WorkerStarvation(_) | Self::CurrentExecutionProfile(_) if response.missing_singleton() => true,
