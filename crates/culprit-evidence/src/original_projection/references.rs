@@ -161,10 +161,13 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
     }
 
     fn selected(&self, capture: &CaptureIdentity) -> Result<Option<&IndexedCapture<'a, Row>>> {
-        self.captures
-            .get(capture)
-            .map(|selection| selection.as_ref().ok_or_else(|| locate_error!(invalid())))
-            .transpose()
+        let Some(selected) = self.captures.get(capture) else { return Ok(None) };
+        let selected = selected.as_ref().ok_or_else(|| locate_error!(invalid()))?;
+        if selected.streams.len() != selected.original.streams.len() {
+            return Err(locate_error!(invalid()));
+        }
+        check_native_population(selected.original)?;
+        Ok(Some(selected))
     }
 
     pub fn capture(&self, reference: &DiagnosticCaptureRef) -> Result<Option<&IndexedCapture<'a, Row>>> {
@@ -517,10 +520,20 @@ impl<'a, T> ReferencedRows<'a, T> {
     }
 }
 
+fn check_native_population<Row: RetainedRecord>(original: &OriginalProjection<'_, Row>) -> Result<()> {
+    if Row::declared_population(original.source())
+        .is_some_and(|native| !native.agrees_with(original.streams.iter().copied()))
+    {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(())
+}
+
 fn ordered_positions<'a, Row: RetainedRecord>(
     original: &'a OriginalProjection<'a, Row>,
     stream: TelemetryStream,
 ) -> Result<SelectedRows<'a, Row>> {
+    check_native_population(original)?;
     let count = original.captured_rows(stream).ok_or_else(|| locate_error!(invalid()))?;
     let mut selected = original
         .records()
