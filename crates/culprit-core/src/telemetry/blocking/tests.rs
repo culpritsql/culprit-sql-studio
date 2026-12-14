@@ -192,6 +192,31 @@ fn qualified_native_frame_preserves_every_owner_and_unresolved_prepared_transact
 }
 
 #[test]
+fn a_changed_waiter_statement_cannot_become_a_focused_activity_frame() {
+    let (source, result, mut rows) = fixture(true);
+    let roster = culprit_portable_roster::builtin_roster();
+    let capture = CaptureIdentity { observation_id: "captured-blocking".into(), revision: None };
+    let export = |row: &ActivityObservation| {
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            row.clone().into(),
+            crate::test_support::engine(&roster, &source.target.engine()),
+        )
+    };
+    assert!(export(&rows[0]).is_ok());
+    assert!(ActivityFrameEvidence::census(&source, &rows, true).unwrap().accepts_focused_blocking(&result));
+    rows[0].statement_identity = Some(NativeIdentity::new("other-statement"));
+    assert!(rows[0].is_valid());
+    assert!(!result.accepts_row(&rows[0]));
+    let refusal = export(&rows[0]).unwrap_err();
+    assert_eq!(refusal.diagnostic().unwrap().locator(), Some("telemetry.export.focused_blocking_row_matches"));
+    assert!(ActivityFrameEvidence::census(&source, &rows, true).is_err());
+    assert!(ActivityFrameEvidence::new(&source, &borrowed(&rows[..1]), false).is_err());
+    assert!(ActivityFrameEvidence::live_census(&source, &rows, true).is_err());
+}
+
+#[test]
 fn the_same_activity_rows_cannot_authenticate_another_final_request_guard() {
     let (source, _, rows) = fixture(true);
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
