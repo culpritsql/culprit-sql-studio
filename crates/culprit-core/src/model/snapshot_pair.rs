@@ -318,7 +318,7 @@ impl TryFrom<SnapshotDraft> for Snapshot {
                 id: draft.id,
                 connection: draft.connection,
                 environment: draft.environment,
-                taken_at: UtcInstant::parse(&draft.taken_at)?,
+                taken_at: UtcInstant::try_from(draft.taken_at)?,
                 duration_ms: draft.duration_ms,
                 server: draft.server,
                 identity: draft.identity,
@@ -367,7 +367,7 @@ impl Snapshot {
             id: base.id,
             connection: base.connection,
             environment: base.environment,
-            taken_at: base.taken_at.to_string(),
+            taken_at: base.taken_at.into_string(),
             duration_ms: base.duration_ms,
             server: base.server,
             identity: base.identity,
@@ -460,9 +460,7 @@ fn deserialize_snapshot_wire<'de, D: Deserializer<'de>>(input: D) -> std::result
 
 impl<'de> Deserialize<'de> for SnapshotDraft {
     fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
-        let draft = deserialize_snapshot_wire(input)?;
-        Snapshot::try_from(draft.clone()).map_err(serde::de::Error::custom)?;
-        Ok(draft)
+        Snapshot::deserialize(input)?.into_draft().map_err(serde::de::Error::custom)
     }
 }
 
@@ -493,6 +491,21 @@ mod tests {
 
     fn demo() -> SnapshotDraft {
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap()
+    }
+
+    #[test]
+    fn opening_a_draft_retains_the_original_flat_record_for_every_engine() {
+        for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
+            let path = format!("{}/../../fixtures/{}-demo.json", env!("CARGO_MANIFEST_DIR"), engine);
+            let bytes = std::fs::read(path).unwrap();
+            let original = super::deserialize_snapshot_wire(&mut serde_json::Deserializer::from_slice(&bytes)).unwrap();
+            let admitted: SnapshotDraft = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                culprit_model::Digest::json(&original).unwrap(),
+                culprit_model::Digest::json(&admitted).unwrap(),
+                "{engine}"
+            );
+        }
     }
 
     #[test]
