@@ -689,7 +689,7 @@ mod leak {
                 until: None,
                 title: LocalizedText::raw(format!("title {VALUE}")),
                 detail: Some(LocalizedText::raw(format!("detail {VALUE}"))),
-                table: Some(format!("{SCHEMA}.{TABLE}")),
+                table: Some(culprit_model::events::EventTable::new(SCHEMA, TABLE)),
                 object: Some(LOGIN.into()),
                 minor: false,
                 by: Some(LOGIN.into()),
