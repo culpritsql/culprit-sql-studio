@@ -714,11 +714,11 @@ async fn server_scoped_slot_and_walsender_horizons_preserve_foreign_database_con
         let (mut source, mut records) = cleanup_evidence(CleanupCase::QualifiedEmptyRetention);
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
         let coverage = snapshot.sources.iter_mut().find(|row| row.source == reader.source()).unwrap();
-        for id in ["100", "101"] {
-            records.push(server_horizon(reader, id));
-            coverage.records += 1;
-            snapshot.records += 1;
-        }
+        let holders = ["100", "101"].map(|id| server_horizon(reader, id));
+        *coverage = StateSourceCoverage::collected(reader.source().into(), holders.len() as u32);
+        snapshot.records += coverage.records;
+        records.extend(holders);
+        assert!(snapshot.is_valid());
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture =
             fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;
