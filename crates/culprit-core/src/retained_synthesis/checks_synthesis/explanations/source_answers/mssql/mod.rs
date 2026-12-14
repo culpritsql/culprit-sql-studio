@@ -10,7 +10,7 @@ use super::{
     invalid, response_rows,
 };
 use crate::retained_synthesis::checks_synthesis::causal_actors::mssql::bind_request;
-use crate::retained_synthesis::retained_access::RetainedAccess;
+use crate::retained_synthesis::{remap_integrity, retained_access::RetainedAccess};
 use culprit_model::locate_error;
 use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
 
@@ -56,7 +56,22 @@ impl MssqlAnswer {
                     output_grant::verify_selection(answer, focus, result.source(), &rows)?;
                 }
             }
-            _ => {}
+            Self::TemporaryResources(answer) => {
+                if let Some(rows) = response_rows(result, focus)? {
+                    let snapshot = result.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+                    let tasks = rows
+                        .entries()
+                        .map(|(receipt, row)| {
+                            let point = row.record.operational().ok_or_else(|| locate_error!(invalid()))?;
+                            Ok((receipt, point.body.task_allocation().ok_or_else(|| locate_error!(invalid()))?))
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    answer
+                        .verify_selection(snapshot.records, rows.is_complete(), &tasks)
+                        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+                }
+            }
+            Self::WorkerStarvation(_) | Self::CurrentExecutionProfile(_) | Self::RelationalInputs(_) => {}
         }
         Ok(())
     }
