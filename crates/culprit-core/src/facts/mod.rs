@@ -22,7 +22,7 @@ use culprit_protocol::source_observation::SampleScope;
 use culprit_protocol::source_read::ReadQuestion;
 pub mod yugabyte;
 
-use crate::telemetry::{MssqlDefinitionFact, MssqlFocusFact};
+use crate::telemetry::MssqlFocusFact;
 use clickhouse::CaptureEnvelope;
 pub(crate) use clickhouse::ClickHouseInvestigationSelection;
 use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
@@ -167,16 +167,29 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn retained_catalog_dataset(&self) -> Option<crate::telemetry::SnapshotDataset> {
-        match self {
-            Self::Mssql(fact) => fact.retained_catalog_dataset(),
-            _ => None,
+    /// The physical stream alone cannot distinguish tables from indexes or columns from keys.
+    pub(crate) fn require_catalog_dataset(
+        &self,
+        observed: Option<crate::telemetry::SnapshotDataset>,
+    ) -> culprit_model::Result<()> {
+        if let Self::Mssql(fact) = self
+            && let Some(read) = fact.catalog_read()
+            && observed != Some(mssql::catalog_dataset(read))
+        {
+            return Err(culprit_model::locate_error!(
+                CollectionStop::InvalidPage.error(),
+                "telemetry.replay.catalog_dataset_matches"
+            ));
         }
+        Ok(())
     }
 
-    pub(crate) fn redact_definition(&mut self, profile: &culprit_model::Profile) -> culprit_model::error::Result<()> {
+    pub(crate) fn redact_definition(
+        &mut self,
+        grammar: &culprit_model::GrammarProfile,
+    ) -> culprit_model::error::Result<()> {
         match self {
-            Self::Mssql(fact) => fact.redact_definition(profile),
+            Self::Mssql(fact) => fact.redact_definition(grammar),
             Self::Mysql(_) | Self::Postgres(_) => Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
                 Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
