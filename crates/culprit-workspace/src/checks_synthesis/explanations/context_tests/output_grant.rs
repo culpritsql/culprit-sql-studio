@@ -636,6 +636,25 @@ async fn detached_output_grant_answers_require_the_native_read_owner() {
 }
 
 #[tokio::test]
+async fn a_reopened_reservation_cannot_exchange_subject_and_peer_when_the_trigger_is_missing() {
+    let (_, result, mut episode, _) = scenario(Case::Peer, 922_970).await;
+    let original = result.verified_original().unwrap();
+    let replay = |episode: &DiagnosticEpisode| {
+        IncidentExplanations::new(&[&original]).for_episode_in(episode, crate::fixture_admission::fixture_roster())
+    };
+    replay(&episode).unwrap();
+    let mut stages = episode.source_reads.iter().cloned().collect::<Vec<_>>();
+    let [stage] = stages.as_mut_slice() else { panic!() };
+    let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!() };
+    let SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(answer)) = answer.as_mut() else { panic!() };
+    std::mem::swap(answer.subject.as_mut().unwrap(), &mut answer.peers[0]);
+    answer.observed_output_wait_ms = None;
+    assert!(answer.is_valid());
+    episode.source_reads = SourceReadStages::from_stages(stages).unwrap();
+    assert!(replay(&episode).is_err(), "a peer's genuine receipt is not the original request's reservation");
+}
+
+#[tokio::test]
 async fn detached_output_grants_preserve_the_native_roster_and_peer_order() {
     let (_, _, _, answer) = scenario_with_peer_count(Case::Peer, 922_980, 2).await;
     assert!(answer.is_valid());
