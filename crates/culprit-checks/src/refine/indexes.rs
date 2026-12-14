@@ -6,7 +6,7 @@ use culprit_model::finding::{FindingCause, FindingRole};
 use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
 use culprit_model::{format, t};
 
-use crate::indexes::filtered_scan::relation_target_in;
+use culprit_check_kit::index_findings::relation_target_in;
 use culprit_check_kit::sql_lint::unquote_ident_for_grammar;
 
 use super::{

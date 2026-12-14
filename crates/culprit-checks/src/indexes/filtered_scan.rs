@@ -1,10 +1,11 @@
 //! Qualify plan timings and the permitted index action for selective scans.
 use super::*;
 use culprit_check_kit::Tense;
+use culprit_check_kit::index_findings::relation_target_in;
 use culprit_model::finding::{
     Actionability, ElapsedTimeExplanation, FindingRole, IndexAdviceRole, NothingToCheck, QueryRef, WorkloadDependency,
 };
-use culprit_model::plan::{MEASURED_KEPT, NodeKind, PlanNode, PlanRelationName};
+use culprit_model::plan::{MEASURED_KEPT, NodeKind, PlanNode};
 use culprit_model::workload::QueryStat;
 use filter_groups::{PreparedScans, ScanCatalog, ScanGroup, same_keys};
 use wording::{BetweenScans, NewIndexAdvice};
@@ -444,19 +445,13 @@ pub fn measured_keeps_few_in<P, C, V, W>(
     (examined >= table_rows * 0.5).then_some(returned <= table_rows * culprit_model::plan::INDEX_KEEPS_AT_MOST)
 }
 
-pub fn relation_target_in(database: &str, name: &PlanRelationName) -> Option<(String, String)> {
-    if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != database) {
-        return None;
-    }
-    Some((name.schema.as_ref()?.as_str().to_owned(), name.relation.as_str().to_owned()))
-}
-
 pub fn plan_target_in(
     database: &str,
     policy: &culprit_model::PlanProfile,
     node: &culprit_model::plan::PlanNode,
 ) -> Option<(String, String)> {
-    relation_target_in(database, node.advice_relation(policy)?)
+    let (schema, table) = relation_target_in(database, node.advice_relation(policy)?)?;
+    Some((schema.to_owned(), table.to_owned()))
 }
 
 /// A filtered index covers a subset of the table. Use its own read estimate,

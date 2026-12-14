@@ -32,7 +32,7 @@ pub(super) fn asking_queries<'a, P, C, V, W>(
     candidate: &Candidate,
     plans: CheckPlans<'_>,
 ) -> Vec<&'a QueryStat<P, C, V, W>> {
-    candidate.linked_queries(queries, |position| {
+    candidate.linked_queries(&snapshot.server.database, queries, |position| {
         let query = snapshot.queries().get(position)?;
         Some(check_query_plan(query, Some(plans))?.wire().index_hints.as_slice())
     })

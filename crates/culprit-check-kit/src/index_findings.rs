@@ -122,6 +122,15 @@ pub fn score_for_share(share: f64) -> f64 {
     crate::share_score(share).min(100.0)
 }
 
+/// A plan may omit the database, but an explicit catalog owns its relation.
+/// Preserve decoded parts so dots inside identifiers never become qualifiers.
+pub fn relation_target_in<'a>(database: &str, name: &'a culprit_model::PlanRelationName) -> Option<(&'a str, &'a str)> {
+    if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != database) {
+        return None;
+    }
+    Some((name.schema.as_ref()?.as_str(), name.relation.as_str()))
+}
+
 /// Compare borrowed key names without allocating sorted copies of both sets.
 pub fn same_key_set<'a>(left: impl Iterator<Item = &'a str> + Clone, right: &[String]) -> bool {
     left.clone().all(|l| right.iter().any(|r| r.eq_ignore_ascii_case(l)))

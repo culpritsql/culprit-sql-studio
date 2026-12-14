@@ -1,4 +1,5 @@
 //! Merge captured index requests and qualify their query links.
+use culprit_check_kit::index_findings::{lower_set, relation_target_in, same_key_set};
 use culprit_check_kit::index_remedy::IndexShape;
 use culprit_model::{SqlIdent, catalog::MissingIndex, plan::PlanIndexHint, workload::QueryStat};
 use std::collections::BTreeSet;
@@ -84,13 +85,15 @@ impl Candidate {
     }
 
     pub(super) fn activity<'a>(&'a self, requests: &'a [&'a MissingIndex]) -> impl Iterator<Item = &'a MissingIndex> {
-        let equality = lower_set(&self.equality);
         let same_key = requests.iter().copied().filter(move |m| {
             self.shape().targets(&m.schema, &m.table)
                 && observed(m)
-                && lower_set(&m.equality) == equality
-                && m.inequality.len() == self.inequality.len()
-                && m.inequality.iter().zip(&self.inequality).all(|(a, b)| a.eq_ignore_ascii_case(b))
+                && same_lookup(
+                    m.equality.iter().map(String::as_str),
+                    m.inequality.iter().map(String::as_str),
+                    &self.equality,
+                    &self.inequality,
+                )
         });
         self.requests.iter().chain(same_key)
     }
@@ -138,8 +141,16 @@ pub fn merge_candidates<'a>(requests: impl IntoIterator<Item = &'a MissingIndex>
     merged
 }
 
-fn lower_set(columns: &[String]) -> BTreeSet<String> {
-    columns.iter().map(|column| column.to_ascii_lowercase()).collect()
+/// As in index coverage, equality columns may be permuted but range order is part of the lookup.
+fn same_lookup<'a>(
+    equality: impl Iterator<Item = &'a str> + Clone,
+    range: impl ExactSizeIterator<Item = &'a str>,
+    requested_equality: &[String],
+    requested_range: &[String],
+) -> bool {
+    range.len() == requested_range.len()
+        && same_key_set(equality, requested_equality)
+        && range.zip(requested_range).all(|(a, b)| a.eq_ignore_ascii_case(b))
 }
 
 impl Candidate {
@@ -147,6 +158,7 @@ impl Candidate {
     /// and never contribute a second copy of an already matched statement.
     pub fn linked_queries<'a, P, C, V, W>(
         &self,
+        database: &str,
         queries: &'a [QueryStat<P, C, V, W>],
         hints: impl Fn(usize) -> Option<&'a [PlanIndexHint]>,
     ) -> Vec<&'a QueryStat<P, C, V, W>> {
@@ -157,24 +169,25 @@ impl Candidate {
                 .is_some_and(|hash| self.query_hashes.iter().any(|candidate| candidate.eq_ignore_ascii_case(hash)))
         });
         let plans = queries.iter().enumerate().filter_map(|(position, query)| {
-            hints(position)?.iter().any(|hint| self.matches_hint(hint)).then_some(query)
+            hints(position)?.iter().any(|hint| self.matches_hint(database, hint)).then_some(query)
         });
         let mut seen = BTreeSet::new();
         hashes.chain(plans).filter(|&query| seen.insert(query.id.as_str())).collect()
     }
 
-    fn matches_hint(&self, hint: &PlanIndexHint) -> bool {
-        let table_ok = hint.target.as_ref().is_some_and(|relation| {
-            relation.relation.as_str().eq_ignore_ascii_case(&self.table)
-                && relation.schema.as_ref().is_some_and(|schema| schema.as_str().eq_ignore_ascii_case(&self.schema))
-        });
-        let equal = |keys: &[SqlIdent], columns: &[String]| {
-            keys.iter().map(|key| key.as_str().to_ascii_lowercase()).collect::<BTreeSet<_>>() == lower_set(columns)
+    fn matches_hint(&self, database: &str, hint: &PlanIndexHint) -> bool {
+        let Some((schema, table)) = hint.target.as_ref().and_then(|name| relation_target_in(database, name)) else {
+            return false;
         };
         let same = |equality: &[String], inequality: &[String]| {
-            equal(&hint.equality, equality) && equal(&hint.inequality, inequality)
+            same_lookup(
+                hint.equality.iter().map(SqlIdent::as_str),
+                hint.inequality.iter().map(SqlIdent::as_str),
+                equality,
+                inequality,
+            )
         };
-        table_ok
+        self.shape().targets(schema, table)
             && (same(&self.equality, &self.inequality)
                 || self.requests.iter().any(|request| same(&request.equality, &request.inequality)))
     }
@@ -270,9 +283,9 @@ mod tests {
             include: Vec::new(),
             impact_pct: 50.0,
         };
-        assert!(candidate.matches_hint(&hint));
+        assert!(candidate.matches_hint("billing", &hint));
         hint.inequality.reverse();
-        assert!(!candidate.matches_hint(&hint));
+        assert!(!candidate.matches_hint("billing", &hint));
     }
 
     #[test]
