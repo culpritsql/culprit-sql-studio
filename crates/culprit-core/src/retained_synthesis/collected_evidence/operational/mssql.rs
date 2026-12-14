@@ -148,7 +148,6 @@ impl Snapshot {
             RetainedCoverage::record(&mut self.sources, outcome);
         }
         self.set_spaces(storage.projected_spaces().collect());
-        crate::facts::mssql::set_storage_read(self, Some(Box::new(storage)));
-        Ok(())
+        crate::facts::mssql::set_storage_read(self, Some(Box::new(storage)))
     }
 }

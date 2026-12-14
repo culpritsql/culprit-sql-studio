@@ -18,7 +18,7 @@ fn sqlite_baselines_keep_the_first_wal_read_and_clear_it_when_the_next_input_is_
     previous.bind_identity(identity.clone());
     previous.taken_at = at.into();
     previous.id = "prior-wal-scan".into();
-    set_file_health(&mut previous, Some(SqliteFileHealth { wal_bytes: Some(11.0), before: None }));
+    set_file_health(&mut previous, Some(SqliteFileHealth { wal_bytes: Some(11.0), before: None })).unwrap();
     let mut duplicate = previous.observations.last().unwrap().clone();
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Sqlite(
         culprit_sqlite_knowledge::evidence::SqliteFact::FileHealth(health),
@@ -32,7 +32,7 @@ fn sqlite_baselines_keep_the_first_wal_read_and_clear_it_when_the_next_input_is_
     let mut current = previous.clone();
     current.taken_at = "2026-01-01T00:01:00Z".into();
     current.id = "current-wal-scan".into();
-    set_file_health(&mut current, Some(SqliteFileHealth { wal_bytes: Some(33.0), before: None }));
+    set_file_health(&mut current, Some(SqliteFileHealth { wal_bytes: Some(33.0), before: None })).unwrap();
 
     compare(&previous, &mut current);
     let prior = file_health(&current).unwrap().before.as_ref().unwrap();
@@ -42,7 +42,7 @@ fn sqlite_baselines_keep_the_first_wal_read_and_clear_it_when_the_next_input_is_
     assert_eq!(reference.scan.id.as_deref(), Some("prior-wal-scan"));
     assert_eq!(reference.scan.database.as_ref(), Some(&identity));
 
-    set_file_health(&mut previous, Some(SqliteFileHealth { wal_bytes: None, before: None }));
+    set_file_health(&mut previous, Some(SqliteFileHealth { wal_bytes: None, before: None })).unwrap();
     compare(&previous, &mut current);
     assert!(file_health(&current).unwrap().before.is_none());
     assert!(!current.baseline_references().iter().any(|reference| reference.purpose == BaselinePurpose::Operations));

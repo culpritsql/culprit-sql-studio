@@ -282,7 +282,7 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
     current.taken_at = "2026-10-12T00:00:00Z".into();
     current.evictions_before = None;
     current.clear_counters();
-    culprit_core::facts::sqlite::set_file_health(&mut current, None);
+    culprit_core::facts::sqlite::set_file_health(&mut current, None).unwrap();
     current.workload.as_mut().unwrap().history_inputs.clear();
     current.escalations_before = Some(current.index_baselines_from(&previous).escalations.unwrap());
     current.contention_before = Some(current.index_baselines_from(&previous).contention.unwrap());

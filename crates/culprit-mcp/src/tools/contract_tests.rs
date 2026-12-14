@@ -360,7 +360,8 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
                 weighted_observations: 2.0,
             }],
         }),
-    );
+    )
+    .unwrap();
     culprit_workspace::reports::save_for_connection(&server.ws, name, &saved).unwrap();
     let path = server.ws.reports().directory(name).unwrap().join(format!("{}.json", saved.snapshot.id));
     let original_bytes = std::fs::read(&path).unwrap();

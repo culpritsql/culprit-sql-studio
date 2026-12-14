@@ -82,7 +82,7 @@ fn original_shared_capture_reanalysis_preserves_scope_clocks_and_unrelated_rows(
     let original_bytes = serde_json::to_vec(&raw).unwrap();
     let mut snapshot = snapshot();
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = None;
-    crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(raw.clone())));
+    crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(raw.clone()))).unwrap();
     let decoded: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let report = explain_snapshot(&decoded).unwrap().unwrap();
     assert_eq!(report.context.as_ref().unwrap().native().unwrap().target, raw.description.target);
@@ -122,7 +122,7 @@ fn missing_original_clerk_bodies_retain_native_counts_and_other_source_positions
 #[test]
 fn captured_and_live_clerk_populations_conflict_instead_of_being_pooled_or_overwritten() {
     let mut snapshot = snapshot();
-    crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(captured())));
+    crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(captured()))).unwrap();
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample(8)]);
     assert!(explain_snapshot(&snapshot).is_err());
     let report = {
@@ -188,7 +188,7 @@ fn changed_original_bytes_or_a_database_target_do_not_gain_captured_clerk_author
 fn sharing_original_capture_keeps_a_repeatable_unavailable_view_without_proof_inputs() {
     let mut snapshot = snapshot();
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = None;
-    crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(captured())));
+    crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(captured()))).unwrap();
     let before = serde_json::to_vec(&crate::facts::mssql::memory_clerks(&snapshot)).unwrap();
     let shared = {
         let snapshot: &crate::SnapshotDraft = &snapshot;

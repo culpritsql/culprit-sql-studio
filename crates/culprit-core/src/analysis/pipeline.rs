@@ -548,7 +548,8 @@ mod tests {
                     )),
                 )],
             }),
-        );
+        )
+        .unwrap();
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Collected,
@@ -795,7 +796,7 @@ mod tests {
             observed_until: "2026-11-13T10:00:01Z".into(),
             observations: Vec::new(),
         };
-        crate::facts::mssql::set_task_space(&mut snapshot, Some(capture.clone()));
+        crate::facts::mssql::set_task_space(&mut snapshot, Some(capture.clone())).unwrap();
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Empty,
@@ -957,7 +958,7 @@ mod tests {
             observed_until: "2026-11-13T10:00:01Z".into(),
             observations: Vec::new(),
         };
-        crate::facts::mssql::set_page_waits(&mut snapshot, Some(capture.clone()));
+        crate::facts::mssql::set_page_waits(&mut snapshot, Some(capture.clone())).unwrap();
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Partial,
@@ -1043,7 +1044,8 @@ mod tests {
                 observed_until: page.observed_until.clone(),
                 observations: vec![page.clone()],
             }),
-        );
+        )
+        .unwrap();
         for source in [&grant.source, &page.source] {
             snapshot.sources.push(SourceOutcome {
                 source: culprit_model::SourceId::parse(source).unwrap(),

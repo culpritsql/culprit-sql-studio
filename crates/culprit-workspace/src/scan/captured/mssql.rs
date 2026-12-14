@@ -28,14 +28,13 @@ pub(super) fn retain_unchanged<T: PartialEq>(
     snapshot: &mut Snapshot,
     original: T,
     current: fn(&Snapshot) -> Option<&T>,
-    store: fn(&mut Snapshot, Option<Box<T>>),
+    store: fn(&mut Snapshot, Option<Box<T>>) -> Result<()>,
 ) -> Result<()> {
     match current(snapshot) {
-        Some(saved) if saved == &original => return Ok(()),
-        Some(_) => return Err(DeliveryProblem::Conflict.error()),
+        Some(saved) if saved == &original => Ok(()),
+        Some(_) => Err(DeliveryProblem::Conflict.error()),
         None => store(snapshot, Some(Box::new(original))),
     }
-    Ok(())
 }
 
 pub(in crate::scan) const PROCESS_CPU: Operational = Operational {
@@ -103,8 +102,7 @@ pub(in crate::scan) const TEMPDB_METADATA_MEMORY: Operational = Operational {
     validate: |read, _| analysis::tempdb_metadata_memory::explain_captured(read).map(drop),
     append: |snapshot, read| {
         require_empty(facts::tempdb_metadata_memory(snapshot))?;
-        facts::set_tempdb_metadata_memory(snapshot, Some(read));
-        Ok(())
+        facts::set_tempdb_metadata_memory(snapshot, Some(read))
     },
 };
 
@@ -114,8 +112,7 @@ pub(in crate::scan) const DATABASE_PERFORMANCE_COUNTERS: Operational = Operation
     append: |snapshot, read| {
         require_empty(facts::database_performance_counters(snapshot))?;
         // Never join the independent original into the current scan's shared counters or grading.
-        facts::set_database_performance_counters(snapshot, Some(RecordedOperationalRead::Captured { read }));
-        Ok(())
+        facts::set_database_performance_counters(snapshot, Some(RecordedOperationalRead::Captured { read }))
     },
 };
 
@@ -128,8 +125,7 @@ pub(in crate::scan) const HYPERSCALE_LOG_COMPONENTS: Operational = Operational {
     append: |snapshot, read| {
         require_empty(facts::hyperscale_log_components(snapshot))?;
         require_valid(snapshot.matches_captured_database(&read.description.target))?;
-        facts::set_hyperscale_log_components(snapshot, Some(read));
-        Ok(())
+        facts::set_hyperscale_log_components(snapshot, Some(read))
     },
 };
 
@@ -139,8 +135,7 @@ pub(in crate::scan) const CACHED_RUNTIME: RegisteredRead<CachedRuntimeRead> = Re
     append: |snapshot, read| {
         require_empty(facts::cached_runtime(snapshot))?;
         require_valid(snapshot.matches_captured_database(&read.description.target))?;
-        facts::set_cached_runtime(snapshot, Some(read));
-        Ok(())
+        facts::set_cached_runtime(snapshot, Some(read))
     },
 };
 

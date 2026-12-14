@@ -497,7 +497,7 @@ fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_co
         properties: Default::default(),
     };
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![live]);
-    crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(read())));
+    crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(read()))).unwrap();
     let before = serde_json::to_vec(&crate::facts::mssql::memory_clerks(&snapshot)).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(crate::facts::mssql::memory_clerks(&shared).is_none());
@@ -538,7 +538,7 @@ fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_co
 fn counters_only_projection_never_includes_captured_proof_or_rows() {
     let mut snap: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-    crate::facts::mssql::set_memory_clerks(&mut snap, Some(Box::new(read())));
+    crate::facts::mssql::set_memory_clerks(&mut snap, Some(Box::new(read()))).unwrap();
     let encoded = serde_json::to_string(&snap.counters_summary()).unwrap();
     for private in ["memory_clerks", "origin", "source_sha256", "original-private", "private-native-group"] {
         assert!(!encoded.contains(private), "{private}");

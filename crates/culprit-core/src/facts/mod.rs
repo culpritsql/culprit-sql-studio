@@ -84,10 +84,23 @@ enum NativeSlot {
     Sqlite(Discriminant<SqliteFact>),
 }
 
+/// Typed setters must identify their engine even when the input is a clear.
+trait NativeFact: Into<EngineFact> {
+    const ENGINE: culprit_model::EngineId;
+}
+
+impl NativeFact for MssqlFact {
+    const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::MSSQL;
+}
+
 impl From<MssqlFact> for EngineFact {
     fn from(fact: MssqlFact) -> Self {
         Self::Mssql(fact)
     }
+}
+
+impl NativeFact for PostgresFact {
+    const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::POSTGRES;
 }
 
 impl From<PostgresFact> for EngineFact {
@@ -96,10 +109,18 @@ impl From<PostgresFact> for EngineFact {
     }
 }
 
+impl NativeFact for MysqlFact {
+    const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::MYSQL;
+}
+
 impl From<MysqlFact> for EngineFact {
     fn from(fact: MysqlFact) -> Self {
         Self::Mysql(fact)
     }
+}
+
+impl NativeFact for YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot> {
+    const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::YUGABYTE;
 }
 
 impl From<YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot>> for EngineFact {
@@ -108,10 +129,18 @@ impl From<YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot>> for Engin
     }
 }
 
+impl NativeFact for ClickhouseFact {
+    const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::CLICKHOUSE;
+}
+
 impl From<ClickhouseFact> for EngineFact {
     fn from(fact: ClickhouseFact) -> Self {
         Self::Clickhouse(fact)
     }
+}
+
+impl NativeFact for SqliteFact {
+    const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::SQLITE;
 }
 
 impl From<SqliteFact> for EngineFact {
@@ -245,12 +274,12 @@ impl EngineFact {
 
     pub fn engine(&self) -> culprit_model::EngineId {
         match self {
-            Self::Mssql(_) => culprit_portable_roster::engine_ids::MSSQL,
-            Self::Postgres(_) => culprit_portable_roster::engine_ids::POSTGRES,
-            Self::Mysql(_) => culprit_portable_roster::engine_ids::MYSQL,
-            Self::Yugabyte(_) => culprit_portable_roster::engine_ids::YUGABYTE,
-            Self::Clickhouse(_) => culprit_portable_roster::engine_ids::CLICKHOUSE,
-            Self::Sqlite(_) => culprit_portable_roster::engine_ids::SQLITE,
+            Self::Mssql(_) => MssqlFact::ENGINE,
+            Self::Postgres(_) => PostgresFact::ENGINE,
+            Self::Mysql(_) => MysqlFact::ENGINE,
+            Self::Yugabyte(_) => YugabyteFact::<crate::telemetry::MaintenanceProgressSnapshot>::ENGINE,
+            Self::Clickhouse(_) => ClickhouseFact::ENGINE,
+            Self::Sqlite(_) => SqliteFact::ENGINE,
         }
     }
 

@@ -103,7 +103,8 @@ fn current() -> Snapshot {
             parent_prefix_complete: true,
             indexes: vec![view()],
         })),
-    );
+    )
+    .unwrap();
     snapshot
 }
 #[test]
@@ -121,7 +122,7 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
             snapshot: &mut Snapshot,
             _: crate::analysis::PrepareContext<'_>,
         ) -> culprit_model::error::Result<()> {
-            crate::facts::mssql::set_indexed_views(snapshot, Some(Box::new(self.0.clone())));
+            crate::facts::mssql::set_indexed_views(snapshot, Some(Box::new(self.0.clone()))).unwrap();
             Ok(())
         }
     }
@@ -141,7 +142,7 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
     let expected = pipeline.run_admitted(foreign.clone(), &roster, owner).unwrap();
     let callback = pipeline.clone().with_prepare(Arc::new(AttachCatalog(catalog.clone())));
     let from_prepare = callback.run_admitted(foreign.clone(), &roster, owner).unwrap();
-    crate::facts::mssql::set_indexed_views(&mut foreign, Some(Box::new(catalog)));
+    crate::facts::mssql::set_indexed_views(&mut foreign, Some(Box::new(catalog))).unwrap();
     let from_input = pipeline.run_admitted(foreign, &roster, owner).unwrap();
     for report in [from_input, from_prepare] {
         assert!(report.sections.indexed_views().is_none());
@@ -203,7 +204,7 @@ fn current_table_candidate_admission_is_exact_schema_and_never_uses_saved_origin
         "a contradictory current table label cannot override the native view"
     );
     snapshot.tables[0].schema = "dbo".into();
-    crate::facts::mssql::set_indexed_views(&mut snapshot, None);
+    crate::facts::mssql::set_indexed_views(&mut snapshot, None).unwrap();
     crate::facts::mssql::INDEXED_VIEW_ORIGINALS.replace_for_test(
         &mut snapshot,
         vec![RecordedOperationalRead::Unavailable {

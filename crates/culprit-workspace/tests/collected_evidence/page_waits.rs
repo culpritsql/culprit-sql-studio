@@ -70,7 +70,8 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
             observed_until: native.observed_until.clone(),
             observations: observations(rows).into_iter().cloned().collect(),
         }),
-    );
+    )
+    .unwrap();
     scan
 }
 

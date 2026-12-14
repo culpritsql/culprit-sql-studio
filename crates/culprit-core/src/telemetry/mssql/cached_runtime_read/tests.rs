@@ -287,7 +287,7 @@ fn snapshot(read: CachedRuntimeRead) -> crate::SnapshotDraft {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read)));
+    crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read))).unwrap();
     snapshot
 }
 

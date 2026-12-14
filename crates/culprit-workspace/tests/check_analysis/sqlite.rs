@@ -14,7 +14,7 @@ pub(super) fn set_wal_sizes(snapshot: &mut Snapshot, current_mb: f64, previous_m
     });
     let health =
         serde_json::from_value(serde_json::json!({"wal_bytes":current_mb*BYTES_PER_MIB,"before":before})).unwrap();
-    culprit_core::facts::sqlite::set_file_health(snapshot, Some(health));
+    culprit_core::facts::sqlite::set_file_health(snapshot, Some(health)).unwrap();
 }
 
 fn demo() -> Snapshot {

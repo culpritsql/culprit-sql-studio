@@ -105,7 +105,8 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
                 observed_until: bounds.observed_until.clone(),
                 observations: observations(&rows).into_iter().cloned().collect(),
             }),
-        );
+        )
+        .unwrap();
         assert_eq!(
             {
                 let snapshot = scan;

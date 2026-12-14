@@ -221,7 +221,7 @@ fn snapshot(read: Box<TimescaleJobsSnapshot>) -> SnapshotDraft {
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
-    crate::facts::postgres::set_timescale_jobs(&mut snapshot, Some((read, false)));
+    crate::facts::postgres::set_timescale_jobs(&mut snapshot, Some((read, false))).unwrap();
     snapshot
         .sources
         .retain(|source| source.source != TIMESCALE_JOBS_SOURCE && source.source != TIMESCALE_JOB_RUNS_SOURCE);

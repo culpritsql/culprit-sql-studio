@@ -161,11 +161,11 @@ fn replacing_a_snapshot_entry_collapses_duplicates_without_touching_other_observ
 
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
-    set_file_health(&mut snapshot, None);
+    set_file_health(&mut snapshot, None).unwrap();
     let unrelated = snapshot.observations.clone();
     let health = |bytes| SqliteFileHealth { wal_bytes: Some(bytes), before: None };
 
-    set_file_health(&mut snapshot, Some(health(256.0)));
+    set_file_health(&mut snapshot, Some(health(256.0))).unwrap();
     let first = snapshot.observations.last().unwrap().clone();
     assert_eq!(first.source.as_str(), "wal_file");
     assert_eq!(first.scope, MeasurementScope::Database);
@@ -175,10 +175,10 @@ fn replacing_a_snapshot_entry_collapses_duplicates_without_touching_other_observ
     assert!(file_health(&snapshot).is_none());
     assert!(super::sqlite::file_health_mut(&mut snapshot).is_none());
 
-    set_file_health(&mut snapshot, Some(health(512.0)));
+    set_file_health(&mut snapshot, Some(health(512.0))).unwrap();
     assert_eq!(file_health(&snapshot), Some(&health(512.0)));
     assert_eq!(snapshot.observations.len(), unrelated.len() + 1);
-    set_file_health(&mut snapshot, None);
+    set_file_health(&mut snapshot, None).unwrap();
     assert_eq!(snapshot.observations, unrelated);
 }
 

@@ -253,7 +253,7 @@ fn new_native_failure_collection_is_independent_of_other_opt_ins_and_windows() {
     assert_eq!(enabled.window_in_minutes(), 90);
     let mut snap: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
-    crate::facts::mysql::set_error_log(&mut snap, Some(snapshot(vec![])));
+    crate::facts::mysql::set_error_log(&mut snap, Some(snapshot(vec![]))).unwrap();
     assert!(crate::facts::mysql::error_log(&snap).is_some());
     assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("native_failures").is_none());
 }

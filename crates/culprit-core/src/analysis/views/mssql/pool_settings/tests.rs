@@ -186,7 +186,8 @@ fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a
     crate::facts::mssql::set_pool_settings(
         &mut snapshot,
         Some(Box::new(RecordedPoolSettingsRead::Captured { read: Box::new(original) })),
-    );
+    )
+    .unwrap();
     let shared = {
         let snapshot: &crate::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

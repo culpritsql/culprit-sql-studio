@@ -244,7 +244,7 @@ fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_cou
     row.source.clone_from(&evidence.source);
     evidence.observations = vec![row.clone()];
     assert!(evidence.is_valid_for_database(&scan.server.database));
-    crate::facts::mssql::set_task_space(&mut scan, Some(evidence));
+    crate::facts::mssql::set_task_space(&mut scan, Some(evidence)).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &scan)).unwrap();
     let task = &crate::facts::mssql::task_space(&shared).unwrap().observations[0];
     assert!(!serde_json::to_string(&shared).unwrap().contains("-canary"));

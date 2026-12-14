@@ -77,8 +77,7 @@ pub fn append_memory_clerks(snapshot: &mut Snapshot, read: Box<CapturedOperation
     if snapshot.singleton(memory_clerks::SELECT)?.is_some() || memory_clerk_samples(snapshot).next().is_some() {
         return Err(culprit_model::error_detail::DeliveryProblem::Conflict.error());
     }
-    set_memory_clerks(snapshot, Some(read));
-    Ok(())
+    set_memory_clerks(snapshot, Some(read))
 }
 
 snapshot_field!(Mssql, MssqlFact::MemoryClerks(CapturedOperationalRead) => memory_clerks,
@@ -99,10 +98,10 @@ pub fn change_capture_originals(snapshot: &Snapshot, family: MssqlChangeCaptureF
     change_capture(snapshot).map_or(&[], |histories| histories.originals(family))
 }
 
-pub fn set_change_capture(snapshot: &mut Snapshot, value: RecordedChangeCaptureHistories) {
+pub fn set_change_capture(snapshot: &mut Snapshot, value: RecordedChangeCaptureHistories) -> Result<()> {
     let non_empty = !value.originals(MssqlChangeCaptureFamily::Cdc).is_empty()
         || !value.originals(MssqlChangeCaptureFamily::ChangeFeed).is_empty();
-    snapshot.replace_singleton(change_capture::SELECT, non_empty.then(|| MssqlFact::ChangeCapture(Box::new(value))));
+    snapshot.replace_singleton(change_capture::SELECT, non_empty.then(|| MssqlFact::ChangeCapture(Box::new(value))))
 }
 
 pub fn append_change_capture(
@@ -117,8 +116,7 @@ pub fn append_change_capture(
     }
     let mut histories = RecordedChangeCaptureHistories::default();
     histories.append(family, read)?;
-    set_change_capture(snapshot, histories);
-    Ok(())
+    set_change_capture(snapshot, histories)
 }
 
 pub const NUMA_NODES: RecordedReads = recorded_reads!(Mssql, MssqlFact::NumaNodes, MSSQL_CPU_NODES_SOURCE, Server);
@@ -161,11 +159,11 @@ pub fn agent_jobs(snapshot: &Snapshot) -> Option<(&MssqlAgentJobsSnapshot, bool)
     }
 }
 
-pub fn set_agent_jobs(snapshot: &mut Snapshot, value: Option<(Box<MssqlAgentJobsSnapshot>, bool)>) {
+pub fn set_agent_jobs(snapshot: &mut Snapshot, value: Option<(Box<MssqlAgentJobsSnapshot>, bool)>) -> Result<()> {
     snapshot.replace_singleton(
         EngineFact::is_jobs_fact,
         value.map(|(snapshot, read_complete)| MssqlFact::AgentJobs { snapshot, read_complete }),
-    );
+    )
 }
 
 pub fn take_agent_jobs(snapshot: &mut Snapshot) -> Option<(Box<MssqlAgentJobsSnapshot>, bool)> {

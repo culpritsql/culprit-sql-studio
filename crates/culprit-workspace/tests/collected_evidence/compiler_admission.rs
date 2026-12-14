@@ -47,7 +47,8 @@ async fn authenticated_compiler_context_reuses_scan_explanation_and_keeps_exact_
             context: Some(source.snapshot_read_context().unwrap()),
             observations,
         }),
-    );
+    )
+    .unwrap();
     scan.sources.retain(|source| source.source.as_str() != coverage.source);
     scan.sources.push(SourceOutcome {
         source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),

@@ -561,7 +561,7 @@ fn sharing_cannot_launder_a_primary_file_witness_after_its_basis_was_swapped() {
         assert!(!row.target.as_ref().unwrap().is_valid());
         let mut pages = snapshot();
         pages.observations = vec![row];
-        crate::facts::mssql::set_page_waits(&mut original, Some(pages));
+        crate::facts::mssql::set_page_waits(&mut original, Some(pages)).unwrap();
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         // An invalid original cannot be turned into a valid observation by removing the witness.
         assert!(crate::facts::mssql::page_waits(&shared).is_none());

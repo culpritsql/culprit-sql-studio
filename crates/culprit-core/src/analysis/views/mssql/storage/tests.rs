@@ -80,7 +80,7 @@ fn saved_storage_reanalysis_is_identical_and_sharing_withholds_private_originals
         panic!()
     };
     file.file_guid = Some("private-native-file-guid-canary".into());
-    crate::facts::mssql::set_storage_read(&mut snapshot, Some(Box::new(read)));
+    crate::facts::mssql::set_storage_read(&mut snapshot, Some(Box::new(read))).unwrap();
     let original = explain_snapshot(&snapshot).unwrap().unwrap();
     let restored: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let replay = explain_snapshot(&restored).unwrap().unwrap();

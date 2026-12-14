@@ -471,7 +471,7 @@ fn attach_page_waits(original: &mut crate::SnapshotDraft, evidence: &mut PageWai
         row.request.database = Some(original.server.database.clone());
     }
     assert!(evidence.is_valid_for_database(&original.server.database));
-    crate::facts::mssql::set_page_waits(original, Some(evidence.clone()));
+    crate::facts::mssql::set_page_waits(original, Some(evidence.clone())).unwrap();
 }
 
 #[test]

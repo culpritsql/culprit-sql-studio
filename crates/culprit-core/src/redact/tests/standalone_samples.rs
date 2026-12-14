@@ -65,7 +65,7 @@ fn a_bare_row_does_not_hide_the_owning_reads_redacted_failure_evidence() {
         vec![error_row()],
     )
     .unwrap();
-    mysql::set_error_log(&mut snapshot, Some(read));
+    mysql::set_error_log(&mut snapshot, Some(read)).unwrap();
     snapshot.observations.push(error_sample());
     stamp_snapshot_for_test(&mut snapshot);
 

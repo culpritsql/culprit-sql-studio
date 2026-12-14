@@ -9,7 +9,7 @@ fn snapshot() -> Snapshot {
         serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut read = fixture::Evidence::runtime(Some("9007199254740993")).runtime_read();
     read.description.target = snapshot.database_identity().into();
-    crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read)));
+    crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read))).unwrap();
     snapshot
 }
 
@@ -37,7 +37,7 @@ fn pipeline_explains_exact_entries_without_replacing_or_lending_the_aggregate_po
 #[test]
 fn ordinary_aggregate_snapshots_do_not_manufacture_entry_evidence() {
     let mut snapshot = snapshot();
-    crate::facts::mssql::set_cached_runtime(&mut snapshot, None);
+    crate::facts::mssql::set_cached_runtime(&mut snapshot, None).unwrap();
     assert!(crate::analysis::completed_spills::explain_snapshot(&snapshot).unwrap().is_none());
     assert!(
         {

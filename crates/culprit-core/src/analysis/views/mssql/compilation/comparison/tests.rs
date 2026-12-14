@@ -370,7 +370,8 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
             observed_until: "2020-01-01T12:01:01Z".into(),
             observations: vec![row],
         }),
-    );
+    )
+    .unwrap();
     let mut previous = baseline(&observation("2"));
     previous.reference = Some(culprit_model::identity::ScanReference {
         id: Some("private-prior-report".into()),

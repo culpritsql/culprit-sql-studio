@@ -50,7 +50,7 @@ fn scan(read: CapturedOperationalRead) -> Snapshot {
     let database = read.description.target.database().unwrap().clone();
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database);
-    crate::facts::mssql::set_hyperscale_log_components(&mut snapshot, Some(Box::new(read)));
+    crate::facts::mssql::set_hyperscale_log_components(&mut snapshot, Some(Box::new(read))).unwrap();
     snapshot
 }
 #[test]
