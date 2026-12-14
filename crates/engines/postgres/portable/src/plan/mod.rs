@@ -48,6 +48,7 @@ impl PostgresPlanRule {
 }
 
 pub const CODEC_POSTGRES_JSON: CodecRegistration<OwnerFacts> = CodecRegistration {
+    requires_statement_binding: false,
     tag: "postgres-json",
     label: catalog_key!("engine.plans.format.postgres_json"),
     priority: 2,
@@ -60,6 +61,7 @@ pub const CODEC_POSTGRES_JSON: CodecRegistration<OwnerFacts> = CodecRegistration
 };
 
 pub const CODEC_POSTGRES_TEXT: CodecRegistration<OwnerFacts> = CodecRegistration {
+    requires_statement_binding: false,
     tag: "postgres-text",
     label: catalog_key!("engine.plans.format.postgres_text"),
     priority: 4,

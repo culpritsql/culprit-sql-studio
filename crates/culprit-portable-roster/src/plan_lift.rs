@@ -33,6 +33,7 @@ impl<L: Lift> PlanCodec for LiftedCodec<L> {
 pub(super) const fn lift_codec<L: Lift>(codec: &'static LiftedCodec<L>) -> CodecRegistration<AnyNativePlan> {
     let source = codec.0;
     CodecRegistration {
+        requires_statement_binding: source.requires_statement_binding,
         tag: source.tag,
         label: source.label,
         priority: source.priority,

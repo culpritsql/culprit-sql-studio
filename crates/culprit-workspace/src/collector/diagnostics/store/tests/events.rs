@@ -326,8 +326,10 @@ fn full_event_original_is_authenticated_even_when_its_compact_native_relation_is
         } else {
             // The compact history cannot name every intermediate observation. Authenticate the
             // supplied receipt against the stored capture even if the request itself matches.
-            event.intent.focus.activity_participant_mut().unwrap().parent.capture.observation_id =
-                digest(b"other capture");
+            let receipt = &mut event.intent.focus.activity_participant_mut().unwrap().parent;
+            receipt.capture.observation_id = digest(b"other capture");
+            receipt.batch_id = culprit_protocol::batch_id(&receipt.capture.observation_id, receipt.stream).unwrap();
+            assert!(receipt.is_valid());
         }
         assert!(event.matches_episode(&before));
         let revision =

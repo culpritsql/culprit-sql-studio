@@ -2,9 +2,9 @@
 #[cfg(test)]
 export_bindings!(ObjectDefinitionFact, ObjectDefinitionRecord,);
 
-use super::{Deserialize, Result, Serialize, TS};
+use super::{CollectionDescription, Deserialize, Result, Serialize, SnapshotDataset, TS, invalid_page, require_rule};
 use crate::telemetry::valid_key;
-use culprit_model::{error_detail::CollectionStop, valid_digest};
+use culprit_model::{error_detail::CollectionStop, locate_error, valid_digest};
 #[cfg(test)]
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::query_definitions::{NativeRetainedPlan, QueryDefinition};
@@ -41,7 +41,39 @@ pub enum ObjectDefinitionFact {
     NativeCatalog(Box<NativeCatalogDefinition>),
     Engine(crate::facts::EngineFact),
 }
+
+/// Only a native statement can authorize statement-specific interpretation.
+/// Companion rows still have to authenticate their own namespace.
+pub(crate) enum BoundPlan<'a> {
+    Statement(culprit_mssql::plan_capture::StoredStatement<'a>),
+    Retained(&'a NativeRetainedPlan),
+    Unsupported,
+}
+
 impl ObjectDefinitionFact {
+    pub(crate) fn bind_plan(&self, source: &CollectionDescription) -> Result<BoundPlan<'_>> {
+        match self {
+            Self::Statement(statement) => {
+                require_rule(statement.matches_source(source)?, || {
+                    locate_error!(invalid_page(), "telemetry.export.object_statement_matches_source")
+                })?;
+                Ok(BoundPlan::Unsupported)
+            }
+            Self::RetainedPlan(plan) => {
+                require_rule(source.observation.snapshot_dataset() == Some(SnapshotDataset::RetainedPlans), || {
+                    locate_error!(invalid_page(), "telemetry.export.retained_plan_dataset_matches")
+                })?;
+                plan.definition.require_source(source)?;
+                Ok(BoundPlan::Retained(plan))
+            }
+            Self::Engine(_) => self
+                .stored_mssql_statement(source)
+                .map(|statement| statement.map_or(BoundPlan::Unsupported, BoundPlan::Statement))
+                .map_err(|_| locate_error!(invalid_page(), "telemetry.export.object_native_plan_proofs_match")),
+            Self::NativeCatalog(_) => Ok(BoundPlan::Unsupported),
+        }
+    }
+
     pub fn key(&self) -> Result<String> {
         match self {
             Self::NativeCatalog(catalog) => catalog.key(),

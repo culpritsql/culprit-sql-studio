@@ -41,6 +41,18 @@ fn tasks() -> ReportSection {
 }
 
 #[test]
+fn a_current_native_detail_requires_its_own_engine_when_bound_and_reopened() {
+    let report = tasks();
+    let mut saved = serde_json::to_value(&report).unwrap();
+    reload(saved.clone()).unwrap();
+    let ReportSection::Native { detail, .. } = report else { panic!() };
+    let other = SectionProvenance { engine: culprit_portable_roster::engine_ids::MYSQL, ..origin() };
+    assert!(detail.bind(other.clone()).is_err());
+    saved["header"]["provenance"] = json!(other);
+    assert!(reload(saved).is_err());
+}
+
+#[test]
 fn a_typed_detail_title_is_bound_and_checked_across_display_only_replay() {
     let report = tasks();
     let title = message!("view.task_space.title");

@@ -18,7 +18,6 @@ use culprit_evidence::reader_contract::archive::{
     ArchiveDomain, ArchiveSource, ArchivedRow, RetainedPlan, WindowReport,
 };
 use culprit_model::{ResolvedEngine, Result, Roster, error_detail::DeliveryProblem, t};
-use culprit_plans::{PlanReadError, PlanScope, PlanSource};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::{
     DefinitionReference, DiagnosticAncestryReference, DiagnosticEvidenceRef, PublishedResourceWindow, SourcePartition,
@@ -112,26 +111,16 @@ impl ArchiveDomain for NativeRange {
     }
 
     fn retained_plan(text: &str, owner: ResolvedEngine, roster: &Roster) -> Result<RetainedPlan<Plan>> {
-        Ok(
-            match culprit_plans::read_plan_in(
-                text,
-                PlanSource::Retained(&owner.id()),
-                false,
-                PlanScope { registrations: culprit_portable_roster::PLAN_REGISTRATIONS, admission: Some(roster) },
-                |_, _| {},
-            ) {
-                Ok(mut plan) => {
-                    plan.edit_portable(|plan| {
-                        plan.raw = None;
-                        plan.facts.constants_redacted = true;
-                        Ok(())
-                    })?;
-                    RetainedPlan::Parsed(Box::new(plan))
-                }
-                Err(PlanReadError::Invalid(_)) => RetainedPlan::Unavailable(t!("artifact.reader.plan_unavailable")),
-                Err(refusal) => return Err(refusal.into_error()),
-            },
-        )
+        let scope = crate::analysis::plan_presentation::scope(roster);
+        let Some(mut plan) = scope.read_retained(text, &owner.id(), |_, _| {})? else {
+            return Ok(RetainedPlan::Unavailable(t!("artifact.reader.plan_unavailable")));
+        };
+        plan.edit_portable(|plan| {
+            plan.raw = None;
+            plan.facts.constants_redacted = true;
+            Ok(())
+        })?;
+        Ok(RetainedPlan::Parsed(Box::new(plan)))
     }
 
     fn qualify(captures: &[&EvidenceCapture], check: &dyn Fn() -> Result<()>) -> Result<Self::Qualified> {

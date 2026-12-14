@@ -16,18 +16,8 @@ fn detector_only_registrations() -> &'static [Registration] {
         PLAN_REGISTRATIONS
             .iter()
             .map(|owner| {
-                let codecs = owner
-                    .codecs
-                    .iter()
-                    .map(|codec| CodecRegistration {
-                        tag: codec.tag,
-                        label: codec.label,
-                        priority: codec.priority,
-                        detect: codec.detect,
-                        preflight: codec.preflight,
-                        codec: None,
-                    })
-                    .collect::<Vec<_>>();
+                let codecs =
+                    owner.codecs.iter().map(|codec| CodecRegistration { codec: None, ..*codec }).collect::<Vec<_>>();
                 Registration { codecs: Box::leak(codecs.into_boxed_slice()), ..*owner }
             })
             .collect()

@@ -69,7 +69,7 @@ impl TelemetryRecord {
                     source.observation.accepts_snapshot_record(TelemetryStream::ObjectDefinitions, &row.source),
                     || locate_error!(invalid_page(), "telemetry.export.object_stream_and_source_match"),
                 )?;
-                validate_definition_source(&row.fact, source)?;
+                row.fact.bind_plan(source)?;
             }
             Self::WaitCounter(row) => {
                 require_rule(row.fits_source(source), || {
@@ -243,25 +243,12 @@ impl TelemetryRecord {
             Self::Operational(row) => validate_operational(row, source),
             Self::PlanDefinition(plan) => plan.require_source(source),
             Self::ObjectDefinition(row) => {
-                validate_definition_source(&row.fact, source)?;
+                row.fact.bind_plan(source)?;
                 validate_catalog_dataset(&row.fact, source)
             }
             Self::DerivedFinding(row) => row.require_advice_owner(&source.target.engine()),
             _ => Ok(()),
         }
-    }
-}
-
-fn validate_definition_source(fact: &ObjectDefinitionFact, source: &CollectionDescription) -> Result<()> {
-    match fact {
-        ObjectDefinitionFact::Statement(statement) => require_rule(statement.matches_source(source)?, || {
-            locate_error!(invalid_page(), "telemetry.export.object_statement_matches_source")
-        }),
-        ObjectDefinitionFact::RetainedPlan(plan) => plan.definition.require_source(source),
-        ObjectDefinitionFact::Engine(_) => require_rule(fact.native_plan_proofs_match(source), || {
-            locate_error!(invalid_page(), "telemetry.export.object_native_plan_proofs_match")
-        }),
-        ObjectDefinitionFact::NativeCatalog(_) => Ok(()),
     }
 }
 
