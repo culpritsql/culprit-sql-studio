@@ -38,7 +38,6 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> BigR
     BigResultDiagnosis::bind(
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, scan.base()), widths),
-        crate::analysis::support::query_handle_of,
     )
 }
 

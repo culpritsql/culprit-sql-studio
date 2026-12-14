@@ -6,7 +6,6 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, Scan, Tense, Verdict,
     Wording, Words,
     evidence::{RateBasis, query_stopped},
-    statement_handle::Handle,
 };
 use culprit_model::finding::{Category, QueryRef, Subject, SubjectKind};
 use culprit_model::workload::{QueryStat, Workload};
@@ -29,7 +28,6 @@ pub struct RetryReading {
 pub struct InternalRetriesDiagnosis {
     evidence: Contributed<Vec<RetryReading>>,
     declaration: CheckDecl,
-    handle: fn(&QueryStat) -> Handle,
 }
 
 impl InternalRetriesDiagnosis {
@@ -40,9 +38,9 @@ impl InternalRetriesDiagnosis {
         declaration
     }
 
-    pub fn bind(evidence: Contributed<Vec<RetryReading>>, handle: fn(&QueryStat) -> Handle) -> Self {
+    pub fn bind(evidence: Contributed<Vec<RetryReading>>) -> Self {
         let declaration = Self::declaration();
-        Self { evidence, declaration, handle }
+        Self { evidence, declaration }
     }
 }
 
@@ -76,14 +74,9 @@ impl Diagnosis for InternalRetriesDiagnosis {
                 return Err(EngineRefusal::InvalidSource.into());
             }
             previous = Some(row.query_position);
-            if let Some(case) = qualify(
-                query,
-                &row.counts,
-                &row.member,
-                workload,
-                query_stopped(workload, query, complete).is_some(),
-                self.handle,
-            ) {
+            if let Some(case) =
+                qualify(query, &row.counts, &row.member, workload, query_stopped(workload, query, complete).is_some())
+            {
                 decisions.push(decision(case));
             }
         }
@@ -94,16 +87,15 @@ impl Diagnosis for InternalRetriesDiagnosis {
         verdict(case)
     }
 
-    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(case)
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(wording, case)
     }
 }
 
 culprit_check_kit::diagnose!(InternalRetriesDiagnosis);
 
 pub struct RetriedStatement<'a> {
-    query_id: &'a str,
-    query_handle: Handle,
+    query: &'a QueryStat,
     calls: u64,
     retries: Counter,
     conflicts: Option<Counter>,
@@ -119,13 +111,11 @@ fn qualify<'a>(
     member: &SharedResourceIdentity,
     workload: &Workload,
     stopped: bool,
-    handle: fn(&QueryStat) -> Handle,
 ) -> Option<RetriedStatement<'a>> {
     let retries = counts.checked_total()?;
     let calls = exact_calls(query.executions)?;
     frequent(calls, retries).then(|| RetriedStatement {
-        query_id: &query.id,
-        query_handle: handle(query),
+        query,
         calls,
         retries,
         conflicts: counts.conflicts,
@@ -138,10 +128,10 @@ fn qualify<'a>(
 
 fn decision(case: RetriedStatement<'_>) -> Decision<RetriedStatement<'_>> {
     Decision {
-        subject_key: case.query_id.to_owned(),
-        subject: Subject { kind: SubjectKind::Query, name: case.query_id.into() },
+        subject_key: case.query.id.clone(),
+        subject: Subject { kind: SubjectKind::Query, name: case.query.id.clone() },
         evidence: CheckEvidence {
-            queries: vec![QueryRef { id: case.query_id.to_owned(), plan_node: None, note: None }],
+            queries: vec![QueryRef { id: case.query.id.clone(), plan_node: None, note: None }],
             ..Default::default()
         },
         facts: Default::default(),
@@ -156,10 +146,10 @@ fn verdict(case: &RetriedStatement<'_>) -> Verdict {
     Verdict { severity, confidence, actionability, category: Category::Queries }
 }
 
-fn words(case: &RetriedStatement<'_>) -> Words {
+fn words(wording: &Wording<'_>, case: &RetriedStatement<'_>) -> Words {
     let (fix, verify) = retry_recommendation();
     Words {
-        title: retry_title(&capitalize(&case.query_handle.words())),
+        title: retry_title(&capitalize(&wording.query_handle_of(case.query).words())),
         summary: retry_summary(case.calls, case.retries, case.conflicts, case.read_restarts, &case.node),
         caveats: case
             .totals

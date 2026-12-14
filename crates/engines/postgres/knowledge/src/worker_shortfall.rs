@@ -3,7 +3,7 @@
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, Verdict, Wording, Words,
     evidence::{Requirement, complete_workload, query_stopped},
-    statement_handle::{Handle, capitalize},
+    statement_handle::capitalize,
     work_comparison::WorkComparison,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind};
@@ -12,11 +12,10 @@ use culprit_model::{CheckId, Fix, Result, Severity, t};
 
 pub struct ParallelWorkerShortfallDiagnosis {
     declaration: CheckDecl,
-    handle: fn(&QueryStat) -> Handle,
 }
 
 impl ParallelWorkerShortfallDiagnosis {
-    pub fn bind(id: CheckId, handle: fn(&QueryStat) -> Handle) -> Self {
+    pub fn bind(id: CheckId) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
         declaration.requires = &[Requirement::Observed(|scan| {
@@ -33,7 +32,7 @@ impl ParallelWorkerShortfallDiagnosis {
                     })
             })
         })];
-        Self { declaration, handle }
+        Self { declaration }
     }
 }
 
@@ -102,7 +101,7 @@ impl Diagnosis for ParallelWorkerShortfallDiagnosis {
         }
     }
 
-    fn word(&self, _: &Wording<'_>, case: &Shortfall<'_>) -> Words {
+    fn word(&self, wording: &Wording<'_>, case: &Shortfall<'_>) -> Words {
         use culprit_model::i18n::{Message, MessageValue};
         let base_summary = culprit_model::message!(
             "check.worker_shortfall.summary",
@@ -110,7 +109,7 @@ impl Diagnosis for ParallelWorkerShortfallDiagnosis {
             launched = MessageValue::Digits(case.launched.to_string())
         );
         let mut words = Words {
-            title: t!("check.worker_shortfall.title", query = capitalize(&(self.handle)(case.query).words())),
+            title: t!("check.worker_shortfall.title", query = capitalize(&wording.query_handle_of(case.query).words())),
             summary: base_summary.render(),
             fix: Some(Fix { summary: t!("check.worker_shortfall.fix"), sql: None, cost: None }),
             verify: vec![t!("check.worker_shortfall.verify")],

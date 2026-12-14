@@ -22,7 +22,7 @@ pub fn jit_overhead_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 check!(JitOverheadCheck: jit_overhead_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::Jit)]);
 
 pub(crate) fn bind() -> JitOverheadDiagnosis {
-    JitOverheadDiagnosis::bind(crate::analysis::support::query_handle_of)
+    JitOverheadDiagnosis::bind()
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {

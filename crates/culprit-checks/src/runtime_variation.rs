@@ -144,7 +144,6 @@ type CompilationParameters<'a> = dyn Fn(usize) -> Result<Option<String>> + Send 
 pub struct ParameterSensitiveDiagnosis<'a> {
     base: &'a SnapshotBase,
     declaration: CheckDecl,
-    handle: fn(&QueryStat) -> Handle,
     log_threshold_ms: Option<f64>,
     parameters: Box<CompilationParameters<'a>>,
 }
@@ -153,13 +152,12 @@ impl<'a> ParameterSensitiveDiagnosis<'a> {
     pub fn bind(
         base: &'a SnapshotBase,
         id: CheckId,
-        handle: fn(&QueryStat) -> Handle,
         log_threshold_ms: Option<f64>,
         parameters: impl Fn(usize) -> Result<Option<String>> + Send + Sync + 'a,
     ) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.requires = &[Requirement::Observed(has_runtime_evidence)];
-        Self { base, declaration, handle, log_threshold_ms, parameters: Box::new(parameters) }
+        Self { base, declaration, log_threshold_ms, parameters: Box::new(parameters) }
     }
 }
 
@@ -213,8 +211,8 @@ impl Diagnosis for ParameterSensitiveDiagnosis<'_> {
         verdict()
     }
 
-    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(case, (self.handle)(case.query))
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(case, wording.query_handle_of(case.query))
     }
 }
 

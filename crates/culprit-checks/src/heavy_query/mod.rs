@@ -92,7 +92,6 @@ pub struct Context<'a> {
     pub snapshot: &'a SnapshotBaseFields,
     pub profile: &'static Profile,
     pub support: &'a dyn Observations,
-    pub handle: fn(&QueryStat) -> culprit_check_kit::statement_handle::Handle,
     pub wait_source: fn(WaitSource, &str) -> String,
     pub history: IntervalHistoryPolicy,
     pub complete: bool,
@@ -101,6 +100,10 @@ pub struct Context<'a> {
 }
 
 impl Context<'_> {
+    pub fn handle(&self, query: &QueryStat) -> culprit_check_kit::statement_handle::Handle {
+        self.support.rules().query_handle_of(query)
+    }
+
     /// Resolve portable observations for one selected row, using only its admitted plan.
     pub fn read(&self, position: usize, query: &QueryStat) -> QueryProof {
         let mut proof = QueryProof {
@@ -148,7 +151,6 @@ pub struct HeavyDiagnosis<'a> {
     plans: CheckPlans<'a>,
     catalog: AdmittedCatalog<'a>,
     support: Box<dyn Observations + 'a>,
-    handle: fn(&QueryStat) -> culprit_check_kit::statement_handle::Handle,
     wait_source: fn(WaitSource, &str) -> String,
     history: IntervalHistoryPolicy,
 }
@@ -159,7 +161,6 @@ impl<'a> HeavyDiagnosis<'a> {
         plans: CheckPlans<'a>,
         catalog: AdmittedCatalog<'a>,
         support: Box<dyn Observations + 'a>,
-        handle: fn(&QueryStat) -> culprit_check_kit::statement_handle::Handle,
         wait_source: fn(WaitSource, &str) -> String,
         history: IntervalHistoryPolicy,
     ) -> Self {
@@ -168,7 +169,7 @@ impl<'a> HeavyDiagnosis<'a> {
         decl.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.total_time_ms.is_finite() && query.total_time_ms >= 0.0)
         })];
-        Self { decl, plans, catalog, support, handle, wait_source, history }
+        Self { decl, plans, catalog, support, wait_source, history }
     }
 
     pub fn context<'s>(&'s self, base: &'s SnapshotBaseFields, profile: &'static Profile, complete: bool) -> Context<'s>
@@ -180,7 +181,6 @@ impl<'a> HeavyDiagnosis<'a> {
             profile,
             catalog: &self.catalog,
             support: self.support.as_ref(),
-            handle: self.handle,
             wait_source: self.wait_source,
             history: self.history,
             tables: std::cell::OnceCell::new(),
@@ -979,5 +979,5 @@ fn catalog<'a>(cx: &'a Context<'a>) -> RewriteCatalog<'a, impl Clone + Iterator<
 }
 
 fn query_title(cx: &Context<'_>, query: &QueryStat) -> String {
-    culprit_check_kit::statement_handle::capitalize(&(cx.handle)(query).words())
+    culprit_check_kit::statement_handle::capitalize(&cx.handle(query).words())
 }

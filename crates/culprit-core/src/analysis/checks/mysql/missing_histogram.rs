@@ -1,7 +1,7 @@
 //! Bind the histogram owner's typed plan evidence to this admitted acquisition.
 
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::{check_query_plan, indexed_app_queries, query_handle_of};
+use crate::analysis::support::{check_query_plan, indexed_app_queries};
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
@@ -34,10 +34,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     let access = EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     let evidence = histogram_queries(source.wire(), base, access, plans);
-    HistogramDiagnosis::bind(
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), evidence),
-        query_handle_of,
-    )
+    HistogramDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), evidence))
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {

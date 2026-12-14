@@ -74,7 +74,6 @@ fn bind_for(
     Ok(PlanInsightsDiagnosis::bind(
         CheckId::parse(ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, base), readings),
-        crate::analysis::support::query_handle_of,
     ))
 }
 

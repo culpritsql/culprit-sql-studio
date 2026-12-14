@@ -33,7 +33,6 @@ pub struct LogVolumeDiagnosis<'a> {
     declaration: CheckDecl,
     plans: CheckPlans<'a>,
     catalog: AdmittedCatalog<'a>,
-    handle: fn(&QueryStat) -> Handle,
 }
 
 impl<'a> LogVolumeDiagnosis<'a> {
@@ -42,7 +41,6 @@ impl<'a> LogVolumeDiagnosis<'a> {
         policies: &'a AnalysisPolicies,
         plans: CheckPlans<'a>,
         catalog: AdmittedCatalog<'a>,
-        handle: fn(&QueryStat) -> Handle,
     ) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability =
@@ -58,7 +56,7 @@ impl<'a> LogVolumeDiagnosis<'a> {
                     .is_some_and(|bytes| bytes.is_finite() && bytes >= 0.0)
             })
         })];
-        Self { declaration, policies, plans, catalog, handle }
+        Self { declaration, policies, plans, catalog }
     }
 }
 
@@ -101,7 +99,7 @@ impl Diagnosis for LogVolumeDiagnosis<'_> {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &LogWrites<'_>) -> Words {
-        words((self.handle)(case.q), case, |name, value| wording.setting_change(name, value))
+        words(wording.query_handle_of(case.q), case, |name, value| wording.setting_change(name, value))
     }
 }
 

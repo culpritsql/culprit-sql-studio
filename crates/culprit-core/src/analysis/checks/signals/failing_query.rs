@@ -1,6 +1,6 @@
 //! Declare statement-failure evidence and supply the engine policy registry.
 
-use super::{Category, CheckInfo, Finding, log_lock_waits, query_handle_of, t};
+use super::{Category, CheckInfo, Finding, log_lock_waits, t};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
@@ -30,7 +30,6 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> FailureDiagnosis<'_> 
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
         source.policies(),
         log_lock_waits,
-        query_handle_of,
     )
 }
 

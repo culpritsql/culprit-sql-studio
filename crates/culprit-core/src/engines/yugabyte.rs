@@ -179,10 +179,7 @@ pub(crate) fn retry_diagnosis(
             Some(RetryReading { query_position, identity: identity.clone(), member, counts })
         })
         .collect();
-    InternalRetriesDiagnosis::bind(
-        Contributed::new(crate::analysis::scan_origin(source, scan.base()), rows),
-        crate::analysis::support::query_handle_of,
-    )
+    InternalRetriesDiagnosis::bind(Contributed::new(crate::analysis::scan_origin(source, scan.base()), rows))
 }
 
 #[cfg(test)]

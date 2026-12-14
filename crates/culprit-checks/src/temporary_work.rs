@@ -3,7 +3,7 @@
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording, Words,
     evidence::{Requirement, complete_workload, query_stopped},
-    statement_handle::{Handle, capitalize},
+    statement_handle::capitalize,
     work_comparison::WorkComparison,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind};
@@ -16,11 +16,10 @@ const MIN_QUERY_CONTEXT_SHARE: f64 = 0.01;
 
 pub struct TemporaryWorkDiagnosis {
     declaration: CheckDecl,
-    handle: fn(&QueryStat) -> Handle,
 }
 
 impl TemporaryWorkDiagnosis {
-    pub fn bind(id: CheckId, handle: fn(&QueryStat) -> Handle) -> Self {
+    pub fn bind(id: CheckId) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.requires = &[Requirement::Observed(|scan| {
             let fields = scan.base().fields();
@@ -32,7 +31,7 @@ impl TemporaryWorkDiagnosis {
                     })
             })
         })];
-        Self { declaration, handle }
+        Self { declaration }
     }
 }
 
@@ -104,10 +103,10 @@ impl Diagnosis for TemporaryWorkDiagnosis {
         }
     }
 
-    fn word(&self, _: &Wording<'_>, case: &TemporaryWork<'_>) -> Words {
+    fn word(&self, wording: &Wording<'_>, case: &TemporaryWork<'_>) -> Words {
         let (work, mut summary, mut caveats) = temporary_work_evidence::words(&case.evidence);
         let mut summary_messages = vec![temporary_work_evidence::summary_message(&case.evidence)];
-        let query = capitalize(&(self.handle)(case.query).words());
+        let query = capitalize(&wording.query_handle_of(case.query).words());
         if let Some(comparison) = &case.comparison {
             summary.push(' ');
             summary.push_str(&comparison.describe(&t!("check.work_comparison.blocks")));

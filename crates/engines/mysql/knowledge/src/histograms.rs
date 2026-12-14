@@ -10,7 +10,7 @@ use culprit_check_kit::{
     Scan, ScoreBasis, Verdict, Wording, Words,
     evidence::Requirement,
     predicate_columns::predicate_columns,
-    statement_handle::{Handle, capitalize, mentions_word},
+    statement_handle::{capitalize, mentions_word},
     workload_finding::{query_impact, severity_for_statement_share},
 };
 use culprit_model::{
@@ -94,16 +94,20 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(declaration);
 
 pub struct HistogramDiagnosis {
     queries: Contributed<Vec<HistogramQuery>>,
-    handle: fn(&QueryStat) -> Handle,
 }
 
 impl HistogramDiagnosis {
-    pub fn bind(queries: Contributed<Vec<HistogramQuery>>, handle: fn(&QueryStat) -> Handle) -> Self {
-        Self { queries, handle }
+    pub fn bind(queries: Contributed<Vec<HistogramQuery>>) -> Self {
+        Self { queries }
     }
 }
 
-pub struct HistogramCase {
+enum AffectedStatements<'a> {
+    One(&'a QueryStat),
+    Many(usize),
+}
+
+pub struct HistogramCase<'a> {
     strategy: HistogramStrategy,
     table: String,
     schema: String,
@@ -111,11 +115,11 @@ pub struct HistogramCase {
     guess: f64,
     severity: Severity,
     impact: Option<QueryImpact>,
-    handles: Vec<Handle>,
+    statements: AffectedStatements<'a>,
 }
 
 impl Diagnosis for HistogramDiagnosis {
-    type Case<'s> = HistogramCase;
+    type Case<'s> = HistogramCase<'s>;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
@@ -194,8 +198,10 @@ impl Diagnosis for HistogramDiagnosis {
                     ],
                     ..Default::default()
                 };
-                let handles =
-                    case.queries.iter().map(|query| (self.handle)(&workload.queries[query.position])).collect();
+                let statements = match case.queries.as_slice() {
+                    [one] => AffectedStatements::One(&workload.queries[one.position]),
+                    rows => AffectedStatements::Many(rows.len()),
+                };
                 let case = HistogramCase {
                     strategy: case.histogram_strategy,
                     table: case.table,
@@ -204,7 +210,7 @@ impl Diagnosis for HistogramDiagnosis {
                     guess: case.guess,
                     severity: case.severity,
                     impact: case.impact,
-                    handles,
+                    statements,
                 };
                 Some(Decision {
                     case,
@@ -219,7 +225,7 @@ impl Diagnosis for HistogramDiagnosis {
             .collect())
     }
 
-    fn verdict(&self, case: &HistogramCase) -> Verdict {
+    fn verdict(&self, case: &HistogramCase<'_>) -> Verdict {
         Verdict {
             category: Category::Maintenance,
             severity: case.severity,
@@ -228,10 +234,10 @@ impl Diagnosis for HistogramDiagnosis {
         }
     }
 
-    fn word(&self, wording: &Wording<'_>, case: &HistogramCase) -> Words {
+    fn word(&self, wording: &Wording<'_>, case: &HistogramCase<'_>) -> Words {
         let profile = wording.profile();
         let name = profile.product(&wording.server().product).map_or_else(|| profile.label(), |product| product.label);
-        words(case, name)
+        words(wording, case, name)
     }
 }
 
@@ -380,8 +386,8 @@ pub fn decide_missing_histograms<'s>(
         .collect()
 }
 
-fn words(case: &HistogramCase, engine: &str) -> Words {
-    let HistogramCase { schema, table, columns, guess, handles, strategy: histogram_strategy, .. } = case;
+fn words(wording: &Wording<'_>, case: &HistogramCase<'_>, engine: &str) -> Words {
+    let HistogramCase { schema, table, columns, guess, statements, strategy: histogram_strategy, .. } = case;
     let mut words = Words::default();
     if let Some(impact) = &case.impact {
         words.impact_label = culprit_model::format::database_time_share(impact.share);
@@ -397,34 +403,34 @@ fn words(case: &HistogramCase, engine: &str) -> Words {
         }
     };
     // MariaDB doesn't guess a share: without statistics for a column it counts the condition as keeping every row.
-    words.summary = match (histogram_strategy, handles.as_slice()) {
-        (HistogramStrategy::AnalyzePersistent, [one]) => t!(
+    words.summary = match (histogram_strategy, statements) {
+        (HistogramStrategy::AnalyzePersistent, AffectedStatements::One(one)) => t!(
             "check.missing_histogram.summary.mariadb_one",
-            handle = capitalize(&one.words()),
+            handle = capitalize(&wording.query_handle_of(one).words()),
             table = table,
             columns = &list,
             engine = engine,
             guess = format!("{guess:.0}")
         ),
-        (HistogramStrategy::AnalyzePersistent, _) => t!(
+        (HistogramStrategy::AnalyzePersistent, AffectedStatements::Many(count)) => t!(
             "check.missing_histogram.summary.mariadb_many",
-            count = handles.len().to_string(),
+            count = count.to_string(),
             table = table,
             columns = &list,
             engine = engine,
             guess = format!("{guess:.0}")
         ),
-        (HistogramStrategy::AnalyzeUpdateHistogram, [one]) => t!(
+        (HistogramStrategy::AnalyzeUpdateHistogram, AffectedStatements::One(one)) => t!(
             "check.missing_histogram.summary.mysql_one",
-            handle = capitalize(&one.words()),
+            handle = capitalize(&wording.query_handle_of(one).words()),
             table = table,
             columns = &list,
             engine = engine,
             guess = format!("{guess:.2}")
         ),
-        (HistogramStrategy::AnalyzeUpdateHistogram, _) => t!(
+        (HistogramStrategy::AnalyzeUpdateHistogram, AffectedStatements::Many(count)) => t!(
             "check.missing_histogram.summary.mysql_many",
-            count = handles.len().to_string(),
+            count = count.to_string(),
             table = table,
             columns = &list,
             engine = engine,

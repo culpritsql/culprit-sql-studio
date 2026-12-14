@@ -20,16 +20,15 @@ const QUERY_WAITS: &str = "query_waits";
 
 pub struct NetworkWaitDiagnosis {
     declaration: CheckDecl,
-    handle: fn(&QueryStat) -> Handle,
 }
 
 impl NetworkWaitDiagnosis {
-    pub fn bind(id: CheckId, handle: fn(&QueryStat) -> Handle) -> Self {
+    pub fn bind(id: CheckId) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, Some(QUERY_WAITS), |query| query.measured_wait_ms(WaitClass::Network).is_some())
         })];
-        Self { declaration, handle }
+        Self { declaration }
     }
 }
 
@@ -55,8 +54,8 @@ impl Diagnosis for NetworkWaitDiagnosis {
         verdict(case)
     }
 
-    fn word(&self, _: &Wording<'_>, case: &NetworkWait<'_>) -> Words {
-        words(case, (self.handle)(case.query))
+    fn word(&self, wording: &Wording<'_>, case: &NetworkWait<'_>) -> Words {
+        words(case, wording.query_handle_of(case.query))
     }
 }
 

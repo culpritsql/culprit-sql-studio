@@ -28,10 +28,7 @@ check!(
 );
 
 pub(crate) fn bind() -> ParallelWorkerShortfallDiagnosis {
-    ParallelWorkerShortfallDiagnosis::bind(
-        CheckId::parse(ID).expect("declared check ID"),
-        crate::analysis::support::query_handle_of,
-    )
+    ParallelWorkerShortfallDiagnosis::bind(CheckId::parse(ID).expect("declared check ID"))
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
