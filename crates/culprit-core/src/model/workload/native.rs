@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources;
 use culprit_mssql::query_store::compilation::CompileHistory;
 use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
-use culprit_portable_roster::AnyNativePlan;
+use culprit_portable_roster::{AnyNativePlan, BuiltinPlan};
 use culprit_protocol::runtime_population::RuntimePopulationProperties;
 use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;
 
@@ -56,18 +56,25 @@ impl PlanAttachment {
         query_id: &str,
         slot: WorkloadPlanSlot,
         plan_id: Option<&str>,
-    ) -> culprit_model::error::Result<Option<culprit_portable_roster::BuiltinPlan>> {
-        match (plan, attachment) {
-            (Some(plan), Some(attached)) => {
-                if attached.binding != plan_binding(&plan, &attached.facts, query, query_id, slot, plan_id)? {
-                    return Err(invalid_slot());
-                }
-                culprit_portable_roster::BuiltinPlan::from_parts(plan, Some(attached.facts)).map(Some)
-            }
-            (Some(plan), None) => culprit_portable_roster::BuiltinPlan::new(plan).map(Some),
-            (None, None) => Ok(None),
-            (None, Some(_)) => Err(invalid_slot()),
+    ) -> culprit_model::error::Result<Option<BuiltinPlan>> {
+        Self::verify_binding(plan.as_ref(), attachment.as_ref(), query, query_id, slot, plan_id)?;
+        plan.map(|plan| BuiltinPlan::from_parts(plan, attachment.map(|attached| attached.facts))).transpose()
+    }
+
+    fn verify_binding(
+        plan: Option<&PortablePlan>,
+        attachment: Option<&Self>,
+        query: usize,
+        query_id: &str,
+        slot: WorkloadPlanSlot,
+        plan_id: Option<&str>,
+    ) -> culprit_model::error::Result<()> {
+        let Some(attached) = attachment else { return Ok(()) };
+        let plan = plan.ok_or_else(invalid_slot)?;
+        if attached.binding != plan_binding(plan, &attached.facts, query, query_id, slot, plan_id)? {
+            return Err(invalid_slot());
         }
+        Ok(())
     }
 
     fn owner(&self) -> Option<culprit_model::EngineId> {
@@ -83,9 +90,8 @@ fn plan_binding(
     slot: WorkloadPlanSlot,
     plan_id: Option<&str>,
 ) -> culprit_model::error::Result<Digest> {
-    let bytes = serde_json::to_vec(&("workload-plan-attachment-v1", query, query_id, slot, plan_id, plan, facts))
-        .map_err(|_| invalid_slot())?;
-    Digest::try_from(culprit_model::plan::digest(&bytes))
+    Digest::json(&("workload-plan-attachment-v1", query, query_id, slot, plan_id, plan, facts))
+        .map_err(|_| invalid_slot())
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, culprit_model::EngineOwners)]
@@ -109,7 +115,18 @@ impl WorkloadNative {
         workload: &Workload,
         query: usize,
         slot: WorkloadPlanSlot,
-    ) -> culprit_model::error::Result<Option<culprit_portable_roster::BuiltinPlan>> {
+    ) -> culprit_model::error::Result<Option<BuiltinPlan>> {
+        self.with_plan(workload, query, slot, |plan, native| BuiltinPlan::from_parts(plan.clone(), native.cloned()))
+    }
+
+    /// Verify the slot's ordinal, statement and captured ID before exposing its companion.
+    fn with_plan<T>(
+        &self,
+        workload: &Workload,
+        query: usize,
+        slot: WorkloadPlanSlot,
+        read: impl FnOnce(&PortablePlan, Option<&AnyNativePlan>) -> culprit_model::error::Result<T>,
+    ) -> culprit_model::error::Result<Option<T>> {
         let row = workload.queries.get(query).ok_or_else(invalid_slot)?;
         let (plan, id) = match slot {
             WorkloadPlanSlot::Direct => (row.plan.as_ref(), row.plan_id.as_deref()),
@@ -119,7 +136,8 @@ impl WorkloadNative {
                 .map_or((None, None), |history| (history.captured_plan.as_ref(), history.captured_plan_id.as_deref())),
         };
         let attached = self.queries.get(&query).and_then(|row| row.plan(slot));
-        PlanAttachment::restore(plan.cloned(), attached.cloned(), query, &row.id, slot, id)
+        PlanAttachment::verify_binding(plan, attached, query, &row.id, slot, id)?;
+        plan.map(|plan| read(plan, attached.map(|attachment| &attachment.facts))).transpose()
     }
 
     /// Check all addressed positions before the snapshot is published or read.
@@ -142,8 +160,9 @@ impl WorkloadNative {
             }
         }
         for position in 0..workload.queries.len() {
-            self.plan_at(workload, position, WorkloadPlanSlot::Direct)?;
-            self.plan_at(workload, position, WorkloadPlanSlot::History)?;
+            for slot in [WorkloadPlanSlot::Direct, WorkloadPlanSlot::History] {
+                self.with_plan(workload, position, slot, BuiltinPlan::validate_parts)?;
+            }
         }
         Ok(())
     }

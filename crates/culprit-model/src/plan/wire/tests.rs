@@ -251,6 +251,26 @@ fn projecting_catalog_facts_keeps_the_native_pair_and_never_partially_edits_the_
 }
 
 #[test]
+fn borrowed_validation_and_materialization_reject_the_same_inconsistent_plan_parts() {
+    fn check(plan: PortablePlan, native: Option<Claims>, accepted: bool) {
+        assert_eq!(PlanWire::<Claims>::validate_parts(&plan, native.as_ref()).is_ok(), accepted);
+        assert_eq!(PlanWire::from_parts(plan, native).is_ok(), accepted);
+    }
+
+    check(fixture(2), Some(Claims), true);
+    check(fixture(2), None, true);
+    let mut repeated = fixture(2);
+    repeated.root.children[0].id = repeated.root.id;
+    check(repeated, Some(Claims), false);
+    let mut foreign = fixture(1);
+    foreign.engine = OTHER.clone();
+    check(foreign, Some(Claims), false);
+    let mut rejected = fixture(1);
+    rejected.total_cost = -1.0;
+    check(rejected, None, false);
+}
+
+#[test]
 fn validation_and_owner_hooks_run_with_no_companion() {
     let mut invalid = fixture(1);
     invalid.total_cost = -1.0;
