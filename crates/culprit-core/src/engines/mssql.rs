@@ -237,18 +237,11 @@ impl NativeEngineSpec for Mssql {
         snapshot: &crate::SnapshotDraft,
         access: culprit_model::engine_access::EngineAccess,
     ) -> Option<culprit_check_kit::worker_queue::WorkerQueue> {
-        use crate::analysis::pressure::signal;
-        use crate::analysis::support::app_queries_in;
-        use culprit_mssql::worker_queue::{QUALIFYING_WAIT_MS, assess};
-        let waiting = signal(snapshot, culprit_model::resources::signal_id::THREADPOOL_WAITING).unwrap_or(0.0);
-        let total = signal(snapshot, culprit_model::resources::signal_id::THREADPOOL_WAIT_MS);
-        let database_history = snapshot.server.on(culprit_model::platform::Platform::AzureSqlDatabase)
-            || app_queries_in(snapshot, access).any(|query| {
-                query
-                    .observed_wait_ms(culprit_model::waits::WaitClass::Workers)
-                    .is_some_and(|wait_ms| wait_ms >= QUALIFYING_WAIT_MS)
-            });
-        assess(waiting, total, snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours), database_history)
+        culprit_mssql::worker_queue::assess(
+            &snapshot.server,
+            &snapshot.pressure.as_ref()?.base,
+            crate::analysis::support::app_queries_in(snapshot, access),
+        )
     }
 
     fn supplies_setting_evidence(

@@ -4,12 +4,33 @@ use culprit_check_kit::worker_queue::WorkerQueue;
 use culprit_model::{Severity, finding::Confidence};
 
 /// How long a recorded wait must be before it ties the worker population to this database.
-pub const QUALIFYING_WAIT_MS: f64 = 60_000.0;
+const QUALIFYING_WAIT_MS: f64 = 60_000.0;
+const HISTORICAL_WAIT_MS_PER_HOUR: f64 = 10_000.0;
+const ELEVATED_QUEUE: f64 = 5.0;
 
-pub fn assess(waiting: f64, total: Option<f64>, hours: Option<f64>, database_history: bool) -> Option<WorkerQueue> {
+/// Instance-wide history needs a corresponding wait in this database's own work.
+pub fn assess<'q, P: 'q, C: 'q, V: 'q, W: culprit_model::waits::RecordedWait + 'q>(
+    server: &culprit_model::ServerInfo,
+    pressure: &culprit_model::resources::Pressure,
+    mut applications: impl Iterator<Item = &'q culprit_model::workload::QueryStat<P, C, V, W>>,
+) -> Option<WorkerQueue> {
+    use culprit_model::resources::signal_id;
+    let waiting = pressure
+        .signal(&culprit_model::MetricKey::from_static(signal_id::THREADPOOL_WAITING))
+        .and_then(|signal| signal.current_database_queue())
+        .unwrap_or(0.0);
+    let total =
+        crate::resources::scan_pressure::signals::startup_wait_ms(server, pressure, signal_id::THREADPOOL_WAIT_MS);
+    let hours = pressure.uptime_hours;
     let measured_hours = hours.filter(|hours| hours.is_finite() && *hours >= culprit_model::time::RATE_MIN_HOURS);
     let per_hour = total.zip(measured_hours).map(|(total, hours)| total / hours);
-    let history = database_history && per_hour.is_some_and(|rate| rate >= 10_000.0);
+    let history = per_hour.is_some_and(|rate| rate >= HISTORICAL_WAIT_MS_PER_HOUR)
+        && (server.on(culprit_model::Platform::AzureSqlDatabase)
+            || applications.any(|query| {
+                query
+                    .observed_wait_ms(culprit_model::waits::WaitClass::Workers)
+                    .is_some_and(|wait_ms| wait_ms >= QUALIFYING_WAIT_MS)
+            }));
     if waiting <= 0.0 && !history {
         return None;
     }
@@ -18,9 +39,9 @@ pub fn assess(waiting: f64, total: Option<f64>, hours: Option<f64>, database_his
         total,
         per_hour,
         history,
-        severity: if waiting >= 5.0 && history {
+        severity: if waiting >= ELEVATED_QUEUE && history {
             Severity::High
-        } else if waiting >= 5.0 || (history && per_hour.is_some_and(|rate| rate >= QUALIFYING_WAIT_MS)) {
+        } else if waiting >= ELEVATED_QUEUE || (history && per_hour.is_some_and(|rate| rate >= QUALIFYING_WAIT_MS)) {
             Severity::Medium
         } else {
             Severity::Low

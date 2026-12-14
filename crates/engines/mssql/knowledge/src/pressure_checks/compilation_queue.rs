@@ -10,8 +10,7 @@ use culprit_check_kit::{
 use culprit_model::finding::{Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::resources::signal_id;
 use culprit_model::{
-    CheckId, EngineOwners, Fix, MeasurementScope, MetricKey, ObservationBounds, Result, SectionProvenance, Severity,
-    SignalScope, Unit, format, key, t,
+    CheckId, EngineOwners, Fix, MetricKey, ObservationBounds, Result, SectionProvenance, Severity, Unit, format, key, t,
 };
 
 pub const ID: &str = "compile-queue";
@@ -28,7 +27,9 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             .pressure
             .as_ref()
             .and_then(|pressure| {
-                pressure.signal(&culprit_model::MetricKey::from_static(signal_id::COMPILATION_WAITING))
+                pressure
+                    .signal(&MetricKey::from_static(signal_id::COMPILATION_WAITING))
+                    .and_then(|s| s.current_database_queue())
             })
             .is_some()
     })];
@@ -88,23 +89,18 @@ impl<'a> Diagnosis for CompilationQueueDiagnosis<'a> {
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let candidates = scan.contribution(&self.0)?;
-        let Some(signal) = scan
+        let Some(waiting) = scan
             .base()
             .fields()
             .pressure
             .as_ref()
-            .and_then(|p| p.signal(&culprit_model::MetricKey::from_static(signal_id::COMPILATION_WAITING)))
+            .and_then(|p| p.signal(&MetricKey::from_static(signal_id::COMPILATION_WAITING)))
+            .and_then(|signal| signal.current_database_queue())
+            .filter(|count| *count > 0.0)
         else {
             return Ok(Vec::new());
         };
-        if signal.scope != SignalScope::Now
-            || signal.measurement_scope != Some(MeasurementScope::Database)
-            || !signal.value.is_finite()
-            || signal.value < 1.0
-        {
-            return Ok(Vec::new());
-        }
-        let case = CompilationQueue { waiting: signal.value, candidates: candidates.clone() };
+        let case = CompilationQueue { waiting, candidates: candidates.clone() };
         Ok(vec![Decision {
             subject_key: "server".into(),
             subject: Subject { kind: SubjectKind::Database, name: scan.server().database.clone() },
