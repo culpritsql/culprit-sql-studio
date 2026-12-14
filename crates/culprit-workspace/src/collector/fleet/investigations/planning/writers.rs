@@ -1,7 +1,6 @@
 //! A second native question starts from the sealed page and original actor frame, never a later same-ID actor.
 
 use super::*;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -19,7 +18,7 @@ impl EvidencePlanner<'_> {
         if let EpisodeQuestion::Followup(stage) = question {
             return self.source_read(outbox, target, episode, binding, stage).await;
         }
-        if matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. })) {
+        if episode.signal.task_point().is_some() {
             return self.task_holders(outbox, target, episode).await;
         }
         if let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &episode.report {
