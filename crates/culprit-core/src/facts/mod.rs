@@ -968,19 +968,6 @@ impl EngineFact {
         }
     }
 
-    fn maintenance_progress_entry(
-        &self,
-        limitations: &mut Vec<String>,
-    ) -> culprit_model::error::Result<crate::MaintenanceProgressEntry> {
-        match self {
-            Self::Postgres(fact) => fact.maintenance_progress_entry(limitations),
-            Self::Yugabyte(fact) => fact.maintenance_progress_entry(limitations),
-            _ => Err(culprit_model::locate_error!(culprit_model::error::Error::invalid(culprit_model::t!(
-                "view.maintenance_progress.invalid"
-            )))),
-        }
-    }
-
     pub(crate) fn secondary_recovery_context(
         &self,
         report: &mut crate::telemetry::ReadableSecondaryRecoveryReport,

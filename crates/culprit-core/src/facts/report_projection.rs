@@ -4,7 +4,7 @@ use culprit_mssql::operations::transactions::MssqlCleanupHorizon;
 use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
 use culprit_postgres_knowledge::retention::{RetentionCoverage, RetentionObservation};
 
-use crate::{Observation, ObservationBody};
+use crate::{Observation, ObservationBody, facts::EngineFact};
 use culprit_model::{Error, Result, locate_error, t};
 
 pub(crate) enum CleanupObservation<'a> {
@@ -67,6 +67,10 @@ impl Observation {
         if !self.is_valid() {
             return Err(invalid());
         }
-        self.body.engine_fact().ok_or_else(invalid)?.maintenance_progress_entry(limitations)
+        match self.body.engine_fact() {
+            Some(EngineFact::Postgres(fact)) => fact.maintenance_progress_entry(limitations),
+            Some(EngineFact::Yugabyte(fact)) => fact.maintenance_progress_entry(limitations),
+            _ => Err(invalid()),
+        }
     }
 }

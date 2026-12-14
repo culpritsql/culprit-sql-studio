@@ -1,9 +1,12 @@
 //! Native YugabyteDB observations and their archived measurement scopes.
+use crate::family::maintenance_command::MaintenanceCommand;
 use chrono::DateTime;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     Counter, LocalizedText, MeasurementScope, ObservationBounds, Result, plan::digest, waits::ActivityHistory,
 };
+use culprit_model::{Error, locate_error};
+use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition, redact::FactShareDisposition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -293,6 +296,18 @@ impl<Read> YugabyteFact<Read> {
             Self::MaintenanceProgress(point) => Some(point),
             _ => None,
         }
+    }
+
+    pub fn maintenance_progress_entry<Wait>(
+        &self,
+        limitations: &mut Vec<String>,
+    ) -> culprit_model::Result<MaintenanceProgressEntry<MaintenanceCommand, Wait>> {
+        let row = self
+            .maintenance_point()
+            .ok_or_else(|| locate_error!(Error::invalid(culprit_model::t!("view.maintenance_progress.invalid"))))?;
+        let entry = row.entry()?;
+        Self::collect_maintenance_limitations([self], limitations);
+        Ok(entry)
     }
 
     pub fn is_commit_observation(&self) -> bool {

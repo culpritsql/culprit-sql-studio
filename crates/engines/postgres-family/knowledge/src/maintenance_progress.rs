@@ -2,61 +2,119 @@
 
 use crate::maintenance_command::MaintenanceCommand;
 use culprit_model::StateSourceCoverage;
-use culprit_model::{ActivityKey, NativeIdentity, Result, plan::digest, time::canonical_time};
+use culprit_model::{ActivityKey, Metric, NativeIdentity, Result, i18n::ReportText, message, t, time::canonical_time};
+use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub const MAX_MAINTENANCE_PROGRESS_PHASE_BYTES: usize = 512;
 
-#[allow(clippy::too_many_arguments)]
-pub fn valid_maintenance_envelope(
-    observed_at: &str,
-    actor: &ActivityKey,
-    statement: Option<&NativeIdentity>,
-    database_oid: &str,
-    relation_oid: &str,
-    index_oid: Option<&str>,
-    has_index_reference: bool,
-    phase: &str,
-) -> bool {
-    valid_time(observed_at)
-        && actor.is_valid()
-        && actor.request.is_some()
-        && statement.is_none_or(NativeIdentity::is_valid)
-        && oid(database_oid)
-        && database_oid != "0"
-        && oid(relation_oid)
-        && index_oid.is_none_or(oid)
-        && (index_oid.is_some() == has_index_reference)
-        && !phase.is_empty()
-        && phase.len() <= MAX_MAINTENANCE_PROGRESS_PHASE_BYTES
-        && !phase.chars().any(char::is_control)
+/// The two native progress readers name objects with OIDs in one observed database.
+pub struct ProgressPoint<'a> {
+    pub observed_at: &'a str,
+    pub actor: &'a ActivityKey,
+    pub statement: Option<&'a NativeIdentity>,
+    pub database_oid: &'a str,
+    pub relation_oid: &'a str,
+    pub index_oid: Option<&'a str>,
+    pub command: MaintenanceCommand,
+    pub phase: &'a str,
 }
 
-pub fn maintenance_key(
-    valid: bool,
-    actor: &ActivityKey,
-    database_oid: &str,
-    relation_oid: &str,
-    index_oid: &Option<String>,
-    command: MaintenanceCommand,
-    kind: &'static str,
-) -> Result<String> {
-    if !valid {
-        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+impl<'a> ProgressPoint<'a> {
+    /// Each engine qualifies its own work payload and its command before it
+    /// supplies a kind. A malformed envelope cannot issue a key or an entry.
+    pub fn qualify(self, work_kind: Option<&'static str>, requires_index: bool) -> Result<QualifiedProgress<'a>> {
+        let valid = valid_time(self.observed_at)
+            && self.actor.is_valid()
+            && self.actor.request.is_some()
+            && self.statement.is_none_or(NativeIdentity::is_valid)
+            && oid(self.database_oid)
+            && self.database_oid != "0"
+            && oid(self.relation_oid)
+            && self.index_oid.is_none_or(oid)
+            && (self.index_oid.is_some() == requires_index)
+            && !self.phase.is_empty()
+            && self.phase.len() <= MAX_MAINTENANCE_PROGRESS_PHASE_BYTES
+            && !self.phase.chars().any(char::is_control);
+        let kind = work_kind
+            .filter(|kind| valid && !kind.is_empty())
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
+        Ok(QualifiedProgress { point: self, kind })
     }
-    serde_json::to_vec(&(actor, database_oid, relation_oid, index_oid, command, kind))
-        .map(|bytes| digest(&bytes))
-        .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+
+    fn object(&self, oid: &str) -> Option<NativeIdentity> {
+        (oid != "0").then(|| NativeIdentity::new(oid).qualified("database_oid", self.database_oid))
+    }
+
+    pub fn relation_reference(&self) -> Option<NativeIdentity> {
+        self.object(self.relation_oid)
+    }
+
+    pub fn index_reference(&self) -> Option<NativeIdentity> {
+        self.index_oid.and_then(|oid| self.object(oid))
+    }
 }
 
-pub fn maintenance_relation_reference(relation_oid: &str, database_oid: &str) -> Option<NativeIdentity> {
-    (relation_oid != "0").then(|| NativeIdentity::new(relation_oid).qualified("database_oid", database_oid))
+/// A native wait and the guidance it licenses are inseparable.
+pub struct ProgressWait<Wait> {
+    pub evidence: Wait,
+    pub explanation: ReportText,
+    pub investigation: ReportText,
+    pub verify: ReportText,
 }
 
-pub fn maintenance_index_reference(index_oid: Option<&str>, database_oid: &str) -> Option<NativeIdentity> {
-    index_oid.filter(|oid| *oid != "0").map(|oid| NativeIdentity::new(oid).qualified("database_oid", database_oid))
+pub struct QualifiedProgress<'a> {
+    point: ProgressPoint<'a>,
+    kind: &'static str,
+}
+
+impl QualifiedProgress<'_> {
+    pub fn key(&self) -> Result<String> {
+        let point = &self.point;
+        culprit_protocol::capture_digest(&(
+            point.actor,
+            point.database_oid,
+            point.relation_oid,
+            point.index_oid,
+            point.command,
+            self.kind,
+        ))
+    }
+
+    pub fn entry<Wait>(
+        self,
+        (explanation, metrics): (ReportText, Vec<Metric>),
+        wait: Option<ProgressWait<Wait>>,
+    ) -> Result<MaintenanceProgressEntry<MaintenanceCommand, Wait>> {
+        let observation_key = self.key()?;
+        let point = self.point;
+        let (wait, explanation, investigation, verify) = match wait {
+            Some(wait) => (Some(wait.evidence), wait.explanation, wait.investigation, wait.verify),
+            None => (
+                None,
+                explanation,
+                ReportText::from(message!("view.maintenance_progress.investigate")),
+                ReportText::from(message!("view.maintenance_progress.verify")),
+            ),
+        };
+        Ok(MaintenanceProgressEntry {
+            observation_key,
+            actor: point.actor.clone(),
+            database_oid: point.database_oid.to_owned(),
+            relation: point.relation_reference(),
+            index: point.index_reference(),
+            command: point.command,
+            phase: point.phase.to_owned(),
+            wait,
+            title: t!("view.maintenance_progress.entry.title", session = &point.actor.session.id),
+            explanation,
+            metrics,
+            investigation,
+            verify,
+        })
+    }
 }
 
 pub fn valid_time(value: &str) -> bool {

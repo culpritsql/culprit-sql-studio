@@ -25,10 +25,6 @@ pub(super) trait YugabyteEnvelope {
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
     fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity));
     fn maintenance_statement(&self) -> Option<&NativeIdentity>;
-    fn maintenance_progress_entry(
-        &self,
-        limitations: &mut Vec<String>,
-    ) -> culprit_model::error::Result<crate::MaintenanceProgressEntry>;
 }
 
 impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
@@ -57,32 +53,6 @@ impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
             Self::MaintenanceProgress(point) => point.statement.as_ref(),
             _ => None,
         }
-    }
-
-    fn maintenance_progress_entry(
-        &self,
-        limitations: &mut Vec<String>,
-    ) -> culprit_model::Result<crate::MaintenanceProgressEntry> {
-        use culprit_model::{Error, locate_error, t};
-        let row = self
-            .maintenance_point()
-            .ok_or_else(|| locate_error!(Error::invalid(t!("view.maintenance_progress.invalid"))))?;
-        let key = row.key()?;
-        Self::collect_maintenance_limitations([self], limitations);
-        let (explanation, metrics) = culprit_yugabyte_knowledge::maintenance_progress::explain_work(&row.progress);
-        Ok(crate::analysis::maintenance_progress::build_entry(
-            key,
-            row.actor.clone(),
-            row.database_oid.clone(),
-            row.relation_reference(),
-            row.index_reference(),
-            row.command,
-            row.phase.clone(),
-            None,
-            None,
-            explanation,
-            metrics,
-        ))
     }
 }
 
