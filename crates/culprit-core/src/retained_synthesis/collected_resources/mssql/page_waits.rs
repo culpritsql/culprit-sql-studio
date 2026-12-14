@@ -36,7 +36,7 @@ pub fn page_waits_in(
     }
     let original = activity.map(EvidenceCapture::activity_original).transpose()?;
     let parent = original.as_ref().map(|original| super::super::activity::recorded(original)).transpose()?;
-    let frame = parent.as_ref().map(super::super::activity::frame).transpose()?;
+    let frame = parent.as_ref().map(|activity| activity.frame()).transpose()?;
     let observations = input
         .rows()
         .iter()
