@@ -16,12 +16,12 @@ use culprit_model::{
     valid_digest,
 };
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
-use culprit_read::cancellation::CollectionCancellation;
 pub(super) use metadata::MetadataAccounting;
 pub use original::EvidenceMetadataLookup;
 use original::OriginalRead;
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 /// The caller's actual admission slot, retained across an owned read and any started pure CPU work.
 /// It contains no native authority or serialized state and creates no independent admission gate.
@@ -39,7 +39,7 @@ impl From<tokio::sync::OwnedSemaphorePermit> for EvidenceReadPermit {
 /// Transports retain their own lifecycle limits; dropping a read does not prove remote cancellation.
 pub struct EvidenceSession<'a, D: ArchiveDomain> {
     service: &'a EvidenceService<D>,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
     deadline: Instant,
     remaining: Option<EvidenceReadBudget>,
     metrics: EvidenceReadMetrics,
@@ -50,7 +50,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
     pub(super) fn new(
         service: &'a EvidenceService<D>,
         budget: EvidenceReadBudget,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> Result<Self> {
         budget.validate()?;
         Ok(Self {
@@ -294,7 +294,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
 
 #[derive(Clone)]
 pub struct ReadFence {
-    cancellation: CollectionCancellation,
+    cancellation: CancellationToken,
     deadline: Instant,
 }
 impl ReadFence {

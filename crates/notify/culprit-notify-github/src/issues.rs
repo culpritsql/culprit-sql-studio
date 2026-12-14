@@ -9,9 +9,9 @@ use culprit_notify::{
     HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationTransport, ObservedHttpResponse, OutboundHttpRequest,
     ResponseBodyError, SinkDeliveryReceipt,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 
 pub(super) const ALERT_LABEL: &str = "culprit";
 const ALERT_LABEL_COLOR: &str = "1d76db";
@@ -33,7 +33,7 @@ pub(super) struct GitHubIssues<'a> {
     repository: String,
     token: Secret,
     transport: &'a dyn NotificationTransport,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
 }
 
 impl<'a> GitHubIssues<'a> {
@@ -41,7 +41,7 @@ impl<'a> GitHubIssues<'a> {
         repository: String,
         token: Secret,
         transport: &'a dyn NotificationTransport,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> Self {
         Self { repository, token, transport, cancellation }
     }

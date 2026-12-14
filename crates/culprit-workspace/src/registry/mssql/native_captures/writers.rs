@@ -22,11 +22,11 @@ use culprit_model::{
 use culprit_mssql::catalog::index_operations::MssqlIndexCounter;
 use culprit_mssql_provider::native_test_support::{CompletionCounts, PageFixture, WriterRole, run_page_case};
 use culprit_protocol::NativeRecordIdentity;
-use culprit_read::cancellation::CollectionCancellation;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
+use tokio_util::sync::CancellationToken;
 
 fn invalid(reason: &str) -> Error {
     Error::invalid(reason)
@@ -56,7 +56,7 @@ async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
     let mut captures = OwnedCaptures::new(fixture.provider()?)?;
     let mut started = fixture.start_writer_workload().await?;
     let deadline = started + QUALIFICATION_DEADLINE;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut outcomes = BTreeMap::<String, u32>::new();
     let mut positive = None;
     let mut total_actors = 0usize;

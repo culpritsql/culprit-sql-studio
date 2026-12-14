@@ -12,8 +12,8 @@ use culprit_mysql_knowledge::jobs::{
 };
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, connection::ConnectionSpec};
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 // Eight owned database-session setup statements plus seventeen guarded fixture/control phases.
 pub const MAX_QUERIES: u32 = 25;
@@ -93,12 +93,12 @@ pub(super) struct Control<R: OwnedRead = ReadSession> {
     pub(super) io: R,
     nonce: String,
     owner: Option<Owner>,
-    cancellation: CollectionCancellation,
+    cancellation: CancellationToken,
     can_dispatch: bool,
     created: bool,
 }
 impl<R: OwnedRead> Control<R> {
-    pub(super) fn new(io: R, nonce: String, cancellation: CollectionCancellation) -> Self {
+    pub(super) fn new(io: R, nonce: String, cancellation: CancellationToken) -> Self {
         Self { io, nonce, owner: None, cancellation, can_dispatch: true, created: false }
     }
     async fn dispatch(&mut self, sql: &str, parameters: Vec<Value>, limit: usize) -> Result<Vec<Rec>> {
@@ -275,7 +275,7 @@ impl NativeEvent {
 pub struct ScheduledEventControl(Control<ReadSession>);
 
 impl ScheduledEventControl {
-    pub fn new(specification: &ConnectionSpec, nonce: String, cancellation: CollectionCancellation) -> Result<Self> {
+    pub fn new(specification: &ConnectionSpec, nonce: String, cancellation: CancellationToken) -> Result<Self> {
         let reader = ReadSession::new(Arc::new(Connector::new(specification)?), budget(), Scope::Database);
         Ok(Self(Control::new(reader, nonce, cancellation)))
     }
@@ -312,10 +312,7 @@ impl ScheduledEventControl {
     }
 }
 
-pub async fn buffered(
-    specification: &ConnectionSpec,
-    cancellation: &CollectionCancellation,
-) -> Result<EventAcquisition> {
+pub async fn buffered(specification: &ConnectionSpec, cancellation: &CancellationToken) -> Result<EventAcquisition> {
     let budget = event_budget(&CollectionBudget { page_rows: 1, ..Default::default() });
     let connector = Arc::new(Connector::new(specification)?);
     let mut reader = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);

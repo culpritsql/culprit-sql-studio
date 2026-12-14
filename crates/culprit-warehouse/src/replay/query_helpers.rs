@@ -10,13 +10,13 @@ use culprit_evidence::analytical::query_helpers::QueryHelperPolicy;
 use culprit_evidence::delivery::object_store::TypedRecoveryReader;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::Result;
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 impl<D: ArchiveDomain> EvidenceService<D> {
     pub async fn query_helper_binding(
         &self,
         policy: QueryHelperPolicy,
         budget: EvidenceReadBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<QueryHelperBinding> {
         self.session(budget, cancellation)?.query_helper_binding(policy).await
     }

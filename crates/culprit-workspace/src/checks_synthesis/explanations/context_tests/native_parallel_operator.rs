@@ -34,8 +34,8 @@ use culprit_protocol::{
     ActivityCondition, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     collector_fleet::ActivityPolicy,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 #[ignore = "requires nonce-owned loopback SQL Server with CULPRIT_MSSQL_SOURCE_TEST_PORT/PASSWORD and explicit CULPRIT_NATIVE_COST_RECEIPT_DIR"]
@@ -46,7 +46,7 @@ async fn owned_parallel_operator_profile_and_indexed_intervention_reach_canonica
     .await;
 }
 
-async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &CollectionCancellation) -> Result<()> {
+async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &CancellationToken) -> Result<()> {
     let endpoint = fixture.endpoint()?;
     let mut captures = OwnedCaptures::new()?;
     let identity = Box::pin(fixture.start(cancellation)).await?;
@@ -222,7 +222,7 @@ async fn capture(
     captures: &mut OwnedCaptures,
     endpoint: &SourceEndpoint,
     selection: CollectionSelection,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Box<Captured>> {
     let factory = FixtureSource::new(endpoint);
     let request = capture_request(CollectionSubject::Database, selection)?;

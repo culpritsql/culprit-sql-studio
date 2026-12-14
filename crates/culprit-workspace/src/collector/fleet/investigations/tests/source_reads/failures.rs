@@ -9,8 +9,8 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     CollectionStatus, DiagnosticLifecycle, MAX_READ_TEMPLATE_TEXT_BYTES, SourceWorkState, batch_id,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 async fn unqualified_or_refused_native_history_cost_never_constructs_a_source() {
@@ -92,7 +92,7 @@ async fn cancelled_or_unconfirmed_history_preserves_owner_debt_and_never_enrolls
                 &runtime.fixture.journal,
                 &mut CaptureStorage::local(&mut runtime.fixture.outbox),
                 &job,
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
             )
             .await;
         if stop == CollectionStop::CancellationUnconfirmed {

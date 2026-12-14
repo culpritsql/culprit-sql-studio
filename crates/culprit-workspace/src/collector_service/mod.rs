@@ -45,8 +45,8 @@ use culprit_core::telemetry::*;
 use culprit_evidence::analytical::write_store::StoreWriteDestination;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::error::Result;
-use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeSet, path::Path, sync::Arc};
+use tokio_util::sync::CancellationToken;
 
 /// Delivery-only recovery never opens a native connection or enables native capture allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,7 +160,7 @@ async fn run_with_runtime(
     runtime: &CollectorRuntime,
     config: &CollectorConfig,
     mode: SourceMode,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     max_work: Option<u32>,
     reporter: &dyn ServiceReporter,
 ) -> Result<FleetSummary> {
@@ -186,7 +186,7 @@ async fn run_configured(
     runtime: &CollectorRuntime,
     config: &CollectorConfig,
     mode: SourceMode,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     max_work: Option<u32>,
     reporter: &dyn ServiceReporter,
     health: &CollectorHealth,
@@ -358,7 +358,7 @@ struct HealthSources {
 async fn refresh_health(
     sources: HealthSources,
     health: &CollectorHealth,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<()> {
     while !cancellation.is_cancelled() {
         health.outbox(&sources.outbox.status(1, None).await?)?;
@@ -381,7 +381,7 @@ enum RestorePhase {
 async fn restore_diagnostic_state(
     outbox: &mut Outbox,
     recovery: &dyn RecoveryStore<NativeRange>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<u64> {
     let mut high = 0;
     for phase in [RestorePhase::WorkingSet, RestorePhase::PendingNativeInputs] {
@@ -396,7 +396,7 @@ async fn restore_diagnostic_state(
 async fn restore_phase(
     outbox: &mut Outbox,
     recovery: &dyn RecoveryStore<NativeRange>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     phase: RestorePhase,
 ) -> Result<u64> {
     let mut high = 0;

@@ -102,7 +102,7 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
                                 culprit_mssql_portable::capture::MssqlDataset::DatabasePerformanceCounters,
                             )),
                         ),
-                        ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
+                        ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
                     },
                     operation,
                 )
@@ -316,7 +316,7 @@ async fn cancelled_local_verification_or_foreign_capture_receipt_cannot_open_the
         let (source, rows) = database_performance_counter_evidence(Case::Exact);
         let captured = Captured::from_source("shop", source, rows).await;
         let (_home, workspace, state) = captured.workspace(with_shared_counters(), SourceShutdown::Quiescent);
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let mut attempt = captured.attempt.clone();
         if cause == "cancelled" {
             cancellation.cancel();

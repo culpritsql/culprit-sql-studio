@@ -71,7 +71,7 @@ pub(super) async fn definitions(
     database_id: u32,
     actual: &[String],
     original: Option<&CachedStatementContext>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Vec<NamedDefinition>> {
     if cancellation.is_cancelled() {
         return Err(CollectionStop::Cancelled.error());

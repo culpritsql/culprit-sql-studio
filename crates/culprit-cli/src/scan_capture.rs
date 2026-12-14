@@ -6,12 +6,12 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     limits::OperationGuard,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::outbox::CompletedCaptureBudget;
 use culprit_workspace::{
     LocalCaptureById, LocalCaptureIdReader, LocalCaptureScan, OutboxLocalCaptureReader, ScanAttachment, Workspace,
 };
 use std::{future::Future, path::PathBuf, pin::Pin};
+use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
 use culprit_workspace::LocalCaptureByIdRequest;
@@ -99,7 +99,7 @@ async fn scan_body(
                 CompletedCaptureBudget::default(),
                 workspace.shared_roster(),
             )?;
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             let action = captured_scan(workspace, args, &reader, original, &cancellation, observation);
             crate::collection_shutdown::run(&cancellation, action).await
         }
@@ -112,7 +112,7 @@ fn captured_scan<'a>(
     args: &'a crate::ScanArgs,
     reader: &'a dyn LocalCaptureIdReader,
     original: CapturedOriginal<'a>,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
     observation: culprit_core::ProviderOperationObservation,
 ) -> ScanTask<'a> {
     Box::pin(captured_scan_body(workspace, args, reader, original, cancellation, observation))
@@ -122,7 +122,7 @@ async fn captured_scan_body(
     args: &crate::ScanArgs,
     reader: &dyn LocalCaptureIdReader,
     original: CapturedOriginal<'_>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     observation: culprit_core::ProviderOperationObservation,
 ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
     let route = workspace.capture_local_scan(&args.connection, original.attachment)?;
@@ -137,7 +137,7 @@ fn boxed_report<'a>(work: impl Future<Output = Result<culprit_core::ProviderCall
     Box::pin(work)
 }
 
-async fn scan_until_cancelled<T, F>(cancellation: &CollectionCancellation, start: impl FnOnce() -> F) -> Result<T>
+async fn scan_until_cancelled<T, F>(cancellation: &CancellationToken, start: impl FnOnce() -> F) -> Result<T>
 where
     F: Future<Output = Result<T>>,
 {
@@ -157,7 +157,7 @@ where
     Ok(report)
 }
 
-fn ensure_not_cancelled(cancellation: &CollectionCancellation) -> Result<()> {
+fn ensure_not_cancelled(cancellation: &CancellationToken) -> Result<()> {
     if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
 }
 
@@ -165,7 +165,7 @@ async fn read(
     route: &LocalCaptureScan<'_>,
     reader: &dyn LocalCaptureIdReader,
     observation_id: &str,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<LocalCaptureById> {
     let guard = OperationGuard::new(reader.timeout())?;
     let reading = reader.analyze(route.request(observation_id, guard.handle()));

@@ -1,6 +1,6 @@
 //! CLI selection is presentation over the same window result, then one continuation of its paid session.
 use super::{
-    ArchiveDomain, BTreeMap, CollectionCancellation, DeliveryProblem, EvidenceReadBudget, EvidenceService,
+    ArchiveDomain, BTreeMap, CancellationToken, DeliveryProblem, EvidenceReadBudget, EvidenceService,
     PublishedResourceSelector, Result, WarehouseArtifactQuery, WarehouseArtifactReport, WarehouseArtifactTextRead,
 };
 use crate::replay::{NamedWindowQuery, WindowArtifactChoice};
@@ -36,7 +36,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         request: &NamedWindowQuery<'_>,
         detail: usize,
         budget: EvidenceReadBudget,
-        token: &CollectionCancellation,
+        token: &CancellationToken,
     ) -> Result<WarehouseArtifactReport<D::Plan>> {
         if detail == 0 || budget.recovery_payloads.is_none() {
             return Err(DeliveryProblem::InvalidContract.error());

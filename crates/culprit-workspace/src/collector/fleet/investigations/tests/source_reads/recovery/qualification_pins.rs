@@ -4,7 +4,7 @@ use super::*;
 use culprit_core::evidence::CommittedRange;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_protocol::{DiagnosticEvidenceRef, SourceWorkState};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 async fn enrolled_question(fence: &Fence, history: bool) -> (Runtime, DiagnosticInvestigationIntent) {
     let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(fence)).await).await;
@@ -105,9 +105,7 @@ async fn consumed_focused_and_history_results_release_cost_evidence_through_norm
         assert!(!runtime.fixture.outbox.delivery().evict(&cost).await.unwrap());
         let policies = runtime.policies();
         assert_eq!(
-            analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-                .await
-                .unwrap(),
+            analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
             1
         );
         runtime.reconcile().await;
@@ -147,7 +145,7 @@ async fn unconfirmed_history_keeps_its_cost_evidence_across_restart_without_retr
                 &runtime.fixture.journal,
                 &mut CaptureStorage::local(&mut runtime.fixture.outbox),
                 &job,
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
             )
             .await;
         assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::CancellationUnconfirmed);

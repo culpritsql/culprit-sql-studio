@@ -7,12 +7,12 @@ use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::native_test_support::case;
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 mod snapshot;
 
-async fn specification(cancel: &CollectionCancellation) -> culprit_protocol::connection::ConnectionSpec {
+async fn specification(cancel: &CancellationToken) -> culprit_protocol::connection::ConnectionSpec {
     case::require_active(cancel).unwrap();
     owned_fixture::specification(&super::spec().database.unwrap(), CollectionBudget::default()).await
 }
@@ -26,7 +26,7 @@ async fn owned_normal_factory_probe_and_snapshot_settle_their_original_native_re
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor fixture"]
 async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_original_session() {
     let roster = culprit_postgres_provider::native_test_support::inspection::roster();
-    let cancel = CollectionCancellation::default();
+    let cancel = CancellationToken::new();
     let specification = specification(&cancel).await;
     let connection = {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
@@ -92,7 +92,7 @@ async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_orig
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor fixture"]
 async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_login() {
     let roster = culprit_postgres_provider::native_test_support::inspection::roster();
-    let cancel = CollectionCancellation::default();
+    let cancel = CancellationToken::new();
     let specification = specification(&cancel).await;
     let connection = {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
@@ -135,7 +135,7 @@ async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_logi
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor fixture"]
 async fn owned_parameterized_native_rows_obey_each_original_row_and_value_byte_bound() {
     let roster = culprit_postgres_provider::native_test_support::inspection::roster();
-    let cancel = CollectionCancellation::default();
+    let cancel = CancellationToken::new();
     let specification = specification(&cancel).await;
     for (values, limit, expected) in [
         (vec!["first".to_owned(), "second".to_owned()], 1, CollectionStop::RowLimit),

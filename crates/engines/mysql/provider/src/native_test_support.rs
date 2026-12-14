@@ -14,13 +14,13 @@ pub use crate::telemetry::acquire_blocking_fixture;
 use actor::Actor;
 use culprit_model::Result;
 use culprit_protocol::{CollectionStop, connection::ConnectionSpec};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 pub use replication::{
     ClusterWitness, ServerWitness, channel_fixture_witness, galera_witness, group_replication_witness,
     moving_replica_identity, witnessed_show,
 };
 use std::{panic::AssertUnwindSafe, path::PathBuf, sync::Arc, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(180);
 const DEFAULT_RECOVERY_TIMEOUT: Duration = Duration::from_secs(420);
@@ -30,7 +30,7 @@ static CASE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub struct BlockingFixture {
     pub specification: ConnectionSpec,
-    pub cancellation: CollectionCancellation,
+    pub cancellation: CancellationToken,
     pub waiter_id: u32,
     pub holder_id: u32,
     connector: Arc<Connector>,
@@ -118,7 +118,7 @@ impl BlockingFixture {
         let waiter = Box::pin(Actor::open(&connector, &owner, "waiter")).await.unwrap();
         Self {
             specification,
-            cancellation: CollectionCancellation::default(),
+            cancellation: CancellationToken::new(),
             waiter_id: waiter.id,
             holder_id: holder.id,
             connector,

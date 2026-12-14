@@ -13,9 +13,9 @@ use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown, collector_fleet::ActivityPolicy, connection::ConnectionSpec,
     request_work::RequestOrigin,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 const DATABASE: &str = "culprit_replication";
 const CASE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -35,7 +35,7 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub struct ReadableSecondaryFixture {
     receipt_case: &'static str,
     pub specification: ConnectionSpec,
-    pub cancellation: CollectionCancellation,
+    pub cancellation: CancellationToken,
     pub reader_identity: NativeActivityIdentity,
     primary: Actor,
     standby: Actor,
@@ -99,7 +99,7 @@ impl ReadableSecondaryFixture {
         let primary_spec = specification("CULPRIT_PG_REPLICATION_PRIMARY_PORT");
         let standby_spec = specification("CULPRIT_PG_REPLICATION_STANDBY_PORT");
         assert_ne!(primary_spec.port, standby_spec.port);
-        let token = CollectionCancellation::default();
+        let token = CancellationToken::new();
         let marker = format!("culprit_replication_{nonce}");
         let mut primary = Box::pin(Actor::open(
             &crate::wire::connector(&primary_spec, engine).unwrap(),

@@ -37,9 +37,9 @@ use culprit_mssql_provider::{
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::BuiltinPlanExt;
 use culprit_protocol::NativeReadContext;
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::path::Path;
+use tokio_util::sync::CancellationToken;
 
 const CONNECTION: &str = "owned-scalar-grant";
 const SAVED_ID: &str = "scalar-grant-route";
@@ -155,7 +155,7 @@ impl ScalarGrantArchive for Archive {
         &mut self,
         provider: MssqlProvider,
         point: ScalarGrantPoint,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<NativeReadSettlement> {
         let (slot, dataset) = match point {
             ScalarGrantPoint::Holder => (&mut self.holder_point, MEMORY),

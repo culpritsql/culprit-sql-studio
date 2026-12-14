@@ -13,9 +13,9 @@ use culprit_mssql::{
 };
 use culprit_mssql_provider::native_test_support::{OwnedSourceFixture, finish_case};
 use culprit_protocol::CollectionStatus;
-use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -27,7 +27,7 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
     assert!(std::env::var_os("CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE").is_none());
     assert!(std::env::var_os("CULPRIT_MSSQL_REPLICATION_EXPECT_GROUP").is_none());
     let mut captures = OwnedCaptures::new(fixture.provider()).unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (expired, result) = finish_case(Instant::now() + CASE_TIMEOUT, &cancellation, async {
         let empty = capture(&mut captures, &cancellation).await?;
         // Refuse an existing history before issuing any fixture backup. A second run needs a new owned supervisor.
@@ -118,7 +118,7 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
     assert_eq!(command.untracked_tasks, 0);
     assert!(!command.has_unconfirmed_work());
 }
-async fn capture(captures: &mut OwnedCaptures, cancellation: &CollectionCancellation) -> Result<Captured> {
+async fn capture(captures: &mut OwnedCaptures, cancellation: &CancellationToken) -> Result<Captured> {
     captures
         .capture(
             CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(

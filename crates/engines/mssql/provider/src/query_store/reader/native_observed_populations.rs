@@ -10,11 +10,11 @@ use crate::test_support::query_store_probes::ProbePolicy;
 use crate::test_support::receipt_directory;
 use crate::test_support::save_cost_receipt;
 use culprit_model::{plan::digest, workload::RuntimePopulationMembership};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(60);
 const SOURCE_QUERIES: u32 = 7;
@@ -23,7 +23,7 @@ const SOURCE_QUERIES: u32 = 7;
 #[ignore = "requires explicit nonce-owned loopback SQL Server with READ_WRITE/ALL Query Store, an empty native replica catalog, and fresh CULPRIT_NATIVE_COST_RECEIPT_DIR; select query_store::reader::native_observed_populations explicitly"]
 async fn owned_empty_replica_catalog_retains_the_real_application_group_without_inventing_its_role() {
     let directory = receipt_directory();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let started = Instant::now();
     let (expired, outcome) = finish_case(
         started + CASE_TIMEOUT,
@@ -46,7 +46,7 @@ async fn owned_empty_replica_catalog_retains_the_real_application_group_without_
     assert!(!expired, "a late result is not successful compatibility");
 }
 
-async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
+async fn run(directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     let fixture = OwnedSourceFixture::open("culprit-observed-populations").await?;
     let originals = query_store_probes::seed(
         &fixture,

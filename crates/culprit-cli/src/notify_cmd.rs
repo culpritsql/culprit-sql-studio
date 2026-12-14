@@ -7,12 +7,12 @@ use culprit_model::{
     format, t,
 };
 use culprit_notify::AlertBatchInput;
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::notify::{NotifierConfig, NotifyRunOptions};
 use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+use tokio_util::sync::CancellationToken;
 
 const MAX_BATCH_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -44,7 +44,7 @@ pub(crate) async fn run(command: NotifyCommand, out: &Out) -> Result<u8> {
         NotifyCommand::Evaluate { config, input, dry_run } => {
             let cfg = NotifierConfig::from_file(&config)?;
             let batch = read_batch(&input)?;
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             let announce_discard = |notice: &str| {
                 // JSON reports the discard only at completion, so a crash after replacement can lose the notice.
                 if out.format() == Format::Json {
@@ -185,7 +185,7 @@ mod tests {
 
         let transport = RecordedTransport::default();
         let notifier = culprit_workspace::notify::builtin_notifier();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let evaluate = |dry_run| {
             cfg.evaluate_with_credentials(
                 &batch,
@@ -322,7 +322,7 @@ mod tests {
         assert_ne!(keys[0], keys[1]);
         let notifier = culprit_workspace::notify::builtin_notifier();
         let transport = RecordedTransport::default();
-        let cancel = CollectionCancellation::default();
+        let cancel = CancellationToken::new();
         for transition in [culprit_notify::AlertTransition::Triggered, culprit_notify::AlertTransition::Resolved] {
             std::fs::write(input, serde_json::to_vec(&batch).unwrap()).unwrap();
             let from_file = read_batch(input).unwrap();
@@ -368,7 +368,7 @@ mod tests {
             .unwrap(),
         );
         let notifier = culprit_workspace::notify::builtin_notifier();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let evaluate = async |transport: &RecordedTransport| {
             cfg.evaluate_with_credentials(
                 batch,

@@ -3,8 +3,8 @@
 use super::*;
 use crate::test_support::{OwnedSourceFixture, owned_case::finish_case};
 use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;
-use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 mod cache;
 mod identity;
@@ -50,13 +50,13 @@ pub trait PspAcceptanceHost {
         &mut self,
         provider: crate::MssqlProvider,
         variants: [PspVariant; 2],
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     );
     async fn replay(&mut self);
 }
 
 async fn healthy(fixture: &OwnedSourceFixture, database: &str, host: &mut impl PspAcceptanceHost) {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let deadline = tokio::time::Instant::now() + CASE_TIMEOUT;
     let (expired,())=finish_case(deadline,&cancellation,Box::pin(async {
         let mut probe=probe::Probe::new(fixture,database,&cancellation).await;

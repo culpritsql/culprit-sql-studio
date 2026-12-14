@@ -9,9 +9,9 @@ use culprit_mssql_provider::native_test_support::{
     save_cost_receipt, verify_scalar_actor_count,
 };
 use culprit_portable_roster::BuiltinPlanExt;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
+use tokio_util::sync::CancellationToken;
 
 mod blocking;
 mod forcing;

@@ -63,7 +63,7 @@ pub(crate) async fn run(
             } else {
                 Outbox::create(workspace.shared_roster(), &args.outbox, Default::default())?
             };
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             let result = crate::collection_shutdown::run(
                 &cancellation,
                 workspace.qualify_recipe(&args.connection, &args.recipe, request, &mut outbox, &cancellation),
@@ -75,7 +75,7 @@ pub(crate) async fn run(
         QualificationCommand::Inspect(args) => {
             let outbox = Outbox::open(roster.clone(), &args.outbox)?;
             let workspace = Workspace::open(roster)?;
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             let delivery = outbox.delivery();
             let status = crate::collection_shutdown::run(
                 &cancellation,
@@ -89,7 +89,7 @@ pub(crate) async fn run(
             let outbox = Outbox::open(roster.clone(), &args.outbox)?;
             let workspace = Workspace::open(roster)?;
             workspace.revoke_recipe_qualification(&args.connection, &args.recipe, &outbox.delivery()).await?;
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             value(
                 out,
                 &workspace.recipe_qualification_status(&args.connection, &outbox.delivery(), &cancellation).await?,

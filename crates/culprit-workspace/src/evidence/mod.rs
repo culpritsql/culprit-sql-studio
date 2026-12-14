@@ -39,9 +39,9 @@ pub use culprit_store_registry::{builtin_recovery_registry, builtin_store_regist
 #[cfg(all(test, feature = "store-adx", feature = "recovery-azure"))]
 use culprit_evidence::analytical::evidence::{EvidenceFamily, EvidenceReadBudget};
 #[cfg(all(test, feature = "store-adx", feature = "recovery-azure"))]
-use culprit_read::cancellation::CollectionCancellation;
-#[cfg(all(test, feature = "store-adx", feature = "recovery-azure"))]
 use std::sync::Arc;
+#[cfg(all(test, feature = "store-adx", feature = "recovery-azure"))]
+use tokio_util::sync::CancellationToken;
 
 #[cfg(all(test, feature = "store-adx", feature = "recovery-azure"))]
 mod tests;

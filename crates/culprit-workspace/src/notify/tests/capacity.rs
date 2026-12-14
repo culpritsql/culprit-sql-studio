@@ -51,7 +51,7 @@ async fn run(
         &builtin_notifier(),
         &WebhookCredentials,
         transport,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
 }
@@ -380,7 +380,7 @@ async fn dry_and_real_refuse_protected_history_until_a_clearance() {
 struct CrashBeforeSend;
 #[async_trait]
 impl NotificationTransport for CrashBeforeSend {
-    async fn send_http(&self, _: OutboundHttpRequest<'_>, _: &CollectionCancellation) -> Result<OutboundHttpResponse> {
+    async fn send_http(&self, _: OutboundHttpRequest<'_>, _: &CancellationToken) -> Result<OutboundHttpResponse> {
         std::process::exit(79)
     }
 }

@@ -14,10 +14,10 @@ use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{
     ActivityCondition, CollectionBudget, CollectionSubject, OutboxLimits, collector_fleet::ActivityPolicy,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::Value;
 use std::time::Duration;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
+use tokio_util::sync::CancellationToken;
 
 const BLOCK_DURATION: Duration = Duration::from_secs(20);
 const SAMPLE_DELAY: Duration = Duration::from_secs(10);
@@ -73,7 +73,7 @@ async fn wait_until_blocked(control: &mut Actor, waiter: i32, holder: i32) -> In
 async fn sample_while_blocked(
     source: &ConnectionSpec,
     outbox: &mut Outbox,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     before: &DiagnosticCheckpoint,
     waiter: &NativeActivityIdentity,
     holder: &NativeActivityIdentity,
@@ -162,7 +162,7 @@ async fn verify_native_wait_log(control: &mut Actor, waiter: i32, holder: &str) 
 #[ignore = "requires the owned PostgreSQL short-blocker jsonlog fixture"]
 async fn a_twenty_second_wait_between_ordinary_polls_retains_the_sampled_owner_and_native_clock() {
     let roster = culprit_postgres_provider::native_test_support::inspection::roster();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let spec = specification("culprit_smoke", CollectionBudget::default()).await;
     let connector = {
         let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();

@@ -6,9 +6,9 @@ use crate::{GitHubIssueSink, GitHubIssues, SINK_KIND};
 use async_trait::async_trait;
 use culprit_model::{Error, Result, t};
 use culprit_notify::{NotificationSink, NotificationTransport, SinkDeliveryReceipt};
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 fn reply(status: u16, body: Value) -> Result<OutboundHttpResponse> {
     Ok(OutboundHttpResponse { status, body: serde_json::to_vec(&body).unwrap() })
@@ -29,7 +29,7 @@ async fn finds_and_closes_an_issue_when_the_list_exceeds_64_kib() {
 async fn assert_finds_and_closes_issue(body_size: usize) {
     let sink = GitHubIssueSink::new();
     let cfg = config();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let issue_list = || {
         let issues: Vec<_> = (1..=31)
             .map(|number| {
@@ -80,7 +80,7 @@ async fn deliver(transition: AlertTransition, transport: &dyn NotificationTransp
             &config(),
             &user_credentials(),
             transport,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
 }
@@ -153,7 +153,7 @@ async fn installation_checks_label_write_access_without_requiring_human_push() {
         reply(200, json!({"name":"culprit"})),
         reply(403, json!("sensitive response")),
     ]);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let issues = GitHubIssues::new(REPO.into(), "ghs_installation".into(), &transport, &cancellation);
     let error = issues.create(&json!({})).await.unwrap_err();
     assert_eq!(error.message, t!("notify.github.label_access", label = "culprit", status = "403"));
@@ -184,7 +184,7 @@ async fn repairs_a_dropped_label_by_number_without_replacing_other_labels() {
         reply(201, json!({"number":42, "labels":[{"name":"database"}]})),
         reply(200, json!([{"name":"database"},{"name":"culprit"}])),
     ]);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let issues = GitHubIssues::new(REPO.into(), "ghs_installation".into(), &transport, &cancellation);
     let result = issues.create(&json!({})).await.unwrap();
     assert_eq!(result.external_id.as_deref(), Some("42"));
@@ -404,7 +404,7 @@ impl NotificationTransport for BufferedTransport {
     async fn send_http(
         &self,
         request: culprit_notify::OutboundHttpRequest<'_>,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<OutboundHttpResponse> {
         let pad_body = request.url.expose_secret().ends_with(self.oversized_path);
         let limit = request.max_response_bytes;
@@ -472,13 +472,7 @@ async fn a_rejected_issue_create_after_label_preflight_explains_the_failure_and_
             reply(status, json!("sensitive response")),
         ]);
         let outcome = notifier
-            .dispatch_pending(
-                &mut state,
-                &routes,
-                &creds("ghs_installation"),
-                &transport,
-                &CollectionCancellation::default(),
-            )
+            .dispatch_pending(&mut state, &routes, &creds("ghs_installation"), &transport, &CancellationToken::new())
             .await;
         assert_requests(
             &transport,

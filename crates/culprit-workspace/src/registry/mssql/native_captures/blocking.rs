@@ -12,9 +12,9 @@ use culprit_mssql_provider::native_test_support::{
     PageFixture, WRITER_APPLICATIONS, finish_case, receipt_directory, require_active, run_page_case, save_cost_receipt,
 };
 use culprit_protocol::{CollectionStatus, activity::BlockingClosureStatus};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 // Existing nonce fixture: admin+seed SET2, native ownership1, DB setup1, seed4, sixteen actors SET/command32,
 // cleanup1, gate SET/start/release3. These actor/setup dispatches never enter a production source allowance.
@@ -26,7 +26,7 @@ const CASE_DEADLINE: Duration = Duration::from_secs(60);
 #[tokio::test]
 #[ignore = "requires explicit nonce-owned SQL16 edition3 loopback fixture and fresh private receipt directory; manual source correctness, no built-in admission or native-cost claim"]
 async fn the_same_owned_activity_original_drives_a_native_focused_lock_closure_and_survives_actor_retirement() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let body_cancellation = cancellation.clone();
     let body = Box::pin(run_page_case(move |fixture| {
         let cancellation = body_cancellation.clone();
@@ -43,7 +43,7 @@ async fn the_same_owned_activity_original_drives_a_native_focused_lock_closure_a
     saved.expect("private native prerequisite outcome receipt");
 }
 
-async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CollectionCancellation) -> Result<()> {
+async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CancellationToken) -> Result<()> {
     require_active(cancellation)?;
     let mut captures = OwnedCaptures::new(fixture.provider()?)?;
     fixture.start_holder_gate().await?;
@@ -206,9 +206,8 @@ fn actual_owned_blocking_prerequisite_body_has_bounded_inline_storage() {
     fn storage<A, F: std::future::Future>(_: impl FnOnce(A) -> F) -> usize {
         std::mem::size_of::<F>()
     }
-    let bytes =
-        storage(|(fixture, cancellation): (&'static mut PageFixture<'static>, &'static CollectionCancellation)| {
-            prove(fixture, cancellation)
-        });
+    let bytes = storage(|(fixture, cancellation): (&'static mut PageFixture<'static>, &'static CancellationToken)| {
+        prove(fixture, cancellation)
+    });
     assert!(bytes <= 64 * 1024, "actual owned native prerequisite body storage: {bytes}");
 }

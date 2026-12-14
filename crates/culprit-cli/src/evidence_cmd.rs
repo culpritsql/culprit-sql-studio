@@ -11,7 +11,6 @@ use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::format;
 use culprit_model::{error::Result, error_detail::DeliveryProblem, identity::NativeIdentity, t, valid_digest};
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_warehouse::evidence::Analysis;
 use culprit_workspace::evidence::EvidenceConfig;
 use culprit_workspace::evidence::EvidenceRequest;
@@ -31,6 +30,7 @@ use culprit_workspace::presentation::{
 };
 use serde::Serialize;
 use std::{io::Write, path::PathBuf};
+use tokio_util::sync::CancellationToken;
 mod selection;
 
 #[derive(Subcommand)]
@@ -182,7 +182,7 @@ pub(crate) async fn run(
     }
     let request = common.request(plan.families.clone(), out.format())?;
     let service = common.service(roster)?;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let reading = read_captures(&service, &request, &plan.companions, &cancellation);
     let captures = crate::collection_shutdown::run(&cancellation, reading).await?;
     let mut stdout = std::io::stdout().lock();
@@ -204,7 +204,7 @@ fn present_captures(
 async fn source_overhead(common: &CommonArgs, out: &Out, roster: std::sync::Arc<culprit_model::Roster>) -> Result<u8> {
     let budget = common.validate(out.format())?;
     let service = common.service(roster)?;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let reading = async {
         let mut session = service.session(budget, &cancellation)?;
         session.read_metadata(&common.range).await

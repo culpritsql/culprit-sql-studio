@@ -49,11 +49,11 @@ use culprit_protocol::{
     SourcePartition, SourceShutdown, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
 pub(in crate::collector::fleet::investigations) struct Frame {
@@ -158,7 +158,7 @@ pub(in crate::collector::fleet::investigations) struct Backend {
     pub(in crate::collector::fleet::investigations) components: AtomicUsize,
     pub(in crate::collector::fleet::investigations) accept: bool,
     pub(in crate::collector::fleet::investigations) fail: bool,
-    pub(in crate::collector::fleet::investigations) cancel: Option<CollectionCancellation>,
+    pub(in crate::collector::fleet::investigations) cancel: Option<CancellationToken>,
     pub(in crate::collector::fleet::investigations) changed: AtomicBool,
     pub(in crate::collector::fleet::investigations) route_error: Option<culprit_model::Error>,
     pub(in crate::collector::fleet::investigations) activity: Frame,
@@ -250,7 +250,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         connection: &str,
         request: CollectionRequest,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         admission: FleetSourceAdmission,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let gate = SourceGate::default();
@@ -641,7 +641,7 @@ impl Harness {
         let cost_record = investigation_cost_record(&cost_source);
         let cost = seal(&mut outbox, Frame { source: cost_source, records: vec![cost_record] }).await;
         let policies = DiagnosticPolicies::from_inventory(&inventory, "one").unwrap();
-        drain_pending(&mut outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+        drain_pending(&mut outbox, &policies, &CancellationToken::new(), None).await.unwrap();
         let mut recipe = fixture.recipe;
         let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
         receipt.evidence = cost;
@@ -713,7 +713,7 @@ impl Harness {
     }
     pub(in crate::collector::fleet::investigations) async fn prepare(
         &mut self,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<Vec<PreparedInvestigation>> {
         prepare(
             &self.backend,
@@ -944,7 +944,7 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
         request,
         &directory,
         capture,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         Some(&mut lease),
     )
     .await

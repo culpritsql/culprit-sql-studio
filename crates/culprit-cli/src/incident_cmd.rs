@@ -5,11 +5,11 @@ use crate::{
 };
 use clap::Args;
 use culprit_model::{error::Result, error_detail::DeliveryProblem, t};
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::evidence::EvidenceConfig;
 use culprit_workspace::evidence::IncidentRequest;
 use culprit_workspace::presentation::native;
 use std::{io::Write, path::PathBuf};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Args)]
 pub(crate) struct IncidentArgs {
@@ -30,7 +30,7 @@ pub(crate) async fn run(args: IncidentArgs, out: &Out, roster: std::sync::Arc<cu
     // Only independently named warehouse/recovery profiles are resolved. No provider/factory/source login exists.
     let service =
         culprit_workspace::evidence::builtin_runtime(roster).evidence(&EvidenceConfig::from_file(&args.config)?)?;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let result = crate::collection_shutdown::run(
         &cancellation,
         service.incident_named(&args.resource, &args.around, IncidentRequest::default_budget(), &cancellation),

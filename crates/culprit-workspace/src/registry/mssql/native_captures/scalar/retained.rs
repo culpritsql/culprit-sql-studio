@@ -16,7 +16,7 @@ pub(super) struct Original {
     statement: CachedStatementIdentity,
     original_parameter_context: Box<culprit_model::plan::facts::PlanParameterContext>,
     original_lookup_insights: Vec<culprit_plans::insights::PlanInsight>,
-    cancellation: CollectionCancellation,
+    cancellation: CancellationToken,
 }
 impl Original {
     pub async fn capture(probe: &Probe, run: &RecordedRun) -> Self {
@@ -29,19 +29,16 @@ impl Original {
     }
     pub(super) async fn capture_owned(mut owner: OwnedCaptures, run: &RecordedRun) -> Self {
         let capture = owner
-            .capture(
-                CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
-                &CollectionCancellation::default(),
-            )
+            .capture(CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans), &CancellationToken::new())
             .await
             .unwrap();
-        Self::from_capture(owner, capture, run, CollectionCancellation::default())
+        Self::from_capture(owner, capture, run, CancellationToken::new())
     }
     pub(super) fn from_capture(
         owner: OwnedCaptures,
         capture: Captured,
         run: &RecordedRun,
-        cancellation: CollectionCancellation,
+        cancellation: CancellationToken,
     ) -> Self {
         let positions = capture
             .records
@@ -176,7 +173,7 @@ fn explain(capture: &Captured, position: usize, statement: &CachedStatementIdent
     plan
 }
 pub(super) async fn verify_actor_present(fixture: &OwnedSourceFixture, database: &str, actor: &ScalarActor) {
-    verify_scalar_actor_count(fixture, database, actor, 1, &CollectionCancellation::default()).await;
+    verify_scalar_actor_count(fixture, database, actor, 1, &CancellationToken::new()).await;
 }
 
 /// Activity/grant rows expose the original request SQL token, not a native plan incarnation. The execution

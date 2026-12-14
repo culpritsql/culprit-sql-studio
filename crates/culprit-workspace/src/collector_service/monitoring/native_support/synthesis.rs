@@ -103,11 +103,7 @@ struct NativeDerivedOutput {
     findings: Vec<DerivedFinding>,
 }
 impl NativeSynthesis {
-    pub async fn install(
-        outbox: &mut Outbox,
-        workspace: &Workspace,
-        cancellation: &CollectionCancellation,
-    ) -> Result<Self> {
+    pub async fn install(outbox: &mut Outbox, workspace: &Workspace, cancellation: &CancellationToken) -> Result<Self> {
         case::require_active(cancellation)?;
         let runtime =
             super::super::super::CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
@@ -123,7 +119,7 @@ impl NativeSynthesis {
         &self,
         outbox: &mut Outbox,
         archive: &mut NativeArchive,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<Vec<DerivedIncident>> {
         Ok(self.drain_output(outbox, archive, cancellation).await?.incidents)
     }
@@ -132,7 +128,7 @@ impl NativeSynthesis {
         &self,
         outbox: &mut Outbox,
         archive: &mut NativeArchive,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<Vec<DerivedFinding>> {
         Ok(self.drain_output(outbox, archive, cancellation).await?.findings)
     }
@@ -140,7 +136,7 @@ impl NativeSynthesis {
         &self,
         outbox: &mut Outbox,
         archive: &mut NativeArchive,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<NativeDerivedOutput> {
         let mut output_rows = NativeDerivedOutput { incidents: vec![], findings: vec![] };
         for _ in 0..=MAX_EXPECTED_OUTPUTS {

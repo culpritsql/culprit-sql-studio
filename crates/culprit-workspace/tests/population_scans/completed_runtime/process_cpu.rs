@@ -13,7 +13,7 @@ async fn two_explicit_cpu_originals_share_one_scan_owner_and_survive_offline_rep
     let first = Captured::from_source("shop", a.clone(), ar).await;
     let second = first.next(b.clone(), br).await;
     let (_home, workspace, state) = second.workspace(snapshots(), SourceShutdown::Quiescent);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let left = first.outbox.delivery();
     let right = second.outbox.delivery();
     let mut x = first.input(&left, &cancellation);
@@ -75,8 +75,8 @@ async fn plural_row_or_byte_exhaustion_and_any_pre_cancelled_original_refuse_bef
     let second = first.next(b, br).await;
     for (rows, bytes, cancelled) in [(13, 8 * 1024 * 1024, false), (14, 1, false), (14, 8 * 1024 * 1024, true)] {
         let (_home, workspace, state) = second.workspace(snapshots(), SourceShutdown::Quiescent);
-        let c = CollectionCancellation::default();
-        let second_c = CollectionCancellation::default();
+        let c = CancellationToken::new();
+        let second_c = CancellationToken::new();
         if cancelled {
             second_c.cancel();
         }
@@ -122,7 +122,7 @@ async fn conflicting_completed_cpu_attempts_are_rejected_before_any_factory_or_o
     let [(a, ar), _] = process_cpu_interval_evidence(ProcessCpuIntervalCase::Exact);
     let original = Captured::from_source("shop", a, ar).await;
     let delivery = original.outbox.delivery();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut conflict = original.attempt.clone();
     conflict.manifest_sha256 = Some("b".repeat(64));
     let mut first = original.input(&delivery, &cancellation);
@@ -169,7 +169,7 @@ async fn exact_repeated_originals_remain_idempotent_without_an_invented_two_poin
     let [(a, rows), _] = process_cpu_interval_evidence(ProcessCpuIntervalCase::Exact);
     let original = Captured::from_source("shop", a, rows).await;
     let delivery = original.outbox.delivery();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut first = original.input(&delivery, &cancellation);
     first.analysis = CompletedCaptureAnalysis::from_dataset(
         culprit_core::LocalCaptureAnalysisKind::Mssql(
@@ -241,7 +241,7 @@ async fn expired_original_worker_queue_does_not_open_the_native_scan_factory() {
     if entered.await.is_err() {
         panic!("capture worker exited before acquiring the original: {:?}", holding.await.unwrap());
     }
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut input = original.input(&delivery, &cancellation);
     input.analysis = CompletedCaptureAnalysis::from_dataset(
         culprit_core::LocalCaptureAnalysisKind::Mssql(

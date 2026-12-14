@@ -129,7 +129,7 @@ async fn queries(
     manifest: &RangeManifest,
 ) -> (WarehouseArtifactQuery, WarehouseWindowQuery, culprit_core::evidence::EvidenceCapture) {
     use crate::capture_fixtures::window as window_fixture;
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let window = window_fixture::window(6, 7);
     let material =
         service.resources(&PublishedResourceRequest::default(), EvidenceReadBudget::default(), &token).await.unwrap();
@@ -176,7 +176,7 @@ async fn assert_sqlite_refuses(text: &str, unavailable: bool) {
     let (mut service, manifest) = archive(culprit_portable_roster::engine_ids::MSSQL, Some(text)).await;
     let (artifact, window, _) = queries(&service, &manifest).await;
     window.validate().unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let report =
         service.artifacts(&artifact, EvidenceService::artifact_budget(&artifact), &cancellation).await.unwrap();
     let plan_artifact = &report.records[0].artifacts[0];
@@ -236,7 +236,7 @@ async fn foreign_plan_format_is_unavailable_without_admitting_the_format_owner()
     for text in [mysql, malformed] {
         let (mut service, manifest) = archive(culprit_portable_roster::engine_ids::POSTGRES, Some(text)).await;
         let (artifact, window, _) = queries(&service, &manifest).await;
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         for roster in [
             culprit_portable_roster::builtin_roster(),
             culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
@@ -273,7 +273,7 @@ async fn selected_sql_artifacts_require_the_original_owner_in_all_views() {
     artifact.references =
         vec![culprit_evidence::original_projection::references::from_record(&capture, query).unwrap()];
     artifact.text = WarehouseArtifactTextRead::Inventory { chunk_chars: 8 };
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let budget = EvidenceService::artifact_budget(&artifact);
     let inventory = service.artifacts(&artifact, budget, &token).await.unwrap();
     let WarehouseArtifactText::Metadata { next: Some(cursor), .. } = &inventory.records[0].artifacts[0].payload else {
@@ -311,7 +311,7 @@ async fn unavailable_plan_still_requires_the_authenticated_owner_of_its_record()
     window_fixture::rebind(&source, &mut records);
     let (mut service, manifest) = service_for(ReadOnlyFixture::capture(source, records).await).await;
     let (artifact, _, _) = queries(&service, &manifest).await;
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let budget = EvidenceService::artifact_budget(&artifact);
     let report = service.artifacts(&artifact, budget, &token).await.unwrap();
     let field = &report.records[0].artifacts[0];
@@ -337,7 +337,7 @@ async fn published_only_window_admits_the_authenticated_analysis_owner() {
     let (source, records) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases().remove(0);
     let engine = source.target.engine();
     let (mut service, _) = service_for(ReadOnlyFixture::capture(source, records).await).await;
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let budget = EvidenceReadBudget::default();
     let material = service.resources(&PublishedResourceRequest::default(), budget, &token).await.unwrap();
     let query = WarehouseWindowQuery {
@@ -429,7 +429,7 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
             ReadOnlyFixture::capture(source, rows).await
         };
         let (mut service, manifest) = service_for(fixture).await;
-        let token = CollectionCancellation::default();
+        let token = CancellationToken::new();
         let budget = EvidenceReadBudget::default();
         let resources = service.resources(&PublishedResourceRequest::default(), budget, &token).await.unwrap();
         let request = WarehouseWindowQuery {
@@ -513,7 +513,7 @@ async fn publication_ancestry_is_admitted_before_native_clock_placement() {
         ReadOnlyFixture::capture_at(source, vec![], 770_032, "2020-01-01T12:05:00Z", "2020-01-01T12:05:01Z").await,
     )
     .await;
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let budget = EvidenceReadBudget::default();
     for view in [WarehouseWindowView::PublishedAnswers, WarehouseWindowView::CompatibleWorkload] {
         service.set_test_roster(Arc::new(culprit_portable_roster::builtin_roster()));
@@ -551,7 +551,7 @@ async fn publication_ancestry_is_admitted_before_native_clock_placement() {
 #[tokio::test]
 async fn missing_positive_detail_is_refused_before_compatible_workload_admission() {
     let (mut service, _) = archive(culprit_portable_roster::engine_ids::MSSQL, Some(MALFORMED_SHOWPLAN)).await;
-    let token = CollectionCancellation::default();
+    let token = CancellationToken::new();
     let budget = EvidenceReadBudget { recovery_payloads: Some(Default::default()), ..Default::default() };
     let material = service.resources(&PublishedResourceRequest::default(), budget, &token).await.unwrap();
     let request = NamedWindowQuery {
@@ -577,7 +577,7 @@ async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_inter
     let (service, manifest) = archive(culprit_portable_roster::engine_ids::POSTGRES, None).await;
     let (artifact, window, capture) = queries(&service, &manifest).await;
     window.validate().unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let report =
         service.artifacts(&artifact, EvidenceService::artifact_budget(&artifact), &cancellation).await.unwrap();
     let mut legacy = report.clone();

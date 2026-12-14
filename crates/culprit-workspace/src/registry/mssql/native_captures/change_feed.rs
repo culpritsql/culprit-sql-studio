@@ -15,16 +15,16 @@ use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt,
 };
 use culprit_protocol::{CollectionStatus, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 #[tokio::test]
 #[ignore = "requires nonce-owned loopback SQL2022+ with change-feed DMV layouts; no feature enablement or cost qualification"]
 async fn owned_change_feed_native_source_keeps_available_populations_independent_and_the_sealed_original() {
     let directory = receipt_directory();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (expired, fixture) = finish_case(
         Instant::now() + Duration::from_secs(10),
         &cancellation,
@@ -50,7 +50,7 @@ async fn owned_change_feed_native_source_keeps_available_populations_independent
     }
     assert!(!expired);
 }
-async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
+async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     let mut captures = OwnedCaptures::new(fixture.provider())?;
     let capture = captures
         .capture(

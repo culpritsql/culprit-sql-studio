@@ -135,7 +135,7 @@ async fn retained_parent_for_route(
         request,
         &directory,
         identity.clone(),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         Some(&mut lease),
     )
     .await
@@ -214,7 +214,7 @@ async fn forged_original_clock_or_receipt_fails_after_owner_admission_and_before
         }
         assert!(forged.is_valid(), "{changed} is structurally valid but not the retained original");
         let error = workspace
-            .collect_into_outbox(&route.name, request(forged), &mut outbox, &CollectionCancellation::default())
+            .collect_into_outbox(&route.name, request(forged), &mut outbox, &CancellationToken::new())
             .await
             .unwrap_err();
         assert!(
@@ -247,7 +247,7 @@ async fn an_authenticated_focus_reaches_route_validation_before_admission_or_res
     let workspace_path = root.path().join("workspace");
     let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let error = workspace
-        .collect_into_outbox("missing-route", request(focus), &mut outbox, &CollectionCancellation::default())
+        .collect_into_outbox("missing-route", request(focus), &mut outbox, &CancellationToken::new())
         .await
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::NotFound, "a valid parent must reach normal route validation");
@@ -264,10 +264,8 @@ async fn collect_once_refuses_focused_work_without_an_immutable_parent_resolver(
     let workspace_path = root.path().join("workspace");
     let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let output = root.path().join("focused-output");
-    let error = workspace
-        .collect_once("missing-route", request(focus), &output, &CollectionCancellation::default())
-        .await
-        .unwrap_err();
+    let error =
+        workspace.collect_once("missing-route", request(focus), &output, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
     assert_no_workspace_work(&workspace, &workspace_path);
     assert!(!output.exists());

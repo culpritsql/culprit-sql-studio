@@ -89,7 +89,7 @@ async fn dispatch_replies(
     let expected_calls = replies.len();
     let transport = RecordedTransport::with_observed_replies(replies);
     let result = notifier
-        .dispatch_pending(&mut state, &routes, &FixtureCredentials, &transport, &CollectionCancellation::default())
+        .dispatch_pending(&mut state, &routes, &FixtureCredentials, &transport, &CancellationToken::new())
         .await;
     let calls = transport.calls();
     assert_eq!(calls.len(), expected_calls);

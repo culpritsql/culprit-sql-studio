@@ -24,7 +24,7 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
                             ),
                             dataset,
                         ),
-                        ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
+                        ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
                     },
                     operation,
                 )
@@ -89,7 +89,7 @@ async fn sharing_withdraws_each_original_catalog_proof_while_scan_configuration_
                         ),
                         SnapshotDataset::Indexes,
                     ),
-                    ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
+                    ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
                 },
                 operation,
             )
@@ -133,7 +133,7 @@ async fn unconfirmed_scan_and_cancelled_original_never_attach_catalog_configurat
             snapshots(),
             if cause == "unconfirmed" { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent },
         );
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         if cause == "cancelled" {
             cancellation.cancel();
         }

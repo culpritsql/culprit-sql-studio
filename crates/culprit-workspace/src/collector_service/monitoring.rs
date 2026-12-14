@@ -436,7 +436,7 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
         connection: &str,
         request: CollectionRequest,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         mut admission: FleetSourceAdmission,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         if let Some(outcome) =

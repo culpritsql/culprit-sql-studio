@@ -12,10 +12,10 @@ use culprit_notify::{
     NotificationSink, NotificationTransport, SanitizedAlertEvent, SinkDeliveryReceipt, SinkRegistration,
     WebhookAcknowledgement, deliver_webhook_json, markdown_text,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 const SINK_KIND: &str = "teams";
 
@@ -139,7 +139,7 @@ impl NotificationSink for TeamsSink {
         config: &Value,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<SinkDeliveryReceipt> {
         let cfg = Self::parse_config(config)?;
         let payload = Self::format_adaptive_card(event);
@@ -168,8 +168,8 @@ mod tests {
         RecordedTransport, RedactedAlertEvent, ResponseBodyError, SinkDeliveryReceipt,
         test_support::StaticSecretCredentials,
     };
-    use culprit_read::cancellation::CollectionCancellation;
     use serde_json::{Value, json};
+    use tokio_util::sync::CancellationToken;
 
     const WORKFLOW_ORIGIN: &str = "https://workflows.example.com";
     const WORKFLOW_TARGET: &str = "/workflows/demo/triggers/manual/paths/invoke?sig=example-signature";
@@ -205,8 +205,7 @@ mod tests {
         }
         .sanitized_in(&culprit_portable_roster::builtin_roster());
         let transport = RecordedTransport::with_replies([Ok(OutboundHttpResponse { status: 202, body: Vec::new() })]);
-        let receipt =
-            sink.deliver(&event, &cfg, &creds(), &transport, &CollectionCancellation::default()).await.unwrap();
+        let receipt = sink.deliver(&event, &cfg, &creds(), &transport, &CancellationToken::new()).await.unwrap();
         assert_eq!(receipt.status_code, 202);
         let calls = transport.calls();
         assert_eq!(calls[0].url.expose_secret(), format!("{WORKFLOW_ORIGIN}{WORKFLOW_TARGET}"));
@@ -241,7 +240,7 @@ mod tests {
                 &config,
                 &creds(),
                 &transport,
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
             )
             .await;
         assert_eq!(transport.calls().len(), 1);

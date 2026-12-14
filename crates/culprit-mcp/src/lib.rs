@@ -21,7 +21,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use culprit_model::limits::{OperationGuard, OperationHandle};
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::{LocalCaptureReader, RequestOperation, Workspace};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, JsonObject, ListToolsResult,
@@ -30,6 +29,7 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 
 pub use init::{InitOptions, InitReport, init};
 
@@ -69,7 +69,7 @@ impl Default for Options {
     }
 }
 
-struct WarehouseCallCancellation(Option<CollectionCancellation>);
+struct WarehouseCallCancellation(Option<CancellationToken>);
 impl Drop for WarehouseCallCancellation {
     fn drop(&mut self) {
         if let Some(cancellation) = &self.0 {
@@ -269,7 +269,7 @@ impl CulpritMcp {
             let operation =
                 guard.as_ref().map(|guard| guard.as_ref().map(OperationGuard::handle)).map_err(Clone::clone);
             let warehouse_call = WarehouseCallCancellation(
-                (tools::is_warehouse_tool(tool) && self.warehouse.is_some()).then(CollectionCancellation::default),
+                (tools::is_warehouse_tool(tool) && self.warehouse.is_some()).then(CancellationToken::new),
             );
             let warehouse_cancellation = warehouse_call.0.clone();
             let controlled = guard.as_ref().is_ok_and(Option::is_some) || warehouse_cancellation.is_some();
@@ -395,7 +395,7 @@ impl CulpritMcp {
         call: tools::ToolCall,
         operation: culprit_model::error::Result<Option<OperationHandle>>,
         provider_observation: Option<culprit_core::ProviderOperationObservation>,
-        warehouse_cancellation: Option<CollectionCancellation>,
+        warehouse_cancellation: Option<CancellationToken>,
     ) -> Result<tools::ToolOutput, tools::ToolFailure> {
         let operation = operation?;
         let result =

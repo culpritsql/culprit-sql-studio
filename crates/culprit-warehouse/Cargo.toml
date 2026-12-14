@@ -16,8 +16,8 @@ test-support = []
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true
-culprit-read.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 culprit-protocol.workspace = true
 culprit-admission.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }

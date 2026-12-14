@@ -56,7 +56,7 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
         let mut captures = OwnedCaptures::new(fixture.provider()?)?;
         let quiet = captures.capture(
             CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         ).await?;
         let report = quiet_report(&quiet)?;
         let quiet_context = quiet.source()?.snapshot_read_context()?;

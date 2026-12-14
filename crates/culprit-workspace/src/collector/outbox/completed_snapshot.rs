@@ -16,7 +16,7 @@ use culprit_protocol::{
 mod runtime;
 use culprit_core::telemetry::*;
 use culprit_model::{Error, Result, limits::OperationHandle};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 /// Authenticated local originals, deliberately distinct from an archive EvidenceCapture. Construction is private;
 /// only the original Outbox journal/manifest/file verifier may publish this value. Structural receipts remain
@@ -157,7 +157,7 @@ impl OutboxDelivery {
         attempt: &DiagnosticAttemptReceipt,
         dataset: SnapshotDataset,
         budget: CompletedCaptureBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<CompletedSnapshot> {
         let read = CompletedCaptureRead::snapshot(attempt.clone(), dataset, budget, cancellation.clone())?;
         self.with_completed_capture(read, (), CompletedSnapshot::from_completed).await
@@ -170,7 +170,7 @@ impl OutboxDelivery {
         attempt: &DiagnosticAttemptReceipt,
         dataset: SnapshotDataset,
         budget: CompletedCaptureBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<CompletedSnapshot> {
         let read = CompletedCaptureRead::snapshot(attempt.clone(), dataset, budget, cancellation.clone())?
             .for_connection(connection)?;
@@ -185,7 +185,7 @@ impl OutboxDelivery {
         attempt: &DiagnosticAttemptReceipt,
         dataset: SnapshotDataset,
         budget: CompletedCaptureBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         deadline: tokio::time::Instant,
     ) -> Result<CompletedSnapshot> {
         let read = CompletedCaptureRead::snapshot(attempt.clone(), dataset, budget, cancellation.clone())?

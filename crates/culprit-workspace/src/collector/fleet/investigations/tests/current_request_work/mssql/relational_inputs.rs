@@ -67,9 +67,7 @@ async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::d
     let capture = capture.clone();
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     assert_eq!(
         runtime.fixture.outbox.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         DiagnosticInputState::Consumed
@@ -146,9 +144,7 @@ async fn capture_retained_answer(runtime: &mut Runtime) -> (DiagnosticCaptureRef
     runtime.finish(result.outcome).await;
     let calls = runtime.native_calls();
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     assert_eq!(runtime.native_calls(), calls, "offline completion adds no source work");
     (capture, calls)
 }
@@ -199,9 +195,7 @@ async fn adverse_current_work_automatically_owes_one_selected_retained_question_
     frame.at = "2020-01-01T12:00:05Z".into();
     runtime.complete_empty_baseline().await;
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     let recovered = crate::collector::fleet::investigations::tests::source_reads::temporary::latest_history_episode(
         &runtime,
         &answered.id,

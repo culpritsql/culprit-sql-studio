@@ -118,7 +118,7 @@ async fn cancelled_history_intake_never_enters_the_normal_scan_factory() {
             std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         cancellation.cancel();
         let error = observed_captured_scan(
             &workspace,
@@ -157,17 +157,17 @@ fn captured_scan_concrete_controllers_and_completed_outputs_are_bounded_before_n
                 &'static crate::ScanArgs,
                 &'static dyn LocalCaptureIdReader,
                 CapturedOriginal<'static>,
-                &'static CollectionCancellation,
+                &'static CancellationToken,
                 culprit_core::ProviderOperationObservation,
             )| captured_scan_body(workspace, args, reader, original, cancel, observation),
         ),
-        storage(|(cancel, work): (&'static CollectionCancellation, ScanTask<'static>)| {
+        storage(|(cancel, work): (&'static CancellationToken, ScanTask<'static>)| {
             scan_until_cancelled(cancel, move || work)
         }),
-        storage(|(cancel, work): (&'static CollectionCancellation, ScanTask<'static>)| {
+        storage(|(cancel, work): (&'static CancellationToken, ScanTask<'static>)| {
             crate::collection_shutdown::run(cancel, work)
         }),
-        storage(|(cancel, work): (&'static CollectionCancellation, ScanTask<'static>)| {
+        storage(|(cancel, work): (&'static CancellationToken, ScanTask<'static>)| {
             crate::collection_shutdown::with_signal(cancel, work, std::future::pending::<Result<()>>())
         }),
     ];

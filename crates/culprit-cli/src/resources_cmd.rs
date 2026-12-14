@@ -12,9 +12,9 @@ use culprit_protocol::{
     PublishedResourceCoverage, PublishedResourceCursor, PublishedResourceRequest, PublishedResourceTime,
     PublishedResourceWindow,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::evidence::EvidenceConfig;
 use std::{io::Write, path::PathBuf};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Args)]
 pub(crate) struct ResourcesArgs {
@@ -58,7 +58,7 @@ pub(crate) async fn run(args: ResourcesArgs, out: &Out, roster: std::sync::Arc<c
     let request = args.request()?;
     let service = culprit_workspace::evidence::builtin_runtime(roster.clone())
         .evidence(&EvidenceConfig::from_file(&args.config)?)?;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let report = crate::collection_shutdown::run(
         &cancellation,
         service.resources(&request, EvidenceReadBudget::default(), &cancellation),

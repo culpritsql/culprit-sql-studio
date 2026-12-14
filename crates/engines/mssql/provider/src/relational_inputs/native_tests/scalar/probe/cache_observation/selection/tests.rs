@@ -9,7 +9,7 @@ use crate::{
 };
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 fn original() -> (CachedStatementContext, i64) {
     let row = metadata::tests::row();
@@ -215,7 +215,7 @@ async fn secondary_native_error_and_shutdown_debt_cannot_replace_the_original_mo
 
 struct CancellingRead {
     reader: FakeRead,
-    cancellation: CollectionCancellation,
+    cancellation: CancellationToken,
     cancel_after: u32,
 }
 #[async_trait::async_trait]
@@ -243,7 +243,7 @@ impl NativeRead for CancellingRead {}
 #[tokio::test]
 async fn cancellation_after_completed_module_absence_starts_no_exact_query() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut reader =
         CancellingRead { reader: FakeRead::new(vec![Ok(vec![])]), cancellation: cancellation.clone(), cancel_after: 1 };
     let mut admitted = owned_case::AdmittedRead::new(&mut reader, &cancellation);
@@ -260,7 +260,7 @@ async fn cancellation_after_completed_module_absence_starts_no_exact_query() {
 #[tokio::test]
 async fn cancellation_after_witnessed_exact_absence_starts_no_direct_binding_query() {
     let (original, object) = original();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut reader = CancellingRead {
         reader: FakeRead::new(vec![Ok(vec![]), Ok(vec![metadata::tests::missing_row()])]),
         cancellation: cancellation.clone(),

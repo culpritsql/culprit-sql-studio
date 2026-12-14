@@ -7,13 +7,13 @@ use culprit_model::{
     error::{Error, Result},
     t,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::Semaphore,
 };
+use tokio_util::sync::CancellationToken;
 
 #[derive(Parser)]
 #[command(name = "culprit-archive-web", version, about = t!("archive_web.cli.about"))]
@@ -70,7 +70,7 @@ async fn run() -> Result<()> {
     let listener = TcpListener::bind(options.bind).await.map_err(|err| Error::internal(err.to_string()))?;
     let app = Arc::new(ArchiveWebApp::new(connection, service.clone(), service, options, roster));
     let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS));
-    let shutdown = CollectionCancellation::default();
+    let shutdown = CancellationToken::new();
 
     loop {
         tokio::select! {
@@ -85,7 +85,7 @@ async fn run() -> Result<()> {
                     continue;
                 };
                 let app = app.clone();
-                let request_cancel = CollectionCancellation::default();
+                let request_cancel = CancellationToken::new();
                 let shutdown_clone = shutdown.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
@@ -231,7 +231,7 @@ async fn read_http_request(
     Ok(ParsedHttpRequest { method, path, headers, body })
 }
 
-async fn handle_connection(mut stream: TcpStream, app: Arc<ArchiveWebApp>, cancellation: CollectionCancellation) {
+async fn handle_connection(mut stream: TcpStream, app: Arc<ArchiveWebApp>, cancellation: CancellationToken) {
     let parsed = match tokio::time::timeout(HTTP_READ_TIMEOUT, read_http_request(&mut stream)).await {
         Ok(Ok(req)) => req,
         Err(_) => {

@@ -13,7 +13,7 @@ use culprit_model::{
 };
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 mod fixture;
 use fixture::{COPY_BYTES, COPY_ROWS, Fixture};
@@ -100,7 +100,7 @@ async fn genuine_copy_stdin_retains_exact_original_native_scope_request_and_prog
 async fn incomplete(
     specification: &ConnectionSpec,
     request: CollectionRequest,
-    cancel: &CollectionCancellation,
+    cancel: &CancellationToken,
 ) -> CollectionManifest {
     let factory = Factory(crate::registry::postgres::PostgresBinding::new(specification).unwrap());
     let directory = tempfile::tempdir().unwrap();
@@ -149,7 +149,7 @@ async fn cancelled_caller_starts_no_copy_source_work_and_keeps_the_owned_writer_
             fixture.prepare().await;
             let original =
                 retained_activity::original(&fixture.specification, fixture.pid, &fixture.cancellation).await;
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             cancellation.cancel();
             let manifest = incomplete(&fixture.specification, request(&original), &cancellation).await;
             assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::Cancelled));

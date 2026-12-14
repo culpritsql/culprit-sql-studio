@@ -6,7 +6,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 mod page_tasks;
 mod writers;
 
@@ -76,10 +76,7 @@ async fn recovery_and_restart_keep_deferred_analysis_and_the_original_native_rec
     drop(harness.outbox);
     let mut outbox = Outbox::open(capture_admission(), &harness.path).unwrap();
     outbox.recover().await.unwrap();
-    assert_eq!(
-        analyze_pending(&mut outbox, &harness.policies, &CollectionCancellation::default(), 10, None).await.unwrap(),
-        0
-    );
+    assert_eq!(analyze_pending(&mut outbox, &harness.policies, &CancellationToken::new(), 10, None).await.unwrap(), 0);
     assert_eq!(
         outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap().checkpoints,
         vec![checkpoint]

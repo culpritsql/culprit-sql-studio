@@ -13,8 +13,8 @@ use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt,
 };
 use culprit_protocol::{CollectionBudget, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 mod files;
 mod numa_nodes;
@@ -25,7 +25,7 @@ mod suspect_pages;
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned boxed SQL Server fixture; source cost remains unqualified"]
 async fn owned_boxed_settings_use_the_actual_factory_and_same_native_decoder_through_sealed_outbox() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (expired, fixture) = finish_case(
         tokio::time::Instant::now() + Duration::from_secs(10),
         &cancellation,
@@ -85,7 +85,7 @@ async fn owned_boxed_settings_use_the_actual_factory_and_same_native_decoder_thr
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned SQL Server16+ fixture; selected counter source cost remains unqualified"]
 async fn owned_selected_database_performance_counters_use_the_real_factory_and_sealed_original_outbox() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (expired, fixture) = finish_case(
         tokio::time::Instant::now() + Duration::from_secs(10),
         &cancellation,

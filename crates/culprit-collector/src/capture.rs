@@ -1,6 +1,6 @@
 //! One bounded observation. Source ownership, cancellation and file completion have one controller.
 use culprit_model::locate_error;
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 mod observation;
 #[doc(hidden)]
 pub mod writer;
@@ -58,7 +58,7 @@ pub async fn collect_once<D: CaptureReadDomain>(
     factory: &dyn SourceFactory<D>,
     request: D::Request,
     output: &Path,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<CaptureFileManifest<D>> {
     let capture = culprit_admission::observation_identity()?;
     collect(admission, factory, request, output, capture, cancellation, None).await
@@ -70,7 +70,7 @@ pub async fn collect<D: CaptureReadDomain>(
     request: D::Request,
     output: &Path,
     capture: CaptureIdentity,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     lease: Option<&mut dyn CaptureReservation>,
 ) -> Result<CaptureFileManifest<D>> {
     collect_diagnosed(admission, factory, request, output, capture, cancellation, lease)
@@ -84,7 +84,7 @@ pub async fn collect_diagnosed<D: CaptureReadDomain>(
     request: D::Request,
     output: &Path,
     capture: CaptureIdentity,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     lease: Option<&mut dyn CaptureReservation>,
 ) -> Result<CaptureResult<D>> {
     D::validate_request(&request)?;
@@ -109,7 +109,7 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
     factory: &dyn SourceFactory<D>,
     request: D::Request,
     files: ObservationWriter<D>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     mut lease: Option<&mut dyn CaptureReservation>,
     window: Option<CollectionAdmissionWindow>,
 ) -> Result<CaptureResult<D>> {

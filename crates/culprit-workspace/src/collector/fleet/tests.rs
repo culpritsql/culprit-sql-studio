@@ -2,7 +2,7 @@ use super::*;
 use crate::collector::fleet::{scheduler::Job, test_support::*, work::Checkpoint};
 use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::{CollectionStatus, FleetGap, FleetGapReason, FleetWork, SourceWorkState, TelemetryRange};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 mod completion;
 mod remote_receipts;
 mod scheduler_persistence;
@@ -32,7 +32,7 @@ async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_
             &journal,
             &mut CaptureStorage::local(&mut outbox),
             &job,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             now(),
         )
         .await
@@ -48,7 +48,7 @@ async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_
             &journal,
             &mut CaptureStorage::local(&mut outbox),
             &job,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             now(),
         )
         .await
@@ -85,7 +85,7 @@ async fn one_connection_keeps_subject_requests_checkpoints_and_retention_gaps_se
             &journal,
             &mut CaptureStorage::local(&mut outbox),
             job,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             now(),
         )
         .await
@@ -186,7 +186,7 @@ async fn an_unobserved_tail_retries_the_exact_window_until_native_samples_close_
     let backend = Backend::new();
     *backend.status.lock().unwrap() = CollectionStatus::Incomplete(CollectionStop::SourceNotReady);
     *backend.resource_bounds.lock().unwrap() = Some(("2026-11-10T11:30:00Z".into(), "2026-11-10T11:59:50Z".into()));
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let result = work::execute(
         &admitted(&backend),
         &journal,
@@ -256,7 +256,7 @@ async fn an_incorrect_retention_gap_cannot_skip_an_unobserved_tail() {
         &journal,
         &mut CaptureStorage::local(&mut outbox),
         &job,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         now(),
     )
     .await
@@ -274,7 +274,7 @@ async fn history_discovery_failed_captures_and_remaining_intervals_survive_resta
     let inventory = inventory(ScheduledCollection::QueryHistory { lookback_seconds: 7_200, reconcile_seconds: 7_200 });
     let job = job(&inventory);
     let backend = Backend::new();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let state = root.path().join("state");
     let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
     let mut outbox = outbox(&root.path().join("outbox")).await;
@@ -345,7 +345,7 @@ async fn an_uncertain_native_shutdown_stops_the_runner_before_any_other_source_i
     let backend = Backend::new();
     *backend.failure.lock().unwrap() = Some(CollectionStop::CancellationUnconfirmed);
     let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
-    let error = runner.run(&CollectionCancellation::default(), Some(3), |_| Ok(())).await.unwrap_err();
+    let error = runner.run(&CancellationToken::new(), Some(3), |_| Ok(())).await.unwrap_err();
     assert_eq!(
         error.detail,
         Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
@@ -361,7 +361,7 @@ async fn a_database_recreated_during_a_history_scan_cannot_inherit_the_old_curso
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let backend = Backend::new();
     let job = job(&inventory);
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     work::execute(&admitted(&backend), &journal, &mut CaptureStorage::local(&mut outbox), &job, &cancellation, now())
         .await
         .unwrap();
@@ -426,7 +426,7 @@ async fn failed_windows_retry_identically_and_unrecoverable_retention_advances_o
         .save(&job.key, &Checkpoint { last_until: Some("2026-10-01T00:00:00Z".into()), ..Default::default() })
         .await
         .unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     *backend.failure.lock().unwrap() = Some(CollectionStop::TimedOut);
     work::execute(&admitted(&backend), &journal, &mut CaptureStorage::local(&mut outbox), &job, &cancellation, now())
         .await

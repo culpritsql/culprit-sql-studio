@@ -348,7 +348,7 @@ async fn transfers_larger_than_one_operation_budget_resume_at_the_next_batch_aft
 async fn an_unavailable_pending_index_does_not_block_already_committed_analytical_delivery() {
     use super::worker::{DeliveryJournals, DeliveryWorker};
     use crate::collector::outbox::Outbox;
-    use culprit_read::cancellation::CollectionCancellation;
+    use tokio_util::sync::CancellationToken;
     let root = tempfile::tempdir().unwrap();
     let prepared = super::tests::prepared(root.path(), 1);
     let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract()).unwrap());
@@ -386,7 +386,7 @@ async fn an_unavailable_pending_index_does_not_block_already_committed_analytica
     let mut published = false;
     for now in 0..16 {
         worker
-            .work_once(now * 1000, &CollectionCancellation::default(), |_, result| {
+            .work_once(now * 1000, &CancellationToken::new(), |_, result| {
                 match result {
                     Ok(entry) => published |= matches!(entry.phase, DeliveryPhase::Published | DeliveryPhase::Retired),
                     Err(error) => {
@@ -413,7 +413,7 @@ async fn an_unavailable_pending_index_does_not_block_already_committed_analytica
 async fn metadata_backpressure_keeps_bounded_verified_candidates_without_repeated_remote_reads() {
     use super::worker::{DeliveryJournals, DeliveryWorker};
     use crate::collector::outbox::Outbox;
-    use culprit_read::cancellation::CollectionCancellation;
+    use tokio_util::sync::CancellationToken;
     let root = tempfile::tempdir().unwrap();
     let first = super::tests::prepared(root.path(), 1);
     let second = super::tests::prepared(root.path(), 2);
@@ -463,7 +463,7 @@ async fn metadata_backpressure_keeps_bounded_verified_candidates_without_repeate
     .unwrap();
     for now in [0, 1000, 2000, 3000, 4000, 7000] {
         worker
-            .work_once(now, &CollectionCancellation::default(), |_, result| {
+            .work_once(now, &CancellationToken::new(), |_, result| {
                 result.unwrap();
                 Ok(())
             })
@@ -478,7 +478,7 @@ async fn metadata_backpressure_keeps_bounded_verified_candidates_without_repeate
     transfers.pending_unavailable.store(true, Ordering::SeqCst);
     accounting.execute("UPDATE delivery_manifests SET bytes=length(CAST(manifest AS BLOB))", []).unwrap();
     worker
-        .work_once(13_000, &CollectionCancellation::default(), |_, result| {
+        .work_once(13_000, &CancellationToken::new(), |_, result| {
             result.unwrap();
             Ok(())
         })
@@ -493,7 +493,7 @@ async fn metadata_backpressure_keeps_bounded_verified_candidates_without_repeate
 async fn cold_recovery_admits_fresh_commits_without_traversing_the_historical_backlog() {
     use super::worker::{DeliveryJournals, DeliveryWorker};
     use crate::collector::outbox::Outbox;
-    use culprit_read::cancellation::CollectionCancellation;
+    use tokio_util::sync::CancellationToken;
     let root = tempfile::tempdir().unwrap();
     let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract()).unwrap());
     let owner = store.acquire().await.unwrap();
@@ -526,12 +526,12 @@ async fn cold_recovery_admits_fresh_commits_without_traversing_the_historical_ba
     )
     .unwrap();
     for now in [0, 250] {
-        worker.work_once(now, &CollectionCancellation::default(), |_, result| result.map(|_| ())).await.unwrap();
+        worker.work_once(now, &CancellationToken::new(), |_, result| result.map(|_| ())).await.unwrap();
     }
     let fresh = super::tests::prepared(root.path(), 41);
     let fresh = stage_and_commit(&*store, owner.fence(), Some(&newest), &fresh).await.unwrap();
     // The remote commit is not a local notification. Periodic discovery must also interrupt an old traversal.
-    worker.work_once(60_001, &CollectionCancellation::default(), |_, result| result.map(|_| ())).await.unwrap();
+    worker.work_once(60_001, &CancellationToken::new(), |_, result| result.map(|_| ())).await.unwrap();
     drop(worker);
     assert!(
         analytical.status(&newest).await.is_ok(),

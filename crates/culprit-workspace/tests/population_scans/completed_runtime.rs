@@ -23,7 +23,6 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, SourceShutdown,
     TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::analytical::test_support::fixture_collection_selection;
 use culprit_workspace::collector::capture;
 use culprit_workspace::collector::capture::SourceFactory;
@@ -35,6 +34,7 @@ use culprit_workspace::{
     LocalCaptureIdReader, LocalCaptureRequest, LocalCaptureRoute, LocalCapturedAnalysis, OutboxCaptureReader,
     OutboxLocalCaptureReader, ScanAttachment,
 };
+use tokio_util::sync::CancellationToken;
 
 mod database_performance_counters;
 mod full_text_populations;
@@ -201,7 +201,7 @@ impl Captured {
             request,
             &directory,
             identity,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             Some(&mut lease),
         )
         .await
@@ -277,7 +277,7 @@ impl Captured {
     fn input<'a>(
         &'a self,
         delivery: &'a OutboxDelivery,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> CompletedCaptureScanInput<'a> {
         CompletedCaptureScanInput {
             delivery,
@@ -334,7 +334,7 @@ async fn a_ready_original_capture_is_authenticated_before_one_normal_scan_and_su
             .scan_with_completed_capture(
                 "shop",
                 &options(),
-                captured.input(&captured.outbox.delivery(), &CollectionCancellation::default()),
+                captured.input(&captured.outbox.delivery(), &CancellationToken::new()),
                 operation,
             )
             .await
@@ -376,7 +376,7 @@ async fn the_population_api_attaches_a_partial_native_population_once_without_co
             .scan_populations_with_completed_capture(
                 "shop",
                 &options(),
-                captured.input(&captured.outbox.delivery(), &CollectionCancellation::default()),
+                captured.input(&captured.outbox.delivery(), &CancellationToken::new()),
                 operation,
             )
             .await
@@ -416,7 +416,7 @@ async fn a_proven_native_database_rename_and_endpoint_alias_preserve_the_origina
             .scan_with_completed_capture(
                 "shop",
                 &options(),
-                captured.input(&captured.outbox.delivery(), &CollectionCancellation::default()),
+                captured.input(&captured.outbox.delivery(), &CancellationToken::new()),
                 operation,
             )
             .await
@@ -455,7 +455,7 @@ async fn unknown_or_conflicting_native_database_authority_refuses_attachment_bef
                 .scan_with_completed_capture(
                     "shop",
                     &selected,
-                    captured.input(&captured.outbox.delivery(), &CollectionCancellation::default()),
+                    captured.input(&captured.outbox.delivery(), &CancellationToken::new()),
                     operation,
                 )
                 .await
@@ -488,7 +488,7 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
             &captured.attempt,
             SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
             CompletedCaptureBudget::default(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap()
@@ -502,7 +502,7 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
             .scan_with_completed_capture(
                 "shop",
                 &options(),
-                captured.input(&captured.outbox.delivery(), &CollectionCancellation::default()),
+                captured.input(&captured.outbox.delivery(), &CancellationToken::new()),
                 operation,
             )
             .await
@@ -519,7 +519,7 @@ async fn cancellation_tampering_and_local_byte_refusal_cannot_construct_a_scan_p
     for refusal in ["cancelled", "body", "manifest", "bytes"] {
         let captured = Captured::new(false).await;
         let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Quiescent);
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         if refusal == "cancelled" {
             cancellation.cancel();
         }
@@ -578,7 +578,7 @@ async fn unconfirmed_scan_shutdown_withholds_the_attached_original_and_all_repor
             .scan_with_completed_capture(
                 "shop",
                 &options(),
-                captured.input(&captured.outbox.delivery(), &CollectionCancellation::default()),
+                captured.input(&captured.outbox.delivery(), &CancellationToken::new()),
                 operation,
             )
             .await
@@ -598,7 +598,7 @@ async fn dropping_a_native_scan_future_preserves_existing_ownership_debt_and_nev
     let (_home, workspace, state) = captured.workspace(captured.batch(), SourceShutdown::Quiescent);
     state.block_snapshots.store(true, Ordering::SeqCst);
     let delivery = captured.outbox.delivery();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let selected_options = options();
     {
         let scanning = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {

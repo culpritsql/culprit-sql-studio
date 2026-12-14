@@ -1,6 +1,6 @@
 //! Friendly archive selection is a complete bounded traversal, never a saved connection or native-name join.
 use super::{
-    ArchiveDomain, CollectionCancellation, DeliveryProblem, Error, ErrorDetail, EvidenceReadBudget, EvidenceService,
+    ArchiveDomain, CancellationToken, DeliveryProblem, Error, ErrorDetail, EvidenceReadBudget, EvidenceService,
     EvidenceSession, IncidentReport, IncidentRequest, MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceRequest,
     PublishedResourceSelector, Result, around_clock, complete_resource, t,
 };
@@ -15,7 +15,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         resource_name: &str,
         around: &str,
         budget: EvidenceReadBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<IncidentReport<D>> {
         around_clock(around)?;
         let mut selection = PublishedResourceRequest {

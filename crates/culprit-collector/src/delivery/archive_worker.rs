@@ -12,9 +12,9 @@ use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_protocol::RangeDomain;
 use culprit_protocol::{ArchiveOutbox, DeliveryEntry, DeliveryPhase, OutboxCaptureState};
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
 use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 pub(super) struct ArchiveWorker<'a, D: RangeDomain + PartialEq> {
     pub outbox: Box<dyn ArchiveOutbox<Contract, PreparedRange<D>, CommittedRange<D>> + 'a>,
     pub journal: &'a mut DeliveryJournal,
@@ -26,12 +26,7 @@ pub(super) struct ArchiveWorker<'a, D: RangeDomain + PartialEq> {
     pub committed: Arc<Notify>,
 }
 impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
-    pub async fn work_once(
-        &mut self,
-        now: i64,
-        cancellation: &CollectionCancellation,
-        report: &Report<'_>,
-    ) -> Result<()> {
+    pub async fn work_once(&mut self, now: i64, cancellation: &CancellationToken, report: &Report<'_>) -> Result<()> {
         if cancellation.is_cancelled() {
             return Ok(());
         }
@@ -51,7 +46,7 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
         &mut self,
         id: &str,
         now: i64,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         report: &Report<'_>,
     ) -> Result<()> {
         let before = self.journal.status(id).await?;
@@ -88,7 +83,7 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
         let range = self.journal.load::<D>(&entry.range_id).await?;
         self.outbox.quarantine_archive(&range.manifest.capture.observation_id, entry.quarantine_rule.clone()).await
     }
-    async fn maintain(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
+    async fn maintain(&mut self, cancellation: &CancellationToken) -> Result<()> {
         let page = self.outbox.archive_page(32, self.maintenance_cursor.as_deref()).await?;
         for capture in page.entries {
             if cancellation.is_cancelled() {

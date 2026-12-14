@@ -62,7 +62,7 @@ struct PhaseRead<'a, S: NativeRead, O: NativeRead> {
     observer: &'a mut O,
     original: &'a CachedStatementContext,
     object: i64,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
     baseline_matched: bool,
     state: TraceState,
     first_error: Option<Error>,
@@ -79,7 +79,7 @@ impl<'a, S: NativeRead, O: NativeRead> PhaseRead<'a, S, O> {
         observer: &'a mut O,
         original: &'a CachedStatementContext,
         object: i64,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> Self {
         Self {
             source,

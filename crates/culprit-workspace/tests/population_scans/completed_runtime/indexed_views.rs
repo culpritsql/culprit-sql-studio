@@ -19,7 +19,7 @@ async fn original_view_catalog_is_authenticated_once_and_replayed_independently_
                         analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
                             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::IndexedViews,
                         )),
-                        ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
+                        ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
                     },
                     operation,
                 )
@@ -76,7 +76,7 @@ async fn sharing_withdraws_original_view_proof_without_rebinding_it_to_the_curre
                     analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
                         culprit_core::local_capture_analysis::MssqlCaptureAnalysis::IndexedViews,
                     )),
-                    ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
+                    ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
                 },
                 operation,
             )
@@ -119,7 +119,7 @@ async fn cancelled_or_unconfirmed_scan_cannot_persist_a_view_original_or_native_
             snapshots(),
             if cause == "unconfirmed" { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent },
         );
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         if cause == "cancelled" {
             cancellation.cancel();
         }

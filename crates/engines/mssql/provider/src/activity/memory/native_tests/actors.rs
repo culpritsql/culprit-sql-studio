@@ -7,10 +7,10 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::CollectionStop;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, TryStreamExt};
 use std::panic::AssertUnwindSafe;
 use tokio::{sync::oneshot, task::JoinHandle};
+use tokio_util::sync::CancellationToken;
 
 fn session_sql() -> String {
     format!(
@@ -27,7 +27,7 @@ pub(super) struct FixtureRequest {
     completed_rows: Option<u32>,
 }
 impl FixtureRequest {
-    pub async fn start(pool: &Pool, route: &ActorRoute, cancellation: &CollectionCancellation) -> Result<Self> {
+    pub async fn start(pool: &Pool, route: &ActorRoute, cancellation: &CancellationToken) -> Result<Self> {
         owned_case::require_active(cancellation)?;
         let deadline = tokio::time::Instant::now() + CONTROL_TIMEOUT;
         let mut client = tokio::time::timeout_at(deadline, pool.connect(SessionKind::User))
@@ -131,7 +131,7 @@ impl FixtureRequest {
 pub(super) async fn verify_route(
     client: &mut crate::conn::MsClient,
     route: &ActorRoute,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<(NativeActivityIdentity, String)> {
     owned_case::require_active(cancellation)?;
     let sql = format!("/* culprit */ WAITFOR DELAY '00:00:00.010';{}", session_sql());

@@ -6,12 +6,12 @@ use crate::{GitHubIssueSink, GitHubIssues};
 use async_trait::async_trait;
 use culprit_model::{Error, Result, t};
 use culprit_notify::{NotificationRoute, NotificationSink, NotificationTransport, Notifier, OutboundHttpRequest};
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::{Value, json};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
+use tokio_util::sync::CancellationToken;
 
 const REPO: &str = "https://api.github.com/repos/acme/orders-service";
 
@@ -32,11 +32,7 @@ impl Repository {
 
 #[async_trait]
 impl NotificationTransport for Repository {
-    async fn send_http(
-        &self,
-        request: OutboundHttpRequest<'_>,
-        _: &CollectionCancellation,
-    ) -> Result<OutboundHttpResponse> {
+    async fn send_http(&self, request: OutboundHttpRequest<'_>, _: &CancellationToken) -> Result<OutboundHttpResponse> {
         let path = request.url.expose_secret().strip_prefix(REPO).unwrap();
         let (status, json) = match (request.method, path) {
             (HttpMethod::Get, path) if path.starts_with("/issues?") => {
@@ -80,7 +76,7 @@ async fn assert_shift(transition: AlertTransition) {
             &config(),
             &user_credentials(),
             &repo,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();
@@ -103,7 +99,7 @@ async fn closing_another_issue_during_resolution_lookup_does_not_skip_the_target
 async fn a_user_who_can_edit_labels_still_needs_confirmed_push_access() {
     for push in [Some(false), None] {
         let repo = Repository::new(vec![], push);
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         for token in ["ghp_classic", "github_pat_fine_grained", "ghu_app_user", "gho_oauth_user"] {
             let issues = GitHubIssues::new(REPO.into(), token.into(), &repo, &cancellation);
             let error = issues.create(&json!({})).await.unwrap_err();
@@ -142,7 +138,7 @@ async fn dispatch_preserves_the_failure_hint_and_successful_issue_repair_warning
             &routes,
             &user_credentials(),
             &transport,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap_err();

@@ -4,12 +4,12 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, SourceWorkState,
     TelemetryStream,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
 struct Probe {
@@ -139,7 +139,7 @@ fn start_prepared(
     factory: AdmittedFactory,
     request: CollectionRequest,
     files: ObservationWriter<BuiltinCaptureFiles>,
-    cancellation: CollectionCancellation,
+    cancellation: CancellationToken,
 ) -> tokio::task::JoinHandle<Result<CollectionManifest>> {
     tokio::spawn(async move {
         let window = factory.admission_window();
@@ -202,7 +202,7 @@ fn artifact_creation_cannot_refresh_an_expired_native_start_reservation() {
         let path = directory.path().join("capture");
         let capture_gate = gate.clone();
         let capture = tokio::spawn(async move {
-            collect_once(&capture_gate, &factory, request, &path, &CollectionCancellation::default()).await
+            collect_once(&capture_gate, &factory, request, &path, &CancellationToken::new()).await
         });
         tokio::task::yield_now().await;
         assert!(!capture.is_finished(), "the artifact is waiting for its real filesystem owner");
@@ -243,7 +243,7 @@ fn late_source_lease_write_withholds_observe_and_closes_the_created_source_once(
         let factory = factory(&request, Duration::ZERO, Close::QuietAfter(Duration::ZERO));
         let probe = factory.probe.clone();
         let gate = SourceGate::default();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let storage = BlockedStorage::hold().await;
         let manifest = {
             let capture = collect_prepared(
@@ -287,7 +287,7 @@ async fn a_busy_native_permit_cannot_admit_factory_or_observe_after_start_expiry
     let probe = factory.probe.clone();
     let gate = Arc::new(SourceGate::default());
     let prior = gate.acquire().await.unwrap();
-    let capture = start_prepared(gate.clone(), factory, request, files, CollectionCancellation::default());
+    let capture = start_prepared(gate.clone(), factory, request, files, CancellationToken::new());
     tokio::task::yield_now().await;
     tokio::time::advance(SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1)).await;
     let manifest = capture.await.unwrap().unwrap();
@@ -307,7 +307,7 @@ async fn slow_authentication_is_canceled_at_the_original_start_deadline_without_
     let factory = factory(&request, Duration::from_secs(30), Close::QuietAfter(Duration::ZERO));
     let probe = factory.probe.clone();
     let gate = Arc::new(SourceGate::default());
-    let capture = start_prepared(gate.clone(), factory, request, files, CollectionCancellation::default());
+    let capture = start_prepared(gate.clone(), factory, request, files, CancellationToken::new());
     probe.opened.notified().await;
     tokio::time::advance(SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1)).await;
     let manifest = capture.await.unwrap().unwrap();
@@ -334,7 +334,7 @@ async fn authentication_and_a_wider_later_request_never_extend_the_saved_absolut
     factory.window = window;
     let probe = factory.probe.clone();
     let gate = Arc::new(SourceGate::default());
-    let capture = start_prepared(gate.clone(), factory, request, files, CollectionCancellation::default());
+    let capture = start_prepared(gate.clone(), factory, request, files, CancellationToken::new());
     probe.opened.notified().await;
     tokio::time::advance(Duration::from_secs(4)).await;
     probe.observed.notified().await;
@@ -358,7 +358,7 @@ async fn cancellation_during_authentication_releases_unused_admission_without_la
     let factory = factory(&request, Duration::from_secs(30), Close::QuietAfter(Duration::ZERO));
     let probe = factory.probe.clone();
     let gate = Arc::new(SourceGate::default());
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let capture = start_prepared(gate.clone(), factory, request, files, cancellation.clone());
     probe.opened.notified().await;
     cancellation.cancel();
@@ -379,7 +379,7 @@ async fn cancellation_drops_the_active_read_and_holds_admission_until_confirmed_
     let factory = factory(&request, Duration::ZERO, Close::QuietAfter(Duration::from_secs(1)));
     let probe = factory.probe.clone();
     let gate = Arc::new(SourceGate::default());
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let capture = start_prepared(gate.clone(), factory, request, files, cancellation.clone());
     probe.observed.notified().await;
     cancellation.cancel();
@@ -408,7 +408,7 @@ async fn unconfirmed_close_fences_following_native_work_after_the_bounded_shutdo
     let factory = factory(&request, Duration::ZERO, Close::NeverConfirms);
     let probe = factory.probe.clone();
     let gate = Arc::new(SourceGate::default());
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let capture = start_prepared(gate.clone(), factory, request, files, cancellation.clone());
     probe.observed.notified().await;
     cancellation.cancel();

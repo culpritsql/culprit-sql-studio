@@ -9,8 +9,8 @@ use crate::{
     test_support::{actual_plan_capture, batch, parameter_variants as skew, verify_owned_source},
 };
 use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 pub(super) const CALLS_PER_VARIANT: usize = 50;
 const MAX_EXECUTIONS: usize = CALLS_PER_VARIANT * 2 + 2;
@@ -25,14 +25,14 @@ pub(super) struct Probe<'a> {
     pub object: i64,
     database_id: u32,
     pub actor: Actor,
-    cancellation: &'a CollectionCancellation,
+    cancellation: &'a CancellationToken,
     executions: usize,
 }
 impl<'a> Probe<'a> {
     pub async fn new(
         fixture: &crate::test_support::OwnedSourceFixture,
         database: &str,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> Self {
         active(cancellation);
         let mut application = crate::test_support::connect(
@@ -162,6 +162,6 @@ impl<'a> Probe<'a> {
         batch(&mut self.application, "EXEC sys.sp_query_store_flush_db").await;
     }
 }
-fn active(cancellation: &CollectionCancellation) {
+fn active(cancellation: &CancellationToken) {
     assert!(!cancellation.is_cancelled(), "owned case deadline: no subsequent application or metadata dispatch");
 }

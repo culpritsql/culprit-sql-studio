@@ -7,7 +7,7 @@ use tokio::sync::{Semaphore, oneshot};
 async fn cancellation_waits_for_the_same_admitted_cpu_owner_before_reusing_its_permit() {
     let gate = Arc::new(Semaphore::new(1));
     let permit = gate.clone().acquire_owned().await.unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let token = cancellation.clone();
     let (started, ready) = oneshot::channel();
     let (release, released) = std::sync::mpsc::channel();
@@ -44,7 +44,7 @@ async fn caller_drop_cannot_release_a_slot_while_the_actual_blocking_worker_is_s
         settle_import(
             &culprit_workspace::BlockingPool::default(),
             Some(permit),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             move |operation| {
                 started.send(()).unwrap();
                 released.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -79,20 +79,16 @@ async fn selected_path_uses_the_canonical_engine_reader_and_bounds_without_retur
     let xml = b"<event name=\"attention\" package=\"sqlserver\" timestamp=\"2020-01-01T12:00:00Z\"/>";
     std::fs::write(&path, xml).unwrap();
     let selected = path.clone();
-    let result = settle_import(
-        &culprit_workspace::BlockingPool::default(),
-        None,
-        &CollectionCancellation::default(),
-        move |operation| {
+    let result =
+        settle_import(&culprit_workspace::BlockingPool::default(), None, &CancellationToken::new(), move |operation| {
             culprit_workspace::native_logs::analyze_file_with(
                 &selected,
                 NativeLogFormat::MssqlExtendedEventsXml,
                 Default::default(),
                 operation,
             )
-        },
-    )
-    .await;
+        })
+        .await;
     std::fs::remove_file(&path).unwrap();
     let result = result.unwrap();
     let expected =
@@ -107,7 +103,7 @@ async fn selected_path_uses_the_canonical_engine_reader_and_bounds_without_retur
     };
     assert!(evidence.resource.is_none());
     assert!(!serde_json::to_string(&result).unwrap().contains(&path.display().to_string()));
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     cancellation.cancel();
     let result = settle_import(&culprit_workspace::BlockingPool::default(), None, &cancellation, move |operation| {
         culprit_workspace::native_logs::analyze_file_with(
@@ -141,15 +137,11 @@ async fn selected_xel_path_dispatches_binary_decoder_without_cross_fallback_or_r
     std::fs::write(&path, SAMPLE_XEL).unwrap();
     let format = format_for_path(&path).unwrap();
     let selected = path.clone();
-    let result = settle_import(
-        &culprit_workspace::BlockingPool::default(),
-        None,
-        &CollectionCancellation::default(),
-        move |operation| {
+    let result =
+        settle_import(&culprit_workspace::BlockingPool::default(), None, &CancellationToken::new(), move |operation| {
             culprit_workspace::native_logs::analyze_file_with(&selected, format, Default::default(), operation)
-        },
-    )
-    .await;
+        })
+        .await;
     std::fs::remove_file(&path).unwrap();
     let result = result.unwrap();
     assert_eq!(result.input.format, NativeLogFormat::MssqlExtendedEventsXel);

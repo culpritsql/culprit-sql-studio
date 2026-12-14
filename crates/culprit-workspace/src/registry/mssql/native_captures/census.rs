@@ -13,11 +13,11 @@ use culprit_mssql_provider::native_test_support::{
     finish_case, receipt_directory, save_cost_receipt, until_cancelled,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 const OWNED_IDLE_SESSIONS: usize = 3;
 const STRICT_QUERY_LIMIT: u32 = 6;
@@ -26,7 +26,7 @@ const MAX_NATIVE_CASE_FUTURE_BYTES: usize = 32 * 1024;
 
 #[test]
 fn owned_instance_census_concrete_orchestration_future_stays_bounded_before_any_fixture_or_native_work() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let future = run(Path::new("unopened-owned-instance-fixture"), &cancellation);
     assert!(
         std::mem::size_of_val(&future) <= MAX_NATIVE_CASE_FUTURE_BYTES,
@@ -40,7 +40,7 @@ fn owned_instance_census_concrete_orchestration_future_stays_bounded_before_any_
 async fn owned_boxed_instance_census_preserves_native_member_idle_clients_recent_view_and_canonical_original()
 -> Result<()> {
     let directory = receipt_directory();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let started = Instant::now();
     let (expired, outcome) = finish_case(
         started + CASE_TIMEOUT,
@@ -72,7 +72,7 @@ async fn owned_boxed_instance_census_preserves_native_member_idle_clients_recent
     Ok(())
 }
 
-async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
+async fn run(directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     let fixture = Box::pin(OwnedSourceFixture::open("culprit-instance-census")).await?;
     let mut clients = IdleClients::default();
     let mut captures = Box::new(OwnedCaptures::new(fixture.provider())?);
@@ -129,7 +129,7 @@ async fn refuse_stricter_caller(
     fixture: &OwnedSourceFixture,
     subject: &CollectionSubject,
     directory: &Path,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<()> {
     let budget = CollectionBudget { max_queries: STRICT_QUERY_LIMIT, ..Default::default() };
     let request =

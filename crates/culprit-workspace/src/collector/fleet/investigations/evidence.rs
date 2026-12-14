@@ -7,14 +7,14 @@ use culprit_core::telemetry::*;
 use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
 use culprit_model::{Error, ErrorDetail, Result};
 use culprit_protocol::{DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub(super) async fn resolve_optional_evidence(
     outbox: &mut Outbox,
     connection: &str,
     reference: &DiagnosticEvidenceRef,
     recovery: Option<&dyn RecoveryStore<NativeRange>>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
     match resolve_evidence(outbox, connection, reference, recovery, cancellation).await {
         Err(error) if evidence_unavailable(&error) => Ok(None),
@@ -46,7 +46,7 @@ pub(super) async fn verify_execution_admission(
     connection: &str,
     admission: &RecipeExecutionAdmission,
     recovery: Option<&dyn RecoveryStore<NativeRange>>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<ExecutionAdmissionStatus> {
     if cancellation.is_cancelled() || !admission.is_valid() {
         return Ok(ExecutionAdmissionStatus::EvidenceUnavailable);
@@ -107,7 +107,7 @@ mod tests {
                     budget: recipe.budget.clone(),
                 }));
             }
-            let candidate = harness.prepare(&CollectionCancellation::default()).await.unwrap().pop().unwrap();
+            let candidate = harness.prepare(&CancellationToken::new()).await.unwrap().pop().unwrap();
             harness.backend.accept = false;
             let result = verify_execution_admission(
                 &harness.backend,
@@ -115,7 +115,7 @@ mod tests {
                 "saved-source",
                 &candidate.intent.qualification,
                 None,
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
             )
             .await
             .unwrap();
@@ -132,7 +132,7 @@ mod tests {
                 harness.backend.verified.load(Ordering::SeqCst),
                 harness.backend.builtin_verified.load(Ordering::SeqCst),
             );
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             cancellation.cancel();
             assert_eq!(
                 verify_execution_admission(

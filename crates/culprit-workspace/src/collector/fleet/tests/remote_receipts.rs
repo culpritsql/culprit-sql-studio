@@ -7,7 +7,7 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::BatchManifest;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::SourceContinuity};
 use culprit_protocol::{CollectionStatus, FleetWork, QueryHistoryDescription, batch_id};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 fn backfill_job(inventory: &FleetInventory) -> Job {
     let mut scheduler = Scheduler::new(inventory, "one").unwrap();
@@ -101,7 +101,7 @@ async fn remote_receipt_skips_an_old_native_interval_after_local_payload_and_rec
     let mut outbox = outbox(&root.path().join("new-outbox")).await;
     let mut storage = CaptureStorage { outbox: &mut outbox, recovery: Some(&store) };
     let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let now = work::parse_time("2026-11-10T14:00:00Z").unwrap();
     work::execute(&admitted(&backend), &journal, &mut storage, &job, &cancellation, now).await.unwrap();
     let result = work::execute(&admitted(&backend), &journal, &mut storage, &job, &cancellation, now).await.unwrap();
@@ -130,7 +130,7 @@ async fn receipt_storage_failure_retains_the_pending_interval_without_falling_ba
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let mut storage = CaptureStorage { outbox: &mut outbox, recovery: Some(&store) };
     let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let now = work::parse_time("2026-11-10T14:00:00Z").unwrap();
     work::execute(&admitted(&backend), &journal, &mut storage, &job, &cancellation, now).await.unwrap();
     for _ in 0..2 {

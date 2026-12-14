@@ -15,10 +15,10 @@ use culprit_protocol::{
     DiagnosticLifecycle, OutboxLimits, SourceShutdown,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue, MIN_ACTIVITY_POLL_SECONDS},
 };
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::diagnostics::test_support::*;
 use culprit_workspace::collector::diagnostics::{DiagnosticPolicies, analyze_pending};
 use culprit_workspace::collector::outbox::{DiagnosticInput, Outbox};
+use tokio_util::sync::CancellationToken;
 mod blocking;
 mod originals;
 mod partitions;
@@ -260,7 +260,7 @@ impl Harness {
             request,
             &directory,
             identity.clone(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             Some(&mut lease),
         )
         .await
@@ -274,9 +274,7 @@ impl Harness {
     async fn work(&mut self, limit: u32) -> u32 {
         let native_before = self.calls.counts();
         let processed =
-            analyze_pending(&mut self.outbox, &self.policies, &CollectionCancellation::default(), limit, None)
-                .await
-                .unwrap();
+            analyze_pending(&mut self.outbox, &self.policies, &CancellationToken::new(), limit, None).await.unwrap();
         assert_eq!(self.calls.counts(), native_before, "offline analysis must never reopen a native source");
         let status = self.outbox.status(50, None).await.unwrap();
         assert_eq!((status.source_debts, status.unconfirmed_sources, status.unfinished), (0, 0, 0));
@@ -466,7 +464,7 @@ async fn a_missing_focused_participant_keeps_original_evidence_and_unresolved_hi
     let rows = replay(&harness.path, &native, &harness.root.path().join("original-after-restart")).await;
     assert_eq!(rows, vec![original.1]);
     assert_eq!(
-        analyze_pending(&mut reopened, &harness.policies, &CollectionCancellation::default(), 10, None).await.unwrap(),
+        analyze_pending(&mut reopened, &harness.policies, &CancellationToken::new(), 10, None).await.unwrap(),
         0
     );
     assert_eq!(reopened.status(50, None).await.unwrap().captures, count);
@@ -557,7 +555,7 @@ async fn cancellation_and_turn_limits_leave_sealed_inputs_pending_without_native
     let mut harness = Harness::new().await;
     let first = harness.capture(baseline(0, vec![participant()])).await;
     let second = harness.capture(baseline(10, vec![participant()])).await;
-    let cancelled = CollectionCancellation::default();
+    let cancelled = CancellationToken::new();
     cancelled.cancel();
     assert_eq!(analyze_pending(&mut harness.outbox, &harness.policies, &cancelled, 1, None).await.unwrap(), 0);
     assert_eq!(harness.outbox.status(50, None).await.unwrap().captures, 2);

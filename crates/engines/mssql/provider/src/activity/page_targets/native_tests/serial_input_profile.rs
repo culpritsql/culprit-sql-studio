@@ -10,9 +10,9 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::CollectionStop;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::future::LocalBoxFuture;
 use std::{sync::Arc, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 pub const INPUT_ROWS: u64 = 512;
 pub const APPLICATION: &str = "serial-tvp-owned-actor";
@@ -71,7 +71,7 @@ impl SerialInputFixture<'_> {
             port: self.fixture.port,
         })
     }
-    pub async fn start(&mut self, cancellation: &CollectionCancellation) -> Result<NativeActivityIdentity> {
+    pub async fn start(&mut self, cancellation: &CancellationToken) -> Result<NativeActivityIdentity> {
         owned_case::require_active(cancellation)?;
         self.fixture.require_idle_workload()?;
         let mut setup = self.fixture.client("serial-tvp-owned-setup").await?;
@@ -113,7 +113,7 @@ impl SerialInputFixture<'_> {
         }
         Ok(identity)
     }
-    async fn actor(&self, cancellation: &CollectionCancellation) -> Result<(MsClient, NativeActivityIdentity)> {
+    async fn actor(&self, cancellation: &CancellationToken) -> Result<(MsClient, NativeActivityIdentity)> {
         owned_case::require_active(cancellation)?;
         let mut client = self.fixture.client(APPLICATION).await?;
         let result = async {
@@ -134,7 +134,7 @@ impl SerialInputFixture<'_> {
             }
         }
     }
-    pub async fn finish(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
+    pub async fn finish(&mut self, cancellation: &CancellationToken) -> Result<()> {
         owned_case::require_active(cancellation)?;
         self.fixture.release_holder_gate().await?;
         let completed = self.fixture.finish_workload().await?;
@@ -145,13 +145,11 @@ impl SerialInputFixture<'_> {
     }
 }
 pub async fn run_serial_tvp_case(
-    test: impl for<'a> FnOnce(SerialInputFixture<'a>, CollectionCancellation) -> LocalBoxFuture<'a, Result<()>>
-    + Send
-    + 'static,
+    test: impl for<'a> FnOnce(SerialInputFixture<'a>, CancellationToken) -> LocalBoxFuture<'a, Result<()>> + Send + 'static,
 ) {
     Box::pin(fixture::run(move |fixture| {
         Box::pin(async move {
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             let body = test(SerialInputFixture { fixture }, cancellation.clone());
             let (expired, result) =
                 owned_case::finish_case(tokio::time::Instant::now() + CASE_TIMEOUT, &cancellation, body).await;

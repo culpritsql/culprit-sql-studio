@@ -17,7 +17,7 @@ async fn selected_window(source: CollectionDescription, rows: Vec<TelemetryRecor
     let mut fixture = Fixture::capture(source, rows).await;
     fixture.service.set_test_roster(Arc::new(roster));
     let budget = EvidenceReadBudget::default();
-    let cancel = CollectionCancellation::default();
+    let cancel = CancellationToken::new();
     let resources = fixture.service.resources(&PublishedResourceRequest::default(), budget, &cancel).await.unwrap();
     let [resource] = resources.resources.as_slice() else { panic!("one authenticated Jobs original") };
     let request = WarehouseWindowQuery {

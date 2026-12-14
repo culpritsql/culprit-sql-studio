@@ -27,10 +27,10 @@ use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_protocol::{CaptureFileDomain, CaptureFileManifest};
-use culprit_read::cancellation::CollectionCancellation;
 use scheduler::Scheduler;
 use std::time::Duration;
 use storage::CaptureStorage;
+use tokio_util::sync::CancellationToken;
 
 /// The selected operation retains its persisted window and, when available, a frozen saved-route revision.
 #[derive(Clone, Debug)]
@@ -104,7 +104,7 @@ pub trait FleetBackend<D: CaptureFileDomain<Request: Send>>: Send + Sync {
         connection: &str,
         request: D::Request,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         admission: FleetSourceAdmission,
     ) -> FleetCaptureOutcome<D>;
 }
@@ -160,7 +160,7 @@ impl<'a> FleetRunner<'a> {
     }
     pub async fn run(
         &mut self,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         max_work: Option<u32>,
         report: impl FnMut(&FleetCollectionEvent) -> Result<()>,
     ) -> Result<FleetSummary> {
@@ -177,7 +177,7 @@ impl<'a> FleetRunner<'a> {
         }
         result
     }
-    async fn initialize(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
+    async fn initialize(&mut self, cancellation: &CancellationToken) -> Result<()> {
         if self.initialized {
             return Ok(());
         }
@@ -215,7 +215,7 @@ impl<'a> FleetRunner<'a> {
     }
     async fn run_ready(
         &mut self,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         max_work: Option<u32>,
         mut report: impl FnMut(&FleetCollectionEvent) -> Result<()>,
     ) -> Result<FleetSummary> {
@@ -285,10 +285,7 @@ impl<'a> FleetRunner<'a> {
         self.scheduler.wait_allowed(self.started.elapsed(), |job| self.investigations.route_available(job))
     }
 
-    async fn next_work(
-        &mut self,
-        cancellation: &CollectionCancellation,
-    ) -> Result<Option<(scheduler::Work, Duration)>> {
+    async fn next_work(&mut self, cancellation: &CancellationToken) -> Result<Option<(scheduler::Work, Duration)>> {
         let mut admitted_at = self.started.elapsed();
         let mut next = self.scheduler.take_allowed(admitted_at, |job| self.investigations.route_available(job))?;
         if next.is_none() && self.next_delay() >= self.investigations.planning_time() {
@@ -305,7 +302,7 @@ impl<'a> FleetRunner<'a> {
         &mut self,
         job: &scheduler::Work,
         admitted_at: Duration,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<work::WorkResult> {
         let backend = admission::AdmittedBackend::new(self.backend, self.started + admitted_at);
         // Discovery retains native ownership until its bounded completion; capture has its own cancellation owner.
@@ -327,7 +324,7 @@ impl<'a> FleetRunner<'a> {
             }
         }
     }
-    async fn analyze_pending(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
+    async fn analyze_pending(&mut self, cancellation: &CancellationToken) -> Result<()> {
         crate::collector::diagnostics::analyze_pending(
             self.storage.outbox,
             &self.diagnostics,
@@ -339,7 +336,7 @@ impl<'a> FleetRunner<'a> {
         Ok(())
     }
 }
-async fn wait(cancellation: &CollectionCancellation, delay: Duration) {
+async fn wait(cancellation: &CancellationToken, delay: Duration) {
     tokio::select! {biased; _=cancellation.cancelled()=>{}, _=tokio::time::sleep(delay)=>{}}
 }
 

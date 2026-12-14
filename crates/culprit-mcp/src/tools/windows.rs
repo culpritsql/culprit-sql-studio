@@ -10,7 +10,7 @@ use culprit_protocol::{
     PublishedResourceCursor, PublishedResourceSelector, PublishedResourceWindow, WarehouseWindowQuery,
     WarehouseWindowView,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 mod presentation;
 pub(crate) const WINDOW_TOOL: &str = "window";
 #[derive(Deserialize, JsonSchema)]
@@ -58,7 +58,7 @@ impl CulpritMcp {
     pub(super) async fn warehouse_window(
         &self,
         value: Value,
-        cancellation: Option<CollectionCancellation>,
+        cancellation: Option<CancellationToken>,
     ) -> ToolResult<Value> {
         let args: WindowArgs = arguments(value)?;
         if args.after.is_some() && args.as_of.is_none() {

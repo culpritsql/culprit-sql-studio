@@ -9,8 +9,8 @@ use crate::{
 use culprit_model::{
     Capability, Coverage, DatabaseIdentity, ServerInfo, snapshot_options::SnapshotOptions, waits::WaitStat,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeSet, sync::Arc};
+use tokio_util::sync::CancellationToken;
 
 pub struct PspPopulations {
     pub server: ServerInfo,
@@ -26,7 +26,7 @@ pub(super) async fn read(
     port: u16,
     database: &str,
     object: i64,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Box<PspPopulations> {
     // The complete population read owns its one reader through the final close; callers retain a pointer.
     Box::pin(async {

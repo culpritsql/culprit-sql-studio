@@ -316,7 +316,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Rea
     fn window<'a>(
         &'a self,
         _: &'a culprit_protocol::WarehouseWindowQuery,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> culprit_workspace::WarehouseWindowTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
@@ -324,7 +324,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Rea
     fn resources<'a>(
         &'a self,
         request: &'a PublishedResourceRequest,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> WarehouseResourcesTask<'a> {
         self.resource_calls.fetch_add(1, Ordering::SeqCst);
         assert!(!cancellation.is_cancelled());
@@ -339,7 +339,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Rea
     fn artifacts<'a>(
         &'a self,
         _: &'a culprit_protocol::WarehouseArtifactQuery,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
@@ -347,7 +347,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Rea
         &'a self,
         resource: &'a PublishedResourceSelector,
         around: &'a str,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> WarehouseIncidentTask<'a> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         assert_eq!(around, "2020-01-01T12:00:00Z");
@@ -546,7 +546,7 @@ struct Awaited {
     fail: bool,
 }
 impl Awaited {
-    async fn outcome<T>(&self, token: &CollectionCancellation) -> Result<T> {
+    async fn outcome<T>(&self, token: &CancellationToken) -> Result<T> {
         self.started.notify_one();
         self.release.notified().await;
         self.finished.fetch_add(1, Ordering::SeqCst);
@@ -562,7 +562,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Awa
     fn window<'a>(
         &'a self,
         _: &'a culprit_protocol::WarehouseWindowQuery,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> culprit_workspace::WarehouseWindowTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
@@ -570,14 +570,14 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Awa
     fn resources<'a>(
         &'a self,
         _: &'a PublishedResourceRequest,
-        token: &'a CollectionCancellation,
+        token: &'a CancellationToken,
     ) -> WarehouseResourcesTask<'a> {
         Box::pin(self.outcome(token))
     }
     fn artifacts<'a>(
         &'a self,
         _: &'a culprit_protocol::WarehouseArtifactQuery,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
@@ -585,7 +585,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Awa
         &'a self,
         _: &'a PublishedResourceSelector,
         _: &'a str,
-        token: &'a CollectionCancellation,
+        token: &'a CancellationToken,
     ) -> WarehouseIncidentTask<'a> {
         Box::pin(self.outcome(token))
     }
@@ -654,7 +654,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Del
     fn window<'a>(
         &'a self,
         _: &'a culprit_protocol::WarehouseWindowQuery,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> culprit_workspace::WarehouseWindowTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
@@ -662,14 +662,14 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Del
     fn resources<'a>(
         &'a self,
         _: &'a PublishedResourceRequest,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> WarehouseResourcesTask<'a> {
         unsupported_resources()
     }
     fn artifacts<'a>(
         &'a self,
         _: &'a culprit_protocol::WarehouseArtifactQuery,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
@@ -677,7 +677,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Del
         &'a self,
         _: &'a PublishedResourceSelector,
         _: &'a str,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> WarehouseIncidentTask<'a> {
         Box::pin(async move {
             self.started.notify_one();
@@ -827,13 +827,13 @@ async fn paging_requires_same_explicit_cutoff_and_rejects_source_paths_or_caller
 async fn dropping_outer_request_signals_its_existing_reader_cancellation() {
     struct ObserveDrop {
         started: Notify,
-        token: Mutex<Option<CollectionCancellation>>,
+        token: Mutex<Option<CancellationToken>>,
     }
     impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for ObserveDrop {
         fn window<'a>(
             &'a self,
             _: &'a culprit_protocol::WarehouseWindowQuery,
-            _: &'a CollectionCancellation,
+            _: &'a CancellationToken,
         ) -> culprit_workspace::WarehouseWindowTask<'a> {
             Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
         }
@@ -841,14 +841,14 @@ async fn dropping_outer_request_signals_its_existing_reader_cancellation() {
         fn resources<'a>(
             &'a self,
             _: &'a PublishedResourceRequest,
-            _: &'a CollectionCancellation,
+            _: &'a CancellationToken,
         ) -> WarehouseResourcesTask<'a> {
             unsupported_resources()
         }
         fn artifacts<'a>(
             &'a self,
             _: &'a culprit_protocol::WarehouseArtifactQuery,
-            _: &'a CollectionCancellation,
+            _: &'a CancellationToken,
         ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
             Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
         }
@@ -856,7 +856,7 @@ async fn dropping_outer_request_signals_its_existing_reader_cancellation() {
             &'a self,
             _: &'a PublishedResourceSelector,
             _: &'a str,
-            token: &'a CollectionCancellation,
+            token: &'a CancellationToken,
         ) -> WarehouseIncidentTask<'a> {
             Box::pin(async move {
                 *self.token.lock().unwrap() = Some(token.clone());
@@ -960,7 +960,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Del
     fn window<'a>(
         &'a self,
         _: &'a culprit_protocol::WarehouseWindowQuery,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> culprit_workspace::WarehouseWindowTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
@@ -968,7 +968,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Del
     fn resources<'a>(
         &'a self,
         _: &'a PublishedResourceRequest,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> WarehouseResourcesTask<'a> {
         Box::pin(async move {
             self.started.notify_one();
@@ -979,7 +979,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Del
     fn artifacts<'a>(
         &'a self,
         _: &'a culprit_protocol::WarehouseArtifactQuery,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
@@ -987,7 +987,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Del
         &'a self,
         _: &'a PublishedResourceSelector,
         _: &'a str,
-        _: &'a CollectionCancellation,
+        _: &'a CancellationToken,
     ) -> WarehouseIncidentTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }

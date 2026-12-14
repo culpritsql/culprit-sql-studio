@@ -11,11 +11,11 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
 use culprit_protocol::ReadQueryMetrics;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, path::Path, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 mod lifecycle;
 mod profile_failure;
 mod setup;
@@ -30,7 +30,7 @@ const MAX_PROFILE_METADATA_QUERIES: u32 = 1;
 #[ignore = "requires explicit nonce-owned loopback SQL Server with existing READ_WRITE/ALL Query Store and fresh CULPRIT_NATIVE_COST_RECEIPT_DIR; select query_store::reader::native_compilation explicitly"]
 async fn owned_compilation_stage_projection_preserves_query_identity_cardinality_and_settlement() {
     let directory = receipt_directory();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let (admission_expired, fixture) = finish_case(
         Instant::now() + ADMISSION_TIMEOUT,
         &cancellation,
@@ -60,7 +60,7 @@ async fn owned_compilation_stage_projection_preserves_query_identity_cardinality
     assert!(!expired, "absolute owned Query Store experiment deadline; original owners have settled or fenced");
 }
 
-async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
+async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     let originals = setup::seed(fixture, directory, cancellation).await?;
     let ids = originals.keys().cloned().collect::<Vec<_>>();
     for count in CARDINALITIES {
@@ -83,7 +83,7 @@ fn budget() -> CollectionBudget {
 async fn open(
     fixture: &OwnedSourceFixture,
     budget: CollectionBudget,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     directory: &Path,
     receipt_name: &str,
 ) -> Result<Reader<MeasuredRead>> {
@@ -100,7 +100,7 @@ async fn open(
 async fn measured(
     fixture: &OwnedSourceFixture,
     budget: CollectionBudget,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<MeasuredRead> {
     if cancellation.is_cancelled() {
         return Err(CollectionStop::Cancelled.error());
@@ -118,7 +118,7 @@ async fn measured(
 }
 async fn profile(
     io: MeasuredRead,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     directory: &Path,
     receipt_name: &str,
     started: Instant,
@@ -142,7 +142,7 @@ async fn measured_selection(
     originals: &BTreeMap<String, NativeQueryIdentity>,
     directory: &Path,
     count: usize,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<()> {
     let started = Instant::now();
     let mut reader = open(fixture, budget(), cancellation, directory, &format!("compilation-selected-{count}")).await?;
@@ -168,7 +168,7 @@ async fn measured_snapshot(
     fixture: &OwnedSourceFixture,
     directory: &Path,
     limit: usize,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<()> {
     let started = Instant::now();
     let mut reader = open(fixture, budget(), cancellation, directory, &format!("compilation-snapshot-{limit}")).await?;
@@ -239,7 +239,7 @@ async fn expired_deadline(
     fixture: &OwnedSourceFixture,
     ids: &[String],
     directory: &Path,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<()> {
     let mut reader = open(
         fixture,
@@ -287,7 +287,7 @@ async fn cancel_template(
     fixture: &OwnedSourceFixture,
     ids: &[String],
     directory: &Path,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<()> {
     let template = digest(costs::compilation_sql().as_bytes());
     let started = Instant::now();

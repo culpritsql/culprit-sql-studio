@@ -4,8 +4,8 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use culprit_model::error::{Error, ErrorCode, Result};
-use culprit_read::cancellation::CollectionCancellation;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+use tokio_util::sync::CancellationToken;
 
 struct Request {
     id: String,
@@ -91,7 +91,7 @@ impl WindowRequests {
         &self,
         window: &str,
         id: &str,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         work: F,
     ) -> Result<T>
     where

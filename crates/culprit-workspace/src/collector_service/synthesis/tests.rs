@@ -9,7 +9,7 @@ use tokio::sync::Notify;
 
 #[tokio::test]
 async fn cancellation_before_local_admission_never_polls_the_worker() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     cancellation.cancel();
     let polled = AtomicBool::new(false);
     let work = async {
@@ -23,7 +23,7 @@ async fn cancellation_before_local_admission_never_polls_the_worker() {
 
 #[tokio::test]
 async fn cancellation_awaits_owned_local_work_and_preserves_its_known_commit() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let guard = OperationGuard::new(ANALYSIS_BUDGET.timeout).unwrap();
     let operation = guard.handle();
     let entered = Notify::new();
@@ -47,7 +47,7 @@ async fn cancellation_awaits_owned_local_work_and_preserves_its_known_commit() {
 
 #[tokio::test]
 async fn cancelled_reads_finish_retiring_before_the_analysis_lifetime_returns() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let guard = OperationGuard::new(ANALYSIS_BUDGET.timeout).unwrap();
     let operation = guard.handle();
     let entered = Notify::new();
@@ -79,11 +79,11 @@ async fn normal_host_installs_pure_analysis_without_source_routes_or_credentials
     let path = directory.path().join("outbox");
     let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, OutboxLimits::default()).unwrap();
     outbox.recover().await.unwrap();
-    install(&mut outbox, &automatic, &CollectionCancellation::default()).await.unwrap();
+    install(&mut outbox, &automatic, &CancellationToken::new()).await.unwrap();
     drop(outbox);
     let mut reopened = Outbox::open(crate::capture_fixture_roster(), &path).unwrap();
     reopened.recover().await.unwrap();
-    install(&mut reopened, &automatic, &CollectionCancellation::default()).await.unwrap();
+    install(&mut reopened, &automatic, &CancellationToken::new()).await.unwrap();
     let guard = OperationGuard::new(ANALYSIS_BUDGET.timeout).unwrap();
     assert!(matches!(
         reopened.delivery().synthesize_pending(&automatic, guard.handle(), ()).await.unwrap(),
@@ -94,7 +94,7 @@ async fn normal_host_installs_pure_analysis_without_source_routes_or_credentials
 
 #[tokio::test]
 async fn bounded_local_failure_defers_analysis_without_cancelling_the_running_service_owner() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let deferred = Notify::new();
     let source = async {
         deferred.notified().await;

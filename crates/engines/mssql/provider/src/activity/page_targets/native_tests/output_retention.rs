@@ -13,10 +13,10 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::CollectionStop;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, TryStreamExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio::{sync::oneshot, task::JoinHandle};
+use tokio_util::sync::CancellationToken;
 
 pub const OUTPUT_APPLICATION: &str = "mssql-output-retention-owner";
 pub const OUTPUT_WAITER_APPLICATION: &str = "mssql-output-collateral-waiter";
@@ -42,7 +42,7 @@ impl OutputRetentionFixture<'_> {
 
     pub async fn start(
         &mut self,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<(NativeActivityIdentity, NativeActivityIdentity)> {
         owned_case::require_active(cancellation)?;
         self.fixture.require_idle_workload()?;
@@ -124,7 +124,7 @@ impl OutputRetentionFixture<'_> {
     async fn connect_actor(
         &self,
         application: &str,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<(MsClient, NativeActivityIdentity)> {
         owned_case::require_active(cancellation)?;
         let mut client = self.fixture.client(application).await?;
@@ -159,7 +159,7 @@ impl OutputRetentionFixture<'_> {
         &self,
         output: &NativeActivityIdentity,
         waiter: &NativeActivityIdentity,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<()> {
         let mut observer = self.fixture.client("mssql-output-retention-oracle").await?;
         let out_spid: i64 = output.id.parse().map_err(|_| invalid("invalid output spid"))?;
@@ -206,7 +206,7 @@ impl OutputRetentionFixture<'_> {
         retired
     }
 
-    pub async fn drain_and_finish(&mut self, cancellation: &CollectionCancellation) -> Result<u32> {
+    pub async fn drain_and_finish(&mut self, cancellation: &CancellationToken) -> Result<u32> {
         owned_case::require_active(cancellation)?;
         let mut paused = self.paused.take().ok_or_else(|| invalid("owned output actor missing"))?;
         if let Some(release) = paused.release.take() {
@@ -236,13 +236,13 @@ impl Drop for OutputRetentionFixture<'_> {
 }
 
 pub async fn run_output_retention_case(
-    test: impl for<'a> FnOnce(OutputRetentionFixture<'a>, CollectionCancellation) -> LocalBoxFuture<'a, Result<()>>
+    test: impl for<'a> FnOnce(OutputRetentionFixture<'a>, CancellationToken) -> LocalBoxFuture<'a, Result<()>>
     + Send
     + 'static,
 ) {
     Box::pin(fixture::run(move |fixture| {
         Box::pin(async move {
-            let cancellation = CollectionCancellation::default();
+            let cancellation = CancellationToken::new();
             let body = test(OutputRetentionFixture { fixture, paused: None }, cancellation.clone());
             let (expired, result) =
                 owned_case::finish_case(tokio::time::Instant::now() + CASE_TIMEOUT, &cancellation, body).await;

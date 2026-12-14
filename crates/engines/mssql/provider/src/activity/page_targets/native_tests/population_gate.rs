@@ -19,11 +19,11 @@ use culprit_mssql_knowledge::session::SqlServerSession;
 #[cfg(feature = "native-test-support")]
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::{CollectionStop, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 #[cfg(test)]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 const DISPATCH_PREPARATION_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -189,7 +189,7 @@ impl GateControl {
     /// Release and settle the original gate even when preparation failed.
     pub async fn release(
         self,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         release: impl std::future::Future<Output = Result<()>>,
     ) -> Result<Instant> {
         release_when_ready(self, cancellation, release).await
@@ -198,7 +198,7 @@ impl GateControl {
 
 async fn release_when_ready(
     control: GateControl,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     release: impl std::future::Future<Output = Result<()>>,
 ) -> Result<Instant> {
     let prepared = match tokio::time::timeout(DISPATCH_PREPARATION_TIMEOUT, control.ready).await {

@@ -9,9 +9,9 @@ use culprit_evidence::analytical::{
     query_helpers::{QueryHelperAssets, QueryHelperPolicy},
 };
 use culprit_model::{ComponentVersion, error::Result, error_detail::DeliveryProblem, t};
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::evidence::EvidenceConfig;
 use std::{io::Write, path::PathBuf};
+use tokio_util::sync::CancellationToken;
 #[derive(Args)]
 pub(crate) struct QueryAssetsArgs {
     #[arg(long,value_name="FILE",help=t!("evidence.cli.config"))]
@@ -59,7 +59,7 @@ pub(crate) async fn run(args: QueryAssetsArgs, out: &Out, roster: std::sync::Arc
     let config = EvidenceConfig::from_file(&args.config)?;
     let runtime = culprit_workspace::evidence::builtin_runtime(roster);
     let service = runtime.evidence(&config)?;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let binding = crate::collection_shutdown::run(
         &cancellation,
         service.query_helper_binding(policy, EvidenceReadBudget::default(), &cancellation),

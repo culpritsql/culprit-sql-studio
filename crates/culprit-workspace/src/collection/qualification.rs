@@ -20,7 +20,7 @@ impl Workspace {
         recipe_id: &str,
         mut request: CollectionRequest,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<RecipeQualificationSummary> {
         request.validate()?;
         let connections = self.connections();
@@ -67,7 +67,7 @@ impl Workspace {
         &self,
         delivery: &OutboxDelivery,
         budget: CompletedCaptureBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<()> {
         let result = self.read_qualification_bindings(delivery, budget, cancellation).await;
         match result {
@@ -83,7 +83,7 @@ impl Workspace {
         &self,
         delivery: &OutboxDelivery,
         mut budget: CompletedCaptureBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<Vec<crate::collector::outbox::IssuedQualification>> {
         budget.validate()?;
         let deadline = Instant::now() + budget.timeout;
@@ -156,7 +156,7 @@ impl Workspace {
         &self,
         name: &str,
         delivery: &OutboxDelivery,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<Vec<RecipeQualificationSummary>> {
         // Removed/renamed connections still expose their original issuance so the operator can release its pin.
         let route = self.connections().native_route_revision(name).ok();

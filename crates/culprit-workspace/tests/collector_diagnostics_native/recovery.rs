@@ -16,7 +16,6 @@ use culprit_protocol::ArchiveOutbox;
 use culprit_protocol::{
     CapturedRange, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_input;
 use culprit_workspace::collector::delivery::evidence::PreparedRange;
@@ -31,6 +30,7 @@ use std::{
     time::Duration,
 };
 use tokio::io::{AsyncRead, ReadBuf};
+use tokio_util::sync::CancellationToken;
 
 struct ColdCapture {
     harness: Harness,
@@ -277,7 +277,7 @@ async fn an_archived_already_analyzed_parent_is_hydrated_exactly_without_requeue
     let processed = analyze_pending(
         &mut cold.harness.outbox,
         &cold.harness.policies,
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
         1,
         Some(cold.store.as_ref()),
     )
@@ -314,7 +314,7 @@ async fn cancelling_a_cold_parent_read_at_eof_keeps_the_input_pending_and_never_
         advertised: None,
         stall_at_eof: true,
     };
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let stop = cancellation.clone();
     let processing = tokio::spawn(async move {
         let mut cold = cold;
@@ -345,7 +345,7 @@ async fn the_cold_parent_read_deadline_preserves_pending_input_and_drops_its_own
         let result = analyze_pending(
             &mut cold.harness.outbox,
             &cold.harness.policies,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             1,
             Some(&recovery),
         )
@@ -428,7 +428,7 @@ async fn a_local_qualification_artifact_is_authoritative_and_archived_operationa
             "fixture",
             &artifact.reference,
             None,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap(),
@@ -441,7 +441,7 @@ async fn a_local_qualification_artifact_is_authoritative_and_archived_operationa
         "fixture",
         &artifact.reference,
         Some(artifact.store.as_ref()),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap();
@@ -475,7 +475,7 @@ async fn a_nonzero_receipt_position_resolves_the_exact_native_record_in_its_comm
             "fixture",
             &reference,
             Some(artifact.store.as_ref()),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap(),
@@ -492,7 +492,7 @@ async fn a_recovered_activity_parent_can_be_pinned_without_becoming_consumed_or_
         "fixture",
         &cold.focus.participant().parent,
         Some(cold.store.as_ref()),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap();
@@ -545,7 +545,7 @@ async fn wrong_manifest_position_hash_or_native_identity_cannot_hydrate_an_archi
             "fixture",
             &reference,
             Some(cold.store.as_ref()),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap_err();
@@ -567,7 +567,7 @@ async fn archived_payload_truncation_is_rejected_even_when_the_selected_row_was_
         "fixture",
         &artifact.reference,
         Some(artifact.store.as_ref()),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -588,7 +588,7 @@ async fn cancellation_at_an_operational_artifacts_eof_withholds_the_row_without_
         advertised: None,
         stall_at_eof: true,
     };
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let stop = cancellation.clone();
     let processing = tokio::spawn(async move {
         let mut artifact = artifact;
@@ -614,7 +614,7 @@ async fn a_corrupt_local_evidence_cache_is_never_hidden_by_an_archive_read() {
         "fixture",
         &cold.focus.participant().parent,
         Some(cold.store.as_ref()),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap()
@@ -642,7 +642,7 @@ async fn a_corrupt_local_evidence_cache_is_never_hidden_by_an_archive_read() {
         "fixture",
         &cold.focus.participant().parent,
         Some(&recovery),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -665,7 +665,7 @@ async fn archive_identity_and_advertised_manifest_changes_cannot_replace_the_exa
         "fixture",
         &cold.focus.participant().parent,
         Some(&other),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -688,7 +688,7 @@ async fn archive_identity_and_advertised_manifest_changes_cannot_replace_the_exa
         "fixture",
         &cold.focus.participant().parent,
         Some(&recovery),
-        &CollectionCancellation::default(),
+        &CancellationToken::new(),
     )
     .await
     .unwrap_err();

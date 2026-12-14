@@ -31,8 +31,8 @@ use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, CollectionStatus, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     SourcePartition, collector_fleet::DiagnosticAnalysisIssue,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
+use tokio_util::sync::CancellationToken;
 
 fn activity() -> Frame {
     let original = investigation_fixture();
@@ -186,9 +186,7 @@ async fn one_admitted_native_event_is_captured_consumed_and_pinned_on_the_origin
     let calls = runtime.native_calls();
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     assert_eq!(runtime.native_calls(), calls, "offline interpretation performs no new source work");
@@ -238,9 +236,7 @@ async fn missing_current_work_after_symptom_recovery_retains_debt_history_and_on
     let capture = capture.clone();
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-        .await
-        .unwrap();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     let revisions = runtime.revisions(&capture.capture).await;
     let next = &revisions[0].episode;
     assert_eq!(next.lifecycle, DiagnosticLifecycle::Resolved);
@@ -283,7 +279,7 @@ async fn missing_current_work_after_symptom_recovery_retains_debt_history_and_on
         Some(FocusedStage::Completed)
     ));
     assert!(
-        restarted.prepare(&CollectionCancellation::default()).await.unwrap().is_empty(),
+        restarted.prepare(&CancellationToken::new()).await.unwrap().is_empty(),
         "reopened durable stage cannot dispatch the same native question"
     );
     assert_eq!(restarted.backend.calls.opened.load(Ordering::SeqCst), calls[0]);
@@ -304,7 +300,7 @@ async fn unqualified_or_selector_mismatched_cost_never_enrolls_a_current_work_so
             assert!(!fixture.backend.recipe.is_valid());
         }
         if !unqualified {
-            assert!(fixture.prepare(&CollectionCancellation::default()).await.is_err());
+            assert!(fixture.prepare(&CancellationToken::new()).await.is_err());
             assert_eq!(fixture.backend.calls.opened.load(Ordering::SeqCst), 0);
         } else {
             let mut runtime = Runtime::from_fixture(fixture).await;
@@ -366,9 +362,7 @@ async fn a_caller_cannot_commit_partial_current_work_as_a_completed_native_expla
     );
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     let revisions = runtime.revisions(&capture.capture).await;

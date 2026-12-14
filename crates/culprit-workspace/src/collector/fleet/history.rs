@@ -20,9 +20,9 @@ use culprit_protocol::{
     CollectionStatus, CollectionSubject, CollectionTarget, FleetCollectionEvent, FleetWork, SourcePartition,
     collector_fleet::IntervalDiscoveryPage,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use tokio_util::sync::CancellationToken;
 
 const DISCOVERY_PAGE_ROWS: u32 = 8;
 #[derive(Serialize, Deserialize)]
@@ -46,7 +46,7 @@ pub(super) async fn step(
     journal: &FleetJournal,
     storage: &mut CaptureStorage<'_, NativeRange>,
     job: &Job,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     checkpoint: &mut Checkpoint,
     policy: Policy,
 ) -> Result<WorkResult> {

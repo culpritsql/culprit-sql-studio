@@ -112,11 +112,7 @@ fn configured_workspace(
     (config, workspace)
 }
 
-async fn step(
-    runner: &mut FleetRunner<'_>,
-    cancellation: &CollectionCancellation,
-    events: &mut Vec<FleetCollectionEvent>,
-) {
+async fn step(runner: &mut FleetRunner<'_>, cancellation: &CancellationToken, events: &mut Vec<FleetCollectionEvent>) {
     case::require_active(cancellation).unwrap();
     let result = runner
         .run(cancellation, Some(1), |event| {

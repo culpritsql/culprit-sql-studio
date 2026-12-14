@@ -77,7 +77,7 @@ impl Archive {
     pub async fn commit_and_verify(
         &mut self,
         original: &capture::OriginalAttempt,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<ArchivedAttempt> {
         let previous = self.store.checkpoint_head().await?;
         let mut worker = DeliveryWorker::new(
@@ -89,7 +89,7 @@ impl Archive {
             self.contract.clone(),
             DeliveryPolicy { request_timeout_ms: 5000, ..Default::default() },
         )?;
-        let worker_cancellation = CollectionCancellation::default();
+        let worker_cancellation = CancellationToken::new();
         let report = |_: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| result.map(|_| ());
         let mut running = Box::pin(worker.run(&worker_cancellation, &report));
         let mut retired = Box::pin(observe_retirement(&self.outbox, self.store.as_ref(), cancellation));
@@ -154,7 +154,7 @@ impl Archive {
 async fn observe_retirement(
     outbox: &Outbox,
     store: &dyn RecoveryStore<NativeRange>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<String> {
     loop {
         require_active(cancellation)?;

@@ -5,7 +5,7 @@ use super::*;
 use culprit_model::error::Error;
 use culprit_model::{error_detail::DeliveryProblem, time::ObservationBounds};
 use culprit_protocol::PublishedResourceSelector;
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 pub(super) mod presentation;
 
 pub(crate) const INCIDENT_TOOL: &str = "incident";
@@ -31,11 +31,7 @@ pub(super) fn definition() -> Tool {
     })
 }
 impl CulpritMcp {
-    pub(super) async fn incident(
-        &self,
-        value: Value,
-        cancellation: Option<CollectionCancellation>,
-    ) -> ToolResult<Value> {
+    pub(super) async fn incident(&self, value: Value, cancellation: Option<CancellationToken>) -> ToolResult<Value> {
         let args: IncidentArgs = arguments(value)?;
         args.resource.validate().map_err(ToolFailure::InvalidArguments)?;
         if args.around.len() > MAX_AROUND_BYTES || ObservationBounds::new(&args.around, &args.around).is_none() {

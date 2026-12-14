@@ -10,7 +10,7 @@ use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
 use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 #[derive(Debug)]
 pub struct CompletedResourceSamples {
     completed: CompletedCapture,
@@ -77,7 +77,7 @@ impl OutboxDelivery {
         connection: &str,
         attempt: &DiagnosticAttemptReceipt,
         budget: CompletedCaptureBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<CompletedResourceSamples> {
         let read = CompletedCaptureRead::resource_samples_attempt(attempt.clone(), budget, cancellation.clone())?
             .for_connection(connection)?;
@@ -89,7 +89,7 @@ impl OutboxDelivery {
         route: CaptureRoute<'_>,
         attempt: &DiagnosticAttemptReceipt,
         budget: CompletedCaptureBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         deadline: tokio::time::Instant,
     ) -> Result<CompletedResourceSamples> {
         let read = CompletedCaptureRead::resource_samples_attempt(attempt.clone(), budget, cancellation.clone())?

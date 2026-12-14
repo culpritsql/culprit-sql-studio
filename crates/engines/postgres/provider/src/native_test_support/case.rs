@@ -1,6 +1,6 @@
 //! A fixture deadline cancels native admission, then joins the source owner instead of dropping its future.
-use culprit_read::cancellation::CollectionCancellation;
 use std::{future::Future, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 pub struct Completion<T> {
     pub value: T,
@@ -9,7 +9,7 @@ pub struct Completion<T> {
 
 pub async fn finish<T>(
     timeout: Duration,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     body: impl Future<Output = T>,
 ) -> Completion<T> {
     let deadline = tokio::time::Instant::now() + timeout;
@@ -29,11 +29,11 @@ pub async fn finish<T>(
 }
 
 /// Admission never polls a new fixture dispatch after cancellation. Started work keeps its original owner.
-pub fn require_active(cancellation: &CollectionCancellation) -> culprit_model::Result<()> {
+pub fn require_active(cancellation: &CancellationToken) -> culprit_model::Result<()> {
     if cancellation.is_cancelled() { Err(culprit_protocol::CollectionStop::Cancelled.error()) } else { Ok(()) }
 }
 pub async fn admitted<T>(
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     work: impl Future<Output = culprit_model::Result<T>>,
 ) -> culprit_model::Result<T> {
     require_active(cancellation)?;
@@ -48,7 +48,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_case_deadline_waits_for_owned_shutdown_and_preserves_unconfirmed_result() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let native = cancellation.clone();
         let (started, waiting) = oneshot::channel();
         let (release, shutdown) = oneshot::channel();
@@ -71,7 +71,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_completed_case_does_not_cancel_later_owned_cleanup() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let completed = finish(Duration::from_secs(10), &cancellation, async { 42 }).await;
         assert_eq!(completed.value, 42);
         assert!(!completed.deadline_reached);
@@ -79,7 +79,7 @@ mod tests {
     }
     #[tokio::test]
     async fn a_ready_body_cannot_clear_an_already_reached_case_deadline() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let completed = finish(Duration::ZERO, &cancellation, async { 42 }).await;
         assert_eq!(completed.value, 42, "the completed owner's result is retained");
         assert!(completed.deadline_reached, "body-ready and deadline-ready must not accept an elapsed case");
@@ -87,7 +87,7 @@ mod tests {
     }
     #[tokio::test]
     async fn cancelled_fixture_admission_starts_no_followup_and_retains_the_started_owner_result() {
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let (started, observed) = oneshot::channel();
         let (release, released) = oneshot::channel();
         let owner = admitted(&cancellation, async {

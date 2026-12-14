@@ -2,9 +2,9 @@
 use crate::capture_binding::CaptureRoute;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::{Error, Result, limits::OperationHandle, locate_error};
-use culprit_read::cancellation::CollectionCancellation;
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 const DEFAULT_ROWS: u32 = 10_000;
 const DEFAULT_BYTES: u64 = 8 * 1024 * 1024;
@@ -155,7 +155,7 @@ impl CompletedCaptureBudget {
 
 #[derive(Clone)]
 pub enum ReadControl {
-    Collection { cancellation: CollectionCancellation, deadline: Instant },
+    Collection { cancellation: CancellationToken, deadline: Instant },
     Operation { operation: OperationHandle, deadline: Instant },
 }
 
@@ -206,4 +206,42 @@ impl ReadControl {
 pub enum CaptureWork<T> {
     Read(T),
     Committed(T),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lifecycle::with_background;
+
+    #[tokio::test(start_paused = true)]
+    async fn delivery_shutdown_reaches_active_and_late_capture_readers_without_stopping_the_next_turn() {
+        let cancellation = CancellationToken::new();
+        let deadline = Instant::now() + DEFAULT_TIMEOUT;
+        let reader = ReadControl::Collection { cancellation: cancellation.clone(), deadline };
+        let active = reader.clone();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let source = async {
+            active.check()?;
+            started.send(()).unwrap();
+            Ok(CollectionStop::from_error(&active.stopped().await))
+        };
+        let delivery = async {
+            ready.await.unwrap();
+            Ok(())
+        };
+
+        assert_eq!(with_background(&cancellation, source, delivery).await.unwrap(), CollectionStop::Cancelled);
+        let late = reader.clone();
+        assert!(late.is_cancelled());
+        tokio::time::advance(DEFAULT_TIMEOUT).await;
+        assert_eq!(CollectionStop::from_error(&late.check().unwrap_err()), CollectionStop::Cancelled);
+        assert_eq!(CollectionStop::from_error(&late.stopped().await), CollectionStop::Cancelled);
+
+        let next = ReadControl::Collection {
+            cancellation: CancellationToken::new(),
+            deadline: Instant::now() + DEFAULT_TIMEOUT,
+        };
+        next.check().unwrap();
+        assert_eq!(CollectionStop::from_error(&next.stopped().await), CollectionStop::TimedOut);
+    }
 }

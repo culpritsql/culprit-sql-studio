@@ -23,8 +23,8 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_portable::reports::memory::OutputGrantRetentionStatus;
 use culprit_mssql_provider::native_test_support::{self, OUTPUT_STREAM_ROWS, OutputRetentionFixture, SourceEndpoint};
 use culprit_protocol::{CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 #[ignore = "requires nonce-owned loopback SQL Server with CULPRIT_MSSQL_SOURCE_TEST_PORT/PASSWORD and explicit CULPRIT_NATIVE_COST_RECEIPT_DIR"]
@@ -35,7 +35,7 @@ async fn owned_mssql_output_wait_retains_grant_and_lock_then_drains_and_resolves
     .await;
 }
 
-async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &CollectionCancellation) -> Result<()> {
+async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &CancellationToken) -> Result<()> {
     let endpoint = fixture.endpoint()?;
     let mut captures = OwnedCaptures::new()?;
     eprintln!("owned mssql output retention phase: start actors");
@@ -242,7 +242,7 @@ async fn capture(
     captures: &mut OwnedCaptures,
     endpoint: &SourceEndpoint,
     selection: CollectionSelection,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<Box<Captured>> {
     let factory = FixtureSource::new(endpoint);
     let request = capture_request(CollectionSubject::Database, selection)?;

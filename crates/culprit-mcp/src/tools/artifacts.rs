@@ -5,7 +5,7 @@ use super::{
 };
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS, WarehouseArtifactQuery, WarehouseArtifactTextRead};
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 pub(crate) const ARTIFACTS_TOOL: &str = "artifacts";
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -37,7 +37,7 @@ impl CulpritMcp {
     pub(super) async fn warehouse_artifacts(
         &self,
         value: Value,
-        cancellation: Option<CollectionCancellation>,
+        cancellation: Option<CancellationToken>,
     ) -> ToolResult<Value> {
         let args: ArtifactArgs = arguments(value)?;
         let request = WarehouseArtifactQuery {

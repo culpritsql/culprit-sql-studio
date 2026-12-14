@@ -4,7 +4,7 @@ use culprit_protocol::{
     CollectionStatus, CollectionSubject, CollectionTarget, DefinitionCoverage, FleetWork, ReferenceCoverage,
     SampleHistoryHeader,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
@@ -17,7 +17,7 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
     let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let backend = Backend::new();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let SourceObservation::SampleHistory {
         header: SampleHistoryHeader::BoundedSource { coverage, .. },
         scope:
@@ -98,7 +98,7 @@ async fn custom_complete_without_reference_integrity_keeps_the_original_interval
         let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
         let mut outbox = outbox(&root.path().join("outbox")).await;
         let backend = Backend::new();
-        let cancellation = CollectionCancellation::default();
+        let cancellation = CancellationToken::new();
         let discovered = work::execute(
             &admitted(&backend),
             &journal,
@@ -154,7 +154,7 @@ async fn physically_complete_native_rows_can_advance_without_claiming_semantic_r
     let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let backend = Backend::new();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     work::execute(&admitted(&backend), &journal, &mut CaptureStorage::local(&mut outbox), &job, &cancellation, now())
         .await
         .unwrap();

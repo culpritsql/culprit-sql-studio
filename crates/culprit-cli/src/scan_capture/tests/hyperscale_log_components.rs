@@ -101,7 +101,7 @@ async fn cancelled_component_read_never_dispatches_the_native_scan() {
         observation_id: &fixture.manifest.capture.observation_id,
         attachment: ScanAttachment::HYPERSCALE_LOG_COMPONENTS,
     };
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     cancellation.cancel();
     let error =
         observed_captured_scan(&workspace, &args(&[]).unwrap(), &reader, selection, &cancellation).await.unwrap_err();

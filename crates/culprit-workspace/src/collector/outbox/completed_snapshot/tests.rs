@@ -16,9 +16,9 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxCaptureState, OutboxLimits, SourceShutdown,
     SourceWorkState, TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::path::PathBuf;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 mod operational;
 mod original_proofs;
@@ -128,7 +128,7 @@ impl Fixture {
             request,
             &directory,
             capture,
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
             Some(&mut lease),
         )
         .await
@@ -152,7 +152,7 @@ impl Fixture {
                 &self.attempt,
                 SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
                 budget,
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
             )
             .await
     }
@@ -235,7 +235,7 @@ async fn source_selection_epoch_and_manifest_substitution_cannot_rebind_an_exact
                 &attempt,
                 SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
                 CompletedCaptureBudget::default(),
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
             )
             .await
             .unwrap_err();
@@ -249,7 +249,7 @@ async fn source_selection_epoch_and_manifest_substitution_cannot_rebind_an_exact
             &fixture.attempt,
             SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)),
             CompletedCaptureBudget::default(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap_err();
@@ -281,7 +281,7 @@ async fn a_wrong_attempt_digest_is_refused_before_opening_the_capture_body() {
             &attempt,
             SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
             CompletedCaptureBudget::default(),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap_err();
@@ -353,7 +353,7 @@ async fn a_queued_read_obeys_its_original_deadline_and_cancellation_without_touc
                 &attempt,
                 SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
                 CompletedCaptureBudget { timeout: Duration::from_millis(1), ..Default::default() },
-                &CollectionCancellation::default(),
+                &CancellationToken::new(),
             )
             .await
     });
@@ -363,7 +363,7 @@ async fn a_queued_read_obeys_its_original_deadline_and_cancellation_without_touc
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)));
     let delivery = fixture.outbox.delivery();
     let attempt = fixture.attempt.clone();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let token = cancellation.clone();
     let reading = tokio::spawn(async move {
         delivery
@@ -430,7 +430,7 @@ fn reader(attempt: DiagnosticAttemptReceipt) -> CompletedCaptureRead {
         attempt,
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
         CompletedCaptureBudget::default(),
-        CollectionCancellation::default(),
+        CancellationToken::new(),
     )
     .unwrap()
 }

@@ -19,7 +19,7 @@ async fn remember_after(runtime: &Runtime, before: &DiagnosticEpisode, selector:
     runtime.investigations.bindings.set_planning_position(position.clone());
     position
 }
-async fn prepare_with(runtime: &mut Runtime, cancellation: &CollectionCancellation) -> bool {
+async fn prepare_with(runtime: &mut Runtime, cancellation: &CancellationToken) -> bool {
     runtime
         .investigations
         .prepare(
@@ -54,7 +54,7 @@ async fn a_completed_profile_shrinks_the_roster_and_cancelled_resume_cannot_skip
     assert!(matches!(profile.state, SourceReadStageState::Answered { .. }));
     assert_eq!(answered.source_read_admission_order().len(), 1);
     let calls = runtime.native_calls();
-    let cancelled = CollectionCancellation::default();
+    let cancelled = CancellationToken::new();
     cancelled.cancel();
     assert!(!prepare_with(&mut runtime, &cancelled).await);
     assert_eq!(runtime.investigations.bindings.planning_position(), position);

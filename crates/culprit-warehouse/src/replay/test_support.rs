@@ -1,5 +1,5 @@
 use super::{
-    Arc, ArchiveDomain, CollectionCancellation, Contract, EvidenceCapture, EvidenceReadBudget, EvidenceReader,
+    Arc, ArchiveDomain, CancellationToken, Contract, EvidenceCapture, EvidenceReadBudget, EvidenceReader,
     EvidenceService, ObjectReadTransport, Result, Roster, invalid,
 };
 use culprit_evidence::reader_contract::archive::PublishedAnswers;
@@ -35,7 +35,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         &self,
         request: &WarehouseWindowQuery,
         budget: EvidenceReadBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<WindowNativeClock> {
         let session = self.session(budget, cancellation)?;
         let selected = super::incidents::window::select(self, request, budget, session).await?;

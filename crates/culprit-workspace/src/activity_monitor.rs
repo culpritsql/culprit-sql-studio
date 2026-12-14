@@ -12,8 +12,8 @@ use culprit_protocol::{
     collector_fleet::MAX_FLEET_TARGETS,
     monitor::{ActivityMonitorEvent, ActivityMonitorOptions, ActivityMonitorSummary},
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 const MAX_FAILURE_DELAY_SECONDS: u64 = 900;
 impl Workspace {
@@ -22,7 +22,7 @@ impl Workspace {
         name: &str,
         options: &ActivityMonitorOptions,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         mut report: impl FnMut(&ActivityMonitorEvent) -> Result<()>,
     ) -> Result<ActivityMonitorSummary> {
         options.validate()?;

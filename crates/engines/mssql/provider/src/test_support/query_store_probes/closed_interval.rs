@@ -62,7 +62,7 @@ impl Window {
 pub async fn seed_closed_interval(
     fixture: &OwnedSourceFixture,
     directory: &Path,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Result<(NativeQueryIdentity, TelemetryInterval)> {
     let mut reader = ReadSession::new(
         fixture.pool.clone(),

@@ -18,8 +18,8 @@ use culprit_model::{
 use culprit_mssql_provider::native_test_support::{
     PageFixture, WRITER_APPLICATIONS, WRITERS_PER_PATTERN, receipt_directory, run_page_case, save_cost_receipt,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::time::{Duration, Instant};
+use tokio_util::sync::CancellationToken;
 
 const MAX_BASELINES: usize = 8;
 const BASELINE_INTERVAL: Duration = Duration::from_millis(10);
@@ -35,7 +35,7 @@ async fn a_retained_native_baseline_survives_work_ending_before_its_focused_look
 async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
     let directory = receipt_directory();
     let mut captures = OwnedCaptures::new(fixture.provider()?)?;
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let preparing = Instant::now();
     let work = fixture.start_page_writers().await?;
     let preparation_ms = preparing.elapsed().as_secs_f64() * 1000.0;

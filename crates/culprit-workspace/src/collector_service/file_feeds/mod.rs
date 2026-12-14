@@ -26,10 +26,10 @@ use crate::collector::{
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::*;
 use culprit_model::{EngineId, error::Result, plan::NativeLogLimits};
-use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, PathBuf};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -201,7 +201,7 @@ impl Assignments {
         &self,
         outbox: &mut Outbox,
         recovery: &crate::collector::delivery::object_store::ObjectRecoveryStore,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<()> {
         for feed in self.feeds.values() {
             if cancellation.is_cancelled() {
@@ -222,7 +222,7 @@ impl Assignments {
         connection: &str,
         request: &CollectionRequest,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         admission: &FleetSourceAdmission,
     ) -> Option<FleetCaptureOutcome<BuiltinCaptureFiles>> {
         if self.feeds.is_empty() || admission.investigation.is_some() || admission.profile.is_some() {
@@ -262,7 +262,7 @@ impl BoundFeed {
         connection: &str,
         request: &CollectionRequest,
         outbox: &mut Outbox,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
         admission: &FleetSourceAdmission,
         source_work: &mut SourceWorkState,
         authority: Option<crate::connection::CaptureRoutePublication>,

@@ -13,9 +13,9 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
 use culprit_protocol::{CollectionStatus, SourcePartition, SourceShutdown};
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::{Value, json};
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 use culprit_mssql_provider::native_test_support::change_forcing;
 
@@ -39,7 +39,7 @@ async fn capture_tuning(owner: &mut OwnedCaptures) -> Captured {
     let capture = owner
         .capture(
             CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::Tuning))),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .await
         .unwrap();

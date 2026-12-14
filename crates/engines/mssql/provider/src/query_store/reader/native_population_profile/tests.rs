@@ -214,7 +214,7 @@ async fn foreign_database_or_changed_query_incarnation_refuses_before_any_later_
 
 #[tokio::test]
 async fn cancellation_interrupts_only_the_borrowed_read_and_the_same_owner_is_closed_before_return() {
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let native = original();
     let mut owner = FakeRead::new(profile_replies()).pause_on_query(4);
     let mut points = Observations::default();

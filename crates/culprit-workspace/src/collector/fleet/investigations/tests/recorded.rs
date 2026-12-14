@@ -17,7 +17,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticEvidenceRef,
     collector_fleet::DiagnosticAnalysisIssue,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 async fn original_incident() -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolicies) {
     let (source, records) = clickhouse_incident_capture();
@@ -53,7 +53,7 @@ async fn original_incident() -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolic
         .unwrap()
         .with_recipes("saved-source", vec![recipe])
         .unwrap();
-    drain_pending(&mut harness.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(&mut harness.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     harness.bindings.observe("target", &source, &harness.backend.revision).unwrap();
     (Runtime::from_captured_fixture(harness).await, parent, policies)
 }
@@ -95,7 +95,7 @@ async fn terminal_failure_schedules_one_authenticated_archive_capture() {
     runtime.finish(outcome).await;
     runtime.reconcile().await;
     assert!(!runtime.enroll().await);
-    drain_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     let entries = runtime.fixture.outbox.status(100, None).await.unwrap().entries;
     let mut captured = false;
     for entry in entries {

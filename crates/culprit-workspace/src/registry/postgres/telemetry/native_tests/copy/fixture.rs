@@ -7,11 +7,11 @@ use culprit_postgres_provider::native_test_support::case;
 use culprit_postgres_provider::native_test_support::inspection::quote_ident;
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::connection::ConnectionSpec;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, SinkExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio::{sync::oneshot, task::JoinHandle};
 use tokio_postgres::{CancelToken, Client};
+use tokio_util::sync::CancellationToken;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(25);
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
@@ -22,7 +22,7 @@ type CopyResult = (Client, std::result::Result<u64, tokio_postgres::Error>);
 
 pub(super) struct Fixture {
     pub specification: ConnectionSpec,
-    pub cancellation: CollectionCancellation,
+    pub cancellation: CancellationToken,
     pub pid: i32,
     pub relation_oid: String,
     connector: Connector,
@@ -71,7 +71,7 @@ impl Fixture {
             .into_fixture_client();
         Self {
             specification,
-            cancellation: CollectionCancellation::default(),
+            cancellation: CancellationToken::new(),
             connector,
             schema: format!("culprit_copy_{}_{}", owned_fixture::owner(), case),
             schema_created: false,

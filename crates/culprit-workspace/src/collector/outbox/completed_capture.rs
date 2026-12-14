@@ -13,8 +13,8 @@ use culprit_protocol::{
     DiagnosticCaptureRef, OutboxCaptureState, ReferenceCoverage, SourceWorkState, TelemetryStream,
     collector_fleet::DiagnosticAttemptReceipt,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 pub(crate) use culprit_collector::capture_binding::CaptureBinding;
 pub use culprit_collector::capture_binding::CaptureRoute;
@@ -85,7 +85,7 @@ impl CompletedCaptureRead {
         attempt: DiagnosticAttemptReceipt,
         collection: TelemetryCollection,
         budget: CompletedCaptureBudget,
-        cancellation: CollectionCancellation,
+        cancellation: CancellationToken,
     ) -> Result<Self> {
         validate_connection(connection)?;
         let budget = budget.validate()?;
@@ -126,7 +126,7 @@ impl CompletedCaptureRead {
     pub fn resource_samples_attempt(
         attempt: DiagnosticAttemptReceipt,
         budget: CompletedCaptureBudget,
-        cancellation: CollectionCancellation,
+        cancellation: CancellationToken,
     ) -> Result<Self> {
         let budget = budget.validate()?;
         if !attempt.is_valid() || attempt.manifest_sha256.is_none() {
@@ -214,7 +214,7 @@ impl CompletedCaptureRead {
         attempt: DiagnosticAttemptReceipt,
         dataset: SnapshotDataset,
         budget: CompletedCaptureBudget,
-        cancellation: CollectionCancellation,
+        cancellation: CancellationToken,
     ) -> Result<Self> {
         let budget = budget.validate()?;
         if !attempt.is_valid() || attempt.manifest_sha256.is_none() {

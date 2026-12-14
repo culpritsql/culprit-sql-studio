@@ -74,7 +74,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
             // Submission merely schedules one bounded observation through the installed source.
             tokio::time::timeout(SUBMISSION_TIMEOUT, submitting.notified()).await.unwrap();
             let capture =
-                owner.capture(CollectionSelection::plain_activity(), &CollectionCancellation::default()).await.unwrap();
+                owner.capture(CollectionSelection::plain_activity(), &CancellationToken::new()).await.unwrap();
             require_original_blocking(&capture, &actor, blocker, &initial.context);
             capture
         }))
@@ -95,11 +95,8 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
     eprintln!("owned scalar blocking phase=original-plan-retained");
     assert_eq!(blocked.source().unwrap().target, retained.capture.source().unwrap().target);
     assert_eq!(blocked.source().unwrap().partition, retained.capture.source().unwrap().partition);
-    let recovered = retained
-        .owner
-        .capture(CollectionSelection::plain_activity(), &CollectionCancellation::default())
-        .await
-        .unwrap();
+    let recovered =
+        retained.owner.capture(CollectionSelection::plain_activity(), &CancellationToken::new()).await.unwrap();
     recovered
         .with_activity_frame(|frame| {
             let actor = actor.identity();

@@ -26,9 +26,9 @@ use culprit_protocol::{
     CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     SourcePartition, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::{path::Path, sync::atomic::Ordering, time::Duration};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 async fn shared_runtime() -> Runtime {
     Runtime::from_fixture(Harness::shared().await).await
@@ -125,9 +125,7 @@ async fn shared_owner_executes_exact_question_and_updates_only_its_original_data
 
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     let revisions = runtime.revisions(&capture.capture).await;
@@ -204,7 +202,7 @@ async fn database_outside_scope_result_can_progress_to_a_distinct_explicit_share
     let database_result = database_result.clone();
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
-    drain_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     let revisions = runtime.revisions(&database_result.capture).await;
     assert_eq!(revisions.len(), 1);
     let partial = &revisions[0].episode;
@@ -233,7 +231,7 @@ async fn database_outside_scope_result_can_progress_to_a_distinct_explicit_share
     let Outcome::FocusedComplete { result: shared_result } = &result.outcome else { panic!() };
     let shared_result = shared_result.clone();
     runtime.finish(result.outcome).await;
-    drain_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     let revisions = runtime.revisions(&shared_result.capture).await;
     assert_eq!(revisions.len(), 1);
     assert_eq!(revisions[0].episode.id, partial.id);
@@ -347,7 +345,7 @@ async fn recovered_database_symptom_still_owes_shared_question_without_reassigni
     recovered.records.clear();
     capture_frame(&mut runtime.fixture.outbox, recovered).await;
     let policies = runtime.policies();
-    drain_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     assert!(runtime.enroll().await);
     let intent = only_intent(&runtime).await;
     let input = runtime
@@ -368,7 +366,7 @@ async fn recovered_database_symptom_still_owes_shared_question_without_reassigni
     let Outcome::FocusedComplete { result: capture } = &result.outcome else { panic!() };
     let capture = capture.clone();
     runtime.finish(result.outcome).await;
-    drain_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     let revisions = runtime.revisions(&capture.capture).await;
     assert_eq!(revisions.len(), 1);
     let after = &revisions[0].episode;
@@ -429,7 +427,7 @@ async fn a_shared_only_runner_retires_consumed_completed_work_after_its_first_fr
     let capture = capture.clone();
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
-    drain_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     assert_eq!(
         runtime.fixture.outbox.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         DiagnosticInputState::Consumed
@@ -455,7 +453,7 @@ async fn a_shared_only_runner_retires_consumed_completed_work_after_its_first_fr
     let recovered = outbox.recover().await.unwrap();
     assert_eq!((recovered.interrupted, recovered.quarantined, recovered.source_debts), (0, 0, 0));
     let journal = FleetJournal::open(&directory.path().join("fleet"), &inventory, "one").await.unwrap();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
     runner.initialize(&cancellation).await.unwrap();
     let restored = runner.scheduler.focused_state(&job.key).unwrap();

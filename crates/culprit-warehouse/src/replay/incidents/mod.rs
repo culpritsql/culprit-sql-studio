@@ -29,11 +29,11 @@ use culprit_protocol::{
     WarehouseWindowView, WindowOriginal, WindowWorkload, batch_id,
     derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference},
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+use tokio_util::sync::CancellationToken;
 mod ancestry;
 mod named;
 mod records;
@@ -110,7 +110,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         selector: &PublishedResourceSelector,
         around: &str,
         budget: EvidenceReadBudget,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<IncidentReport<D>> {
         selector.validate()?;
         let request = IncidentRequest::around_selector(selector.database.clone(), around, budget)?;
@@ -120,7 +120,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
     pub async fn incident(
         &self,
         request: &IncidentRequest,
-        cancellation: &CollectionCancellation,
+        cancellation: &CancellationToken,
     ) -> Result<IncidentReport<D>> {
         request.discovery(None, None).within_budget(request.budget)?;
         Assembly::new(self.session(request.budget, cancellation)?, &self.contract).read(request).await
@@ -495,21 +495,21 @@ impl<D: ArchiveDomain> WarehouseIncidentReader<D::Replies> for EvidenceService<D
     fn resources<'a>(
         &'a self,
         request: &'a PublishedResourceRequest,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> WarehouseResourcesTask<'a, D::Collection> {
         Box::pin(self.resources(request, EvidenceReadBudget::default(), cancellation))
     }
     fn window<'a>(
         &'a self,
         request: &'a WarehouseWindowQuery,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> WarehouseWindowTask<'a, WindowReport<D>> {
         Box::pin(self.window(request, IncidentRequest::default_budget(), cancellation))
     }
     fn artifacts<'a>(
         &'a self,
         request: &'a WarehouseArtifactQuery,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> WarehouseArtifactsTask<'a, D::Plan> {
         Box::pin(self.artifacts(request, Self::artifact_budget(request), cancellation))
     }
@@ -517,7 +517,7 @@ impl<D: ArchiveDomain> WarehouseIncidentReader<D::Replies> for EvidenceService<D
         &'a self,
         resource: &'a PublishedResourceSelector,
         around: &'a str,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> WarehouseIncidentTask<'a, IncidentReport<D>> {
         Box::pin(self.resource_incident(resource, around, IncidentRequest::default_budget(), cancellation))
     }

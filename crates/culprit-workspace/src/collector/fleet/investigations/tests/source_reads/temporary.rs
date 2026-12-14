@@ -12,7 +12,7 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     CollectionStatus, DiagnosticCaptureRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 pub(in crate::collector::fleet::investigations) fn frame(
     focus: &SourceReadFocus,
@@ -158,9 +158,7 @@ async fn complete(runtime: &mut Runtime) -> (DiagnosticCaptureRef, DiagnosticEpi
     runtime.finish(Outcome::FocusedComplete { result: capture.clone() }).await;
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     let answer = episode(runtime).await;
@@ -205,9 +203,7 @@ async fn recover(runtime: &mut Runtime) {
     let original = capture_frame(&mut runtime.fixture.outbox, activity.clone()).await;
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     assert!(!original.observation_id.is_empty());

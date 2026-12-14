@@ -4,8 +4,8 @@ use culprit_protocol::{
     PublishedResourceRequest, PublishedResourceSelector, PublishedResources, WarehouseArtifactQuery,
     WarehouseArtifactReport, WarehouseWindowQuery,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::{future::Future, pin::Pin};
+use tokio_util::sync::CancellationToken;
 
 pub type WarehouseIncidentTask<'a, Report> = Pin<Box<dyn Future<Output = Result<Report>> + Send + 'a>>;
 pub type WarehouseArtifactsTask<'a, Plan> =
@@ -22,22 +22,22 @@ pub trait WarehouseIncidentReader<Replies: WarehouseIncidentReplies>: Send + Syn
     fn resources<'a>(
         &'a self,
         request: &'a PublishedResourceRequest,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> WarehouseResourcesTask<'a, Replies::Collection>;
     fn window<'a>(
         &'a self,
         request: &'a WarehouseWindowQuery,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> WarehouseWindowTask<'a, Replies::WindowReport>;
     fn artifacts<'a>(
         &'a self,
         request: &'a WarehouseArtifactQuery,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> WarehouseArtifactsTask<'a, Replies::Plan>;
     fn incident<'a>(
         &'a self,
         resource: &'a PublishedResourceSelector,
         around: &'a str,
-        cancellation: &'a CollectionCancellation,
+        cancellation: &'a CancellationToken,
     ) -> WarehouseIncidentTask<'a, Replies::IncidentReport>;
 }

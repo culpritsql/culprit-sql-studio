@@ -20,7 +20,7 @@ use culprit_protocol::{
     CollectionStatus, CollectionTarget, DiagnosticAnalysisStatus, NativeReadContext, NativeSourceReadScope,
     SourcePartition,
 };
-use culprit_read::cancellation::CollectionCancellation;
+use tokio_util::sync::CancellationToken;
 
 mod failures;
 pub(super) mod log_rates;
@@ -117,9 +117,7 @@ async fn gateway_answer(runtime: &mut Runtime) -> DiagnosticEpisode {
     runtime.finish(Outcome::FocusedComplete { result: capture }).await;
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     runtime.reconcile().await;
@@ -183,9 +181,7 @@ async fn finite_native_history_question_preserves_gateway_answer_and_retains_one
     runtime.finish(Outcome::FocusedComplete { result: capture.clone() }).await;
     let policies = runtime.policies();
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
     let answered = episode(&mut runtime).await;
@@ -201,9 +197,7 @@ async fn finite_native_history_question_preserves_gateway_answer_and_retains_one
         DiagnosticInputState::Consumed
     );
     assert_eq!(
-        analyze_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), 10, None)
-            .await
-            .unwrap(),
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         0
     );
     runtime.reconcile().await;

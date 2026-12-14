@@ -6,9 +6,9 @@ use culprit_model::error::Result;
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{FullTextFixture as Fixture, run_full_text_catalog};
 use culprit_protocol::CollectionStatus;
-use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 #[ignore = "requires the nonce-owned SQL Server fixture with native IsFullTextInstalled=1"]
@@ -57,7 +57,7 @@ async fn verify_live_tables_wire_round_trip(fixture: &Fixture<'_>) -> Result<()>
     let indexed_name = fixture.indexed_table();
     let mut captures = OwnedCaptures::new(fixture.population_provider())?;
     let captured = captures
-        .capture(CollectionSelection::plain_snapshot(SnapshotDataset::Tables), &CollectionCancellation::default())
+        .capture(CollectionSelection::plain_snapshot(SnapshotDataset::Tables), &CancellationToken::new())
         .boxed_local()
         .await?;
     assert_eq!(captured.manifest.status, CollectionStatus::Complete);
@@ -103,7 +103,7 @@ async fn capture(fixture: &mut Fixture<'_>) -> Result<Box<(OwnedCaptures, Captur
     let original = captures
         .capture(
             culprit_core::facts::mssql::full_text_populations_selection(Box::new(target.clone())),
-            &CollectionCancellation::default(),
+            &CancellationToken::new(),
         )
         .boxed_local()
         .await?;

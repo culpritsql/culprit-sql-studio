@@ -32,9 +32,9 @@ use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, CollectionBudget,
     CollectionStatus, CollectionSubject, activity::ActivityCounters, collector_fleet::ActivityPolicy,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 struct Factory(PostgresBinding);
 #[async_trait::async_trait]
@@ -56,7 +56,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
 async fn owned_batched_commits_materially_reduce_same_reset_shared_wal_sync_work_through_canonical_gold() {
     let mut fixture = Box::pin(CommitPipelineFixture::open()).await;
     let spec = fixture.specification.copy_with_credentials();
-    let cancellation = CollectionCancellation::default();
+    let cancellation = CancellationToken::new();
     let provider = PostgresBinding::new(&spec).unwrap();
     let discovery =
         ResourceDiscoveryRequest { kind: SharedResourceKind::Instance, budget: CollectionBudget::default() };
@@ -202,7 +202,7 @@ async fn capture_shared(
     spec: &culprit_protocol::connection::ConnectionSpec,
     captures: &mut OwnedCaptures,
     request: CollectionRequest,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
 ) -> Box<Captured> {
     let captured = Box::new(
         Box::pin(captures.capture("owned-commit-pipeline", request, cancellation, move |_| {

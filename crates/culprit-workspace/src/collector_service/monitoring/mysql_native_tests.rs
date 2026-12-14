@@ -109,7 +109,7 @@ fn configured(
 }
 async fn step(
     runner: &mut FleetRunner<'_>,
-    cancellation: &CollectionCancellation,
+    cancellation: &CancellationToken,
     events: &mut Vec<FleetCollectionEvent>,
     completion: Completion,
 ) {
