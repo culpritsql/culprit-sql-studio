@@ -1,6 +1,5 @@
 use super::{
-    ActivityFrameEvidence, ActivityFrameRow, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity, FindingContext,
-    Result, TelemetryRecord, invalid,
+    ActivityFrameRow, DerivedIncidentQuery, DerivedQueryIdentity, FindingContext, Result, TelemetryRecord, invalid,
 };
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::StatementCounterEvidence as _;
@@ -81,22 +80,7 @@ pub fn from_record(
     let record = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
     match &record.row().record {
         TelemetryRecord::Activity(observation) => {
-            let reference = reference_at(original, position)?;
-            let rows = activity_rows(original)?;
-            let frame = ActivityFrameEvidence::new(original.source(), &rows, original.is_read_complete())?;
-            if !frame.has_session_generation_authority(&observation.key.session) {
-                return Ok(None);
-            }
-            Ok(Some(DerivedIncidentQuery {
-                causal_role: None,
-                identity: Some(DerivedQueryIdentity::Activity {
-                    actor: observation.key.clone(),
-                    statement: observation.statement_identity.clone(),
-                }),
-                sql: observation.statement.clone(),
-                caller: DerivedCaller::from_activity(observation, &reference)?,
-                evidence: vec![reference],
-            }))
+            crate::retained_synthesis::activity::recorded(original)?.incident_query(&observation.key)
         }
         TelemetryRecord::Operational(crate::Observation {
             key,
@@ -111,13 +95,7 @@ pub fn from_record(
         })),
         TelemetryRecord::QueryRuntime(_) => {
             let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;
-            Ok(history.incident_statement(position)?.map(|statement| DerivedIncidentQuery {
-                causal_role: None,
-                identity: Some(DerivedQueryIdentity::QueryHistory { query: statement.query, plan: statement.plan }),
-                sql: statement.sql,
-                caller: None,
-                evidence: statement.evidence,
-            }))
+            history.incident_query(position)
         }
         _ => Ok(None),
     }

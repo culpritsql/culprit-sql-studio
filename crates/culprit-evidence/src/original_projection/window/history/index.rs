@@ -19,14 +19,14 @@ use culprit_model::{
     derived_diagnosis::{CollectedQueryInput, CollectedQueryPopulation},
     error_detail::DeliveryProblem,
     finding::QueryRef,
-    identity::{DatabaseIdentity, NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
+    identity::{DatabaseIdentity, NativeIdentity},
     locate_error,
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences, WaitMeasurement},
 };
 use culprit_protocol::{
-    CollectionTarget, DiagnosticEvidenceRef,
-    derived_diagnosis::DerivedQuery,
+    CollectionTarget,
+    derived_diagnosis::{DerivedIncidentQuery, DerivedQuery, DerivedQueryIdentity},
     query_definitions::{DefinitionSource, PlanDefinition, QueryDefinition, StatementReferencesExt},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -132,15 +132,6 @@ impl<'a, D: HistoryDomain> HistoryInput<'a, D> {
     }
 }
 
-/// Only the runtime owns the measured identities. A selected definition may
-/// additionally supply its statement, accompanied by that exact row's receipt.
-pub struct IncidentStatement {
-    pub query: NativeQueryIdentity,
-    pub plan: Option<NativePlanIdentity>,
-    pub sql: DefinitionPayload,
-    pub evidence: Vec<DiagnosticEvidenceRef>,
-}
-
 pub struct QueryHistory<'a, D: HistoryDomain> {
     input: HistoryInput<'a, D>,
     populations: PopulationIndex<'a, <D as EvidenceDomain>::Row, D::Pages>,
@@ -191,7 +182,12 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
         Ok(BoundDefinitions { query, plan: plan.map(Plan::from) })
     }
 
-    pub fn incident_statement(&self, position: usize) -> Result<Option<IncidentStatement>> {
+    /// Only the runtime owns the measured identities. A selected definition may
+    /// additionally supply its statement, accompanied by that exact row's receipt.
+    pub fn incident_query<Session, Cached>(
+        &self,
+        position: usize,
+    ) -> Result<Option<DerivedIncidentQuery<Session, Cached>>> {
         let row = self.original().records().get(position).ok_or_else(|| locate_error!(invalid()))?;
         let Some(HistoryRow::Runtime(runtime)) = D::history_row(&row.row().record) else {
             return Err(locate_error!(invalid()));
@@ -206,7 +202,13 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
             }
             None => DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         };
-        Ok(Some(IncidentStatement { query, plan: references.plan_identity(), sql, evidence }))
+        Ok(Some(DerivedIncidentQuery {
+            causal_role: None,
+            identity: Some(DerivedQueryIdentity::QueryHistory { query, plan: references.plan_identity() }),
+            sql,
+            caller: None,
+            evidence,
+        }))
     }
 
     pub fn finding(
