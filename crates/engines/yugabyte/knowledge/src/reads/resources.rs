@@ -19,7 +19,7 @@ pub(super) async fn collect(
     session: &mut impl NoticeRead,
     coverage: &mut Coverage,
 ) -> Option<NodeResources> {
-    let result = driver.within(culprit_model::limits::OBSERVE_TIMEOUT, read_from(session, MAX_NODES)).await;
+    let result = driver.observe_substep(read_from(session, MAX_NODES)).await;
     let data = coverage.read(&DocdbRead::NodeResources.source(), result)?;
     coverage.completed(&DocdbRead::NodeResources.source(), data.nodes.len());
     if data.partial {

@@ -5,7 +5,7 @@ use culprit_postgres_knowledge::{backend_activity::LiveSessions, family::session
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 
 pub(crate) async fn live(connector: &Connector, environment: Environment) -> Result<LiveSessions> {
-    let budget = sessions::live_budget();
+    let budget = crate::execution::live_sessions_budget();
     let mut reader = ReadSession::new(connector.clone(), budget.clone());
     let result =
         sessions::live(&mut reader, &connector.host, connector.port, connector.owner(), environment, &budget).await;

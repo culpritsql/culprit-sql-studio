@@ -8,7 +8,7 @@ use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_protocol::recipes::RecipeSubject;
 
 use culprit_yugabyte_provider::{
-    YugabyteProvider,
+    YugabyteProvider, native_budget,
     recipes::{REGISTRATIONS, Registration, Route},
 };
 
@@ -59,7 +59,7 @@ fn bind_descriptor(registration: &Registration) -> RecipeDescriptor {
         purpose: registration.purpose,
         selector: selector(registration.route),
         subjects: vec![RecipeSubject::Database],
-        budget: registration.native_budget(),
+        budget: native_budget(registration),
         admission: RecipeAdmission::Unqualified,
     }
 }
@@ -68,7 +68,7 @@ fn accepts(registration: &Registration, request: &CollectionRequest) -> bool {
 }
 fn bounded_request(registration: &Registration, request: &CollectionRequest) -> CollectionRequest {
     let mut request = request.clone();
-    request.budget = request.budget.intersection(&registration.native_budget());
+    request.budget = request.budget.intersection(&native_budget(registration));
     request
 }
 

@@ -176,20 +176,16 @@ pub async fn observe_point<R: QueryRead>(
 const MAX_QUERIES: u32 = 12;
 const MAX_BYTES: u32 = 1024 * 1024;
 
-const STATEMENT_TIMEOUT_MS: u32 = 1000;
-const TOTAL_TIMEOUT_MS: u32 = 5000;
 pub(crate) fn detail_budget(budget: &CollectionBudget) -> usize {
     (budget.total_bytes as usize / 8).min(budget.page_bytes as usize / 4).min(MAX_SQL_POOL)
 }
 
-pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
     budget.max_queries = budget.max_queries.min(MAX_QUERIES);
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_TRANSACTION_METADATA_BACKENDS as u32);
     budget.page_rows = budget.page_rows.min(budget.max_snapshot_rows);
     budget.total_bytes = budget.total_bytes.min(MAX_BYTES);
     budget.page_bytes = budget.page_bytes.min(budget.total_bytes);
-    budget.statement_timeout_ms = budget.statement_timeout_ms.min(STATEMENT_TIMEOUT_MS);
-    budget.total_timeout_ms = budget.total_timeout_ms.min(TOTAL_TIMEOUT_MS);
     budget
 }

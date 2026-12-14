@@ -11,13 +11,6 @@ use culprit_protocol::{
 pub const ACTION_QUERIES: u32 = 7; // Owned setup, two metadata/member bounds, one backend point and one signal.
 const SESSION_OVERHEAD_BYTES: usize = 1024;
 
-pub fn live_budget() -> CollectionBudget {
-    CollectionBudget {
-        total_timeout_ms: culprit_model::limits::OBSERVE_TIMEOUT.as_millis() as u32,
-        ..Default::default()
-    }
-}
-
 pub async fn live(
     reader: &mut impl QueryRead,
     host: &str,

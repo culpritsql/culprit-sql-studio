@@ -3,7 +3,7 @@ use test_support::*;
 #[tokio::test]
 async fn installed_columns_and_exact_native_facts_survive_one_bounded_owner_without_worker_attribution() {
     let mut io = reader();
-    let captured = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
+    let captured = capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.unwrap();
     assert_eq!(io.calls.len(), 6);
     assert_eq!(captured.metadata.run_visibility, TimescaleJobRunVisibility::JobOwners);
     assert_eq!(captured.metadata.successful_runs_logged, Some(false));
@@ -28,7 +28,7 @@ async fn caller_row_limit_retains_original_positions_and_marks_both_truncation_a
     let mut io = reader();
     io.replies[2] = Ok(vec![state(), state()]);
     io.replies.remove(3);
-    let budget = CollectionBudget { max_snapshot_rows: 1, ..bounded_budget(&CollectionBudget::default()) };
+    let budget = CollectionBudget { max_snapshot_rows: 1, ..data_limits(&CollectionBudget::default()) };
     let captured = capture(&mut io, "fixture.invalid", 9, &budget).await.unwrap();
     assert_eq!(captured.observations.len(), 1);
     assert_eq!(captured.sources[0].stopped, Some(CollectionStop::RowLimit));
@@ -42,7 +42,7 @@ async fn errors_stop_all_followup_and_final_catalog_or_native_generation_changes
         let mut io = reader();
         io.replies[2] = Err(failure.error());
         let error =
-            capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap_err();
+            capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), failure);
         assert_eq!(io.calls.len(), 3);
     }
@@ -52,7 +52,7 @@ async fn errors_stop_all_followup_and_final_catalog_or_native_generation_changes
     io.replies[5] = Ok(changed);
     assert_eq!(
         CollectionStop::from_error(
-            &capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap_err()
+            &capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.unwrap_err()
         ),
         CollectionStop::SourceChanged
     );
@@ -60,7 +60,7 @@ async fn errors_stop_all_followup_and_final_catalog_or_native_generation_changes
     io.replies[4] = Ok(vec![crate::reads::progress::test_support::metadata_with("f", "2026-11-15T10:00:00Z")]);
     assert_eq!(
         CollectionStop::from_error(
-            &capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap_err()
+            &capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.unwrap_err()
         ),
         CollectionStop::SourceChanged
     );
@@ -86,7 +86,7 @@ async fn permission_capability_skips_the_denied_view_and_selects_errors_without_
         ("sql_state", None),
     ]);
     io.replies[3] = Ok(vec![row]);
-    let captured = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
+    let captured = capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.unwrap();
     assert_eq!(captured.metadata.run_view, Some(TimescaleJobViewKind::Errors));
     assert!(io.calls[3].contains("timescaledb_information.job_errors r"));
     assert!(!io.calls[3].contains("pg_stat_activity"));
@@ -110,7 +110,7 @@ async fn absent_extension_and_denied_views_never_construct_a_native_data_select(
     io.replies[5] = Ok(absent);
     io.replies.remove(3);
     io.replies.remove(2);
-    let snapshot = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
+    let snapshot = capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.unwrap();
     assert_eq!(io.calls.len(), 4);
     assert!(snapshot.observations.is_empty());
     assert!(snapshot.sources.iter().all(|source| source.state == culprit_model::SourceState::NotApplicable));
@@ -124,7 +124,7 @@ async fn absent_extension_and_denied_views_never_construct_a_native_data_select(
     io.replies[5] = Ok(denied);
     io.replies.remove(3);
     io.replies.remove(2);
-    let snapshot = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
+    let snapshot = capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.unwrap();
     assert_eq!(io.calls.len(), 4);
     assert!(snapshot.sources.iter().all(|source| source.state == culprit_model::SourceState::Unavailable));
 }
@@ -154,7 +154,7 @@ async fn optional_columns_are_projected_as_unknown_and_malformed_required_native
     io.replies[1] = Ok(fields.clone());
     io.replies[5] = Ok(fields);
     io.replies.remove(2);
-    let snapshot = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
+    let snapshot = capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.unwrap();
     assert_eq!(
         snapshot.metadata.view(TimescaleJobViewKind::Jobs).unwrap().state,
         TimescaleJobViewState::UnsupportedColumns
@@ -181,14 +181,14 @@ async fn only_the_verified_interface_strengthens_reported_procedure_label_proven
             .chain([("native_run_id".into(), None), ("succeeded".into(), None)]),
     );
     io.replies[3] = Ok(vec![row]);
-    let captured = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
+    let captured = capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.unwrap();
     let TimescaleJobPoint::Run(point) = captured.observations[1].scheduler_point().unwrap().2 else { panic!() };
     assert_eq!(point.procedure.as_ref().unwrap().origin, TimescaleJobProcedureOrigin::Stored);
     let mut io = reader();
     let unknown = catalog().iter().map(|row| replace(row, "extension_version", Some("2.99.0"))).collect::<Vec<_>>();
     io.replies[1] = Ok(unknown.clone());
     io.replies[5] = Ok(unknown);
-    let captured = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
+    let captured = capture(&mut io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await.unwrap();
     let TimescaleJobPoint::Run(point) = captured.observations[1].scheduler_point().unwrap().2 else { panic!() };
     assert_eq!(point.procedure.as_ref().unwrap().origin, TimescaleJobProcedureOrigin::Unknown);
 }

@@ -11,13 +11,11 @@ use crate::{activity::local, family::activity_point::BackendPoint};
 
 const MAX_BASELINE_ROWS: u32 = 500;
 const MAX_BASELINE_QUERIES: u32 = 8; // Three metadata reads at either bound, one local frame and owned setup.
-pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BASELINE_ROWS);
     budget.page_rows = budget.page_rows.min(MAX_BASELINE_ROWS);
     budget.max_queries = budget.max_queries.min(MAX_BASELINE_QUERIES);
-    budget.statement_timeout_ms = budget.statement_timeout_ms.min(1_000);
-    budget.total_timeout_ms = budget.total_timeout_ms.min(5_000);
     budget
 }
 pub async fn capture<R: NoticeRead>(
