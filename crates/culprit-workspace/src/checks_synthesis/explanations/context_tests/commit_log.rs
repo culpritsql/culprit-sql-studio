@@ -260,6 +260,42 @@ async fn postgres_wal_points_keep_zero_unknown_reset_and_mysql_totals_do_not_inv
 }
 
 #[tokio::test]
+async fn commit_context_requires_each_selected_stream_and_its_declared_native_population() {
+    use culprit_core::analysis::commit_pipeline::explain_in;
+    use culprit_core::evidence::NativeProjection;
+
+    let captures = captures(Case::Exact, 1_184_800).await;
+    let originals = captures.iter().map(|capture| capture.verified_original().unwrap()).collect::<Vec<_>>();
+    let reference = originals[0].reference(0).unwrap();
+    let owner = crate::fixture_admission::fixture_engine(originals[0].source().target.engine());
+    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
+    let interpret = |originals: &[NativeProjection<'_>]| {
+        let borrowed = originals.iter().collect::<Vec<_>>();
+        let inputs = super::super::commit_pipeline::inputs(&borrowed, originals[0].original())?;
+        explain_in(&inputs, &reference, access)
+    };
+    let report = interpret(&originals).unwrap();
+    assert!(report.stage.is_some());
+    assert_eq!(transaction_count(&report), 1);
+
+    // Every payload and receipt is intact. Only the authenticated stream declaration is contradicted.
+    let mut accepted = Vec::new();
+    for index in 0..originals.len() {
+        let mut changed = originals.clone();
+        let [(_, count)] = changed[index].streams.as_mut_slice() else { panic!() };
+        *count += 1;
+        if interpret(&changed).is_ok() {
+            accepted.push((index, "count"));
+        }
+        changed[index].streams.clear();
+        if interpret(&changed).is_ok() {
+            accepted.push((index, "missing"));
+        }
+    }
+    assert!(accepted.is_empty(), "accepted invalid commit stream declarations {accepted:?}");
+}
+
+#[tokio::test]
 async fn commit_wait_authority_requires_the_exact_primary_receipt_and_complete_activity_frame() {
     use culprit_core::analysis::commit_pipeline::explain_in;
     let captures = captures(Case::Exact, 1_184_500).await;
