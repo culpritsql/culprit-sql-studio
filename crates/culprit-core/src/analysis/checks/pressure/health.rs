@@ -330,6 +330,36 @@ mod tests {
     }
 
     #[test]
+    fn only_the_registered_tier_reader_can_grade_a_series_of_percentage_samples() {
+        let series = azure(|_| 100.0);
+        let roster = culprit_portable_roster::builtin_roster();
+        for owner in roster.engines() {
+            if owner.id() == culprit_portable_roster::engine_ids::MSSQL {
+                continue;
+            }
+            let mut snapshot = crate::analysis::waits::snapshot_with(owner.id());
+            snapshot.taken_at.clone_from(&series.taken_at);
+            snapshot.options.clone_from(&series.options);
+            snapshot.resources.clone_from(&series.resources);
+            snapshot.pressure = None;
+            grade_on_evidence(&mut snapshot);
+            assert!(snapshot.pressure.is_none(), "{:?} cannot apply the SQL Server timer", owner.id());
+            assert_eq!(snapshot.resources.len(), series.resources.len());
+        }
+    }
+
+    #[test]
+    fn invalid_edge_percentages_cannot_claim_coverage_of_the_selected_window() {
+        let mut snapshot = azure(|i| if !(5..235).contains(&i) { 101.0 } else { 99.0 });
+        grade_on_evidence(&mut snapshot);
+        let cpu =
+            snapshot.pressure.as_ref().unwrap().signal(&culprit_model::MetricKey::from_static("cpu-use")).unwrap();
+        assert_eq!(cpu.value, 99.0);
+        assert_eq!(cpu.status, SignalStatus::Bad);
+        assert_eq!(cpu.scope, SignalScope::LastHour);
+    }
+
+    #[test]
     fn an_idle_database_uses_measured_cpu_and_cannot_be_alarmed_by_its_wait_ratio() {
         let mut s = azure(|_| 2.47);
         s.pressure.as_mut().unwrap().signals = vec![
