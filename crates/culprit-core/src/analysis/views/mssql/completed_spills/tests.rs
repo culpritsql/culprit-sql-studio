@@ -286,8 +286,8 @@ fn the_native_cache_and_spill_report_cannot_discard_a_second_sample_identity_clo
     coverage.observations[0].coverage = Some(input.sources[0].clone());
     let mut clock = native.clone();
     clock.observations[0].window = Some(culprit_model::ObservationWindow {
-        observed_from: "2020-01-02T00:00:00Z".into(),
-        observed_until: "2020-01-02T00:01:00Z".into(),
+        observed_from: culprit_model::UtcInstant::parse("2020-01-02T00:00:00Z").unwrap(),
+        observed_until: culprit_model::UtcInstant::parse("2020-01-02T00:01:00Z").unwrap(),
     });
     for read in [identity, coverage, clock] {
         assert!(export(read.observations[0].clone()).is_err());
