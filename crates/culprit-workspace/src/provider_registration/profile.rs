@@ -67,6 +67,35 @@ mod tests {
         assert_eq!(profiled.require_ordinary().unwrap_err().code, culprit_model::error::ErrorCode::Unsupported);
     }
 
+    #[test]
+    fn formatting_an_admission_cannot_poll_or_retire_its_shared_approval() {
+        let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
+        let request = fixture.request();
+        let context = fixture.source.activity_read_context().unwrap();
+        let active = Arc::new(AtomicBool::new(false));
+        let polled = Arc::new(AtomicBool::new(false));
+        let admission = baseline_profile_expectation(&request, &context, {
+            let active = active.clone();
+            let polled = polled.clone();
+            move || {
+                polled.store(true, Ordering::Release);
+                active.load(Ordering::Acquire)
+            }
+        });
+        let cloned = admission.clone();
+        let diagnostic = format!("{admission:?}");
+        assert!(!diagnostic.contains(admission.route_revision()));
+        assert!(!polled.load(Ordering::Acquire));
+
+        active.store(true, Ordering::Release);
+        assert!(cloned.approval_is_active());
+        assert!(polled.load(Ordering::Acquire));
+        active.store(false, Ordering::Release);
+        assert!(!admission.approval_is_active());
+        active.store(true, Ordering::Release);
+        assert!(!cloned.approval_is_active());
+    }
+
     #[tokio::test]
     async fn retirement_observed_by_the_outer_gate_cannot_be_healed_before_the_native_guard_or_close() {
         let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Unconfirmed);
