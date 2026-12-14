@@ -391,6 +391,58 @@ fn the_generic_carrier_preserves_other_operational_snapshot_domains_without_gran
 }
 
 #[test]
+fn an_unrelated_sample_cannot_borrow_a_native_snapshot_source_or_dataset() {
+    use culprit_model::resources::SequenceCapacity;
+    use culprit_mssql::catalog::capture::INDEX_OPERATIONS_SOURCE;
+    use culprit_mssql::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE;
+    use culprit_protocol::captured_snapshot::CapturedPopulation;
+
+    let database = hyperscale_log_components::component_read();
+    let shared = read();
+    let roster = culprit_portable_roster::builtin_roster();
+    let original = &database.observations[0];
+    for (dataset, source, owner) in [
+        (MssqlDataset::HyperscaleLogComponents, HYPERSCALE_LOG_COMPONENTS_SOURCE, &database),
+        (MssqlDataset::QueryCompilation, crate::source_id::QUERY_COMPILATION, &database),
+        (MssqlDataset::PlanCacheSummary, crate::source_id::PLAN_CACHE_USE, &database),
+        (MssqlDataset::MissingIndexes, crate::source_id::MISSING_INDEXES, &database),
+        (MssqlDataset::IndexOperations, INDEX_OPERATIONS_SOURCE, &database),
+        (MssqlDataset::MemoryFailures, crate::source_id::MEMORY_FAILURES, &shared),
+    ] {
+        let mut description = owner.description.clone();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut description.observation else { panic!() };
+        snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(dataset));
+        snapshot.records = 1;
+        snapshot.sources = vec![StateSourceCoverage::observed(source.into(), 1, false)];
+        description.source = source.into();
+        description.validate_population([], false).unwrap();
+        let unrelated = crate::Observation::sample(
+            source,
+            original.key.clone(),
+            crate::ObservationBody::Sequence(SequenceCapacity {
+                name: "order_no".into(),
+                table: None,
+                current: "5".into(),
+                increment: "1".into(),
+                minimum: "1".into(),
+                maximum: "100".into(),
+                cycles: false,
+                allocated: true,
+            }),
+        );
+        assert!(unrelated.is_valid());
+        assert!(description.validate_population([&unrelated], true).is_err(), "{dataset:?} admitted a sequence");
+        let record = TelemetryRecord::Operational(unrelated);
+        let engine = crate::test_support::engine(&roster, &description.target.engine());
+        assert!(
+            ExportedRecord::new_in(&description, &owner.origin.capture.capture, record.clone(), engine).is_err(),
+            "{dataset:?}"
+        );
+        assert!(record.validate_retained_native_row(&description).is_err(), "{dataset:?}");
+    }
+}
+
+#[test]
 fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_counters() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: crate::SnapshotDraft =
