@@ -1,13 +1,14 @@
 //! A saved incident binds each query and caller to native evidence. Engine-specific
 //! cache identity and session metadata are supplied only by the registered host.
-use super::validation::{valid_history_statement, valid_prose, valid_receipts, valid_sql_payload};
+mod causal;
+use super::validation::{valid_history_statement, valid_receipts, valid_sql_payload};
 use crate::{
     ActivityWaitOwner, DiagnosticEvidenceRef, NativeRecordIdentity,
     activity::{ActivityLock, ActivitySessionContext, NativeSessionDetails, RequestPoint},
 };
 use culprit_model::{
     ActivityKey, Result,
-    derived_diagnosis::{DerivedCausalRole, DerivedCausalRoleKind},
+    derived_diagnosis::DerivedCausalRole,
     error_detail::DeliveryProblem,
     identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceKind},
     plan::{ActivityClient, DefinitionPayload},
@@ -198,40 +199,5 @@ impl<Session, Cached: CachedStatementEvidence> DerivedIncidentQuery<Session, Cac
             *database = None;
         }
         identity
-    }
-
-    fn valid_causal_role(&self) -> bool {
-        let Some(role) = &self.causal_role else { return true };
-        if !valid_prose(role.explanation.text()) {
-            return false;
-        }
-        match (&role.kind, &self.identity) {
-            // This role owns the current pending request, unlike the SQL which acquired an existing lock.
-            (
-                DerivedCausalRoleKind::NativePendingRelationLockGatekeeper,
-                Some(DerivedQueryIdentity::Activity { actor, statement }),
-            ) => {
-                actor.request.is_some()
-                    && (!self.sql.is_available() || statement.is_some())
-                    && self
-                        .evidence
-                        .iter()
-                        .any(|reference| reference.native_key == NativeRecordIdentity::Activity(actor.clone()))
-            }
-            (
-                DerivedCausalRoleKind::NativeBlockingOwner | DerivedCausalRoleKind::NativeGrantedRelationLockHolder,
-                Some(DerivedQueryIdentity::NativeWaitOwner(owner)),
-            ) => !self.sql.is_available() && owner.has_causal_identity(),
-            (
-                DerivedCausalRoleKind::NativeReportedTaskHolder
-                | DerivedCausalRoleKind::AdmissionReservationContributor,
-                Some(DerivedQueryIdentity::Activity { actor, statement: None }),
-            ) => !self.sql.is_available() && actor.request.is_some(),
-            (
-                DerivedCausalRoleKind::AssignedWorkerContributor,
-                Some(DerivedQueryIdentity::SharedActivity { actor, statement: None, .. }),
-            ) => !self.sql.is_available() && actor.request.is_some(),
-            _ => false,
-        }
     }
 }
