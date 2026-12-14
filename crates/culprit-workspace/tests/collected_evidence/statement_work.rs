@@ -72,7 +72,8 @@ async fn authenticated_statement_work_reuses_pure_explanations_and_keeps_native_
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
         let owner = roster.require(&id).unwrap();
         let snapshot =
-            StatementCounterSnapshot::from_source(&source, observations(&rows).into_iter().cloned().collect()).unwrap();
+            SourceObservation::statement_counter_snapshot(&source, observations(&rows).into_iter().cloned().collect())
+                .unwrap();
         let expected =
             culprit_core::analysis::statement_work::explain_in(&snapshot, true, EngineAccess::admitted(owner)).unwrap();
         let fixture = Fixture::new(source.clone(), rows.clone()).await;

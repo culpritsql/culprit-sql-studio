@@ -9,6 +9,7 @@
 #[cfg(test)]
 export_bindings!(Observation, ObservationBody, DeclaredSample,);
 
+use culprit_protocol::StatementObservation;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -63,6 +64,13 @@ pub struct Observation {
     #[ts(optional)]
     pub coverage: Option<SourceOutcome>,
     pub body: ObservationBody,
+}
+
+impl StatementObservation for Observation {
+    fn statement_point(&self) -> Option<culprit_protocol::StatementPoint<'_>> {
+        let ObservationBody::StatementCounters(sample) = &self.body else { return None };
+        culprit_protocol::StatementPoint::bind(self.observed_sample(), sample)
+    }
 }
 
 impl Observation {
@@ -195,11 +203,6 @@ impl Observation {
             identity: self.identity.as_ref(),
             window: self.window.as_ref(),
         }
-    }
-
-    pub(crate) fn statement_point(&self) -> Option<culprit_protocol::StatementPoint<'_>> {
-        let ObservationBody::StatementCounters(sample) = &self.body else { return None };
-        culprit_protocol::StatementPoint::bind(self.observed_sample(), sample)
     }
 
     pub fn is_valid_sample(&self) -> bool {

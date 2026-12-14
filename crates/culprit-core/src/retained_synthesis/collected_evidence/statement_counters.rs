@@ -28,8 +28,8 @@ impl StatementRecord for TelemetryRecord {
         records: &[OriginalProjectionRecord<'a, ExportedRecord>],
         read_complete: bool,
     ) -> Result<StatementCounterRead<'a>> {
-        let points = records.iter().map(|row| row.row().record.operational()?.statement_point());
-        StatementCounterSnapshot::retained_read(source, points, read_complete)
+        let observations = records.iter().map(|row| row.row().record.operational());
+        SourceObservation::statement_counter_read(source, observations, read_complete)
     }
 
     fn statement_definition(&self) -> Option<&QueryDefinition> {

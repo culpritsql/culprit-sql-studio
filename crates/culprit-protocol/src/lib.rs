@@ -3,7 +3,7 @@
 mod statement_counters;
 pub use statement_counters::{
     StatementContribution, StatementCounter, StatementCounterRead, StatementCounterRow, StatementCounterSample,
-    StatementDistribution, StatementPoint, StatementQueryMetrics,
+    StatementCounterSnapshot, StatementDistribution, StatementObservation, StatementPoint, StatementQueryMetrics,
 };
 mod sample_history;
 pub use sample_history::{SampleHistoryDescription, SampleHistoryHeader};

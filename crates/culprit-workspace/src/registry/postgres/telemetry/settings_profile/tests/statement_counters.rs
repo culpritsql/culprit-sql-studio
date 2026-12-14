@@ -160,7 +160,8 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
             let TelemetryRecord::Operational(observation) = replayed.record else { panic!() };
             observations.push(observation);
         }
-        let counters = StatementCounterSnapshot::from_source(&completed, observations).unwrap();
+        let counters =
+            culprit_core::telemetry::SourceObservation::statement_counter_snapshot(&completed, observations).unwrap();
         assert!(counters.is_valid());
         assert_eq!(counters.context.as_deref(), Some(native));
     }
