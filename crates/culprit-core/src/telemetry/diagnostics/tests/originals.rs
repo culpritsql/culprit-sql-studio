@@ -150,6 +150,45 @@ fn a_job_failure_cannot_borrow_a_different_run_from_the_same_history() {
 }
 
 #[test]
+fn a_lost_replication_slot_cannot_borrow_the_receipt_of_a_different_slot() {
+    let source = culprit_postgres_knowledge::replication::slot_source();
+    let matches = |name| {
+        accepts_native_row(
+            ProviderIncident::Replication {
+                problem: ReplicationIncident::SlotLost { slot: "ledger".into(), reason: None },
+            },
+            NativeRecordIdentity::Replication {
+                source: source.into(),
+                key: NativeIdentity::new(source).qualified("native_id", name).key().unwrap(),
+            },
+        )
+    };
+    assert!(matches("ledger"));
+    assert!(!matches("archive"));
+}
+
+#[test]
+fn a_stopped_default_channel_cannot_borrow_another_replication_channel_receipt() {
+    let matches = |name: &str| {
+        accepts_native_row(
+            ProviderIncident::Replication {
+                problem: ReplicationIncident::ChannelStopped {
+                    channel: "".into(),
+                    receiver: Some(1236),
+                    applier: None,
+                },
+            },
+            NativeRecordIdentity::Replication {
+                source: culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE.into(),
+                key: NativeIdentity::new(serde_json::to_string(name).unwrap()).key().unwrap(),
+            },
+        )
+    };
+    assert!(matches(""));
+    assert!(!matches("eu-west"));
+}
+
+#[test]
 fn suspended_movement_requires_its_exact_group_database_and_replica() {
     let group = "aa100000-0000-0000-0000-000000000001";
     let database = "bb200000-0000-0000-0000-000000000002";

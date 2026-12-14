@@ -4,8 +4,7 @@ use culprit_mssql::operations::transactions::MssqlCleanupHorizon;
 use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
 use culprit_postgres_knowledge::retention::{RetentionCoverage, RetentionObservation};
 
-use crate::{Observation, ObservationBody, facts::EngineFact};
-use culprit_checks::views::current_request_work::entry;
+use crate::{Observation, ObservationBody};
 use culprit_model::{Error, Result, locate_error, t};
 
 pub(crate) enum CleanupObservation<'a> {
@@ -56,14 +55,8 @@ impl Observation {
         if !self.is_valid() {
             return Err(invalid());
         }
-        // Reuse the key that is_valid just verified against this native point.
-        match self.body.engine_fact().ok_or_else(invalid)? {
-            EngineFact::Mssql(fact) => entry(context, fact.current_request_work().ok_or_else(invalid)?, &self.key),
-            EngineFact::Postgres(fact) => entry(context, fact.current_request_work().ok_or_else(invalid)?, &self.key),
-            EngineFact::Mysql(fact) => entry(context, fact.statement_event_work().ok_or_else(invalid)?, &self.key),
-            EngineFact::Clickhouse(fact) => entry(context, fact.current_request_work().ok_or_else(invalid)?, &self.key),
-            EngineFact::Yugabyte(_) | EngineFact::Sqlite(_) => Err(invalid()),
-        }
+        // Preserve the key verified against the native point by is_valid.
+        self.body.engine_fact().ok_or_else(invalid)?.request_work_entry(context, &self.key)
     }
 
     pub(crate) fn maintenance_progress_entry(
