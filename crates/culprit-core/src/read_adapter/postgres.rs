@@ -20,7 +20,7 @@ impl<
             Settings = PostgresSettingsContext,
             Work = ClientReadMetrics,
         >,
-> PageBinding<R> for PostgresPageBinding
+> PageBinding<BuiltinCaptureFiles, R> for PostgresPageBinding
 {
     fn description(&self, header: &PageHeader) -> Result<CollectionDescription> {
         let snapshot = header.snapshot();

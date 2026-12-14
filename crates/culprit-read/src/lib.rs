@@ -22,6 +22,8 @@ pub use paged_capture::NativePagedCapture;
 mod profile;
 pub mod provider_observation;
 mod session;
+mod snapshot;
+pub use snapshot::{PageBinding, SnapshotDomain, SnapshotSource};
 mod snapshot_pages;
 pub use snapshot_pages::SnapshotPages;
 mod statement_accounting;

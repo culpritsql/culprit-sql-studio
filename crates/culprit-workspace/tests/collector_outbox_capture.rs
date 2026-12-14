@@ -80,7 +80,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ScriptFacto
 }
 struct ScriptBinding;
 
-impl PageBinding<Reader> for ScriptBinding {
+impl PageBinding<BuiltinCaptureFiles, Reader> for ScriptBinding {
     fn description(&self, header: &CollectionDescription) -> Result<CollectionDescription> {
         Ok(header.clone())
     }

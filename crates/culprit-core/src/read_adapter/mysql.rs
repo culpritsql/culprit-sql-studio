@@ -6,9 +6,9 @@ use crate::{
     Observation,
     facts::{EngineFact, MysqlFact},
     telemetry::{
-        ActivityRequestFocus, CollectionDescription, CollectionRequest, ObjectDefinitionFact, ObjectDefinitionRecord,
-        SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, bind_event_acquisition,
-        bind_mariadb_thread_group,
+        ActivityRequestFocus, BuiltinCaptureFiles, CollectionDescription, CollectionRequest, ObjectDefinitionFact,
+        ObjectDefinitionRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+        bind_event_acquisition, bind_mariadb_thread_group,
     },
 };
 use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
@@ -138,7 +138,7 @@ pub fn bind_mysql_instance(
 
 pub struct MysqlPageBinding;
 
-impl<R> super::PageBinding<R> for MysqlPageBinding
+impl<R> super::PageBinding<BuiltinCaptureFiles, R> for MysqlPageBinding
 where
     R: NativePagedCapture<
             Header = MysqlPagedHeader,

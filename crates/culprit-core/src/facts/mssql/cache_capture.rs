@@ -53,7 +53,7 @@ impl CacheBinding {
         SnapshotSource::new(native, self, request)
     }
 }
-impl<R> PageBinding<R> for CacheBinding
+impl<R> PageBinding<BuiltinCaptureFiles, R> for CacheBinding
 where
     R: NativePagedCapture<Header = CacheHeader, Row = CacheRow, Settings = Infallible, Work = SourceReadMetrics>,
 {

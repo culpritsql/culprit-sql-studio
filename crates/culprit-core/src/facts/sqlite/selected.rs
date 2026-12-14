@@ -2,7 +2,8 @@
 use crate::{
     Observation, ObservationBody,
     telemetry::{
-        CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SourceObservation, TelemetryRecord,
+        BuiltinCaptureFiles, CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SourceObservation,
+        TelemetryRecord,
     },
 };
 use culprit_model::{MeasurementScope, error::Result, error_detail::CollectionStop};
@@ -14,7 +15,7 @@ use culprit_sqlite_knowledge::{
 /// A file snapshot has one source. The selected native declaration supplies its name and dataset together.
 pub struct SelectedPageBinding;
 
-impl<R> crate::read_adapter::PageBinding<R> for SelectedPageBinding
+impl<R> crate::read_adapter::PageBinding<BuiltinCaptureFiles, R> for SelectedPageBinding
 where
     R: culprit_read::NativePagedCapture<
             Header = selected::SelectedHeader,
