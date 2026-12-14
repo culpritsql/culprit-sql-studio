@@ -44,7 +44,6 @@ ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts I
 IncidentEvidenceRelationship.ts
 IncidentReadGap.ts IncidentReadReport.ts
 IndexFilterFacts.ts IndexNote.ts IndexStat.ts
-IndexUsageScope.ts
 JobEntry.ts JobEntryKind.ts
 JobExecutionDiagnostics.ts JobExecutionIdentity.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
