@@ -967,11 +967,9 @@
         "observed runtime groups do not establish complete membership",
         "index availability and maintenance follow the engine",
         "CTE writes named for their base table",
-        "plans captured before a column changed type",
-        "MySQL's possible keys named with their columns",
-        "plan operators marked with their index's kind",
+        "plans checked against captured column types and indexes",
         "health counters graded only on the evidence",
-        "MariaDB's lock time unknown where it counts the whole run",
+        "lock time marked unknown when it covers the entire execution",
         "a scan's filter judged by what its runs measured"
       ],
       "refine": [
@@ -1641,7 +1639,7 @@
         "table": "ticket_events"
       }
     ],
-    "format": 72,
+    "format": 73,
     "histograms": null,
     "id": "20261011T121512.204Z",
     "identity": {

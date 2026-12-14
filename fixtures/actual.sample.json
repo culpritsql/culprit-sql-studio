@@ -291,8 +291,7 @@
      "insights": [
       {
        "nodes": [
-        4,
-        2
+        4
        ],
        "rule": "key-lookups",
        "share": 0.996

@@ -1245,6 +1245,13 @@
       "confidence": "high",
       "facts": {
         "bloat": null,
+        "catalog_refs": [
+          {
+            "kind": "table",
+            "schema": "shop",
+            "table": "order_items"
+          }
+        ],
         "explains_elapsed_time": "direct",
         "focuses_plan_view": true,
         "histogram_columns": [],
@@ -1569,6 +1576,13 @@
       "confidence": "high",
       "facts": {
         "bloat": null,
+        "catalog_refs": [
+          {
+            "kind": "table",
+            "schema": "shop",
+            "table": "orders"
+          }
+        ],
         "explains_elapsed_time": "direct",
         "focuses_plan_view": true,
         "histogram_columns": [],
@@ -2288,6 +2302,14 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "catalog_refs": [
+          {
+            "index": "ix_support_tickets_priority",
+            "kind": "index",
+            "schema": "shop",
+            "table": "support_tickets"
+          }
+        ],
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -2547,7 +2569,6 @@
           "bytes": 242946788.0,
           "per_row": 8098.226266666667
         },
-        "nothing_to_check": "gone",
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "log-volume"
@@ -2555,7 +2576,7 @@
       "fix": {
         "cost": null,
         "sql": null,
-        "summary": "Nothing to change: archive.wide isn't in the database's catalog any more, so it was dropped or renamed since these statements ran. If the application now uses other tables, scan those before making a change."
+        "summary": "Log this heavy usually means wide rows rewritten whole, many indexes updated, or one transaction per row. Batch writes into transactions of about a thousand rows, and update only the columns that change."
       },
       "id": "log-volume:255",
       "impact": {
@@ -2605,7 +2626,8 @@
       "title": "An update of wide writes 7.9 KB of transaction log per row it changes",
       "verification_basis": "rescan",
       "verify": [
-        "Nothing to check: the tables are gone. If these statements return against replacement tables, scan those to see what needs a change."
+        "Re-scan later: if it hasn't run again, there is nothing to do.",
+        "Re-scan: its share of the transaction log and the bytes per row should drop."
       ]
     }
   ],
@@ -2724,11 +2746,9 @@
         "observed runtime groups do not establish complete membership",
         "index availability and maintenance follow the engine",
         "CTE writes named for their base table",
-        "plans captured before a column changed type",
-        "MySQL's possible keys named with their columns",
-        "plan operators marked with their index's kind",
+        "plans checked against captured column types and indexes",
         "health counters graded only on the evidence",
-        "MariaDB's lock time unknown where it counts the whole run",
+        "lock time marked unknown when it covers the entire execution",
         "a scan's filter judged by what its runs measured"
       ],
       "refine": [
@@ -3074,22 +3094,6 @@
       ],
       "rule": "ran-once",
       "tables": []
-    },
-    {
-      "finding": "log-volume:255",
-      "outcome": {
-        "basis": "tables-absent",
-        "kind": "historical",
-        "last_seen": "2026-10-11T15:55:31Z",
-        "quiet_seconds": null
-      },
-      "queries": [
-        "255"
-      ],
-      "rule": "tables-absent",
-      "tables": [
-        "archive.wide"
-      ]
     },
     {
       "finding": "missing-index:shop.order_items(order_id)",
@@ -3914,7 +3918,7 @@
         "table": "ticket_events"
       }
     ],
-    "format": 72,
+    "format": 73,
     "histograms": null,
     "id": "20261011T121347.162Z",
     "identity": {

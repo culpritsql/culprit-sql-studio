@@ -589,11 +589,9 @@
         "observed runtime groups do not establish complete membership",
         "index availability and maintenance follow the engine",
         "CTE writes named for their base table",
-        "plans captured before a column changed type",
-        "MySQL's possible keys named with their columns",
-        "plan operators marked with their index's kind",
+        "plans checked against captured column types and indexes",
         "health counters graded only on the evidence",
-        "MariaDB's lock time unknown where it counts the whole run",
+        "lock time marked unknown when it covers the entire execution",
         "a scan's filter judged by what its runs measured"
       ],
       "refine": [
@@ -639,7 +637,7 @@
       ],
       "rule": "foreign-key-carries-automatic-index",
       "tables": [
-        "orders"
+        "main.orders"
       ]
     },
     {
@@ -922,7 +920,7 @@
         "table": "orders"
       }
     ],
-    "format": 72,
+    "format": 73,
     "histograms": null,
     "id": "20261016T210115.862Z",
     "identity": {
@@ -1904,7 +1902,7 @@
                   "area": "index",
                   "detail": "No index on orders fits this join, so SQLite builds one on customer_id for each run and throws it away.",
                   "fix": "Create that index once, so the work happens one time instead of on every run.",
-                  "fix_sql": "CREATE INDEX IF NOT EXISTS \"ix_orders_customer_id\"\n    ON \"orders\" (\"customer_id\");\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.",
+                  "fix_sql": "CREATE INDEX IF NOT EXISTS \"main\".\"ix_orders_customer_id\"\n    ON \"orders\" (\"customer_id\");\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.",
                   "fixed_weight": true,
                   "impact": 1.0,
                   "nodes": [
