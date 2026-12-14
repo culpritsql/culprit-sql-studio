@@ -5,7 +5,6 @@ mod relational_inputs;
 use super::super::mssql::task_space_report;
 use super::{AnswerCapture, Explanation, MssqlAnswer, Result, Roster, invalid};
 use crate::facts::{EngineFact, MssqlFact};
-use crate::retained_synthesis::checks_synthesis::explanations::mssql::participants::bind_request;
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use culprit_model::locate_error;
 use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
@@ -22,15 +21,12 @@ fn temporary(
     let report = task_space_report(original, access)?;
     let mut tasks = Vec::new();
     for reference in &answer.checked_task_contexts {
-        let Some(position) = result.position(reference)? else { continue };
-        let point = super::super::operational_point(original, position)?;
-        let task = point.body.task_allocation().ok_or_else(|| locate_error!(invalid()))?;
-        tasks.push((position, task));
+        let Some(row) = result.record(reference)? else { continue };
+        let task =
+            row.operational().and_then(|point| point.body.task_allocation()).ok_or_else(|| locate_error!(invalid()))?;
+        tasks.push((reference, task));
     }
-    let incident = answer.retained_explanation(report, tasks)?;
-    explanation.merge_followup(
-        incident.try_map_queries(|(position, participant)| bind_request(original, position, participant))?,
-    );
+    explanation.merge_followup(answer.retained_explanation(report, &tasks)?);
     Ok(())
 }
 

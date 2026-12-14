@@ -1,14 +1,15 @@
 //! A retained grant is a later observation of the original request's reservation, with its own wait duration.
 use super::operational::distinct_rows;
-use crate::request_work::memory::{output_retention, report::RequestMemoryEvidence};
+use crate::request_work::memory::{incident, output_retention, receipts::RecordedGrant};
 use crate::request_work::{
     memory::{ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, focus::GrantPoint},
     participant::MssqlRequestFocus,
 };
-use culprit_model::{
-    Result, SourceState, StateSourceCoverage, coverage::read_outcome, engine_access::EngineAccess, waits::WaitMechanism,
-};
+use culprit_model::{Result, SourceState, StateSourceCoverage, engine_access::EngineAccess, waits::WaitMechanism};
 use culprit_mssql_portable::reports::memory::OutputGrantRetentionReport;
+use culprit_protocol::derived_diagnosis::{
+    CachedStatementEvidence, DerivedIncidentQuery, explanation::IncidentExplanation,
+};
 use culprit_protocol::source_read::SnapshotReceipts;
 use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
@@ -38,7 +39,7 @@ pub struct OutputGrantRetentionAnswer {
     pub observed_output_wait_ms: Option<String>,
 }
 type Reservation<N, L> = ExecutionGrantObservation<RequestPoint<N, L>>;
-type Grant<'a, N, L> = (&'a DiagnosticEvidenceRef, &'a Reservation<N, L>);
+type Grant<'a, N, L> = RecordedGrant<'a, RequestPoint<N, L>>;
 
 fn response_point<'a, N: RequestSession, L: ActivityLock>(
     request: &'a ActivityRequestFocus<RequestPoint<N, L>>,
@@ -141,10 +142,7 @@ impl OutputGrantRetentionAnswer {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let subject = self.verify_selection(request, coverage.records, complete, grants)?;
-        let source = read_outcome(coverage, grants.len(), complete)?;
-        let observations = grants.iter().map(|(_, grant)| *grant).collect::<Vec<_>>();
-        let memory = RequestMemoryEvidence { context: &self.result_context, observations: &observations }
-            .explain_capture(&source, engine)?;
+        let memory = incident::report(&self.result_context, coverage, complete, grants, engine)?;
         Ok(output_retention::render(
             memory,
             subject.map(ExecutionGrantObservation::key).transpose()?,
@@ -152,6 +150,18 @@ impl OutputGrantRetentionAnswer {
             self.original_wait_ms.as_deref(),
             self.observed_output_wait_ms.as_deref(),
         ))
+    }
+
+    pub fn retained_explanation<N: RequestSession + Clone, L: ActivityLock, Cached: CachedStatementEvidence>(
+        &self,
+        request: &ActivityRequestFocus<RequestPoint<N, L>>,
+        coverage: &StateSourceCoverage,
+        complete: bool,
+        grants: &[Grant<'_, N, L>],
+        engine: EngineAccess,
+    ) -> Result<IncidentExplanation<DerivedIncidentQuery<N, Cached>>> {
+        let report = self.explain(request, coverage, complete, grants, engine)?;
+        incident::output_wait(report, grants)
     }
 
     pub fn matches_request<N: RequestSession, L: ActivityLock>(

@@ -5,6 +5,15 @@ use culprit_model::Result;
 use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity};
 use std::collections::BTreeSet;
 
+pub type RecordedGrant<'a, Request> = (&'a DiagnosticEvidenceRef, &'a ExecutionGrantObservation<Request>);
+
+impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
+    pub(super) fn matches_receipt(&self, receipt: &DiagnosticEvidenceRef) -> Result<bool> {
+        Ok(matches!(&receipt.native_key, NativeRecordIdentity::Operational {source,key}
+            if *source == self.source && *key == self.key()?))
+    }
+}
+
 pub struct GrantReceipts<'a> {
     subject: &'a DiagnosticEvidenceRef,
     peers: Vec<&'a DiagnosticEvidenceRef>,
@@ -56,14 +65,12 @@ impl GrantPoint<'_> {
     /// to the original population, while the returned index addresses this slice.
     pub(crate) fn checked_subject_index<Request: RequestObservation>(
         &self,
-        rows: &[(&DiagnosticEvidenceRef, &ExecutionGrantObservation<Request>)],
+        rows: &[RecordedGrant<'_, Request>],
         complete: bool,
     ) -> Result<Option<usize>> {
         let subject = self.observed_subject_index(rows.iter().map(|(_, row)| *row), complete)?;
         for &(receipt, row) in rows {
-            if !matches!(&receipt.native_key, NativeRecordIdentity::Operational { source, key }
-                if *source == row.source && *key == row.key()?)
-            {
+            if !row.matches_receipt(receipt)? {
                 return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
             }
         }
@@ -74,7 +81,7 @@ impl GrantPoint<'_> {
     /// receipt must also identify its exact native grant within the complete roster.
     pub fn receipts<'r, Request: RequestObservation + 'r>(
         &self,
-        rows: &[(&'r DiagnosticEvidenceRef, &'r ExecutionGrantObservation<Request>)],
+        rows: &[RecordedGrant<'r, Request>],
     ) -> Result<Option<GrantReceipts<'r>>> {
         let Some(index) = self.checked_subject_index(rows, true)? else {
             return Ok(None);

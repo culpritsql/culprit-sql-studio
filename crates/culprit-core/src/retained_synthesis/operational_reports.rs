@@ -153,6 +153,16 @@ impl<'a> SingleSource<'a> {
         let coverage = Self::coverage(description)?;
         let (outcome, rows) = CapturedRows::<crate::Observation>::verified_observations(original, &coverage.source)
             .map_err(|cause| super::remap_integrity(&cause, |error| locate_error!(error)))?;
+        let access = Self::admit_original(original, owner, roster)?;
+        Ok(Self { description, rows, outcome, access })
+    }
+
+    pub(super) fn admit_original(
+        original: &dyn OriginalProjection<NativeProjection>,
+        owner: ResolvedEngine,
+        roster: &Roster,
+    ) -> Result<EngineAccess> {
+        let description = original.source();
         admit_originals_in(&[original], roster)?;
         let access = admitted(description, owner, roster)?;
         // A registered read keeps its own interpretation and cannot be relabelled
@@ -160,7 +170,7 @@ impl<'a> SingleSource<'a> {
         if DeclaredCapture::admit(description, owner)?.is_some() {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         }
-        Ok(Self { description, rows, outcome, access })
+        Ok(access)
     }
 
     /// The single focused record is also the only addressable host position.
