@@ -22,10 +22,10 @@ pub fn completed_spills(
     })
 }
 
-fn reopen<Point: SnapshotRow<TelemetryRecord>>(
-    capture: &EvidenceCapture,
+fn reopen<'a, Point: SnapshotRow<TelemetryRecord> + 'a>(
+    capture: &'a EvidenceCapture,
     role: StatementInput,
-) -> Result<CompletedSpillEvidence<'_>> {
+) -> Result<CompletedSpillEvidence<'a>> {
     let source = capture.source();
     let dataset = role.snapshot(source).ok_or_else(|| locate_error!(invalid()))?.snapshot.dataset;
     let (sources, rows) =
