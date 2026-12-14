@@ -5,7 +5,6 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 
-#[cfg(test)]
 use culprit_mssql::workload_advice::plan_regression::PlanRegression;
 
 check!(
