@@ -58,6 +58,25 @@ fn source(evidence: &EngineFact, state: SourceState) -> SourceOutcome {
 }
 
 #[test]
+fn empty_unowned_log_batches_still_require_the_native_event_owner() {
+    fn check<Event: culprit_model::native_failures::NativeFailureEvent>(owner: culprit_model::EngineId) {
+        let batch = culprit_model::native_failures::NativeFailureBatch::<Event>::from_observations(
+            "native-failures".into(),
+            "2026-11-13T10:00:00Z".into(),
+            "2026-11-13T10:00:01Z".into(),
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        let claims = culprit_model::OwnerVisitor::collect(&batch).unwrap();
+        assert_eq!(claims.owners(), &[owner]);
+    }
+    check::<MysqlErrorLogObservation>(culprit_mysql_knowledge::ID);
+    check::<PostgresLogFailureObservation>(culprit_postgres_knowledge::ID);
+    check::<MssqlExtendedEventObservation>(culprit_mssql::ID);
+}
+
+#[test]
 fn exact_native_codes_select_the_documented_cases_without_message_priority_or_client_code_inference() {
     let cases = [
         (Some("MY-010935"), t!("view.native_failures.cause.allocation.title")),
