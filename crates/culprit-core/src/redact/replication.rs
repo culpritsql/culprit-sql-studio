@@ -35,19 +35,11 @@ pub(super) fn redact(
         redact_read_context(context, lookup);
     }
     read.context = observation.into();
-    let owner = sources.native();
     for row in &mut read.observations {
         row.source = sources.name(&row.source);
         match &mut row.fact {
             ReplicationFact::Engine(fact) => fact.redact_replication_for_sharing(lookup)?,
-            ReplicationFact::Native(sample) => {
-                culprit_model::redact::redact_native_replication_with_labels(
-                    sample,
-                    lookup,
-                    |kind, value| sources.project(kind, value),
-                    |key, name| owner.declares_replication_counter(key, name),
-                )?;
-            }
+            ReplicationFact::Native(sample) => sources.project_replication(sample)?,
         }
     }
     read.is_valid_read(false).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
