@@ -1,5 +1,9 @@
 //! The original stream fixes the primary row, peer order and lifetime of a grouped observation.
-use super::{DiagnosticReport, EpisodeHistory, RevisionEpisode, RevisionSignal};
+use super::{DiagnosticReport, EpisodeHistory, OriginalAcquisition, RevisionEpisode, RevisionSignal};
+use crate::{
+    DiagnosticCaptureRef, DiagnosticRecoveryProof,
+    replication_pressure::{ReplicationPressurePoint, ReplicationPressureTrigger},
+};
 use crate::{
     DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticOriginalRow, DiagnosticOriginals, MAX_DIAGNOSTIC_INPUTS,
     RetainedRecord, capture_digest,
@@ -55,7 +59,17 @@ impl<S: DiagnosticSource, Signal: RevisionSignal, Report, Stages> EpisodeHistory
     }
 }
 
+/// One original may confirm a recovery, provide a positive signal or be irrelevant to this analysis.
+pub enum OriginalState<Signal> {
+    Healthy,
+    Signal(Signal),
+    Unclassified,
+}
+
+/// Transport order, acquisition time and recovery evidence all belong to one authenticated input.
 pub struct OriginalGroups<Signal, Verdict> {
+    input: DiagnosticCaptureRef,
+    acquisition: OriginalAcquisition,
     groups: BTreeMap<String, Group<Signal, Verdict>>,
 }
 
@@ -71,14 +85,22 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
     /// fragments in a different arrival order must reproduce the same revision bytes.
     pub fn classify<Row: RetainedRecord>(
         originals: &DiagnosticOriginals<'_, Row>,
-        mut classify: impl FnMut(&DiagnosticOriginalRow<'_, Row>) -> Option<Signal>,
+        mut acquisition: OriginalAcquisition,
+        mut classify: impl FnMut(&DiagnosticOriginalRow<'_, Row>) -> OriginalState<Signal>,
         verdict: impl Fn(&Signal, &Row) -> Option<Verdict>,
     ) -> Result<Self> {
         let mut rows: Vec<_> = originals.rows().iter().collect();
         rows.sort_unstable_by_key(|row| (row.reference.batch_id.as_str(), row.reference.row_ordinal));
         let mut groups = BTreeMap::new();
         for row in rows {
-            let Some(signal) = classify(row) else { continue };
+            let signal = match classify(row) {
+                OriginalState::Unclassified => continue,
+                OriginalState::Healthy => {
+                    acquisition.observe_healthy(row.reference)?;
+                    continue;
+                }
+                OriginalState::Signal(signal) => signal,
+            };
             match groups.entry(signal.key()?) {
                 Entry::Vacant(slot) => {
                     slot.insert(Group {
@@ -100,12 +122,33 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                 }
             }
         }
-        Ok(Self { groups })
+        Ok(Self { input: originals.input().clone(), acquisition, groups })
+    }
+
+    pub fn input(&self) -> &DiagnosticCaptureRef {
+        &self.input
+    }
+
+    pub(super) fn observed_at(&self) -> Result<&culprit_model::UtcInstant> {
+        self.acquisition.observed_at()
+    }
+
+    pub fn recovery_proof<Source: DiagnosticSource, Report, Stages>(
+        &self,
+        scope: &DiagnosticScope<Source>,
+        history: &EpisodeHistory<Source, Signal, Report, Stages>,
+        recovered: impl FnOnce(&ReplicationPressureTrigger<Signal::Gauge>) -> Option<ReplicationPressurePoint>,
+    ) -> Option<DiagnosticRecoveryProof> {
+        let OriginalAcquisition::Snapshot(inventory) = &self.acquisition else { return None };
+        inventory.proof(&self.input, scope, history, recovered)
     }
 
     /// An interval or confirmed signal already names its exact row. It cannot
     /// replace a group that the original population or another interval supplied.
     pub fn record(&mut self, signal: Signal, observation: DiagnosticEvidenceRef) -> Result<()> {
+        if !observation.belongs_to(&self.input) {
+            return Err(invalid_page());
+        }
         let Entry::Vacant(slot) = self.groups.entry(signal.key()?) else {
             return Err(invalid_page());
         };
