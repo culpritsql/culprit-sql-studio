@@ -371,7 +371,7 @@ class BrowserWorkflowInputTests(unittest.TestCase):
         (self.root / moved).parent.mkdir()
         (self.root / old).rename(self.root / moved)
         spec.write_text(spec.read_text().replace(old, moved))
-        for script in ("dev/browser_inputs.py", "dev/build-wasm.py"):
+        for script in ("dev/browser_inputs.py", "dev/ts_model_declarations.py", "dev/build-wasm.py"):
             self.write(script, (BOUNDARIES.ROOT / script).read_text())
         output = subprocess.check_output(
             [sys.executable, "-B", "-c",

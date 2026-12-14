@@ -1,4 +1,5 @@
 """Package portable type-only declarations from existing ts-rs bindings."""
+from collections.abc import Iterable
 import hashlib
 import re
 from pathlib import Path
@@ -10,7 +11,7 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def declaration_closure(roots: list[str], models_out: Path, bindings: Path) -> list[dict[str, object]]:
+def declaration_closure(roots: Iterable[str], models_out: Path, bindings: Path) -> list[dict[str, object]]:
     pending = list(roots)
     found: dict[str, str] = {}
     while pending:
