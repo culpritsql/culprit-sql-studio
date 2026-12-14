@@ -112,6 +112,20 @@ impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus
         Self::focused_snapshot(dataset, SnapshotSelectionFocus::Request(focus.into()), None)
     }
 
+    /// A focused database read cannot borrow the participant of another dataset, wait or shared partition.
+    pub fn database_request_focus(&self, dataset: DatasetFields<D>) -> Option<&ActivityRequestFocus<Row>>
+    where
+        D: PartialEq,
+    {
+        match self {
+            Self::Snapshot {
+                dataset: selected,
+                input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
+            } if *selected == dataset => Some(focus),
+            _ => None,
+        }
+    }
+
     pub fn shared_request_snapshot(
         dataset: DatasetFields<D>,
         focus: impl Into<Box<ActivityRequestFocus<Row>>>,

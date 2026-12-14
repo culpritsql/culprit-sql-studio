@@ -90,14 +90,7 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
     }
 
     pub fn maintenance_progress(snapshot: StateSnapshotDescription<Dataset>, result: impl Into<Box<Request>>) -> Self {
-        Self::Snapshot {
-            snapshot,
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader {
-                profile: None,
-                result: result.into(),
-            })),
-            scope: None,
-        }
+        Self::focused_request(snapshot, FocusedSnapshotHeader { profile: None, result: result.into() })
     }
 
     pub fn current_request_work(
@@ -105,14 +98,14 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
         snapshot: StateSnapshotDescription<Dataset>,
         result: impl Into<Box<Request>>,
     ) -> Self {
-        Self::Snapshot {
-            snapshot,
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader {
-                profile: Some(profile),
-                result: result.into(),
-            })),
-            scope: None,
-        }
+        Self::focused_request(snapshot, FocusedSnapshotHeader { profile: Some(profile), result: result.into() })
+    }
+
+    fn focused_request(
+        snapshot: StateSnapshotDescription<Dataset>,
+        header: FocusedSnapshotHeader<Profile, Request>,
+    ) -> Self {
+        Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::FocusedRequest(header)), scope: None }
     }
 
     pub fn paged(snapshot: PagedSnapshotDescription<Dataset>) -> Self {
@@ -204,5 +197,31 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
 
     pub fn event_history(history: EventHistoryDescription) -> Self {
         Self::EventHistory { history, scope: None }
+    }
+}
+
+impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
+    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+{
+    /// The original profile determines the dataset. Its native coverage owns the population.
+    pub fn from_request_read(
+        header: FocusedSnapshotHeader<Profile, Request>,
+        observed_from: String,
+        observed_until: String,
+        coverage: StateSourceCoverage,
+    ) -> Self {
+        let dataset = if header.profile.is_some() {
+            DatasetFields::CurrentRequestWork
+        } else {
+            DatasetFields::MaintenanceProgress
+        };
+        let snapshot = StateSnapshotDescription {
+            dataset,
+            observed_from,
+            observed_until,
+            records: coverage.records,
+            sources: vec![coverage],
+        };
+        Self::focused_request(snapshot, header)
     }
 }

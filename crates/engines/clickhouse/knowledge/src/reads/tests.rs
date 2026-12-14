@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     EngineId, Error, ErrorCode, Roster, SourceContinuity, SourceOutcome, SourceState, StateSourceCoverage, UtcInstant,
+    identity::FocusedRequestBinding,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
@@ -417,7 +418,7 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     assert!(point.work.memory_bytes.is_none());
     let repeated = ProcessRow { elapsed_us: 2_000_000, ..process };
     let (binding, work) = repeated.focused(&point.actor, clocks.processes, UNTIL).unwrap();
-    assert_eq!(binding, CurrentRequestBinding::ParticipantChanged);
+    assert_eq!(binding, FocusedRequestBinding::ParticipantChanged);
     assert!(work.is_none());
     let restarted = Identity { uptime_s: 1, ..after };
     assert!(ActivityClocks::read(&before, &restarted).is_err());
