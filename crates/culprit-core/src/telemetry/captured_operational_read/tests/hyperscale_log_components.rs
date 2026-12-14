@@ -8,7 +8,7 @@ use culprit_mssql::resources::hyperscale_log_components::{HYPERSCALE_LOG_COMPONE
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
-fn component_read() -> CapturedOperationalRead {
+pub(super) fn component_read() -> CapturedOperationalRead {
     let point: HyperscaleLogComponent = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/retained/hyperscale_log_component.json"
