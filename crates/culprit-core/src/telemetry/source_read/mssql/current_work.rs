@@ -1,7 +1,7 @@
 //! Bind one canonical current-work point to its adverse activity request. Both live nomination and
 //! replay use the same native selection, even when the question has no parallel exchange wait.
 use super::{MssqlPrerequisite, TelemetryRecord};
-use crate::telemetry::source_read::{invalid, receipts::verify_export};
+use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, ExportedRecord,
     SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, mssql_request_work_fits_source,
@@ -71,7 +71,7 @@ impl SourceReadFocus {
         if !episode.matches_current_request_work_focus(request) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        verify_export(source, reference, row)?;
+        reference.validate_export(source, row)?;
         let focus = Self {
             basis: Box::new(request.parent.clone()),
             target: episode.scope.target.clone(),

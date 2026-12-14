@@ -5,7 +5,7 @@ use super::{
 };
 use crate::blocking::MetadataQueueEvidence;
 use crate::telemetry::MetadataLockContextReceipt;
-use crate::telemetry::source_read::{invalid, receipts::verify_export};
+use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, DiagnosticSignal,
     MetadataLockContextDescription, SourceObservation, SourceReadExecutionScope, SourceReadPrerequisite,
@@ -115,7 +115,7 @@ pub fn reopen_mysql_metadata_lock_answer(
         if reference.row_ordinal != ordinal as u32 || !reference.belongs_to(capture) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        verify_export(source, reference, row)?;
+        reference.validate_export(source, row)?;
         let TelemetryRecord::Activity(observation) = &row.record else {
             return Err(culprit_model::locate_error!(invalid()));
         };

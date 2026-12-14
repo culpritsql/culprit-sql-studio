@@ -1,8 +1,6 @@
 //! A source answer needs a fresh result capture for this exact question and original.
 //! Individual readers still prove their native payload, admissible rows and timing.
-use crate::telemetry::source_read::{
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, invalid, receipts::verify_export,
-};
+use crate::telemetry::source_read::{SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, invalid};
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, SnapshotCaptureHeader, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
@@ -107,7 +105,7 @@ impl<'a> SourceReadSnapshot<'a> {
         if !receipt.belongs_to(&self.receipts.result) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        verify_export(self.source, receipt, row)?;
+        receipt.validate_export(self.source, row)?;
         Ok(&row.record)
     }
 

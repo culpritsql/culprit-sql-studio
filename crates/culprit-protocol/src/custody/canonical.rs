@@ -116,13 +116,29 @@ impl DiagnosticEvidenceRef {
         )
     }
 
+    /// The caller supplied an envelope as well as a record. Compare both against
+    /// the same native reconstruction without serializing the supplied row again.
+    pub fn validate_export<Row: RetainedRecord>(&self, source: &Row::Source, row: &ExportedRecord<Row>) -> Result<()> {
+        if row.capture != self.capture || !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        self.validate_reference(source, CanonicalRecord::from_export(source, row)?)
+    }
+
     /// Check the canonical binding without repairing the caller's record. Authentication
     /// of the capture and manifest remains the caller's responsibility.
     pub fn validate_canonical_record<Row: RetainedRecord>(&self, source: &Row::Source, record: &Row) -> Result<()> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let canonical = CanonicalRecord::reconstruct(source, &self.capture, record)?;
+        self.validate_reference(source, CanonicalRecord::reconstruct(source, &self.capture, record)?)
+    }
+
+    fn validate_reference<Row: RetainedRecord>(
+        &self,
+        source: &Row::Source,
+        canonical: CanonicalRecord<Row>,
+    ) -> Result<()> {
         if canonical.payload_sha256() != self.payload_sha256
             || canonical.reference(source, &Row::receipt_scope_id(source)?, &self.manifest_sha256, self.row_ordinal)?
                 != *self
