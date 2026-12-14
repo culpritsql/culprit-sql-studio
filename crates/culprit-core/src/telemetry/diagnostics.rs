@@ -31,7 +31,7 @@ mod originals;
 mod tasks;
 pub use originals::{
     DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSourceKind,
-    OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource, ReplicationIncident,
+    OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource,
     diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
     mysql_purged_gtids_from_observation, original_revision,
 };
@@ -99,10 +99,19 @@ impl DiagnosticEpisode {
         proof: &DiagnosticRecoveryProof,
         frame: &super::ActivityFrameEvidence<'_>,
     ) -> bool {
+        self.matches_recovery_header(proof, frame.source(), proof.capture(), None)
+            && self.matches_activity_roster(proof, frame)
+    }
+
+    /// Check the rows after the caller has authenticated the capture header, including empty rosters.
+    pub fn matches_activity_roster(
+        &self,
+        proof: &DiagnosticRecoveryProof,
+        frame: &super::ActivityFrameEvidence<'_>,
+    ) -> bool {
         matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. })
             && self.signal.activity_key().is_some_and(|key| frame.proves_absence(key))
             && frame.belongs_to(proof.capture())
-            && self.matches_recovery_header(proof, frame.source(), proof.capture(), None)
     }
 
     /// Check only header, receipt and lifecycle compatibility. Original and activity

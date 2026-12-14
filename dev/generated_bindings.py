@@ -388,7 +388,7 @@ def binding_owners():
             PostgresSubtransactionCache PostgresTransactionMetadata
             TimescaleHistoryIdentity TimescaleErrorIdentity TimescaleExecutionDiagnostics
             TransactionMetadataAnswer TransactionMetadataReport
-            PostgresDiagnosticIncident PostgresIncidentFamily PostgresDiagnosticSignal TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
+            PostgresSlotLoss PostgresDiagnosticIncident PostgresIncidentFamily PostgresDiagnosticSignal TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
             PostgresPrerequisite TransactionMetadataContinuation
             FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
@@ -423,7 +423,7 @@ def binding_owners():
             ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
-            CompilerWaiterObservation MssqlDiagnosticReport MssqlDiagnosticIncident MssqlDiagnosticSignal MssqlOriginalCondition
+            CompilerWaiterObservation MssqlDiagnosticReport MssqlIncidentFamily MssqlDiagnosticIncident MssqlDiagnosticSignal MssqlOriginalCondition
             ContentionBaseline EscalationBaseline
             CachedRuntimeRead CachedRuntimeReadOrigin
             StatementGrantSnapshot
@@ -498,7 +498,7 @@ def binding_owners():
             MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork
             MysqlStageEvent MysqlStageObservation MysqlStageUnavailable
             MysqlSessionContext MysqlStatusReading MysqlConnectionRefusalInterval
-            MysqlDigestReading MysqlDiagnosticIncident MysqlIncidentFamily MysqlDigestRegression
+            MysqlDigestReading MysqlChannelFailure MysqlDiagnosticIncident MysqlIncidentFamily MysqlDigestRegression
             ReplicationMemberCondition ReplicationMemberCounters ReplicationMemberIdentity ReplicationMemberInterval ReplicationMemberReading
             MysqlQuestion MysqlPrerequisite MysqlAnswer MetadataLockContextAnswer MysqlDataset
             MetadataLockContextDescription MetadataQueueCandidate MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint

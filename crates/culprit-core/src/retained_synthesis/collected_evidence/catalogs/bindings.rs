@@ -4,10 +4,10 @@ use super::{
     CatalogContext, CatalogProjection, ConstraintIssue, ObjectDefinitionFact, ObjectDefinitionRecord,
     OriginalProjection, Result, SnapshotDataset, StateSnapshotDescription, TelemetryRecord,
 };
-use crate::{evidence::NativeProjection, source_id};
+use crate::evidence::NativeProjection;
 use culprit_model::catalog::{NativeCatalogCounters, NativeCatalogDefinition};
+use culprit_model::derived_diagnosis::DerivedContextIssue as Issue;
 use culprit_model::native_counters::NativeCounterSet;
-use culprit_model::{SourceId, derived_diagnosis::DerivedContextIssue as Issue};
 use culprit_mysql_knowledge::catalog::{TableEngines, archive};
 use culprit_postgres_knowledge::{
     catalog_scan::{
@@ -120,7 +120,7 @@ impl CatalogProjection for PostgresCatalog {
     }
 
     fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
-        catalog.finish_constraint_coverage();
+        catalog.coverage.record_constraint_issues(catalog.constraints.is_empty());
     }
 }
 
@@ -142,29 +142,13 @@ impl CatalogProjection for YugabyteCatalog {
     }
 
     fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
-        catalog.finish_constraint_coverage();
+        catalog.coverage.record_constraint_issues(catalog.constraints.is_empty());
     }
 }
 
 impl CatalogContext {
     fn bind_projection(&mut self, ds: SnapshotDataset, index: u16, projected: ProjectedCatalog) {
-        let source = match ds {
-            SnapshotDataset::Tables => Some(culprit_model::coverage::sources::TABLES),
-            SnapshotDataset::Indexes => Some(culprit_model::coverage::sources::INDEXES),
-            SnapshotDataset::Columns => Some(culprit_model::coverage::sources::COLUMNS),
-            SnapshotDataset::ForeignKeys => Some(culprit_model::coverage::sources::FOREIGN_KEYS),
-            SnapshotDataset::CheckConstraints => Some(source_id::CHECK_CONSTRAINTS),
-            SnapshotDataset::Sequences => Some(source_id::SEQUENCE_CAPACITY),
-            _ => None,
-        };
-        self.coverage.record_declared(ds, index, source.map(SourceId::from_static), &projected);
+        self.coverage.record_declared(ds, index, &projected);
         self.append_catalog(index, projected);
-    }
-
-    fn finish_constraint_coverage(&mut self) {
-        if self.has_constraint_inputs() {
-            self.coverage
-                .record_combined(SourceId::from_static(crate::source_id::CONSTRAINTS), self.constraints.is_empty());
-        }
     }
 }

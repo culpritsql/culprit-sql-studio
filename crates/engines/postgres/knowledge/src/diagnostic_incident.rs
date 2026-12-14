@@ -19,6 +19,7 @@ use ts_rs::TS;
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum PostgresDiagnosticIncident {
+    SlotLost(crate::replication::slot::PostgresSlotLoss),
     PostgresCleanupHorizon {
         pin: Box<PostgresCleanupPin>,
     },
@@ -56,6 +57,7 @@ pub enum PostgresDiagnosticIncident {
 impl PostgresDiagnosticIncident {
     pub fn family(&self) -> PostgresIncidentFamily {
         match self {
+            Self::SlotLost(_) => PostgresIncidentFamily::Slots,
             Self::PostgresCleanupHorizon { .. } => PostgresIncidentFamily::Cleanup,
             Self::SequenceBoundary { .. } => PostgresIncidentFamily::Sequences,
             Self::ChecksumFailure { .. } | Self::PostgresReplicationErrors { .. } => PostgresIncidentFamily::Database,
@@ -91,6 +93,7 @@ impl PostgresDiagnosticIncident {
 
     pub fn is_valid(&self) -> bool {
         match self {
+            Self::SlotLost(loss) => loss.is_valid(),
             Self::PostgresCleanupHorizon { pin } => pin.is_valid(),
             Self::PostgresReplicationErrors { interval } => interval.increase().is_some(),
             Self::SequenceBoundary { sequence, remaining_steps } => {
@@ -107,17 +110,19 @@ impl PostgresDiagnosticIncident {
     }
 
     pub fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
-        let NativeRecordIdentity::Operational { source, .. } = identity else { return false };
         match self {
-            Self::PostgresCleanupHorizon { pin } => source == pin.native_source(),
+            Self::SlotLost(loss) => loss.accepts_identity(identity),
+            Self::PostgresCleanupHorizon { pin } => identity.is_operational_from(pin.native_source()),
             Self::PostgresReplicationErrors { interval } => &interval.after.reference.native_key == identity,
-            Self::SequenceBoundary { .. } => source == crate::catalog_scan::SEQUENCES_SOURCE,
-            Self::ChecksumFailure { .. } => source == crate::operational::SESSIONS_SOURCE,
-            Self::ArchiveFailure { .. } => source == crate::operational::ARCHIVER_SOURCE,
+            Self::SequenceBoundary { .. } => identity.is_operational_from(crate::catalog_scan::SEQUENCES_SOURCE),
+            Self::ChecksumFailure { .. } => identity.is_operational_from(crate::operational::SESSIONS_SOURCE),
+            Self::ArchiveFailure { .. } => identity.is_operational_from(crate::operational::ARCHIVER_SOURCE),
             Self::TimescaleMaterializationLate { .. } => {
-                source == crate::timescale::jobs::evidence::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE
+                identity.is_operational_from(crate::timescale::jobs::evidence::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE)
             }
-            Self::TimescaleJobFailed { .. } => source == crate::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE,
+            Self::TimescaleJobFailed { .. } => {
+                identity.is_operational_from(crate::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE)
+            }
         }
     }
 
@@ -138,6 +143,7 @@ impl PostgresDiagnosticIncident {
 
     pub fn title(&self) -> Message {
         match self {
+            Self::SlotLost(loss) => loss.title(),
             Self::SequenceBoundary { sequence, remaining_steps } => {
                 crate::incident_history::sequence_capacity_title(sequence, *remaining_steps)
             }
@@ -175,6 +181,7 @@ impl PostgresDiagnosticIncident {
 
     pub fn guidance(&self) -> Message {
         match self {
+            Self::SlotLost(_) => crate::replication::slot::PostgresSlotLoss::guidance(),
             Self::SequenceBoundary { .. } => {
                 message!("incident.native.sequence.next")
             }
@@ -189,6 +196,7 @@ impl PostgresDiagnosticIncident {
 
     pub fn verification(&self) -> Message {
         match self {
+            Self::SlotLost(_) => message!("incident.native.slot.verify"),
             Self::SequenceBoundary { .. } => {
                 message!("incident.native.sequence.verify")
             }

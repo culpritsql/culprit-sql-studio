@@ -139,7 +139,7 @@ impl CatalogContext {
 #[cfg(test)]
 mod tests {
     use super::{CatalogContext, SnapshotDataset};
-    use culprit_model::{SourceId, coverage::SourceState};
+    use culprit_model::coverage::SourceState;
     use culprit_protocol::ProjectedCatalog;
 
     #[test]
@@ -152,11 +152,8 @@ mod tests {
         ] {
             let mut catalog = CatalogContext::default();
             let empty = ProjectedCatalog { complete: true, rows: Vec::new() };
-            for (input, dataset, source) in [
-                (0, SnapshotDataset::ForeignKeys, culprit_model::coverage::sources::FOREIGN_KEYS),
-                (1, SnapshotDataset::CheckConstraints, crate::source_id::CHECK_CONSTRAINTS),
-            ] {
-                catalog.coverage.record_declared(dataset, input, Some(SourceId::from_static(source)), &empty);
+            for (input, dataset) in [(0, SnapshotDataset::ForeignKeys), (1, SnapshotDataset::CheckConstraints)] {
+                catalog.coverage.record_declared(dataset, input, &empty);
             }
             crate::native_spec(roster.require(&engine).unwrap()).retained_catalog().finish(&mut catalog);
             let mut sources = Vec::new();

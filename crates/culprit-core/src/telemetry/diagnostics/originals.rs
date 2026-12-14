@@ -21,7 +21,7 @@ pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
 mod provider;
 pub use provider::{
-    OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource, ReplicationIncident,
+    OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource,
     mysql_purged_gtids_from_observation,
 };
 mod qualification;

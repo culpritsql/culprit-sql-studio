@@ -20,13 +20,19 @@ pub(super) fn recorded_name<'a>(
     .then_some(slot)
 }
 
-pub struct SlotLoss<'a> {
-    pub slot: &'a str,
-    pub reason: Option<&'a str>,
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct PostgresSlotLoss {
+    pub slot: String,
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub backend_start: Option<culprit_model::UtcInstant>,
 }
 
-impl<'a> SlotLoss<'a> {
-    pub fn from_record(source: &str, sample: &'a NativeReplicationSample, bounds: &ObservationBounds) -> Option<Self> {
+impl PostgresSlotLoss {
+    pub fn from_record(source: &str, sample: &NativeReplicationSample, bounds: &ObservationBounds) -> Option<Self> {
         let data = &sample.measurements;
         let property = |name| data.properties.get(name).map(String::as_str);
         let slot = recorded_name(
@@ -36,24 +42,42 @@ impl<'a> SlotLoss<'a> {
             property("kind"),
             property("slot_name"),
         )?;
-        let loss = Self { slot, reason: property("invalidation_reason") };
+        let loss = Self {
+            slot: slot.to_owned(),
+            reason: property("invalidation_reason").map(str::to_owned),
+            backend_start: property("backend_start").map(culprit_model::UtcInstant::parse).transpose().ok()?,
+        };
         (sample.is_valid()
             && data.scope == MeasurementScope::Server
             && property("name") == Some(slot)
             && property("wal_status") == Some("lost")
             && bounds.contains(property("observed_at")?)
-            && loss.is_valid())
-        .then_some(loss)
+            && loss.is_valid()
+            && loss.identity() == data.identity)
+            .then_some(loss)
+    }
+
+    fn identity(&self) -> NativeIdentity {
+        let identity = NativeIdentity::new(super::slot_source()).qualified("native_id", &self.slot);
+        match &self.backend_start {
+            Some(start) => identity.qualified("backend_start", start.as_str()),
+            None => identity,
+        }
+    }
+
+    pub fn accepts_identity(&self, identity: &culprit_protocol::NativeRecordIdentity) -> bool {
+        matches!(identity, culprit_protocol::NativeRecordIdentity::Replication { source, key }
+            if source == super::slot_source() && self.identity().key().as_ref().ok() == Some(key))
     }
 
     pub fn is_valid(&self) -> bool {
-        valid_key(self.slot) && self.reason.is_none_or(valid_key)
+        valid_key(&self.slot) && self.reason.as_deref().is_none_or(valid_key)
     }
 
     pub fn title(&self) -> Message {
-        match self.reason {
-            Some(reason) => message!("incident.native.slot.reason", slot = self.slot, reason = reason),
-            None => message!("incident.native.slot.lost", slot = self.slot),
+        match self.reason.as_deref() {
+            Some(reason) => message!("incident.native.slot.reason", slot = self.slot.as_str(), reason = reason),
+            None => message!("incident.native.slot.lost", slot = self.slot.as_str()),
         }
     }
 
@@ -89,10 +113,21 @@ mod tests {
             .into(),
         })
         .unwrap();
-        assert!(SlotLoss::from_record(source, &sample, &bounds).is_none());
+        assert!(PostgresSlotLoss::from_record(source, &sample, &bounds).is_none());
         sample.slot_name = Some("ledger".into());
-        let loss = SlotLoss::from_record(source, &sample, &bounds).unwrap();
-        assert_eq!((loss.slot, loss.reason), ("ledger", Some("wal_removed")));
+        let loss = PostgresSlotLoss::from_record(source, &sample, &bounds).unwrap();
+        assert_eq!((loss.slot.as_str(), loss.reason.as_deref()), ("ledger", Some("wal_removed")));
+        let mut linked = sample.clone();
+        let start = "2020-01-01T10:00:00Z";
+        linked.measurements.properties.insert("backend_start".into(), start.into());
+        assert!(PostgresSlotLoss::from_record(source, &linked, &bounds).is_none());
+        linked.measurements.identity = linked.measurements.identity.qualified("backend_start", start);
+        linked.key = linked.measurements.key().unwrap();
+        let linked_loss = PostgresSlotLoss::from_record(source, &linked, &bounds).unwrap();
+        let linked_receipt =
+            culprit_protocol::NativeRecordIdentity::Replication { source: source.into(), key: linked.key };
+        assert!(linked_loss.accepts_identity(&linked_receipt));
+        assert!(!loss.accepts_identity(&linked_receipt));
         for (field, value) in [
             ("name", "other"),
             ("slot_name", "other"),
@@ -103,7 +138,7 @@ mod tests {
             let mut changed = sample.clone();
             changed.measurements.properties.insert(field.into(), value.into());
             assert!(changed.is_valid());
-            assert!(SlotLoss::from_record(source, &changed, &bounds).is_none());
+            assert!(PostgresSlotLoss::from_record(source, &changed, &bounds).is_none());
         }
     }
 }

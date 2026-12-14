@@ -217,6 +217,42 @@ fn a_heuristic_deadlock_advice_link_does_not_establish_a_read_write_blocking_cau
 }
 
 #[test]
+fn rcsi_uses_the_admitted_read_not_a_same_scan_copy_with_different_lock_hints() {
+    use culprit_model::waits::{QueryWaitCoverage, WaitClass};
+
+    let mut initial = fixture("mssql-demo.json");
+    let workload = initial.workload.as_mut().unwrap();
+    let mut read = workload.queries.iter().find(|q| versioning_candidate(q)).unwrap().clone();
+    read.plan = None;
+    read.text = "SELECT id FROM dbo.jobs".into();
+    read.waits = vec![WaitStat {
+        mechanism: None,
+        category: WaitClass::Lock.category().into(),
+        wait_type: None,
+        wait_ms: Some(300_000.0),
+        tasks: None,
+    }];
+    read.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: true });
+    workload.queries = vec![read];
+    let mut locked = initial.clone();
+    locked.workload.as_mut().unwrap().queries[0].text = "SELECT id FROM dbo.jobs WITH (UPDLOCK)".into();
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let source = crate::ResolvedSnapshot::resolve(&initial, &roster).unwrap();
+    let diagnosis = super::kit_check(source).unwrap().unwrap();
+    let summary = |snapshot: &Snapshot| {
+        let admitted = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        let inputs = crate::analysis::portable::ScanInputs::new(admitted).unwrap();
+        let contributions = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
+        let scan = inputs.scan(&contributions).unwrap();
+        let findings = diagnosis.run(&scan).unwrap();
+        findings.iter().find(|finding| finding.id == "config:read-committed-snapshot").unwrap().summary.clone()
+    };
+    assert!(summary(&initial).contains("nearly all for a read from"));
+    assert!(summary(&locked).contains("does not establish how long reads waited for locks"));
+}
+
+#[test]
 fn rcsi_absence_requires_qualified_lock_measurements_for_every_captured_read() {
     use culprit_model::waits::{QueryWaitCoverage, WaitClass};
     let mut s = fixture("mssql-demo.json");

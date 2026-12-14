@@ -95,8 +95,10 @@ pub mod catalog {
         culprit_model::coverage::sources::STATISTICS,
         culprit_model::catalog_key!("provider.mssql.source.statistics")
     );
-    pub const CHECK_CONSTRAINTS: super::SourceDeclaration =
-        source!("check_constraints", culprit_model::catalog_key!("provider.mssql.source.check_constraints"));
+    pub const CHECK_CONSTRAINTS: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::CHECK_CONSTRAINTS,
+        culprit_model::catalog_key!("provider.mssql.source.check_constraints")
+    );
     pub const PARTITIONS: super::SourceDeclaration =
         source!("partitions", culprit_model::catalog_key!("provider.mssql.source.partitions"));
     pub const TRIGGERS: super::SourceDeclaration =

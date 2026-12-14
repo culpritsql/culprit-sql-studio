@@ -9,7 +9,10 @@ pub(super) struct Yugabyte;
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
-        statements: culprit_check_kit::query_health::StatementPolicy::EMPTY,
+        statements: culprit_check_kit::query_health::StatementPolicy {
+            family: culprit_yugabyte_knowledge::family::statement_family::POLICY,
+            ..culprit_check_kit::query_health::StatementPolicy::EMPTY
+        },
         large_value_advice: None,
         assess_statistics: |_| Default::default(),
         foreign_key_words: culprit_check_kit::engine_policy::ForeignKeyWords::NONE,

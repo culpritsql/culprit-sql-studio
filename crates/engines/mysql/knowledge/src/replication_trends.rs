@@ -397,9 +397,13 @@ impl ChannelMeasurements for NativeCounterSet {
     }
 }
 
+pub(crate) fn channel_identity(channel: &str) -> Option<NativeIdentity> {
+    Some(NativeIdentity::new(serde_json::to_string(channel).ok()?))
+}
+
 pub fn channel_name(data: &impl ChannelMeasurements) -> Option<&str> {
     let channel = data.property("channel")?;
-    let native_key = NativeIdentity::new(serde_json::to_string(channel).ok()?);
+    let native_key = channel_identity(channel)?;
     (data.scope() == MeasurementScope::Server && *data.identity() == native_key).then_some(channel)
 }
 

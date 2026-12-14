@@ -19,6 +19,7 @@ use ts_rs::TS;
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum MysqlDiagnosticIncident {
+    ChannelStopped(crate::incidents::MysqlChannelFailure),
     MysqlDigestRegression {
         regression: Box<MysqlDigestRegression>,
     },
@@ -56,6 +57,7 @@ pub enum MysqlDiagnosticIncident {
 impl MysqlDiagnosticIncident {
     pub fn is_valid(&self) -> bool {
         match self {
+            Self::ChannelStopped(failure) => failure.is_valid(),
             Self::MysqlDigestRegression { regression } => regression.is_valid(),
             Self::AutoIncrementBoundary { column, remaining_steps } => {
                 valid_key(column) && LowSequenceHeadroom::accepts_steps(*remaining_steps)
@@ -71,6 +73,7 @@ impl MysqlDiagnosticIncident {
 
     pub fn family(&self) -> MysqlIncidentFamily {
         match self {
+            Self::ChannelStopped(_) => MysqlIncidentFamily::Channels,
             Self::MysqlDigestRegression { .. } => MysqlIncidentFamily::Digests,
             Self::AutoIncrementBoundary { .. } => MysqlIncidentFamily::Allocators,
             Self::InnodbWaits { .. } | Self::InnodbPurgeBacklog { .. } | Self::ConnectionRefusals { .. } => {
@@ -87,18 +90,22 @@ impl MysqlDiagnosticIncident {
     }
 
     pub fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
-        let NativeRecordIdentity::Operational { source, .. } = identity else { return false };
         match self {
+            Self::ChannelStopped(failure) => failure.accepts_identity(identity),
             Self::MysqlDigestRegression { regression } => &regression.end.reference.native_key == identity,
             Self::InnodbWaits { interval } => &interval.after.reference.native_key == identity,
             Self::InnodbPurgeBacklog { crossing } => &crossing.after.reference.native_key == identity,
             Self::ConnectionRefusals { interval } => &interval.after.reference.native_key == identity,
             Self::ReplicationMemberChange { interval } => &interval.after.reference.native_key == identity,
-            Self::AutoIncrementBoundary { .. } => source == crate::incidents::ALLOCATOR_SOURCE,
-            Self::ThreadPoolGroupStalled { .. } => source == thread_pool::MARIADB_THREAD_POOL_GROUPS,
-            Self::GaleraNonPrimary | Self::GaleraDisconnected => source == crate::galera::MARIADB_GALERA_SOURCE,
+            Self::AutoIncrementBoundary { .. } => identity.is_operational_from(crate::incidents::ALLOCATOR_SOURCE),
+            Self::ThreadPoolGroupStalled { .. } => {
+                identity.is_operational_from(thread_pool::MARIADB_THREAD_POOL_GROUPS)
+            }
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => {
+                identity.is_operational_from(crate::galera::MARIADB_GALERA_SOURCE)
+            }
             Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
-                source == crate::group_replication::MYSQL_GROUP_MEMBERS_SOURCE
+                identity.is_operational_from(crate::group_replication::MYSQL_GROUP_MEMBERS_SOURCE)
             }
         }
     }
@@ -124,7 +131,8 @@ impl MysqlDiagnosticIncident {
     pub fn tracks_current_state(&self) -> bool {
         matches!(
             self,
-            Self::ThreadPoolGroupStalled { .. }
+            Self::ChannelStopped(_)
+                | Self::ThreadPoolGroupStalled { .. }
                 | Self::GaleraNonPrimary
                 | Self::GaleraDisconnected
                 | Self::GroupMemberUnreachable { .. }
@@ -142,6 +150,7 @@ impl MysqlDiagnosticIncident {
 
     pub fn title(&self) -> Message {
         match self {
+            Self::ChannelStopped(failure) => failure.title(),
             Self::ThreadPoolGroupStalled { group } => thread_pool::stalled_title(*group),
             Self::AutoIncrementBoundary { column, remaining_steps } => {
                 crate::auto_increment::title(column, *remaining_steps)
@@ -160,6 +169,7 @@ impl MysqlDiagnosticIncident {
 
     pub fn guidance(&self) -> Message {
         match self {
+            Self::ChannelStopped(failure) => failure.guidance(),
             Self::ThreadPoolGroupStalled { .. } => thread_pool::stalled_guidance(),
             Self::AutoIncrementBoundary { .. } => {
                 message!("incident.native.sequence.next")
@@ -177,6 +187,7 @@ impl MysqlDiagnosticIncident {
 
     pub fn verification(&self) -> Message {
         match self {
+            Self::ChannelStopped(_) => crate::incidents::channel_failure_verification(),
             Self::ThreadPoolGroupStalled { .. } => thread_pool::stalled_verification(),
             Self::AutoIncrementBoundary { .. } => {
                 message!("incident.native.sequence.verify")

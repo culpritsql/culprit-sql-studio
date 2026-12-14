@@ -1,5 +1,5 @@
 //! A missing row or a newly configured channel cannot clear a previous native failure.
-use super::{CollectionDescription, ProviderIncident, ProviderIncidentSource, ReplicationIncident, TelemetryRecord};
+use super::{CollectionDescription, MssqlIncidentFamily, ProviderIncident, ProviderIncidentSource, TelemetryRecord};
 use crate::telemetry::ReplicationFact;
 use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
 use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
@@ -15,10 +15,7 @@ impl ProviderIncident {
             Self::Mysql(incident) => incident.tracks_current_state(),
             Self::Postgres(incident) => incident.has_generation_bound_subject(),
             Self::ReplicationPressure { .. } => true,
-            Self::Replication { problem } => matches!(
-                problem,
-                ReplicationIncident::ChannelStopped { .. } | ReplicationIncident::MovementSuspended { .. }
-            ),
+            Self::Mssql(incident) => incident.tracks_current_state(),
             _ => false,
         }
     }
@@ -58,7 +55,7 @@ impl ProviderIncidentSource {
                     row.source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
                         && culprit_mysql_knowledge::incidents::channel_is_running(&point.measurements)
                 }
-                (Self::AvailabilityGroups, ReplicationFact::Engine(_)) => matches!(
+                (Self::Mssql(MssqlIncidentFamily::AvailabilityGroups), ReplicationFact::Engine(_)) => matches!(
                     row.fact.owner_sample().and_then(|sample| sample.availability_movement(&row.source)),
                     Some(culprit_mssql::replication::samples::AvailabilityMovement::Running)
                 ),

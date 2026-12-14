@@ -5,7 +5,7 @@ use super::{
 };
 use crate::telemetry::StorageWaitObservation;
 use culprit_model::MeasurementScope;
-use culprit_mssql::diagnostic_incident::MssqlDiagnosticIncident;
+use culprit_mssql::diagnostic_incident::{MssqlDiagnosticIncident, MssqlIncidentFamily};
 use culprit_mysql_knowledge::diagnostic_incident::MysqlDiagnosticIncident;
 use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
 use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
@@ -29,7 +29,7 @@ mod source;
 mod verdict;
 
 pub use presentation::OriginalIncidentDetail;
-pub use replication::{ReplicationIncident, mysql_purged_gtids_from_observation};
+pub use replication::mysql_purged_gtids_from_observation;
 pub use source::ProviderIncidentSource;
 pub use verdict::OriginalObservationVerdict;
 
@@ -40,9 +40,6 @@ pub use verdict::OriginalObservationVerdict;
 pub enum ProviderIncident {
     ReplicationPressure {
         trigger: Box<ReplicationPressureTrigger>,
-    },
-    Replication {
-        problem: ReplicationIncident,
     },
     #[serde(untagged)]
     Postgres(PostgresDiagnosticIncident),
@@ -56,11 +53,7 @@ pub enum ProviderIncident {
 
 impl ProviderIncident {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        // A replication problem carries its own owner in the nested union.
-        match self {
-            Self::Replication { .. } => None,
-            _ => self.source().admission_owner(),
-        }
+        self.source().admission_owner()
     }
 
     pub(super) fn counter_interval(&self) -> Option<CounterIncidentInterval<'_>> {
@@ -117,16 +110,14 @@ impl ProviderIncident {
         match self {
             Self::Postgres(incident) => ProviderIncidentSource::Postgres(incident.family()),
             Self::Mysql(incident) => ProviderIncidentSource::Mysql(incident.family()),
-            Self::Mssql(_) => ProviderIncidentSource::AgentJobs,
+            Self::Mssql(incident) => ProviderIncidentSource::Mssql(incident.family()),
             Self::Yugabyte(_) => ProviderIncidentSource::YsqlOperational,
-            Self::Replication { problem } => problem.source(),
             Self::ReplicationPressure { trigger } => trigger.gauge.incident_source(),
         }
     }
 
     pub(super) fn valid(&self) -> bool {
         match self {
-            Self::Replication { problem } => problem.valid(),
             Self::ReplicationPressure { trigger } => trigger.is_valid(),
             Self::Postgres(incident) => incident.is_valid(),
             Self::Mysql(incident) => incident.is_valid(),
@@ -137,7 +128,6 @@ impl ProviderIncident {
 
     pub(super) fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
         match self {
-            Self::Replication { problem } => problem.accepts_identity(identity),
             Self::ReplicationPressure { trigger } => trigger.gauge.accepts_identity(identity),
             Self::Postgres(incident) => incident.accepts_identity(identity),
             Self::Mysql(incident) => incident.accepts_identity(identity),
@@ -152,8 +142,7 @@ impl ProviderIncident {
         record: &TelemetryRecord,
     ) -> Option<Self> {
         if let TelemetryRecord::Replication(row) = record {
-            let problem = ReplicationIncident::from_record(family, header, row)?;
-            return problem.valid().then_some(Self::Replication { problem });
+            return Self::from_replication(family, header, row);
         }
         let TelemetryRecord::Operational(row) = record else { return None };
         let snapshot = header.observation.snapshot()?;
@@ -223,7 +212,7 @@ impl ProviderIncident {
                     &snapshot.observed_until,
                 )?)
             }
-            (ProviderIncidentSource::AgentJobs, _) => {
+            (ProviderIncidentSource::Mssql(MssqlIncidentFamily::AgentJobs), _) => {
                 let run = header.agent_original()?.failed_run(row)?;
                 Self::Mssql(MssqlDiagnosticIncident::from_run(run))
             }

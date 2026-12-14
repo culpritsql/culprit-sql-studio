@@ -1,9 +1,8 @@
 use super::{
-    CollectionDescription, PostgresDiagnosticIncident, ProviderIncident, ReplicationIncident, StorageWaitObservation,
-    TelemetryRecord, YsqlStorageWaitEvidence, YugabyteDiagnosticIncident,
+    CollectionDescription, PostgresDiagnosticIncident, ProviderIncident, StorageWaitObservation, TelemetryRecord,
+    YsqlStorageWaitEvidence, YugabyteDiagnosticIncident,
 };
-use culprit_model::{i18n::Message, message};
-use culprit_mysql_knowledge::incidents as mysql_incidents;
+use culprit_model::i18n::Message;
 use culprit_protocol::{DiagnosticLifecycle, replication_pressure::ReplicationMeasurement};
 /// Additional operator guidance warranted by a verified original row.
 pub struct OriginalIncidentDetail {
@@ -54,7 +53,6 @@ impl ProviderIncident {
 
     pub fn title(&self) -> Message {
         match self {
-            Self::Replication { problem } => problem.title(),
             Self::ReplicationPressure { trigger } => {
                 trigger.gauge.change(&trigger.subject, trigger.baseline.value.get(), trigger.confirmation.value.get())
             }
@@ -69,7 +67,6 @@ impl ProviderIncident {
     }
     pub fn guidance(&self) -> Message {
         match self {
-            Self::Replication { problem } => problem.guidance(),
             Self::ReplicationPressure { trigger } => trigger.gauge.verification(),
             Self::Postgres(incident) => incident.guidance(),
             Self::Mysql(incident) => incident.guidance(),
@@ -80,15 +77,6 @@ impl ProviderIncident {
     pub fn verification(&self) -> Message {
         match self {
             Self::ReplicationPressure { trigger } => trigger.gauge.verification(),
-            Self::Replication { problem: ReplicationIncident::ChannelStopped { .. } } => {
-                mysql_incidents::channel_failure_verification()
-            }
-            Self::Replication { problem: ReplicationIncident::MovementSuspended { .. } } => {
-                message!("incident.native.ag.verify")
-            }
-            Self::Replication { problem: ReplicationIncident::SlotLost { .. } } => {
-                message!("incident.native.slot.verify")
-            }
             Self::Postgres(incident) => incident.verification(),
             Self::Mysql(incident) => incident.verification(),
             Self::Yugabyte(incident) => incident.verification(),
