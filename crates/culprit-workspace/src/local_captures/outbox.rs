@@ -1,7 +1,7 @@
 //! Only an explicitly installed Outbox owner can supply fresh local originals to the optional host capability.
 
 use super::*;
-use crate::collected_resources::{page_server_reads::original_rows, references::analysis_reference};
+use crate::collected_resources::page_server_reads::original_rows;
 use crate::collector::outbox::{
     CaptureLookup, CaptureRoute, CompletedCaptureBudget, CompletedCaptureLookup, CompletedQueryHistory,
     CompletedSnapshot, Outbox, OutboxDelivery, ScopedCaptureLookup,

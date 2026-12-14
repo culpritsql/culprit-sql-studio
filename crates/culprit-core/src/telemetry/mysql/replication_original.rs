@@ -1,11 +1,9 @@
 //! Bind the owning native replication reader to a checked snapshot and its recorded row.
-use crate::telemetry::NativeDataset;
-use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation};
+use crate::telemetry::{CollectionDescription, SourceObservation};
 use crate::{
     Observation, ObservationBody,
     facts::{EngineFact, MysqlFact},
 };
-use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_mysql_knowledge::replication_trends::{RecordedReplicationMember, ReplicationCaptureScope};
 use culprit_protocol::NativeReadContext;
 
@@ -21,17 +19,7 @@ impl CollectionDescription {
         else {
             return None;
         };
-        let SnapshotDataset::Native(NativeDataset::Mysql(dataset)) = snapshot.dataset else { return None };
-        let scope = match (dataset, fact) {
-            (MysqlDataset::GroupReplication, MysqlFact::GroupReplicationScope { metadata }) => {
-                ReplicationCaptureScope::Group(metadata, &snapshot.sources)
-            }
-            (MysqlDataset::Galera, MysqlFact::GaleraScope { metadata }) => {
-                ReplicationCaptureScope::Galera(metadata, snapshot.sources.first()?)
-            }
-            _ => return None,
-        };
-        let context = scope.bind(&self.target, &self.partition, &self.source, &self.continuity, snapshot)?;
+        let (scope, context) = fact.replication_capture(self, snapshot)?;
         Some(ReplicationOriginal { context, scope })
     }
 }

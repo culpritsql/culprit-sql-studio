@@ -9,10 +9,16 @@ use crate::{
 use culprit_model::{Result, locate_error};
 use std::collections::BTreeSet;
 
+impl TelemetryStream {
+    pub fn is_query_history_fragment(self) -> bool {
+        matches!(self, Self::QueryRuntime | Self::QueryWaits)
+    }
+}
+
 impl CapturedReadRef {
     pub(super) fn history_stream(&self) -> Option<&CapturedStreamRows> {
         let [selected] = self.streams.as_slice() else { return None };
-        matches!(selected.stream, TelemetryStream::QueryRuntime | TelemetryStream::QueryWaits).then_some(selected)
+        selected.stream.is_query_history_fragment().then_some(selected)
     }
 
     /// Check all original rows, including those beyond a report's presentation limit.

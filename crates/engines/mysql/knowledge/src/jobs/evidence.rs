@@ -3,6 +3,7 @@ use super::*;
 use crate::reads::Flavor;
 use culprit_model::{ObservationBounds, SharedResourceKind, SourceContinuity, SourceId, StateSourceCoverage};
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, NativeReadContext, Sample};
+use culprit_protocol::{DatasetFields, StateSnapshotDescription, source_observation::CollectionSource};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +30,33 @@ impl MysqlEventsMetadata {
                 && (!coverage.complete_scope || self.database_event_visibility && self.layout == MysqlEventCatalogLayout::Available)
                 && (self.layout == MysqlEventCatalogLayout::Available
                     || coverage.records == 0 && coverage.state == SourceState::Unavailable))
+    }
+
+    pub(crate) fn matches_snapshot<D>(&self, snapshot: &StateSnapshotDescription<DatasetFields<D>>) -> bool {
+        matches!(snapshot.dataset, DatasetFields::Jobs)
+            && snapshot.is_valid()
+            && self.matches_population(
+                &snapshot.observed_from,
+                &snapshot.observed_until,
+                snapshot.records,
+                &snapshot.sources,
+            )
+    }
+
+    pub fn source_context<D>(
+        &self,
+        source: &impl CollectionSource,
+        snapshot: &StateSnapshotDescription<DatasetFields<D>>,
+    ) -> Option<NativeReadContext> {
+        if source.source_name() != SOURCE
+            || *source.continuity() != SourceContinuity::Unverified
+            || !self.matches_snapshot(snapshot)
+        {
+            return None;
+        }
+        let (target, partition) = source.target_partition();
+        let context = snapshot.read_context(target, partition, Some(self.database_writable));
+        self.matches_context(&context).then_some(context)
     }
 
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {

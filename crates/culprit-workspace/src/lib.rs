@@ -732,7 +732,10 @@ impl Workspace {
                 let posture =
                     crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, self.cloud.posture(&connection))
                         .await;
-                collected.attach_cloud_posture(posture);
+                if let Err(error) = collected.attach_cloud_posture(posture) {
+                    connections.require_current_route(route)?;
+                    return Ok(culprit_core::ProviderCall::completed(Err(error), finalization, acquisition));
+                }
             }
             connections.require_current_route(route)?;
             let completed = collected

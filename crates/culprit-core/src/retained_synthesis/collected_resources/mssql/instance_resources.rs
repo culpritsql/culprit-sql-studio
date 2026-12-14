@@ -15,8 +15,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedResource
     let dataset = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset;
     let report = match dataset {
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)) => {
-            let original =
-                crate::retained_synthesis::collected_resources::references::operational_read(capture, dataset)?;
+            let original = CapturedState::reconstruct_selected(capture, dataset)?;
             crate::analysis::instance_resources::explain_captured(&original)?
         }
         SnapshotDataset::Operational | SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)) => {
@@ -55,11 +54,11 @@ pub fn process_cpu_interval(
     first: &EvidenceCapture,
     second: &EvidenceCapture,
 ) -> Result<culprit_mssql::resources::instance::report::ProcessCpuIntervalReport> {
-    let first = crate::retained_synthesis::collected_resources::references::operational_read(
+    let first = CapturedState::reconstruct_selected(
         first,
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)),
     )?;
-    let second = crate::retained_synthesis::collected_resources::references::operational_read(
+    let second = CapturedState::reconstruct_selected(
         second,
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)),
     )?;

@@ -205,8 +205,13 @@ fn shared_snapshot_fields_do_not_borrow_ambiguous_or_relabelled_posture() {
         let mut invalid = snapshot.clone();
         change(invalid.observations.last_mut().unwrap());
         assert!(invalid.checked_pair().is_err());
+        assert!(crate::ResolvedSnapshot::check_structure(&invalid).is_err());
+        assert!(serde_json::from_slice::<crate::SnapshotDraft>(&serde_json::to_vec(&invalid).unwrap()).is_err());
         assert!(invalid.posture().is_none());
         assert!(invalid.posture_mut().is_none());
+        let before = invalid.observations.clone();
+        assert!(invalid.posture_or_insert_default().is_err());
+        assert_eq!(invalid.observations, before);
     }
     snapshot.observations.push(original);
     assert!(snapshot.checked_pair().is_err());

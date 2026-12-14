@@ -388,28 +388,6 @@ impl ObservationBody {
     }
 }
 
-fn set_portable_singleton(
-    snapshot: &mut crate::SnapshotDraft,
-    source: &str,
-    scope: MeasurementScope,
-    matches_variant: impl Fn(&ObservationBody) -> bool,
-    body: Option<ObservationBody>,
-) {
-    snapshot.observations.retain(|obs| !matches_variant(&obs.body));
-    if let Some(body) = body {
-        snapshot.observations.push(Observation::new(source, scope, body));
-    }
-}
-
-fn take_portable_singleton<T>(
-    snapshot: &mut crate::SnapshotDraft,
-    matches_variant: impl Fn(&ObservationBody) -> bool,
-    unwrap: impl FnOnce(ObservationBody) -> T,
-) -> Option<T> {
-    let idx = snapshot.observations.iter().position(|obs| matches_variant(&obs.body))?;
-    Some(unwrap(snapshot.observations.remove(idx).body))
-}
-
 impl crate::SnapshotDraft {
     pub fn push_observation(&mut self, observation: Observation) {
         self.observations.push(observation);
@@ -524,57 +502,6 @@ impl crate::SnapshotDraft {
         self.observations.retain(|obs| !matches!(obs.body, ObservationBody::LogFailure(_)));
     }
 
-    pub fn index_usage_scope(&self) -> Option<IndexUsageScope> {
-        self.observations.iter().find_map(|obs| match obs.body {
-            ObservationBody::IndexUsageScope(scope) => Some(scope),
-            _ => None,
-        })
-    }
-
-    pub fn set_index_usage_scope(&mut self, scope: Option<IndexUsageScope>) {
-        set_portable_singleton(
-            self,
-            culprit_model::coverage::sources::INDEXES,
-            MeasurementScope::Database,
-            |b| matches!(b, ObservationBody::IndexUsageScope(_)),
-            scope.map(ObservationBody::IndexUsageScope),
-        );
-    }
-
-    pub fn posture(&self) -> Option<&PostureSnapshot> {
-        self.observations.iter().find_map(|obs| match &obs.body {
-            ObservationBody::Posture(v) => Some(v.as_ref()),
-            _ => None,
-        })
-    }
-
-    pub fn posture_mut(&mut self) -> Option<&mut PostureSnapshot> {
-        self.observations.iter_mut().find_map(|obs| match &mut obs.body {
-            ObservationBody::Posture(v) => Some(v.as_mut()),
-            _ => None,
-        })
-    }
-
-    pub fn posture_or_insert_default(&mut self) -> &mut PostureSnapshot {
-        if self.posture().is_none() {
-            self.observations.push(Observation::database(
-                culprit_model::posture::POSTURE_SOURCE,
-                ObservationBody::Posture(Box::default()),
-            ));
-        }
-        self.posture_mut().expect("posture inserted")
-    }
-
-    pub fn set_posture(&mut self, value: Option<Box<PostureSnapshot>>) {
-        set_portable_singleton(
-            self,
-            culprit_model::posture::POSTURE_SOURCE,
-            MeasurementScope::Database,
-            |b| matches!(b, ObservationBody::Posture(_)),
-            value.map(ObservationBody::Posture),
-        );
-    }
-
     pub fn source_acquisitions(&self) -> impl Iterator<Item = &RecordedSourceAcquisition> {
         self.observations.iter().filter_map(|obs| match &obs.body {
             ObservationBody::SourceAcquisition(v) => Some(v),
@@ -606,59 +533,5 @@ impl crate::SnapshotDraft {
 
     pub fn clear_source_acquisitions(&mut self) {
         self.observations.retain(|obs| !matches!(obs.body, ObservationBody::SourceAcquisition(_)));
-    }
-
-    pub fn provider_acquisition(&self) -> Option<&RecordedProviderAcquisition> {
-        self.observations.iter().find_map(|obs| match &obs.body {
-            ObservationBody::ProviderAcquisition(v) => Some(v.as_ref()),
-            _ => None,
-        })
-    }
-
-    pub fn set_provider_acquisition(&mut self, value: Option<Box<RecordedProviderAcquisition>>) {
-        set_portable_singleton(
-            self,
-            PROVIDER_ACQUISITION,
-            MeasurementScope::Database,
-            |b| matches!(b, ObservationBody::ProviderAcquisition(_)),
-            value.map(ObservationBody::ProviderAcquisition),
-        );
-    }
-
-    pub fn statement_work(&self) -> Option<&StatementCounterSnapshot> {
-        self.observations.iter().find_map(|obs| match &obs.body {
-            ObservationBody::StatementWork(v) => Some(v.as_ref()),
-            _ => None,
-        })
-    }
-
-    pub fn statement_work_mut(&mut self) -> Option<&mut StatementCounterSnapshot> {
-        self.observations.iter_mut().find_map(|obs| match &mut obs.body {
-            ObservationBody::StatementWork(v) => Some(v.as_mut()),
-            _ => None,
-        })
-    }
-
-    pub fn take_statement_work(&mut self) -> Option<Box<StatementCounterSnapshot>> {
-        take_portable_singleton(
-            self,
-            |b| matches!(b, ObservationBody::StatementWork(_)),
-            |b| match b {
-                ObservationBody::StatementWork(v) => v,
-                _ => unreachable!(),
-            },
-        )
-    }
-
-    pub fn set_statement_work(&mut self, value: Option<Box<StatementCounterSnapshot>>) {
-        let source =
-            value.as_ref().map_or(culprit_model::coverage::sources::WORKLOAD, |v| v.source.as_str()).to_owned();
-        set_portable_singleton(
-            self,
-            &source,
-            MeasurementScope::Database,
-            |b| matches!(b, ObservationBody::StatementWork(_)),
-            value.map(ObservationBody::StatementWork),
-        );
     }
 }

@@ -17,7 +17,6 @@ mod state;
 use super::activity;
 use state::CapturedState;
 mod blocking;
-pub mod references;
 pub use blocking::blocking_in;
 pub use mssql::backup_history::backup_history;
 pub use mssql::cache_entry_memory::cache_entry_memory;
@@ -68,7 +67,6 @@ pub mod page_server_reads;
 pub use page_server_reads::page_server_reads;
 pub mod query_wait_fragments;
 pub use query_wait_fragments::query_wait_fragments;
-mod query_history_fragments;
 mod query_runtime_fragments;
 pub use mssql::page_followup::{page_task_holders, page_wait_writers};
 pub use query_runtime_fragments::query_runtime_fragments;
@@ -117,7 +115,7 @@ use culprit_evidence::original_projection::admit_captures_in;
 /// selects and checks both its native dataset and its report kind.
 fn selected_report(capture: &EvidenceCapture) -> Result<crate::LocalSnapshotReport> {
     let snapshot = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    let read = references::operational_read(capture, snapshot.dataset)?;
+    let read = CapturedState::reconstruct_selected(capture, snapshot.dataset)?;
     super::collected_evidence::native_operations::project_selected_report(&read, None)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?
         .ok_or_else(|| locate_error!(invalid()))

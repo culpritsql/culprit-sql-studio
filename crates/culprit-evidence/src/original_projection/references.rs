@@ -24,6 +24,23 @@ pub fn validate_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Resu
     Ok(())
 }
 
+impl<D: EvidenceDomain> EvidenceCapture<D> {
+    /// Selections from one range must pin the same acquisition, even when they request disjoint streams.
+    pub fn check_shared_range(&self, companion: &Self) -> Result<()> {
+        if self.range_id() == companion.range_id()
+            && (self.capture() != companion.capture()
+                || self.source() != companion.source()
+                || self.capture_manifest_sha256() != companion.capture_manifest_sha256()
+                || self.recovery_manifest_sha256() != companion.recovery_manifest_sha256()
+                || self.collected_from() != companion.collected_from()
+                || self.collected_until() != companion.collected_until())
+        {
+            return Err(DeliveryProblem::InvalidContract.error());
+        }
+        Ok(())
+    }
+}
+
 /// Validate all selected streams, positions and digests before borrowing any retained payload.
 /// This works identically on warehouse and local proofs, including non-head catalog inputs.
 pub fn verified_range<D: EvidenceDomain>(

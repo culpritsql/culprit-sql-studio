@@ -1,8 +1,6 @@
 //! One MariaDB node's original Galera status snapshot. Native state UUIDs are not process/reset epochs.
-use crate::telemetry::NativeDataset;
-use crate::telemetry::{CollectionDescription, SnapshotDataset, StateSnapshotDescription};
+use crate::telemetry::CollectionDescription;
 use culprit_model::error::Result;
-use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_mysql_knowledge::replication_trends::ReplicationCaptureScope;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
@@ -13,11 +11,6 @@ pub fn galera_point_fits_source(point: &MariadbGaleraPoint, source: &CollectionD
     original.scope.accepts_galera_point(&original.context, point)
 }
 
-pub fn galera_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
-    snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::Galera))
-        && culprit_mysql_knowledge::galera::describes_population(snapshot.records, &snapshot.sources)
-}
 pub fn galera_context(source: &CollectionDescription) -> Result<NativeReadContext> {
     source
         .replication_original()

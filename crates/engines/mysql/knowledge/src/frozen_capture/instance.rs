@@ -26,7 +26,7 @@ pub struct InstanceHeader<D> {
     pub snapshot: StateSnapshotDescription<DatasetFields<D>>,
 }
 
-impl<D: From<MysqlCaptureDataset>> InstanceHeader<D> {
+impl<D: From<MysqlCaptureDataset> + PartialEq> InstanceHeader<D> {
     pub fn error_log(subject: &CollectionSubject, native: &MysqlErrorLogSnapshot, complete: bool) -> Result<Self> {
         if native.source != sources::NATIVE_FAILURES.name || !native.is_valid() {
             return Err(invalid());

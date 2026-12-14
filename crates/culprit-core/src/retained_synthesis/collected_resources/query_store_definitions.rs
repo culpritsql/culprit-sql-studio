@@ -1,7 +1,8 @@
 //! QueryDefinitions-only archive adapter shared by compiler and runtime statement links.
-use super::{DeliveryProblem, EvidenceCapture, EvidenceFamily, Result, TelemetryRecord, invalid, references};
+use super::{DeliveryProblem, EvidenceCapture, Result, TelemetryRecord, invalid};
 use culprit_core::analysis::query_store_definitions::{QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord};
 use culprit_model::locate_error;
+use culprit_protocol::TelemetryStream;
 use culprit_protocol::captured_snapshot::CapturedReadRef;
 
 pub(super) struct QueryStoreDefinitionCapture<'a> {
@@ -11,7 +12,7 @@ pub(super) struct QueryStoreDefinitionCapture<'a> {
 }
 impl<'a> QueryStoreDefinitionCapture<'a> {
     pub(super) fn new(capture: &'a EvidenceCapture) -> Result<Self> {
-        let read = references::captured_read(capture)?;
+        let read = capture.history_read(TelemetryStream::QueryDefinitions)?;
         let rows = rows(capture)?;
         Ok(Self { capture, read, rows })
     }
@@ -28,10 +29,7 @@ impl<'a> QueryStoreDefinitionCapture<'a> {
 }
 
 fn rows(capture: &EvidenceCapture) -> Result<Vec<QueryStoreDefinitionRecord<'_>>> {
-    if capture.families() != [EvidenceFamily::QueryDefinitions]
-        || capture.source().query_history().is_none()
-        || capture.source().target.engine() != culprit_portable_roster::engine_ids::MSSQL
-    {
+    if capture.source().target.engine() != culprit_portable_roster::engine_ids::MSSQL {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     capture
@@ -47,19 +45,4 @@ fn rows(capture: &EvidenceCapture) -> Result<Vec<QueryStoreDefinitionRecord<'_>>
             })
         })
         .collect()
-}
-
-/// Equal-range family selections must pin the identical original acquisition, not merely a logical namespace.
-pub(super) fn validate_shared_capture(primary: &EvidenceCapture, definitions: &EvidenceCapture) -> Result<()> {
-    if primary.range_id() == definitions.range_id()
-        && (primary.capture() != definitions.capture()
-            || primary.source() != definitions.source()
-            || primary.capture_manifest_sha256() != definitions.capture_manifest_sha256()
-            || primary.recovery_manifest_sha256() != definitions.recovery_manifest_sha256()
-            || primary.collected_from() != definitions.collected_from()
-            || primary.collected_until() != definitions.collected_until())
-    {
-        return Err(DeliveryProblem::InvalidContract.error());
-    }
-    Ok(())
 }
