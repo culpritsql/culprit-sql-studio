@@ -8,8 +8,14 @@ use culprit_model::{CheckId, Fix, Platform, Result, Severity, Unit, format, key,
 use std::sync::LazyLock;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        super::declaration(CheckId::parse("compile-pressure").expect("declared check ID"), Category::Configuration);
+    let mut declaration = super::declaration(
+        CheckId::parse("compile-pressure").expect("declared check ID"),
+        Category::Configuration,
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.compile_pressure.info.title"),
+            description: culprit_model::t!("check.compile_pressure.info.description"),
+        },
+    );
     declaration.refine_role = Some(FindingRole::CompilePressure);
     declaration.requires = &[Requirement::Observed(|scan| {
         scan.base()

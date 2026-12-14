@@ -586,7 +586,7 @@ pub struct MssqlConfigDiagnosis;
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Engines(crate::APPLICABLE_ENGINES),
     requires: &[Requirement::Source(crate::read_sources::catalog::SETTINGS.id)],
-    ..culprit_check_kit::settings::configuration()
+    ..(*culprit_check_kit::settings::CONFIGURATION).clone()
 });
 
 impl Diagnosis for MssqlConfigDiagnosis {

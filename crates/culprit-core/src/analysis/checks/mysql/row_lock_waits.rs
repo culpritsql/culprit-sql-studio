@@ -5,15 +5,11 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_model::finding::CheckInfo;
 use culprit_model::resources::signal_id;
-use culprit_model::t;
+
 use culprit_mysql_knowledge::checks::RowLockWaitsDiagnosis;
 
 pub fn row_lock_waits_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mysql_knowledge::checks::ROW_LOCK_WAITS.info(
-        engines.roster().engines(),
-        t!("check.row_lock_waits.info.title"),
-        t!("check.row_lock_waits.info.description"),
-    )
+    culprit_mysql_knowledge::checks::ROW_LOCK_WAITS.info(engines.roster().engines())
 }
 
 check!(

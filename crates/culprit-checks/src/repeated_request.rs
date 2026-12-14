@@ -26,7 +26,12 @@ fn queries<'s>(scan: &Scan<'s>) -> impl Iterator<Item = &'s culprit_model::workl
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse("repeated-request").expect("declared check ID"), Category::Queries);
+        CheckDecl::new(CheckId::parse("repeated-request").expect("declared check ID"), Category::Queries, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.repeated_request.info.title"),
+                description: culprit_model::t!("check.repeated_request.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(supported);
     declaration.capabilities = &[Capability::QueryLog];
     declaration.requires = &[Requirement::Observed(has_request_counts)];

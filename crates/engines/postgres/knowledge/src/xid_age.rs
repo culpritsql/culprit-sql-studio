@@ -13,7 +13,10 @@ use culprit_model::{Capability, CheckId, Fix, MetricKey, Result, Severity, Snaps
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let id = CheckId::parse("xid-age").expect("declared check ID");
-    let mut declaration = CheckDecl::new(id, Category::Maintenance);
+    let mut declaration = CheckDecl::new(id, Category::Maintenance, || culprit_check_kit::CheckText {
+        title: culprit_model::t!("check.xid_age.info.title"),
+        description: culprit_model::t!("check.xid_age.info.description"),
+    });
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration.capabilities = &[Capability::TableStats];
     declaration.requires =

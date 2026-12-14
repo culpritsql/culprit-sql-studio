@@ -29,7 +29,12 @@ const MEASURED_READS: f64 = 100.0;
 
 pub const ID: &str = "missing-index";
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut decl = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Indexes);
+    let mut decl = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Indexes, || {
+        culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.missing_index.info.title"),
+            description: culprit_model::t!("check.missing_index.info.description"),
+        }
+    });
     decl.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     decl.capabilities = &[Capability::MissingIndexes];
     decl.requires = &[

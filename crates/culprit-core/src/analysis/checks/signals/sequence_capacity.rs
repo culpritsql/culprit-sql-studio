@@ -7,15 +7,11 @@ use culprit_check_kit::Contributed;
 use culprit_check_kit::evidence::requirements::Observation;
 use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_checks::sequence_capacity::{CapacityEvidence, SequenceCapacityDiagnosis};
+use culprit_model::SnapshotBase;
 use culprit_model::finding::CheckInfo;
-use culprit_model::{SnapshotBase, t};
 
 pub fn sequence_capacity_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::sequence_capacity::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.sequence_capacity.info.title"),
-        t!("check.sequence_capacity.info.description"),
-    )
+    culprit_checks::sequence_capacity::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

@@ -6,15 +6,11 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_check_kit::evidence::requirements::Observation;
 use culprit_checks::operational_errors::OperationalErrorsDiagnosis;
+use culprit_model::SnapshotBase;
 use culprit_model::finding::CheckInfo;
-use culprit_model::{SnapshotBase, t};
 
 pub fn operational_errors_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::operational_errors::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.operational_errors.info.title"),
-        t!("check.operational_errors.info.description"),
-    )
+    culprit_checks::operational_errors::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

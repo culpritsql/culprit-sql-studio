@@ -6,14 +6,9 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::scan_heavy as portable;
-use culprit_model::t;
 
 pub fn scan_heavy_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::indexes::scan_heavy::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.scan_heavy.info.title"),
-        t!("check.scan_heavy.info.description"),
-    )
+    culprit_checks::indexes::scan_heavy::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

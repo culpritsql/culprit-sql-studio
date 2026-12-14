@@ -5,14 +5,9 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::checks::indexes::diagnosis::catalog_check;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::CatalogRule;
-use culprit_model::t;
 
 pub fn duplicate_index_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::indexes::duplicate::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.duplicate_index.info.title"),
-        t!("check.duplicate_index.info.description"),
-    )
+    culprit_checks::indexes::duplicate::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

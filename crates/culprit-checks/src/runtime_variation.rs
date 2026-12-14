@@ -145,7 +145,12 @@ type CompilationParameters<'a> = dyn Fn(usize) -> Result<Option<String>> + Send 
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse("parameter-sensitive").expect("declared check ID"), Category::Queries);
+        CheckDecl::new(CheckId::parse("parameter-sensitive").expect("declared check ID"), Category::Queries, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.parameter_sensitive.info.title"),
+                description: culprit_model::t!("check.parameter_sensitive.info.description"),
+            }
+        });
     declaration.requires = &[Requirement::Observed(has_runtime_evidence)];
     declaration
 });

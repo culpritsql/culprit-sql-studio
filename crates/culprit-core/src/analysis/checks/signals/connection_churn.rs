@@ -6,14 +6,12 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_checks::connection_churn::ConnectionChurnDiagnosis;
 use culprit_model::finding::CheckInfo;
-use culprit_model::{Engine, SnapshotBase, t};
+#[cfg(test)]
+use culprit_model::t;
+use culprit_model::{Engine, SnapshotBase};
 
 pub fn connection_churn_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::connection_churn::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.connection_churn.info.title"),
-        t!("check.connection_churn.info.description"),
-    )
+    culprit_checks::connection_churn::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

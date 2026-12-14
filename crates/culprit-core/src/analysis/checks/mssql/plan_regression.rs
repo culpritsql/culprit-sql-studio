@@ -4,15 +4,13 @@ use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_model::{finding::CheckInfo, t};
+use culprit_model::finding::CheckInfo;
+#[cfg(test)]
+use culprit_model::t;
 use culprit_mssql::workload_advice::plan_regression::PlanRegression;
 
 pub fn plan_regression_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mssql::workload_advice::plan_regression::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.plan_regression.info.title"),
-        t!("check.plan_regression.info.description"),
-    )
+    culprit_mssql::workload_advice::plan_regression::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

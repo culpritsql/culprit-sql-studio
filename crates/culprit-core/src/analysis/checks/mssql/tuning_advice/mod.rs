@@ -3,16 +3,12 @@
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
+use culprit_model::Result;
 use culprit_model::finding::CheckInfo;
-use culprit_model::{Result, t};
 use culprit_mssql::workload_advice::tuning::TuningCheck;
 
 pub fn tuning_advice_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mssql::workload_advice::tuning::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.tuning_advice.info.title"),
-        t!("check.tuning_advice.info.description"),
-    )
+    culprit_mssql::workload_advice::tuning::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

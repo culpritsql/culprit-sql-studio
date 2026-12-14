@@ -5,14 +5,9 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::replica_lag::ReplicaLagDiagnosis;
 use culprit_model::finding::CheckInfo;
-use culprit_model::t;
 
 pub fn replica_lag_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::replica_lag::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.replica_lag.info.title"),
-        t!("check.replica_lag.info.description"),
-    )
+    culprit_checks::replica_lag::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

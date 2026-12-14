@@ -18,7 +18,12 @@ pub const CAPACITY_ATTENTION_PERCENT: u32 = 95;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse("storage-capacity").expect("declared check ID"), Category::Configuration);
+        CheckDecl::new(CheckId::parse("storage-capacity").expect("declared check ID"), Category::Configuration, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.storage_capacity.info.title"),
+                description: culprit_model::t!("check.storage_capacity.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.requires = &[Requirement::Observed(|scan| {
         let sources = &scan.base().fields().sources;

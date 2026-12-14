@@ -5,14 +5,9 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_model::finding::CheckInfo;
-use culprit_model::t;
 
 pub fn internal_retries_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_yugabyte_knowledge::retry_check::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.internal_retries.info.title"),
-        t!("check.internal_retries.info.description"),
-    )
+    culprit_yugabyte_knowledge::retry_check::DECLARATION.info(engines.roster().engines())
 }
 
 check!(InternalRetriesCheck: internal_retries_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::InternalRetries)]);

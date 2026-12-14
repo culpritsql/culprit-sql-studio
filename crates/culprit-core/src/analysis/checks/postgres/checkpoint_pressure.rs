@@ -4,15 +4,11 @@ use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_model::finding::CheckInfo;
-use culprit_model::t;
+
 use culprit_postgres_knowledge::checkpoint_pressure::CheckpointPressureDiagnosis;
 
 pub fn checkpoint_pressure_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_postgres_knowledge::checkpoint_pressure::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.checkpoint_pressure.info.title"),
-        t!("check.checkpoint_pressure.info.description"),
-    )
+    culprit_postgres_knowledge::checkpoint_pressure::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

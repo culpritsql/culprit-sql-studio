@@ -4,17 +4,15 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, ResolvedSnapshot, source_id};
 use culprit_check_kit::Scan;
-use culprit_model::{finding::CheckInfo, key, t};
+#[cfg(test)]
+use culprit_model::t;
+use culprit_model::{finding::CheckInfo, key};
 use culprit_mssql::pressure_checks::{
     compilation_policy::CompilationPolicyDiagnosis, compilation_queue::CompilationQueueDiagnosis, compilations,
 };
 
 pub fn compilation_policy_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mssql::pressure_checks::compilation_policy::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.compilation_policy.info.title"),
-        t!("check.compilation_policy.info.description"),
-    )
+    culprit_mssql::pressure_checks::compilation_policy::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

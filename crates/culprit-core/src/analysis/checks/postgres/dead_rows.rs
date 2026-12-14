@@ -5,16 +5,12 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_check_kit::evidence::requirements::TableMeasure;
+use culprit_model::SnapshotBase;
 use culprit_model::finding::CheckInfo;
-use culprit_model::{SnapshotBase, t};
 use culprit_postgres_knowledge::dead_rows::DeadRowsDiagnosis;
 
 pub fn dead_rows_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_postgres_knowledge::dead_rows::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.dead_rows.info.title"),
-        t!("check.dead_rows.info.description"),
-    )
+    culprit_postgres_knowledge::dead_rows::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

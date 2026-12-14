@@ -24,7 +24,12 @@ pub struct NativeAdvice {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse("replica-lag").expect("declared check ID"), Category::Configuration);
+        CheckDecl::new(CheckId::parse("replica-lag").expect("declared check ID"), Category::Configuration, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.replica_lag.info.title"),
+                description: culprit_model::t!("check.replica_lag.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
     declaration.refine_role = Some(FindingRole::ReplicaLag);
     declaration.dashboard_slot = Some(DashboardSignalSlot::ReplicaLag);

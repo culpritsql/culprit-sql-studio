@@ -1,6 +1,6 @@
 //! Qualify client result rows and their optional plan width for the portable result-volume diagnosis.
 
-use super::{CheckInfo, Finding, t};
+use super::{CheckInfo, Finding};
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
@@ -8,11 +8,7 @@ use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::big_result::BigResultDiagnosis;
 
 pub fn big_result_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::big_result::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.big_result.info.title"),
-        t!("check.big_result.info.description"),
-    )
+    culprit_checks::big_result::DECLARATION.info(engines.roster().engines())
 }
 
 check!(BigResultCheck: big_result_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::Rows)]);

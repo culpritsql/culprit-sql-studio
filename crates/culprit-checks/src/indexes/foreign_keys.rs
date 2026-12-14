@@ -117,8 +117,14 @@ pub enum UnindexedFk<'s> {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(culprit_model::CheckId::parse("unindexed-fk").expect("declared check ID"), Category::Indexes);
+    let mut declaration = CheckDecl::new(
+        culprit_model::CheckId::parse("unindexed-fk").expect("declared check ID"),
+        Category::Indexes,
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.unindexed_fk.info.title"),
+            description: culprit_model::t!("check.unindexed_fk.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().btree_duplicate_or_fk);
     declaration.capabilities = &[Capability::TableStats];
     declaration.requires = &[
