@@ -54,6 +54,9 @@ fn a_declared_session_memory_server_must_match_the_observed_instance() {
     // A provider can omit this native qualifier. It cannot contradict its original owner.
     batch.observations[0].identity.qualifiers.remove("server_uuid");
     assert!(batch.is_valid());
+
+    batch.resource.native.id = "c161d78b-0000-4000-8000-000000000002".into();
+    assert!(!batch.is_valid(), "the original namespace still names another server");
 }
 
 #[test]
@@ -91,7 +94,7 @@ fn exporting_and_reopening_a_session_allocation_require_its_native_owner_dataset
     };
     let sent = bind(&frame.description).unwrap();
     sent.record.validate_retained_native_row(&frame.description).unwrap();
-    for change in ["instance", "dataset", "allocation", "context"] {
+    for change in ["instance", "dataset", "allocation", "context", "undeclared-source"] {
         let mut source = frame.description.clone();
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
         match change {
@@ -105,6 +108,7 @@ fn exporting_and_reopening_a_session_allocation_require_its_native_owner_dataset
                 );
             }
             "dataset" => snapshot.dataset = SnapshotDataset::Operational,
+            "undeclared-source" => snapshot.sources[0].source = "different-source".into(),
             "allocation" => snapshot.observed_from = "2026-11-13T10:00:00.550000Z".into(),
             "context" => snapshot.observed_until = "2026-11-13T10:00:00.550000Z".into(),
             _ => unreachable!(),

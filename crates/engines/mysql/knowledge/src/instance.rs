@@ -121,6 +121,10 @@ pub fn decode_platform(row: &impl NativeEvidenceRow) -> Result<DecodedPlatform> 
     })
 }
 
+pub(crate) fn is_instance(identity: &SharedResourceIdentity) -> bool {
+    identity.engine == crate::ID && identity.kind == SharedResourceKind::Instance && identity.is_valid()
+}
+
 /// Decode the native member independently of a process/read; callers must retain their own native bounds.
 pub fn resource(flavor: Flavor, value: &str) -> Result<SharedResourceIdentity> {
     let resource = match flavor {

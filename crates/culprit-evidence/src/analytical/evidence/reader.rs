@@ -62,11 +62,12 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
         range: &CommittedRange<D>,
         families: &[EvidenceFamily],
         refusal: &culprit_model::Error,
+        expected: crate::analytical::test_support::retained::OriginalRefusal,
         payload: impl Fn(&str) -> Vec<u8>,
     ) -> Self {
         use crate::delivery::evidence::RowReceipt;
         use culprit_protocol::ExportedRecord;
-        crate::analytical::test_support::retained::assert_owner_refusal(refusal);
+        expected.check(refusal);
         let mut capture = Self::selection(range, families).unwrap();
         for batch in &range.manifest().batches {
             if !families.iter().any(|family| family.stream() == batch.stream) {

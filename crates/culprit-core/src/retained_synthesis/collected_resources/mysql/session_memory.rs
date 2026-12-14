@@ -24,7 +24,7 @@ fn session_memory_impl(
 ) -> Result<CollectedResourceAnalysis<MemoryParticipantsReport>> {
     let input =
         CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::SessionMemory)))?;
-    input.shared(&[SharedResourceKind::Instance])?;
+    let instance = input.shared(&[SharedResourceKind::Instance])?;
     let bounds = input.bounds()?;
     let observations = input
         .rows()
@@ -36,7 +36,7 @@ fn session_memory_impl(
             else {
                 return Err(locate_error!(invalid()));
             };
-            culprit_mysql_knowledge::synthesis::verify_session_memory_bounds(&bounds, observation)?;
+            culprit_mysql_knowledge::synthesis::verify_session_memory(instance, &bounds, observation)?;
             Ok(observation.as_ref())
         })
         .collect::<Result<Vec<_>>>()?;

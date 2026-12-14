@@ -126,7 +126,9 @@ async fn archived_session_row_loss_does_not_rewrite_native_source_state_or_hide_
 
 #[tokio::test]
 async fn conflicting_session_scope_family_and_independent_clock_bounds_are_rejected() {
-    for shape in ["database-target", "pool-target", "dataset", "allocation-clock", "context-clock", "wrong-family"] {
+    for shape in
+        ["database-target", "pool-target", "instance", "dataset", "allocation-clock", "context-clock", "wrong-family"]
+    {
         let (mut source, mut rows) = session_memory_evidence_cases().remove(0);
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
@@ -149,6 +151,10 @@ async fn conflicting_session_scope_family_and_independent_clock_bounds_are_rejec
                 )
                 .into()
             }
+            "instance" => {
+                let CollectionTarget::Shared(resource) = &mut source.target else { panic!() };
+                resource.native.id = "aaaaaaaa-bbbb-cccc-dddd-ffffffffffff".into();
+            }
             "pool-target" => {
                 let CollectionTarget::Shared(resource) = &mut source.target else { panic!() };
                 resource.kind = SharedResourceKind::Pool;
@@ -166,12 +172,19 @@ async fn conflicting_session_scope_family_and_independent_clock_bounds_are_rejec
             "wrong-family" => {}
             _ => unreachable!(),
         }
-        let fixture = Fixture::new(source, rows).await;
-        let family =
-            if shape == "wrong-family" { EvidenceFamily::ResourceSamples } else { EvidenceFamily::OperationalSamples };
-        let capture = fixture.read_families(&[family]).await;
+        let capture = if shape == "wrong-family" {
+            Fixture::new(source, rows).await.read_families(&[EvidenceFamily::ResourceSamples]).await
+        } else {
+            Fixture::read_after_refusal(
+                source,
+                rows,
+                EvidenceFamily::OperationalSamples,
+                culprit_evidence::analytical::test_support::retained::OriginalRefusal::UnscopedSample,
+            )
+            .await
+        };
         let error = collected_resources::session_memory(&capture).unwrap_err();
-        let problem = if matches!(shape, "allocation-clock" | "context-clock") {
+        let problem = if matches!(shape, "instance" | "allocation-clock" | "context-clock") {
             DeliveryProblem::Integrity
         } else {
             DeliveryProblem::UnsupportedSchema
