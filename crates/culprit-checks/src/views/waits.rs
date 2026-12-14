@@ -213,9 +213,8 @@ pub fn explain<P, C, V, W: WaitReading, SW: WaitReading>(input: WaitsInput<'_, P
     if !attributed.is_empty() {
         notes.push(t!("view.waits.note.independent_totals"));
     }
-    if queries.iter().any(|query| {
-        query.waits.iter().any(|wait| wait.measured_wait_ms().is_some_and(|ms| ms > 0.0))
-            && !query.waits_coverage.as_ref().is_some_and(|coverage| coverage.complete && coverage.is_valid())
+    if attributed.values().flatten().any(|row| {
+        !row.observed.waits_coverage.as_ref().is_some_and(|coverage| coverage.complete && coverage.is_valid())
     }) {
         notes.push(t!("view.waits.note.observed_attribution"));
     }
