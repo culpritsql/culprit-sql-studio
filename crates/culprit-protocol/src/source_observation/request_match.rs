@@ -170,7 +170,8 @@ where
     ) -> Result<()>
     where
         D: SnapshotAdmission<RequestPoint<N, L>>,
-        Fact: SelectionTarget<RequestPoint<N, L>, Dataset = D>,
+        Fact: SelectionTarget<RequestPoint<N, L>, Dataset = D>
+            + SnapshotProof<DatasetFields<D>, Row = RequestPoint<N, L>>,
         Fact::Question: ReadQuestion<SharedAuthority = Shared>,
         Fact::Source: RequestCapture<D, RequestPoint<N, L>, Observation = Self>,
         Focus: SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,
