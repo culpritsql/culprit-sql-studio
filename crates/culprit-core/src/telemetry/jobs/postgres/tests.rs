@@ -371,6 +371,31 @@ fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact
 }
 
 #[test]
+fn scoped_response_requires_the_selected_dataset_and_inclusive_row_budget() {
+    let second =
+        TimescaleJobRun { position: 2, native_run_id: Some("9007199254740994".into()), job_id: "1001".into(), ..run() };
+    let source = source(&[row(run()), row(second)]);
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
+        budget: CollectionBudget { max_snapshot_rows: 2, ..CollectionBudget::default() },
+    };
+    source.matches_request(&request).unwrap();
+    let mut over_limit = request.clone();
+    over_limit.budget.max_snapshot_rows = 1;
+    let wrong_dataset =
+        CollectionRequest { selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings), ..request };
+    for refused in [over_limit, wrong_dataset] {
+        refused.validate().unwrap();
+        let error = source.matches_request(&refused).unwrap_err();
+        assert_eq!(
+            error.diagnostic().and_then(|diagnostic| diagnostic.locator()),
+            Some("telemetry.request.scoped_snapshot_matches")
+        );
+    }
+}
+
+#[test]
 fn jobs_require_the_native_profile_subject_and_a_typed_header_even_for_empty_reads() {
     let mut request = CollectionRequest {
         subject: CollectionSubject::Database,

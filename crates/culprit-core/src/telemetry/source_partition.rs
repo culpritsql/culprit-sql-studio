@@ -32,7 +32,7 @@ impl CollectionDescription {
             || matches!(self.observation, SourceObservation::CollectorConnection(_))
             || self.source == COLLECTOR_CONNECTION_SOURCE
         {
-            return self.connection_attempt_header().is_some();
+            return SourceObservation::connection_attempt_header(self).is_some();
         }
         if let Some(range) = self.observation.file_feed_range() {
             return self.source == range.source_id()
@@ -80,10 +80,10 @@ impl CollectionDescription {
             return super::state::local_resource_read(snapshot)
                 .is_some_and(|read| read.accepts_partition(&self.target, &self.partition));
         }
-        if let Some(valid) = self.observation.focused_partition(self) {
+        if let Some(valid) = SourceObservation::focused_partition(self) {
             return valid;
         }
-        if let Some(valid) = self.observation.snapshot_read_partition(self) {
+        if let Some(valid) = SourceObservation::snapshot_read_partition(self) {
             return valid;
         }
         if !self.partition.is_qualified()

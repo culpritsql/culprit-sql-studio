@@ -90,12 +90,7 @@ pub(super) trait PostgresRecords {
     ) -> bool;
     fn matches_maintenance_progress_snapshot(&self, context: &NativeReadContext, result: &FocusedRequestResult)
     -> bool;
-    fn matches_selection_scope(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        request: &CollectionRequest,
-    ) -> bool;
+    fn matches_selection_scope(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn request_work_entry(
         &self,
@@ -261,19 +256,9 @@ impl PostgresRecords for PostgresFact {
         }
     }
 
-    fn matches_selection_scope(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        request: &CollectionRequest,
-    ) -> bool {
-        match (self, &request.selection) {
-            (
-                PostgresFact::TimescaleJobsScope { metadata },
-                CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs, input: None },
-            ) => timescale_metadata_matches_source(metadata, source, snapshot),
-            _ => false,
-        }
+    fn matches_selection_scope(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool {
+        matches!(self, PostgresFact::TimescaleJobsScope { metadata }
+            if snapshot.dataset == SnapshotDataset::Jobs && timescale_metadata_matches_source(metadata, source, snapshot))
     }
 
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
