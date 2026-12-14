@@ -39,13 +39,10 @@ impl<'a> CatalogLinks<'a> {
 
     pub fn table_keys<Storage>(&self, id: FindingId, row: &TableStat<Storage>, keys: &[String]) -> Option<String> {
         let facts = self.unique(&id)?;
-        (facts.index_keys == keys
-            && facts.catalog_refs.iter().any(|reference| {
-                matches!(reference,
-                    CatalogObjectRef::Table { schema, table } if schema == &row.schema && table == &row.name
-                )
-            }))
-        .then(|| id.into_string())
+        let [CatalogObjectRef::Table { schema, table }] = facts.catalog_refs.as_slice() else {
+            return None;
+        };
+        (facts.index_keys == keys && schema == &row.schema && table == &row.name).then(|| id.into_string())
     }
 
     pub fn foreign_key(&self, id: FindingId, row: &ForeignKey) -> Option<String> {
