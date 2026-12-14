@@ -69,3 +69,6 @@ impl RegisteredCheck {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

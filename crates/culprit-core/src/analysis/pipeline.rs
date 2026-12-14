@@ -25,8 +25,8 @@ use super::{RegisteredCheck, portable::ScanInputs};
 use crate::{Check, Finding, Report, SnapshotDraft as Snapshot};
 use culprit_check_kit::{Contributions, engine_policy::AnalysisPolicies};
 use culprit_checks::pipeline::{
-    MeasurementDecision, apply_check_evidence, evaluate_measurement_context, finalize_and_rank_findings,
-    finalize_check_assessments, invalidate_inflated_lock_waits, missing_capabilities_assessment, prepare_index_state,
+    Detection, MeasurementDecision, detect, evaluate_measurement_context, finalize_and_rank_findings,
+    finalize_check_assessments, invalidate_inflated_lock_waits, prepare_index_state,
 };
 use culprit_checks::refine::{BUILTIN_POLICIES, refine_all};
 use culprit_model::{Roster, engine_access::EngineAccess, t};
@@ -399,37 +399,14 @@ impl Pipeline {
         for section in scan.sections() {
             sections.contribute(section.clone())?;
         }
-        let mut findings = Vec::new();
-        let mut locked = Vec::new();
-        let mut assessments = Vec::new();
-        for check in &self.checks {
-            let info = engines.restrict(check.info_in(engines));
-            if !info.engines.contains(&snapshot.server.engine) {
-                continue;
-            }
-            let missing = crate::analysis::missing_for(&info, &snapshot.server);
-            if !missing.is_empty() {
-                let (assessment, locked_check) = missing_capabilities_assessment(info, missing, &snapshot.server);
-                assessments.push(assessment);
-                locked.push(locked_check);
-                continue;
-            }
-            let mut assessment = culprit_model::check_evidence::CheckAssessment {
-                check: info.id.to_string(),
-                title: info.title.clone(),
-                status: culprit_model::check_evidence::CheckStatus::Assessed,
-                reason: None,
-                assessed_queries: Vec::new(),
-            };
-            let run = apply_check_evidence(&mut assessment, check.evidence_in(&snapshot, engine));
-            assessments.push(assessment);
-            if !run {
-                continue;
-            }
-            let emitted = check.run_prepared(source, &scan)?;
-            roster.admit_value(&emitted)?;
-            findings.extend(emitted);
-        }
+        let Detection { mut findings, locked, mut assessments } = detect(
+            &self.checks,
+            &snapshot.server,
+            roster,
+            |check| engines.restrict(check.info_in(engines)),
+            |check| check.evidence_in(&snapshot, engine),
+            |check| check.run_prepared(source, &scan),
+        )?;
         let mut refinement =
             crate::analysis::refine::with_context(source, &scan, |cx| refine_all(cx, &mut findings, roster))?;
         for rule in &self.refine_extensions {
