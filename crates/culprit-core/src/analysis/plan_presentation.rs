@@ -21,12 +21,7 @@ pub fn project_in(
     measured: Option<(&crate::QueryStat, culprit_model::ReadUnit)>,
     insights: Option<&culprit_plans::insights::PlanInsights>,
 ) -> Result<culprit_model::plan::view::PlanView> {
-    let measurement = measured.map(|(query, _)| culprit_model::plan::view::PlanMeasurementRef {
-        query_id: query.id.clone(),
-        plan_id: query.plan_id.clone(),
-    });
-    let runs = measured.map(|(query, unit)| culprit_checks::plan_runs::query_run_context(query, unit));
-    culprit_checks::plan_presentation::project_in(input, measurement, runs.as_ref(), insights, PLAN_REGISTRATIONS)
+    culprit_checks::plan_presentation::project_query(input, measured, insights, PLAN_REGISTRATIONS)
 }
 
 pub fn plan_view_resolved(view: PlanView<'_>) -> Result<culprit_model::plan::view::PlanView> {

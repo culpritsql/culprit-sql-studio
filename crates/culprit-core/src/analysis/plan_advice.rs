@@ -4,12 +4,11 @@
 use crate::analysis::plan_presentation::PlanInput;
 use crate::{QueryStat, SnapshotDraft as Snapshot};
 use culprit_check_kit::index_remedy::{IndexFix, IndexShape};
-use culprit_check_kit::plan_rule_labels::InsightRole;
 use culprit_checks::plan_advice::catalog::{CatalogAdvice, IndexChanges};
 use culprit_model::Fix;
 use culprit_model::engine_access::{CheckPlans, EngineAccess};
-use culprit_plans::insights::{PlanInsight, PlanInsights};
-use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_plans::insights::PlanInsights;
+use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 
 use crate::analysis::indexes::{IndexCatalogRows, catalog};
 use crate::analysis::support::{check_query_plan, drop_large_includes_in, index_work_is_material};
@@ -29,57 +28,29 @@ pub fn annotate_admitted_plans_with_policies(
     plans: CheckPlans<'_>,
     policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> culprit_model::error::Result<()> {
-    annotate(snapshot, Some((engine, plans)), policies)
-}
-
-pub(crate) fn plan_input<'a>(
-    plan: &'a Plan,
-    plans: Option<CheckPlans<'_>>,
-) -> culprit_model::error::Result<PlanInput<'a>> {
-    if let Some(view) = plans.map(|plans| plans.plan_view(plan)).transpose()?.flatten() {
-        return Ok(PlanInput::from_view(view));
-    }
-    Err(culprit_model::EngineRefusal::InvalidSource.into())
-}
-
-fn annotate(
-    snapshot: &mut Snapshot,
-    admitted: Option<(EngineAccess, CheckPlans<'_>)>,
-    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
-) -> culprit_model::error::Result<()> {
-    let plans = admitted.map(|(_, plans)| plans);
-    let engine = admitted.map(|(engine, _)| engine);
-    let readings: Vec<_> = snapshot
+    let read_unit = engine.profile().statement_metrics().reads;
+    let readings = snapshot
         .queries()
         .iter()
-        .map(|q| {
-            check_query_plan(q, plans)
-                .map(|plan| {
-                    let insights = query_plan_insights_with_policies(snapshot, q, plan, engine, policies);
-                    let reads = engine.map(|engine| engine.profile().statement_metrics().reads);
-                    let view = crate::analysis::plan_presentation::project_in(
-                        plan,
-                        reads.map(|reads| (q, reads)),
-                        Some(&insights),
-                    )?;
-                    Ok::<_, culprit_model::error::Error>((insights, view))
-                })
-                .transpose()
+        .map(|query| {
+            let Some(input) = check_query_plan(query, Some(plans)) else { return Ok(None) };
+            let insights = query_plan_insights_with_policies(snapshot, query, input, Some(engine), policies);
+            let view =
+                crate::analysis::plan_presentation::project_in(input, Some((query, read_unit)), Some(&insights))?;
+            Ok(Some((insights, view)))
         })
-        .collect::<culprit_model::error::Result<_>>()?;
-    if let Some(w) = &mut snapshot.workload {
-        for (q, reading) in w.queries.iter_mut().zip(readings) {
-            if let (Some(p), Some((insights, view))) = (&mut q.plan, reading) {
-                store_presentation(p, insights, view)?;
-            }
-            if let Some(history) = &mut q.plan_history
-                && let Some(plan) = &mut history.captured_plan
-                && let Ok(input) = plan_input(plan, plans)
-            {
-                let insights = retained_insights(input, history.note.text());
-                let view = crate::analysis::plan_presentation::project_in(input, None, Some(&insights))?;
-                store_presentation(plan, insights, view)?;
-            }
+        .collect::<culprit_model::Result<Vec<_>>>()?;
+    let Some(workload) = &mut snapshot.workload else { return Ok(()) };
+    for (query, reading) in workload.queries.iter_mut().zip(readings) {
+        if let (Some(plan), Some((insights, view))) = (&mut query.plan, reading) {
+            culprit_checks::plan_advice::store_presentation(plan, insights, view)?;
+        }
+        if let Some(history) = &mut query.plan_history
+            && let Some(plan) = &mut history.captured_plan
+        {
+            culprit_checks::plan_advice::present_retained(plan, history.note.text(), PLAN_REGISTRATIONS, |plan| {
+                Ok(plans.plan_view(plan).ok().flatten())
+            })?;
         }
     }
     Ok(())
@@ -90,32 +61,9 @@ pub fn present_retained_plan_in(
     note: &str,
     policy: culprit_model::PlanPolicy,
 ) -> culprit_model::error::Result<()> {
-    let input = PlanInput::from_view(crate::engines::PlanView::open(plan, policy)?);
-    let insights = retained_insights(input, note);
-    let view = crate::analysis::plan_presentation::project_in(input, None, Some(&insights))?;
-    store_presentation(plan, insights, view)
-}
-
-fn store_presentation(
-    plan: &mut Plan,
-    insights: PlanInsights,
-    view: culprit_model::plan::view::PlanView,
-) -> culprit_model::error::Result<()> {
-    culprit_checks::plan_advice::store_presentation(plan, insights, view)
-}
-
-fn native_statistics_note(
-    input: PlanInput<'_>,
-    statement: &str,
-    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
-) -> Option<String> {
-    culprit_checks::plan_catalog::statistics_maintenance_note(input.policy(), statement, policies)
-}
-
-fn retained_insights(plan: PlanInput<'_>, note: &str) -> PlanInsights {
-    let items =
-        crate::analysis::plan_presentation::insights_in(plan).map_or_else(|_| Vec::new(), |insights| insights.items);
-    culprit_checks::plan_advice::retained_insights_from(items, note)
+    culprit_checks::plan_advice::present_retained(plan, note, PLAN_REGISTRATIONS, |plan| {
+        crate::engines::PlanView::open(plan, policy).map(Some)
+    })
 }
 
 pub fn query_plan_insights_in(
@@ -134,80 +82,19 @@ pub fn query_plan_insights_with_policies(
     engine: Option<EngineAccess>,
     policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> PlanInsights {
-    let plan = input.wire();
-    if let Some(note) = native_statistics_note(input, &query.text, policies) {
-        return PlanInsights { scan_context: Some(true), items: Vec::new(), note: Some(note) };
-    }
-    let advice = catalog_advice(snapshot, query, input, engine, policies);
-    let mut items =
-        crate::analysis::plan_presentation::insights_in(input).map_or_else(|_| Vec::new(), |insights| insights.items);
-    for insight in &mut items {
-        advice.qualify(plan.portable(), insight);
-    }
-    if let Some(rewrite) = crate::analysis::queries::late_filter_rewrite_in(snapshot, query, input, engine) {
-        items.push(rewrite);
-    }
-    culprit_checks::plan_advice::compose_plan_insights(
-        input.portable(),
-        plan,
-        items,
-        crate::analysis::query_is_history(snapshot, query),
-        advice.material,
-        advice.rules.advice_downgrade_rules,
-    )
+    catalog_advice(snapshot, query, input, engine, policies)
+        .report(crate::analysis::query_is_history(snapshot, query), || {
+            crate::analysis::queries::late_filter_rewrite_in(snapshot, query, input, engine)
+        })
 }
 
-/// Keep the working step and lookup evidence from the same admitted plan pass.
-pub(crate) fn working_lookup(
-    snapshot: &Snapshot,
-    query: &QueryStat,
-    input: PlanInput<'_>,
-    engine: EngineAccess,
-    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
-) -> Option<PlanInsight> {
-    engine.require_owner(input.policy().id).ok()?;
-    let policy = policies.plan_for_engine(engine.resolved());
-    if !policy.insight_rules.iter().any(|rule| rule.role == InsightRole::KeyLookup)
-        || native_statistics_note(input, &query.text, policies).is_some()
-    {
-        return None;
-    }
-    let working = culprit_plans::insights::working_step_in(input.portable())?;
-    let mut lookup = crate::analysis::plan_presentation::insights_in(input).ok()?.items.into_iter().find(|item| {
-        policy.insight(&item.rule).is_some_and(|rule| rule.role == InsightRole::KeyLookup)
-            && item.nodes.contains(&working.id)
-    })?;
-    catalog_advice(snapshot, query, input, Some(engine), policies).qualify(input.wire().portable(), &mut lookup);
-    Some(lookup)
-}
-
-pub(crate) fn catalog_insights_with_shares_in(
-    snapshot: &Snapshot,
-    query: &QueryStat,
-    view: crate::engines::PlanView<'_>,
-    engine: Option<EngineAccess>,
-    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
-) -> Vec<(PlanInsight, Option<f64>)> {
-    let input = PlanInput::from_view(view);
-    if native_statistics_note(input, &query.text, policies).is_some() {
-        return Vec::new();
-    }
-    let mut found = crate::analysis::plan_presentation::insight_set_in(view)
-        .map_or_else(|_| Vec::new(), |insights| insights.into_items_with_shares());
-    let advice = catalog_advice(snapshot, query, input, engine, policies);
-    for (insight, _) in &mut found {
-        advice.qualify(input.wire().portable(), insight);
-    }
-    found
-}
-
-fn catalog_advice<'a>(
+pub(crate) fn catalog_advice<'a>(
     snapshot: &'a Snapshot,
     query: &'a QueryStat,
-    input: PlanInput<'_>,
+    input: PlanInput<'a>,
     access: Option<EngineAccess>,
     policies: &'a culprit_check_kit::engine_policy::AnalysisPolicies,
-) -> CatalogAdvice<'a, IndexCatalogRows<'a>, PlanChanges<'a>> {
+) -> CatalogAdvice<'a, IndexCatalogRows<'a>, impl IndexChanges + 'a, AnyNativePlan, ExtendedEventsBatch> {
     CatalogAdvice {
         catalog: IndexCatalogRows::from_snapshot(snapshot),
         columns: &snapshot.columns,
@@ -215,8 +102,9 @@ fn catalog_advice<'a>(
         material: index_work_is_material(snapshot, &[query]),
         changes: PlanChanges { snapshot, query, policies },
         access,
-        policy: input.policy(),
-        rules: policies.plan_for_policy(input.policy()),
+        input,
+        registrations: PLAN_REGISTRATIONS,
+        policies,
     }
 }
 
@@ -310,6 +198,35 @@ mod tests {
         w.total_executions = q.executions;
         w.queries = vec![q];
         s
+    }
+
+    #[test]
+    fn a_retained_copy_of_the_current_plan_cannot_inherit_its_query_measurements_or_sql() {
+        let mut snapshot = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
+        let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+        query.plan_history = Some(crate::PlanHistory {
+            source: culprit_model::LocalizedText::raw("saved plan"),
+            kind: culprit_model::workload::PlanHistoryKind::Cache,
+            note: culprit_model::LocalizedText::raw("retained plan"),
+            captured_plan_id: query.plan_id.clone(),
+            captured_plan: query.plan.clone(),
+        });
+        let owner = crate::analysis::test_engine_access(&snapshot);
+        let roster = culprit_portable_roster::builtin_roster();
+        super::annotate_admitted_plans(&mut snapshot, owner, crate::CheckEngines::Admitted(&roster).plans()).unwrap();
+
+        let query = &snapshot.queries()[0];
+        let current = query.plan.as_ref().unwrap();
+        let measurement = current.view.as_ref().unwrap().query.as_ref().unwrap();
+        assert_eq!(measurement.query_id, query.id);
+        assert_eq!(measurement.plan_id, query.plan_id);
+        let history = query.plan_history.as_ref().unwrap();
+        let retained = history.captured_plan.as_ref().unwrap();
+        assert!(retained.view.as_ref().unwrap().query.is_none());
+        let advice = retained.insights.as_ref().unwrap();
+        assert_eq!(advice.note.as_deref(), Some(history.note.text()));
+        assert!(!advice.items.is_empty());
+        assert!(advice.items.iter().all(|item| item.fix_sql.is_none() && item.severity == Severity::Low));
     }
 
     #[test]
@@ -712,7 +629,7 @@ mod tests {
             Some(access),
             crate::engines::builtin_analysis_policies(),
         )
-        .qualify(plan.portable(), insight)
+        .qualify(insight)
     }
 
     fn lookup_sql(snapshot: &Snapshot, plan: &super::Plan, mut insight: culprit_plans::insights::PlanInsight) -> bool {

@@ -92,7 +92,8 @@ impl Readings<'_> {
             proof.indexable_scans =
                 crate::analysis::indexes::indexable_scans_for(snapshot, engine, position, query, input);
             proof.key_lookups =
-                crate::analysis::plan_advice::working_lookup(snapshot, query, input, engine, self.policies);
+                crate::analysis::plan_advice::catalog_advice(snapshot, query, input, Some(engine), self.policies)
+                    .working_lookup();
         }
         proof
     }
