@@ -178,3 +178,36 @@ fn portable_plan_declarations_keep_distinct_engine_support_and_the_shared_capabi
         }
     }
 }
+
+#[test]
+fn registered_check_wording_tracks_the_active_language_without_changing_eligibility() {
+    use culprit_model::{i18n, t};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let engines = crate::CheckEngines::Admitted(&roster);
+    let registrations = crate::analysis::all();
+    let render = || registrations.iter().map(|check| check.info_in(engines)).collect::<Vec<_>>();
+    let english = i18n::scope("en", render);
+    for language in ["de", "fr", "es", "en"] {
+        i18n::scope(language, || {
+            let translated = render();
+            assert_eq!(translated.len(), english.len());
+            for (info, original) in translated.iter().zip(&english) {
+                assert_eq!(info.id, original.id);
+                assert_eq!(info.category, original.category);
+                assert_eq!(info.engines, original.engines);
+                assert_eq!(info.requires, original.requires);
+                assert!(!info.title.is_empty() && !info.description.is_empty(), "{} in {language}", info.id);
+            }
+            let config = translated.iter().find(|info| info.id == "config").unwrap();
+            assert_eq!(config.title, t!("check.config.info.title"));
+            assert_eq!(config.description, t!("check.config.info.description"));
+            let health = translated.iter().find(|info| info.id == "clickhouse-health").unwrap();
+            assert_eq!(health.title, t!("provider.clickhouse.check"));
+            assert_eq!(health.description, t!("provider.clickhouse.check_description"));
+            if language != "en" {
+                assert!(translated.iter().zip(&english).any(|(a, b)| a.title != b.title));
+            }
+        });
+    }
+}
