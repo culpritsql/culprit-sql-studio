@@ -56,8 +56,8 @@ pub use views::{
 use std::sync::Arc;
 
 use crate::{Check, Report, SnapshotDraft as Snapshot};
+use culprit_model::ServerInfo;
 use culprit_model::finding::{CheckInfo, LockedCheck};
-use culprit_model::{Capability, ServerInfo};
 
 pub use advisor::index_advice_in;
 pub use brief::{
@@ -113,14 +113,10 @@ pub fn locked_in(server: &ServerInfo, extra: &[Arc<dyn Check>], roster: &culprit
         .into_iter()
         .filter(|info| info.engines.contains(&server.engine))
         .filter_map(|info| {
-            let missing = missing_for(&info, server);
+            let missing = culprit_checks::pipeline::missing_capabilities(&info, server);
             (!missing.is_empty()).then_some(LockedCheck { check: info, missing })
         })
         .collect()
-}
-
-fn missing_for(info: &CheckInfo, server: &ServerInfo) -> Vec<Capability> {
-    info.requires.iter().copied().filter(|c| !server.has(*c)).collect()
 }
 
 pub fn analyze_admitted(
