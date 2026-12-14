@@ -1,7 +1,7 @@
 use super::{
     QueryStat, Severity, Snapshot, counter_days, counter_days_for_rate, counter_rate_per_day,
-    counter_rate_per_day_since, counters_may_be_reset, find_lock_holder_in, handles::is_monitoring_query_in,
-    log_next_waits, runs_of, runs_of_all, runs_phrase, scans_sentence, setting_change, statement_runs, watched_days,
+    counter_rate_per_day_since, counters_may_be_reset, find_lock_holder_in, log_next_waits, runs_of, runs_of_all,
+    runs_phrase, scans_sentence, setting_change, statement_runs, watched_days,
 };
 use culprit_check_kit::settings::days_between;
 use culprit_check_kit::workload_finding::{amount_severity_of, query_cost, severity_for_time_of};
@@ -1309,7 +1309,7 @@ pub(crate) fn monitored_plan(query: &QueryStat) -> bool {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
     let plans = crate::CheckEngines::Admitted(&roster).plans();
     crate::analysis::support::check_query_plan(query, Some(plans))
-        .is_some_and(|input| is_monitoring_query_in(query, input))
+        .is_some_and(|input| input.policy().is_monitoring_text(&query.text))
 }
 
 #[test]
@@ -1322,5 +1322,5 @@ fn detached_plan_can_classify_an_unqualified_monitoring_relation() {
     let plans = crate::CheckEngines::Admitted(&roster).plans();
     let view = plans.plan_view(&plan).unwrap().unwrap();
     assert!(!crate::analysis::support::tests::monitored_plan(&q));
-    assert!(is_monitoring_query_in(&q, crate::analysis::plan_presentation::PlanInput::from_view(view)));
+    assert!(view.policy().is_monitoring_text(&q.text));
 }

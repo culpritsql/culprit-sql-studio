@@ -130,6 +130,7 @@ impl NativeEngineSpec for Mssql {
         };
         let base = catalog.base();
         let counters = source.wire().index_counters();
+        let workload = crate::analysis::checks::mssql::index_workload(source.wire(), base, source.plans())?;
         let (queue, policy) = compilation_policy::bind(source, scan);
         let mut checks: Vec<_> = optimizer_checks(source, catalog)?.into();
         checks.extend([
@@ -144,8 +145,8 @@ impl NativeEngineSpec for Mssql {
             Box::new(storage_capacity::bind(source, base)),
             Box::new(memory_grant::bind(source, base)),
             Box::new(memory_queue::bind(source, base)),
-            Box::new(hot_rows::bind(source, base, &counters)),
-            Box::new(lock_escalations::bind(source, scan, &counters)),
+            Box::new(hot_rows::bind(source, &workload, &counters)),
+            Box::new(lock_escalations::bind(source, &workload, &counters)),
         ]);
         Ok(checks)
     }

@@ -2729,6 +2729,30 @@ fn lint_declines_opaque_table_names() {
     assert!(findings[0].fix.as_ref().and_then(|fix| fix.sql.as_ref()).is_none());
 }
 
+/// The statement path used by native checks sees the same identifiable
+/// relation as migration lint, including a refused plan's text fallback.
+fn native_statement_count(
+    snapshot: &Snapshot,
+    schema: &str,
+    table: &str,
+    profile: &culprit_model::Profile,
+    plans: culprit_model::CheckPlans<'_>,
+) -> usize {
+    let target = crate::analysis::support::table_target(snapshot, schema, table);
+    snapshot
+        .queries()
+        .iter()
+        .filter(|query| {
+            let Some(reading) =
+                culprit_check_kit::statement_handle::ApplicationPlan::for_query(query, profile, Some(plans))
+            else {
+                return false;
+            };
+            target.access(&query.text, reading.portable(), reading.grammar).is_some()
+        })
+        .count()
+}
+
 #[test]
 fn plan_free_workload_requires_an_identifiable_relation() {
     use culprit_check_kit::sql_lint::SqlLintWorkload;
@@ -2752,18 +2776,7 @@ fn plan_free_workload_requires_an_identifiable_relation() {
         let plans = crate::CheckEngines::Admitted(&roster).plans();
         let workload = super::SnapshotWorkload { snapshot, profile, plans: Some(plans) };
         let count = workload.active_queries_touching("sample", "records", None).len();
-        assert_eq!(
-            count,
-            crate::analysis::support::check_queries_touching(
-                snapshot,
-                "sample",
-                "records",
-                profile.grammar(),
-                Some(plans)
-            )
-            .count(),
-            "{sql}"
-        );
+        assert_eq!(count, native_statement_count(snapshot, "sample", "records", profile, plans), "{sql}");
         count
     };
 
@@ -3170,14 +3183,8 @@ fn admitted_plan_references_require_the_recorded_relation_in_both_consumers() {
         });
         let workload = super::SnapshotWorkload { snapshot, profile, plans: Some(plans) };
         assert_eq!(workload.active_queries_touching("shop", "orders", None).len(), expected, "{name}");
-        let touching = crate::analysis::support::check_queries_touching(
-            snapshot,
-            "shop",
-            "orders",
-            profile.grammar(),
-            Some(plans),
-        );
-        assert_eq!(touching.count(), expected, "{name}");
+        let touching = native_statement_count(snapshot, "shop", "orders", profile, plans);
+        assert_eq!(touching, expected, "{name}");
     };
     for name in ["app.shop.orders", "shop.orders", "orders"] {
         check(&mut snapshot, name, 1);

@@ -32,6 +32,26 @@ fn observed_position(base: &SnapshotBase, target: &culprit_model::PlanRelationNa
     base.table_match(schema, target.relation.as_str())?.position()
 }
 
+/// Admit this owner's plans before taking the most expensive statements.
+/// A plan from another engine cannot supply histogram evidence or spend a slot.
+pub fn histogram_queries<F: culprit_model::plan::NativePlanFacts, C, V, W>(
+    base: &SnapshotBase,
+    originals: &[QueryStat<culprit_model::plan::PlanWire<F>, C, V, W>],
+    plans: culprit_model::CheckPlans<'_>,
+) -> Result<Vec<HistogramQuery>> {
+    Ok(culprit_check_kit::statement_handle::application_plan_rows(base, originals, plans)?
+        .filter_map(|(position, query, reading)| {
+            let plan = reading.portable().filter(|plan| plan.engine == crate::ID)?;
+            Some(HistogramQuery {
+                id: query.id.clone(),
+                position,
+                total_time_ms: query.total_time_ms,
+                steps: histogram_steps(base, &query.text, plan),
+            })
+        })
+        .collect())
+}
+
 pub fn histogram_steps(base: &SnapshotBase, query: &str, plan: &PortablePlan) -> Vec<HistogramStep> {
     if plan.engine != crate::ID || base.fields().server.engine != plan.engine {
         return Vec::new();

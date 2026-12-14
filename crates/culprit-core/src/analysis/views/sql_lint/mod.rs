@@ -51,16 +51,19 @@ impl SqlLintWorkload for SnapshotWorkload<'_> {
         column: Option<&str>,
         limitations: &mut Vec<SqlLintLimitation>,
     ) -> Vec<QueryRef> {
-        let grammar = self.profile.grammar();
         let target = crate::analysis::support::table_target(self.snapshot, schema, table);
         let mut active = Vec::new();
         for q in self.snapshot.queries() {
-            let plan = crate::analysis::support::check_query_plan(q, self.plans);
-            if crate::analysis::support::check_monitoring_query(q, plan, self.profile)
-                || crate::analysis::query_is_history(self.snapshot, q)
-            {
+            let Some(reading) =
+                culprit_check_kit::statement_handle::ApplicationPlan::for_query(q, self.profile, self.plans)
+            else {
+                continue;
+            };
+            if crate::analysis::query_is_history(self.snapshot, q) {
                 continue;
             }
+            let grammar = reading.grammar;
+            let plan = reading.portable();
             if plan.is_none() && q.text.len() > MAX_LINT_SQL_BYTES {
                 limitations.push(SqlLintLimitation::WorkloadQueryTooLarge {
                     bytes: q.text.len(),
@@ -68,7 +71,7 @@ impl SqlLintWorkload for SnapshotWorkload<'_> {
                 });
                 continue;
             }
-            if target.access(&q.text, plan.map(|plan| plan.wire().portable()), grammar).is_none() {
+            if target.access(&q.text, plan, grammar).is_none() {
                 continue;
             }
             match column {
