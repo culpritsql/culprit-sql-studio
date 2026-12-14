@@ -345,7 +345,7 @@ pub struct Summary {
     /// Rebuilt or captured table DDL scripts, owned by the Rust dialect so the UI maintains no parallel SQL builder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub table_ddls: Vec<TableDdl>,
-    /// Captured query-plan index usage keyed by lowercased `schema.table.index`, heaviest queries first.
+    /// Captured query-plan accesses to catalog indexes, heaviest queries first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub index_usage: Vec<PlanIndexUse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -381,11 +381,13 @@ impl Summary {
     }
 }
 
-/// One captured query plan's use of a catalog index, keyed by `schema.table.index` (lowercased, unquoted).
+/// One captured query plan's use of an unambiguous index, with the original catalog spelling.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct PlanIndexUse {
-    pub key: String,
+    pub schema: String,
+    pub table: String,
+    pub index: String,
     pub query_id: String,
     pub ops: Vec<String>,
 }

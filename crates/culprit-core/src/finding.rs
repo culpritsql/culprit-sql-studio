@@ -6,7 +6,7 @@ use culprit_model::t;
 
 mod telemetry_finding {
     use super::{Deserialize, Serialize, SnapshotDraft, TS, t};
-    use culprit_model::finding::{LockedCheck, PlanIndexUse, Summary};
+    use culprit_model::finding::{LockedCheck, Summary};
     use culprit_model::reports::digest::PlanBaseline;
 
     /// The concrete finding sent by Core, with the portable fields and Core's original evidence in one wire object.
@@ -40,81 +40,6 @@ mod telemetry_finding {
         fn deref_mut(&mut self) -> &mut Self::Target {
             &mut self.base
         }
-    }
-
-    fn clean_index_ident(raw: &str) -> String {
-        raw.chars().filter(|c| !matches!(c, '[' | ']' | '"' | '`')).collect::<String>().to_lowercase()
-    }
-
-    /// Canonical `schema.table.index` key shared by UI and MCP schema projections.
-    pub fn canonical_index_key(schema: &str, table: &str, index: &str) -> String {
-        format!("{}.{}.{}", clean_index_ident(schema), clean_index_ident(table), clean_index_ident(index))
-    }
-
-    /// Which captured query plans touch each index, heaviest queries first, resolving unqualified `n.object` plan names
-    /// against `snapshot.indexes` / `snapshot.tables` when unambiguous.
-    pub fn snapshot_index_usage(snapshot: &crate::SnapshotDraft) -> Vec<PlanIndexUse> {
-        let Some(w) = snapshot.workload.as_ref() else { return Vec::new() };
-        let mut queries: Vec<&crate::QueryStat> = w.queries.iter().filter(|q| q.plan.is_some()).collect();
-        queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
-        let mut out = Vec::new();
-        for query in queries {
-            let Some(plan) = &query.plan else { continue };
-            let mut seen: Vec<(String, Vec<String>)> = Vec::new();
-            for node in plan.nodes() {
-                let (Some(object), Some(index)) = (node.object.as_deref(), node.index.as_deref()) else { continue };
-                let cleaned_obj = clean_index_ident(object);
-                let parts: Vec<&str> = cleaned_obj.split('.').collect();
-                let table = parts.last().copied().unwrap_or_default();
-                if table.is_empty() {
-                    continue;
-                }
-                let index_clean = clean_index_ident(index);
-                let schema: Option<String> = if parts.len() >= 2 && !parts[parts.len() - 2].is_empty() {
-                    Some(parts[parts.len() - 2].to_string())
-                } else {
-                    // Unqualified plan object (e.g. PostgreSQL or MySQL `orders`): resolve schema unambiguously from
-                    // `snapshot.indexes`, falling back to `snapshot.tables`.
-                    let mut idx_schemas = snapshot
-                        .indexes
-                        .iter()
-                        .filter(|i| clean_index_ident(&i.table) == table && clean_index_ident(&i.name) == index_clean)
-                        .map(|i| clean_index_ident(&i.schema))
-                        .collect::<Vec<_>>();
-                    idx_schemas.sort_unstable();
-                    idx_schemas.dedup();
-                    if idx_schemas.len() == 1 {
-                        idx_schemas.pop()
-                    } else if idx_schemas.len() > 1 {
-                        None
-                    } else {
-                        let mut tbl_schemas = snapshot
-                            .tables
-                            .iter()
-                            .filter(|t| clean_index_ident(&t.name) == table)
-                            .map(|t| clean_index_ident(&t.schema))
-                            .collect::<Vec<_>>();
-                        tbl_schemas.sort_unstable();
-                        tbl_schemas.dedup();
-                        if tbl_schemas.len() == 1 { tbl_schemas.pop() } else { None }
-                    }
-                };
-                let Some(schema) = schema else { continue };
-                let key = format!("{schema}.{table}.{index_clean}");
-                match seen.iter_mut().find(|(k, _)| k == &key) {
-                    Some((_, ops)) => {
-                        if !ops.contains(&node.op) {
-                            ops.push(node.op.clone());
-                        }
-                    }
-                    None => seen.push((key, vec![node.op.clone()])),
-                }
-            }
-            for (key, ops) in seen {
-                out.push(PlanIndexUse { key, query_id: query.id.clone(), ops });
-            }
-        }
-        out
     }
 
     /// A snapshot together with everything derived from it. This is what a scan produces and what gets stored.
@@ -298,7 +223,7 @@ mod telemetry_finding {
     }
 }
 
-pub use telemetry_finding::{Finding, Report, canonical_index_key, snapshot_index_usage};
+pub use telemetry_finding::{Finding, Report};
 
 #[cfg(test)]
 mod tests {

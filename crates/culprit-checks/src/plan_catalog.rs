@@ -230,6 +230,16 @@ impl<'a> CatalogIndexes<'a> {
         candidates.next().is_none().then_some(index)
     }
 
+    /// Only a named index and relation observed together establish a catalog access.
+    /// A bare index name or a withheld middle qualifier cannot bind a query to a table.
+    pub(crate) fn observed_index(&self, node: &PlanNode) -> Option<&CatalogIndex<'a>> {
+        let relation = node.names.relation.as_ref()?;
+        if relation.catalog.is_some() && relation.schema.is_none() {
+            return None;
+        }
+        self.unique(node.names.index.as_ref()?.as_str(), Some(relation), false)
+    }
+
     /// The catalog must identify every possible key unambiguously before a
     /// filter on a leading column can be distinguished from an unrelated join.
     pub fn apply_possible_keys(&self, plan: &mut PortablePlan, policy: PlanPolicy, policies: &AnalysisPolicies) {
