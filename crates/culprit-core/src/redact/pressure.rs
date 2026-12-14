@@ -130,6 +130,34 @@ mod tests {
     }
 
     #[test]
+    fn published_replica_states_do_not_cross_engines_or_native_roles() {
+        use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES};
+
+        let roster = culprit_portable_roster::builtin_roster();
+        for owner in roster.engines() {
+            for role in [ReplicaRole::Replica, ReplicaRole::ThisServer, ReplicaRole::Slot] {
+                let mut replica = Replica::new("secondary", role);
+                replica.state = Some("Connecting".into());
+                replica.sync = Some("physical".into());
+                replica.wal_status = Some("private-status".into());
+                super::replica_status(&mut replica, owner.spec());
+                let mysql_receiver = owner.id() == MYSQL && role == ReplicaRole::ThisServer;
+                let postgres_slot = owner.id() == POSTGRES && role == ReplicaRole::Slot;
+                assert_eq!(replica.state.as_deref(), mysql_receiver.then_some("Connecting"));
+                assert_eq!(replica.sync.as_deref(), postgres_slot.then_some("physical"));
+                assert_eq!(replica.wal_status, None);
+
+                replica.state = Some("streaming".into());
+                replica.sync = Some("sync".into());
+                super::replica_status(&mut replica, owner.spec());
+                let streaming = owner.id() == POSTGRES && role != ReplicaRole::Slot;
+                assert_eq!(replica.state.as_deref(), streaming.then_some("streaming"));
+                assert_eq!(replica.sync.as_deref(), streaming.then_some("sync"));
+            }
+        }
+    }
+
+    #[test]
     fn pressure_masks_context_without_merging_log_sources_or_changing_known_categories() {
         let marker = "private-pressure-marker";
         let file = FileIo {

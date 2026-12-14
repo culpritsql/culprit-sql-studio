@@ -58,12 +58,8 @@ impl NativeEngineSpec for Mysql {
         source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
     }
 
-    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> super::ReplicaStatuses {
-        if role == culprit_model::resources::ReplicaRole::ThisServer {
-            super::ReplicaStatuses { states: &["No", "Connecting"], ..Default::default() }
-        } else {
-            super::ReplicaStatuses::default()
-        }
+    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
+        culprit_mysql_knowledge::redact::replica_statuses(role)
     }
 
     fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {

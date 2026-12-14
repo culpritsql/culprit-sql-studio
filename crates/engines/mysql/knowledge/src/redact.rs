@@ -1,6 +1,7 @@
 //! MySQL and MariaDB keyless redaction and sensitive-identity traversal for engine-owned telemetry facts.
 
-use culprit_model::redact::{redact_native_identity, visit_native_identity, visit_resource_identity};
+use culprit_model::redact::{ReplicaStatuses, redact_native_identity, visit_native_identity, visit_resource_identity};
+use culprit_model::resources::ReplicaRole;
 use culprit_model::{NativeIdentity, SensitiveKind, SharedResourceIdentity, StampLookup, message};
 use culprit_protocol::redact::FactShareDisposition;
 
@@ -11,6 +12,14 @@ use crate::reads::{Flavor, sources::SESSION_MEMORY};
 use crate::session_memory::SessionMemorySnapshot;
 
 const SESSION_MEMORY_SOURCE: &str = SESSION_MEMORY.name;
+
+pub fn replica_statuses(role: ReplicaRole) -> ReplicaStatuses {
+    if role == ReplicaRole::ThisServer {
+        ReplicaStatuses { states: &["No", "Connecting"], ..Default::default() }
+    } else {
+        ReplicaStatuses::default()
+    }
+}
 
 pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
     match source {

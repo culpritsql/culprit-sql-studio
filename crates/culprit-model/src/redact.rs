@@ -17,6 +17,14 @@ use crate::replication::NativeReplicationSample;
 use crate::resources::ResourceMetricSample;
 use crate::time::{MeasurementContext, MeasurementSource, ResetMarker};
 
+/// Only native statuses explicitly declared for a replica role can be shared.
+#[derive(Clone, Copy, Default)]
+pub struct ReplicaStatuses {
+    pub states: &'static [&'static str],
+    pub sync_modes: &'static [&'static str],
+    pub wal_states: &'static [&'static str],
+}
+
 /// Suppress unknown native vocabulary without changing the observation it accompanied.
 pub fn keep_declared(value: &mut Option<String>, names: &[&str]) {
     if value.as_deref().is_some_and(|text| !names.contains(&text)) {

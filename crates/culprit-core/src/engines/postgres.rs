@@ -69,31 +69,8 @@ impl NativeEngineSpec for Postgres {
         culprit_postgres_knowledge::replication::declares_counter(key, native_name)
     }
 
-    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> super::ReplicaStatuses {
-        match role {
-            culprit_model::resources::ReplicaRole::Slot => super::ReplicaStatuses {
-                states: &[],
-                sync_modes: &["logical", "physical"],
-                wal_states: &["reserved", "extended", "unreserved", "lost"],
-            },
-            culprit_model::resources::ReplicaRole::Replica | culprit_model::resources::ReplicaRole::ThisServer => {
-                super::ReplicaStatuses {
-                    states: &[
-                        "startup",
-                        "catchup",
-                        "streaming",
-                        "backup",
-                        "stopping",
-                        "starting",
-                        "waiting",
-                        "restarting",
-                        "stopped",
-                    ],
-                    sync_modes: &["async", "potential", "sync", "quorum"],
-                    wal_states: &[],
-                }
-            }
-        }
+    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
+        culprit_postgres_knowledge::redact::replica_statuses(role)
     }
 
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
