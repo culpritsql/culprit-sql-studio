@@ -52,7 +52,7 @@ impl LogicalBinding {
         SnapshotSource::new(native, self, request)
     }
 }
-impl<R> PageBinding<R> for LogicalBinding
+impl<R> PageBinding<BuiltinCaptureFiles, R> for LogicalBinding
 where
     R: NativePagedCapture<Header = LogicalHeader, Row = LogicalRow, Settings = Infallible, Work = SourceReadMetrics>,
 {

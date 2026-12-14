@@ -34,7 +34,7 @@ pub(crate) fn commit_context() -> ReportText {
     crate::family::maintenance_commit_context()
 }
 
-pub fn explain_work(progress: &YsqlIndexBuildProgress) -> (ReportText, Vec<Metric>) {
+fn explain_work(progress: &YsqlIndexBuildProgress) -> (ReportText, Vec<Metric>) {
     let labels = [
         (key!("view.maintenance_progress.metric.ysql_done"), &progress.tuples_done),
         (key!("view.maintenance_progress.metric.ysql_estimate"), &progress.tuples_total_estimate),
@@ -45,10 +45,9 @@ pub fn explain_work(progress: &YsqlIndexBuildProgress) -> (ReportText, Vec<Metri
     )
 }
 
-use crate::family::maintenance_progress::{
-    maintenance_index_reference, maintenance_key, maintenance_relation_reference, valid_maintenance_envelope,
-};
+use crate::family::maintenance_progress::{ProgressPoint, QualifiedProgress};
 use culprit_model::{ActivityKey, NativeIdentity, Result};
+use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
 pub struct YsqlMaintenanceProgressObservation {
@@ -66,38 +65,42 @@ pub struct YsqlMaintenanceProgressObservation {
 }
 
 impl YsqlMaintenanceProgressObservation {
+    fn point(&self) -> ProgressPoint<'_> {
+        ProgressPoint {
+            observed_at: &self.observed_at,
+            actor: &self.actor,
+            statement: self.statement.as_ref(),
+            database_oid: &self.database_oid,
+            relation_oid: &self.relation_oid,
+            index_oid: self.index_oid.as_deref(),
+            command: self.command,
+            phase: &self.phase,
+        }
+    }
+
+    fn qualified(&self) -> Result<QualifiedProgress<'_>> {
+        let kind = (self.command.is_index_build() && self.progress.is_valid()).then_some("ysql-index-build");
+        self.point().qualify(kind, true)
+    }
+
     pub fn is_valid(&self) -> bool {
-        valid_maintenance_envelope(
-            &self.observed_at,
-            &self.actor,
-            self.statement.as_ref(),
-            &self.database_oid,
-            &self.relation_oid,
-            self.index_oid.as_deref(),
-            true,
-            &self.phase,
-        ) && self.command.is_index_build()
-            && self.progress.is_valid()
+        self.qualified().is_ok()
     }
 
     pub fn key(&self) -> Result<String> {
-        maintenance_key(
-            self.is_valid(),
-            &self.actor,
-            &self.database_oid,
-            &self.relation_oid,
-            &self.index_oid,
-            self.command,
-            "ysql-index-build",
-        )
+        self.qualified()?.key()
     }
 
     pub fn relation_reference(&self) -> Option<NativeIdentity> {
-        maintenance_relation_reference(&self.relation_oid, &self.database_oid)
+        self.point().relation_reference()
     }
 
     pub fn index_reference(&self) -> Option<NativeIdentity> {
-        maintenance_index_reference(self.index_oid.as_deref(), &self.database_oid)
+        self.point().index_reference()
+    }
+
+    pub fn entry<Wait>(&self) -> Result<MaintenanceProgressEntry<MaintenanceCommand, Wait>> {
+        self.qualified()?.entry(explain_work(&self.progress), None)
     }
 }
 

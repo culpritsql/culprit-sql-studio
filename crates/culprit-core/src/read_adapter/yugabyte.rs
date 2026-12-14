@@ -15,7 +15,7 @@ use std::convert::Infallible;
 
 pub struct YugabytePageBinding;
 
-impl<R> PageBinding<R> for YugabytePageBinding
+impl<R> PageBinding<BuiltinCaptureFiles, R> for YugabytePageBinding
 where
     R: NativePagedCapture<Header = PageHeader, Row = PageRow, Settings = Infallible, Work = ClientReadMetrics>,
 {
@@ -94,7 +94,7 @@ pub fn bind_yugabyte_progress(
 
 use culprit_yugabyte_knowledge::operational::{OperationalHeader, OperationalRead, OperationalRow};
 pub struct YugabyteOperationalBinding;
-impl<R> PageBinding<R> for YugabyteOperationalBinding
+impl<R> PageBinding<BuiltinCaptureFiles, R> for YugabyteOperationalBinding
 where
     R: NativePagedCapture<
             Header = OperationalHeader,

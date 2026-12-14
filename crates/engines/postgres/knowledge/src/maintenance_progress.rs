@@ -244,7 +244,7 @@ pub fn limitations<'a>(rows: impl Iterator<Item = &'a PostgresMaintenanceWork> +
     }
 }
 
-pub fn explain_wait(phase: PostgresIndexWaitPhase) -> (ReportText, ReportText, ReportText) {
+fn explain_wait(phase: PostgresIndexWaitPhase) -> (ReportText, ReportText, ReportText) {
     let (explanation, investigation) = match phase {
         PostgresIndexWaitPhase::WritersBeforeBuild => (
             ReportText::from(message!("view.maintenance_progress.wait.writers_before_build")),
@@ -270,7 +270,7 @@ pub fn explain_wait(phase: PostgresIndexWaitPhase) -> (ReportText, ReportText, R
     (explanation, investigation, ReportText::from(message!("view.maintenance_progress.wait.verify")))
 }
 
-pub fn explain_work(work: &PostgresMaintenanceWork) -> (ReportText, Vec<Metric>) {
+fn explain_work(work: &PostgresMaintenanceWork) -> (ReportText, Vec<Metric>) {
     match work {
         PostgresMaintenanceWork::IndexBuild { progress: p } => (
             ReportText::from(message!("view.maintenance_progress.entry.postgres")),
@@ -327,10 +327,9 @@ pub fn explain_work(work: &PostgresMaintenanceWork) -> (ReportText, Vec<Metric>)
     }
 }
 
-use crate::family::maintenance_progress::{
-    maintenance_index_reference, maintenance_key, maintenance_relation_reference, valid_maintenance_envelope,
-};
+use crate::family::maintenance_progress::{ProgressPoint, ProgressWait, QualifiedProgress};
 use culprit_model::{ActivityKey, NativeIdentity, Result};
+use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
 pub struct PostgresMaintenanceProgressObservation {
@@ -348,47 +347,58 @@ pub struct PostgresMaintenanceProgressObservation {
 }
 
 impl PostgresMaintenanceProgressObservation {
+    fn point(&self) -> ProgressPoint<'_> {
+        ProgressPoint {
+            observed_at: &self.observed_at,
+            actor: &self.actor,
+            statement: self.statement.as_ref(),
+            database_oid: &self.database_oid,
+            relation_oid: &self.relation_oid,
+            index_oid: self.index_oid.as_deref(),
+            command: self.command,
+            phase: &self.phase,
+        }
+    }
+
+    fn qualified(&self) -> Result<QualifiedProgress<'_>> {
+        let kind = (self.work.accepts_command(self.command) && self.work.is_valid()).then(|| self.work.kind());
+        self.point().qualify(kind, self.work.has_index_reference())
+    }
+
     pub fn is_valid(&self) -> bool {
-        valid_maintenance_envelope(
-            &self.observed_at,
-            &self.actor,
-            self.statement.as_ref(),
-            &self.database_oid,
-            &self.relation_oid,
-            self.index_oid.as_deref(),
-            self.work.has_index_reference(),
-            &self.phase,
-        ) && self.work.accepts_command(self.command)
-            && self.work.is_valid()
+        self.qualified().is_ok()
     }
 
     pub fn key(&self) -> Result<String> {
-        maintenance_key(
-            self.is_valid(),
-            &self.actor,
-            &self.database_oid,
-            &self.relation_oid,
-            &self.index_oid,
-            self.command,
-            self.work.kind(),
-        )
+        self.qualified()?.key()
     }
 
     pub fn relation_reference(&self) -> Option<NativeIdentity> {
-        maintenance_relation_reference(&self.relation_oid, &self.database_oid)
+        self.point().relation_reference()
     }
 
     pub fn index_reference(&self) -> Option<NativeIdentity> {
-        maintenance_index_reference(self.index_oid.as_deref(), &self.database_oid)
+        self.point().index_reference()
+    }
+
+    pub fn entry(&self) -> Result<MaintenanceProgressEntry<MaintenanceCommand, PostgresIndexBuildWait>> {
+        let qualified = self.qualified()?;
+        let wait = self.index_wait().map(|evidence| {
+            let (explanation, investigation, verify) = explain_wait(evidence.phase);
+            ProgressWait { evidence, explanation, investigation, verify }
+        });
+        qualified.entry(explain_work(&self.work), wait)
     }
 }
 
 impl PostgresMaintenanceProgressObservation {
     /// Classifies an original native point; it grants no lock-owner, duration or completion authority.
     pub fn postgres_index_wait(&self) -> Option<PostgresIndexBuildWait> {
-        if !self.is_valid() {
-            return None;
-        }
+        self.qualified().ok()?;
+        self.index_wait()
+    }
+
+    fn index_wait(&self) -> Option<PostgresIndexBuildWait> {
         let PostgresMaintenanceWork::IndexBuild { progress } = &self.work else { return None };
         let phase = PostgresIndexWaitPhase::from_native(self.command, &self.phase)?;
         Some(PostgresIndexBuildWait {

@@ -117,10 +117,10 @@ impl<D: FrozenDomain> FrozenSource<D> {
 impl<D: FrozenDomain> CaptureSource<D> for FrozenSource<D> {
     async fn describe(&mut self) -> Result<D::Description> {
         let pending = self.progress.describing()?;
+        self.reader.check_lifetime()?;
         let frame = self.reader.observe(&self.request).await?;
-        if let Err(mismatch) = D::describe(&self.request, &frame.description) {
-            return Err(invalid_source().with_diagnostic_from(&mismatch));
-        }
+        self.reader.check_lifetime()?;
+        crate::capture::validate_description::<D>(&self.request, &frame.description)?;
         pending.freeze(frame.records.into_iter().map(|record| (record.stream(), record)))?;
         self.description = Some(frame.description.clone());
         Ok(frame.description)
@@ -145,6 +145,7 @@ impl<D: FrozenDomain> CaptureSource<D> for FrozenSource<D> {
         let description = self.description.take().ok_or_else(invalid_source)?;
         self.reader.check_lifetime()?;
         let unchanged = self.reader.verify(&description).await?;
+        self.reader.check_lifetime()?;
         Ok(D::frozen_completion(description, unchanged))
     }
     async fn close(&mut self) -> SourceShutdown {

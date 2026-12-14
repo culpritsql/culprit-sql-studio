@@ -1,9 +1,8 @@
 //! Every provider uses this lifecycle; native fixtures separately prove protocol completion and source semantics.
 use super::{
-    CaptureSource, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
-    NativeSettingsContext, PageBinding, PagedSnapshotDescription, ReadWorkMetrics, Result, SnapshotDataset,
-    SnapshotRecheck, SnapshotRecord, SnapshotSource, SourceCompletion, SourceObservation, TelemetryRecord,
-    invalid_source,
+    BuiltinCaptureFiles, CaptureSource, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
+    NativeSettingsContext, PagedSnapshotDescription, ReadWorkMetrics, Result, SnapshotDataset, SnapshotRecheck,
+    SnapshotRecord, SnapshotSource, SourceCompletion, SourceObservation, TelemetryRecord, invalid_source,
 };
 use culprit_model::ErrorCode;
 use culprit_model::{MeasurementScope, coverage::SourceState, identity::DatabaseIdentity};
@@ -15,7 +14,7 @@ use culprit_model::{
 };
 use culprit_protocol::SnapshotScope;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
-use culprit_read::{NativePagedCapture, ReadBatch, SnapshotBuffer};
+use culprit_read::{NativePagedCapture, PageBinding, ReadBatch, SnapshotBuffer};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{
@@ -68,7 +67,7 @@ impl Reader {
 }
 struct CounterBinding;
 
-impl PageBinding<Reader> for CounterBinding {
+impl PageBinding<BuiltinCaptureFiles, Reader> for CounterBinding {
     fn description(&self, header: &CollectionDescription) -> Result<CollectionDescription> {
         Ok(header.clone())
     }

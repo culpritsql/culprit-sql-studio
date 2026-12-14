@@ -1,9 +1,9 @@
 use super::{
-    CaptureSource, CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
-    CollectionStop, CollectionSubject, DatabaseIdentity, FROM, MeasurementScope, NativeIdentity, NativePagedCapture,
-    PageBinding, PagedSnapshotDescription, ReadBatch, ReadWorkMetrics, Reader, Result, Row, SnapshotDataset,
-    SnapshotRecheck, SnapshotRecord, SnapshotSource, SourceCompletion, SourceObservation, SourcePartition,
-    SourceShutdown, TelemetryRecord, TelemetryStream, UNTIL, batch,
+    BuiltinCaptureFiles, CaptureSource, CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest,
+    CollectionSelection, CollectionStop, CollectionSubject, DatabaseIdentity, FROM, MeasurementScope, NativeIdentity,
+    NativePagedCapture, PageBinding, PagedSnapshotDescription, ReadBatch, ReadWorkMetrics, Reader, Result, Row,
+    SnapshotDataset, SnapshotRecheck, SnapshotRecord, SnapshotSource, SourceCompletion, SourceObservation,
+    SourcePartition, SourceShutdown, TelemetryRecord, TelemetryStream, UNTIL, batch,
 };
 use crate::telemetry::{NativeSettingsContext, NativeSettingsFormat};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
@@ -38,7 +38,7 @@ struct SettingBinding {
     value: Option<String>,
 }
 
-impl PageBinding<Acquired> for SettingBinding {
+impl PageBinding<BuiltinCaptureFiles, Acquired> for SettingBinding {
     fn description(&self, header: &CollectionDescription) -> Result<CollectionDescription> {
         Ok(header.clone())
     }

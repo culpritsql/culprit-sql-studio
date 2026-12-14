@@ -2057,7 +2057,7 @@ def installed_page_datasets(root, engine, rust, host, provider, catalog, prepare
 
 
 def page_binding(host, binding):
-    start = re.search(rf"\bPageBinding<R>\s+for {re.escape(binding)}\b[^{{}};]*\{{", host)
+    start = re.search(rf"\bPageBinding<BuiltinCaptureFiles,\s*R>\s+for {re.escape(binding)}\b[^{{}};]*\{{", host)
     if not start:
         return ""
     return host[start.end():after_balanced(host, start.end(), BRACES, "{") - 1]

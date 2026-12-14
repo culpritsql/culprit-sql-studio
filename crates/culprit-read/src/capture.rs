@@ -8,6 +8,13 @@ pub fn invalid_source() -> Error {
         .with_detail(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
 }
 
+pub(crate) fn validate_description<D: culprit_protocol::SourceDomain>(
+    request: &D::Request,
+    description: &D::Description,
+) -> Result<()> {
+    D::describe(request, description).map_err(|mismatch| invalid_source().with_diagnostic_from(&mismatch))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     New,
