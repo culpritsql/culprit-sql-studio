@@ -470,16 +470,6 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn source_history(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        header: &SampleHistoryHeader,
-    ) -> Option<ScopedHistory<'_>> {
-        self.sample_proof(header).filter(|history| {
-            history.matches_source(&source.target, &source.partition, &source.continuity, &source.source)
-        })
-    }
-
     pub(crate) fn accepts_resource_sample(
         &self,
         source: &crate::telemetry::CollectionDescription,

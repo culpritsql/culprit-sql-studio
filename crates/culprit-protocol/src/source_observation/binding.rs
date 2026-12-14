@@ -9,6 +9,7 @@ use culprit_model::{EngineId, Result, SourceState};
 /// A request and its response share a named source, subject and native partition.
 pub trait CollectionSource {
     fn source_name(&self) -> &str;
+    fn continuity(&self) -> &culprit_model::SourceContinuity;
     fn target_partition(&self) -> (&crate::CollectionTarget, &SourcePartition);
     fn partition_is_consistent(&self) -> bool;
 }
@@ -25,9 +26,15 @@ pub trait SampleScope {
     where
         Self: 'a;
     fn sample_proof(&self, header: &SampleHistoryHeader) -> Option<Self::Proof<'_>>;
+
+    /// A matching retained header alone cannot establish the native member that supplied it.
+    fn source_history(&self, source: &impl CollectionSource, header: &SampleHistoryHeader) -> Option<Self::Proof<'_>> {
+        self.sample_proof(header).filter(|proof| proof.matches_source(source))
+    }
 }
 
 pub trait SampleProof {
+    fn matches_source(&self, source: &impl CollectionSource) -> bool;
     fn is_valid(self) -> bool;
     fn covers_request(self) -> bool;
     fn coverage_state(self) -> Result<SourceState>;

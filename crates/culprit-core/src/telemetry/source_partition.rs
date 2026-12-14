@@ -6,6 +6,7 @@ use super::{
 };
 use culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
 use culprit_protocol::connection_control::COLLECTOR_CONNECTION_SOURCE;
+use culprit_protocol::source_observation::SampleScope;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 impl CollectionDescription {

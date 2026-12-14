@@ -239,6 +239,28 @@ fn diagnostics_request_reports_parent_controller_step_and_budget_in_order() {
 }
 
 #[test]
+fn history_matching_preserves_exact_instants_across_offsets_and_rejects_one_nanosecond_changes() {
+    let source = source(SourceObservation::retained_samples(SampleHistoryDescription {
+        from: "2020-01-01T01:00:00.000000001+01:00".into(),
+        until: "2020-01-01T02:00:00.000000001+01:00".into(),
+        observed_at: "2020-01-01T02:00:00.000000002+01:00".into(),
+        available_from: None,
+        available_until: None,
+        expected_samples: 0,
+        nominal_period_ms: None,
+    }));
+    let selection = |from: &str, until: &str| {
+        request(CollectionSelection::ResourceHistory { from: from.into(), until: until.into() })
+    };
+    let start = "2020-01-01T00:00:00.000000001Z";
+    let end = "2020-01-01T01:00:00.000000001Z";
+    source.matches_request(&selection(start, end)).unwrap();
+    for changed in [selection(FROM, end), selection(start, UNTIL)] {
+        assert_rule(source.matches_request(&changed), "telemetry.request.history_window_matches");
+    }
+}
+
+#[test]
 fn history_reports_invalid_native_windows_and_retains_defensive_source_checks() {
     let events = EventHistoryDescription {
         from: FROM.into(),
@@ -280,8 +302,14 @@ fn history_reports_invalid_native_windows_and_retains_defensive_source_checks() 
     for (result, expected) in [
         (bad_events.matches_request(&deadlock_request), "telemetry.request.deadlock_history_valid"),
         (bad_samples.matches_request(&resource_request), "telemetry.request.retained_resource_history_valid"),
-        (unnamed.matches_history_request(&resource_request), "telemetry.request.history_source_named"),
-        (target_missing_database.matches_history_request(&resource_request), "telemetry.request.history_target_valid"),
+        (
+            unnamed.observation.matches_history_request(&unnamed, &resource_request),
+            "telemetry.request.history_source_named",
+        ),
+        (
+            target_missing_database.observation.matches_history_request(&target_missing_database, &resource_request),
+            "telemetry.request.history_target_valid",
+        ),
     ] {
         let error = result.unwrap_err();
         let rule = error.diagnostic().unwrap().locator().unwrap();
@@ -488,7 +516,10 @@ fn local_headers_and_scoped_history_keep_their_defensive_admission_rules() {
         EngineFact::Postgres(PostgresFact::ReadableSecondaryRecoveryScope),
     ));
     let selected = request(CollectionSelection::ResourceHistory { from: FROM.into(), until: UNTIL.into() });
-    assert_rule(source.matches_history_request(&selected), "telemetry.request.scoped_resource_history_valid");
+    assert_rule(
+        source.observation.matches_history_request(&source, &selected),
+        "telemetry.request.scoped_resource_history_valid",
+    );
 
     let attempt = CaptureIdentity { observation_id: "fixture".into(), revision: None };
     let control = CollectorConnectionDescription {
