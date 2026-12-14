@@ -11,7 +11,7 @@ use culprit_checks::lock_time::LockTimeDiagnosis;
 use culprit_model::waits::WaitClass;
 
 pub fn lock_time_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    LockTimeDiagnosis::declaration().info(
+    culprit_checks::lock_time::DECLARATION.info(
         engines.roster().engines(),
         t!("check.lock_time.info.title"),
         t!("check.lock_time.info.description"),

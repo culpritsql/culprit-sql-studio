@@ -9,7 +9,7 @@ use culprit_model::t;
 use culprit_postgres_knowledge::worker_shortfall::ParallelWorkerShortfallDiagnosis;
 
 pub fn parallel_worker_shortfall_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    ParallelWorkerShortfallDiagnosis::declaration().info(
+    culprit_postgres_knowledge::worker_shortfall::DECLARATION.info(
         engines.roster().engines(),
         t!("check.worker_shortfall.info.title"),
         t!("check.worker_shortfall.info.description"),
@@ -23,5 +23,5 @@ check!(
 );
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&ParallelWorkerShortfallDiagnosis::bind())
+    context.evaluate(&ParallelWorkerShortfallDiagnosis)
 }

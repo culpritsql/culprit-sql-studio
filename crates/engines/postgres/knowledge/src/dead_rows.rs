@@ -1,5 +1,7 @@
 //! PostgreSQL autovacuum findings grounded in table measurements and qualified cleanup horizons.
 
+use std::sync::LazyLock;
+
 use crate::autovacuum::{self, Autovacuum};
 use crate::maintenance_advice::{alter_table, vacuum};
 use culprit_check_kit::{
@@ -16,26 +18,25 @@ use culprit_postgres_portable::advice_fragments as sql;
 
 const DEAD_MARGIN: f64 = 2.0;
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let id = CheckId::parse("dead-rows").expect("declared check ID");
+    let mut declaration = CheckDecl::new(id, Category::Maintenance);
+    declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
+    declaration.capabilities = &[Capability::TableStats];
+    declaration.requires = &[
+        Requirement::Source("settings"),
+        Requirement::Observed(|scan| scan.base().fields().tables.iter().any(|table| table.dead_rows.is_some())),
+    ];
+    declaration
+});
+
 pub struct DeadRowsDiagnosis {
-    declaration: CheckDecl,
     holders: Contributed<Vec<OpenTransaction>>,
 }
 
 impl DeadRowsDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("dead-rows").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Maintenance);
-        declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
-        declaration.capabilities = &[Capability::TableStats];
-        declaration.requires = &[
-            Requirement::Source("settings"),
-            Requirement::Observed(|scan| scan.base().fields().tables.iter().any(|table| table.dead_rows.is_some())),
-        ];
-        declaration
-    }
-
     pub fn bind(holders: Contributed<Vec<OpenTransaction>>) -> Self {
-        Self { declaration: Self::declaration(), holders }
+        Self { holders }
     }
 }
 
@@ -43,7 +44,7 @@ impl Diagnosis for DeadRowsDiagnosis {
     type Case<'s> = DeadRows<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

@@ -9,7 +9,7 @@ use culprit_model::{SnapshotBase, t};
 use culprit_mssql::heap_table::HeapTableDiagnosis;
 
 pub fn heap_table_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    HeapTableDiagnosis::declaration().info(
+    culprit_mssql::heap_table::DECLARATION.info(
         engines.roster().engines(),
         t!("check.heap_table.info.title"),
         t!("check.heap_table.info.description"),

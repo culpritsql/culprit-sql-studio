@@ -27,7 +27,7 @@ fn one_ordered_detection_pass_retains_partial_coverage_and_skips_unavailable_che
         &["elsewhere", "locked", "unavailable", "partial", "excluded", "complete"],
         &snapshot.server,
         &roster,
-        describe,
+        |id| Ok(describe(id)),
         |&id| {
             checked.borrow_mut().push(id);
             match id {
@@ -43,6 +43,7 @@ fn one_ordered_detection_pass_retains_partial_coverage_and_skips_unavailable_che
         },
     )
     .unwrap();
+    assert_eq!(result.registered_checks, ["elsewhere", "locked", "unavailable", "partial", "excluded", "complete"]);
     assert_eq!(*checked.borrow(), ["unavailable", "partial", "excluded", "complete"]);
     assert_eq!(*executed.borrow(), ["partial", "complete"]);
     assert_eq!(result.findings, [MSSQL, MSSQL]);
@@ -70,7 +71,7 @@ fn a_foreign_finding_stops_detection_before_the_next_check() {
         &["first", "foreign", "too-late"],
         &snapshot.server,
         &roster,
-        describe,
+        |id| Ok(describe(id)),
         |_| CheckEvidence::Available,
         |&id| match id {
             "first" => Ok(vec![MSSQL]),
@@ -137,9 +138,9 @@ fn native_declarations_select_only_their_own_roster_and_publish_their_capability
     let engines = crate::CheckEngines::Admitted(&roster);
     let registrations = crate::analysis::all();
     for (owner, declaration) in [
-        (MSSQL, culprit_mssql::heap_table::HeapTableDiagnosis::declaration()),
-        (MYSQL, culprit_mysql_knowledge::checks::RowLockWaitsDiagnosis::declaration()),
-        (POSTGRES, culprit_postgres_knowledge::dead_rows::DeadRowsDiagnosis::declaration()),
+        (MSSQL, &*culprit_mssql::heap_table::DECLARATION),
+        (MYSQL, &*culprit_mysql_knowledge::checks::ROW_LOCK_WAITS),
+        (POSTGRES, &*culprit_postgres_knowledge::dead_rows::DECLARATION),
     ] {
         let registration =
             registrations.iter().find(|candidate| candidate.info_in(engines).id == declaration.id).unwrap();
@@ -155,16 +156,14 @@ fn native_declarations_select_only_their_own_roster_and_publish_their_capability
 
 #[test]
 fn portable_plan_declarations_keep_distinct_engine_support_and_the_shared_capability_gate() {
-    use culprit_checks::plan_insights::PlanInsightsDiagnosis;
-    use culprit_checks::plan_warnings::PlanWarningsDiagnosis;
     use culprit_portable_roster::engine_ids::{CLICKHOUSE, SQLITE};
 
     let roster = culprit_portable_roster::builtin_subset(&[POSTGRES, SQLITE, CLICKHOUSE]).unwrap();
     let engines = crate::CheckEngines::Admitted(&roster);
     let registrations = crate::analysis::all();
     for (id, declaration, supports_local_plans) in [
-        ("plan-insights", PlanInsightsDiagnosis::declaration(), true),
-        ("plan-warnings", PlanWarningsDiagnosis::declaration(), false),
+        ("plan-insights", &*culprit_checks::plan_insights::DECLARATION, true),
+        ("plan-warnings", &*culprit_checks::plan_warnings::DECLARATION, false),
     ] {
         let registration = registrations.iter().find(|candidate| candidate.info_in(engines).id == id).unwrap();
         let info = registration.info_in(engines);

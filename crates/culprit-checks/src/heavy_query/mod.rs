@@ -1,5 +1,7 @@
 //! Select and explain the statements responsible for a material share of the measured workload.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense,
     Verdict, Wording, Words,
@@ -149,8 +151,16 @@ impl Context<'_> {
     }
 }
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Queries);
+    decl.refine_role = Some(FindingRole::HeavyQuery);
+    decl.requires = &[Requirement::Observed(|scan| {
+        assesses_all_queries(scan, None, |query| query.total_time_ms.is_finite() && query.total_time_ms >= 0.0)
+    })];
+    decl
+});
+
 pub struct HeavyDiagnosis<'a> {
-    decl: CheckDecl,
     plans: CheckPlans<'a>,
     catalog: AdmittedCatalog<'a>,
     support: Box<dyn Observations + 'a>,
@@ -159,15 +169,6 @@ pub struct HeavyDiagnosis<'a> {
 }
 
 impl<'a> HeavyDiagnosis<'a> {
-    pub fn declaration() -> CheckDecl {
-        let mut decl = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Queries);
-        decl.refine_role = Some(FindingRole::HeavyQuery);
-        decl.requires = &[Requirement::Observed(|scan| {
-            assesses_all_queries(scan, None, |query| query.total_time_ms.is_finite() && query.total_time_ms >= 0.0)
-        })];
-        decl
-    }
-
     pub fn bind(
         plans: CheckPlans<'a>,
         catalog: AdmittedCatalog<'a>,
@@ -175,7 +176,7 @@ impl<'a> HeavyDiagnosis<'a> {
         wait_source: fn(WaitSource, &str) -> String,
         history: IntervalHistoryPolicy,
     ) -> Self {
-        Self { decl: Self::declaration(), plans, catalog, support, wait_source, history }
+        Self { plans, catalog, support, wait_source, history }
     }
 
     pub fn context<'s>(&'s self, base: &'s SnapshotBaseFields, profile: &'static Profile, complete: bool) -> Context<'s>
@@ -199,7 +200,7 @@ impl Diagnosis for HeavyDiagnosis<'_> {
     type Case<'s> = HeavyCase<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.decl
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -232,7 +233,7 @@ impl Diagnosis for HeavyDiagnosis<'_> {
             severity: case.severity,
             confidence: case.confidence,
             actionability: case.actionability,
-            category: self.decl.category,
+            category: DECLARATION.category,
         }
     }
 

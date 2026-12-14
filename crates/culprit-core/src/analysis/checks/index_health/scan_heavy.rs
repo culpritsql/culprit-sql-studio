@@ -9,7 +9,7 @@ use culprit_checks::indexes::scan_heavy as portable;
 use culprit_model::t;
 
 pub fn scan_heavy_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    portable::ScanHeavyCheck::declaration().info(
+    culprit_checks::indexes::scan_heavy::DECLARATION.info(
         engines.roster().engines(),
         t!("check.scan_heavy.info.title"),
         t!("check.scan_heavy.info.description"),

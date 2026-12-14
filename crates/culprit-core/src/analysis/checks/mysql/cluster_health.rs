@@ -13,7 +13,7 @@ fn has_cluster_health(snapshot: &Snapshot) -> bool {
 }
 
 pub fn cluster_health_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    ClusterHealthDiagnosis::declaration().info(
+    culprit_mysql_knowledge::checks::CLUSTER_HEALTH.info(
         engines.roster().engines(),
         t!("check.cluster_health.info.title"),
         t!("check.cluster_health.info.description"),

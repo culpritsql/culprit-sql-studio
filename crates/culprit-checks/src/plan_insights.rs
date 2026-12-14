@@ -1,5 +1,7 @@
 //! Group admitted plan observations by problem and target and grade their measured workload impact.
 
+use std::sync::LazyLock;
+
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
@@ -111,24 +113,23 @@ impl PlanInsightReading {
     }
 }
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("plan-insights").expect("declared check ID"), Category::Queries);
+    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().btree_duplicate_or_fk);
+    declaration.capabilities = &[Capability::QueryPlans];
+    declaration.refine_role = Some(FindingRole::PlanInsights);
+    declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
+    declaration
+});
+
 pub struct PlanInsightsDiagnosis {
-    declaration: CheckDecl,
     readings: Contributed<Vec<PlanInsightReading>>,
 }
 
 impl PlanInsightsDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("plan-insights").expect("declared check ID"), Category::Queries);
-        declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().btree_duplicate_or_fk);
-        declaration.capabilities = &[Capability::QueryPlans];
-        declaration.refine_role = Some(FindingRole::PlanInsights);
-        declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
-        declaration
-    }
-
     pub fn bind(readings: Contributed<Vec<PlanInsightReading>>) -> Self {
-        Self { declaration: Self::declaration(), readings }
+        Self { readings }
     }
 }
 
@@ -179,7 +180,7 @@ impl Diagnosis for PlanInsightsDiagnosis {
     type Case<'s> = InsightGroup<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

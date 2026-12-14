@@ -1,5 +1,7 @@
 //! Interpret heap update counters where index maintenance is measured.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::index_findings::enforced_foreign_keys;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
@@ -9,30 +11,20 @@ use culprit_model::catalog::{ForeignKey, IndexStat, TableStat};
 use culprit_model::finding::{Category, Confidence, FindingCause, FindingFacts, Subject, SubjectKind};
 use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
 
-pub struct HotUpdatesDiagnosis {
-    declaration: CheckDecl,
-}
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let id = CheckId::parse("hot-updates").expect("declared check ID");
+    let mut declaration = CheckDecl::new(id, Category::Maintenance);
+    declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+    declaration
+});
 
-impl HotUpdatesDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("hot-updates").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Maintenance);
-        declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-        declaration
-    }
-}
-
-impl Default for HotUpdatesDiagnosis {
-    fn default() -> Self {
-        Self { declaration: Self::declaration() }
-    }
-}
+pub struct HotUpdatesDiagnosis;
 
 impl Diagnosis for HotUpdatesDiagnosis {
     type Case<'s> = ColdUpdates<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

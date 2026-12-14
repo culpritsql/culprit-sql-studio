@@ -1,5 +1,7 @@
 //! Evaluate the cost of observed client result rows using the admitted workload window.
 
+use std::sync::LazyLock;
+
 use std::collections::BTreeMap;
 
 use culprit_check_kit::{
@@ -21,28 +23,25 @@ const ROWS: &str = key!("check.big_result.metric.rows_per_run");
 const RUNS: &str = key!("common.metric.runs");
 const BYTES: &str = key!("check.big_result.metric.bytes_per_run");
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = CheckDecl::new(CheckId::parse("big-result").expect("declared check ID"), Category::Queries);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().query_plans_or_regression);
+    declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        assesses_all_queries(scan, None, |query| {
+            query.rows_per_execution().is_some_and(|rows| rows.is_finite() && rows >= 0.0)
+        })
+    })];
+    declaration
+});
+
 pub struct BigResultDiagnosis {
-    declaration: CheckDecl,
     plan_widths: Contributed<BTreeMap<usize, f64>>,
 }
 
 impl BigResultDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("big-result").expect("declared check ID"), Category::Queries);
-        declaration.applicability =
-            Applicability::Where(|engine| engine.spec().check_support().query_plans_or_regression);
-        declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-        declaration.requires = &[Requirement::Observed(|scan| {
-            assesses_all_queries(scan, None, |query| {
-                query.rows_per_execution().is_some_and(|rows| rows.is_finite() && rows >= 0.0)
-            })
-        })];
-        declaration
-    }
-
     pub fn bind(plan_widths: Contributed<BTreeMap<usize, f64>>) -> Self {
-        Self { declaration: Self::declaration(), plan_widths }
+        Self { plan_widths }
     }
 }
 
@@ -50,7 +49,7 @@ impl Diagnosis for BigResultDiagnosis {
     type Case<'s> = BigResult<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

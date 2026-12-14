@@ -8,7 +8,7 @@ use culprit_model::t;
 use culprit_postgres_knowledge::hot_updates::HotUpdatesDiagnosis;
 
 pub fn hot_updates_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    HotUpdatesDiagnosis::declaration().info(
+    culprit_postgres_knowledge::hot_updates::DECLARATION.info(
         engines.roster().engines(),
         t!("check.hot_updates.info.title"),
         t!("check.hot_updates.info.description"),
@@ -22,5 +22,5 @@ check!(
 );
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&HotUpdatesDiagnosis::default())
+    context.evaluate(&HotUpdatesDiagnosis)
 }

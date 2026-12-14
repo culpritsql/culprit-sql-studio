@@ -1,5 +1,7 @@
 //! Runtime differences describe recorded populations. They cannot establish why execution took a different path.
 
+use std::sync::LazyLock;
+
 use std::collections::BTreeSet;
 
 use culprit_check_kit::{
@@ -141,27 +143,26 @@ enum TailSource {
 /// The host opens the exact captured plan only when an admitted case needs its compilation context.
 type CompilationParameters<'a> = dyn Fn(usize) -> Result<Option<String>> + Send + Sync + 'a;
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("parameter-sensitive").expect("declared check ID"), Category::Queries);
+    declaration.requires = &[Requirement::Observed(has_runtime_evidence)];
+    declaration
+});
+
 pub struct ParameterSensitiveDiagnosis<'a> {
     base: &'a SnapshotBase,
-    declaration: CheckDecl,
     log_threshold_ms: Option<f64>,
     parameters: Box<CompilationParameters<'a>>,
 }
 
 impl<'a> ParameterSensitiveDiagnosis<'a> {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("parameter-sensitive").expect("declared check ID"), Category::Queries);
-        declaration.requires = &[Requirement::Observed(has_runtime_evidence)];
-        declaration
-    }
-
     pub fn bind(
         base: &'a SnapshotBase,
         log_threshold_ms: Option<f64>,
         parameters: impl Fn(usize) -> Result<Option<String>> + Send + Sync + 'a,
     ) -> Self {
-        Self { base, declaration: Self::declaration(), log_threshold_ms, parameters: Box::new(parameters) }
+        Self { base, log_threshold_ms, parameters: Box::new(parameters) }
     }
 }
 
@@ -169,7 +170,7 @@ impl Diagnosis for ParameterSensitiveDiagnosis<'_> {
     type Case<'s> = ParameterSensitive<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

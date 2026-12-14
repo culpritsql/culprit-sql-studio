@@ -1,4 +1,6 @@
 //! Evaluate full-table read pressure from admitted portable catalog and statement measurements.
+use std::sync::LazyLock;
+
 use super::*;
 use culprit_check_kit::Tense;
 use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
@@ -19,25 +21,24 @@ struct QueryTouch<'a> {
     access: TableAccess,
 }
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(culprit_model::CheckId::parse("scan-heavy").expect("declared check ID"), Category::Indexes);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().scan_heavy);
+    declaration.capabilities = &[Capability::TableStats];
+    declaration.requires = &[culprit_check_kit::evidence::Requirement::Observed(has_table_scans)];
+    declaration.refine_role = Some(FindingRole::ScanHeavy);
+    declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+    declaration
+});
+
 pub struct ScanHeavyCheck<'a> {
     scans: &'a PreparedScans<'a>,
-    declaration: CheckDecl,
 }
 
 impl<'a> ScanHeavyCheck<'a> {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(culprit_model::CheckId::parse("scan-heavy").expect("declared check ID"), Category::Indexes);
-        declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().scan_heavy);
-        declaration.capabilities = &[Capability::TableStats];
-        declaration.requires = &[culprit_check_kit::evidence::Requirement::Observed(has_table_scans)];
-        declaration.refine_role = Some(FindingRole::ScanHeavy);
-        declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-        declaration
-    }
-
     pub fn bind(scans: &'a PreparedScans<'a>) -> Self {
-        Self { scans, declaration: Self::declaration() }
+        Self { scans }
     }
 }
 
@@ -45,7 +46,7 @@ impl<'a> Diagnosis for ScanHeavyCheck<'a> {
     type Case<'s> = IndexCase<ScanHeavy<'a>>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -63,7 +64,7 @@ impl<'a> Diagnosis for ScanHeavyCheck<'a> {
 }
 impl<'a> culprit_check_kit::Check for ScanHeavyCheck<'a> {
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
     fn run(&self, scan: &Scan<'_>) -> Result<Vec<culprit_check_kit::Finding>> {
         culprit_check_kit::run_diagnosis(self, scan)

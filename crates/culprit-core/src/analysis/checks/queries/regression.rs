@@ -12,7 +12,7 @@ use culprit_model::{Result, t};
 pub(crate) use culprit_checks::regression::{short_when, when_phrase};
 
 pub fn regression_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    RegressionDiagnosis::declaration().info(
+    culprit_checks::regression::DECLARATION.info(
         engines.roster().engines(),
         t!("check.regression.info.title"),
         t!("check.regression.info.description"),
@@ -26,5 +26,5 @@ check!(
 );
 
 fn run(context: &CheckContext<'_>) -> Result<Vec<Finding>> {
-    context.evaluate(&RegressionDiagnosis::bind())
+    context.evaluate(&RegressionDiagnosis)
 }

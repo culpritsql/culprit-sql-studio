@@ -10,7 +10,7 @@ use culprit_model::{SnapshotBase, t};
 use culprit_mssql::pressure_checks::page_latch::{PageLatchDiagnosis, PageLatchReading};
 
 pub fn last_page_insert_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    PageLatchDiagnosis::declaration().info(
+    culprit_mssql::pressure_checks::page_latch::DECLARATION.info(
         engines.roster().engines(),
         t!("check.last_page_insert.info.title"),
         t!("check.last_page_insert.info.description"),

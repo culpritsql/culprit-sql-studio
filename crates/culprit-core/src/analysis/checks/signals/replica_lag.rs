@@ -8,7 +8,7 @@ use culprit_model::finding::CheckInfo;
 use culprit_model::t;
 
 pub fn replica_lag_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    ReplicaLagDiagnosis::declaration().info(
+    culprit_checks::replica_lag::DECLARATION.info(
         engines.roster().engines(),
         t!("check.replica_lag.info.title"),
         t!("check.replica_lag.info.description"),

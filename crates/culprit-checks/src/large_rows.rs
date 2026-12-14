@@ -1,5 +1,7 @@
 //! Diagnose broad rows using measured table bytes, table-linked statements and matching size history.
 
+use std::sync::LazyLock;
+
 use crate::refine::{MAX_REFINE_SQL_BYTES, RefineTable, admitted_query_plan};
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, Scan, Verdict, Wording,
@@ -36,29 +38,28 @@ pub struct TableContext<'s, P = culprit_model::plan::PortablePlan, C = QueryCost
     pub workload: Option<&'s Workload<P, C, V, W>>,
 }
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("large-rows").expect("declared check ID"), Category::Maintenance);
+    declaration.applicability =
+        Applicability::Where(|owner| owner.spec().check_support().large_rows_or_log_or_planning);
+    declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        let tables = &scan.base().fields().tables;
+        !tables.is_empty() && tables.iter().all(|table| table_rows(table).is_some() && split_bytes(table).is_some())
+    })];
+    declaration
+});
+
 pub struct LargeRowsDiagnosis<'a> {
-    declaration: CheckDecl,
     origin: SectionProvenance,
     plans: CheckPlans<'a>,
     policies: &'a AnalysisPolicies,
 }
 
 impl<'a> LargeRowsDiagnosis<'a> {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("large-rows").expect("declared check ID"), Category::Maintenance);
-        declaration.applicability =
-            Applicability::Where(|owner| owner.spec().check_support().large_rows_or_log_or_planning);
-        declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-        declaration.requires = &[Requirement::Observed(|scan| {
-            let tables = &scan.base().fields().tables;
-            !tables.is_empty() && tables.iter().all(|table| table_rows(table).is_some() && split_bytes(table).is_some())
-        })];
-        declaration
-    }
-
     pub fn bind(origin: SectionProvenance, plans: CheckPlans<'a>, policies: &'a AnalysisPolicies) -> Self {
-        Self { declaration: Self::declaration(), origin, plans, policies }
+        Self { origin, plans, policies }
     }
 }
 
@@ -70,7 +71,7 @@ pub enum Case<'s> {
 impl Diagnosis for LargeRowsDiagnosis<'_> {
     type Case<'s> = Case<'s>;
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         scan.require_origin(&self.origin)?;
@@ -122,7 +123,7 @@ impl Diagnosis for LargeRowsDiagnosis<'_> {
             Case::Portable(case) => (case.severity, Actionability::default()),
             Case::Native(_, _) => (Severity::Low, Actionability::OptionalImprovement),
         };
-        Verdict { category: self.declaration.category, severity, confidence: Confidence::High, actionability }
+        Verdict { category: DECLARATION.category, severity, confidence: Confidence::High, actionability }
     }
 
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {

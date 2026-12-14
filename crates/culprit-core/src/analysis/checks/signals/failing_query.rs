@@ -7,7 +7,7 @@ use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::failing_query::FailureDiagnosis;
 
 pub fn failing_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    FailureDiagnosis::declaration().info(
+    culprit_checks::failing_query::DECLARATION.info(
         engines.roster().engines(),
         t!("check.failing_query.info.title"),
         t!("check.failing_query.info.description"),

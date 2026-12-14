@@ -8,7 +8,7 @@ use crate::{QueryStat, SnapshotDraft as Snapshot};
 use culprit_checks::large_rows::LargeRowsDiagnosis;
 
 pub fn large_rows_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    LargeRowsDiagnosis::declaration().info(
+    culprit_checks::large_rows::DECLARATION.info(
         engines.roster().engines(),
         t!("check.large_rows.info.title"),
         t!("check.large_rows.info.description"),

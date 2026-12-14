@@ -1,5 +1,7 @@
 //! Diagnose variable recorded executions without assigning their aggregate waits to the tail.
 
+use std::sync::LazyLock;
+
 use crate::refine::WriteSuccessorIndex;
 use crate::table_catalog::TableCatalogIndex;
 use culprit_check_kit::{
@@ -30,8 +32,16 @@ use recorded::Recorded;
 /// workload position can supply write evidence.
 type PlanOwners = BTreeMap<usize, EngineId>;
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl = CheckDecl::new(CheckId::parse("unstable-query").expect("declared check ID"), Category::Queries);
+    decl.refine_role = Some(FindingRole::UnstableQuery);
+    decl.requires = &[Requirement::Observed(|scan| {
+        assesses_all_queries(scan, None, |query| query.stddev_time_ms.is_some() && query.max_time_ms.is_some())
+    })];
+    decl
+});
+
 pub struct UnstableDiagnosis {
-    decl: CheckDecl,
     plan_owners: Contributed<PlanOwners>,
     capture_waits: CaptureWords,
     wait_source: fn(WaitSource, &str) -> String,
@@ -40,15 +50,6 @@ pub struct UnstableDiagnosis {
 }
 
 impl UnstableDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut decl = CheckDecl::new(CheckId::parse("unstable-query").expect("declared check ID"), Category::Queries);
-        decl.refine_role = Some(FindingRole::UnstableQuery);
-        decl.requires = &[Requirement::Observed(|scan| {
-            assesses_all_queries(scan, None, |query| query.stddev_time_ms.is_some() && query.max_time_ms.is_some())
-        })];
-        decl
-    }
-
     pub fn bind(
         plan_owners: Contributed<PlanOwners>,
         capture_waits: CaptureWords,
@@ -56,14 +57,14 @@ impl UnstableDiagnosis {
         local_waits: Option<fn() -> String>,
         history: IntervalHistoryPolicy,
     ) -> Self {
-        Self { decl: Self::declaration(), plan_owners, capture_waits, wait_source, local_waits, history }
+        Self { plan_owners, capture_waits, wait_source, local_waits, history }
     }
 }
 
 impl Diagnosis for UnstableDiagnosis {
     type Case<'s> = UnstableQuery<'s>;
     fn declaration(&self) -> &CheckDecl {
-        &self.decl
+        &DECLARATION
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         Ok(cases(scan, scan.statement_contributions(&self.plan_owners)?, self.history)?
@@ -73,7 +74,7 @@ impl Diagnosis for UnstableDiagnosis {
     }
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         Verdict {
-            category: self.decl.category,
+            category: DECLARATION.category,
             severity: case.severity,
             confidence: Confidence::Medium,
             actionability: Default::default(),

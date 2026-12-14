@@ -1,5 +1,7 @@
 //! Interpret finite sequence bounds and qualified 32-bit catalog keys using the recorded values.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict,
     Wording, Words,
@@ -22,21 +24,20 @@ pub struct CapacityEvidence {
     pub index_catalog: bool,
 }
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("sequence-capacity").expect("declared check ID"), Category::Maintenance);
+    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
+    declaration
+});
+
 pub struct SequenceCapacityDiagnosis {
-    declaration: CheckDecl,
     evidence: Contributed<CapacityEvidence>,
 }
 
 impl SequenceCapacityDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("sequence-capacity").expect("declared check ID"), Category::Maintenance);
-        declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
-        declaration
-    }
-
     pub fn bind(evidence: Contributed<CapacityEvidence>) -> Self {
-        Self { declaration: Self::declaration(), evidence }
+        Self { evidence }
     }
 }
 
@@ -50,14 +51,14 @@ impl Diagnosis for SequenceCapacityDiagnosis {
     type Case<'s> = NearLimit<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn finding_family<'a>(&'a self, case: &NearLimit<'_>) -> &'a CheckId {
         if matches!(case, NearLimit::Partition(_)) {
             &culprit_check_kit::partition_tail::TABLE_CAPACITY_FAMILY
         } else {
-            &self.declaration.id
+            &DECLARATION.id
         }
     }
 

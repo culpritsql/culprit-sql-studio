@@ -1,5 +1,7 @@
 //! Distinguish replication stop, observed lag, and authenticated slot retention.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, Scan, Verdict, Wording, Words,
     evidence::Requirement, workload_finding::number,
@@ -20,33 +22,32 @@ pub struct NativeAdvice {
     pub inspect_slot: Option<fn(&str) -> culprit_model::AdviceSql>,
 }
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("replica-lag").expect("declared check ID"), Category::Configuration);
+    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
+    declaration.refine_role = Some(FindingRole::ReplicaLag);
+    declaration.dashboard_slot = Some(DashboardSignalSlot::ReplicaLag);
+    // Normalized rows alone cannot qualify complete native replication coverage.
+    declaration.requires = &[Requirement::Observed(|_| false)];
+    declaration
+});
+
 pub struct ReplicaLagDiagnosis {
-    declaration: CheckDecl,
     owner: Engine,
     advice: NativeAdvice,
 }
 
 impl ReplicaLagDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("replica-lag").expect("declared check ID"), Category::Configuration);
-        declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
-        declaration.refine_role = Some(FindingRole::ReplicaLag);
-        declaration.dashboard_slot = Some(DashboardSignalSlot::ReplicaLag);
-        // Normalized rows alone cannot qualify complete native replication coverage.
-        declaration.requires = &[Requirement::Observed(|_| false)];
-        declaration
-    }
-
     pub fn bind(owner: Engine, advice: NativeAdvice) -> Self {
-        Self { declaration: Self::declaration(), owner, advice }
+        Self { owner, advice }
     }
 }
 
 impl Diagnosis for ReplicaLagDiagnosis {
     type Case<'s> = Lagging<'s>;
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

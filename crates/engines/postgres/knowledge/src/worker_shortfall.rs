@@ -1,5 +1,7 @@
 //! A requested worker that did not launch is evidence of a shortfall, independent of elapsed time.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, Verdict, Wording, Words,
     evidence::{Requirement, complete_workload, query_stopped},
@@ -10,36 +12,28 @@ use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subj
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{CheckId, Fix, Result, Severity, t};
 
-pub struct ParallelWorkerShortfallDiagnosis {
-    declaration: CheckDecl,
-}
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let id = CheckId::parse("parallel-worker-shortfall").expect("declared check ID");
+    let mut declaration = CheckDecl::new(id, Category::Queries);
+    declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        let fields = scan.base().fields();
+        fields.workload.as_ref().is_some_and(|workload| {
+            complete_workload(workload, &fields.sources)
+                && !workload.queries.is_empty()
+                && workload.queries.iter().all(|query| {
+                    query
+                        .costs
+                        .as_ref()
+                        .and_then(|costs| costs.parallel_workers.as_ref())
+                        .is_some_and(|workers| workers.counts().is_some())
+                })
+        })
+    })];
+    declaration
+});
 
-impl ParallelWorkerShortfallDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("parallel-worker-shortfall").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Queries);
-        declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
-        declaration.requires = &[Requirement::Observed(|scan| {
-            let fields = scan.base().fields();
-            fields.workload.as_ref().is_some_and(|workload| {
-                complete_workload(workload, &fields.sources)
-                    && !workload.queries.is_empty()
-                    && workload.queries.iter().all(|query| {
-                        query
-                            .costs
-                            .as_ref()
-                            .and_then(|costs| costs.parallel_workers.as_ref())
-                            .is_some_and(|workers| workers.counts().is_some())
-                    })
-            })
-        })];
-        declaration
-    }
-
-    pub fn bind() -> Self {
-        Self { declaration: Self::declaration() }
-    }
-}
+pub struct ParallelWorkerShortfallDiagnosis;
 
 pub struct Shortfall<'s> {
     query: &'s QueryStat,
@@ -54,7 +48,7 @@ impl Diagnosis for ParallelWorkerShortfallDiagnosis {
     type Case<'s> = Shortfall<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

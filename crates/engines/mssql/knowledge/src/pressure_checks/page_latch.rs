@@ -1,5 +1,7 @@
 //! Interpret recorded index page-latch waits without assigning them to a particular page.
 
+use std::sync::LazyLock;
+
 use std::collections::BTreeMap;
 
 use culprit_check_kit::{
@@ -25,25 +27,24 @@ pub struct PageLatchReading {
     pub daily_wait_ms: Option<f64>,
 }
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("last-page-insert").expect("declared check ID"), Category::Indexes);
+    declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+    declaration.requires = &[
+        Requirement::Source("index contention"),
+        Requirement::Observed(|scan| !scan.base().fields().indexes.is_empty()),
+    ];
+    declaration
+});
+
 pub struct PageLatchDiagnosis {
-    declaration: CheckDecl,
     readings: Contributed<BTreeMap<usize, PageLatchReading>>,
 }
 
 impl PageLatchDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("last-page-insert").expect("declared check ID"), Category::Indexes);
-        declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-        declaration.requires = &[
-            Requirement::Source("index contention"),
-            Requirement::Observed(|scan| !scan.base().fields().indexes.is_empty()),
-        ];
-        declaration
-    }
-
     pub fn bind(readings: Contributed<BTreeMap<usize, PageLatchReading>>) -> Self {
-        Self { declaration: Self::declaration(), readings }
+        Self { readings }
     }
 }
 
@@ -51,7 +52,7 @@ impl Diagnosis for PageLatchDiagnosis {
     type Case<'s> = IndexLatchWaits<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

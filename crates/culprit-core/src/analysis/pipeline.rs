@@ -252,13 +252,13 @@ impl Pipeline {
 
     pub fn with_check_in(mut self, check: Arc<dyn Check>, engines: crate::CheckEngines<'_>) -> Self {
         let id = check.info_in(engines).id;
-        if !self.checks.iter().any(|c| c.info_in(engines).id == id) {
+        if !self.checks.iter().any(|c| c.claims(&id, engines)) {
             self.extensions.push(culprit_model::analysis_provenance::AnalysisExtension {
                 stage: culprit_model::analysis_provenance::AnalysisStage::Check,
-                id: id.into_string(),
+                id: id.as_str().to_owned(),
                 version: check.version().map(str::to_string),
             });
-            self.checks.push(RegisteredCheck::extension(check));
+            self.checks.push(RegisteredCheck::extension(id, check));
         }
         self
     }
@@ -365,7 +365,7 @@ impl Pipeline {
             &self.checks,
             &snapshot.server,
             roster,
-            |check| engines.restrict(check.info_in(engines)),
+            |check| check.admitted_info_in(engines),
             |check| check.evidence_in(snapshot, source.access()),
             |check| check.run_prepared(&checks),
         )?;
@@ -384,7 +384,6 @@ impl Pipeline {
         let roster = engines.roster();
         let evidence =
             crate::ReportEvidence { input: Box::new(snapshot.clone()), collected: None, recorded_changes: Vec::new() };
-        let check_ids = || self.checks.iter().map(|c| c.info_in(engines).id.into_string()).collect();
         let mut provenance = culprit_model::analysis_provenance::AnalysisProvenance {
             analyzer: culprit_model::ComponentVersion::package(
                 "culprit-checks",
@@ -412,8 +411,6 @@ impl Pipeline {
             engine.after_prepare(snapshot.server.engine.clone())?;
             roster.admit_value(&snapshot)?;
         }
-        provenance.pipeline.checks = check_ids();
-        let provenance = Some(provenance);
         let mut sections = operational_reports::explain(&mut snapshot, engine)?;
         let jobs_report = jobs::explain(&mut snapshot, engine, roster)?;
         // A prepare step may correct evidence, but it cannot transfer supplied evidence to a different acquisition.
@@ -427,7 +424,8 @@ impl Pipeline {
         }
         let (mut snapshot, (detection, mut refinement)) =
             with_prepared_scan(snapshot, context, |inputs| self.detect(inputs, supplied, jobs_report, &mut sections))?;
-        let Detection { mut findings, locked, mut assessments } = detection;
+        let Detection { registered_checks, mut findings, locked, mut assessments } = detection;
+        provenance.pipeline.checks = registered_checks;
         for rule in &self.refine_extensions {
             let decisions = rule.refine_traced_in(&snapshot, &mut findings, engine, engines);
             roster.admit_value(&(&findings, &decisions))?;
@@ -453,7 +451,7 @@ impl Pipeline {
             summary,
             assessments,
             refinement,
-            provenance,
+            provenance: Some(provenance),
             evidence: Some(evidence),
         };
         if !supplied.sections.is_empty() {

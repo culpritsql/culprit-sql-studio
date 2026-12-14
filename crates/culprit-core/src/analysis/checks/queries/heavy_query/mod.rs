@@ -23,7 +23,7 @@ use portable::IdleKind;
 use portable::StatementKind;
 
 pub fn heavy_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    HeavyDiagnosis::declaration().info(
+    culprit_checks::heavy_query::DECLARATION.info(
         engines.roster().engines(),
         t!("check.heavy_query.info.title"),
         t!("check.heavy_query.info.description"),

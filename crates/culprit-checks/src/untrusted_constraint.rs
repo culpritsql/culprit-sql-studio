@@ -1,5 +1,7 @@
 //! Interpret recorded validation state with the admitted constraint policy and quoting rules.
 
+use std::sync::LazyLock;
+
 use std::collections::BTreeMap;
 
 use culprit_check_kit::{
@@ -28,22 +30,21 @@ fn applies(engine: Engine) -> bool {
     guidance(engine).is_some()
 }
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("untrusted-constraint").expect("declared check ID"), Category::Maintenance);
+    declaration.applicability = Applicability::Where(applies);
+    declaration.requires = &[Requirement::Source("constraints")];
+    declaration
+});
+
 pub struct UntrustedConstraintDiagnosis {
-    declaration: CheckDecl,
     exclusion_on: Contributed<bool>,
 }
 
 impl UntrustedConstraintDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("untrusted-constraint").expect("declared check ID"), Category::Maintenance);
-        declaration.applicability = Applicability::Where(applies);
-        declaration.requires = &[Requirement::Source("constraints")];
-        declaration
-    }
-
     pub fn bind(exclusion_on: Contributed<bool>) -> Self {
-        Self { declaration: Self::declaration(), exclusion_on }
+        Self { exclusion_on }
     }
 }
 
@@ -51,7 +52,7 @@ impl Diagnosis for UntrustedConstraintDiagnosis {
     type Case<'s> = UntrustedTable<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

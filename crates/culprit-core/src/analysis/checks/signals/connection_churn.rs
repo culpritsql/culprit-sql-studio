@@ -9,7 +9,7 @@ use culprit_model::finding::CheckInfo;
 use culprit_model::{Engine, SnapshotBase, t};
 
 pub fn connection_churn_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    ConnectionChurnDiagnosis::declaration().info(
+    culprit_checks::connection_churn::DECLARATION.info(
         engines.roster().engines(),
         t!("check.connection_churn.info.title"),
         t!("check.connection_churn.info.description"),

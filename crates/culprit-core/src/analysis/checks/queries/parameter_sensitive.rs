@@ -9,7 +9,7 @@ use culprit_model::finding::CheckInfo;
 use culprit_model::{Result, SnapshotBase, t};
 
 pub fn parameter_sensitive_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    ParameterSensitiveDiagnosis::declaration().info(
+    culprit_checks::runtime_variation::DECLARATION.info(
         engines.roster().engines(),
         t!("check.parameter_sensitive.info.title"),
         t!("check.parameter_sensitive.info.description"),

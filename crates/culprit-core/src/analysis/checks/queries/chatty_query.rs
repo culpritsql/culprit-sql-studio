@@ -8,7 +8,7 @@ use culprit_checks::chatty_query::ChattyDiagnosis;
 use culprit_model::t;
 
 pub fn chatty_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    ChattyDiagnosis::declaration().info(
+    culprit_checks::chatty_query::DECLARATION.info(
         engines.roster().engines(),
         t!("check.chatty_query.info.title"),
         t!("check.chatty_query.info.description"),
