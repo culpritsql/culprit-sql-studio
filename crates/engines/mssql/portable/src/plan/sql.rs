@@ -1,6 +1,20 @@
 //! Strict relational-reference and declaration recognition for native SQL Server input binding.
 
-use culprit_model::{SqlToken as Token, sql::lexer::readings_for_grammar};
+use culprit_model::{SqlToken as Token, plan_facts::parameter_name_is_valid, sql::lexer::readings_for_grammar};
+
+pub(super) fn parameter_name(name: &str) -> bool {
+    parameter_name_is_valid(name) && name.starts_with('@') && !name.starts_with("@@") && name.len() > 1
+}
+
+/// Showplan prints a parameter as @name or [@name]. A qualified name is
+/// a column and the spelling inside a literal or comment supplies no input.
+pub(super) fn includes_parameter(tokens: &[Token<'_>], name: &str) -> bool {
+    tokens.iter().enumerate().any(|(index, token)| {
+        matches!(token, Token::Word(word) | Token::Quoted(word, b']') if *word == name)
+            && (index == 0 || tokens[index - 1] != Token::Punct('.'))
+            && tokens.get(index + 1) != Some(&Token::Punct('.'))
+    })
+}
 
 /// The local variable in one complete `DECLARE @name [AS] TABLE (...)` statement. Callers must additionally prove
 /// that this declaration belongs to the selected statement's native batch/scope. A user-defined type name, a

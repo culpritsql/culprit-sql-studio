@@ -1,12 +1,12 @@
 mod output_grant;
 mod query_compilation;
-mod relational_inputs;
 
 use super::super::mssql::task_space_report;
-use super::{AnswerCapture, Explanation, MssqlAnswer, Result, Roster, invalid};
+use super::{AnswerCapture, Explanation, MssqlAnswer, Result, Roster, TelemetryRecord, invalid};
 use crate::facts::{EngineFact, MssqlFact};
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use culprit_model::locate_error;
+use culprit_mssql::source_read::relational_input::RelationalInputSelection;
 use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
 use culprit_protocol::DiagnosticEvidenceRef;
 
@@ -57,7 +57,23 @@ impl MssqlAnswer {
                 None => Ok(()),
                 _ => Err(locate_error!(invalid())),
             },
-            MssqlAnswer::RelationalInputs(answer) => relational_inputs::append(result, answer, roster, followup),
+            MssqlAnswer::RelationalInputs(answer) => {
+                let RelationalInputSelection::Observed { observation, .. } = &answer.selection else {
+                    return Ok(());
+                };
+                match result.record(observation)? {
+                    Some(TelemetryRecord::ObjectDefinition(row)) => {
+                        followup.merge_followup(row.retained_plan_incident(
+                            result.projection().source(),
+                            answer,
+                            roster,
+                        )?);
+                        Ok(())
+                    }
+                    None => Ok(()),
+                    _ => Err(locate_error!(invalid())),
+                }
+            }
             MssqlAnswer::CurrentExecutionProfile(answer) => match reopened_point(result, &answer.observation)? {
                 Some(MssqlFact::MssqlCurrentExecutionProfile(point)) => {
                     followup.merge_followup(answer.retained_explanation(point)?);

@@ -143,6 +143,21 @@ async fn canonical_partial_changed_ended_unknown_or_other_object_context_cannot_
         assert!(!incident.entry.reasons.is_empty());
     }
 }
+/// Even when the original waiting request is gone, a reopened metadata-lock
+/// frame still proves its full native ticket population, including non-candidates.
+#[tokio::test]
+async fn reopened_metadata_context_requires_every_original_actor_without_the_basis() {
+    let (_, result, saved, answer) = scenario(Case::OtherObject, 983_050).await;
+    assert!(answer.evidence.candidates.is_empty());
+    assert_eq!(answer.observations.len(), result.records().len());
+    let authentic = assert_reopened_response(saved, &result, |answer| {
+        let SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(answer)) = answer else { panic!() };
+        answer.observations.pop().unwrap();
+        assert!(answer.is_valid());
+    });
+    assert!(authentic.candidates.is_empty() && authentic.culprits.is_empty());
+}
+
 #[tokio::test]
 async fn detached_metadata_lock_candidates_require_the_same_native_tickets_as_live_reads() {
     let (_, _, _, answer) = scenario(Case::Mariadb, 983_030).await;

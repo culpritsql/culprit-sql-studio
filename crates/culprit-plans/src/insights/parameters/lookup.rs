@@ -62,16 +62,16 @@ pub(crate) fn lookup_read_comparison(
     })
 }
 
-pub(in crate::insights) struct LookupWork<'a> {
-    pub(super) parameter: &'a PlanParameter,
-    pub(super) lookup: &'a PlanNode,
+struct LookupWork<'a> {
+    parameter: &'a PlanParameter,
+    lookup: &'a PlanNode,
     actual: f64,
     executions: f64,
     logical_reads: f64,
 }
 
 impl<'a> LookupWork<'a> {
-    pub(in crate::insights) fn from_plan(cx: &Cx<'a>, lookup: &'a PlanNode) -> Option<Self> {
+    fn from_plan(cx: &Cx<'a>, lookup: &'a PlanNode) -> Option<Self> {
         let context = parameter_context_for(cx.input)?;
         if context.retrieved_from_cache != Some(true) {
             return None;
