@@ -1,7 +1,7 @@
 //! Original SQL Server catalog rows and the scope observed by their held reader.
 use super::*;
 pub const INDEX_OPERATIONS_SOURCE: &str = "index operations";
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, DatasetFields, SourcePartition};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CatalogRead {
     Tables,
@@ -16,6 +16,22 @@ pub enum CatalogRead {
     Partitions,
 }
 impl CatalogRead {
+    /// Index operation counters use a native dataset outside the structural catalog.
+    pub const fn retained_dataset<D>(self) -> Option<DatasetFields<D>> {
+        Some(match self {
+            Self::Tables => DatasetFields::Tables,
+            Self::Indexes => DatasetFields::Indexes,
+            Self::IndexOperations => return None,
+            Self::Statistics => DatasetFields::Statistics,
+            Self::Columns => DatasetFields::Columns,
+            Self::CheckConstraints => DatasetFields::CheckConstraints,
+            Self::ForeignKeys => DatasetFields::ForeignKeys,
+            Self::Objects => DatasetFields::Objects,
+            Self::Triggers => DatasetFields::Triggers,
+            Self::Partitions => DatasetFields::Partitions,
+        })
+    }
+
     pub fn source(self) -> &'static str {
         match self {
             Self::Tables => crate::read_sources::catalog::TABLES.id,
@@ -64,20 +80,6 @@ pub enum CatalogRow {
     Partition(Box<partitions::MssqlPartitionBoundary>),
 }
 impl CatalogRow {
-    pub fn read(&self) -> CatalogRead {
-        match self {
-            Self::Table(_) => CatalogRead::Tables,
-            Self::Index(_) => CatalogRead::Indexes,
-            Self::IndexOperations(_) => CatalogRead::IndexOperations,
-            Self::Statistics(_) => CatalogRead::Statistics,
-            Self::Column(_) => CatalogRead::Columns,
-            Self::CheckConstraint(_) => CatalogRead::CheckConstraints,
-            Self::ForeignKey(_) => CatalogRead::ForeignKeys,
-            Self::Object(_) => CatalogRead::Objects,
-            Self::Trigger(_) => CatalogRead::Triggers,
-            Self::Partition(_) => CatalogRead::Partitions,
-        }
-    }
     pub fn complete_scope(&self) -> bool {
         match self {
             Self::Table(v) => {

@@ -1,9 +1,9 @@
 //! Normalize exported rows and enforce the source's admission rules.
 use super::{
     ActivityCaptureHeader, ActivityObservation, CollectionDescription, DiagnosticCheckpointPart, FocusedSnapshotHeader,
-    ObjectDefinitionFact, Observation, ObservationBody, PagedCaptureHeader, PagedSnapshotDescription, Result,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, invalid_page,
-    require_rule, unscoped_operational_row_fits,
+    Observation, ObservationBody, PagedCaptureHeader, PagedSnapshotDescription, Result, SnapshotCaptureHeader,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, invalid_page, require_rule,
+    unscoped_operational_row_fits,
 };
 use crate::telemetry::WaitCounterBinding;
 use culprit_model::locate_error;
@@ -63,14 +63,7 @@ impl TelemetryRecord {
                 row.body.redact_sample(profile);
                 validate_operational(row, source)?;
             }
-            Self::ObjectDefinition(row) => {
-                *row = row.for_export(profile)?;
-                require_rule(
-                    source.observation.accepts_snapshot_record(TelemetryStream::ObjectDefinitions, &row.source),
-                    || locate_error!(invalid_page(), "telemetry.export.object_stream_and_source_match"),
-                )?;
-                row.fact.bind_plan(source)?;
-            }
+            Self::ObjectDefinition(row) => row.normalize_for_export(source, profile)?,
             Self::WaitCounter(row) => {
                 require_rule(row.fits_source(source), || {
                     locate_error!(invalid_page(), "telemetry.export.wait_counter_matches_source")
@@ -242,23 +235,11 @@ impl TelemetryRecord {
         match self {
             Self::Operational(row) => validate_operational(row, source),
             Self::PlanDefinition(plan) => plan.require_source(source),
-            Self::ObjectDefinition(row) => {
-                row.fact.bind_plan(source)?;
-                validate_catalog_dataset(&row.fact, source)
-            }
+            Self::ObjectDefinition(row) => row.require_source(source),
             Self::DerivedFinding(row) => row.require_advice_owner(&source.target.engine()),
             _ => Ok(()),
         }
     }
-}
-
-fn validate_catalog_dataset(fact: &ObjectDefinitionFact, source: &CollectionDescription) -> Result<()> {
-    let ObjectDefinitionFact::Engine(fact) = fact else { return Ok(()) };
-    let Some(expected) = fact.retained_catalog_dataset() else { return Ok(()) };
-    if source.observation.snapshot().is_none_or(|snapshot| snapshot.dataset != expected) {
-        return Err(locate_error!(invalid_page(), "telemetry.replay.catalog_dataset_matches"));
-    }
-    Ok(())
 }
 
 fn validate_operational(row: &Observation, source: &CollectionDescription) -> Result<()> {
@@ -268,6 +249,9 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
     // Export and replay both require the selected registration to have admitted this exact typed row.
     if matches!(row.body, ObservationBody::DeclaredSample(_)) {
         return Ok(());
+    }
+    if let ObservationBody::Engine(fact) = &row.body {
+        fact.require_catalog_dataset(source.observation.snapshot_dataset())?;
     }
     match (&source.observation, &row.body) {
         (SourceObservation::Diagnostics(description), ObservationBody::DiagnosticRevision(revision)) => {
