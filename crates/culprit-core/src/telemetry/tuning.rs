@@ -3,7 +3,6 @@
 export_bindings!(TuningFact, TuningObservation,);
 
 use super::{Deserialize, Serialize, TS};
-use crate::telemetry::valid_key;
 #[cfg(test)]
 use {
     super::{
@@ -31,14 +30,14 @@ pub enum TuningFact {
 impl TuningFact {
     pub fn key(&self) -> String {
         match self {
-            Self::Engine(fact) => fact.tuning_key(),
+            Self::Engine(fact) => fact.tuning_evidence().map(|value| value.key()).unwrap_or_default(),
         }
     }
 
     /// Native positive facts remain valid when their plan attribution is unknown; that cannot establish complete scope.
     pub fn attribution_is_complete(&self) -> bool {
         match self {
-            Self::Engine(fact) => fact.tuning_attribution_is_complete(),
+            Self::Engine(fact) => fact.tuning_evidence().is_some_and(|value| value.attribution_is_complete()),
         }
     }
 
@@ -50,7 +49,7 @@ impl TuningFact {
 
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::Engine(fact) => fact.is_valid_tuning_fact(),
+            Self::Engine(fact) => fact.tuning_evidence().is_some_and(|value| value.is_valid()),
         }
     }
 }
@@ -62,7 +61,8 @@ pub struct TuningObservation {
 }
 impl TuningObservation {
     pub fn is_valid(&self) -> bool {
-        valid_key(&self.source) && self.fact.is_valid()
+        let TuningFact::Engine(fact) = &self.fact;
+        fact.tuning_evidence().is_some_and(|value| value.is_valid_for(&self.source))
     }
 }
 

@@ -4,16 +4,17 @@ use crate::{
     facts::EngineFact,
     telemetry::{TelemetryRecord, TuningFact, TuningObservation},
 };
-use culprit_mssql::workload_advice::capture::{TuningRow, TuningSource};
+use culprit_mssql::workload_advice::capture::TuningRow;
 pub fn bind_tuning_row(row: TuningRow) -> TelemetryRecord {
-    let (source, fact) = match row {
-        TuningRow::Option(v) => (TuningSource::Options, MssqlFact::MssqlTuningAutomaticOption(v)),
-        TuningRow::Recommendation(v) => (TuningSource::Recommendations, MssqlFact::MssqlTuningRecommendation(v)),
-        TuningRow::ForcedPlan(v) => (TuningSource::ForcedPlans, MssqlFact::MssqlTuningForcedPlan(v)),
-        TuningRow::Hint(v) => (TuningSource::Hints, MssqlFact::MssqlTuningQueryHint(v)),
+    let source = row.evidence().reader().source().name;
+    let fact = match row {
+        TuningRow::Option(v) => MssqlFact::MssqlTuningAutomaticOption(v),
+        TuningRow::Recommendation(v) => MssqlFact::MssqlTuningRecommendation(v),
+        TuningRow::ForcedPlan(v) => MssqlFact::MssqlTuningForcedPlan(v),
+        TuningRow::Hint(v) => MssqlFact::MssqlTuningQueryHint(v),
     };
     TelemetryRecord::Tuning(TuningObservation {
-        source: source.source().name.into(),
+        source: source.into(),
         fact: TuningFact::Engine(EngineFact::Mssql(fact)),
     })
 }
