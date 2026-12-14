@@ -121,6 +121,18 @@ impl Observation {
             .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
+    /// The selected registration and the local retained population must admit the same native row.
+    pub(crate) fn require_declared_sample(&self, source: &crate::telemetry::CollectionDescription) -> Result<()> {
+        let ObservationBody::DeclaredSample(sample) = &self.body else {
+            return Err(CollectionStop::InvalidPage.error());
+        };
+        match sample {
+            DeclaredSample::SuspectPages(_) => {
+                crate::telemetry::retained_suspect_pages(source, &[self], true).map(drop)
+            }
+        }
+    }
+
     pub fn declared_sample(sample: DeclaredSample) -> Self {
         let (source, key) = sample.coordinates();
         Self::sample(source.to_owned(), key.to_owned(), ObservationBody::DeclaredSample(sample))
