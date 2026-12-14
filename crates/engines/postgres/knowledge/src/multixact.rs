@@ -8,6 +8,7 @@ use culprit_model::{
     CheckId, MetricKey, Result, Unit,
     finding::{DashboardSignalSlot, Subject, SubjectKind},
 };
+use std::sync::LazyLock;
 
 use culprit_model::{
     Fix, Severity,
@@ -73,18 +74,22 @@ pub fn words(case: &MultixactAge<'_>) -> Words {
     }
 }
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("multixact-age").expect("declared check ID"), Category::Maintenance);
+    declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
+    declaration.requires = &[Requirement::Source("multixacts")];
+    declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
+    declaration
+});
+
 pub struct MultixactAgeDiagnosis<'a> {
     ages: Contributed<Vec<AgeReading<'a>>>,
-    declaration: CheckDecl,
 }
 
 impl<'a> MultixactAgeDiagnosis<'a> {
-    pub fn bind(id: CheckId, ages: Contributed<Vec<AgeReading<'a>>>) -> Self {
-        let mut declaration = CheckDecl::new(id, Category::Maintenance);
-        declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
-        declaration.requires = &[Requirement::Source("multixacts")];
-        declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
-        Self { ages, declaration }
+    pub fn bind(ages: Contributed<Vec<AgeReading<'a>>>) -> Self {
+        Self { ages }
     }
 }
 
@@ -92,7 +97,7 @@ impl<'a> Diagnosis for MultixactAgeDiagnosis<'a> {
     type Case<'s> = MultixactAge<'a>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
