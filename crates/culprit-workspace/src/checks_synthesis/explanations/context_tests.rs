@@ -58,6 +58,28 @@ fn assert_reopened_task_limit(episode: &DiagnosticEpisode, result: &EvidenceCapt
     assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
 }
 
+/// A complete authenticated response survives expiration of its original
+/// trigger. Its saved answer cannot omit rows even if its own shape is valid.
+fn assert_reopened_response(
+    mut saved: DiagnosticEpisode,
+    result: &EvidenceCapture,
+    alter: impl FnOnce(&mut SourceReadAnswer),
+) -> culprit_core::retained_synthesis::checks_synthesis::explanations::Explanation {
+    let original = result.verified_original().unwrap();
+    let replay = |episode: &DiagnosticEpisode| {
+        IncidentExplanations::new(&[&original]).for_episode_in(episode, crate::fixture_admission::fixture_roster())
+    };
+    let authentic = replay(&saved).unwrap();
+    let mut stages = saved.source_reads.iter().cloned().collect::<Vec<_>>();
+    let [stage] = stages.as_mut_slice() else { panic!() };
+    let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!() };
+    alter(answer);
+    saved.source_reads = culprit_core::telemetry::SourceReadStages::from_stages(stages).unwrap();
+    let Err(error) = replay(&saved) else { panic!("saved answer omitted an authenticated response row") };
+    assert_eq!(error.detail, culprit_model::error_detail::DeliveryProblem::Integrity.error().detail);
+    authentic
+}
+
 fn native_caller(request: &mut ActivityObservation) {
     request.client = Some(ActivityClient {
         application: Some("db-reported-application".into()),

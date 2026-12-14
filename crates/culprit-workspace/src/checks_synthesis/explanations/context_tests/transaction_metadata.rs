@@ -181,34 +181,17 @@ async fn direct_cache_and_multixact_context_keeps_affected_candidate_callers_and
 /// authenticated backend point still proves the read returned one row.
 #[tokio::test]
 async fn reopened_partial_transaction_metadata_never_becomes_an_empty_answer_when_the_basis_expires() {
-    use culprit_model::error_detail::DeliveryProblem;
-
-    let (_, result, mut saved) = scenario(Case::Partial, 911_090).await;
-    let original = result.verified_original().unwrap();
-    let replay = |episode: &DiagnosticEpisode| {
-        IncidentExplanations::new(&[&original]).for_episode_in(episode, crate::fixture_admission::fixture_roster())
-    };
-    let authentic = replay(&saved).unwrap();
-    assert!(
-        authentic
-            .context_evidence
-            .iter()
-            .any(|evidence| evidence.reference.as_ref() == Some(&original.reference(0).unwrap()))
-    );
-    let mut stages = saved.source_reads.iter().cloned().collect::<Vec<_>>();
-    let [stage] = stages.as_mut_slice() else { panic!() };
-    let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!() };
-    let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(answer)) = answer.as_mut() else { panic!() };
-    assert_eq!(answer.source_state, SourceState::Partial);
-    answer.observation.take().unwrap();
-    answer.request_end = None;
-    answer.overflowed_backends.clear();
-    assert!(answer.is_valid());
-    saved.source_reads = culprit_core::telemetry::SourceReadStages::from_stages(stages).unwrap();
-    let Err(error) = replay(&saved) else {
-        panic!("saved answer omitted the authenticated transaction metadata point")
-    };
-    assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
+    let (_, result, saved) = scenario(Case::Partial, 911_090).await;
+    let authentic = assert_reopened_response(saved, &result, |answer| {
+        let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(answer)) = answer else { panic!() };
+        assert_eq!(answer.source_state, SourceState::Partial);
+        answer.observation.take().unwrap();
+        answer.request_end = None;
+        answer.overflowed_backends.clear();
+        assert!(answer.is_valid());
+    });
+    let receipt = result.verified_original().unwrap().reference(0).unwrap();
+    assert!(authentic.context_evidence.iter().any(|evidence| evidence.reference.as_ref() == Some(&receipt)));
 }
 
 #[tokio::test]

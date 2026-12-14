@@ -147,27 +147,15 @@ async fn canonical_partial_changed_ended_unknown_or_other_object_context_cannot_
 /// frame still proves its full native ticket population, including non-candidates.
 #[tokio::test]
 async fn reopened_metadata_context_requires_every_original_actor_without_the_basis() {
-    use culprit_model::error_detail::DeliveryProblem;
-
-    let (_, result, mut saved, answer) = scenario(Case::OtherObject, 983_050).await;
+    let (_, result, saved, answer) = scenario(Case::OtherObject, 983_050).await;
     assert!(answer.evidence.candidates.is_empty());
     assert_eq!(answer.observations.len(), result.records().len());
-    let original = result.verified_original().unwrap();
-    let replay = |episode: &DiagnosticEpisode| {
-        IncidentExplanations::new(&[&original]).for_episode_in(episode, crate::fixture_admission::fixture_roster())
-    };
-    let authentic = replay(&saved).unwrap();
+    let authentic = assert_reopened_response(saved, &result, |answer| {
+        let SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(answer)) = answer else { panic!() };
+        answer.observations.pop().unwrap();
+        assert!(answer.is_valid());
+    });
     assert!(authentic.candidates.is_empty() && authentic.culprits.is_empty());
-
-    let mut stages = saved.source_reads.iter().cloned().collect::<Vec<_>>();
-    let [stage] = stages.as_mut_slice() else { panic!() };
-    let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!() };
-    let SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(answer)) = answer.as_mut() else { panic!() };
-    answer.observations.pop().unwrap();
-    assert!(answer.is_valid());
-    saved.source_reads = culprit_core::telemetry::SourceReadStages::from_stages(stages).unwrap();
-    let Err(error) = replay(&saved) else { panic!("saved answer omitted an authenticated actor") };
-    assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
 }
 
 #[tokio::test]
