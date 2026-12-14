@@ -2688,6 +2688,14 @@
       "confidence": "high",
       "facts": {
         "bloat": null,
+        "catalog_refs": [
+          {
+            "index": "pk_orders",
+            "kind": "index",
+            "schema": "shop",
+            "table": "orders"
+          }
+        ],
         "cause": "row-lock-contention",
         "histogram_columns": [],
         "index_keys": [],
@@ -3080,6 +3088,14 @@
       "confidence": "medium",
       "facts": {
         "bloat": null,
+        "catalog_refs": [
+          {
+            "index": "pk_hot",
+            "kind": "index",
+            "schema": "archive",
+            "table": "hot"
+          }
+        ],
         "cause": "index-page-latch-contention",
         "histogram_columns": [],
         "index_keys": [],
