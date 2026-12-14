@@ -295,8 +295,13 @@ async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: Publis
     let mut diagnosis = synthesizer.synthesize_captures(&original, &[], original.collected_until(), &display).unwrap();
     assert!(!diagnosis.findings.is_empty(), "the actual installed pure rules produce this controlled finding");
     if matches!(case, PublishedCase::ForgedPosition) {
-        let reference = diagnosis.findings[0].inputs.first_mut().expect("canonical finding has row evidence");
-        reference.row_ordinal += 1;
+        // Keep all declared positions distinct so only comparison with the original can reject this receipt.
+        let reference = diagnosis.findings[0]
+            .inputs
+            .iter_mut()
+            .max_by_key(|input| input.row_ordinal)
+            .expect("canonical finding has row evidence");
+        reference.row_ordinal = reference.row_ordinal.checked_add(1).unwrap();
         assert!(reference.is_valid(), "the forged row pointer is structurally valid, but not authenticated");
     }
     if matches!(case, PublishedCase::ConflictingBody) {
