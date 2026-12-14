@@ -37,7 +37,7 @@ fn omitted_statistic_keys_are_not_native_nulls_and_nonfinite_or_negative_values_
         value.standard_deviation = Some(number);
         assert!(!value.is_valid());
     }
-    let mut wire = serde_json::to_value(&metric()).unwrap();
+    let mut wire = serde_json::to_value(metric()).unwrap();
     wire["last"]["value"] = serde_json::json!("-1");
     assert!(serde_json::from_value::<RuntimeMetric>(wire).is_err());
 }

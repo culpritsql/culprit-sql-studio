@@ -162,7 +162,6 @@ mod tests {
             "scan-heavy",
         ];
         let ordered = builtins()
-            .into_iter()
             .filter_map(|slot| {
                 let metadata = slot.info_in(engines);
                 ids.contains(&metadata.id.as_str()).then(|| metadata.id.to_string())

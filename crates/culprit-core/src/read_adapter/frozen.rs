@@ -166,7 +166,7 @@ mod history_completion_tests {
     async fn expired_reader_is_never_asked_to_open_a_frozen_observation() {
         let (mut source, held) = source(true, true);
         held.store(false, Ordering::Release);
-        let error = source.describe().await.err().expect("expired session");
+        let error = source.describe().await.expect_err("expired session");
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         assert_eq!(source.query_count(), 0);
         held.store(true, Ordering::Release);
