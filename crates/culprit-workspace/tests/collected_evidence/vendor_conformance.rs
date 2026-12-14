@@ -384,7 +384,8 @@ fn field_context_contracts() -> Vec<Value> {
 fn database_property_contracts() -> Vec<Value> {
     [
         json!({"path":"crates/engines/mssql/provider/src/database_properties.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/provider/src/database_properties.rs")))}),
-        json!({"path":"crates/culprit-core/src/telemetry/mssql/database_properties.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/telemetry/mssql/database_properties.rs")))}),
+        json!({"path":"crates/engines/mssql/knowledge/src/catalog/database_properties.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/catalog/database_properties.rs")))}),
+        json!({"path":"crates/engines/mssql/knowledge/src/operations/current/points.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/operations/current/points.rs")))}),
         json!({"path":"crates/engines/mssql/knowledge/src/catalog/database_properties/report.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/catalog/database_properties/report.rs")))}),
         json!({"path":"crates/culprit-workspace/tests/common/capture_fixtures/database_properties.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/common/capture_fixtures/database_properties.rs")))}),
         json!({"path":"fixtures/database-properties.native.json","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../../fixtures/database-properties.native.json")))}),
