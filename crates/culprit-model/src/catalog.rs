@@ -660,6 +660,7 @@ fn sql_note(note: &str) -> String {
 }
 
 /// Engine-neutral classification of a database-dated catalog change before host timeline binding.
+#[cfg(not(culprit_browser_catalog))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CatalogEventKind {
     Index,
@@ -668,6 +669,7 @@ pub enum CatalogEventKind {
     Setting,
 }
 
+#[cfg(not(culprit_browser_catalog))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CatalogEventAction {
     Created,
@@ -675,6 +677,7 @@ pub enum CatalogEventAction {
 }
 
 /// Engine-neutral description of a dated catalog change produced by an engine's knowledge crate.
+#[cfg(not(culprit_browser_catalog))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatalogChangeEvent {
     pub kind: CatalogEventKind,

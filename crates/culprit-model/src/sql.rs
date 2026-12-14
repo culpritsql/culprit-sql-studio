@@ -20,6 +20,7 @@ pub(crate) mod redact;
 mod safety;
 pub mod scanner;
 
+#[cfg(not(culprit_browser_catalog))]
 pub(crate) use inspect::table_refs_for_grammar;
 pub use inspect::{
     creates_index_for_grammar, creates_unfiltered_index_for_grammar, identifier_without_escapes,

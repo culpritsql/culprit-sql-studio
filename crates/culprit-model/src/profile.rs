@@ -549,6 +549,7 @@ pub struct ConstraintGuidance {
 }
 
 pub struct NativeReadingPresentation {
+    #[cfg(feature = "native-profile")]
     pub signal_rules: &'static [crate::resources::SignalRule],
     pub constraints: Option<&'static ConstraintGuidance>,
     pub scoped_signal_label: fn(&str, crate::SignalScope) -> Option<crate::i18n::Message>,
