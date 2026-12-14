@@ -71,6 +71,7 @@ impl<Source: DiagnosticSource, Signal: Serialize> EpisodeHistory<'_, Source, Sig
         valid_digest(self.id)
             && self.event_key.is_none_or(valid_digest)
             && self.first_seen_at.datetime() <= self.last_seen_at.datetime()
+            && (self.first != self.latest || self.first_seen_at == self.last_seen_at)
             && self.scope.receipt_scope_id().is_ok_and(|id| id == origin.source_scope_id)
             && episode_id(self.scope, self.signal, self.first).is_ok_and(|expected| expected == self.id)
             && matches_signal(self.first)
