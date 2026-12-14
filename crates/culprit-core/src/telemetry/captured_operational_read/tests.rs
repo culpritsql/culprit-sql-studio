@@ -415,7 +415,7 @@ fn an_unrelated_sample_cannot_borrow_a_native_snapshot_source_or_dataset() {
         snapshot.records = 1;
         snapshot.sources = vec![StateSourceCoverage::observed(source.into(), 1, false)];
         description.source = source.into();
-        description.validate_population([], false).unwrap();
+        description.validate_population(std::iter::empty::<&crate::Observation>(), false).unwrap();
         let unrelated = crate::Observation::sample(
             source,
             original.key.clone(),
