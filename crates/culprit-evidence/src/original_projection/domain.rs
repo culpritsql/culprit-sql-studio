@@ -48,9 +48,9 @@ impl<Row: RetainedRecord> CaptureDomain for ExportCapture<Row> {
     }
     fn matches_source(&self, source: &Row::Source, capture: &CaptureIdentity, row: &Self::Row) -> Result<bool> {
         // Stored rows no longer belong to a live collection. Failure to reproduce an
-        // authenticated row is an integrity failure, even if its producer reports an invalid page.
+        // authenticated row is an integrity failure. Keep the specific refusal rule for local diagnosis.
         let rebound = ExportedRecord::new(source, capture, row.record.clone())
-            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.row_receipt.source_binding"))?;
+            .map_err(|cause| DeliveryProblem::Integrity.error().with_diagnostic_from(&cause))?;
         Ok(rebound == *row)
     }
     fn validate_retained(&self, source: &Row::Source, payload: &Row) -> Result<()> {
