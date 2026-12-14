@@ -202,9 +202,13 @@ mod history_completion_tests {
         unchanged: bool,
         reads: u32,
         verifications: u32,
+        held: bool,
     }
     #[async_trait::async_trait]
     impl ObservationReader for Reader {
+        fn check_lifetime(&self) -> Result<()> {
+            self.held.then_some(()).ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())
+        }
         async fn observe(&mut self, _: &CollectionRequest) -> Result<FrozenObservation> {
             self.reads += 1;
             Ok(FrozenObservation { description: self.source.clone(), records: vec![] })
@@ -275,7 +279,8 @@ mod history_completion_tests {
             },
             budget: CollectionBudget::default(),
         };
-        FrozenSource::new(Reader { source: description, unchanged, reads: 0, verifications: 0 }, &request).unwrap()
+        FrozenSource::new(Reader { source: description, unchanged, reads: 0, verifications: 0, held: true }, &request)
+            .unwrap()
     }
     async fn drain(source: &mut FrozenSource<Reader>) {
         for stream in TelemetryCollection::QueryHistory.source_streams() {
@@ -301,6 +306,34 @@ mod history_completion_tests {
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
         }
     }
+    #[tokio::test]
+    async fn losing_the_held_reader_fences_buffered_pages_and_the_final_native_recheck() {
+        use culprit_protocol::CollectionStop;
+
+        for before_finish in [false, true] {
+            let mut source = source(true, true);
+            source.describe().await.unwrap();
+            if before_finish {
+                drain(&mut source).await;
+            }
+            source.reader.held = false;
+            let lost = if before_finish {
+                source.finish().await.err()
+            } else {
+                source.read_page(TelemetryStream::QueryRuntime, None).await.err()
+            };
+            assert_eq!(
+                CollectionStop::from_error(&lost.expect("the held session changed")),
+                CollectionStop::SourceChanged
+            );
+            source.reader.held = true;
+            assert!(source.finish().await.is_err());
+            assert!(source.read_page(TelemetryStream::QueryRuntime, None).await.is_err());
+            assert_eq!(source.reader.verifications, 0);
+            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        }
+    }
+
     #[tokio::test]
     async fn missing_stream_or_changed_original_never_produces_a_verified_history_header() {
         let mut undrained = source(true, true);
