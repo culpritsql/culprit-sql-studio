@@ -1,7 +1,7 @@
 //! The per-database dashboard, composed from one report: a takeaway, the numbers behind it and the rows to open for
 //! each of fourteen tiles. `now` (sessions right now) comes from a live read and is added with [`with_now`].
 
-use crate::{LiveState, Report, SnapshotDraft as Snapshot};
+use crate::{LiveState, Report};
 use culprit_checks::views::dashboard::{
     self as portable, database_time as portable_db_time, findings as portable_findings, indexes as portable_indexes,
     plans as portable_plans, right_now as portable_now, top_queries as portable_top_queries,
@@ -16,7 +16,6 @@ use culprit_model::{Profile, t};
 use culprit_check_kit::workload_finding::window_phrase;
 
 mod deadlocks;
-mod health;
 pub(crate) mod signal_tiles;
 #[cfg(test)]
 mod tests;
@@ -38,6 +37,7 @@ fn readings<'a>(source: &crate::ResolvedSnapshot<'a>) -> DashboardReadings<'a> {
         wait_policy: crate::native_spec(source.engine()).waits().dashboard,
         server: &s.server,
         pressure: s.pressure.as_ref().map(|pressure| &pressure.base),
+        has_operational_health: s.has_operational_health(),
         settings: &s.settings,
         sources: &s.sources,
         notes: &s.notes,
@@ -46,25 +46,6 @@ fn readings<'a>(source: &crate::ResolvedSnapshot<'a>) -> DashboardReadings<'a> {
 
 fn finding_evidence(report: &Report) -> DashboardFindings<'_> {
     DashboardFindings::from_findings(report.findings.iter().map(|finding| &finding.base))
-}
-
-/// Choose the native evidence projection once, including the meaning of an empty replica list.
-fn operational_tiles(
-    snapshot: &Snapshot,
-    findings: &DashboardFindings<'_>,
-    owner: culprit_model::ResolvedEngine,
-    profile: &Profile,
-) -> (Tile, Tile) {
-    use crate::engines::OperationalDashboard;
-    let spec = crate::native_spec(owner);
-    if let Some(tiles) = spec.native_operational_tiles(snapshot, findings, profile) {
-        return tiles;
-    }
-    let OperationalDashboard::ReplicaLag { empty_status, empty_message } = spec.operational_dashboard();
-    (
-        health::health(snapshot, findings, profile),
-        signal_tiles::replication(snapshot, findings, empty_status, empty_message, profile),
-    )
 }
 
 pub fn dashboard_in(source: &crate::ResolvedReport<'_>) -> Dashboard {
@@ -93,26 +74,32 @@ fn dashboard_with_plans(
             crate::analysis::plan_advice::query_plan_insights_with_policies(s, query, input, Some(engine), policies)
         },
     );
-    let readings = readings(source.snapshot());
-    let (health_tile, replication_tile) = operational_tiles(s, &findings, owner, profile);
+    let observed = crate::engines::OperationalDashboard {
+        source: source.snapshot(),
+        readings: readings(source.snapshot()),
+        findings,
+    };
+    let operations = crate::native_spec(owner).operational_dashboard(&observed);
+    let readings = &observed.readings;
+    let findings = &observed.findings;
     let tiles = vec![
         portable_db_time::db_time(&queries),
         portable_findings::findings(s.workload.as_ref(), report.findings.iter().map(|finding| &finding.base)),
         portable_top_queries::top_queries(&queries),
         readings.waits(source.snapshot().waits().as_ref(), s.workload.as_ref()),
         portable_now::not_read(profile),
-        health_tile,
-        deadlocks::deadlocks(s, &findings, profile, &|ability| engine.refused(ability)),
+        operations.health,
+        deadlocks::deadlocks(s, findings, profile, &|ability| engine.refused(ability)),
         portable_indexes::indexes(&advice, s.workload.is_some()),
         plan_summary.tile,
         readings.storage(
-            &findings,
+            findings,
             culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref()),
         ),
-        signal_tiles::connections(s, &findings, owner, profile, policies),
-        replication_tile,
-        signal_tiles::failures(s, &findings, &queries, profile),
-        signal_tiles::statistics(report, &findings, owner, plan_summary.total_captured),
+        signal_tiles::connections(s, findings, owner, profile, policies),
+        operations.replication,
+        operations.failures.unwrap_or_else(|| signal_tiles::failures(s, findings, &queries, profile)),
+        signal_tiles::statistics(report, findings, owner, plan_summary.total_captured, operations.statistics_warning),
     ];
     let mut d = Dashboard {
         connection: s.connection.clone(),

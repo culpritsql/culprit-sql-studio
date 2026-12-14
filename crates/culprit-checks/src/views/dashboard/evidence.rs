@@ -19,6 +19,7 @@ pub struct DashboardReadings<'a> {
     pub wait_policy: culprit_check_kit::wait_policy::DashboardWaitPolicy,
     pub server: &'a culprit_model::ServerInfo,
     pub pressure: Option<&'a culprit_model::resources::Pressure>,
+    pub has_operational_health: bool,
     pub settings: &'a [culprit_model::catalog::Setting],
     pub sources: &'a [culprit_model::SourceOutcome],
     pub notes: &'a [culprit_model::CollectorNote],

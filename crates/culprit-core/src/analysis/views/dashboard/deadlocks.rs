@@ -3,7 +3,8 @@
 use culprit_checks::views::dashboard::deadlocks::{DeadlocksTileInput, deadlocks as portable_deadlocks};
 use culprit_model::Profile;
 
-use super::{DashboardFindings, Snapshot, signal_tiles::collector_note};
+use super::{DashboardFindings, signal_tiles::collector_note};
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::reports::dashboard::Tile;
 
 pub(super) fn deadlocks(

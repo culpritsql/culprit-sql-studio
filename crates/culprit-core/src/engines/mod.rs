@@ -85,7 +85,11 @@ pub(crate) mod native_policy {
     }
 }
 
-/// Source of the dashboard's health and replication evidence. Lag counters also describe what an empty set proves.
-pub enum OperationalDashboard {
-    ReplicaLag { empty_status: culprit_model::reports::dashboard::TileStatus, empty_message: &'static str },
+/// Native presentations receive the snapshot, its measurements and findings together.
+/// Core constructs this input only from the report's admitted engine.
+#[non_exhaustive]
+pub struct OperationalDashboard<'a> {
+    pub source: &'a crate::ResolvedSnapshot<'a>,
+    pub readings: culprit_checks::views::dashboard::evidence::DashboardReadings<'a>,
+    pub findings: culprit_checks::views::dashboard::evidence::DashboardFindings<'a>,
 }

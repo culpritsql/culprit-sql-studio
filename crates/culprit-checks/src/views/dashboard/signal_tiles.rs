@@ -326,20 +326,16 @@ pub fn lag_text(r: &Replica) -> String {
         .unwrap_or_else(|| t!("view.dashboard.replication.in_sync"))
 }
 
-pub struct ReplicationTileInput<'a> {
-    pub replicas: &'a [Replica],
-    pub server: &'a ServerInfo,
-    pub profile: &'a Profile,
-    pub empty_status: TileStatus,
-    pub empty_message: &'a str,
-    pub collector_note: Option<String>,
-    pub findings: &'a DashboardFindings<'a>,
-}
-
-pub fn replication(input: ReplicationTileInput<'_>) -> Tile {
-    let family = family_in(input.server, input.profile);
-    if input.replicas.is_empty() {
-        if let Some(note) = input.collector_note {
+pub(super) fn replication(
+    readings: &super::evidence::DashboardReadings<'_>,
+    findings: &DashboardFindings<'_>,
+    empty_status: TileStatus,
+    empty_message: &str,
+) -> Tile {
+    let family = family_in(readings.server, readings.access.profile());
+    let replicas = readings.pressure.map_or(&[][..], |pressure| pressure.replicas.as_slice());
+    if replicas.is_empty() {
+        if let Some(note) = readings.collector_note(&[culprit_model::coverage::sources::REPLICATION]) {
             let mut tile = Tile::new(
                 TileKey::Replication,
                 TileStatus::Unavailable,
@@ -348,25 +344,17 @@ pub fn replication(input: ReplicationTileInput<'_>) -> Tile {
             tile.detail = Some(note);
             return tile;
         }
-        return Tile::new(
-            TileKey::Replication,
-            input.empty_status,
-            i18n::t(input.empty_message, &[("family", family.into())]),
-        );
+        return Tile::new(TileKey::Replication, empty_status, i18n::t(empty_message, &[("family", family.into())]));
     }
-    let (status, takeaway) = match input.findings.worst(DashboardSignalSlot::ReplicaLag) {
+    let (status, takeaway) = match findings.worst(DashboardSignalSlot::ReplicaLag) {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None => (
             TileStatus::Info,
-            t!(
-                "view.dashboard.replication.recorded",
-                n = input.replicas.len(),
-                count = input.replicas.len().to_string()
-            ),
+            t!("view.dashboard.replication.recorded", n = replicas.len(), count = replicas.len().to_string()),
         ),
     };
     let mut tile = Tile::new(TileKey::Replication, status, takeaway);
-    let mut rows: Vec<&Replica> = input.replicas.iter().collect();
+    let mut rows: Vec<&Replica> = replicas.iter().collect();
     rows.sort_by(|a, b| {
         b.lag_seconds
             .unwrap_or(0.0)
@@ -384,8 +372,7 @@ pub fn replication(input: ReplicationTileInput<'_>) -> Tile {
             };
             let mut item = TileItem::new(ItemKind::Signal, r.name.clone(), label);
             item.value = Some(lag_text(r));
-            item.status =
-                Some(input.findings.replica_severity(&r.name).map(severity_status).unwrap_or(TileStatus::Info));
+            item.status = Some(findings.replica_severity(&r.name).map(severity_status).unwrap_or(TileStatus::Info));
             item
         })
         .collect();

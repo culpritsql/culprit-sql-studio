@@ -4,6 +4,7 @@ pub mod check;
 pub mod original;
 
 use culprit_check_kit::request_work::RequestWorkDetails;
+use culprit_model::reports::dashboard::{Tile, TileKey, TileStatus};
 use culprit_model::{Metric, Severity, SourceOutcome, SourceState, format, t};
 
 use crate::{
@@ -61,20 +62,6 @@ fn group_incidents<'a>(points: impl Iterator<Item = &'a ClickHouseObservation> +
     cases.into_values().collect()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DashboardStatus {
-    Bad,
-    Watch,
-    Info,
-    Unavailable,
-}
-
-pub struct DashboardTile {
-    pub status: DashboardStatus,
-    pub headline: String,
-    pub detail: Option<String>,
-}
-
 fn complete(state: SourceState) -> bool {
     matches!(state, SourceState::Empty | SourceState::Collected)
 }
@@ -84,7 +71,7 @@ pub fn operational_dashboard<'a>(
     sources: &[SourceOutcome],
     worst_finding: Option<(Severity, &str)>,
     family: &str,
-) -> (DashboardTile, DashboardTile) {
+) -> (Tile, Tile) {
     use culprit_model::coverage::source_outcome;
     let health = dashboard_health(worst_finding, |name| source_outcome(sources, name).map(|outcome| outcome.state));
     let replication = dashboard_replication(points, source_outcome(sources, source_id::CLICKHOUSE_REPLICAS), family);
@@ -94,37 +81,35 @@ pub fn operational_dashboard<'a>(
 fn dashboard_health(
     worst_finding: Option<(Severity, &str)>,
     source_state: impl Fn(&str) -> Option<SourceState>,
-) -> DashboardTile {
+) -> Tile {
     let total = CLICKHOUSE_INCIDENT_SOURCES.len();
     let covered = CLICKHOUSE_INCIDENT_SOURCES.iter().filter(|name| source_state(name).is_some_and(complete)).count();
     let (status, headline) = if let Some((severity, title)) = worst_finding {
         let status = match severity {
-            Severity::High => DashboardStatus::Bad,
-            Severity::Medium => DashboardStatus::Watch,
-            Severity::Low => DashboardStatus::Info,
+            Severity::High => TileStatus::Bad,
+            Severity::Medium => TileStatus::Watch,
+            Severity::Low => TileStatus::Info,
         };
         (status, title.to_string())
     } else if covered == total {
-        (DashboardStatus::Info, t!("provider.clickhouse.health_observed"))
+        (TileStatus::Info, t!("provider.clickhouse.health_observed"))
     } else {
-        (DashboardStatus::Unavailable, t!("provider.clickhouse.health_partial"))
+        (TileStatus::Unavailable, t!("provider.clickhouse.health_partial"))
     };
-    DashboardTile {
-        status,
-        headline,
-        detail: Some(t!(
-            "provider.clickhouse.health_coverage",
-            sources = format::count(covered as f64),
-            total = format::count(total as f64)
-        )),
-    }
+    let mut tile = Tile::new(TileKey::Health, status, headline);
+    tile.detail = Some(t!(
+        "provider.clickhouse.health_coverage",
+        sources = format::count(covered as f64),
+        total = format::count(total as f64)
+    ));
+    tile
 }
 
 fn dashboard_replication<'a>(
     points: impl IntoIterator<Item = &'a ClickHouseObservation>,
     outcome: Option<&SourceOutcome>,
     family: &str,
-) -> DashboardTile {
+) -> Tile {
     let outcome = outcome.filter(|outcome| outcome.source.as_str() == source_id::CLICKHOUSE_REPLICAS);
     let mut count = 0;
     let mut affected = 0;
@@ -137,17 +122,14 @@ fn dashboard_replication<'a>(
         }
     }
     let (status, headline) = if affected > 0 {
-        (
-            DashboardStatus::Watch,
-            t!("provider.clickhouse.replication.faults", affected = format::count(affected as f64)),
-        )
+        (TileStatus::Watch, t!("provider.clickhouse.replication.faults", affected = format::count(affected as f64)))
     } else if !outcome.is_some_and(|outcome| complete(outcome.state)) {
-        (DashboardStatus::Unavailable, t!("view.dashboard.replication.unreadable", family = family))
+        (TileStatus::Unavailable, t!("view.dashboard.replication.unreadable", family = family))
     } else if count == 0 {
-        (DashboardStatus::Info, t!("provider.clickhouse.replication.empty"))
+        (TileStatus::Info, t!("provider.clickhouse.replication.empty"))
     } else {
         (
-            DashboardStatus::Info,
+            TileStatus::Info,
             t!(
                 "provider.clickhouse.replication.observed",
                 replicas = format::count(count as f64),
@@ -155,7 +137,9 @@ fn dashboard_replication<'a>(
             ),
         )
     };
-    DashboardTile { status, headline, detail: outcome.and_then(|item| item.reason.as_ref()).map(ToString::to_string) }
+    let mut tile = Tile::new(TileKey::Replication, status, headline);
+    tile.detail = outcome.and_then(|item| item.reason.as_ref()).map(ToString::to_string);
+    tile
 }
 
 impl culprit_check_kit::request_work::ExplainRequestWork for CurrentRequestWork {

@@ -3,13 +3,13 @@
 #[cfg(test)]
 use culprit_checks::views::dashboard::signal_tiles::coherent_latency;
 use culprit_checks::views::dashboard::signal_tiles::{
-    self as portable, ConnectionsTileInput, FailuresTileInput, LockedCheckSummary, ReplicationTileInput,
-    StatisticsTileInput,
+    self as portable, ConnectionsTileInput, FailuresTileInput, LockedCheckSummary, StatisticsTileInput,
 };
 use culprit_model::Profile;
-use culprit_model::reports::dashboard::{Tile, TileStatus};
+use culprit_model::reports::dashboard::Tile;
 
-use super::{DashboardFindings, DashboardQueries, Report, Snapshot};
+use super::{DashboardFindings, DashboardQueries, Report};
+use crate::SnapshotDraft as Snapshot;
 #[cfg(test)]
 use culprit_checks::views::dashboard::severity_status;
 #[cfg(test)]
@@ -53,34 +53,12 @@ pub(super) fn connections(
     })
 }
 
-pub(super) fn replication(
-    s: &Snapshot,
-    findings: &DashboardFindings<'_>,
-    empty_status: TileStatus,
-    empty_message: &str,
-    profile: &Profile,
-) -> Tile {
-    let replicas = s.pressure.as_ref().map(|p| p.replicas.as_slice()).unwrap_or_default();
-    portable::replication(ReplicationTileInput {
-        replicas,
-        server: &s.server,
-        profile,
-        empty_status,
-        empty_message,
-        collector_note: collector_note(s, &[crate::source_id::REPLICATION]),
-        findings,
-    })
-}
-
 pub(super) fn failures<P, V, W>(
     s: &Snapshot,
     findings: &DashboardFindings<'_>,
     queries: &DashboardQueries<'_, P, crate::QueryCosts, V, W>,
     profile: &Profile,
 ) -> Tile {
-    if let Some(tile) = culprit_yugabyte_knowledge::dashboard::terminations(s.termination_history(), &s.sources) {
-        return tile;
-    }
     let mut failures = s.log_failures().peekable();
     if failures.peek().is_some() {
         return portable::logged_errors_tile(failures.map(|f| f.count).sum(), findings);
@@ -93,6 +71,7 @@ pub(super) fn statistics(
     findings: &DashboardFindings<'_>,
     owner: culprit_model::ResolvedEngine,
     planned_count: usize,
+    storage_full_warning: Option<culprit_model::i18n::Message>,
 ) -> Tile {
     let s = &report.snapshot;
     let profile = owner.spec();
@@ -105,7 +84,7 @@ pub(super) fn statistics(
         planned_count,
         findings,
         locked: &locked,
-        storage_full_warning: crate::native_spec(owner).statistics_storage_warning(&s.settings),
+        storage_full_warning,
         slow_log_note: collector_note(s, &[culprit_model::coverage::sources::WORKLOAD]),
     })
 }

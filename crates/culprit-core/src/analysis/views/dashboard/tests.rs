@@ -7,8 +7,8 @@ fn trend_spans_add_up_to_the_window() {
 }
 
 use super::{
-    Capability, DashboardSignalSlot, Report, Severity, Trend, dashboard_in, finding_evidence, in_sentence,
-    signal_tiles, t, trend, trend_spans,
+    Capability, DashboardSignalSlot, Report, Severity, Trend, dashboard_in, finding_evidence, in_sentence, t, trend,
+    trend_spans,
 };
 use culprit_checks::views::dashboard::family_in;
 use culprit_model::reports::dashboard::{Tile, TileKey, TileStatus};
@@ -463,14 +463,16 @@ fn missing_terminal_history_uses_the_admitted_owners_label_and_stays_visible() {
     snapshot.server.missing =
         vec![culprit_model::MissingCapability::new(Capability::TerminalQueryLog, "History is unavailable.")];
     let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
-    let tile = signal_tiles::statistics(&report, &finding_evidence(&report), owner, 0);
+    let dashboard = dashboard_in(&crate::ResolvedReport::resolve(&report, &roster).unwrap());
+    let tile = dashboard.tile(TileKey::Statistics).unwrap();
     assert_eq!(tile.status, TileStatus::Bad);
     assert_eq!(tile.items.len(), 1);
     assert_eq!(tile.items[0].label, "ClickHouse query log");
     assert_eq!(report.summary.no_workload_capability, Some(Capability::TerminalQueryLog));
 
     report.snapshot.server.missing[0].capability = Capability::QueryLog;
-    let tile = signal_tiles::statistics(&report, &finding_evidence(&report), owner, 0);
+    let dashboard = dashboard_in(&crate::ResolvedReport::resolve(&report, &roster).unwrap());
+    let tile = dashboard.tile(TileKey::Statistics).unwrap();
     assert_eq!(tile.status, TileStatus::Unavailable);
     assert!(tile.items.is_empty());
 }
