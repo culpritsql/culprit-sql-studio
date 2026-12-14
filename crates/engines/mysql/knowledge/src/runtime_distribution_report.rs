@@ -15,15 +15,13 @@ const MAX_SOURCES: usize = 128;
 /// The envelope must agree with the exact source, identity and scope of its typed point.
 pub struct RecordedDistribution<'a> {
     pub sample: ObservedSample<'a>,
-    pub scope: MeasurementScope,
     pub point: &'a StatementRuntimeDistribution,
 }
 
 impl RecordedDistribution<'_> {
     fn is_valid(&self) -> bool {
-        self.sample.is_valid()
-            && self.scope == self.point.scope
-            && self.scope == MeasurementScope::Database
+        self.sample.is_plain_at(self.point.scope)
+            && self.point.scope == MeasurementScope::Database
             && self.sample.source.as_str() == self.point.distribution.source
             && self.point.key().is_ok_and(|key| key == self.sample.key)
     }

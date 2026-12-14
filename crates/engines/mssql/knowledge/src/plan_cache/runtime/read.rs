@@ -66,6 +66,7 @@ impl CacheRead {
         };
         declared == Some(point)
             && source.plain_cache_header()
+            && sample.is_plain_at(culprit_model::MeasurementScope::Database)
             && point.accepts_point_source(source, sample.source.as_str())
     }
 }

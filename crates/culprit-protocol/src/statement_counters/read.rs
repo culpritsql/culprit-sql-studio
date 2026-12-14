@@ -5,7 +5,7 @@ use std::{borrow::Cow, collections::HashSet};
 use super::{StatementCounterSample, temporary_work::RecordedTotals};
 use crate::{CollectionBudget, NativeReadContext, ObservedSample, invalid_page, valid_key};
 use culprit_model::{
-    MeasurementScope, Result, SourceState, StateSourceCoverage, reports::statement_outcomes::StatementOutcomeCounts,
+    Result, SourceState, StateSourceCoverage, reports::statement_outcomes::StatementOutcomeCounts,
     time::ObservationBounds, workload::StatementTemporaryWork,
 };
 
@@ -17,12 +17,8 @@ pub struct StatementPoint<'a> {
 }
 
 impl<'a> StatementPoint<'a> {
-    pub fn bind(
-        observed: ObservedSample<'a>,
-        scope: MeasurementScope,
-        sample: &'a StatementCounterSample,
-    ) -> Option<Self> {
-        if !observed.is_valid() || scope != sample.scope || !sample.is_valid() || sample.key().ok()? != observed.key {
+    pub fn bind(observed: ObservedSample<'a>, sample: &'a StatementCounterSample) -> Option<Self> {
+        if !observed.is_plain_at(sample.scope) || !sample.is_valid() || sample.key().ok()? != observed.key {
             return None;
         }
         Some(Self { source: observed.source, key: observed.key, sample })

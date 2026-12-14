@@ -101,7 +101,7 @@ impl Operational {
         };
         let mut rows = Vec::new();
         for (sample, point) in observations {
-            if rows.len() >= *records as usize {
+            if rows.len() >= *records as usize || !sample.is_plain_at(culprit_model::MeasurementScope::Server) {
                 return Err(invalid_page());
             }
             let point = point.ok_or_else(invalid_page)?;
