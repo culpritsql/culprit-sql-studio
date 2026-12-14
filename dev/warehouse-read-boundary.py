@@ -13,6 +13,9 @@ from pathlib import Path
 import tomllib
 import unittest
 
+# These services operate on the caller's runtime and do not open sockets or spawn processes.
+RUNTIME_CONSUMERS = ("culprit-admission", "culprit-core", "culprit-evidence", "culprit-notify", "culprit-read",
+                     "culprit-synthesis", "culprit-warehouse")
 FORBIDDEN = frozenset({"culprit-collector", "culprit-collector-host", "culprit-mssql-provider", "culprit-postgres-provider", "culprit-yugabyte-provider", "culprit-mysql-provider", "culprit-sqlite-provider", "culprit-clickhouse-provider", "culprit-pgwire", "culprit-auth-aws", "culprit-auth-azure", "rusqlite", "tempfile"})
 ADAPTERS = ("culprit-store-adx", "culprit-store-clickhouse", "culprit-blob-azure", "culprit-blob-s3")
 WRITER_FEATURES = (
@@ -92,11 +95,8 @@ class Workspace:
                         if feature in spec.get("features", ()) or forwarded & routes:
                             raise RuntimeError(f"{package} enables tokio/process outside culprit-process")
 
-        # These services schedule work on a caller's runtime. They do not open sockets
-        # or own a multithreaded executor. Inspect their complete first-party closure.
-        services = ("culprit-admission", "culprit-evidence", "culprit-notify", "culprit-read",
-                    "culprit-synthesis", "culprit-warehouse")
-        for package in services:
+        # Inspect the complete first-party closure, including all feature and target selections.
+        for package in RUNTIME_CONSUMERS:
             if package in self.packages:
                 graph = self.closure(self.all_features(package), package=package)
                 for feature in ("net", "rt-multi-thread"):

@@ -733,8 +733,11 @@ class DependencyBoundaryTests(unittest.TestCase):
 
     def test_main_keeps_default_package_and_read_only_adapter_proofs_separate(self):
         calls = []
+        notifications = dict(BOUNDARIES.notification_selections())
         def graph(package, features=None, target=None, *, edges="normal,build"):
             calls.append((package, features))
+            if package == "culprit-workspace" and features in notifications:
+                return notifications[features]
             return {"culprit-collector"} if package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY and features is None else set()
         with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
                 patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
@@ -1092,6 +1095,14 @@ class FinalArchitectureTests(unittest.TestCase):
                 manifest["features"][sink].append("dep:optional-store")
                 with self.assertRaisesRegex(RuntimeError, r"notify.*culprit-store-registry"):
                     BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+
+    def test_transitive_runtime_features_are_checked_in_the_resolved_graph(self):
+        for feature in ("net", "rt-multi-thread", "process"):
+            graph = ["culprit-read v1|", "external v1|", "tokio v1|rt,time", f"tokio v1|{feature} (*)"]
+            with self.subTest(feature=feature), patch.object(BOUNDARIES, "tree_output", return_value=graph) as tree:
+                with self.assertRaisesRegex(RuntimeError, f"culprit-read.*tokio/{feature}"):
+                    BOUNDARIES.verify_runtime_features("culprit-read")
+                tree.assert_called_once_with("culprit-read", BOUNDARIES.ALL_FEATURES, "{p}|{f}", "all")
 
     def test_each_notification_feature_selects_exactly_its_own_adapter(self):
         workspace = self.guard["Workspace"](BOUNDARIES.ROOT)

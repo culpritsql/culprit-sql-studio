@@ -225,6 +225,15 @@ def adapter_features(graph):
     return result
 
 
+def verify_runtime_features(package):
+    # External crates can activate Tokio features beyond the workspace's direct requests.
+    for line in tree_output(package, ALL_FEATURES, "{p}|{f}", "all"):
+        identity, _, enabled = line.partition("|")
+        if identity.split()[:1] == ["tokio"]:
+            for feature in sorted(feature_names(enabled) & {"net", "rt-multi-thread", "process"}):
+                raise RuntimeError(f"{package} enables tokio/{feature} through its resolved dependencies")
+
+
 def verify_read_features(package, features=None, *, target=None, graph=None):
     if graph is None:
         graph = tree_output(package, features, "{p}|{f}", target)
@@ -546,6 +555,8 @@ def verify_final_graphs(root=ROOT):
         verify(package, "", {"culprit-core"}, target="all")
         verify_read_features(package, "", target="all")
     verify_warehouse_compositions(workspace_guard)
+    for package in workspace_guard["RUNTIME_CONSUMERS"]:
+        verify_runtime_features(package)
     for feature, expected in notification_selections():
         verify_notification_selection(feature, dependencies("culprit-workspace", feature), expected)
     for _, package, allowed, consumers in knowledge_rules:
