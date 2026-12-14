@@ -174,8 +174,8 @@ pub use blocking::ActivityBlockingFocusResult;
 pub use catalog::{ObjectDefinitionFact, ObjectDefinitionRecord};
 pub use counter_history::{
     CounterIncidentFrame, CounterIncidentInterval, MysqlOperationalFrame, counter_history_barrier,
-    counter_history_depth, counter_history_namespace, counter_history_predecessor, counter_history_predecessors,
-    counter_history_series_key, counter_history_source,
+    counter_history_depth, counter_history_predecessor, counter_history_predecessors, counter_history_series_key,
+    counter_history_source,
 };
 pub use counters::{cpu_profile_header_is_valid, numa_node_header_is_valid};
 use culprit_model::runtime_measurement::{NativeMeasurementKey, WaitMeasurement};

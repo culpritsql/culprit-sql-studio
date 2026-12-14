@@ -5,7 +5,10 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload},
     t,
 };
-use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
+use culprit_protocol::{
+    DiagnosticEvidenceRef,
+    derived_diagnosis::{DerivedIncidentQuery, explanation::IncidentExplanation},
+};
 use culprit_protocol::{DiagnosticInputQualification, reports::retained_failure_report::RetainedFailureReport};
 
 pub const REPORT_TITLE: SectionTitle = SectionTitle::new(culprit_model::catalog_key!("view.native_failures.title"));
@@ -43,9 +46,9 @@ pub struct FailurePoint<'a> {
     action: Option<FailureAction<'a>>,
 }
 
-pub struct FailureAction<'a> {
-    pub statement: &'a DefinitionPayload,
-    pub client: Option<&'a ActivityClient>,
+struct FailureAction<'a> {
+    statement: &'a DefinitionPayload,
+    client: Option<&'a ActivityClient>,
 }
 
 impl<'a> FailurePoint<'a> {
@@ -57,14 +60,24 @@ impl<'a> FailurePoint<'a> {
         Self { position, action: Some(FailureAction { statement, client }) }
     }
 
-    pub fn incident<Source>(self, report: RetainedFailureReport<Source>) -> IncidentExplanation<FailureAction<'a>> {
+    pub fn incident<Source, Session, Cached>(
+        self,
+        report: RetainedFailureReport<Source>,
+        receipt: DiagnosticEvidenceRef,
+    ) -> IncidentExplanation<DerivedIncidentQuery<Session, Cached>> {
         let Some(entry) = report.entries.iter().find(|entry| entry.position == self.position) else {
             return IncidentExplanation::default();
         };
         let mut explanation =
             IncidentExplanation::with_victim(&entry.title, &entry.explanation, &entry.investigation, &entry.verify);
         explanation.add_limits(report.limitations);
-        explanation.candidates.extend(self.action.and_then(FailureAction::candidate));
+        if let Some(action) = self.action.and_then(FailureAction::candidate) {
+            explanation.candidates.push(DerivedIncidentQuery::from_event(
+                action.statement.clone(),
+                action.client.cloned(),
+                receipt,
+            ));
+        }
         explanation
     }
 }

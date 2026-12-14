@@ -169,7 +169,7 @@ impl IncidentSample<'_> {
             Self::MemoryFailure(failure) => {
                 let report = crate::retained_synthesis::collected_resources::memory_failures_from_original(original)?;
                 let point = culprit_checks::views::retained_failures::FailurePoint::without_context(failure);
-                super::failure_observation(original, position, point, report)
+                Ok(point.incident(report, super::reference_at(original, position)?))
             }
             Self::NoExplanation => Ok(Explanation::default()),
         }

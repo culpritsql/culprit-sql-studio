@@ -70,6 +70,8 @@ pub trait AcquisitionPolicy<S>: Sized {
 }
 
 pub trait ActivityScope<Blocking> {
+    type Row;
+    fn accepts_activity_row(&self, row: &Self::Row) -> bool;
     fn is_valid_focused_blocking_scope(&self, snapshot: &ActivitySnapshotDescription, result: &Blocking) -> bool;
     fn is_valid_activity_source_read_header(&self, snapshot: &ActivitySnapshotDescription) -> bool;
     fn accepts_activity_source(

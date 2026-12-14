@@ -2,7 +2,7 @@
 use super::*;
 use culprit_check_kit::Tense;
 use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
-use culprit_check_kit::statement_handle::{Handle, TableAccess, first_verb, mentions_word};
+use culprit_check_kit::statement_handle::{TableAccess, TableTarget, capitalize, first_verb, mentions_word};
 use culprit_model::ReadUnit;
 use culprit_model::catalog::TableStat;
 use culprit_model::finding::{AdviceDisposition, ElapsedTimeExplanation, FindingRole, QueryRef, WorkloadDependency};
@@ -13,36 +13,24 @@ use wording::BetweenScans;
 
 use culprit_check_kit::workload_finding::{QueryImpact, severity_for_impact};
 
-/// A native plan can establish an access path for one position in the admitted workload.
-pub struct TableRead {
-    pub position: usize,
-    pub access: TableAccess,
-}
-
 #[derive(Clone, Copy)]
 struct QueryTouch<'a> {
     query: &'a QueryStat,
     access: TableAccess,
 }
 
-pub trait Measurements: Send + Sync {
-    fn touching(&self, table: &TableStat) -> Vec<TableRead>;
-    fn handle(&self, query: &QueryStat) -> Handle;
-}
-
-pub struct ScanHeavyCheck<'a, M> {
+pub struct ScanHeavyCheck<'a> {
     scans: &'a PreparedScans<'a>,
-    measures: M,
     declaration: CheckDecl,
 }
 
-impl<'a, M: Measurements> ScanHeavyCheck<'a, M> {
-    pub fn bind(scans: &'a PreparedScans<'a>, measures: M, id: culprit_model::CheckId) -> Self {
-        Self { scans, measures, declaration: declaration(id) }
+impl<'a> ScanHeavyCheck<'a> {
+    pub fn bind(scans: &'a PreparedScans<'a>, id: culprit_model::CheckId) -> Self {
+        Self { scans, declaration: declaration(id) }
     }
 }
 
-impl<'a, M: Measurements> Diagnosis for ScanHeavyCheck<'a, M> {
+impl<'a> Diagnosis for ScanHeavyCheck<'a> {
     type Case<'s> = IndexCase<ScanHeavy<'a>>;
 
     fn declaration(&self) -> &CheckDecl {
@@ -51,18 +39,18 @@ impl<'a, M: Measurements> Diagnosis for ScanHeavyCheck<'a, M> {
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let profile = self.scans.catalog().require_scan(scan)?;
-        Ok(scan_heavy_tables(self.scans, profile, &self.measures)?.into_iter().map(decide).collect())
+        Ok(scan_heavy_tables(self.scans, profile).into_iter().map(decide).collect())
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         case.verdict
     }
 
-    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        case.words(|value| word_scan_heavy(value, &self.measures))
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        case.words(|value| word_scan_heavy(value, wording))
     }
 }
-impl<'a, M: Measurements> culprit_check_kit::Check for ScanHeavyCheck<'a, M> {
+impl<'a> culprit_check_kit::Check for ScanHeavyCheck<'a> {
     fn declaration(&self) -> &CheckDecl {
         &self.declaration
     }
@@ -121,15 +109,12 @@ fn examined_reads_whole(profile: &culprit_model::Profile, touch: QueryTouch<'_>,
 
 /// The sentence for statements with no WHERE that read the table in full: on purpose, and nothing an index on a
 /// filter changes. They aren't listed with the finding (its fix is about filters), so it names them.
-fn on_purpose(whole: &[&QueryStat], measures: &dyn Measurements) -> Option<String> {
+fn on_purpose(whole: &[&QueryStat], wording: &Wording<'_>) -> Option<String> {
     let ids: Vec<String> = whole.iter().map(|q| q.id.clone()).collect();
     match whole {
         [] => None,
         [one] => {
-            let handle = measures.handle(one).words();
-            let mut chars = handle.chars();
-            let handle =
-                chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default();
+            let handle = capitalize(&wording.query_handle_of(one).words());
             Some(t!("check.scan_heavy.summary.whole_one", handle = handle, id = &ids[0]))
         }
         many => {
@@ -184,11 +169,7 @@ enum Shown {
     Both,
 }
 
-fn scan_heavy_tables<'s>(
-    selected: &PreparedScans<'s>,
-    profile: &culprit_model::Profile,
-    measures: &dyn Measurements,
-) -> Result<Vec<ScanHeavy<'s>>> {
+fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::Profile) -> Vec<ScanHeavy<'s>> {
     let catalog = selected.catalog();
     let base = catalog.base;
     let reading = catalog.reading;
@@ -211,16 +192,22 @@ fn scan_heavy_tables<'s>(
         if selected.covers_table(&t.schema, &t.name) {
             continue;
         }
-        let touching = measures
-            .touching(t)
-            .into_iter()
-            .map(|read| Ok(QueryTouch { query: catalog.statement(read.position)?, access: read.access }))
-            .collect::<Result<Vec<_>>>()?;
-        let (whole, scanning): (Vec<_>, Vec<_>) = touching
-            .iter()
-            .copied()
-            .filter(reading_in_full)
-            .partition(|touch| !mentions_word(&touch.query.text, "where"));
+        let target = TableTarget::from_catalog(
+            &base.fields().server.database,
+            &t.schema,
+            &t.name,
+            base.fields().tables.iter().map(|table| (table.schema.as_str(), table.name.as_str())),
+        );
+        let mut touching = selected
+            .full_scan_queries()
+            .filter_map(|query| {
+                let access = target.access(&query.text, query.plan.as_ref(), profile.grammar())?;
+                Some(QueryTouch { query, access })
+            })
+            .peekable();
+        let named = touching.peek().is_some();
+        let (whole, scanning): (Vec<_>, Vec<_>) =
+            touching.filter(reading_in_full).partition(|touch| !mentions_word(&touch.query.text, "where"));
         let table_rows = t.rows.unwrap_or(0.0);
         let (by_plan, rest): (Vec<_>, Vec<_>) =
             scanning.iter().copied().partition(|touch| touch.access == TableAccess::PlanScan);
@@ -283,13 +270,13 @@ fn scan_heavy_tables<'s>(
             proven,
             unplanned,
             whole: whole.into_iter().map(|touch| touch.query).collect(),
-            named: !touching.is_empty(),
+            named,
             impact,
             severity,
             score: severity_score(severity) + (rows_read.log10() - 6.0).max(0.0) * 3.0,
         });
     }
-    Ok(out)
+    out
 }
 
 pub fn declaration(id: culprit_model::CheckId) -> CheckDecl {
@@ -348,7 +335,7 @@ fn decide<'s>(s: ScanHeavy<'s>) -> Decision<IndexCase<ScanHeavy<'s>>> {
     decision.finish(s)
 }
 
-fn word_scan_heavy(s: &ScanHeavy<'_>, measures: &dyn Measurements) -> Words {
+fn word_scan_heavy(s: &ScanHeavy<'_>, wording: &Wording<'_>) -> Words {
     let t = s.table;
     let table_name = t.qualified();
     let rows_read = s.rows_read / s.days;
@@ -391,7 +378,7 @@ fn word_scan_heavy(s: &ScanHeavy<'_>, measures: &dyn Measurements) -> Words {
         )
     };
     let mut summary = vec![read];
-    let on_purpose = on_purpose(&s.whole, measures);
+    let on_purpose = on_purpose(&s.whole, wording);
     if let Some(shown) = &s.shown {
         let shown = match shown {
             Shown::Plan => t!("check.scan_heavy.shown.plan"),

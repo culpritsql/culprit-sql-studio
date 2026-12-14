@@ -494,10 +494,6 @@ impl EngineFact {
             if reader.accepts_point(row))
     }
 
-    pub(crate) fn accepts_activity_row(&self, row: &crate::telemetry::ActivityObservation) -> bool {
-        self.metadata_lock_context().is_some_and(|context| context.accepts_row(row))
-    }
-
     pub fn scope_activity_focus(&self) -> Option<&crate::telemetry::ActivityRequestFocus> {
         match self {
             Self::Mssql(fact) => fact.scope_activity_focus(),

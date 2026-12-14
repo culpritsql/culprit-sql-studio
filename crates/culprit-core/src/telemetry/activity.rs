@@ -2,7 +2,7 @@
 use culprit_protocol::activity::{BlockingContextSelection, RequestPoint, RequestSession};
 use culprit_protocol::{ActivityCondition, BlockingObservation};
 
-use super::{ActivityFrameEvidence, CollectionDescription, Deserialize, Result, Serialize, TS};
+use super::{ActivityFrameEvidence, Deserialize, Result, Serialize, TS};
 #[cfg(test)]
 use culprit_model::plan::DefinitionPayload;
 use std::collections::{BTreeMap, BTreeSet};
@@ -77,25 +77,6 @@ impl CapturedActivity for ActivityObservation {
         self.timing().conditions(self, policy, false, self.has_session_generation_authority_for_engine(engine))
     }
 }
-
-impl CollectionDescription {
-    pub(crate) fn accepts_activity_scope(&self, row: &ActivityObservation) -> bool {
-        let instance =
-            self.observation.activity().is_some_and(|frame| frame.scope == culprit_model::MeasurementScope::Server);
-        if instance || row.scope == ActivityScopeBasis::InstanceMember {
-            return row.scope == ActivityScopeBasis::InstanceMember && self.has_qualified_instance_activity();
-        }
-        self.target.database().is_none_or(|database| row.database_context_is_consistent(&database.database))
-    }
-    /// Canonical publication and retained frames use the same source/clock guard for optional native points.
-    pub(crate) fn accepts_activity_locks(&self, row: &ActivityObservation) -> bool {
-        row.wait.as_ref().and_then(|wait| wait.resources.as_ref()).is_none_or(|resources| {
-            resources.iter().all(|resource| resource.native.as_deref().is_none_or(|native| native.accepts_source(self)))
-        })
-    }
-}
-
-use culprit_model::ActivityScopeBasis;
 
 pub struct ActivityEvidence {
     pub observations: Vec<ActivityObservation>,

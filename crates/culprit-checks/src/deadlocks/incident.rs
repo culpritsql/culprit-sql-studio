@@ -6,9 +6,17 @@ use culprit_model::{
     locate_error, message,
     plan::{DefinitionPayload, deadlock::Deadlock},
 };
-use culprit_protocol::derived_diagnosis::{MAX_DERIVED_SQL_BYTES, explanation::IncidentExplanation};
+use culprit_protocol::{
+    DiagnosticEvidenceRef,
+    derived_diagnosis::{DerivedIncidentQuery, MAX_DERIVED_SQL_BYTES, explanation::IncidentExplanation},
+    synthesis_output_budget::incident_queries::deduplicate,
+};
 
-pub fn retained(graph: Deadlock, owner: ResolvedEngine) -> Result<IncidentExplanation<DefinitionPayload>> {
+pub fn retained<Session: serde::Serialize, Cached: serde::Serialize>(
+    graph: Deadlock,
+    owner: ResolvedEngine,
+    receipt: DiagnosticEvidenceRef,
+) -> Result<IncidentExplanation<DerivedIncidentQuery<Session, Cached>>> {
     let action = advice(&graph, owner)?;
     let mut incident = IncidentExplanation {
         victim_summary: graph.messages.headline,
@@ -24,12 +32,15 @@ pub fn retained(graph: Deadlock, owner: ResolvedEngine) -> Result<IncidentExplan
             continue;
         };
         let sql = DefinitionPayload::sql_with_grammar(statement, owner.grammar());
+        let query = DerivedIncidentQuery::from_event(sql, None, receipt.clone());
         if process.victim {
-            incident.affected.push(sql);
+            incident.affected.push(query);
         } else {
-            incident.candidates.push(sql);
+            incident.candidates.push(query);
         }
     }
+    deduplicate(&mut incident.affected)?;
+    deduplicate(&mut incident.candidates)?;
     Ok(incident)
 }
 

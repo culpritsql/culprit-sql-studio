@@ -15,7 +15,7 @@ use super::{
     DiagnosticSignal, ResolvedEngine, Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
-use culprit_evidence::original_projection::{OriginalProjection, admit_originals_in};
+use culprit_evidence::original_projection::{OriginalProjection, admit_originals_in, references::reference_at};
 use culprit_model::locate_error;
 use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::DiagnosticLifecycle;
@@ -154,11 +154,8 @@ fn from_report<'a>(
         ReportInput::Original(observation) => observation.explain(original, position, engine),
         ReportInput::Provider(incident) => {
             let native = incident.native();
-            let mut explanation = Explanation::from_messages(
-                native.title(),
-                native.next_step(episode.lifecycle),
-                native.verification(),
-            );
+            let mut explanation =
+                Explanation::from_messages(native.title(), native.next_step(episode.lifecycle), native.verification());
             if let Some(detail) =
                 incident.describe_original(original.source(), &original.records()[position].row().record)
             {
@@ -275,14 +272,17 @@ impl<'a> OriginalObservation<'a> {
         engine: RetainedAccess<'_>,
     ) -> Result<Explanation> {
         match self {
-            Self::Deadlock(event) => deadlock_observation(original, position, event, engine),
+            Self::Deadlock(event) => {
+                let graph = crate::deadlock::retained(original.source(), engine.owner())?.graph(event)?;
+                culprit_checks::deadlocks::incident::retained(graph, engine.owner(), reference_at(original, position)?)
+            }
             Self::Cleanup => {
                 let report = crate::retained_synthesis::collected_resources::cleanup::from_original(original)?;
                 culprit_evidence::original_projection::cleanup::incident(original, position, report)
             }
             Self::Failure(point) => {
                 let report = crate::retained_synthesis::collected_resources::native_failures_from_original(original)?;
-                failure_observation(original, position, point, report)
+                Ok(point.incident(report, reference_at(original, position)?))
             }
             Self::Operational(owner) => Ok(owner.explain_original(original, position)?.unwrap_or_default()),
             Self::Native(sample) => sample.explain(original, position, engine),
@@ -307,49 +307,4 @@ fn failure_point(original: &dyn OriginalProjection<NativeProjection>, position: 
         }
     }
     selected.ok_or_else(|| locate_error!(invalid()))
-}
-
-fn deadlock_observation(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-    event: &DeadlockEvent,
-    engine: RetainedAccess<'_>,
-) -> Result<Explanation> {
-    let graph = crate::deadlock::retained(original.source(), engine.owner())?.graph(event)?;
-    let incident = culprit_checks::deadlocks::incident::retained(graph, engine.owner())?;
-    let reference = original.reference(position)?;
-    let mut explanation = incident.try_map_queries(|sql| {
-        Ok(DerivedIncidentQuery {
-            causal_role: None,
-            identity: None,
-            sql,
-            caller: None,
-            evidence: vec![reference.clone()],
-        })
-    })?;
-    deduplicate(&mut explanation.affected)?;
-    deduplicate(&mut explanation.candidates)?;
-    Ok(explanation)
-}
-
-fn failure_observation(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-    point: FailurePoint<'_>,
-    report: crate::RetainedFailureReport,
-) -> Result<Explanation> {
-    point.incident(report).try_map_queries(|action| {
-        let reference = original.reference(position)?;
-        Ok(DerivedIncidentQuery {
-            causal_role: None,
-            identity: None,
-            sql: action.statement.clone(),
-            caller: action.client.map(|client| DerivedCaller {
-                client: Some(client.clone()),
-                session_context: None,
-                evidence: reference.clone(),
-            }),
-            evidence: vec![reference],
-        })
-    })
 }

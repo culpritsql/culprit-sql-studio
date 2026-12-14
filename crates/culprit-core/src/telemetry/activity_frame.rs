@@ -7,8 +7,13 @@ pub type ActivityFrameEvidence<'a> =
     culprit_protocol::activity::ActivityFrameEvidence<'a, ActivityObservation, CollectionDescription>;
 
 impl ActivityFrameSource<ActivityObservation> for CollectionDescription {
-    fn accepts_activity_row(&self, row: &ActivityObservation) -> bool {
-        self.accepts_activity_locks(row) && self.accepts_activity_scope(row)
+    type NativeLock = crate::blocking::NativeLockEvidence;
+
+    fn accepts_activity_lock(&self, lock: &Self::NativeLock) -> bool {
+        lock.accepts_source(self)
+    }
+    fn validate_activity_row(&self, row: &ActivityObservation) -> culprit_model::Result<()> {
+        super::SourceObservation::validate_activity_row(self, row)
     }
     fn focused_blocking(&self) -> Option<&ActivityBlockingFocusResult> {
         self.observation.focused_blocking_result().map(|(_, result)| result)

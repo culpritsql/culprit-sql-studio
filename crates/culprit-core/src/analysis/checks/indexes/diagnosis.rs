@@ -96,6 +96,7 @@ pub(crate) fn admitted_catalog<'a>(
     if !std::ptr::eq(scan.engine().spec(), source.engine().spec()) {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
+    culprit_check_kit::statement_handle::verify_plan_rows(scan.base(), source.wire().queries())?;
     AdmittedCatalog::admit(scan, &catalog_contribution(source)?)
 }
 
@@ -346,7 +347,7 @@ mod tests {
         let filtered = indexes::bind_filtered(resolved, &scans);
         let unused = indexes::bind_unused(resolved, &scans).unwrap();
         let foreign_key = indexes::bind_foreign_keys(resolved, admitted.clone());
-        let full_scans = index_health::bind(resolved, &scans);
+        let full_scans = index_health::bind(&scans);
         let [missing, _, _] = crate::analysis::checks::mssql::optimizer_checks(resolved, admitted.clone()).unwrap();
         let catalog: [&dyn kit::Check; 8] =
             [&duplicate, &overlap, &over_indexed, &full_scans, &unused, &filtered, &foreign_key, missing.as_ref()];
