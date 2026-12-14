@@ -133,6 +133,22 @@ fn a_second_exact_observation_preserves_initial_answer_and_stage_identity_across
     assert!(restored.transition_source_read(&first.focus, SourceReadStageState::Collecting).is_err());
 }
 #[test]
+fn the_latest_metadata_trigger_requires_its_exact_export_envelope() {
+    let trial = trial();
+    let (episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
+    let focus = continuation(&episode, &source, &row, &reference);
+    assert_eq!(*focus.basis, reference);
+    for changed in [
+        crate::telemetry::ExportedRecord { batch_id: digest(b"another-batch"), ..row.clone() },
+        crate::telemetry::ExportedRecord { representation_version: row.representation_version + 1, ..row.clone() },
+    ] {
+        assert_eq!(changed.record, row.record);
+        assert!(reference.validate_export(&source, &changed).is_err());
+        assert!(SourceReadFocus::from_followup_input(focus.question, &episode, &source, &reference, &changed).is_err());
+    }
+}
+
+#[test]
 fn a_third_observation_or_changed_same_ordinal_focus_cannot_replace_either_stage() {
     let trial = trial();
     let (episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
