@@ -44,8 +44,7 @@ mod tests {
     use culprit_model::plan::PlanIndexHint;
     use culprit_portable_roster::engine_ids;
 
-    #[test]
-    fn native_and_paired_rows_link_hashes_first_and_only_admitted_plan_hints_once() {
+    fn optimizer_workload() -> (crate::SnapshotDraft, culprit_mssql::optimizer_requests::Candidate) {
         let mut snapshot = crate::analysis::waits::snapshot_with(engine_ids::MSSQL);
         let mut request = snapshot.missing_indexes[0].clone();
         request.schema = "shop".into();
@@ -73,6 +72,36 @@ mod tests {
             query.plan = matches!(position, 0 | 2).then(|| plan.clone());
         }
 
+        (snapshot, candidate)
+    }
+
+    #[test]
+    fn a_foreign_plan_hint_cannot_link_a_local_optimizer_request() {
+        let (snapshot, candidate) = optimizer_workload();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        for (database, local) in [(snapshot.server.database.as_str(), true), ("other_database", false)] {
+            let mut observed = snapshot.clone();
+            let query = &mut observed.workload.as_mut().unwrap().queries[0];
+            crate::analysis::plan_fixture::edit(query.plan.as_mut().unwrap(), |plan| {
+                plan.index_hints[0].target.as_mut().unwrap().catalog =
+                    Some(culprit_model::SqlIdent::new(database).unwrap());
+            });
+            let pair = observed.checked_pair().unwrap();
+            let native = asking_queries(observed.queries(), &observed, &candidate, plans);
+            let portable = asking_queries(pair.base().queries(), &observed, &candidate, plans);
+            let mut expected = vec![&observed.queries()[2].id];
+            if local {
+                expected.push(&observed.queries()[0].id);
+            }
+            assert_eq!(native.iter().map(|query| &query.id).collect::<Vec<_>>(), expected, "{database}");
+            assert_eq!(portable.iter().map(|query| &query.id).collect::<Vec<_>>(), expected, "{database}");
+        }
+    }
+
+    #[test]
+    fn native_and_paired_rows_link_hashes_first_and_only_admitted_plan_hints_once() {
+        let (snapshot, candidate) = optimizer_workload();
         let pair = snapshot.checked_pair().unwrap();
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let plans = crate::CheckEngines::Admitted(&roster).plans();
