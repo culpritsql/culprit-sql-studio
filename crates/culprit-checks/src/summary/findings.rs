@@ -85,7 +85,13 @@ impl TopImpact {
         if ids.is_empty() {
             return Self::default();
         }
-        let queries: Vec<_> = workload.queries.iter().filter(|q| ids.contains(q.id.as_str())).collect();
+        let positions = workload.query_positions();
+        let Some(mut rows) = ids.into_iter().map(|id| positions.position(id)).collect::<Option<Vec<_>>>() else {
+            return Self::default();
+        };
+        // Preserve the workload order when adding floating-point measurements.
+        rows.sort_unstable();
+        let queries: Vec<_> = rows.into_iter().map(|position| &workload.queries[position]).collect();
         let Some(cost) = query_cost(workload, &queries) else { return Self::default() };
         let scans = if cost.amount.is_none() {
             longest_scan_span(workload, queries).map(|span| span.phrase_message())

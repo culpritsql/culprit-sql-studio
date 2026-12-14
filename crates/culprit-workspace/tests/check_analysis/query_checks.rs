@@ -483,6 +483,29 @@ fn stretched(hours: f64) -> Snapshot {
     s
 }
 
+#[test]
+fn a_regression_link_needs_one_original_query_even_when_only_one_has_a_timeline() {
+    let mut workload = stretched(1.0).workload.unwrap();
+    let timeline = |workload: &culprit_core::Workload| {
+        culprit_checks::regression::regression_timeline_with(
+            workload,
+            None,
+            "8",
+            workload.queries.iter().filter(|query| query.trend.is_some()),
+            "time".into(),
+        )
+    };
+    assert!(timeline(&workload).is_some());
+    let mut peer = workload.query("8").unwrap().clone();
+    peer.trend = None;
+    peer.plan = None;
+    workload.queries.push(peer);
+    for _ in 0..2 {
+        assert!(timeline(&workload).is_none());
+        workload.queries.reverse();
+    }
+}
+
 // What regression says, word for word, beyond the demo's (a plan change on SQL Server, over 89 minutes): over hours
 // and over a day, with SQL Server correcting plans itself, a plan change it can't force, no plan change among several
 // plans or with one, a server that had just started, a trend from Culprit's own scans, and a slow query log's time.

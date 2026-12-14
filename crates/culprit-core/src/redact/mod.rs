@@ -675,8 +675,7 @@ fn add_finding_evidence_grammars(
     let disjoint_baseline = baseline.is_some_and(|id| Some(id) != primary_query);
     let referenced: BTreeSet<_> = finding.queries.iter().map(|query| query.id.as_str()).chain(baseline).collect();
     let mut missing = referenced.clone();
-    let mut seen = BTreeSet::new();
-    let mut ambiguous_query = false;
+    let mut linked = Vec::new();
     // QueryRef stores a node ID without the plan ID. A new plan may reuse the same node ID.
     let unbound_node = finding.queries.iter().any(|query| query.plan_node.is_some());
     // A timing comparison relates measurements, and neither ID binds the finding's text.
@@ -697,7 +696,7 @@ fn add_finding_evidence_grammars(
         if !referenced.contains(query.id.as_str()) {
             continue;
         }
-        ambiguous_query |= !seen.insert(query.id.as_str());
+        linked.push(query.id.as_str());
         let current = query.plan.as_ref().map(|plan| (plan, query.plan_id.as_deref()));
         let retained = query
             .plan_history
@@ -722,7 +721,7 @@ fn add_finding_evidence_grammars(
         || unbound_node
         || timing_comparison
         || disjoint_baseline
-        || ambiguous_query
+        || !culprit_model::workload::QueryPositions::new(linked).is_complete()
         || !missing.is_empty()
         || !plan_ids.is_empty()
     {
@@ -753,11 +752,9 @@ fn bind_query_labels(
     if finding.queries.iter().any(|other| other.id != reference.id) {
         return;
     }
-    let mut matching = snapshot.queries().iter().filter(|query| query.id == reference.id);
-    let Some(query) = matching.next() else { return };
-    if matching.next().is_some() {
+    let Some(query) = snapshot.workload.as_ref().and_then(|workload| workload.query(&reference.id)) else {
         return;
-    }
+    };
     if let Some(name) = query.object_name.as_deref() {
         labels.include_query_object(name, profile.grammar());
     }

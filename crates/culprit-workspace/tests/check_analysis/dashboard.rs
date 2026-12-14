@@ -732,6 +732,36 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
 }
 
 #[test]
+fn a_headline_cannot_sum_multiple_peers_or_omit_a_missing_link() {
+    let mut report = report("mssql-demo");
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = roster.require(&report.snapshot.server.engine).unwrap();
+    let mut finding = report.findings.into_iter().find(|f| f.is_actionable()).unwrap();
+    let reference = |id: &str| culprit_model::finding::QueryRef { id: id.into(), plan_node: None, note: None };
+    let share = |snapshot: &culprit_core::SnapshotDraft, finding: &culprit_core::Finding| {
+        culprit_core::analysis::summarize_in(
+            snapshot,
+            std::slice::from_ref(finding),
+            culprit_model::engine_access::EngineAccess::admitted(engine),
+        )
+        .top_share
+    };
+    let mut peer = report.snapshot.workload.as_ref().unwrap().query("8").unwrap().clone();
+    let other = report.snapshot.queries().iter().find(|q| q.id != "8").unwrap();
+    finding.queries = vec![reference(&other.id), reference("8")];
+    assert!(share(&report.snapshot, &finding).is_some());
+    finding.queries[1] = reference("missing");
+    assert_eq!(share(&report.snapshot, &finding), None);
+    finding.queries[1] = reference("8");
+    peer.plan = None;
+    report.snapshot.workload.as_mut().unwrap().queries.push(peer);
+    for _ in 0..2 {
+        assert_eq!(share(&report.snapshot, &finding), None);
+        report.snapshot.workload.as_mut().unwrap().queries.reverse();
+    }
+}
+
+#[test]
 fn the_top_share_is_the_same_number_as_the_findings_summary() {
     for name in ["mssql-demo", "pg-demo", "mysql-demo", "mariadb-demo"] {
         let r = report(name);
