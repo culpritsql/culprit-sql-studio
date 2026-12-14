@@ -2,10 +2,12 @@
 
 use std::collections::BTreeSet;
 
+use crate::heavy_query::ExaminedWait;
 use culprit_check_kit::workload_finding::query_cost;
 use culprit_model::finding::{FindingMessages, FindingRole, SubjectKind};
 use culprit_model::i18n::Message;
 use culprit_model::refinement::{PresentationAspect, RefinementDecision, RefinementOutcome};
+use culprit_model::workload::QueryStat;
 
 use super::{
     PortableFacts, RefinableFinding, RefineContext, RefinePlan, RefineTable, append_summary_parts, database_prefix,
@@ -135,7 +137,34 @@ impl Change {
     }
 }
 
-fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
+const SHARE_TOLERANCE: f64 = 1e-9;
+
+fn cost_title<F, P: RefinePlan, C, V, W: ExaminedWait, Tb: RefineTable>(
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
+    query: &QueryStat<P, C, V, W>,
+    share: f64,
+    cost: &Message,
+) -> Option<Message> {
+    let rules = cx.host.statement_rules?;
+    let statements = &cx.snapshot.statements;
+    let workload = statements.workload?;
+    if (workload.statement_share(query).min(1.0) - share).abs() >= SHARE_TOLERANCE {
+        return None;
+    }
+    let input = query.plan.as_ref().and_then(|plan| plan.admitted_input(cx.plans));
+    let stopped = culprit_check_kit::evidence::query_stopped(workload, query, statements.complete).is_some();
+    crate::heavy_query::title_with_cost(
+        cost,
+        query,
+        &rules.query_handle_of(query).words(),
+        cx.profile,
+        input,
+        cx.host.history.wait_source(workload.kind()),
+        stopped,
+    )
+}
+
+fn decide<F: RefinableFinding, P: RefinePlan, C, V, W: ExaminedWait, Tb: RefineTable>(
     policy: Policy,
     cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &[F],
@@ -156,7 +185,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                 queries.sort_by(|a, b| a.id.cmp(&b.id));
                 queries.dedup_by(|a, b| a.id == b.id);
                 if let Some(measured) = query_cost(w, &queries)
-                    && f.impact.db_time_share.is_some_and(|share| (measured.share - share).abs() < 1e-9)
+                    && f.impact.db_time_share.is_some_and(|share| (measured.share - share).abs() < SHARE_TOLERANCE)
                     && let Some(cost) = measured.amount
                 {
                     let title = f
@@ -164,11 +193,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                         .db_time_share
                         .filter(|_| f_facts.refine_role == Some(FindingRole::HeavyQuery))
                         .zip(queries.iter().find(|q| q.id == f.subject.name))
-                        .and_then(|(share, q)| {
-                            cx.host
-                                .title_with_cost
-                                .and_then(|render| render(s.statements.position(&q.id)?, share, &cost))
-                        });
+                        .and_then(|(share, q)| cost_title(cx, q, share, &cost));
                     let direct = matches!(
                         f_facts.refine_role,
                         Some(
@@ -219,7 +244,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     out
 }
 
-pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
+pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W: ExaminedWait, Tb: RefineTable>(
     policy: Policy,
     cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &mut [F],

@@ -13,7 +13,7 @@ fn timeline(
     named: bool,
     access: culprit_model::engine_access::EngineAccess,
 ) -> Option<String> {
-    with_profile(s, access.profile(), Some(access), None, None, |cx| {
+    with_profile(s, access.profile(), Some(access), None, crate::engines::builtin_analysis_policies(), None, |cx| {
         culprit_checks::refine::queries::timeline(cx, source, named)
     })
 }
