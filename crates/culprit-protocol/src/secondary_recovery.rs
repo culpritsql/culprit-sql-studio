@@ -1,6 +1,6 @@
 //! A recovery sample belongs to an observed read-only request on a qualified local member.
 //! Engines validate the pair of native endpoints before exposing the verified window.
-use crate::source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, SnapshotQuestion, SnapshotRows};
+use crate::source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
 use crate::{DiagnosticEvidenceRef, NativeReadContext};
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result,
@@ -16,7 +16,7 @@ impl<Native> QuestionDefinition<crate::DatasetFields<Native>> {
             policy: ReadPolicy {
                 order: 4,
                 authority: ReadAuthority::ReadableSecondary,
-                source: None,
+                source: ReadSource::Fixed(crate::READABLE_SECONDARY_RECOVERY_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| culprit_model::message!("view.secondary_recovery.question")),
             },

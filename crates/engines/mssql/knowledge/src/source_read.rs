@@ -1,6 +1,8 @@
 //! SQL Server source-question declaration and shared worker authority.
 use culprit_model::{i18n::Message, message};
-use culprit_protocol::source_read::{ReadAuthority, ReadPolicy, SharedReadAuthority, SnapshotQuestion, SnapshotRows};
+use culprit_protocol::source_read::{
+    ReadAuthority, ReadPolicy, ReadSource, SharedReadAuthority, SnapshotQuestion, SnapshotRows,
+};
 pub mod current_work;
 pub mod execution_profile;
 pub mod logical;
@@ -38,7 +40,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
             policy: ReadPolicy {
                 order: 0,
                 authority: ReadAuthority::Logical,
-                source: None,
+                source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: None,
             },
@@ -49,7 +51,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
             policy: ReadPolicy {
                 order: 1,
                 authority: ReadAuthority::Logical,
-                source: None,
+                source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: None,
             },
@@ -60,7 +62,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
             policy: ReadPolicy {
                 order: 2,
                 authority: ReadAuthority::Local,
-                source: None,
+                source: ReadSource::Collection,
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.tempdb_question.question")),
             },
@@ -71,7 +73,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
             policy: ReadPolicy {
                 order: 5,
                 authority: ReadAuthority::LocalOrShared,
-                source: Some(WORKER_QUEUE_SOURCE),
+                source: ReadSource::Selected(WORKER_QUEUE_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.worker_starvation.question")),
             },
@@ -82,7 +84,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
             policy: ReadPolicy {
                 order: 6,
                 authority: ReadAuthority::Local,
-                source: None,
+                source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: Some(|| message!("view.relational_input_question.question")),
             },
@@ -93,7 +95,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
             policy: ReadPolicy {
                 order: 7,
                 authority: ReadAuthority::Local,
-                source: None,
+                source: ReadSource::Fixed(crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.execution_profile.question")),
             },
@@ -104,7 +106,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
             policy: ReadPolicy {
                 order: 8,
                 authority: ReadAuthority::Local,
-                source: None,
+                source: ReadSource::Collection,
                 needs_live_episode: true,
                 prompt: None,
             },
@@ -226,7 +228,7 @@ mod tests {
         let worker = definition(MssqlQuestion::WorkerStarvation);
         assert!(matches!(worker.policy.authority, ReadAuthority::LocalOrShared));
         assert!(matches!(worker.dataset, QuestionDataset::Native(MssqlDataset::WorkerStarvation)));
-        assert_eq!(worker.policy.source, Some(WORKER_QUEUE_SOURCE));
+        assert_eq!(worker.policy.source, ReadSource::Selected(WORKER_QUEUE_SOURCE));
         assert!(worker.policy.needs_live_episode);
         assert_eq!(worker.rows, SnapshotRows::Restricted);
 

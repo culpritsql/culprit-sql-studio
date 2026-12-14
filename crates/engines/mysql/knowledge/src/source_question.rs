@@ -3,7 +3,7 @@ use crate::metadata_locks::queue::{MetadataQueueCandidate, valid_projection};
 use culprit_model::{ActivityKey, NativeIdentity, SourceState, i18n::Message};
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::blocking::queue::MetadataQueueEvidence;
-use culprit_protocol::source_read::{ReadAuthority, ReadPolicy};
+use culprit_protocol::source_read::{ReadAuthority, ReadPolicy, ReadSource};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS, NativeReadContext, NativeRecordIdentity,
     TelemetryStream,
@@ -29,7 +29,7 @@ impl MysqlQuestion {
             Self::MetadataLockContext => ReadPolicy {
                 order: 9,
                 authority: ReadAuthority::Local,
-                source: Some(MYSQL_METADATA_LOCK_CONTEXT_SOURCE),
+                source: ReadSource::Selected(MYSQL_METADATA_LOCK_CONTEXT_SOURCE),
                 needs_live_episode: true,
                 prompt: None,
             },

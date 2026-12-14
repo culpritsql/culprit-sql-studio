@@ -2,22 +2,42 @@
 use super::ReadAuthority;
 use culprit_model::i18n::Message;
 
+/// How a recipe selects its input and which names its response must preserve.
+/// A collection can have one fixed source without a source-specific recipe.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ReadSource {
+    Collection,
+    Fixed(&'static str),
+    Selected(&'static str),
+}
+
+impl ReadSource {
+    pub const fn selector(self) -> Option<&'static str> {
+        match self {
+            Self::Selected(source) => Some(source),
+            Self::Fixed(_) | Self::Collection => None,
+        }
+    }
+
+    /// Empty and provisional responses must name the same sources as populated ones.
+    pub(crate) fn accepts<'a>(self, mut names: impl Iterator<Item = &'a str>) -> bool {
+        match self {
+            Self::Collection => true,
+            Self::Fixed(expected) | Self::Selected(expected) => {
+                names.next() == Some(expected) && names.next().is_none()
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct ReadPolicy {
     /// Stable observation order on disk. A native preference can change admission order only.
     pub order: usize,
     pub authority: ReadAuthority,
-    pub source: Option<&'static str>,
+    pub source: ReadSource,
     pub needs_live_episode: bool,
     pub prompt: Option<fn() -> Message>,
-}
-
-impl ReadPolicy {
-    /// A named read is bound to exactly one source, even if its owner returned no rows.
-    /// A general collection can have several sources. Its header still proves their valid shape.
-    pub(crate) fn accepts_sources<'a>(self, mut names: impl Iterator<Item = &'a str>) -> bool {
-        self.source.is_none_or(|selected| names.next() == Some(selected) && names.next().is_none())
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -35,13 +55,13 @@ pub struct SnapshotQuestion<Dataset> {
 }
 
 impl<Dataset: Copy> SnapshotQuestion<Dataset> {
-    /// A named selector is part of the proof even if the bounded read returned no records.
+    /// Validate the name before freezing even a zero-row result.
     pub fn single_source(
         self,
         context: &crate::NativeReadContext,
         coverage: culprit_model::StateSourceCoverage,
     ) -> culprit_model::Result<crate::StateSnapshotDescription<Dataset>> {
-        if !self.policy.accepts_sources(std::iter::once(coverage.source.as_str())) {
+        if !self.policy.source.accepts(std::iter::once(coverage.source.as_str())) {
             return Err(crate::invalid_page());
         }
         crate::StateSnapshotDescription::single_source(self.dataset, context, coverage)
