@@ -83,6 +83,14 @@ impl<Row: StorageEvidence> StorageRead<Row> {
         is_valid(&self.target, &self.context, &self.sources, points, self.read_complete)
     }
 
+    pub fn source_outcomes(&self) -> Result<Vec<culprit_model::SourceOutcome>> {
+        super::report::source_outcomes(
+            &self.sources,
+            self.observations.iter().map(|row| row.sample_identity().source.as_str()),
+            self.read_complete,
+        )
+    }
+
     /// Native file rows count towards the census and never become a second allocation.
     pub fn projected_spaces(&self) -> impl Iterator<Item = (super::ProjectedSpace, &str)> {
         let database = self.target.database();

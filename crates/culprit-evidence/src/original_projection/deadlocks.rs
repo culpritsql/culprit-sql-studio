@@ -1,7 +1,7 @@
 //! A retained graph is an observed event. Counts require both guaranteed native retention and a complete archive read.
 use super::invalid;
 use culprit_model::{
-    MeasurementScope, ResolvedEngine, Result,
+    MeasurementScope, ResolvedEngine, Result, SourceId, SourceOutcome, SourceState,
     deadlock::{Deadlock, DeadlockReport},
     locate_error,
 };
@@ -36,6 +36,17 @@ impl<'a> History<'a> {
             return Err(locate_error!(invalid()));
         }
         event.graph(self.source, self.scope, self.owner)
+    }
+
+    /// A missing event body qualifies the read, independently of native retention.
+    /// The report's recent_only flag also records a limited native history.
+    pub fn source_outcome(report: Option<&DeadlockReport>, read_complete: bool) -> Result<SourceOutcome> {
+        let state = match report {
+            None => SourceState::Unavailable,
+            Some(history) if history.deadlocks.is_empty() => SourceState::Empty,
+            Some(_) => SourceState::Collected,
+        };
+        Ok(state.recorded_outcome(SourceId::parse(culprit_model::coverage::sources::DEADLOCKS)?, read_complete))
     }
 
     pub fn report<'e>(
