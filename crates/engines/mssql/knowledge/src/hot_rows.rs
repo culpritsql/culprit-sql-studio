@@ -21,7 +21,7 @@ use culprit_model::{
 };
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = kit::declaration(
+    kit::declaration(
         CheckId::parse("hot-rows").expect("declared check ID"),
         Category::Indexes,
         &[Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
@@ -29,8 +29,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             title: culprit_model::t!("check.hot_rows.info.title"),
             description: culprit_model::t!("check.hot_rows.info.description"),
         },
-    );
-    declaration
+    )
 });
 
 #[derive(Clone, EngineOwners)]

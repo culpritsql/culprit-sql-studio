@@ -144,7 +144,7 @@ enum TailSource {
 type CompilationParameters<'a> = dyn Fn(usize) -> Result<Option<String>> + Send + Sync + 'a;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(
+    CheckDecl::new(
         CheckId::parse("parameter-sensitive").expect("declared check ID"),
         Category::Queries,
         &[Requirement::Query(QueryMeasure::ParameterSpread)],
@@ -152,8 +152,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             title: culprit_model::t!("check.parameter_sensitive.info.title"),
             description: culprit_model::t!("check.parameter_sensitive.info.description"),
         },
-    );
-    declaration
+    )
 });
 
 pub struct ParameterSensitiveDiagnosis<'a> {
