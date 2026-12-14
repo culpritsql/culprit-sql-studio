@@ -16,6 +16,19 @@ mod continuation;
 mod fixture;
 use fixture::*;
 
+pub(super) fn result_context() -> culprit_protocol::NativeReadContext {
+    trial().answer.result_context
+}
+
+#[test]
+fn selecting_the_whole_metadata_collection_still_requires_its_native_source() {
+    super::single_source::assert_collection_source(
+        SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
+        &result_context(),
+        culprit_postgres_knowledge::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE,
+    );
+}
+
 #[test]
 fn the_single_transaction_metadata_receipt_keeps_its_source_ordinal_and_nullable_slots() {
     let answer = trial().answer;
