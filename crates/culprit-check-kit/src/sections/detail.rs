@@ -31,7 +31,7 @@ impl<'a> DetailSection<'a> {
         self
     }
 
-    pub fn saved_title(&self) -> Option<&LocalizedText> {
+    pub fn saved_title(&self) -> Option<&'a LocalizedText> {
         self.sources.saved.map(|header| &header.title)
     }
 
