@@ -4,22 +4,24 @@ use super::{
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::operational_reports::SingleSource;
+use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
-    ActivityObservation, CollectionDescription, ExecutionGrantObservation, ExportedRecord, PageWaitObservation,
-    SourceObservation, TaskSpaceObservation,
+    ActivityObservation, CollectionDescription, ExportedRecord, PageWaitObservation, SourceObservation,
+    TaskSpaceObservation,
 };
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::locate_error;
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
+use culprit_mssql::request_work::memory::receipts::RecordedGrant;
+use culprit_mssql::request_work::participant::RequestParticipant;
 use culprit_mssql::request_work::{compiler::report as compiler, memory, page_waits::report::incident};
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
-use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
+use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
 pub(super) mod agent_steps;
-pub(super) mod participants;
 
 pub fn request_memory(
     original: &dyn OriginalProjection<NativeProjection>,
@@ -27,34 +29,45 @@ pub fn request_memory(
     owner: ResolvedEngine,
     roster: &Roster,
 ) -> Result<Explanation> {
-    let report = SingleSource::original(original, owner, roster)?.request_memory()?;
+    let description = original.source();
+    let coverage = SingleSource::coverage(description)?;
+    let entries = CapturedRows::<crate::Observation>::verified_receipts(original)
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let access = SingleSource::admit_original(original, owner, roster)?;
+    let context = crate::telemetry::request_memory_acquisition_context(description)
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let point = operational_point(original, position)?;
-    bind_grants(original, memory::incident::reservations(report, &point.key, grant_rows(original)?)?)
+    memory::incident::reservations(
+        &point.key,
+        &context,
+        coverage,
+        original.is_read_complete(),
+        &grant_rows(&entries)?,
+        access,
+    )
+    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
 }
 
-pub(super) fn grant_rows(
-    original: &dyn OriginalProjection<NativeProjection>,
-) -> Result<Vec<(usize, &ExecutionGrantObservation)>> {
-    original
-        .records()
+/// Keep each observation with its authenticated ordinal, including sparse data.
+pub(super) fn grant_rows<'a>(
+    entries: &'a [(DiagnosticEvidenceRef, &crate::Observation)],
+) -> Result<Vec<RecordedGrant<'a, ActivityObservation>>> {
+    entries
         .iter()
-        .enumerate()
-        .map(|(index, record)| {
-            let point = record.row().record.operational().ok_or_else(|| locate_error!(invalid()))?;
-            Ok((index, point.body.execution_grant().ok_or_else(|| locate_error!(invalid()))?))
-        })
+        .map(|(receipt, row)| Ok((receipt, row.body.execution_grant().ok_or_else(|| locate_error!(invalid()))?)))
         .collect()
 }
 
-pub(super) fn bind_grants(
+fn bind_participants(
+    incident: IncidentExplanation<RequestParticipant<'_, ActivityObservation>>,
     original: &dyn OriginalProjection<NativeProjection>,
-    incident: memory::incident::ReservationIncident<'_, ActivityObservation>,
+    position: usize,
 ) -> Result<Explanation> {
-    let mut explanation =
-        incident.try_map_queries(|(index, participant)| participants::bind_request(original, index, participant))?;
-    deduplicate(&mut explanation.candidates)?;
-    deduplicate(&mut explanation.culprits)?;
-    Ok(explanation)
+    let reference = culprit_evidence::original_projection::references::reference_at(original, position)?;
+    let mut resolved: Explanation = incident.try_map_queries(|participant| participant.bind(&reference))?;
+    deduplicate(&mut resolved.candidates)?;
+    deduplicate(&mut resolved.culprits)?;
+    Ok(resolved)
 }
 
 pub fn compilation(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
@@ -99,7 +112,7 @@ pub fn writers(
         return Err(locate_error!(invalid()));
     };
     let explanation = incident::writers(focus, &context, observation, &outcome, owner)?;
-    participants::bind(explanation, original, position)
+    bind_participants(explanation, original, position)
 }
 
 pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
@@ -121,7 +134,7 @@ pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: us
         return Err(locate_error!(invalid()));
     };
     let explanation = incident::holders(focus, &context, observation, &outcome)?;
-    participants::bind(explanation, original, position)
+    bind_participants(explanation, original, position)
 }
 
 /// The source owner selects a family. Bind only the locator carried by that family's native row.
@@ -163,7 +176,7 @@ impl IncidentSample<'_> {
             Self::TaskSpace(task) => {
                 let report = task_space_report(original, access)?;
                 let incident = task.retained_incident(report)?;
-                participants::bind(incident, original, position)
+                bind_participants(incident, original, position)
             }
             Self::MemoryFailure(failure) => {
                 let report = crate::retained_synthesis::collected_resources::memory_failures_from_original(original)?;

@@ -1,19 +1,16 @@
 //! SQL Server history and retained task-space context, derived from the same qualified answer.
+use super::selection::Task;
 use super::{TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism};
-use crate::request_work::{
-    participant::RequestParticipant,
-    task_space::{
-        TaskSpaceObservation,
-        report::{TaskAllocationActivity, TaskSpaceReport, TaskSpaceRequest},
-    },
-};
+use crate::request_work::task_space::report::{TaskAllocationActivity, TaskSpaceReport};
 use culprit_model::SourceState;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
+use culprit_protocol::activity::{ActivityLock, NativeSessionDetails, RequestPoint};
 use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
+use culprit_protocol::derived_diagnosis::{CachedStatementEvidence, DerivedIncidentQuery};
 
 const MAX_RETAINED_TASK_EXPLANATIONS: usize = 8;
 
@@ -57,16 +54,21 @@ impl TemporaryResourceAnswer {
 
     /// Each selected point is an independently authenticated row from this answer.
     /// A sparse read may omit a candidate, but cannot supply an unchecked request.
-    pub fn retained_explanation<'a, R: TaskSpaceRequest + 'a>(
+    pub fn retained_explanation<N: NativeSessionDetails + Clone, L: ActivityLock, Cached: CachedStatementEvidence>(
         &self,
         report: TaskSpaceReport,
-        tasks: impl IntoIterator<Item = (usize, &'a TaskSpaceObservation<R>)>,
-    ) -> Result<IncidentExplanation<(usize, RequestParticipant<'a, R>)>> {
+        tasks: &[Task<'_, RequestPoint<N, L>>],
+    ) -> Result<IncidentExplanation<DerivedIncidentQuery<N, Cached>>> {
         let mut answer = IncidentExplanation::default();
-        for (index, task) in tasks {
+        for &(receipt, task) in tasks {
+            if !self.checked_task_contexts.contains(receipt)
+                || super::super::operational::native_key(receipt, super::TASK_SPACE.id) != Some(task.key()?.as_str())
+            {
+                return Err(DeliveryProblem::Integrity.error());
+            }
             let (_, request) = task.reported_task(&report)?;
             let request = request.ok_or_else(|| DeliveryProblem::Integrity.error())?;
-            answer.candidates.push((index, request));
+            answer.candidates.push(request.bind(receipt)?);
         }
         let mut mechanisms = Vec::new();
         let mut actions = Vec::new();

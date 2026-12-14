@@ -13,7 +13,7 @@ use culprit_model::{ObservationBounds, Result, locate_error};
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 
-type Task<'a, R> = (&'a DiagnosticEvidenceRef, &'a TaskSpaceObservation<R>);
+pub(super) type Task<'a, R> = (&'a DiagnosticEvidenceRef, &'a TaskSpaceObservation<R>);
 
 pub(super) fn checked_contexts<'a, R: TaskSpaceRequest>(
     result: &DiagnosticCaptureRef,
