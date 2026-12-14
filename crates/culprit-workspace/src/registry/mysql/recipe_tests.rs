@@ -6,7 +6,10 @@ use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{EngineId, error::ErrorCode};
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_mysql_knowledge::{capture_dataset::MysqlCaptureDataset as MysqlDataset, source_question::MysqlQuestion};
+use culprit_mysql_knowledge::{
+    capture_dataset::MysqlCaptureDataset as MysqlDataset,
+    source_question::{MetadataLockSelection, MysqlQuestion},
+};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::{RecipeSubject, recipe_catalog_is_valid};
@@ -114,6 +117,24 @@ async fn every_static_declaration_selects_one_real_native_constructor_without_op
         assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(source.query_count(), 0);
+    }
+}
+
+#[test]
+fn the_native_reader_only_accepts_the_request_selected_by_its_registered_recipe() {
+    let recipes = declarations();
+    let declarations = declared_reads();
+    for recipe in &recipes {
+        let request = request(recipe);
+        for read in &declarations {
+            assert_eq!(
+                read.kind.capture_selection(&request).is_ok(),
+                read.id == recipe.id,
+                "reader {} for request {}",
+                read.id,
+                recipe.id,
+            );
+        }
     }
 }
 

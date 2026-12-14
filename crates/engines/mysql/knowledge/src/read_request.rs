@@ -21,6 +21,7 @@ pub enum ReadKind {
 }
 
 mod catalog;
+mod selection;
 
 impl ReadKind {
     pub fn accepts_subject(self, subject: &culprit_protocol::CollectionSubject) -> bool {

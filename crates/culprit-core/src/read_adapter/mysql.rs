@@ -6,17 +6,17 @@ use crate::{
     Observation,
     facts::{EngineFact, MysqlFact},
     telemetry::{
-        ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ObjectDefinitionFact,
-        ObjectDefinitionRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-        bind_event_acquisition, bind_mariadb_thread_group, check_mysql_event_wire_size,
+        ActivityRequestFocus, CollectionDescription, CollectionRequest, ObjectDefinitionFact, ObjectDefinitionRecord,
+        SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, bind_event_acquisition,
+        bind_mariadb_thread_group, check_mysql_event_wire_size,
     },
 };
 use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mysql_knowledge::{
-    blocking_capture::{BlockingCapture, BlockingDetail},
+    blocking_capture::BlockingCapture,
     frozen_capture::{FrozenCapture, instance::InstanceHeader},
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotRow},
-    read_request::{BlockingRequest, CaptureSelection, ReadDeclaration, ReadKind},
+    read_request::{CaptureSelection, ReadDeclaration, ReadKind},
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::DiscoveredInstance,
 };
@@ -46,92 +46,8 @@ pub fn prepare_mysql_capture(
         })?;
     let mut request = request.clone();
     request.budget = declaration.capture_budget(&request.budget)?;
-    let selection = mysql_capture_selection(&request, declaration.kind)?;
+    let selection = declaration.kind.capture_selection(&request)?;
     Ok((selection, request))
-}
-
-fn mysql_capture_selection(request: &CollectionRequest, kind: ReadKind) -> Result<CaptureSelection> {
-    use culprit_protocol::CollectionSubject;
-    let invalid = || CollectionStop::InvalidPage.error();
-    Ok(match kind {
-        ReadKind::Activity => {
-            if request.selection != CollectionSelection::plain_activity() {
-                return Err(invalid());
-            }
-            CaptureSelection::Activity
-        }
-        ReadKind::DeadlockHistory => {
-            let CollectionSelection::DeadlockHistory { from, until } = &request.selection else {
-                return Err(invalid());
-            };
-            CaptureSelection::DeadlockHistory { from: from.clone(), until: until.clone() }
-        }
-        ReadKind::Blocking | ReadKind::MetadataLocks => {
-            let detail = match kind {
-                ReadKind::MetadataLocks => BlockingDetail::MetadataLocks,
-                _ => BlockingDetail::Blocking,
-            };
-            let focus = mysql_blocking_request(request, detail)?;
-            CaptureSelection::Blocking(Box::new(focus))
-        }
-        ReadKind::CurrentRequestWork => CaptureSelection::CurrentRequestWork(Box::new(mysql_work_request(request)?)),
-        ReadKind::RuntimeDistributions => CaptureSelection::RuntimeDistributions,
-        ReadKind::Jobs => CaptureSelection::Jobs,
-        ReadKind::Snapshot(kind) => {
-            if request.selection != CollectionSelection::plain_snapshot(kind.dataset()) {
-                return Err(culprit_read::invalid_source());
-            }
-            CaptureSelection::Paged(kind)
-        }
-        ReadKind::Instance(read) => {
-            let dataset = read.dataset();
-            let resource = match &request.subject {
-                CollectionSubject::Shared { resource }
-                    if request.selection == CollectionSelection::plain_snapshot(dataset) =>
-                {
-                    resource.clone()
-                }
-                _ => return Err(invalid()),
-            };
-            CaptureSelection::Instance { identity: resource, read }
-        }
-    })
-}
-
-fn mysql_blocking_request(request: &CollectionRequest, detail: BlockingDetail) -> Result<BlockingRequest> {
-    use crate::telemetry::{SourceReadExecutionScope, SourceReadQuestion};
-    use culprit_mysql_knowledge::source_question::MysqlQuestion;
-    let invalid = || CollectionStop::InvalidPage.error();
-    let (focus, execution) = match (&request.selection, detail) {
-        (CollectionSelection::Activity { focus: Some(focus) }, BlockingDetail::Blocking) => (focus.as_ref(), None),
-        (CollectionSelection::SourceRead { focus, execution }, BlockingDetail::MetadataLocks)
-            if focus.question == SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext) =>
-        {
-            match execution.as_ref() {
-                SourceReadExecutionScope::Local(execution) => {
-                    (focus.metadata_lock_request().ok_or_else(invalid)?, Some(execution.clone()))
-                }
-                _ => return Err(invalid()),
-            }
-        }
-        _ => return Err(invalid()),
-    };
-    if !focus.is_blocking_focus() {
-        return Err(invalid());
-    }
-    BlockingRequest::from_origin(&focus.source, focus.request_origin(), execution)
-}
-
-fn mysql_work_request(request: &CollectionRequest) -> Result<culprit_protocol::request_work::NativeRequestOrigin> {
-    use crate::telemetry::CurrentRequestWorkProfile;
-    let focus = request
-        .selection
-        .database_request_focus(SnapshotDataset::CurrentRequestWork)
-        .ok_or_else(|| CollectionStop::InvalidPage.error())?;
-    if !CurrentRequestWorkProfile::MysqlStatementEvent.accepts_focus(focus) {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    Ok(focus.request_origin().into_owned())
 }
 
 fn mysql_read_selector(kind: ReadKind) -> crate::telemetry::RecipeSelector {
@@ -190,10 +106,7 @@ pub fn prepare_mysql_profile(
     }
     // The guard checks the complete request, including the registered selector, before native work.
     let guard = admission.open_guard(request)?;
-    if !declaration.kind.accepts_subject(&request.subject) {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    let selection = mysql_capture_selection(request, declaration.kind)?;
+    let selection = declaration.kind.capture_selection(request)?;
     Ok((selection, guard, policy.clone()))
 }
 
@@ -368,13 +281,8 @@ pub fn bind_mysql_current_request(
 
 fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
     use crate::telemetry::MetadataLockContextDescription;
-    let (focus, metadata_focus) = match (&request.selection, read.detail) {
-        (CollectionSelection::Activity { focus: Some(focus) }, BlockingDetail::Blocking) => (focus.as_ref(), None),
-        (CollectionSelection::SourceRead { focus, .. }, BlockingDetail::MetadataLocks) => {
-            (focus.metadata_lock_request().ok_or_else(culprit_read::invalid_source)?, Some(focus))
-        }
-        _ => return Err(CollectionStop::SourceChanged.error()),
-    };
+    let selected = read.detail.selection(&request.selection).ok_or_else(|| CollectionStop::SourceChanged.error())?;
+    let focus = selected.focus;
     let result = read.receipt(focus.clone());
     let culprit_protocol::activity::ActivityFrame { context, snapshot, rows } = read.frame;
     if request.budget.max_snapshot_rows != read.closure.max_participants
@@ -382,9 +290,9 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
     {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let observation = match metadata_focus {
+    let observation = match selected.metadata {
         None => SourceObservation::focused_blocking(snapshot, Box::new(result), None),
-        Some(focus) => crate::facts::mysql::metadata_lock_context_observation(
+        Some((focus, _)) => crate::facts::mysql::metadata_lock_context_observation(
             snapshot,
             focus.key()?,
             Box::new(context.clone()),

@@ -1907,21 +1907,30 @@ def catalog_method(source, owner, method):
 def installed_selection_catalog(root, engine, rust, host):
     """Only credit a Knowledge mapping reached by the installed selector and its admission path."""
     module = root / "crates/engines" / engine / "knowledge/src/read_request"
-    if not module.with_suffix(".rs").is_file() or not (module / "catalog.rs").is_file():
-        return ""
+    if not all(path.is_file() for path in (module.with_suffix(".rs"), module / "catalog.rs", module / "selection.rs")):
+        return "", ""
     parent = mask_tokens(rust.read(module.with_suffix(".rs")).code, literals=True)
-    if not re.search(r"\bmod catalog\s*;", parent):
-        return ""
+    if not all(re.search(rf"\bmod {name}\s*;", parent) for name in ("catalog", "selection")):
+        return "", ""
     catalog = mask_tokens(rust.read(module / "catalog.rs").code, literals=True)
+    selection = mask_tokens(rust.read(module / "selection.rs").code, literals=True)
+    admission = catalog_method(selection, "ReadKind", "capture_selection")
     prepare = rust_function_body(host, f"prepare_{engine}_capture")
     selector = f"{engine}_read_selector"
     if not all((
         re.search(rf"\b{selector}\(declaration.kind\)\.matches\(request\)", prepare),
         re.search(r"\bselector:\s*bind\(self\.kind\),", catalog_method(catalog, "ReadDeclaration", "descriptor")),
         re.search(rf"\.descriptor\({selector},", host),
+        re.search(r"\blet (\w+)\s*=\s*declaration\.kind\.capture_selection\(&request\)\?;\s*"
+                  r"Ok\(\(\1,\s*request\)\)", prepare),
+        re.search(r"\bif !self\.accepts_subject\(&request\.subject\)\s*\|\|\s*"
+                  r"self\.collection\(\)\s*!=\s*request\.selection\.collection\(\)\s*\{\s*return Err\(", admission),
+        re.search(r"\blet (\w+)\s*=\s*&request\.selection;\s*match \(self,\s*\1\)", admission),
+        re.search(r"\((\w+),\s*CollectionSelection::Snapshot\s*\{\s*input:\s*None,\s*\.\.\s*\}\)\s*"
+                  r"=>\s*\1\.plain_snapshot\(&request\.subject\)", admission),
     )):
-        return ""
-    return catalog
+        return "", ""
+    return catalog, catalog_method(selection, "ReadKind", "plain_snapshot")
 
 
 def uses_native_collection(engine, host, catalog, variant, projection):
@@ -1934,15 +1943,14 @@ def uses_native_collection(engine, host, catalog, variant, projection):
     )
 
 
-def installed_instance_datasets(engine, host, provider, catalog):
+def installed_instance_datasets(engine, host, provider, catalog, prepare):
     """Trace one registered instance read through its selector, host acceptance and native driver."""
-    prepare = rust_function_body(host, f"{engine}_capture_selection")
     discovery = rust_function_body(host, f"bind_{engine}_instance")
     if not all((
         uses_native_collection(engine, host, catalog, "Instance", r"\.dataset\(\)"),
-        re.search(r"\bReadKind::Instance\(read\)\s*=>\s*\{\s*let dataset = read\.dataset\(\);", prepare),
-        re.search(r"\brequest\.selection\s*==\s*CollectionSelection::plain_snapshot\(dataset\)", prepare),
-        re.search(r"\bCaptureSelection::Instance\s*\{\s*identity:\s*resource,\s*read\s*\}", prepare),
+        re.search(r"\bSelf::Instance\(read\)\s*=>\s*\{\s*let CollectionSubject::Shared\s*\{\s*resource\s*\}"
+                  r"\s*=\s*subject else\s*\{\s*return Err\(invalid\(\)\)\s*\};\s*"
+                  r"Ok\(CaptureSelection::Instance\s*\{\s*identity:\s*resource\.clone\(\),\s*read\s*\}\)", prepare),
         re.search(r"\bTelemetryCollection::Snapshot\(read\.dataset\(\)\)", discovery),
         re.search(r"\bCaptureSelection::Instance\s*\{\s*identity,\s*read\s*\}\s*=>\s*"
                   r"instance::source\(connector,\s*identity,\s*read,\s*budget\)", provider),
@@ -1954,14 +1962,11 @@ def installed_instance_datasets(engine, host, provider, catalog):
     ) if read in handlers}
 
 
-def installed_page_datasets(root, engine, rust, host, provider, catalog):
+def installed_page_datasets(root, engine, rust, host, provider, catalog, prepare):
     """Credit only the snapshot kind selected, executed and validated on the same installed path."""
-    prepare = rust_function_body(host, f"{engine}_capture_selection")
     if not all((
         uses_native_collection(engine, host, catalog, "Snapshot", r"\.dataset\(\)"),
-        re.search(r"\bReadKind::Snapshot\(kind\)\s*=>\s*\{", prepare),
-        re.search(r"\brequest\.selection\s*!=\s*CollectionSelection::plain_snapshot\(kind\.dataset\(\)\)", prepare),
-        re.search(r"\bCaptureSelection::Paged\(kind\)", prepare),
+        re.search(r"\bSelf::Snapshot\((\w+)\)\s*=>\s*Ok\(CaptureSelection::Paged\(\1\)\)", prepare),
         re.search(r"\bCaptureSelection::Paged\(kind\)\s*=>\s*\{\s*return Ok\(\w+::Paged\(paged_native_source\(connector,\s*kind,\s*budget\)\)\)", provider),
         re.search(r"\bread:\s*PagedRead::new\(kind,\s*budget\)", rust_function_body(provider, "paged_native_source")),
         re.search(r"\bPagedSnapshotDescription\s*\{\s*dataset:\s*header\.kind\(\)\.dataset\(\),", host),
@@ -2149,9 +2154,9 @@ def registered_capture_datasets(root, engine, provider_files, rust):
         registrations = registration_table(installed[0][0])
         stream = installed_page_request(root, engine, rust, installed[0][1], host, model_syntax)
         sources.extend(registrations)
-    catalog = installed_selection_catalog(root, engine, rust, host) if typed_route else ""
-    instances = installed_instance_datasets(engine, host, provider, catalog) if catalog else {}
-    pages = installed_page_datasets(root, engine, rust, host, provider, catalog) if catalog else {}
+    catalog, prepare = installed_selection_catalog(root, engine, rust, host) if typed_route else ("", "")
+    instances = installed_instance_datasets(engine, host, provider, catalog, prepare) if prepare else {}
+    pages = installed_page_datasets(root, engine, rust, host, provider, catalog, prepare) if prepare else {}
     native_datasets = dict(re.findall(
         r"(\w+)\s*=>\s*(?:snapshot\(SnapshotDataset|RecipeSelector::Focused\(FocusedRecipeKind)::(\w+)\)", host
     ))

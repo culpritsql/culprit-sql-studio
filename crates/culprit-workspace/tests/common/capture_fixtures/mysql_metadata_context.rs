@@ -30,7 +30,7 @@ use culprit_mysql_knowledge::metadata_locks::{
     MysqlMetadataLockTicket, MysqlMetadataTransactionEvent,
 };
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
-use culprit_mysql_knowledge::source_question::MysqlQuestion;
+use culprit_mysql_knowledge::source_question::{MetadataLockSelection, MysqlQuestion};
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, DiagnosticEvidenceRef, MAX_BLOCKING_LOOKUPS,
     MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
@@ -344,7 +344,7 @@ mod original_statement_controls {
     };
     use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
     use culprit_model::{identity::NativeIdentity, plan::DefinitionPayload};
-    use culprit_mysql_knowledge::source_question::MysqlQuestion;
+    use culprit_mysql_knowledge::source_question::{MetadataLockSelection, MysqlQuestion};
     #[test]
     fn native_lock_signal_uses_its_exact_original_focus_and_receipt_without_a_second_statement_token() {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();

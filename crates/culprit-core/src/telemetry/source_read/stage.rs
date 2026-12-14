@@ -6,6 +6,7 @@ use super::{
 };
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
+use culprit_mysql_knowledge::source_question::MetadataLockSelection;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticCaptureRef,
     source_read::{ReadAnswer, ReadEpisode, ReadFocus, SelectedRead},
