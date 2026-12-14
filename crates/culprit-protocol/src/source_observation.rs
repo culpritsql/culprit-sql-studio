@@ -17,6 +17,7 @@ mod acquisition;
 mod admission;
 mod binding;
 mod capture;
+mod completion;
 mod partition;
 mod publication;
 mod range;
