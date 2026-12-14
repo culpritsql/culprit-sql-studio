@@ -270,12 +270,12 @@ async fn boxed_native_owner_checks_and_dispatch_fit_the_same_eight_query_budget(
         Ok(vec![database]),
         Ok(vec![signalled(true)]),
     ])
-    .with_query_limit(action::budget().unwrap().max_queries);
+    .with_query_limit(crate::execution::action_budget().unwrap().max_queries);
     assert_eq!(
         interrupt_from(&mut reader, "fixture.invalid", 1433, &target, SessionAction::Terminate).await.unwrap(),
         SessionActionOutcome::SignalSent
     );
-    assert_eq!(reader.calls.len(), action::budget().unwrap().max_queries as usize);
+    assert_eq!(reader.calls.len(), crate::execution::action_budget().unwrap().max_queries as usize);
     assert_eq!(reader.closed, 1);
 }
 

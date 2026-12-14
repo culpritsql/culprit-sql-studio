@@ -19,7 +19,7 @@ pub(crate) async fn collect_with_database(
     port: u16,
     qualify_actions: bool,
 ) -> Result<(LiveReading, DatabaseIdentity)> {
-    let options = culprit_mssql_knowledge::activity::reads::held::live::options(qualify_actions);
+    let options = crate::execution::activity_options(qualify_actions);
     let mut reader = crate::activity::open(pool, options, host, port)?;
     collect_native_from(&mut reader, qualify_actions).await
 }
