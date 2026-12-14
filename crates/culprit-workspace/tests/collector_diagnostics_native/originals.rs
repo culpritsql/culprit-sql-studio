@@ -373,10 +373,17 @@ fn an_empty_original_still_requires_the_capture_for_that_source() {
     assert!(DiagnosticOriginalEvidence::new(&source, &parent, &[]).is_err());
 }
 
+fn original_fragments() -> (CollectionDescription, Vec<ExportedRecord>, DiagnosticObservationUpdate) {
+    let (source, rows) = diagnostic_original_evidence(Case::HistoryMultipleFragments);
+    let update = observe(&source, &rows, None, "complete-original-fragments");
+    let capture = &update.checkpoint.episodes[0].first.capture;
+    let exports = rows.into_iter().map(|row| ExportedRecord::new(&source, capture, row).unwrap()).collect();
+    (source, exports, update)
+}
+
 #[test]
 fn different_query_fragments_cannot_share_the_same_original_position() {
-    let (source, rows) = diagnostic_original_evidence(Case::HistoryMultipleFragments);
-    let update = observe(&source, &rows, None, "two-original-fragments");
+    let (source, rows, update) = original_fragments();
     let mut references = update.revisions[0].inputs.clone();
     assert_eq!(references.len(), 2);
     assert_eq!(references[0].batch_id, references[1].batch_id);
@@ -385,7 +392,7 @@ fn different_query_fragments_cannot_share_the_same_original_position() {
     let originals = rows
         .iter()
         .zip(&references)
-        .map(|(record, reference)| DiagnosticOriginalRow { reference, record })
+        .map(|(row, reference)| DiagnosticOriginalRow { reference, record: &row.record })
         .collect::<Vec<_>>();
     let parent = references[0].capture_ref();
     for row in &originals {
@@ -396,13 +403,8 @@ fn different_query_fragments_cannot_share_the_same_original_position() {
 
 #[test]
 fn a_source_group_cannot_omit_an_original_fragment_or_borrow_changed_native_values_under_a_receipt() {
-    let (source, rows) = diagnostic_original_evidence(Case::HistoryMultipleFragments);
-    let update = observe(&source, &rows, None, "complete-original-fragments");
+    let (source, exports, update) = original_fragments();
     let episode = &update.checkpoint.episodes[0];
-    let exports = rows
-        .iter()
-        .map(|row| ExportedRecord::new(&source, &episode.first.capture, row.clone()).unwrap())
-        .collect::<Vec<_>>();
     let originals = exports
         .iter()
         .zip(&update.revisions[0].inputs)
