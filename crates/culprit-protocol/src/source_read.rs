@@ -12,7 +12,7 @@ mod progress;
 pub use progress::{EpisodeQuestion, ReadProgress, StoredReport};
 mod policy;
 mod receipt;
-pub use policy::{QuestionDefinition, ReadPolicy, SnapshotQuestion, SnapshotRows};
+pub use policy::{QuestionDefinition, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
 pub use receipt::SnapshotReceipts;
 mod scope;
 pub use scope::{ReadAuthority, SharedReadAuthority, SourceReadExecutionScope};
@@ -51,7 +51,7 @@ pub trait ReadQuestion: Copy + Eq {
     ) -> Result<SourceReadExecutionScope<Self::SharedAuthority>> {
         let owner = SourceReadExecutionScope::from_context(self, context)?;
         let contract = self.contract();
-        if contract.dataset() != dataset || !contract.policy().accepts_sources(sources) {
+        if contract.dataset() != dataset || !contract.policy().source.accepts(sources) {
             return Err(invalid_page());
         }
         Ok(owner)

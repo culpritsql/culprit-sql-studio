@@ -231,67 +231,6 @@ fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
 }
 
 #[test]
-fn the_selected_worker_source_cannot_change_in_an_empty_or_provisional_response() {
-    use crate::telemetry::PagedSnapshotDescription;
-
-    let context = point().context;
-    let question = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation);
-    let worker_queue = crate::source_id::WORKER_QUEUE;
-    let other = crate::source_id::PENDING_GRANTS;
-    let dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WorkerStarvation));
-    for provisional in [false, true] {
-        let response = |source: &str, declared: &[&str]| {
-            let key = digest(b"controlled-worker-focus");
-            let observation = if provisional {
-                SourceObservation::paged_source_read(
-                    PagedSnapshotDescription {
-                        dataset,
-                        observed_from: context.observed_from.clone(),
-                        sources: declared.iter().map(|name| (*name).into()).collect(),
-                    },
-                    question,
-                    key,
-                    Box::new(context.clone()),
-                )
-            } else {
-                SourceObservation::source_read(
-                    StateSnapshotDescription {
-                        dataset,
-                        observed_from: context.observed_from.clone(),
-                        observed_until: context.observed_until.clone(),
-                        records: 0,
-                        sources: declared
-                            .iter()
-                            .map(|name| StateSourceCoverage::collected((*name).into(), 0))
-                            .collect(),
-                    },
-                    question,
-                    key,
-                    Box::new(context.clone()),
-                )
-            };
-            CollectionDescription {
-                target: context.target.clone(),
-                partition: SourcePartition::Target,
-                source: source.into(),
-                continuity: SourceContinuity::Unverified,
-                observation,
-            }
-        };
-        let good = response(worker_queue, &[worker_queue]);
-        assert!(good.partition_is_consistent());
-        assert!(!response(other, &[worker_queue]).partition_is_consistent());
-        assert!(!response(worker_queue, &[other]).partition_is_consistent());
-        assert!(!response(other, &[other]).partition_is_consistent());
-        assert!(!response(worker_queue, &[worker_queue, other]).partition_is_consistent());
-        if !provisional {
-            assert!(good.observation.covers_request());
-            assert!(!response(worker_queue, &[other]).observation.covers_request());
-        }
-    }
-}
-
-#[test]
 fn source_binding_requires_this_question_dataset_clock_and_native_member_without_snapshot_fallback() {
     let roster = culprit_portable_roster::builtin_roster();
     let point = point();

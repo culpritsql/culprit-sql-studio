@@ -1,7 +1,7 @@
 //! A retained recovery row binds a native endpoint pair to one authenticated request.
 use super::{
-    ActivityRequestFocus, CollectionDescription, ReadableSecondaryRecoveryAnswer, Result, SnapshotCaptureHeader,
-    SnapshotDataset, SourceObservation, SourceReadFocus, SourceReadQuestion, TelemetryRecord,
+    ActivityRequestFocus, CollectionDescription, ReadableSecondaryRecoveryAnswer, Result, SourceObservation,
+    SourceReadFocus, SourceReadQuestion, TelemetryRecord,
 };
 use crate::facts::EngineFact;
 use culprit_model::{
@@ -9,7 +9,7 @@ use culprit_model::{
     replication::NativeReplicationSample,
 };
 use culprit_postgres_knowledge::secondary_recovery::{self as postgres, RecoveryConflictChange};
-use culprit_protocol::{SourcePartition, secondary_recovery::RecoveryWindow};
+use culprit_protocol::secondary_recovery::RecoveryWindow;
 
 pub type PostgresRecoveryEndpoint = postgres::PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>;
 pub type PostgresReadableSecondaryRecoveryPoint =
@@ -49,24 +49,8 @@ impl EngineFact {
 
 impl CollectionDescription {
     pub fn matches_recovery(&self, window: &RecoveryWindow<'_, ActivityRequestFocus>) -> bool {
-        let context = window.context();
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: Some(SnapshotCaptureHeader::SourceRead(header)),
-            scope: Some(_),
-        } = &self.observation
-        else {
-            return false;
-        };
-        self.observation.source_read_question() == Some(SourceReadQuestion::ReadableSecondaryRecovery)
-            && header.execution.as_ref() == context
-            && snapshot.dataset == SnapshotDataset::ReadableSecondaryRecovery
-            && snapshot.records == 1
-            && super::same_time(&snapshot.observed_from, &context.observed_from)
-            && super::same_time(&snapshot.observed_until, &context.observed_until)
-            && self.partition == SourcePartition::Target
-            && self.target == context.target
-            && self.source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE
+        SourceObservation::bound_read_point(self, SourceReadQuestion::ReadableSecondaryRecovery)
+            .is_some_and(|(execution, _)| self.target == execution.target && execution == window.context())
     }
 }
 

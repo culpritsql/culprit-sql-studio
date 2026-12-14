@@ -94,7 +94,7 @@ where
 
     pub(super) fn matches_read_source(&self, source: &impl super::CollectionSource) -> bool {
         self.source_read_question()
-            .is_some_and(|question| question.policy().accepts_sources(std::iter::once(source.source_name())))
+            .is_some_and(|question| question.policy().source.accepts(std::iter::once(source.source_name())))
     }
 }
 
