@@ -835,6 +835,61 @@ async fn missing_payloads_do_not_let_cached_and_retained_statements_exchange_sou
 }
 
 #[tokio::test]
+async fn an_unsupported_companion_statement_still_has_to_belong_to_its_original_capture() {
+    let (source, rows) = case(2);
+    let roster = crate::fixture_admission::fixture_roster();
+    let fixture = Fixture::new(source.clone(), rows.clone()).await;
+    let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
+    let replay =
+        |row: &TelemetryRecord| collected_resources::explain_cached_plan_original_in(&source, definition(row), roster);
+    let original = &rows[0];
+    let entry = replay(original).unwrap();
+    assert!(entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::UnsupportedDefinition));
+    assert!(ExportedRecord::new(&source, capture.capture(), original.clone()).is_ok());
+    original.validate_retained_native_row(&source).unwrap();
+
+    let mut foreign = original.clone();
+    replace_fact(&mut foreign, |fact| {
+        let ObjectDefinitionFact::Statement(statement) = fact else { panic!() };
+        statement.identity.query_id.push_str("-other");
+    });
+    assert!(definition(&foreign).is_valid(), "authentic wrapper and version");
+    assert!(ExportedRecord::new(&source, capture.capture(), foreign.clone()).is_err());
+    assert!(foreign.validate_retained_native_row(&source).is_err());
+    assert!(replay(&foreign).is_err(), "unsupported is not an authenticated foreign statement");
+}
+
+#[tokio::test]
+async fn generic_retained_plans_cannot_claim_the_cached_statement_dataset_even_with_matching_ids() {
+    let (source, rows) = case(0);
+    let roster = crate::fixture_admission::fixture_roster();
+    let fixture = Fixture::new(source.clone(), rows.clone()).await;
+    let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
+    let replay =
+        |row: &TelemetryRecord| collected_resources::explain_cached_plan_original_in(&source, definition(row), roster);
+    let export = |row: &TelemetryRecord| ExportedRecord::new(&source, capture.capture(), row.clone());
+    let original = &rows[0];
+    assert!(replay(original).is_ok());
+    export(original).unwrap();
+    original.validate_retained_native_row(&source).unwrap();
+
+    let (_, generic) = case(3);
+    let ObjectDefinitionFact::RetainedPlan(mut retained) = definition(&generic[1]).fact.clone() else { panic!() };
+    let plan = &mut retained.definition;
+    plan.id = plan.identity.definition_id(&source).unwrap();
+    plan.query_definition_id = Some(plan.identity.query.definition_id(&source).unwrap());
+    retained.counters.identity.id = plan.id.clone();
+    plan.require_source(&source).unwrap();
+    let foreign = TelemetryRecord::ObjectDefinition(
+        ObjectDefinitionRecord::new(definition(original).source.clone(), ObjectDefinitionFact::RetainedPlan(retained))
+            .unwrap(),
+    );
+    let refused =
+        (export(&foreign).is_err(), foreign.validate_retained_native_row(&source).is_err(), replay(&foreign).is_err());
+    assert_eq!(refused, (true, true, true), "a matching native identity cannot change the producer's dataset");
+}
+
+#[tokio::test]
 async fn a_retained_plan_cannot_claim_another_querys_definition_at_export_or_replay() {
     let (source, rows) = case(2);
     let roster = crate::fixture_admission::fixture_roster();
