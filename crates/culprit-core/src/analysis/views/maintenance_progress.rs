@@ -1,6 +1,6 @@
 //! A native maintenance point retains its actor and phase, without becoming completion or lock-owner history.
 
-use crate::{MaintenanceProgressEntry, MaintenanceProgressReport, telemetry::*};
+use crate::{MaintenanceProgressReport, telemetry::*};
 use culprit_model::{Error, Result, locate_error, t};
 
 use culprit_model::StateSourceCoverage;
