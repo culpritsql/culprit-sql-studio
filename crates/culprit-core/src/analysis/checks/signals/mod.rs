@@ -11,7 +11,7 @@ pub(crate) use crate::analysis::support::log_lock_waits;
 pub(crate) use culprit_model::Severity;
 #[cfg(test)]
 pub(crate) use culprit_model::engine_access::EngineAccess;
-pub(crate) use culprit_model::finding::CheckInfo;
+
 #[cfg(test)]
 pub(crate) use culprit_model::{FileKind, resources::FileIo};
 

@@ -6,14 +6,9 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::planning_time::PlanningTimeDiagnosis;
-use culprit_model::finding::CheckInfo;
-
-pub fn planning_time_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::planning_time::DECLARATION.info(engines.roster().engines())
-}
 
 check!(
-    PlanningTimeCheck: planning_time_info,
+    PlanningTimeCheck: culprit_checks::planning_time::DECLARATION,
     kit = run,
     evidence = &[Evidence::Query(QueryMeasure::Planning)],
 );

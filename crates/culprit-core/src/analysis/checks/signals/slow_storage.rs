@@ -1,18 +1,14 @@
 //! The `slow-storage` check: Average read and write latency per database file since startup: sys.dm_io_virtual_file_stats, pg_stat_io (16+, with track_io_timing), performance_schema file I/O.
 
-use super::{CheckInfo, Finding};
+use super::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::slow_storage::SlowStorageDiagnosis;
 #[cfg(test)]
 use culprit_model::t;
 
-pub fn slow_storage_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::slow_storage::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    SlowStorageCheck: slow_storage_info,
+    SlowStorageCheck: culprit_checks::slow_storage::DECLARATION,
     kit = run,
     evidence = &[Evidence::Pressure { signal: None, timed_files: true, complete: true }],
 );

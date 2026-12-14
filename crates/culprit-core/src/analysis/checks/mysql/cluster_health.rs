@@ -5,19 +5,15 @@ use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::Contributed;
 use culprit_model::SnapshotBase;
-use culprit_model::finding::CheckInfo;
+
 use culprit_mysql_knowledge::checks::ClusterHealthDiagnosis;
 
 fn has_cluster_health(snapshot: &Snapshot) -> bool {
     crate::facts::mysql::cluster_health(snapshot).is_some()
 }
 
-pub fn cluster_health_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mysql_knowledge::checks::CLUSTER_HEALTH.info(engines.roster().engines())
-}
-
 check!(
-    ClusterHealthCheck: cluster_health_info,
+    ClusterHealthCheck: culprit_mysql_knowledge::checks::CLUSTER_HEALTH,
     kit = run,
     evidence = &[Evidence::ObservedFn(has_cluster_health, &[crate::source_id::CLUSTER_HEALTH])],
 );

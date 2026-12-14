@@ -7,19 +7,15 @@ use crate::analysis::views::mssql::storage::allocations;
 use culprit_check_kit::Contributed;
 use culprit_check_kit::evidence::requirements::Observation;
 use culprit_model::SnapshotBase;
-use culprit_model::finding::CheckInfo;
+
 #[cfg(test)]
 use culprit_model::t;
 use culprit_mssql::pressure_checks::allocation::AllocationReading;
 use culprit_mssql::pressure_checks::storage_capacity::StorageCapacityDiagnosis;
 use culprit_mssql::resources::space::allocations::AllocationEvidence;
 
-pub fn storage_capacity_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mssql::pressure_checks::storage_capacity::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    StorageCapacityCheck: storage_capacity_info,
+    StorageCapacityCheck: culprit_mssql::pressure_checks::storage_capacity::DECLARATION,
     kit = run,
     evidence = &[Evidence::Observed(
         Observation::Spaces,

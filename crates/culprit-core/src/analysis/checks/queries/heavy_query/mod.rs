@@ -1,6 +1,6 @@
 //! Supply admitted statement and catalog evidence to the portable workload diagnosis.
 
-use super::{CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in};
+use super::{Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
 use crate::{
@@ -23,12 +23,8 @@ use portable::IdleKind;
 #[cfg(test)]
 use portable::StatementKind;
 
-pub fn heavy_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::heavy_query::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    HeavyQueryCheck: heavy_query_info, kit = run,
+    HeavyQueryCheck: culprit_checks::heavy_query::DECLARATION, kit = run,
     evidence = &[Evidence::Query(QueryMeasure::Work)],
 );
 

@@ -3,13 +3,16 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-fn check_name(line: &str) -> Option<&str> {
-    let declaration = line.strip_prefix("pub ").or_else(|| line.strip_prefix("pub(crate) ")).unwrap_or(line);
-    let (name, signature) = declaration.strip_prefix("fn ")?.split_once('(')?;
-    if !matches!(signature, ") -> CheckInfo {" | "engines: crate::CheckEngines<'_>) -> CheckInfo {") {
-        return None;
-    }
-    name.strip_suffix("_info")
+fn check_bindings(source: &str) -> impl Iterator<Item = (&str, &str)> {
+    source.match_indices("check!(").filter_map(|(offset, marker)| {
+        let prefix = source[..offset].rsplit('\n').next()?;
+        if !prefix.trim().is_empty() {
+            return None;
+        }
+        let (body, _) = source[offset + marker.len()..].split_once(");").expect("terminated check registration");
+        let (name, binding) = body.split_once(':').expect("check type and owner");
+        Some((name.trim(), binding.trim()))
+    })
 }
 
 fn core_sources() -> Vec<(String, String)> {
@@ -24,7 +27,7 @@ fn core_sources() -> Vec<(String, String)> {
 #[test]
 fn every_check_written_is_registered_once() {
     let files = core_sources();
-    let written: Vec<_> = files.iter().flat_map(|(_, text)| text.lines()).filter_map(check_name).collect();
+    let written: Vec<_> = files.iter().flat_map(|(_, text)| check_bindings(text)).collect();
     let checks = culprit_core::analysis::all();
     assert_eq!(
         checks.len(),
@@ -68,10 +71,11 @@ fn every_built_in_check_decides_before_it_words() {
                 "{path} implements Check by hand. Register its diagnosis through check!(.., kit = .., evidence = ..)"
             );
         }
-        if text.lines().any(|line| check_name(line).is_some()) {
+        for (name, binding) in check_bindings(&text) {
+            let (declaration, diagnosis) = binding.split_once(',').expect("a check needs an owner and diagnosis");
             assert!(
-                text.contains("check!(") && text.contains("kit = "),
-                "{path} declares a check without a registered diagnosis"
+                !declaration.trim().is_empty() && diagnosis.contains("kit = ") && diagnosis.contains("evidence = "),
+                "{path} declares {name} without its owner, diagnosis and evidence gate"
             );
         }
     }

@@ -6,17 +6,12 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::regression::RegressionDiagnosis;
 use culprit_model::Result;
-use culprit_model::finding::CheckInfo;
 
 #[cfg(test)]
 pub(crate) use culprit_checks::regression::{short_when, when_phrase};
 
-pub fn regression_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::regression::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    RegressionCheck: regression_info,
+    RegressionCheck: culprit_checks::regression::DECLARATION,
     kit = run,
     evidence = &[Evidence::Query(QueryMeasure::Timeline)],
 );

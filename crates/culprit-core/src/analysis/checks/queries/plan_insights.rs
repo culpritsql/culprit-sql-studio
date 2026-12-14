@@ -9,17 +9,13 @@ use crate::analysis::support::check_query_plan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::plan_insights::{PlanInsightReading, PlanInsightsDiagnosis};
-use culprit_model::finding::CheckInfo;
+
 #[cfg(test)]
 use culprit_model::t;
 use culprit_model::{FindingId, SnapshotBase};
 
-pub fn plan_insights_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::plan_insights::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    PlanInsightsCheck: plan_insights_info,
+    PlanInsightsCheck: culprit_checks::plan_insights::DECLARATION,
     kit = run,
     evidence = &[Evidence::Query(QueryMeasure::CapturedPlans)],
 );

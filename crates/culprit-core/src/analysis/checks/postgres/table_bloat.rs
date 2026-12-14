@@ -6,15 +6,11 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_model::SnapshotBase;
-use culprit_model::finding::CheckInfo;
+
 use culprit_postgres_knowledge::table_bloat::TableBloatDiagnosis;
 
-pub fn table_bloat_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_postgres_knowledge::table_bloat::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    TableBloatCheck: table_bloat_info,
+    TableBloatCheck: culprit_postgres_knowledge::table_bloat::DECLARATION,
     kit = run,
     evidence = &[Evidence::Tables(culprit_check_kit::evidence::requirements::TableMeasure::Bloat)],
 );

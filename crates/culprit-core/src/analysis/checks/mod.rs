@@ -14,12 +14,12 @@
 
 /// Bind one shipped check to its Kit diagnosis and its declared evidence gate.
 macro_rules! check {
-    ($ty:ident: $info:ident, kit = $run:path, evidence = $requirements:expr $(,)?) => {
+    ($ty:ident: $declaration:path, kit = $run:path, evidence = $requirements:expr $(,)?) => {
         pub(crate) struct $ty;
 
         impl crate::analysis::checks::KitCheck for $ty {
-            fn info_in(&self, engines: crate::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
-                $info(engines)
+            fn declaration(&self) -> &'static culprit_check_kit::CheckDecl {
+                &$declaration
             }
 
             fn evidence_in(
@@ -59,7 +59,12 @@ pub mod tuning;
 pub(crate) mod yugabyte;
 
 pub(crate) trait KitCheck: Send + Sync {
-    fn info_in(&self, engines: crate::CheckEngines<'_>) -> culprit_model::finding::CheckInfo;
+    fn declaration(&self) -> &'static culprit_check_kit::CheckDecl;
+
+    fn info_in(&self, engines: crate::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+        self.declaration().info(engines.roster().engines())
+    }
+
     fn evidence_in(
         &self,
         snapshot: &crate::SnapshotDraft,
@@ -81,7 +86,7 @@ pub(crate) fn test_kit_run(check: &dyn KitCheck, snapshot: &crate::SnapshotDraft
 pub(crate) type BuiltinCheck = &'static dyn KitCheck;
 
 /// Every area's checks, in the order they run.
-pub(crate) fn builtins() -> Vec<BuiltinCheck> {
+pub(crate) fn builtins() -> impl Iterator<Item = BuiltinCheck> {
     [
         indexes::CHECKS,
         index_health::CHECKS,
@@ -95,5 +100,7 @@ pub(crate) fn builtins() -> Vec<BuiltinCheck> {
         signals::CHECKS,
         mssql::actual::CHECKS,
     ]
-    .concat()
+    .into_iter()
+    .flatten()
+    .copied()
 }

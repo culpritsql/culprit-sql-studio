@@ -3,8 +3,6 @@
 
 use crate::Finding;
 
-use culprit_model::finding::CheckInfo;
-
 mod over_indexed;
 mod overlapping_index;
 mod scan_heavy;

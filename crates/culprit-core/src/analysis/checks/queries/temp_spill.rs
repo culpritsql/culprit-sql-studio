@@ -5,14 +5,9 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::temporary_work::TemporaryWorkDiagnosis;
-use culprit_model::finding::CheckInfo;
-
-pub fn temp_spill_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::temporary_work::DECLARATION.info(engines.roster().engines())
-}
 
 check!(
-    TempSpillCheck: temp_spill_info,
+    TempSpillCheck: culprit_checks::temporary_work::DECLARATION,
     kit = run,
     evidence = &[Evidence::Query(QueryMeasure::TemporaryWork)],
 );

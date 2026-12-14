@@ -6,7 +6,7 @@ pub(crate) use crate::Finding;
 #[cfg(test)]
 pub(crate) use crate::{Pressure, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::engine_access::EngineAccess;
-pub(crate) use culprit_model::finding::CheckInfo;
+
 #[cfg(test)]
 pub(crate) use culprit_model::finding::Confidence;
 #[cfg(test)]

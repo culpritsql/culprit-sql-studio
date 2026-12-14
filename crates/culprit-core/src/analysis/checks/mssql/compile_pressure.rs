@@ -3,16 +3,11 @@
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_model::finding::CheckInfo;
 
 use culprit_mssql::pressure_checks::compile_pressure::CompilePressureDiagnosis;
 
-pub fn compile_pressure_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mssql::pressure_checks::compile_pressure::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    CompilePressureCheck: compile_pressure_info,
+    CompilePressureCheck: culprit_mssql::pressure_checks::compile_pressure::DECLARATION,
     kit = run,
     evidence = &[Evidence::Pressure {
         signal: Some(culprit_model::resources::signal_id::COMPILES_PER_BATCH),

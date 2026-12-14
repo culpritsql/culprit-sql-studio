@@ -9,7 +9,6 @@ pub(crate) use crate::{Finding, QueryStat};
 pub(crate) use culprit_check_kit::lock_advice::LockHolder;
 #[cfg(test)]
 use culprit_model::Metric;
-pub(crate) use culprit_model::finding::CheckInfo;
 
 pub(crate) mod chatty_query;
 pub(crate) mod heavy_query;

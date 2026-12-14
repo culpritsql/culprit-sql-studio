@@ -1,17 +1,13 @@
+use super::Finding;
 #[cfg(test)]
 use super::Snapshot;
-use super::{CheckInfo, Finding};
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::checks::indexes::diagnosis::catalog_check;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::CatalogRule;
 
-pub fn duplicate_index_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::indexes::duplicate::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    DuplicateIndexCheck: duplicate_index_info,
+    DuplicateIndexCheck: culprit_checks::indexes::duplicate::DECLARATION,
     kit = run,
     evidence = &[Evidence::IndexCatalog],
 );

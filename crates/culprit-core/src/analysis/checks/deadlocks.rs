@@ -6,15 +6,10 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::deadlocks::DeadlocksDiagnosis;
-use culprit_model::finding::CheckInfo;
 
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&DeadlocksCheck];
 
-pub fn deadlocks_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::deadlocks::DECLARATION.info(engines.roster().engines())
-}
-
-check!(DeadlocksCheck: deadlocks_info, kit = run, evidence = &[Evidence::Deadlocks]);
+check!(DeadlocksCheck: culprit_checks::deadlocks::DECLARATION, kit = run, evidence = &[Evidence::Deadlocks]);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&DeadlocksDiagnosis)

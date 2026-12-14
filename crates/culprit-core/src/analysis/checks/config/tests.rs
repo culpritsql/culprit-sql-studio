@@ -229,7 +229,8 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
     use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, SQLITE};
 
     let roster = culprit_portable_roster::builtin_roster();
-    let registration = super::config_info(crate::CheckEngines::Admitted(&roster));
+    let registration =
+        crate::analysis::checks::KitCheck::info_in(&super::ConfigCheck, crate::CheckEngines::Admitted(&roster));
     let owners = [MSSQL, MYSQL, POSTGRES, SQLITE];
     for engine in roster.engines() {
         let snapshot = snapshot_with(engine.id());

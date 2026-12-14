@@ -3,16 +3,11 @@
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_model::finding::CheckInfo;
 
 use culprit_postgres_knowledge::hot_updates::HotUpdatesDiagnosis;
 
-pub fn hot_updates_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_postgres_knowledge::hot_updates::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    HotUpdatesCheck: hot_updates_info,
+    HotUpdatesCheck: culprit_postgres_knowledge::hot_updates::DECLARATION,
     kit = run,
     evidence = &[Evidence::IndexCatalog, Evidence::Tables(culprit_check_kit::evidence::requirements::TableMeasure::HotUpdates)],
 );
