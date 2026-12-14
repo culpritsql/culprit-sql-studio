@@ -75,8 +75,7 @@ fn page(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> 
 }
 
 fn memory(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate> {
-    let rows = input.observations(|record| record.operational()?.body.execution_grant())?;
-    analyze_diagnostic_memory(input.source, input.capture, &rows, checkpoint, input.analyzed_at, input.intent)
+    analyze_diagnostic_memory(input.source, input.capture, input.rows, checkpoint, input.analyzed_at, input.intent)
 }
 
 fn compilation(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate> {

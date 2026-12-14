@@ -1,19 +1,17 @@
 //! Generation-bound grant follow-ups retain a later native point without rewriting the original symptom.
 use super::{
     CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate,
-    DiagnosticInvestigationIntent, ReferencedObservation, Result, TelemetryRecord, focused_checkpoint, invalid,
+    DiagnosticInvestigationIntent, DiagnosticOriginalRow, Result, focused_checkpoint, invalid,
 };
-use crate::telemetry::{ActivityRequestMemoryFocusResult, ExecutionGrantObservation};
+use crate::telemetry::ActivityRequestMemoryFocusResult;
 use culprit_mssql::request_work::memory::{MAX_REQUEST_MEMORY_OBSERVATIONS, receipts::GrantReceipts};
-use culprit_protocol::DiagnosticEvidenceRef;
-
-pub type DiagnosticMemoryRow<'a> = ReferencedObservation<'a, ExecutionGrantObservation>;
 
 impl CollectionDescription {
     /// Live analysis and replay authenticate the same bounded grant point before assigning roles.
     pub(in crate::telemetry) fn request_memory_input<'r>(
         &self,
-        rows: impl IntoIterator<Item = (&'r DiagnosticEvidenceRef, &'r ExecutionGrantObservation)>,
+        input: &DiagnosticCaptureRef,
+        rows: &[DiagnosticOriginalRow<'r>],
     ) -> Result<(&ActivityRequestMemoryFocusResult, Option<GrantReceipts<'r>>)> {
         let Some((snapshot, result)) = self.focused_request_memory_result() else {
             return Err(culprit_model::locate_error!(invalid()));
@@ -22,22 +20,22 @@ impl CollectionDescription {
         if count > MAX_REQUEST_MEMORY_OBSERVATIONS || !self.observation.covers_request() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let rows = rows.into_iter().take(count + 1).collect::<Vec<_>>();
         if rows.len() != count {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let point = result.point().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let receipts = point.receipts(&rows)?;
-        for (reference, row) in rows {
-            reference.validate_canonical_record(
-                self,
-                &TelemetryRecord::Operational(crate::Observation::engine_sample(
-                    row.source.clone(),
-                    row.key()?,
-                    crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(Box::new(row.clone()))),
-                )),
-            )?;
-        }
+        let grants = rows
+            .iter()
+            .map(|row| {
+                let grant = row
+                    .verify(self, input)?
+                    .operational()
+                    .and_then(|observation| observation.body.execution_grant())
+                    .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+                Ok((row.reference, grant))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let receipts = point.receipts(&grants)?;
         Ok((result, receipts))
     }
 }
@@ -45,16 +43,13 @@ impl CollectionDescription {
 pub fn analyze_diagnostic_memory(
     source: &CollectionDescription,
     input: &DiagnosticCaptureRef,
-    rows: &[DiagnosticMemoryRow<'_>],
+    rows: &[DiagnosticOriginalRow<'_>],
     previous: &DiagnosticCheckpoint,
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
     let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
-    if rows.len() > MAX_REQUEST_MEMORY_OBSERVATIONS || rows.iter().any(|row| !row.reference.belongs_to(input)) {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    let (result, receipts) = source.request_memory_input(rows.iter().map(|row| (row.reference, row.observation)))?;
+    let (result, receipts) = source.request_memory_input(input, rows)?;
     checkpoint.apply(
         [&result.focus.parent],
         |before| before.analysis.needs_work() && before.matches_request_memory_focus(&result.focus),

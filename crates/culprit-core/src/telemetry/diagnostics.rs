@@ -4,7 +4,7 @@ export_bindings!(DiagnosticSignal, DiagnosticEpisode, DiagnosticReport,);
 
 use super::{
     ActivityCaptureHeader, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, Deserialize,
-    DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, Error, ExecutionGrantObservation,
+    DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticOriginalRow, Error,
     ExportedRecord, FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus, Result, Serialize,
     SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
@@ -457,15 +457,15 @@ impl DiagnosticReport {
     }
 
     /// A focused grant report retains every declared raw participant from the same authenticated input.
-    pub fn matches_request_memory_input<'a>(
+    pub fn matches_request_memory_input(
         &self,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a ExecutionGrantObservation)>,
+        rows: &[DiagnosticOriginalRow<'_>],
     ) -> bool {
         let Self::Native(NativeDiagnosticReport::RequestMemory { observation, peers }) = self else { return false };
         self.is_valid()
             && source
-                .request_memory_input(rows)
+                .request_memory_input(&observation.capture_ref(), rows)
                 .is_ok_and(|(_, receipts)| receipts.is_some_and(|receipts| receipts.matches(observation, peers)))
     }
 }
