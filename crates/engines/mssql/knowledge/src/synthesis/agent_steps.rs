@@ -1,33 +1,52 @@
-//! SQL Server Agent failed-step explanation text and evidence labels.
-use culprit_model::i18n::MessageValue;
-use culprit_model::i18n::ReportText;
-use culprit_model::message;
+//! A failed Agent step is evidence for its own outcome only when the
+//! original complete history identifies an uninterrupted, unchanged run.
+use crate::agent_jobs::{
+    AgentObservation, MssqlAgentMetadataRecheck, MssqlAgentObject,
+    incidents::{AgentOriginal, FailedAgentStep, failed_agent_run_steps},
+};
+use culprit_model::{Result, i18n::MessageValue, message};
+use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
+use std::collections::BTreeMap;
 
-use crate::agent_jobs::MssqlAgentHistory;
+pub struct FailedSteps<'a>(BTreeMap<usize, FailedAgentStep<'a>>);
 
-/// Explanation text and provenance labels for a retained SQL Server Agent failed step.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MssqlFailedStepAnnotation {
-    pub detail_message: culprit_model::i18n::Message,
-    pub evidence_label: ReportText,
-    pub availability: ReportText,
+impl AgentOriginal<'_> {
+    pub fn failed_steps<'a, Row: AgentObservation + 'a>(
+        &self,
+        read_complete: bool,
+        rows: impl Iterator<Item = (usize, &'a Row)>,
+    ) -> Option<FailedSteps<'a>> {
+        if !read_complete
+            || self.metadata.recheck != MssqlAgentMetadataRecheck::Unchanged
+            || !self.metadata.available(MssqlAgentObject::History)
+        {
+            return None;
+        }
+        let history = rows.filter_map(|(position, row)| Some((position, self.history(row)?)));
+        Some(FailedSteps(failed_agent_run_steps(history)))
+    }
 }
 
-/// Format the retained failed SQL Server Agent step detail and provenance labels.
-pub fn annotate_failed_step(history: &MssqlAgentHistory) -> MssqlFailedStepAnnotation {
-    let detail_message = match history.stored_step_name.as_deref().filter(|s| !s.is_empty()) {
-        Some(name) => culprit_model::message!(
-            "incident.agent.step.named",
-            id = MessageValue::Digits(history.step_id.clone()),
-            name = name
-        ),
-        None => {
-            culprit_model::message!("incident.agent.step.unnamed", id = MessageValue::Digits(history.step_id.clone()))
-        }
-    };
-    MssqlFailedStepAnnotation {
-        detail_message,
-        evidence_label: ReportText::from(message!("incident.agent.step.evidence")),
-        availability: ReportText::from(message!("incident.agent.step.provenance")),
+impl FailedSteps<'_> {
+    pub fn annotate<Q>(
+        &self,
+        position: usize,
+        answer: &mut IncidentExplanation<Q>,
+        reference: impl FnOnce(usize) -> Result<DiagnosticEvidenceRef>,
+    ) -> Result<()> {
+        let Some(step) = self.0.get(&position) else { return Ok(()) };
+        let receipt = reference(step.position)?;
+        let history = step.history;
+        let detail_message = match history.stored_step_name.as_deref().filter(|s| !s.is_empty()) {
+            Some(name) => {
+                message!("incident.agent.step.named", id = MessageValue::Digits(history.step_id.clone()), name = name)
+            }
+            None => {
+                message!("incident.agent.step.unnamed", id = MessageValue::Digits(history.step_id.clone()))
+            }
+        };
+        answer.append_mechanism_message(detail_message);
+        answer.cite(receipt, message!("incident.agent.step.evidence"), message!("incident.agent.step.provenance"));
+        Ok(())
     }
 }

@@ -21,7 +21,7 @@ pub use continuous_aggregates::{
     TimescaleMaterialization, TimescaleRelationLabel,
 };
 pub use freshness::TimescaleMaterializationObjective;
-pub use original::{SchedulerIncident, TimescaleOriginal, TimescaleOriginalSource};
+pub use original::{SchedulerIncident, TimescaleOriginal};
 pub use points::{
     TimescaleJobLastRun, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobState,
     TimescaleJobStatistics, TimescaleJobTimestamp, TimescaleReportedJobProcedure, TimescaleReportedJobState,

@@ -1,21 +1,12 @@
 //! Select an incident or a positive recovery point from the same native scheduler capture.
 use super::*;
-use culprit_protocol::CollectionTarget;
+use culprit_protocol::scheduler::SchedulerOriginal;
 
 pub struct TimescaleOriginal<'a> {
     metadata: &'a TimescaleJobsMetadata,
+    coverage: &'a [StateSourceCoverage],
     observed_from: &'a str,
     observed_until: &'a str,
-}
-
-pub struct TimescaleOriginalSource<'a> {
-    pub source: &'a str,
-    pub target: &'a CollectionTarget,
-    pub partition: &'a SourcePartition,
-    pub observed_from: &'a str,
-    pub observed_until: &'a str,
-    pub records: u32,
-    pub coverage: &'a [StateSourceCoverage],
 }
 
 pub enum SchedulerIncident<'a> {
@@ -24,7 +15,7 @@ pub enum SchedulerIncident<'a> {
 }
 
 impl TimescaleJobsMetadata {
-    pub fn original<'a>(&'a self, source: TimescaleOriginalSource<'a>) -> Option<TimescaleOriginal<'a>> {
+    pub fn original<'a>(&'a self, source: SchedulerOriginal<'a>) -> Option<TimescaleOriginal<'a>> {
         (source.source == TIMESCALE_JOBS_SOURCE
             && source.target.engine() == ID
             && source.target.database().is_some()
@@ -33,6 +24,7 @@ impl TimescaleJobsMetadata {
             && self.matches_population(source.observed_from, source.records, source.coverage))
         .then_some(TimescaleOriginal {
             metadata: self,
+            coverage: source.coverage,
             observed_from: source.observed_from,
             observed_until: source.observed_until,
         })
@@ -40,21 +32,34 @@ impl TimescaleJobsMetadata {
 }
 
 impl TimescaleOriginal<'_> {
-    fn accepted<'row>(&self, row: &'row impl SchedulerRow) -> Option<(&'row str, TimescaleJobPoint<'row>)> {
+    pub(crate) fn collected(&self, source: &str) -> bool {
+        self.coverage
+            .iter()
+            .any(|row| row.source == source && row.complete_scope && row.state == SourceState::Collected)
+    }
+
+    pub(crate) fn accepted<'row>(&self, row: &'row impl SchedulerRow) -> Option<TimescaleJobPoint<'row>> {
         let (source, key, point) = row.scheduler_point()?;
-        self.metadata.accepts(self.observed_from, self.observed_until, source, point).then_some((key, point))
+        if !self.metadata.accepts(self.observed_from, self.observed_until, source, point) {
+            return None;
+        }
+        let expected = match point {
+            TimescaleJobPoint::State(state) => state.key(),
+            TimescaleJobPoint::Run(run) => run.key(),
+            TimescaleJobPoint::Aggregate(aggregate) => aggregate.key(),
+        };
+        (expected.ok()? == key).then_some(point)
     }
 
     pub fn incident<'row>(&self, row: &'row impl SchedulerRow) -> Option<SchedulerIncident<'row>> {
-        let (key, point) = self.accepted(row)?;
-        match point {
-            TimescaleJobPoint::Aggregate(point) if point.key().ok()? == key && point.behind_objective()? => {
+        match self.accepted(row)? {
+            TimescaleJobPoint::Aggregate(point) if point.behind_objective()? => {
                 Some(SchedulerIncident::MaterializationLate {
                     point,
                     max_lag_minutes: point.objective()?.max_lag_minutes,
                 })
             }
-            TimescaleJobPoint::Run(run) if run.key().ok()? == key && run.succeeded == Some(false) => {
+            TimescaleJobPoint::Run(run) if run.succeeded == Some(false) => {
                 let finished_at = run.finished_at.as_deref()?;
                 ObservationBounds::new(finished_at, &run.observed_at)?;
                 Some(SchedulerIncident::JobFailed {
@@ -68,7 +73,7 @@ impl TimescaleOriginal<'_> {
     }
 
     pub fn freshness<'row>(&self, row: &'row impl SchedulerRow) -> Option<&'row TimescaleContinuousAggregate> {
-        let (key, TimescaleJobPoint::Aggregate(point)) = self.accepted(row)? else { return None };
-        (point.key().ok()? == key && point.objective().is_some()).then_some(point)
+        let TimescaleJobPoint::Aggregate(point) = self.accepted(row)? else { return None };
+        point.objective().is_some().then_some(point)
     }
 }

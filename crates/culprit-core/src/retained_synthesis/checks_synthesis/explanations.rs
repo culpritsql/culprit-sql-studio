@@ -4,22 +4,18 @@ use crate::facts::EngineFact;
 use crate::retained_synthesis::operational_reports::SingleSource;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
-pub mod mssql;
-mod postgres;
-use mssql::agent_steps;
 mod job_history;
+pub mod mssql;
 use super::IncidentReferences;
 use super::{
     DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport,
-    DiagnosticSignal, IncidentHistoryEvidence, ResolvedEngine, Result, RetainedAccess, Roster, SnapshotDataset,
-    TelemetryRecord, invalid,
+    DiagnosticSignal, ResolvedEngine, Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::declared_meaning;
 use culprit_evidence::original_projection::{OriginalProjection, admit_originals_in};
 use culprit_model::locate_error;
 use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::DiagnosticLifecycle;
-use postgres::timescale;
 
 /// The host supplies the query identity union used by the registered engine interpreters.
 pub type Explanation = culprit_protocol::derived_diagnosis::explanation::IncidentExplanation<DerivedIncidentQuery>;
@@ -31,7 +27,7 @@ mod tests;
 
 pub struct IncidentExplanations<'a> {
     pub(super) originals: IncidentReferences<'a>,
-    jobs: std::sync::OnceLock<job_history::JobHistory<'a>>,
+    jobs: job_history::JobHistory<'a>,
 }
 
 struct SelectedReport<'a, 'r> {
@@ -42,7 +38,7 @@ struct SelectedReport<'a, 'r> {
 
 impl<'a> IncidentExplanations<'a> {
     pub fn new(originals: &'a [&'a dyn OriginalProjection<NativeProjection>]) -> Self {
-        Self { originals: IncidentReferences::new(originals), jobs: std::sync::OnceLock::new() }
+        Self { originals: IncidentReferences::new(originals), jobs: job_history::JobHistory::new(originals) }
     }
 
     pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
@@ -94,12 +90,11 @@ impl<'a> IncidentExplanations<'a> {
     fn explain(
         &self,
         episode: &DiagnosticEpisode,
-        report: Option<SelectedReport<'_, '_>>,
+        report: Option<SelectedReport<'a, '_>>,
         roster: &Roster,
     ) -> Result<Explanation> {
-        let jobs = self.jobs.get_or_init(|| job_history::JobHistory::new(self.originals.all()));
         let mut explanation = match report {
-            Some(selected) => from_report(selected, episode, jobs, roster)?,
+            Some(selected) => from_report(selected, episode, &self.jobs, roster)?,
             None => Explanation::default(),
         };
         source_answers::append(&self.originals, episode, roster, &mut explanation)?;
@@ -112,10 +107,10 @@ impl<'a> IncidentExplanations<'a> {
     }
 }
 
-fn from_report(
-    selected: SelectedReport<'_, '_>,
+fn from_report<'a>(
+    selected: SelectedReport<'a, '_>,
     episode: &DiagnosticEpisode,
-    jobs: &job_history::JobHistory<'_>,
+    jobs: &job_history::JobHistory<'a>,
     roster: &Roster,
 ) -> Result<Explanation> {
     let SelectedReport { report, original, position } = selected;

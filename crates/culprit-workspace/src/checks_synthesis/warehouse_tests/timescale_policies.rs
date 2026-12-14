@@ -7,6 +7,11 @@ use culprit_evidence::original_projection::{OriginalProjection, references::Refe
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TIMESCALE_JOBS_SOURCE, TimescaleJobProcedure};
 
 async fn policy_incident(case: JobsCase, schema: &str, duplicate: bool) -> explanations::Explanation {
+    let (source, records) = policy_rows(case, schema, duplicate);
+    archived_explanation(source, records).await
+}
+
+fn policy_rows(case: JobsCase, schema: &str, duplicate: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut records) = jobs_evidence(case);
     let TelemetryRecord::Operational(row) = &mut records[0] else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
@@ -43,7 +48,21 @@ async fn policy_incident(case: JobsCase, schema: &str, duplicate: bool) -> expla
         snapshot.records += 1;
         snapshot.sources.iter_mut().find(|source| source.source == TIMESCALE_JOBS_SOURCE).unwrap().records += 1;
     }
-    archived_explanation(source, records).await
+    (source, records)
+}
+
+fn original_episode(original: &dyn OriginalProjection<NativeProjection>) -> DiagnosticEpisode {
+    let references = (0..original.records().len()).map(|i| original.reference(i).unwrap()).collect::<Vec<_>>();
+    let rows = references
+        .iter()
+        .zip(original.records())
+        .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.row().record })
+        .collect::<Vec<_>>();
+    let update =
+        observe_diagnostic_original(original.source(), original.original(), &rows, None, &[], "2026-11-15T12:10:00Z")
+            .unwrap();
+    assert_eq!(update.revisions.len(), 1);
+    update.revisions[0].episode.finish_original_observation_planning().unwrap()
 }
 
 async fn archived_explanation(
@@ -56,17 +75,7 @@ async fn archived_explanation(
     let capture = hydrate(&warehouse, EvidenceFamily::OperationalSamples).await;
     let original = capture.verified_original().unwrap();
     let work = warehouse.work();
-    let references = (0..original.records().len()).map(|i| original.reference(i).unwrap()).collect::<Vec<_>>();
-    let rows = references
-        .iter()
-        .zip(original.records())
-        .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.row().record })
-        .collect::<Vec<_>>();
-    let update =
-        observe_diagnostic_original(original.source(), original.original(), &rows, None, &[], "2026-11-15T12:10:00Z")
-            .unwrap();
-    assert_eq!(update.revisions.len(), 1);
-    let episode = update.revisions[0].episode.finish_original_observation_planning().unwrap();
+    let episode = original_episode(&original);
     let originals: &[&dyn OriginalProjection<NativeProjection>] = &[&original];
     let result = explanations::IncidentExplanations::new(originals)
         .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
@@ -79,6 +88,35 @@ async fn archived_explanation(
     }
     assert_eq!(warehouse.work(), work);
     result
+}
+
+#[tokio::test]
+async fn the_same_job_in_two_captures_keeps_its_own_policy_and_exact_receipt_on_repeat_reads() {
+    async fn policy(sequence: u64, schema: &str) -> EvidenceCapture {
+        let (source, records) = policy_rows(JobsCase::Failed, schema, false);
+        let fixture =
+            ReadOnlyFixture::capture_at(source, records, sequence, "2026-11-15T12:00:00Z", "2026-11-15T12:00:02Z")
+                .await;
+        let warehouse = Warehouse::open(fixture, false).await;
+        hydrate(&warehouse, EvidenceFamily::OperationalSamples).await
+    }
+
+    let native = policy(300, "_timescaledb_functions").await;
+    let custom = policy(301, "user_schema").await;
+    let native = native.verified_original().unwrap();
+    let custom = custom.verified_original().unwrap();
+    assert_ne!(native.capture_manifest_sha256(), custom.capture_manifest_sha256());
+    let originals: &[&dyn OriginalProjection<NativeProjection>] = &[&native, &custom];
+    let history = explanations::IncidentExplanations::new(originals);
+    for (original, retention) in [(&custom, false), (&native, true), (&custom, false)] {
+        let answer =
+            history.for_episode_in(&original_episode(original), crate::fixture_admission::fixture_roster()).unwrap();
+        assert_eq!(answer.action.unwrap().render().contains("retention cutoff"), retention);
+        let [receipt] = answer.context_evidence.as_slice() else { panic!("expected exactly the selected definition") };
+        let expected = original.reference(0).unwrap();
+        assert_eq!(receipt.capture, expected.capture_ref());
+        assert_eq!(receipt.reference.as_ref(), Some(&expected));
+    }
 }
 
 #[tokio::test]

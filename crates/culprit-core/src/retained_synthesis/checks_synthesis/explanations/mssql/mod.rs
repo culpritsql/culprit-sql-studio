@@ -19,7 +19,6 @@ use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
-pub(super) mod agent_steps;
 
 pub fn request_memory(
     original: &dyn OriginalProjection<NativeProjection>,
