@@ -1,6 +1,7 @@
 //! Evaluate full-table read pressure from admitted portable catalog and statement measurements.
 use super::*;
 use culprit_check_kit::Tense;
+use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
 use culprit_check_kit::statement_handle::{Handle, TableAccess, first_verb, mentions_word};
 use culprit_model::ReadUnit;
 use culprit_model::catalog::TableStat;
@@ -8,7 +9,7 @@ use culprit_model::finding::{AdviceDisposition, ElapsedTimeExplanation, FindingR
 use culprit_model::plan::INDEX_KEEPS_AT_MOST;
 use culprit_model::workload::QueryStat;
 use filter_groups::PreparedScans;
-use wording::{BetweenScans, IndexWriteCost};
+use wording::BetweenScans;
 
 use culprit_check_kit::workload_finding::{QueryImpact, severity_for_impact};
 

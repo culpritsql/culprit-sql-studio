@@ -2,6 +2,8 @@
 
 use crate::IndexTarget;
 
+pub mod write_cost;
+
 use crate::{
     Decision, Evidence, ImpactEvidence, MetricEvidence, MetricValue, ScoreBasis, Tense, Verdict, Words,
     evidence::RateBasis,
@@ -301,15 +303,21 @@ pub fn table_row_writes<Storage>(table: &TableStat<Storage>) -> Option<f64> {
 /// Prefer the first primary or clustered counter over the table's row totals.
 pub fn measured_table_writes<'a, Storage>(
     table: Option<&TableStat<Storage>>,
-    mut indexes: impl Iterator<Item = &'a IndexStat>,
+    indexes: impl Iterator<Item = &'a IndexStat>,
     uptime_hours: Option<f64>,
 ) -> Option<(f64, f64)> {
-    let writes = indexes
+    let days = crate::settings::counter_days_for_rate(uptime_hours)?;
+    Some((table_write_total(table, indexes)?, days))
+}
+
+fn table_write_total<'a, Storage>(
+    table: Option<&TableStat<Storage>>,
+    mut indexes: impl Iterator<Item = &'a IndexStat>,
+) -> Option<f64> {
+    indexes
         .find(|index| index.is_clustered || index.is_primary_key)
         .and_then(|index| index.writes)
-        .or_else(|| table.and_then(table_row_writes))?;
-    let days = crate::settings::counter_days_for_rate(uptime_hours)?;
-    Some((writes, days))
+        .or_else(|| table.and_then(table_row_writes))
 }
 
 /// Inserts, updates and deletes a day on a table, over at least 20 hours of counters.

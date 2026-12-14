@@ -376,6 +376,31 @@ fn yugabyte_absence_needs_historical_member_coverage_and_native_reset_dates() {
 /// What widening, bringing back and an index's write cost say, word for word, on every engine and in every case: their
 /// words come from the language catalog, and this holds the English to what the code said when it wrote them itself.
 #[test]
+fn the_advisor_and_index_findings_measure_the_same_table_and_counter_window() {
+    use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
+    let mut snapshot: Snapshot =
+        serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut local = snapshot.indexes[0].clone();
+    local.schema = "shop".into();
+    local.table = "orders".into();
+    local.is_primary_key = true;
+    local.writes = Some(157.0);
+    let mut foreign = local.clone();
+    foreign.schema = "archive".into();
+    foreign.writes = Some(999.0);
+    snapshot.indexes = vec![foreign, local];
+    for (hours, daily, has_cost) in [(0.5, None, false), (2.0, None, true), (24.0, Some(157.0), true)] {
+        snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(hours);
+        let access = crate::analysis::test_engine_access(&snapshot);
+        let observed = super::index_write_cost(&snapshot, access, "shop", "orders");
+        let (rate, cost) = IndexWriteCost::advice(observed);
+        assert_eq!(rate, daily);
+        assert_eq!(cost.is_some(), has_cost);
+        assert_eq!(cost, write_cost(&snapshot, "shop", "orders"));
+    }
+}
+
+#[test]
 fn widening_bringing_back_and_write_costs_say_what_they_said() {
     let base: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut plain = base.indexes.iter().find(|i| !i.is_primary_key && !i.is_clustered).unwrap().clone();

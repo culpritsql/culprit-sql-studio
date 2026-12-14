@@ -1,11 +1,12 @@
 //! Decide foreign-key access and type advice over admitted catalog and workload measurements.
 use super::*;
 use culprit_check_kit::index_findings::enforced_foreign_keys;
+use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
 use culprit_check_kit::workload_finding::{QueryImpact, severity_for_impact};
 use culprit_model::catalog::{ColumnInfo, TableStat};
 use culprit_model::finding::{ElapsedTimeExplanation, FindingRole, IndexAdviceRole, QueryRef};
 use culprit_model::workload::QueryStat;
-use wording::{BetweenScans, IndexWriteCost};
+use wording::BetweenScans;
 
 use culprit_check_kit::engine_policy::{AnalysisPolicies, ForeignKeyWords};
 

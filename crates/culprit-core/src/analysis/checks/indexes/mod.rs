@@ -186,7 +186,7 @@ fn write_cost_of_in(
     index_write_cost(snapshot, access, schema, table).map(|cost| cost.word(index))
 }
 
-pub(crate) use culprit_checks::indexes::wording::IndexWriteCost;
+use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
 
 pub(crate) fn index_write_cost(
     snapshot: &Snapshot,
@@ -194,14 +194,14 @@ pub(crate) fn index_write_cost(
     schema: &str,
     table: &str,
 ) -> Option<IndexWriteCost> {
-    let (writes, days) = measured_writes(snapshot, schema, table)?;
-    Some(IndexWriteCost::observed(
-        format!("{schema}.{table}"),
+    IndexWriteCost::measure(
+        schema,
+        table,
         diagnosis::counter_reading(snapshot, access),
-        diagnosis::usage(snapshot, access.profile()),
-        writes,
-        days,
-    ))
+        diagnosis::usage(snapshot, access.profile()).covers_week(),
+        snapshot.table(schema, table).map(|row| &row.base),
+        snapshot.indexes.iter().map(|row| &row.base),
+    )
 }
 
 pub(crate) fn measured_writes(snapshot: &Snapshot, schema: &str, table: &str) -> Option<(f64, f64)> {
