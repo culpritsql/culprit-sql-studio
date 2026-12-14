@@ -1092,6 +1092,27 @@ class FinalArchitectureTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, rf"{package} .*forbidden manifest dependencies culprit-core"):
                     BOUNDARIES.verify_final_manifest_graphs(workspace, {package}, [])
 
+    def test_engine_neutral_packages_cannot_acquire_a_portable_engine_through_a_feature(self):
+        for package in sorted(BOUNDARIES.ENGINE_NEUTRAL_ROOTS | {"culprit-model", "culprit-plans"}):
+            with self.subTest(package=package):
+                workspace = self.fixture()
+                workspace.packages[package] = {
+                    "dependencies": {"relay": {"package": "culprit-relay"}},
+                    "features": {"profile": ["relay/codec"]},
+                }
+                workspace.packages["culprit-relay"] = {
+                    "features": {"codec": ["dep:extra"]},
+                    "target": {
+                        'cfg(windows)': {
+                            "build-dependencies": {"extra": {"package": "culprit-sqlite-portable", "optional": True}},
+                        },
+                    },
+                }
+                workspace.reject_dependencies(package, ("default",), {"culprit-sqlite-portable"})
+                with self.assertRaisesRegex(RuntimeError, rf"{package} .*forbidden manifest dependencies culprit-sqlite-portable"):
+                    BOUNDARIES.verify_final_manifest_graphs(workspace, {package}, [])
+                self.assertIn(package, BOUNDARIES.FINAL_ROOTS)
+
     def test_query_log_reads_dialects_without_selecting_an_engine(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

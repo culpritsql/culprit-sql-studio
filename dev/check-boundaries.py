@@ -139,8 +139,11 @@ ALL_FEATURES = object()
 FINAL_SERVICES = COLLECTION_HOSTS | {"culprit-evidence", "culprit-checks", "culprit-synthesis", "culprit-warehouse"}
 FINAL_LOWER = {"culprit-http", "culprit-process", "culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
 ENGINE_NEUTRAL_ROOTS = FINAL_SERVICES | FINAL_LOWER | {"culprit-querylog"}
+# Model and Plans have dedicated source rules. Their dependency graphs must
+# also stay independent of any installed engine, including optional codecs.
+ENGINE_NEUTRAL_GRAPHS = ENGINE_NEUTRAL_ROOTS | {MODEL_PACKAGE, "culprit-plans"}
 # Cloud adapters map actual vendor product identifiers to portable engine IDs.
-FINAL_ROOTS = ENGINE_NEUTRAL_ROOTS | CLOUD
+FINAL_ROOTS = ENGINE_NEUTRAL_GRAPHS | CLOUD
 ISOLATED_PROVIDERS = {
     "culprit-clickhouse-provider": {
         "culprit-clickhouse-knowledge", "culprit-clickhouse-portable",
@@ -404,14 +407,17 @@ PROCESS_FORBIDDEN_PACKAGES = {
 } | AUTHENTICATION | COLLECTION_HOSTS
 
 
-def final_forbidden_dependencies(package):
+def final_forbidden_dependencies(package, knowledge_rules):
     forbidden = {"culprit-core"}
+    if package in ENGINE_NEUTRAL_GRAPHS:
+        forbidden |= SOURCES | PORTABLE_ENGINE_PACKAGES | {ROSTER_PACKAGE}
+        forbidden.update(owner for _, owner, _, _ in knowledge_rules)
     if package == "culprit-warehouse":
         forbidden |= WAREHOUSE_FORBIDDEN_ADAPTERS
     if package == "culprit-synthesis":
         forbidden |= SYNTHESIS_FORBIDDEN_CHECKS
     if package in COLLECTION_HOSTS:
-        forbidden |= {"culprit-portable-roster", "culprit-workspace"}
+        forbidden.add("culprit-workspace")
     if package in PROCESS_FORBIDDEN_PACKAGES:
         forbidden |= {"culprit-process", "process-wrap"}
     return forbidden
@@ -422,7 +428,7 @@ def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
     for package in sorted(roots | {package for _, package, _, _ in knowledge_rules}):
         if package not in workspace.packages:
             raise RuntimeError(f"missing final package: {package}")
-        forbidden = final_forbidden_dependencies(package)
+        forbidden = final_forbidden_dependencies(package, knowledge_rules)
         for features in ((), ("default",), workspace.all_features(package)):
             workspace.reject_dependencies(package, features, forbidden)
 
@@ -473,7 +479,7 @@ def verify_final_graphs(root=ROOT):
         verify(PGWIRE_HOST, features, set(), target=target, allowed_workspace=transport | PGWIRE_HOST_TEST_OWNERS,
                edges="normal,build,dev")
     for package in sorted(FINAL_ROOTS):
-        forbidden = final_forbidden_dependencies(package)
+        forbidden = final_forbidden_dependencies(package, knowledge_rules)
         for features, target in FINAL_SELECTIONS:
             verify(package, features, forbidden, target=target)
             if package == "culprit-warehouse":
