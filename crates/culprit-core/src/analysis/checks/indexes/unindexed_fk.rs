@@ -273,6 +273,29 @@ mod admitted_policy_tests {
     }
 
     #[test]
+    fn catalog_reads_are_not_foreign_key_work_for_their_monitoring_owner() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        for (engine, application) in
+            [(culprit_portable_roster::engine_ids::POSTGRES, true), (culprit_portable_roster::engine_ids::MSSQL, false)]
+        {
+            let owner = access(engine.clone());
+            let mut snapshot = crate::analysis::waits::snapshot_with(engine);
+            let mut key = snapshot.foreign_keys[0].clone();
+            key.schema = "sys".into();
+            key.table = "objects".into();
+            key.columns = vec!["object_id".into()];
+            let mut query = snapshot.queries()[0].clone();
+            query.text = "SELECT * FROM sys.objects WHERE object_id = 42".into();
+            query.plan = None;
+            assert_eq!(!owner.profile().is_monitoring_text(&query.text), application);
+            snapshot.workload.as_mut().unwrap().queries = vec![query];
+            let reads = through_foreign_key_in(&snapshot, &key, owner, plans);
+            assert_eq!(!reads.is_empty(), application);
+        }
+    }
+
+    #[test]
     fn large_key_query_lookup_uses_the_admitted_grammar() {
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         let fk = snapshot

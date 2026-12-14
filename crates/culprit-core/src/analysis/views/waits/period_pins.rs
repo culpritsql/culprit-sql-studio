@@ -5,19 +5,10 @@ use culprit_model::{Capability, Platform, WaitScope};
 #[test]
 fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
     culprit_model::i18n::scope("en", || {
-        for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
-            let fixture = match engine.as_str() {
-                "sqlite" | "clickhouse" => culprit_portable_roster::engine_ids::MSSQL,
-                _ => engine.clone(),
-            };
-            let mut snapshot = snapshot_with(fixture);
-            snapshot.server.engine = engine.clone();
-            {
-                let server = &mut snapshot.server;
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
-                let owner = roster.require(&server.engine).unwrap();
-                server.set_platform_in(None, owner).unwrap()
-            };
+        for owner in culprit_portable_roster::builtin_roster().engines() {
+            let engine = owner.id();
+            let mut snapshot = snapshot_with(engine.clone());
+            snapshot.server.set_platform_in(None, owner).unwrap();
             snapshot.server.capabilities.clear();
             snapshot.pressure = None;
             let wait =

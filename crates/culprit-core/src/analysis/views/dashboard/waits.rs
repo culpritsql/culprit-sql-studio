@@ -134,9 +134,10 @@ mod tests {
 
     #[test]
     fn native_category_totals_never_become_statement_elapsed_or_cpu_time() {
-        for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
-            let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-            snapshot.server.engine = engine.clone();
+        let roster = culprit_portable_roster::builtin_roster();
+        for owner in roster.engines() {
+            let engine = owner.id();
+            let mut snapshot = crate::analysis::waits::snapshot_with(engine.clone());
             snapshot.waits = vec![crate::WaitStat {
                 mechanism: None,
                 category: culprit_model::waits::WaitClass::Io.category().into(),
@@ -144,8 +145,7 @@ mod tests {
                 wait_ms: Some(6_000.0),
                 tasks: None,
             }];
-            let roster = culprit_portable_roster::builtin_roster();
-            let tile = waits(&crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap());
+            let tile = waits(&crate::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap());
             assert_ne!(tile.metrics[0].label, "Statement execution time", "{engine:?}");
             assert!(
                 !tile.detail.as_deref().is_some_and(|detail| detail.contains("including CPU and unclassified time")),
