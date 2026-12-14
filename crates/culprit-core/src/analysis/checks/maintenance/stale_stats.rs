@@ -1,6 +1,6 @@
 //! Extract only statistic references retained by the admitted native compilation.
 
-use super::{CheckInfo, Finding};
+use super::Finding;
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
@@ -9,11 +9,7 @@ use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::{indexes::AdmittedCatalog, stale_statistics::StaleStatsDiagnosis};
 use culprit_portable_roster::BuiltinPlanExt;
 
-pub fn stale_stats_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::stale_statistics::DECLARATION.info(engines.roster().engines())
-}
-
-check!(StaleStatsCheck: stale_stats_info, kit = run, evidence = &[Evidence::Statistics]);
+check!(StaleStatsCheck: culprit_checks::stale_statistics::DECLARATION, kit = run, evidence = &[Evidence::Statistics]);
 
 pub(crate) fn bind<'a>(
     source: crate::ResolvedSnapshot<'a>,

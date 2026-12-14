@@ -1,6 +1,6 @@
 //! Bind admitted statement plans and catalog evidence for the run-variation check.
 
-use super::{CheckInfo, Finding, QueryStat, check_query_plan, log_lock_waits};
+use super::{Finding, QueryStat, check_query_plan, log_lock_waits};
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
@@ -10,12 +10,8 @@ use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::unstable_query::UnstableDiagnosis;
 use culprit_model::{CheckPlans, EngineId};
 
-pub fn unstable_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::unstable_query::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    UnstableQueryCheck: unstable_query_info,
+    UnstableQueryCheck: culprit_checks::unstable_query::DECLARATION,
     kit = run,
     evidence = &[Evidence::Query(QueryMeasure::Variance)],
 );

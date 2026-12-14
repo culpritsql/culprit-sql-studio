@@ -88,12 +88,11 @@ pub fn analyze_portable_snapshot(
     let scan = inputs.scan(&contributions)?;
 
     let context = CheckContext::new(source, &scan)?;
-    let engines = crate::CheckEngines::Admitted(source.roster());
     let mut ids = std::collections::BTreeSet::new();
     let mut findings = Vec::new();
     for check in checks::builtins() {
-        let info = check.info_in(engines);
-        if ids.insert(info.id) && info.engines.contains(&source.engine().id()) {
+        let declaration = check.declaration();
+        if ids.insert(&declaration.id) && declaration.applies(source.engine()) {
             // The portable contract does not carry native-only finding attachments.
             findings.extend(
                 check.diagnose(&context)?.into_iter().map(|finding| finding.base.map_facts(|facts| facts.base)),
@@ -101,7 +100,7 @@ pub fn analyze_portable_snapshot(
         }
     }
     for check in extra {
-        if ids.insert(check.declaration().id.clone()) {
+        if ids.insert(&check.declaration().id) {
             findings.extend(context.extension(*check)?);
         }
     }

@@ -1,18 +1,14 @@
 //! Bind table advice to the same admitted scan and policies as the workload checks.
 
-use super::{CheckInfo, Finding};
+use super::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 #[cfg(test)]
 use crate::{QueryStat, SnapshotDraft as Snapshot};
 use culprit_checks::large_rows::LargeRowsDiagnosis;
 
-pub fn large_rows_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::large_rows::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    LargeRowsCheck: large_rows_info,
+    LargeRowsCheck: culprit_checks::large_rows::DECLARATION,
     kit = run,
     evidence = &[Evidence::Tables(culprit_check_kit::evidence::requirements::TableMeasure::RowSize)],
 );

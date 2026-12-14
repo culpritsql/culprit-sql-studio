@@ -4,7 +4,7 @@
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_model::finding::CheckInfo;
+
 #[cfg(test)]
 use culprit_model::t;
 
@@ -16,12 +16,8 @@ mod tests;
 
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&ConfigCheck];
 
-pub fn config_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_check_kit::settings::CONFIGURATION.info(engines.roster().engines())
-}
-
 check!(
-    ConfigCheck: config_info,
+    ConfigCheck: culprit_check_kit::settings::CONFIGURATION,
     kit = run,
     evidence = &[Evidence::Settings, Evidence::ConfigurationApplicability],
 );

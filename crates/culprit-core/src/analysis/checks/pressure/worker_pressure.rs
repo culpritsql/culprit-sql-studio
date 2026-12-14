@@ -8,15 +8,11 @@ use super::{EngineAccess, Finding};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_checks::worker_pressure::{WordsPolicy, WorkerPressureDiagnosis};
-use culprit_model::finding::CheckInfo;
+
 use culprit_model::{SectionProvenance, UtcInstant};
 
-pub fn worker_pressure_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::worker_pressure::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    WorkerPressureCheck: worker_pressure_info,
+    WorkerPressureCheck: culprit_checks::worker_pressure::DECLARATION,
     kit = run,
     evidence = &[Evidence::Pressure {
         signal: Some(culprit_model::resources::signal_id::CONNECTIONS),

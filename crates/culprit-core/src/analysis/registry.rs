@@ -33,10 +33,21 @@ impl RegisteredCheck {
         Self(Registration::Extension { id, check })
     }
 
-    pub(super) fn claims(&self, candidate: &CheckId, engines: CheckEngines<'_>) -> bool {
+    pub(super) fn id(&self) -> &CheckId {
         match &self.0 {
-            Registration::Builtin(check) => check.info_in(engines).id == *candidate,
-            Registration::Extension { id, .. } => id == candidate,
+            Registration::Builtin(check) => &check.declaration().id,
+            Registration::Extension { id, .. } => id,
+        }
+    }
+
+    pub(crate) fn extend_capabilities(
+        &self,
+        engines: CheckEngines<'_>,
+        capabilities: &mut std::collections::BTreeSet<culprit_model::Capability>,
+    ) {
+        match &self.0 {
+            Registration::Builtin(check) => capabilities.extend(check.declaration().capabilities),
+            Registration::Extension { .. } => capabilities.extend(self.info_in(engines).requires),
         }
     }
 

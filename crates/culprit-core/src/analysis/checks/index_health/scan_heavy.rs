@@ -1,18 +1,14 @@
 //! Supply admitted statement and timing facts to the portable table scan diagnosis.
 
-use super::{CheckInfo, Finding};
+use super::Finding;
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::scan_heavy as portable;
 
-pub fn scan_heavy_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::indexes::scan_heavy::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    ScanHeavyCheck: scan_heavy_info,
+    ScanHeavyCheck: culprit_checks::indexes::scan_heavy::DECLARATION,
     kit = run,
     evidence = &[Evidence::Tables(culprit_check_kit::evidence::requirements::TableMeasure::Scans)],
 );

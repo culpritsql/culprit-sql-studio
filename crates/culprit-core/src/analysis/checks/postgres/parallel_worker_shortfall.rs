@@ -4,16 +4,11 @@ use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_model::finding::CheckInfo;
 
 use culprit_postgres_knowledge::worker_shortfall::ParallelWorkerShortfallDiagnosis;
 
-pub fn parallel_worker_shortfall_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_postgres_knowledge::worker_shortfall::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    ParallelWorkerShortfallCheck: parallel_worker_shortfall_info,
+    ParallelWorkerShortfallCheck: culprit_postgres_knowledge::worker_shortfall::DECLARATION,
     kit = run,
     evidence = &[Evidence::Query(QueryMeasure::ParallelWorkers)],
 );

@@ -4,17 +4,13 @@ use crate::analysis::checks::context::CheckContext;
 
 #[cfg(test)]
 use super::IndexStat;
-use super::{CheckInfo, Finding, Fix, IndexCatalogRows, Snapshot, check_query_plan, large_includes_in, widen_fix_in};
+use super::{Finding, Fix, IndexCatalogRows, Snapshot, check_query_plan, large_includes_in, widen_fix_in};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::{filter_groups::ScanGroup, filtered_scan as portable};
 use culprit_model::t;
 
-pub fn filtered_scan_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    portable::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    FilteredScanCheck: filtered_scan_info,
+    FilteredScanCheck: portable::DECLARATION,
     kit = run,
     evidence = &[Evidence::IndexCatalog, Evidence::Query(culprit_check_kit::evidence::requirements::QueryMeasure::Plans)],
 );

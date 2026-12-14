@@ -1,8 +1,7 @@
 //! Culprit's checks, and the pipeline that turns a snapshot into a report.
 //!
 //! - [`pipeline`]: the stages in order (prepare, detect, refine, rank) and how to extend them. Start here.
-//! - [`all`]: every built-in check. A check looks for one kind of problem: an `<name>_info()` describing it and
-//!   `<name>(&Snapshot)` returning findings, registered below.
+//! - [`all`]: each built-in binds an owner declaration to a diagnosis and its evidence requirements.
 //! - `refine`: rules over every check's findings (one cause, one finding; statements that are history).
 //! - The other modules are the checks, grouped by what they look at, and the views built from a report (dashboard,
 //!   digest, index advice, drift, agent brief).
@@ -33,7 +32,6 @@ pub(crate) mod views;
 // Expose check areas and concrete report views from a single module.
 pub mod tuning {
     pub(crate) use super::checks::tuning::{automatic_plan_correction, plan_workload};
-    pub use super::checks::tuning::{query_family_info, tuning_advice_info};
     pub use super::views::tuning::explain;
 }
 pub(crate) use checks::{config, indexes, pressure, queries};
@@ -79,18 +77,15 @@ pub use views::{dashboard, drift};
 
 /// Every built-in check, in pipeline order.
 pub fn all() -> Vec<RegisteredCheck> {
-    checks::builtins().into_iter().map(RegisteredCheck::builtin).collect()
+    checks::builtins().map(RegisteredCheck::builtin).collect()
 }
 
 /// True when `id` is the check identifier of a registered built-in diagnosis.
 pub fn is_builtin_check_id(id: &str) -> bool {
     use std::collections::BTreeSet;
     use std::sync::LazyLock;
-    static BUILTIN_CHECK_IDS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
-        let empty = culprit_model::Roster::new(std::iter::empty(), &[]).expect("empty roster");
-        let engines = crate::CheckEngines::Admitted(&empty);
-        checks::builtins().into_iter().map(|check| check.info_in(engines).id.into_string()).collect()
-    });
+    static BUILTIN_CHECK_IDS: LazyLock<BTreeSet<&'static str>> =
+        LazyLock::new(|| checks::builtins().map(|check| check.declaration().id.as_str()).collect());
     BUILTIN_CHECK_IDS.contains(id)
 }
 

@@ -5,14 +5,9 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::Observation;
 use culprit_checks::repeated_request::RepeatedRequestDiagnosis;
-use culprit_model::finding::CheckInfo;
-
-pub fn repeated_request_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::repeated_request::DECLARATION.info(engines.roster().engines())
-}
 
 check!(
-    RepeatedRequestCheck: repeated_request_info,
+    RepeatedRequestCheck: culprit_checks::repeated_request::DECLARATION,
     kit = run,
     evidence = &[Evidence::Observed(Observation::RequestCounts, &[])],
 );

@@ -4,24 +4,16 @@ use super::context::CheckContext;
 use crate::analysis::evidence::Requirement;
 use crate::{Finding, SnapshotDraft};
 use culprit_check_kit::Check;
-use culprit_model::{Result, finding::CheckInfo};
+use culprit_model::Result;
 use culprit_sqlite_knowledge::checks::diagnoses::{self, LOG_ERRORS, WAL};
 
-fn wal_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    WAL.info(engines.roster().engines())
-}
-
-fn logged_errors_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    LOG_ERRORS.info(engines.roster().engines())
-}
-
-check!(WalCheck: wal_info, kit = wal,
+check!(WalCheck: WAL, kit = wal,
     evidence = &[Requirement::ObservedFn(
         |snapshot| crate::facts::sqlite::file_health(snapshot).is_some_and(|sample| sample.wal_bytes.is_some()),
         diagnoses::WAL_EVIDENCE_SOURCES,
     )],
 );
-check!(LoggedErrorsCheck: logged_errors_info, kit = logged_errors,
+check!(LoggedErrorsCheck: LOG_ERRORS, kit = logged_errors,
     evidence = &[Requirement::ObservedFn(|snapshot| snapshot.log_failures().next().is_some(), &[])],
 );
 

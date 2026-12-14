@@ -5,17 +5,13 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_checks::connection_churn::ConnectionChurnDiagnosis;
-use culprit_model::finding::CheckInfo;
+
 #[cfg(test)]
 use culprit_model::t;
 use culprit_model::{Engine, SnapshotBase};
 
-pub fn connection_churn_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::connection_churn::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    ConnectionChurnCheck: connection_churn_info,
+    ConnectionChurnCheck: culprit_checks::connection_churn::DECLARATION,
     kit = run,
     evidence = &[Evidence::Pressure { signal: None, timed_files: false, complete: false }],
 );

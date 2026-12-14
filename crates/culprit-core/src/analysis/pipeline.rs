@@ -252,7 +252,7 @@ impl Pipeline {
 
     pub fn with_check_in(mut self, check: Arc<dyn Check>, engines: crate::CheckEngines<'_>) -> Self {
         let id = check.info_in(engines).id;
-        if !self.checks.iter().any(|c| c.claims(&id, engines)) {
+        if !self.checks.iter().any(|c| c.id() == &id) {
             self.extensions.push(culprit_model::analysis_provenance::AnalysisExtension {
                 stage: culprit_model::analysis_provenance::AnalysisStage::Check,
                 id: id.as_str().to_owned(),
