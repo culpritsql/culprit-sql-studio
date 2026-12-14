@@ -6,8 +6,11 @@ use culprit_model::{
     coverage::{SourceState, StateSourceCoverage},
 };
 use culprit_protocol::{
-    CollectionSubject, DatasetFields, NativeRecordIdentity, SourcePartition, StateSnapshotDescription,
-    activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession, SnapshotSelectionFocus},
+    CollectionSubject, DatasetFields, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition,
+    StateSnapshotDescription,
+    activity::{
+        ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, SnapshotSelectionFocus,
+    },
 };
 
 impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<RequestPoint<N, L>, Source, Row, Session> {
@@ -19,7 +22,16 @@ impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<Request
     ) -> bool {
         let (target, partition) = source.target_partition();
         let qualified = || partition.is_qualified_for(target);
-        let local = || matches!(partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) });
+        let followup = |original: &ActivityRequestFocus<RequestPoint<N, L>>, page: &DiagnosticEvidenceRef| {
+            self.snapshot_scope_covers_request(snapshot)
+                && *target == original.target
+                && *partition == original.partition
+                && matches!(partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
+                && matches!(
+                    (&page.native_key, snapshot.sources.as_slice()),
+                    (NativeRecordIdentity::Operational { source, .. }, [coverage]) if coverage.source == *source
+                )
+        };
         match self {
             Self::FocusedRequestMemoryScope { result } => {
                 target.database().is_some()
@@ -32,23 +44,8 @@ impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<Request
                     && (target.database().is_some() || (database_writable.is_none() && original_activity.is_none()))
                     && (qualified() || snapshot.sources.iter().all(incomplete))
             }
-            Self::PageTaskHoldersScope { focus, .. } => {
-                self.snapshot_scope_covers_request(snapshot)
-                    && *target == focus.participant.target
-                    && *partition == focus.participant.partition
-                    && local()
-                    && matches!(
-                        (&focus.page.native_key, snapshot.sources.as_slice()),
-                        (NativeRecordIdentity::Operational { source, .. }, [coverage]) if coverage.source == *source
-                    )
-            }
-            Self::PageWaitWritersScope { focus, .. } => {
-                let original = &focus.waiter.participant;
-                self.snapshot_scope_covers_request(snapshot)
-                    && *target == original.target
-                    && *partition == original.partition
-                    && local()
-            }
+            Self::PageTaskHoldersScope { focus, .. } => followup(&focus.participant, &focus.page),
+            Self::PageWaitWritersScope { focus, .. } => followup(&focus.waiter.participant, &focus.page),
             Self::CacheEntryMemoryScope { focus } => {
                 self.snapshot_scope_covers_request(snapshot)
                     && *target == focus.context.target
