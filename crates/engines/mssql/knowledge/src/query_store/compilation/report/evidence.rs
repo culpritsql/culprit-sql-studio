@@ -1,0 +1,61 @@
+//! Bind the original Query Store rows and their optional statement receipts once.
+//! Admission applies even when the reader could not establish a native clock or namespace.
+use super::{
+    BoundCompilationCase, CompilationBaseline, CompilationComparisonReport, CompilationReport, DefinitionIndex,
+    InterpretedCompilation, NativeReadContext, QueryStoreDefinitionRead, Result, SourceOutcome, bind_cases,
+    compare_cases, explain_cases, interpret, invalid,
+};
+use crate::query_store::compilation::{baseline::compilation_context_is_valid, capture::CompilationSample};
+use culprit_model::engine_access::EngineAccess;
+
+pub struct BoundCompilation<'a> {
+    context: Option<&'a NativeReadContext>,
+    source: Option<&'a SourceOutcome>,
+    definitions: Option<QueryStoreDefinitionRead>,
+    cases: Vec<BoundCompilationCase<'a>>,
+}
+
+impl<'a> BoundCompilation<'a> {
+    pub fn bind<Row: CompilationSample + 'a>(
+        context: Option<&'a NativeReadContext>,
+        rows: impl ExactSizeIterator<Item = &'a Row> + Clone,
+        source: Option<&'a SourceOutcome>,
+        definitions: Option<&DefinitionIndex<'a>>,
+    ) -> Result<Self> {
+        if context.is_some_and(|context| !compilation_context_is_valid(context)) {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let cases = bind_cases(rows, definitions, source)?;
+        Ok(Self { context, source, definitions: definitions.map(DefinitionIndex::report), cases })
+    }
+
+    pub fn qualify(self, engine: EngineAccess) -> Result<QualifiedCompilation<'a>> {
+        engine.require_owner(crate::ID)?;
+        Ok(QualifiedCompilation {
+            context: self.context,
+            source: self.source,
+            definitions: self.definitions,
+            cases: self.cases.into_iter().map(interpret).collect(),
+        })
+    }
+}
+
+/// Both views borrow the same interpreted cases. Comparison preserves original
+/// row order for issue precedence before the display report sorts the entries.
+pub struct QualifiedCompilation<'a> {
+    context: Option<&'a NativeReadContext>,
+    source: Option<&'a SourceOutcome>,
+    definitions: Option<QueryStoreDefinitionRead>,
+    cases: Vec<InterpretedCompilation<'a>>,
+}
+
+impl QualifiedCompilation<'_> {
+    pub fn compare(&self, previous: &CompilationBaseline) -> Result<CompilationComparisonReport> {
+        compare_cases(self.context, &self.cases, self.source, previous)
+    }
+
+    pub fn explain(self, previous: Option<&CompilationBaseline>) -> Result<CompilationReport> {
+        let comparison = previous.map(|baseline| self.compare(baseline)).transpose()?;
+        Ok(explain_cases(self.cases, self.source, self.definitions, comparison))
+    }
+}

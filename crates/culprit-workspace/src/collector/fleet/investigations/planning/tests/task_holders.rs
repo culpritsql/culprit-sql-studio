@@ -54,8 +54,9 @@ async fn missing_original_task_page_never_chooses_a_current_actor_or_opens_a_sou
     };
     page.capture.observation_id = "unavailable-original-task-page".into();
     page.batch_id = batch_id(&page.capture.observation_id, page.stream).unwrap();
-    episode.first = page.as_ref().clone();
-    episode.latest = page.as_ref().clone();
+    let original_page = page.as_ref().clone();
+    episode.first = original_page.clone();
+    episode.latest = original_page;
     episode.id = episode.expected_id().unwrap();
     assert!(episode.is_valid());
     let cancellation = CollectionCancellation::default();

@@ -17,6 +17,29 @@ const RUNTIME: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 const DEFINITIONS: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 
 #[tokio::test]
+async fn spill_counters_cannot_join_definitions_from_the_same_capture_under_another_delivery_contract() {
+    use crate::capture_fixtures::ReadOnlyFixture;
+    use culprit_model::{error::ErrorDetail, error_detail::DeliveryProblem};
+
+    let case = completed_spill_evidence_cases().into_iter().find(|case| case.name == "recorded_spills").unwrap();
+    let sequence = 621_000;
+    let runtime = Fixture::with_sequence(case.runtime.0, case.runtime.1, sequence).await.read_families(RUNTIME).await;
+    let (source, rows) = case.definitions.unwrap();
+    let read = |sequence| {
+        ReadOnlyFixture::capture_selected(source.clone(), rows.clone(), sequence, "2020-01-01T12:00:00Z", DEFINITIONS)
+    };
+    let independent = read(sequence + 1).await;
+    let conflicting = read(sequence).await;
+    assert_ne!(runtime.range_id(), conflicting.range_id());
+    assert_eq!(runtime.capture(), conflicting.capture());
+    assert!(collected_resources::completed_spills(&runtime, Some(&independent)).is_ok());
+    assert_eq!(
+        collected_resources::completed_spills(&runtime, Some(&conflicting)).err().and_then(|error| error.detail),
+        Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
+    );
+}
+
+#[tokio::test]
 async fn completed_spills_use_native_incarnations_and_keep_each_original_context_and_receipt() {
     for (index, case) in completed_spill_evidence_cases().into_iter().enumerate() {
         let runtime = Fixture::with_sequence(case.runtime.0.clone(), case.runtime.1, 600_000 + index as u64 * 2).await;

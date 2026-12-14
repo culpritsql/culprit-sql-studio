@@ -189,7 +189,7 @@ async fn source_failure_cancel_and_context_change_are_persisted_without_successf
         fixture.backend.focus_failure = Some(stopped);
         let mut runtime = Runtime::from_fixture(fixture).await;
         assert!(runtime.enroll().await);
-        let first = owed(&runtime).await.into_iter().next().unwrap().first;
+        let first = owed(&runtime).await.into_iter().next().unwrap().into_history().first;
         let job = runtime.take_focus().await;
         let result = runtime.execute(&job).await;
         assert_ne!(result.event.status, CollectionStatus::Complete);

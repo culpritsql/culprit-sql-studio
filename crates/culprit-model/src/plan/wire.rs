@@ -1,6 +1,7 @@
 //! The saved plan binds a portable tree and, at most, one native companion.
 
 use std::{
+    borrow::Borrow,
     collections::{BTreeMap, BTreeSet},
     ops::Deref,
 };
@@ -92,13 +93,27 @@ impl<F: NativePlanFacts> PlanWire<F> {
         Self::from_tree(portable, || Ok(native))
     }
 
-    /// Reject ambiguous node references before invoking a native companion decoder.
+    /// Admit a paired saved plan without copying its tree or native companion.
+    pub fn validate_parts(portable: &PortablePlan, native: Option<&F>) -> Result<()> {
+        Self::checked_native(portable, || Ok(native)).map(|_| ())
+    }
+
     fn from_tree(portable: PortablePlan, decode_native: impl FnOnce() -> Result<Option<F>>) -> Result<Self> {
+        let native = Self::checked_native(&portable, decode_native)?;
+        Ok(Self { plan_version: PLAN_WIRE_VERSION, portable, native })
+    }
+
+    /// Reject ambiguous node references before invoking a native companion decoder.
+    /// Both borrowed validation and materialization then run the same owner checks in order.
+    fn checked_native<N: Borrow<F>>(
+        portable: &PortablePlan,
+        decode_native: impl FnOnce() -> Result<Option<N>>,
+    ) -> Result<Option<N>> {
         node_ids(&portable.root)?;
         let native = decode_native()?;
-        F::validate_portable(&portable)?;
-        let native = validate_native(&portable, native)?;
-        Ok(Self { plan_version: PLAN_WIRE_VERSION, portable, native })
+        F::validate_portable(portable)?;
+        validate_native::<F>(portable, native.as_ref().map(Borrow::borrow))?;
+        Ok(native)
     }
 
     pub fn preflight_wire(bytes: &[u8], admission: &dyn PlanAdmission, expected: Option<&EngineId>) -> Result<()> {
@@ -142,7 +157,8 @@ impl<F: NativePlanFacts> PlanWire<F> {
     }
 
     pub fn set_native(&mut self, native: Option<F>) -> Result<()> {
-        self.native = validate_native(&self.portable, native)?;
+        validate_native(&self.portable, native.as_ref())?;
+        self.native = native;
         Ok(())
     }
 
@@ -236,7 +252,7 @@ impl<F: NativePlanFacts> PlanWire<F> {
         changed.insights = None;
         changed.view = None;
         F::validate_portable(&changed)?;
-        let native = validate_native(&changed, native)?;
+        validate_native(&changed, native.as_ref())?;
         self.portable = changed;
         self.native = native;
         Ok(())
@@ -254,14 +270,14 @@ impl<F: NativePlanFacts> PlanWire<F> {
     }
 }
 
-fn validate_native<F: NativePlanFacts>(plan: &PortablePlan, native: Option<F>) -> Result<Option<F>> {
-    if let Some(facts) = &native {
+fn validate_native<F: NativePlanFacts>(plan: &PortablePlan, native: Option<&F>) -> Result<()> {
+    if let Some(facts) = native {
         if facts.owner() != &plan.engine || facts.is_empty() {
             return Err(invalid_plan());
         }
         facts.validate(plan)?;
     }
-    Ok(native)
+    Ok(())
 }
 
 pub trait PlanAdmission {
