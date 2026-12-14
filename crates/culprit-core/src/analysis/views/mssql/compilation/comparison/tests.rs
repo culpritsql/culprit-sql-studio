@@ -360,12 +360,16 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
+    let context = after();
+    let database = context.target.database().unwrap().clone();
+    snapshot.server.database.clone_from(&database.database);
+    snapshot.identity = Some(database);
     let row = current("3");
     crate::facts::mssql::set_query_compilation(
         &mut snapshot,
         Some(CompilationSnapshot {
             source: row.source.to_string(),
-            context: Some(after()),
+            context: Some(context),
             observed_from: "2020-01-01T12:01:00Z".into(),
             observed_until: "2020-01-01T12:01:01Z".into(),
             observations: vec![row],
