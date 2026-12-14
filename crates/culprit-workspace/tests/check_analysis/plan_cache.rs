@@ -38,6 +38,52 @@ fn fix(platform: Option<Platform>) -> (String, Option<String>) {
 }
 
 #[test]
+fn single_use_plan_advice_requires_an_unambiguous_off_setting_at_the_native_scope() {
+    use culprit_mssql::catalog::settings::SettingsCatalog;
+    let cache = |snapshot: &Snapshot| {
+        super::pins::run("query-family", snapshot)
+            .into_iter()
+            .find(|f| f.id == "query-family:plan-cache")
+            .expect("the cache usage remains measured")
+    };
+    for (platform, catalog, name) in [
+        (None, SettingsCatalog::Server, "optimize for ad hoc workloads"),
+        (Some(Platform::AzureSqlDatabase), SettingsCatalog::Scoped, "OPTIMIZE_FOR_AD_HOC_WORKLOADS"),
+        (Some(Platform::AmazonRds), SettingsCatalog::Server, "optimize for ad hoc workloads"),
+    ] {
+        let mut source = snapshot(platform);
+        source.settings.retain(|row| !row.name.eq_ignore_ascii_case(name));
+        let reading = |value| catalog.application(name, Some(value), Some(value), None).unwrap();
+        let enabled = reading("1");
+        let disabled = reading("0");
+        let mut wrong_scope = disabled.clone();
+        wrong_scope.scope = "session".into();
+        let mut duplicate = disabled.clone();
+        duplicate.name = name.to_ascii_uppercase();
+        let mut reference = source.clone();
+        reference.settings.push(enabled.clone());
+        let safe = cache(&reference);
+        let parameterize = safe.fix.unwrap();
+        assert!(parameterize.sql.is_none());
+        for rows in [
+            vec![],
+            vec![reading("unknown")],
+            vec![wrong_scope],
+            vec![disabled.clone(), duplicate],
+            vec![disabled, enabled],
+        ] {
+            let mut observed = source.clone();
+            observed.settings.extend(rows);
+            let advice = cache(&observed);
+            assert_eq!(advice.summary, safe.summary, "{name}");
+            let fix = advice.fix.unwrap();
+            assert!(fix.sql.is_none(), "{name}");
+            assert_eq!(fix.summary, parameterize.summary);
+        }
+    }
+}
+
+#[test]
 fn the_ad_hoc_setting_is_changed_where_the_server_keeps_it() {
     let (_, sql) = fix(None);
     assert!(sql.as_deref().is_some_and(|s| s.contains("sp_configure 'optimize for ad hoc workloads'")), "{sql:?}");
