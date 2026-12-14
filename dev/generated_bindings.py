@@ -17,7 +17,7 @@ ROSTER = frozenset({"Engine.ts", "SqlSyntax.ts", "DatabaseProduct.ts", "engines.
 PLAN_MODEL = frozenset(name + ".ts" for name in """
     Severity Unit Metric Period UtcInstant Sha256Digest SqlIdent PlanRelationKind PlanRelationName
     PlanNodeNames PlanTemporaryTableUse PlanJoinKind PlanBitmapOperation PortablePlan
-    ActualSummary ActivityClient Deadlock DeadlockFix DeadlockFixKind DeadlockFixMessages DeadlockMessages DeadlockPattern DeadlockProcess
+    ActualSummary ActivityClient Deadlock DeadlockFix DeadlockFixKind DeadlockFixMessages DeadlockGroup DeadlockMessages DeadlockPattern DeadlockProcess
     DeadlockReport DeadlockResource DefinitionPayload ExecutionProtection ExportFile ExportFormat ExportNote ExportOptions
     Guess InsightArea LockHolder Message MessageValue NativeLogIssue NativeLogLimits NativeLogProblem NodeKind NodeRuntime
     PayloadUnavailable PlanAccessRows PlanAutomaticIndex PlanChangedColumn PlanConversion PlanConversionIssue
@@ -34,6 +34,7 @@ PLANS = frozenset(name + ".ts" for name in """
 """.split())
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
+        MssqlPageWriteAccess PageWriteOperation
         PageServerReadAvailability PageServerReadExplanation
         PageServerReadStatistics PageServerReadSummary
         PageServerReadReport PageServerReadEntry PageServerReadEntryIdentity
@@ -443,7 +444,7 @@ def binding_owners():
             CompilationSnapshot CompilerAdmissionSnapshot CleanupSnapshot StorageRead
             MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageWaitAddress PageWaitRecheck PageWaitResolution PageWaitObservation PageWaitSnapshot
             MssqlPageTaskHolder MssqlPageTaskHolderPoint PageTaskHolderObservation
-            MssqlPageWriteAccess MssqlPageWritePlanProof PageWriteOperation PageWaitWriterCandidate PageWaitWriterObservation
+            MssqlPageWritePlanProof PageWaitWriterCandidate PageWaitWriterObservation
             CurrentExecutionProfileEvidence ExecutionInputRows ExecutionInputRowsUnavailable ExecutionProfileAvailability ExecutionProfileNodeEvidence ExecutionProfileThreadEvidence ExecutionTaskContext ExecutionTaskWaitKind ExecutionThreadRange MssqlCurrentExecutionProfilePoint MssqlExecutionOperator MssqlExecutionOperators MssqlExecutionOperatorsUnavailable MssqlExecutionProfiles MssqlExecutionProfilesUnavailable MssqlExecutionRelationalInputs MssqlOperatorThreadCounters MssqlOperatorThreadProfile MssqlParallelExchangeWait MssqlSelectedWorkerPoint OutputRowsSoFar ParallelOperatorContext ParallelOperatorContextGap ParallelOperatorObservation
             CompilationBaseline CompilationCounterPoint CompilationAdmissionReport PageWaitWriterRequest
             MssqlReadableResourceHistory MssqlReadableResourceLimitation MssqlResourceReplicaRole

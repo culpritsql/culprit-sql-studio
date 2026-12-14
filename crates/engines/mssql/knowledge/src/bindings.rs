@@ -90,9 +90,7 @@ fn export_engine_declarations() {
     crate::request_work::page_waits::holders::MssqlPageTaskHolder::<()>::export(&config).unwrap();
     crate::request_work::page_waits::holders::MssqlPageTaskHolderPoint::<()>::export(&config).unwrap();
     crate::request_work::page_waits::holders::PageTaskHolderObservation::<()>::export(&config).unwrap();
-    crate::request_work::page_waits::writers::MssqlPageWriteAccess::export(&config).unwrap();
     crate::request_work::page_waits::writers::MssqlPageWritePlanProof::export(&config).unwrap();
-    crate::request_work::page_waits::writers::PageWriteOperation::export(&config).unwrap();
     crate::request_work::page_waits::writers::PageWaitWriterCandidate::<()>::export(&config).unwrap();
     crate::request_work::page_waits::writers::PageWaitWriterObservation::<()>::export(&config).unwrap();
     crate::request_work::page_waits::writers::PageWaitWriterRequest::export(&config).unwrap();
