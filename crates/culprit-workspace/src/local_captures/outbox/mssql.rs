@@ -168,7 +168,7 @@ fn explain_managed_instance_resources(
     let collected_until = captured.collected_until().to_owned();
     let bytes_read = captured.bytes_read();
     let read = Box::new(captured.into_managed_instance_read()?);
-    let report = Box::new(culprit_core::analysis::managed_instance_resources::explain_captured(&read)?);
+    let report = Box::new(read.verified_rows()?.explain());
     Ok(crate::LocalManagedInstanceResources { connection, read, report, collected_from, collected_until, bytes_read })
 }
 

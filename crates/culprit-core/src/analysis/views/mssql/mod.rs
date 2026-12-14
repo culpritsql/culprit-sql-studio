@@ -17,7 +17,6 @@ pub mod hyperscale_log_components;
 pub mod index_configuration;
 pub mod indexed_views;
 pub mod instance_resources;
-pub mod managed_instance_resources;
 pub mod memory_clerks;
 #[cfg(test)]
 mod memory_failures {

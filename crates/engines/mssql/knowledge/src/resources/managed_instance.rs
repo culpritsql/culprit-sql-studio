@@ -145,6 +145,14 @@ pub struct ManagedInstanceHistoryFrame {
     pub samples: Vec<MssqlManagedInstanceResourceSample>,
 }
 
+/// Borrow a single original population in native interval order. Collection
+/// completion and body availability are independent parts of its evidence.
+pub struct ResourceIntervals<'a> {
+    history: &'a MssqlManagedInstanceResourceHistory,
+    observations: Vec<&'a MssqlManagedInstanceResourceSample>,
+    read_complete: bool,
+}
+
 impl MssqlManagedInstanceResourceHistory {
     pub fn is_valid(&self) -> bool {
         let Some(window) = ObservationBounds::new(&self.from, &self.until) else { return false };
@@ -190,15 +198,16 @@ impl MssqlManagedInstanceResourceHistory {
         visitor.check_integrity(self.is_valid())
     }
 
-    pub fn validate_rows<'a>(
-        &self,
+    pub fn intervals<'a>(
+        &'a self,
         rows: impl IntoIterator<Item = &'a MssqlManagedInstanceResourceSample>,
-        complete: bool,
-    ) -> Result<()> {
+        read_complete: bool,
+    ) -> Result<ResourceIntervals<'a>> {
         if !self.is_valid() {
             return Err(invalid_data());
         }
         let mut remaining = self.coverage.records;
+        let mut observations = Vec::new();
         let mut previous = None;
         for row in rows {
             remaining = remaining.checked_sub(1).ok_or_else(invalid_data)?;
@@ -206,11 +215,12 @@ impl MssqlManagedInstanceResourceHistory {
                 return Err(invalid_data());
             }
             previous = Some(row.ended_at.as_str());
+            observations.push(row);
         }
-        if complete && remaining != 0 {
+        if read_complete && remaining != 0 {
             return Err(invalid_data());
         }
-        Ok(())
+        Ok(ResourceIntervals { history: self, observations, read_complete })
     }
 
     pub fn matches_target(&self, target: &CollectionTarget) -> bool {
