@@ -161,7 +161,7 @@ pub fn index_event(event: &ChangeEvent) -> ages::Evidence<'_> {
         kind: event.kind,
         source: event.source,
         action: event.action,
-        table: event.table.as_deref(),
+        table: event.table.as_ref(),
         object: event.object.as_deref(),
         at: &event.at,
         start: event.start(),

@@ -1,7 +1,7 @@
 //! Select the latest reliable lower bound for index age, including resets of usage counters.
 use crate::views::history_diff::{SAME_TIME, USAGE};
 use culprit_model::{
-    events::{EventAction, EventKind, EventSource},
+    events::{EventAction, EventKind, EventSource, EventTable},
     period::epoch,
 };
 
@@ -9,13 +9,20 @@ pub struct Evidence<'a> {
     pub kind: EventKind,
     pub source: EventSource,
     pub action: Option<EventAction>,
-    pub table: Option<&'a str>,
+    pub table: Option<&'a EventTable>,
     pub object: Option<&'a str>,
     pub at: &'a str,
     pub start: f64,
 }
 
 impl Evidence<'_> {
+    fn applies_to(&self, (schema, name): (&str, &str)) -> bool {
+        match self.table {
+            Some(table) => table.matches(schema, name),
+            None => self.is_usage_reset(),
+        }
+    }
+
     pub fn is_usage_reset(&self) -> bool {
         self.kind == EventKind::StatsReset && self.object == Some(USAGE)
     }
@@ -28,7 +35,7 @@ pub struct IndexDates {
 }
 
 pub fn index_dates(
-    table: &str,
+    table: (&str, &str),
     name: &str,
     events: &[Evidence<'_>],
     first_scan: Option<f64>,
@@ -48,12 +55,11 @@ fn later(a: Option<String>, b: Option<&str>) -> Option<String> {
     }
 }
 
-/// The latest the usage counters of `table` (`schema.table`) started over, by the scans: for the table, or for the
-/// whole database.
-pub fn latest_usage_reset(table: &str, events: &[Evidence<'_>]) -> Option<String> {
+/// The latest reset affecting either this table or its whole database.
+pub fn latest_usage_reset(table: (&str, &str), events: &[Evidence<'_>]) -> Option<String> {
     events
         .iter()
-        .filter(|e| e.is_usage_reset() && e.table.is_none_or(|t| t.eq_ignore_ascii_case(table)))
+        .filter(|e| e.is_usage_reset() && e.applies_to(table))
         .max_by(|a, b| epoch(a.at).unwrap_or(0.0).total_cmp(&epoch(b.at).unwrap_or(0.0)))
         .map(|e| e.at.to_owned())
 }
@@ -62,14 +68,21 @@ pub fn latest_usage_reset(table: &str, events: &[Evidence<'_>]) -> Option<String
 /// saw the table appear, or the database dated a change to its table before Culprit's first scan (SQL Server and MySQL
 /// move a table's date when one of its indexes is created). A table change dated after the first scan isn't one: the
 /// scans would have seen a new index appear.
-pub fn latest_creation(table: &str, name: &str, events: &[Evidence<'_>], first_scan: Option<f64>) -> Option<String> {
+pub fn latest_creation(
+    table: (&str, &str),
+    name: &str,
+    events: &[Evidence<'_>],
+    first_scan: Option<f64>,
+) -> Option<String> {
     events
         .iter()
-        .filter(|e| e.table.is_some_and(|t| t.eq_ignore_ascii_case(table)) || (e.is_usage_reset() && e.table.is_none()))
+        .filter(|e| e.applies_to(table))
         .filter(|e| match (e.kind, e.action) {
             // Its usage counters started over: what they say covers only the time since, as for a new index.
             (EventKind::StatsReset, _) => e.is_usage_reset(),
             (EventKind::Index, Some(EventAction::Created)) => e.object.is_some_and(|o| o.eq_ignore_ascii_case(name)),
+            // Table events also carry named objects such as a newly added foreign key.
+            (EventKind::Table, _) if e.object.is_some() => false,
             (EventKind::Table, Some(EventAction::Created)) => true,
             (EventKind::Table, _) => {
                 e.source == EventSource::Database && first_scan.is_none_or(|f| e.start <= f + SAME_TIME)
