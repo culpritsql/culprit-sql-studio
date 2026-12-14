@@ -29,6 +29,19 @@ fn counters(record: &TelemetryRecord) -> &FileIoCounters {
     file
 }
 
+#[test]
+fn a_file_io_sample_cannot_borrow_the_next_files_key_when_reopened() {
+    let (source, mut rows) = file_io_evidence_cases().remove(0);
+    let sibling_key = rows[1].operational().unwrap().key.clone();
+    let record = &mut rows[0];
+    record.validate_retained_native_row(&source).unwrap();
+    let TelemetryRecord::Operational(row) = record else { panic!("native file-I/O point") };
+    assert_ne!(row.key, sibling_key);
+    row.key = sibling_key;
+    assert!(!record.is_valid());
+    assert!(record.validate_retained_native_row(&source).is_err());
+}
+
 #[tokio::test]
 async fn authenticated_file_io_readback_keeps_exact_native_counters_gauges_and_source_headers_as_raw_evidence() {
     for (source, records) in file_io_evidence_cases() {
