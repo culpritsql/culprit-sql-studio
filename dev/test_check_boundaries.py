@@ -5873,6 +5873,8 @@ class SemanticBoundaryTests(unittest.TestCase):
         rust = BOUNDARIES.RustSources(root)
         telemetry = "crates/engines/mssql/provider/src/telemetry/"
         workspace = "crates/culprit-workspace/src/registry/"
+        binding = "crates/culprit-core/src/facts/mssql/catalog_capture.rs"
+        declaration = "crates/engines/mssql/knowledge/src/catalog/capture.rs"
         def datasets():
             return BOUNDARIES.installed_streamed_datasets(root, "mssql", rust, "catalog")
 
@@ -5881,6 +5883,13 @@ class SemanticBoundaryTests(unittest.TestCase):
             (workspace + "mssql/recipes.rs", "REGISTRATIONS.iter().map(Registration::descriptor)",
              "UNINSTALLED.iter().map(Registration::descriptor)"),
             (workspace + "mssql/recipes.rs", "CatalogRead::CheckConstraints", "CatalogRead::Other"),
+            (binding, "catalog::capture::", "catalog::other::"),
+            (binding, "read.dataset(", "read.obsolete_dataset("),
+            (binding, "plain_snapshot(catalog_dataset(read))", "plain_snapshot(other(read))"),
+            (binding, "dataset: catalog_dataset(header.read)", "dataset: other(header.read)"),
+            (declaration, "impl CatalogRead {", "impl RetiredCatalogRead {"),
+            (declaration, "Self::CheckConstraints => DatasetFields::CheckConstraints",
+             "Self::CheckConstraints => DatasetFields::ForeignKeys"),
             (telemetry + "streamed/catalog.rs", "reader!(check_constraints::CheckConstraints)", "reader!(unused::Other)"),
             (telemetry + "streamed/catalog.rs", "CatalogDeclaration::new($recipe", "CatalogDeclaration::new(other"),
             (telemetry + "streamed/catalog.rs", "StreamReader::bind(io,", "StreamReader::bind(other,"),
@@ -6080,11 +6089,22 @@ class SemanticBoundaryTests(unittest.TestCase):
         rust = BOUNDARIES.RustSources(root)
         native = root / "crates/engines/mssql/provider/src/telemetry/streamed/cache.rs"
         host = root / "crates/culprit-workspace/src/registry/mssql/cache.rs"
+        binding = root / "crates/culprit-core/src/facts/mssql/cache_capture.rs"
+        declaration = root / "crates/engines/mssql/knowledge/src/plan_capture/cache.rs"
         def datasets():
             return BOUNDARIES.installed_streamed_datasets(root, "mssql", rust, "cache")
         self.assertIn("RetainedPlans", datasets())
         for path, old, new in (
             (native, "retained_definitions::RetainedPlans", "unused"),
+            (native, "plan_capture::cache::", "plan_capture::other::"),
+            (binding, "plan_capture::cache::", "plan_capture::other::"),
+            (binding, "plain_snapshot(cache_dataset(read))", "plain_snapshot(other(read))"),
+            (binding, "dataset: cache_dataset(header.read)", "dataset: other(header.read)"),
+            (binding, "match read.native_dataset()", "match read.obsolete_dataset()"),
+            (binding, "NativeDataset::Mssql(native)", "NativeDataset::Foreign(native)"),
+            (binding, "None => SnapshotDataset::RetainedPlans", "None => SnapshotDataset::Operational"),
+            (declaration, "impl CacheRead {", "impl RetiredCacheRead {"),
+            (declaration, "Self::RetainedPlans => None", "Self::RetainedPlans => Some(MssqlDataset::CachedRuntime)"),
             (native, "reader!(RetainedPlans)", "unused"),
             (host, "CacheBinding::admit", "OtherBinding::admit"),
             (host, "CacheBinding::admit(request, read)", "CacheBinding::admit(request, read, map_work)"),

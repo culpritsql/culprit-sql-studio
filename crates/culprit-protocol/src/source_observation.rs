@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod acquisition;
+mod activity;
 mod admission;
 mod binding;
 mod capture;

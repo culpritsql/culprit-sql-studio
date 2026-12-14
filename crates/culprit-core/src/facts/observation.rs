@@ -38,6 +38,11 @@ impl SampleScope for EngineFact {
     }
 }
 impl ActivityScope<ActivityBlockingFocusResult> for EngineFact {
+    type Row = crate::telemetry::ActivityObservation;
+
+    fn accepts_activity_row(&self, row: &Self::Row) -> bool {
+        self.metadata_lock_context().is_some_and(|context| context.accepts_row(row))
+    }
     fn is_valid_focused_blocking_scope(
         &self,
         snapshot: &culprit_protocol::ActivitySnapshotDescription,

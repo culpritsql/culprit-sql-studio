@@ -13,7 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The installed observation owns its native row checks and any focused blocking result.
 pub trait ActivityFrameSource<Row>: CapturedSource + ActivityFocusSource {
-    fn accepts_activity_row(&self, row: &Row) -> bool;
+    type NativeLock;
+    fn accepts_activity_lock(&self, lock: &Self::NativeLock) -> bool;
+    fn validate_activity_row(&self, row: &Row) -> Result<()>;
     fn focused_blocking(&self) -> Option<&ActivityBlockingFocusResult<Row>>;
     fn observed_blocking(&self) -> Option<&ActivityBlockingFocusResult<Row>>;
 }
@@ -111,13 +113,16 @@ where
         let scope_id =
             Source::Record::receipt_scope_id(source).map_err(|_| culprit_model::locate_error!(context_error()))?;
         for row in rows {
-            if !source.accepts_activity_row(row.observation)
-                || row.reference.is_some_and(|reference| reference.source_scope_id != scope_id)
-            {
-                return Err(culprit_model::locate_error!(context_error()));
-            }
             if let Some(reference) = row.reference {
+                if reference.source_scope_id != scope_id {
+                    return Err(culprit_model::locate_error!(context_error()));
+                }
+                // Canonical reconstruction already enforces the export's activity-row proof.
                 reference.validate_canonical_record(source, &Source::Record::from(row.observation.clone()))?;
+            } else {
+                source
+                    .validate_activity_row(row.observation)
+                    .map_err(|_| culprit_model::locate_error!(context_error()))?;
             }
         }
         Ok(Self { source, native, context, scope_id, index, references, read_complete })
