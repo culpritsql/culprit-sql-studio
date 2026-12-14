@@ -44,14 +44,14 @@ mod tests {
     use culprit_model::plan::PlanIndexHint;
     use culprit_portable_roster::engine_ids;
 
-    fn optimizer_workload() -> (crate::SnapshotDraft, culprit_mssql::optimizer_requests::Candidate) {
+    fn optimizer_workload(hash: &str) -> (crate::SnapshotDraft, culprit_mssql::optimizer_requests::Candidate) {
         let mut snapshot = crate::analysis::waits::snapshot_with(engine_ids::MSSQL);
         let mut request = snapshot.missing_indexes[0].clone();
         request.schema = "shop".into();
         request.table = "orders".into();
         request.equality = vec!["channel".into()];
         request.inequality.clear();
-        request.query_hashes = vec!["abc".into()];
+        request.query_hashes = vec![hash.into()];
         request.seeks = 40.0;
         request.avg_impact_pct = 80.0;
         let candidate = culprit_mssql::optimizer_requests::merge_candidates([&request]).pop().unwrap();
@@ -90,7 +90,7 @@ mod tests {
     #[test]
     fn filtered_advice_cannot_assemble_a_parameter_proof_from_different_statements() {
         use culprit_mssql::optimizer_index_check::FilteredIndex;
-        let (snapshot, mut request) = optimizer_workload();
+        let (snapshot, mut request) = optimizer_workload("abc");
         request.equality.extend(["active".to_owned(), "expired".to_owned()]);
         let mut index = channel_index(&snapshot, &request);
         index.filter = Some("[active] = 1 AND [expired] = 0".into());
@@ -116,7 +116,7 @@ mod tests {
     #[test]
     fn empty_or_detached_predicate_facts_cannot_authorize_filtered_advice() {
         use culprit_mssql::optimizer_index_check::FilteredIndex;
-        let (snapshot, mut request) = optimizer_workload();
+        let (snapshot, mut request) = optimizer_workload("abc");
         let mut index = channel_index(&snapshot, &request);
         index.filter = Some("[active] = ?".into());
         index.filter_facts = Some(culprit_model::catalog::IndexFilterFacts {
@@ -139,8 +139,23 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_hash_cannot_attribute_an_optimizer_request_to_an_unrelated_statement() {
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        for hash in ["", "  ", culprit_model::REDACTED_PLACEHOLDER] {
+            let (mut snapshot, candidate) = optimizer_workload(hash);
+            let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+            queries[2].query_hash = Some(hash.into());
+            queries[2].plan = None;
+            let linked = asking_queries(snapshot.queries(), &snapshot, &candidate, plans);
+            assert_eq!(linked.len(), 1, "{hash:?} cannot be a workload identity");
+            assert_eq!(linked[0].id, snapshot.queries()[0].id, "keep the independently admitted plan");
+        }
+    }
+
+    #[test]
     fn a_foreign_plan_hint_cannot_link_a_local_optimizer_request() {
-        let (snapshot, candidate) = optimizer_workload();
+        let (snapshot, candidate) = optimizer_workload("abc");
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let plans = crate::CheckEngines::Admitted(&roster).plans();
         for (database, local) in [(snapshot.server.database.as_str(), true), ("other_database", false)] {
@@ -164,7 +179,7 @@ mod tests {
 
     #[test]
     fn native_and_paired_rows_link_hashes_first_and_only_admitted_plan_hints_once() {
-        let (snapshot, candidate) = optimizer_workload();
+        let (snapshot, candidate) = optimizer_workload("abc");
         let pair = snapshot.checked_pair().unwrap();
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let plans = crate::CheckEngines::Admitted(&roster).plans();
