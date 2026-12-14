@@ -11,7 +11,7 @@ use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::publication;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
-use culprit_evidence::analytical::test_support::{JsonProjection, retained::OriginalRefusal};
+use culprit_evidence::analytical::test_support::JsonProjection;
 use culprit_evidence::analytical::{ProjectionCatalog, RowProjection};
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::object_store::transport::*;
@@ -357,30 +357,11 @@ impl Fixture {
         source_queries: u32,
         read_metrics: Option<ReadWorkMetrics>,
     ) -> Self {
-        Self::with_archive(|schema| {
-            let mut native = Recovery::capture("fixture:archive", schema, source, records, 100_000);
-            native.manifest.source_queries = source_queries;
-            native.manifest.read_metrics = read_metrics;
-            native
-        })
-        .await
-    }
-
-    pub(in crate::evidence::tests) async fn capture_after_refusal(
-        source: CollectionDescription,
-        records: Vec<TelemetryRecord>,
-        refusal: OriginalRefusal,
-    ) -> Self {
-        Self::with_archive(|schema| {
-            Recovery::capture_for_refusal(refusal, "fixture:archive", schema, source, records, 100_000)
-        })
-        .await
-    }
-
-    async fn with_archive(capture: impl FnOnce(&str) -> Recovery) -> Self {
         let objects = Arc::new(Objects::default());
         let catalog = Arc::new(PhysicalCatalog::<JsonProjection>::new().unwrap());
-        let native = capture(catalog.digest());
+        let mut native = Recovery::capture("fixture:archive", catalog.digest(), source, records, 100_000);
+        native.manifest.source_queries = source_queries;
+        native.manifest.read_metrics = read_metrics;
         let archive =
             Arc::new(ObjectRecoveryStore::create(objects.clone(), native.manifest.contract.clone()).await.unwrap());
         let material = archive_capture(objects.clone(), catalog.clone(), archive, native).await;

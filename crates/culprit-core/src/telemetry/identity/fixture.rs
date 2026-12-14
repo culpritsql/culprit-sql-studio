@@ -27,11 +27,6 @@ impl culprit_evidence::analytical::test_support::retained::FixtureBinding for Na
         let profile = TelemetryRecord::original_profile(source)?;
         match expected {
             OriginalRefusal::ForeignOwner => TelemetryRecord::encode(source, capture, record, profile),
-            OriginalRefusal::NormalizedRecord => {
-                record.normalize_for_source(source, profile)?;
-                assert!(!record.is_valid(), "a normalized record refused for validity must still be invalid");
-                TelemetryRecord::encode_normalized(source, capture, record)
-            }
             OriginalRefusal::UnscopedSample | OriginalRefusal::MssqlDataset | OriginalRefusal::CachedSample => {
                 let refusal = record
                     .normalize_for_source(source, profile)
