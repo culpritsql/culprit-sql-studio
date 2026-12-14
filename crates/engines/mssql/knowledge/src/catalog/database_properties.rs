@@ -1,6 +1,11 @@
 //! Selected-database catalog facts retain their native clock and scope independently of current scan ownership.
-use crate::{facts::MssqlFact, operations::current::points::CurrentPoint};
+use crate::{
+    facts::{MssqlFact, snapshot::SnapshotSample},
+    operations::current::points::CurrentPoint,
+};
 use culprit_model::{Error, Result, StateSourceCoverage, plan::digest, time::ObservationBounds};
+use culprit_protocol::captured_snapshot::OperationalSource;
+use culprit_protocol::source_observation::CollectionSource;
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -326,6 +331,27 @@ pub struct DatabasePropertiesRead {
     pub read_complete: bool,
 }
 impl DatabasePropertiesRead {
+    pub fn from_rows<'row, Request: 'row, Source, Row, Session: 'row>(
+        source: &Source,
+        rows: impl IntoIterator<Item = &'row Row>,
+        read_complete: bool,
+    ) -> Result<Self>
+    where
+        Source: CollectionSource + OperationalSource<Row> + 'row,
+        Row: SnapshotSample<NativeFact = MssqlFact<Request, Source, Row, Session>> + 'row,
+    {
+        let (coverage, observation) = DatabasePropertiesObservation::recorded(source, rows)?;
+        let context = ObservationReadContext::Native { context: Box::new(source.operational_context()?) };
+        let read = Self {
+            target: source.target_partition().0.clone(),
+            context,
+            source: coverage,
+            observation: observation.map(Box::new),
+            read_complete,
+        };
+        read.is_valid().then_some(read).ok_or_else(|| culprit_model::locate_error!(invalid()))
+    }
+
     pub fn is_valid(&self) -> bool {
         let Some(database) = self.target.database() else { return false };
         self.target.is_valid()

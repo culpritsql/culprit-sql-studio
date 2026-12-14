@@ -1,4 +1,4 @@
-use super::{CollectionDescription, database_properties_read};
+use super::super::CollectionDescription;
 use crate::telemetry::SnapshotDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
@@ -7,6 +7,7 @@ use culprit_mssql::catalog::database_properties::{
     DatabasePropertyCodeKind, DatabasePropertyState, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
     MssqlDatabaseReplicaRoleUnavailable,
 };
+use culprit_mssql::operations::current::points::CurrentPoint;
 use culprit_protocol::ObservationReadContext;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
@@ -48,7 +49,7 @@ fn read() -> DatabasePropertiesRead {
             Box::new(point),
         ))),
     );
-    database_properties_read(&source(), [&row], true).unwrap()
+    DatabasePropertiesRead::from_rows(&source(), [&row], true).unwrap()
 }
 
 #[test]
@@ -175,7 +176,7 @@ fn auto_shrink_configuration_keeps_native_true_false_and_null_without_accepting_
         let bytes = serde_json::to_vec(&original).unwrap();
         let restored: DatabasePropertiesObservation = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(restored.auto_shrink, native);
-        assert!(source().accepts_current_point(&restored));
+        assert!(restored.fits_source(&source()));
     }
     let mut missing = serde_json::to_value(point()).unwrap();
     missing.as_object_mut().unwrap().remove("auto_shrink");
@@ -206,7 +207,7 @@ fn standby_and_delayed_durability_keep_nullable_native_configuration_and_codes_i
                 serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
             assert_eq!(restored.in_standby, standby);
             assert_eq!(restored.delayed_durability, original.delayed_durability);
-            assert!(source().accepts_current_point(&restored));
+            assert!(restored.fits_source(&source()));
         }
     }
     for field in ["in_standby", "delayed_durability"] {
@@ -225,7 +226,7 @@ fn service_broker_configuration_preserves_native_true_false_null_and_requires_it
         let restored: DatabasePropertiesObservation =
             serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
         assert_eq!(restored.broker_enabled, broker_enabled);
-        assert!(source().accepts_current_point(&restored));
+        assert!(restored.fits_source(&source()));
     }
     let mut missing = serde_json::to_value(point()).unwrap();
     missing.as_object_mut().unwrap().remove("broker_enabled");
@@ -253,7 +254,7 @@ fn feature_and_replication_flags_require_their_nullable_native_contract_without_
             let mut encoded = serde_json::to_value(point()).unwrap();
             encoded[field] = native.clone();
             let decoded: DatabasePropertiesObservation = serde_json::from_value(encoded).unwrap();
-            assert!(decoded.is_valid() && source().accepts_current_point(&decoded));
+            assert!(decoded.is_valid() && decoded.fits_source(&source()));
             assert_eq!(serde_json::to_value(decoded).unwrap()[field], native, "{field}");
         }
         let mut omitted = serde_json::to_value(point()).unwrap();
