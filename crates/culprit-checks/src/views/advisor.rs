@@ -5,7 +5,7 @@
 use crate::indexes::{
     catalog::{CatalogReview, IndexFinding},
     filter_groups::ScanGroup,
-    foreign_keys::{FK_OWN_FINDING_ROWS, Measurements},
+    foreign_keys::FK_OWN_FINDING_ROWS,
 };
 use crate::refine::{RefinableFinding, RefineTable};
 use crate::table_catalog::TableCatalogIndex;
@@ -113,12 +113,13 @@ pub fn catalog_incomplete(connection: String, engine: EngineId, taken_at: String
 }
 
 /// Original measurements used to build the advisor's candidate list.
-pub struct CandidateSources<'a, P, C, V, W, M> {
+pub struct CandidateSources<'a, P, C, V, W, Covered> {
     pub optimizer: Vec<IndexCandidate>,
     pub scans: Vec<ScanGroup<'a>>,
     pub engine_built: Vec<EngineBuiltGroup<'a, P, C, V, W>>,
     pub constraints: &'a [ConstraintIssue],
-    pub foreign_keys: M,
+    pub catalog_for_key: Covered,
+    pub plans: culprit_model::CheckPlans<'a>,
 }
 
 /// Bound finding identifiers are supplied by the registered checks.
@@ -145,17 +146,26 @@ pub struct Advisor<'a, F, P, C, V, W, T: RefineTable> {
 impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V, W, T> {
     pub fn compose(
         self,
-        sources: CandidateSources<'a, P, C, V, W, impl Measurements>,
+        sources: CandidateSources<'a, P, C, V, W, impl Fn(&ForeignKey) -> bool>,
         links: &impl FindingLinks,
-    ) -> IndexAdvice {
+    ) -> IndexAdvice
+    where
+        P: crate::refine::RefinePlan,
+    {
         let statements = RecordedStatements::new(self.workload, self.sources);
         let observed = &self.tables;
         let profile = self.catalog.profile;
         let mut candidates = sources.optimizer;
         self.merge_plan_scans(&mut candidates, sources.scans, links);
         self.merge_engine_built(&mut candidates, sources.engine_built);
-        let small_foreign_keys =
-            self.merge_foreign_keys(&mut candidates, &statements, &sources.foreign_keys, sources.constraints, links);
+        let small_foreign_keys = self.merge_foreign_keys(
+            &mut candidates,
+            &statements,
+            sources.catalog_for_key,
+            sources.plans,
+            sources.constraints,
+            links,
+        );
         let skipped = admission::prune_and_rank(
             profile,
             &self.server.wire().database,

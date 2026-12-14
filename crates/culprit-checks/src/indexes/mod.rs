@@ -173,10 +173,6 @@ impl<'a> AdmittedCatalog<'a> {
         )
     }
 
-    fn statement(&self, position: usize) -> Result<&'a culprit_model::workload::QueryStat> {
-        self.base.queries().get(position).ok_or_else(|| EngineRefusal::InvalidSource.into())
-    }
-
     fn history(&self, query: &culprit_model::workload::QueryStat) -> bool {
         culprit_check_kit::evidence::query_is_history(self.base.fields().workload.as_ref(), query, self.complete)
     }

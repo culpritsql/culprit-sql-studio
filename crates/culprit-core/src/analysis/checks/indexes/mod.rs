@@ -31,7 +31,7 @@ pub(crate) use filtered_scan::{disabled_leading_index, scan_groups};
 pub(crate) use unindexed_fk::bind_foreign_keys;
 #[cfg(test)]
 pub(crate) use unindexed_fk::unindexed_fk;
-pub(crate) use unindexed_fk::{UnindexedFkCheck, fk_is_indexed, foreign_key_measurements, unindexed_fk_finding_id};
+pub(crate) use unindexed_fk::{UnindexedFkCheck, fk_is_indexed, foreign_key_coverage, unindexed_fk_finding_id};
 pub(crate) use unused_index::bind_unused;
 #[cfg(test)]
 pub(crate) use unused_index::unused_index;
