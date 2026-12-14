@@ -22,6 +22,39 @@ class DriverReadTests(unittest.TestCase):
     def verify(self):
         verify_driver_reads(self.root, RustSources(self.root))
 
+    def test_live_controls_cannot_move_into_replay_even_when_the_manifest_is_unchanged(self):
+        for engine, name in (
+            ("sqlite", "METADATA_TIMEOUT_MS"),
+            ("postgres", "PROGRESS_STATEMENT_TIMEOUT_MS"),
+            ("yugabyte", "PROGRESS_STATEMENT_TIMEOUT_MS"),
+            ("mysql", "MAX_LIVE_QUERIES"),
+            ("mssql", "QUERY_STORE_TIMEOUT_MS"),
+            ("clickhouse", "LIVE_SQL_BYTES"),
+        ):
+            with self.subTest(engine=engine):
+                self.write(engine, "mod execution;")
+                self.write(engine, f"const {name}: u32 = 200;", "src/execution.rs")
+                shared = self.root / "crates/engines" / engine / "knowledge/src"
+                shared.mkdir(parents=True)
+                (shared / "lib.rs").write_text("mod read;")
+                module = shared / "read.rs"
+                module.write_text(f"// const {name}: u32 = 9;\n#[cfg(test)] const {name}: u32 = 1;")
+                self.verify()
+                module.write_text(f"#[cfg(feature = \"capture\")] pub(crate) const {name}: u32 = 7;")
+                with self.assertRaisesRegex(RuntimeError, f"live execution limit {name}"):
+                    self.verify()
+                module.write_text("")
+
+    def test_strict_check_requires_the_live_control_in_a_built_provider_module(self):
+        self.write("sqlite", "mod execution;")
+        control = "const METADATA_TIMEOUT_MS: u32 = 200;"
+        self.write("sqlite", control, "src/unreachable.rs")
+        execution = self.write("sqlite", f"#[cfg(test)] {control}", "src/execution.rs")
+        with self.assertRaisesRegex(RuntimeError, "sqlite provider is missing live execution limits: METADATA_TIMEOUT_MS"):
+            verify_driver_reads(self.root, RustSources(self.root, strict=True))
+        execution.write_text(control)
+        verify_driver_reads(self.root, RustSources(self.root, strict=True))
+
     def refused(self, source, message):
         for engine in PROVIDERS:
             with self.subTest(engine=engine, source=source):

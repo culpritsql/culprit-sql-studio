@@ -26,7 +26,7 @@ python3 -B dev/architecture_metrics.py --read-probe defb2f349 --store-probe b378
 
 The SQLite read touched three files in SQLite Knowledge and its provider tests. The memory store touched eight files including its two new crate files, two existing manifests, the lockfile and two test changes. The single production Rust registration outside the adapter was in the store registry. Pass the corresponding commits when repeating either experiment.
 
-## Warm Knowledge edit
+## Warm provider edit
 
 Use an isolated checkout with its ordinary development profile and cache. Run the same command until all emitted compiler artifacts are fresh.
 
@@ -35,7 +35,7 @@ cargo check --message-format=json --locked --workspace --exclude culprit-app --l
   > "$receipts/warm.jsonl"
 ```
 
-Temporarily change only `METADATA_TIMEOUT_MS` from 250 to 249 in `crates/engines/sqlite/knowledge/src/file.rs`. Run the identical command with a separate output file. Restore the original line immediately, even if the command fails. Verify the checkout is clean before producing the report.
+Temporarily change only `METADATA_TIMEOUT_MS` from 250 to 249 in `crates/engines/sqlite/provider/src/execution.rs`. Run the identical command with a separate output file. Restore the original line immediately, even if the command fails. Verify the checkout is clean before producing the report.
 
 ```sh
 cargo check --message-format=json --locked --workspace --exclude culprit-app --lib --bins \
@@ -45,19 +45,32 @@ cargo check --message-format=json --locked --workspace --exclude culprit-app --l
 ```sh
 git diff --exit-code
 python3 -B dev/architecture_metrics.py \
-  --rebuild culprit-sqlite-knowledge "$receipts/warm.jsonl" "$receipts/edited.jsonl" \
+  --rebuild culprit-sqlite-provider "$receipts/warm.jsonl" "$receipts/edited.jsonl" \
   > "$receipts/rebuild.json"
 ```
 
 The report requires successful builds, matching compiler targets, profiles and features, zero baseline rebuilds, and a rebuild of the edited owner. `rebuilt_packages` lists the actual dirty workspace packages. `possible_consumers_including_optional_targets` is the wider reverse manifest graph, including desktop and optional features. A rebuild outside that graph fails the measurement.
 
-### Isolating a driver change
+### Checking all six providers
 
-Repeat the workspace measurement with a separate receipt directory. Change only the private
-`BUSY_WAIT` in `crates/engines/sqlite/provider/src/read.rs` from 20 to 19 milliseconds for the
-edited run. Restore the original and use `--rebuild culprit-sqlite-provider` for the report.
-The busy wait concerns access to the open file. The metadata limit above also constrains the
-published read budget. Keeping the two probes separate shows which consumers depend on each.
+Use a fresh pair of receipts for each edit. Each constant lives in
+`crates/engines/<engine>/provider/src/execution.rs`. Change one bound at a time, restore
+the file and pass `--rebuild culprit-<engine>-provider` to the report.
+
+| Engine | Control | Temporary edit |
+|---|---|---|
+| sqlite | `METADATA_TIMEOUT_MS` | 250 to 249 |
+| postgres, yugabyte | `STATEMENT_TIMEOUT_MS` | 1,000 to 999 in each provider separately |
+| clickhouse | `LIVE_SQL_BYTES` | 4,096 to 4,095 |
+| mssql | `QUERY_STORE_TIMEOUT_MS` | 120,000 to 119,999 |
+| mysql | `MAX_LIVE_QUERIES` | `MAX_SOURCE_QUERIES + 1` to `MAX_SOURCE_QUERIES` |
+
+On `1c0a4dc49`, each equivalent edit in Knowledge rechecked seven packages. On
+`456f6a908`, each edit rechecked four packages. Only the provider, Workspace, CLI
+and MCP became dirty. All twelve pairs used the same 403 compiler artifacts and
+features, with no rebuilds on the warm run. The desktop target was excluded.
+These probes cover live execution. A change to the meaning of recorded data can
+also require recompiling replay and its consumers.
 
 For quick compiler feedback while editing SQLite, use the same command for both the warm and
 edited runs, with separate receipts from the workspace experiment.
@@ -68,14 +81,17 @@ cargo check --message-format=json --locked -p culprit-sqlite-knowledge -p culpri
 ```
 
 With a fresh baseline, repeat the metadata edit, redirect to `sqlite-edited.jsonl`, restore the
-source and compare those two files with `--rebuild culprit-sqlite-knowledge`. Run the relevant
+source and compare those two files with `--rebuild culprit-sqlite-provider`. Run the relevant
 behavioral tests when the change is ready. A focused check cannot measure workspace isolation.
 
-On `13f5a4923`, the first focused check rebuilt 20 artifacts across 19 packages in 33 seconds.
-The next check reused all 96 artifacts. Changing the metadata limit rechecked the two SQLite packages in 0.56 seconds.
-A warm workspace check of that edit rechecked seven packages in 8.01 seconds. The driver change
-alone rechecked four in 4.79 seconds. These are individual local observations. Compare package
-sets across changes and measure timing on the machine used for development.
+### Checking native read isolation
+
+Repeat the workspace experiment with `BUFFERED_BATCHES` in
+`crates/culprit-read/src/lib.rs` temporarily changed from 1 to 2. Compare the receipts
+with `--rebuild culprit-read`. The edit rechecked 30 packages on `e6c1cfc80` and 14 on
+`2186bebaa`. The latter run took longer locally (10.61 seconds versus 7.46).
+The package sets show which consumers no longer compile the reader. Measure
+timing separately on the machine used for development.
 
 ## External dependency atlas
 

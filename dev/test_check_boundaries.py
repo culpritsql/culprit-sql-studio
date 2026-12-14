@@ -1083,6 +1083,19 @@ class FinalArchitectureTests(unittest.TestCase):
             (root / "Cargo.toml").write_text('[workspace.dependencies]\nculprit-core = "1"\n')
             return self.guard["Workspace"](root)
 
+    def test_shared_runtime_services_cannot_acquire_native_readers(self):
+        for consumer in ("culprit-evidence", "culprit-warehouse", "culprit-notify", "culprit-collector",
+                         "culprit-collector-host", "culprit-synthesis", "culprit-store-registry"):
+            with self.subTest(consumer=consumer):
+                workspace = self.fixture()
+                workspace.packages[consumer] = {"dev-dependencies": {"culprit-read": "1"}}
+                BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+                workspace.packages[consumer]["target"] = {
+                    'cfg(unix)': {"build-dependencies": {"native": {"package": "culprit-read", "optional": True}}}
+                }
+                with self.assertRaisesRegex(RuntimeError, rf"{consumer} directly depends on culprit-read"):
+                    BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+
     def test_live_provider_execution_stops_at_native_applications(self):
         workspace = self.fixture()
         workspace.packages.update({

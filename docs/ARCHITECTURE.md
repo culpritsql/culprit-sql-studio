@@ -1651,8 +1651,8 @@ separately by the [final architecture gate](#native-service-graph).
 
 ### Combined architecture measurements
 
-At `4314ae1ee`, the 61 workspace packages have 306 direct runtime or build dependency pairs,
-including 33 optional pairs. Cargo resolved 690 packages and 2,643 runtime or build pairs with
+At `e04ed22cb`, the 61 workspace packages have 293 direct runtime or build dependency pairs,
+including 33 optional pairs. Cargo resolved 690 packages and 2,641 runtime or build pairs with
 all features enabled. The [dependency guide](DEPENDENCIES.md) lists the direct edges. The
 [measurement commands](../dev/architecture-metrics.md) describe how to reproduce these results.
 
@@ -1660,12 +1660,19 @@ all features enabled. The [dependency guide](DEPENDENCIES.md) lists the direct e
 |---|---|
 | Engine names | The production walk found no engine spellings in CLI, MCP, desktop, Archive Web, Plans or WASM. It found 5,961 in 509 Core files, 1,478 in 124 Workspace files and 13 in two Model files. A spelling can refer to a catalog key, a registration or a decision. Review what the code does before moving it. |
 | Core size | The same walk counted 47,176 nonblank production code lines in 770 files, excluding tests, comments, documentation and literal contents. This includes engine bindings. The review below distinguishes those bindings from decisions that belong elsewhere. |
-| SQLite read policy | Changing the metadata timeout made a warm workspace `cargo check` recheck SQLite Knowledge, its provider, Core, Workspace, CLI, MCP and Archive Web. The other five providers stayed fresh. Knowledge applies this bound to both the native read and its published budget. |
-| SQLite driver | Changing the private busy wait rechecked the SQLite provider, Workspace, CLI and MCP. Core and Archive Web consume the engine's knowledge independently of its driver. |
+| Live controls across all six engines | A one-line change to a live timeout, SQL size limit or query count used to recheck seven packages. Each edit now rechecks only the selected provider, Workspace, CLI and MCP. Core, Archive Web, Knowledge and the other five providers stay fresh. |
+| Native reader | A one-line change to a read buffer rechecked 14 packages, down from 30. Services that only need cancellation now use Tokio's cancellation token directly. This removes 13 direct workspace dependencies on Read. |
 
-Both SQLite probes ran on `13f5a4923` with the same Rust sources and manifests as `4314ae1ee`.
-Each workspace baseline reused 403 compiler artifacts. These measurements describe compiler work.
-Use the targeted tests for behavior and the combined workspace checks for integration.
+The provider probes compare `1c0a4dc49` with `456f6a908`. The reader probes compare
+`e6c1cfc80` with `2186bebaa`. Every warm workspace check reused all 403 compiler artifacts
+with desktop excluded. These measurements describe compiler work. Use targeted tests for
+behavior and the combined workspace checks for integration.
+
+The [dependency checks](../dev/check-boundaries.py) limit who can import the native
+reader and concrete providers. The [source checks](../dev/boundary_driver_reads.py)
+require the measured live controls in provider modules and flag live limit declarations
+in Knowledge or Portable. When adding an engine, keep deadlines for issuing queries
+in the provider. Keep bounds used to validate saved evidence with the data owner.
 
 ### Reviewing a change that crosses engines
 
