@@ -100,8 +100,8 @@ pub use mssql::{
 };
 pub use mysql::MetadataLockContextReceipt;
 pub use mysql::{
-    MetadataLockContextDescription, bind_mariadb_thread_group, galera_context, galera_header_is_valid,
-    galera_point_fits_source, group_point_fits_source, group_replication_context, group_replication_header_is_valid,
+    MetadataLockContextDescription, bind_mariadb_thread_group, galera_context, galera_point_fits_source,
+    group_point_fits_source, group_replication_context,
 };
 mod native_failures;
 mod native_range;
@@ -227,12 +227,11 @@ pub use investigations::{
 };
 pub use jobs::{
     MAX_MSSQL_AGENT_JOB_OBSERVATIONS, MAX_MYSQL_SCHEDULED_EVENTS, MssqlAgentJobsSnapshot, MysqlEventsSnapshot,
-    TimescaleJobsSnapshot, bind_event_acquisition, check_mysql_event_wire_size, event_fits_source,
-    event_metadata_matches_source,
+    TimescaleJobsSnapshot, bind_event_acquisition, check_mysql_event_wire_size,
 };
 pub(crate) use jobs::{
-    agent_accepts_row, agent_metadata_matches_source, event_metadata_matches_snapshot, timescale_metadata_accepts,
-    timescale_metadata_matches_snapshot, timescale_metadata_matches_source,
+    agent_accepts_row, agent_metadata_matches_source, timescale_metadata_accepts, timescale_metadata_matches_snapshot,
+    timescale_metadata_matches_source,
 };
 pub(crate) use maintenance_progress::maintenance_matches_waiter;
 pub use maintenance_progress::{MaintenanceProgressSnapshot, bind_postgres_maintenance, bind_yugabyte_maintenance};

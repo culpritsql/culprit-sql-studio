@@ -1,14 +1,11 @@
-use super::{
-    CollectionDescription, SnapshotDataset, StateSnapshotDescription, group_point_fits_source,
-    group_replication_context,
-};
+use super::{CollectionDescription, group_point_fits_source, group_replication_context};
 use crate::telemetry::MysqlReplicationGauge;
-use crate::telemetry::NativeDataset;
 use crate::telemetry::SourceObservation;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, RecordedOperationalRead,
     ReplicationGauge, TelemetryRecord,
 };
+use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::SourceContinuity;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceKind, StateSourceCoverage};
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;

@@ -1,4 +1,6 @@
 //! The closed MySQL and MariaDB catalog. The host supplies authenticated carrier types.
+mod source;
+
 use culprit_model::MeasurementScope;
 use culprit_protocol::capture_history::RecordedRead;
 use culprit_protocol::{NativeReadContext, StateSnapshotDescription};

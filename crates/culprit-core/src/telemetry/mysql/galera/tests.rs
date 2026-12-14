@@ -1,12 +1,10 @@
-use super::{
-    CollectionDescription, SnapshotDataset, StateSnapshotDescription, galera_context, galera_point_fits_source,
-};
-use crate::telemetry::NativeDataset;
+use super::{CollectionDescription, galera_context, galera_point_fits_source};
 use crate::telemetry::SourceObservation;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, ProviderIncident,
     TelemetryRecord,
 };
+use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::SourceContinuity;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage};
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
