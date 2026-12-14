@@ -70,8 +70,10 @@ pub fn bind_postgres_focused_frame(read: ProgressRead, request: &CollectionReque
     let (_, focus) = postgres_progress_focus(request)?;
     let captured = bind_postgres_progress(read, Some(focus))?.progress;
     let frame = match captured {
-        BoundPostgresProgress::Maintenance(snapshot) => FrozenObservation::maintenance(MAINTENANCE_SOURCE, snapshot),
-        BoundPostgresProgress::CurrentWork(snapshot) => FrozenObservation::current_work(snapshot),
+        BoundPostgresProgress::Maintenance(snapshot) => {
+            crate::read_adapter::request_work::maintenance_frame(MAINTENANCE_SOURCE, snapshot)
+        }
+        BoundPostgresProgress::CurrentWork(snapshot) => crate::read_adapter::current_work_frame(snapshot),
     };
     frame.for_request(request)
 }

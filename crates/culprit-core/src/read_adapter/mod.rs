@@ -1,11 +1,13 @@
 //! Adapters for concrete telemetry routes and their source-owned settlement.
 
 mod activity;
+pub(crate) use activity::{activity_frame, blocking_frame};
 mod frozen;
 mod mysql;
 mod pgwire_activity;
 mod profile;
 mod request_work;
+pub(crate) use request_work::current_work_frame;
 mod snapshot;
 pub use pgwire_activity::{bind_postgres_activity, bind_yugabyte_activity};
 mod yugabyte;

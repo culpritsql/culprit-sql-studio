@@ -5,7 +5,7 @@ pub(crate) fn explain(snapshot: &Snapshot) -> Option<Box<ManagedInstanceResource
     crate::facts::mssql::managed_instance_resources(snapshot).map(|original| {
         Box::new(match original {
             RecordedManagedInstanceResourceRead::Captured { read } => {
-                crate::analysis::managed_instance_resources::explain_captured(read).unwrap_or_else(|_| {
+                read.verified_rows().map(|intervals| intervals.explain()).unwrap_or_else(|_| {
                     culprit_mssql::resources::managed_instance::report::unavailable(&culprit_model::message!(
                         "view.mi_resources.invalid"
                     ))

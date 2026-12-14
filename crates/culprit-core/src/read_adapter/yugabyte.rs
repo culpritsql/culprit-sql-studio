@@ -88,7 +88,7 @@ pub fn bind_yugabyte_progress(
     request: &CollectionRequest,
 ) -> Result<super::FrozenObservation> {
     let captured = bind_yugabyte_progress_snapshot(read, progress_focus(request)?)?;
-    super::FrozenObservation::maintenance(culprit_yugabyte_knowledge::reads::progress::SOURCE, captured)
+    crate::read_adapter::request_work::maintenance_frame(culprit_yugabyte_knowledge::reads::progress::SOURCE, captured)
         .for_request(request)
 }
 

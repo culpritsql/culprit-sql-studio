@@ -2,7 +2,7 @@
 use super::{CollectionDescription, SourceObservation};
 use culprit_model::error::{Error, Result};
 use culprit_mssql::resources::managed_instance::{
-    MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample,
+    MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample, ResourceIntervals,
 };
 use culprit_protocol::{
     CollectionStop, SampleHistoryHeader,
@@ -29,19 +29,17 @@ pub type CapturedManagedInstanceResourceRead =
     CapturedSnapshotRead<CollectionDescription, MssqlManagedInstanceResourceSample>;
 
 impl CapturedPopulation<MssqlManagedInstanceResourceSample> for CollectionDescription {
-    type Members<'a> = &'a MssqlManagedInstanceResourceHistory;
+    type Members<'a> = ResourceIntervals<'a>;
 
     fn validate_population<'a>(
         &'a self,
         rows: impl IntoIterator<Item = &'a MssqlManagedInstanceResourceSample>,
         complete: bool,
-    ) -> Result<&'a MssqlManagedInstanceResourceHistory>
+    ) -> Result<Self::Members<'a>>
     where
         MssqlManagedInstanceResourceSample: 'a,
     {
-        let history = self.managed_instance_history()?;
-        history.validate_rows(rows, complete)?;
-        Ok(history)
+        self.managed_instance_history()?.intervals(rows, complete)
     }
 }
 

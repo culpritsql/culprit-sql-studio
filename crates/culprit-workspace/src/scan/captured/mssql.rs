@@ -146,7 +146,7 @@ pub(in crate::scan) const CACHED_RUNTIME: RegisteredRead<CachedRuntimeRead> = Re
 
 pub(crate) const MANAGED_INSTANCE_RESOURCES: RegisteredRead<CapturedManagedInstanceResourceRead> = RegisteredRead {
     engine: engine_ids::MSSQL,
-    validate: |read, _| analysis::managed_instance_resources::explain_captured(read).map(drop),
+    validate: |read, _| read.verified_rows().map(drop),
     append: |snapshot, read| {
         retain_unchanged(
             snapshot,

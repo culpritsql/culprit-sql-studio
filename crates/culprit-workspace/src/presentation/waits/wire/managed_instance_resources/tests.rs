@@ -1,28 +1,7 @@
 use super::*;
 use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
-use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
+use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_report as report;
 use culprit_model::coverage::SourceState;
-use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport;
-fn report(case: ManagedInstanceResourceCase) -> ManagedInstanceResourceReport {
-    let (source, rows) = managed_instance_resource_case(case);
-    let rows = rows
-        .into_iter()
-        .map(|row| match row {
-            culprit_core::telemetry::TelemetryRecord::ResourceSample(
-                culprit_core::telemetry::ResourceSampleRecord::ManagedInstance(row),
-            ) => *row,
-            _ => panic!(),
-        })
-        .collect::<Vec<_>>();
-    culprit_core::analysis::managed_instance_resources::explain(
-        culprit_core::analysis::managed_instance_resources::ManagedInstanceResourceEvidence {
-            source: &source,
-            observations: &rows,
-            read_complete: true,
-        },
-    )
-    .unwrap()
-}
 fn granted_policy() -> SqlDisclosure {
     let engine =
         culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();

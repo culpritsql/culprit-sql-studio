@@ -1,9 +1,7 @@
 //! Interpretation of one validated native history; current observer and custody details stay private.
-use super::{
-    MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
-};
+use super::{MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample, ResourceIntervals};
 use crate::catalog::MssqlCatalogAvailability;
-use culprit_model::{ErrorCode, Result, SourceState, format, i18n::Message, t};
+use culprit_model::{ErrorCode, SourceState, format, i18n::Message, t};
 
 pub use culprit_mssql_portable::reports::managed_instance::{
     ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
@@ -12,56 +10,54 @@ pub use culprit_mssql_portable::reports::managed_instance::{
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.mi_resources.title"));
 
-pub fn explain(
-    history: &MssqlManagedInstanceResourceHistory,
-    observations: &[MssqlManagedInstanceResourceSample],
-    read_complete: bool,
-) -> Result<ManagedInstanceResourceReport> {
-    history.validate_rows(observations, read_complete)?;
-    let mut report = unavailable(&culprit_model::message!("view.mi_resources.unavailable"));
-    report.source_state =
-        if !read_complete && matches!(history.coverage.state, SourceState::Collected | SourceState::Partial) {
-            SourceState::Partial
-        } else {
-            history.coverage.state
-        };
-    report.native_source = Some(history.coverage.clone());
-    report.read_complete = read_complete;
-    report.from = Some(history.from.clone());
-    report.until = Some(history.until.clone());
-    report.observed_at = Some(history.observed_at.clone());
-    report.native_rows =
-        matches!(history.coverage.state, SourceState::Collected | SourceState::Partial).then_some(history.native_rows);
-    report.recorded_rows = Some(history.coverage.records);
-    report.observed_rows = observations.len() as u32;
-    report.layout = Some(history.layout.clone());
-    if !observations.is_empty() {
-        report.summary = t!(
-            "view.mi_resources.summary",
-            n = report.observed_rows,
-            count = format::digits(report.observed_rows.to_string())
-        );
+impl ResourceIntervals<'_> {
+    pub fn explain(self) -> ManagedInstanceResourceReport {
+        let Self { history, observations, read_complete } = self;
+        let mut report = unavailable(&culprit_model::message!("view.mi_resources.unavailable"));
+        report.source_state =
+            if !read_complete && matches!(history.coverage.state, SourceState::Collected | SourceState::Partial) {
+                SourceState::Partial
+            } else {
+                history.coverage.state
+            };
+        report.native_source = Some(history.coverage.clone());
+        report.read_complete = read_complete;
+        report.from = Some(history.from.clone());
+        report.until = Some(history.until.clone());
+        report.observed_at = Some(history.observed_at.clone());
+        report.native_rows = matches!(history.coverage.state, SourceState::Collected | SourceState::Partial)
+            .then_some(history.native_rows);
+        report.recorded_rows = Some(history.coverage.records);
+        report.observed_rows = observations.len() as u32;
+        report.layout = Some(history.layout.clone());
+        if !observations.is_empty() {
+            report.summary = t!(
+                "view.mi_resources.summary",
+                n = report.observed_rows,
+                count = format::digits(report.observed_rows.to_string())
+            );
+        }
+        if !read_complete {
+            report.limitations.push(t!("view.mi_resources.limit.body"));
+        }
+        if !history.coverage.complete_scope {
+            report.limitations.push(t!("view.mi_resources.limit.partial"));
+        }
+        if let Some(code) = history.coverage.error_code {
+            report.limitations.push(match code {
+                ErrorCode::PermissionDenied => t!("view.mi_resources.limit.permission"),
+                ErrorCode::Unsupported => t!("view.mi_resources.limit.unsupported"),
+                _ => t!("view.mi_resources.limit.failed"),
+            });
+        }
+        if let Some(stop) = history.coverage.stopped {
+            report.limitations.push(stop.error().message);
+        }
+        for row in observations {
+            report.intervals.push(interval(row, &history.layout));
+        }
+        report
     }
-    if !read_complete {
-        report.limitations.push(t!("view.mi_resources.limit.body"));
-    }
-    if !history.coverage.complete_scope {
-        report.limitations.push(t!("view.mi_resources.limit.partial"));
-    }
-    if let Some(code) = history.coverage.error_code {
-        report.limitations.push(match code {
-            ErrorCode::PermissionDenied => t!("view.mi_resources.limit.permission"),
-            ErrorCode::Unsupported => t!("view.mi_resources.limit.unsupported"),
-            _ => t!("view.mi_resources.limit.failed"),
-        });
-    }
-    if let Some(stop) = history.coverage.stopped {
-        report.limitations.push(stop.error().message);
-    }
-    for row in observations {
-        report.intervals.push(interval(row, &history.layout));
-    }
-    Ok(report)
 }
 
 pub fn unavailable(reason: &Message) -> ManagedInstanceResourceReport {

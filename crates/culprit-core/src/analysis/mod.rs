@@ -143,8 +143,6 @@ pub use views::galera;
 
 pub use views::pool_settings;
 
-pub use views::managed_instance_resources;
-
 pub use views::index_configuration;
 
 pub use views::indexed_views;

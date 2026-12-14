@@ -1,58 +1,32 @@
-//! Original resource intervals use the same canonical interpreter as local and saved reads.
-use super::super::{
-    CapturedManagedInstanceResourceRead, EvidenceCapture, ResourceSampleRecord, Result, SourceObservation,
-    TelemetryRecord, invalid,
-};
+//! A resource history has one bounded native stream, independent of current pressure.
+use super::super::{EvidenceCapture, ResourceSampleRecord, Result, TelemetryRecord, invalid, remap_integrity};
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
+use culprit_evidence::original_projection::references::{ReferencedRows, validate_capture};
 use culprit_model::locate_error;
 use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport;
-use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
-use culprit_protocol::{DiagnosticCaptureRef, SampleHistoryHeader, TelemetryStream};
+use culprit_protocol::TelemetryStream;
+
 pub fn managed_instance_resources(
     capture: &EvidenceCapture,
 ) -> Result<CollectedResourceAnalysis<Box<ManagedInstanceResourceReport>>> {
-    culprit_evidence::original_projection::references::validate_capture(capture)?;
-    let SourceObservation::SampleHistory {
-        header: SampleHistoryHeader::BoundedSource { .. },
-        scope:
-            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history))),
-    } = &capture.source().observation
-    else {
-        return Err(locate_error!(invalid()));
-    };
-    if capture.captured_rows(TelemetryStream::ResourceSamples) != Some(history.coverage.records) {
+    validate_capture(capture)?;
+    let original = capture.verified_original()?;
+    let history = original
+        .source()
+        .managed_instance_history()
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    if original.selected_streams().count() != 1 {
         return Err(locate_error!(invalid()));
     }
-    let mut selected = capture
-        .records()
-        .iter()
-        .filter(|record| record.row().record.stream() == TelemetryStream::ResourceSamples)
-        .collect::<Vec<_>>();
-    selected.sort_by_key(|record| record.row_ordinal());
-    let mut positions = Vec::new();
-    let mut observations = Vec::new();
-    for record in selected {
-        let reference = culprit_evidence::original_projection::references::from_record(capture, record)?;
-        let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(row)) = &record.row().record else {
+    let rows = ReferencedRows::bind(&original, TelemetryStream::ResourceSamples, history.coverage.records, |row| {
+        let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(sample)) = &row.record else {
             return Err(locate_error!(invalid()));
         };
-        reference.validate_canonical_record(capture.source(), &record.row().record)?;
-        positions.push(CapturedSnapshotPosition::from_export(record.row(), reference.row_ordinal)?);
-        observations.push(row.as_ref().clone());
+        Ok(sample.as_ref())
+    })?;
+    if rows.entries().len() != original.records().len() {
+        return Err(locate_error!(invalid()));
     }
-    let read_complete =
-        !capture.gaps().iter().any(|gap| gap.stream.is_none_or(|stream| stream == TelemetryStream::ResourceSamples));
-    let read = CapturedManagedInstanceResourceRead::captured(
-        capture.source().clone(),
-        DiagnosticCaptureRef {
-            capture: capture.capture().clone(),
-            manifest_sha256: capture.capture_manifest_sha256().into(),
-            source_scope_id: capture.source().captured_range()?.scope_id,
-        },
-        positions,
-        observations,
-        read_complete,
-    )?;
-    let report = culprit_core::analysis::managed_instance_resources::explain_captured(&read)?;
-    Ok(capture.with_report(Box::new(report)))
+    let intervals = history.intervals(rows.entries().iter().map(|(row, _)| *row), rows.is_read_complete())?;
+    Ok(capture.with_report(Box::new(intervals.explain())))
 }
