@@ -13,22 +13,28 @@ fn report(case: CacheEntryMemoryCase) -> CacheEntryMemoryReport {
     explain(&source, &records)
 }
 
-fn explain(source: &CollectionDescription, records: &[TelemetryRecord]) -> CacheEntryMemoryReport {
-    let context = source.snapshot_read_context().unwrap();
+fn coverage(source: &CollectionDescription) -> SourceOutcome {
     let coverage = &source.observation.snapshot().unwrap().sources[0];
-    let source = SourceOutcome {
+    SourceOutcome {
         source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
-    };
-    let rows = records
+    }
+}
+
+fn rows(records: &[TelemetryRecord]) -> Vec<&culprit_core::Observation> {
+    records
         .iter()
         .map(|record| match record {
             TelemetryRecord::Operational(row) => row,
             _ => panic!("cache-entry corpus"),
         })
-        .collect::<Vec<_>>();
-    culprit_core::analysis::cache_entry_memory::explain(&context, &rows, Some(&source)).unwrap()
+        .collect()
+}
+
+fn explain(source: &CollectionDescription, records: &[TelemetryRecord]) -> CacheEntryMemoryReport {
+    let context = source.snapshot_read_context().unwrap();
+    culprit_core::analysis::cache_entry_memory::explain(&context, &rows(records), Some(&coverage(source))).unwrap()
 }
 
 fn assert_no_original_sql(text: &str) {
@@ -42,55 +48,21 @@ fn assert_no_original_sql(text: &str) {
 fn population_report() -> CacheEntryMemoryReport {
     let [(before_source, before_records), (after_source, after_records)] =
         crate::capture_fixtures::cache_entry_memory::cache_entry_memory_comparison_evidence();
-    let evidence = |source: &CollectionDescription| {
-        let mut context = source.snapshot_read_context().unwrap();
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
-                    focus,
-                })),
-        } = &source.observation
-        else {
-            panic!()
-        };
-        context.database_writable = focus.context.database_writable;
-        let source = SourceOutcome {
-            source: culprit_model::SourceId::parse(&snapshot.sources[0].source).expect("a valid source identifier"),
-            state: snapshot.sources[0].state,
-            reason: None,
-        };
-        (context, source)
-    };
-    fn rows(records: &[TelemetryRecord]) -> Vec<&culprit_core::Observation> {
-        records
-            .iter()
-            .map(|record| {
-                let TelemetryRecord::Operational(row) = record else { panic!() };
-                row
-            })
-            .collect()
-    }
-    let (before_context, before_coverage) = evidence(&before_source);
-    let (after_context, after_coverage) = evidence(&after_source);
-    let before_rows = rows(&before_records);
-    let after_rows = rows(&after_records);
-    culprit_core::analysis::cache_entry_memory::compare(
-        culprit_core::analysis::cache_entry_memory::CacheEntryMemoryEvidence {
-            context: &before_context,
-            observations: &before_rows,
-            source: Some(&before_coverage),
-            read_complete: true,
-        },
-        culprit_core::analysis::cache_entry_memory::CacheEntryMemoryEvidence {
-            context: &after_context,
-            observations: &after_rows,
-            source: Some(&after_coverage),
-            read_complete: true,
-        },
+    let previous = culprit_core::analysis::cache_entry_memory::captured(
+        &before_source,
+        &rows(&before_records),
+        coverage(&before_source),
+        true,
     )
-    .unwrap()
+    .unwrap();
+    let current = culprit_core::analysis::cache_entry_memory::captured(
+        &after_source,
+        &rows(&after_records),
+        coverage(&after_source),
+        true,
+    )
+    .unwrap();
+    current.explain(Some(&previous)).unwrap()
 }
 
 #[test]

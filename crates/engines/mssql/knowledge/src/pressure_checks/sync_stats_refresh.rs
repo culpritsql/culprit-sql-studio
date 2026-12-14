@@ -16,10 +16,15 @@ pub struct SyncStatsRefreshDiagnosis {
 }
 
 impl SyncStatsRefreshDiagnosis {
-    pub fn bind(id: CheckId, origin: SectionProvenance) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("sync-stats-refresh").expect("declared check ID");
         let mut declaration = super::declaration(id, Category::Configuration);
         declaration.requires = &[Requirement::Observed(|scan| !scan.base().fields().waits.is_empty())];
-        Self { declaration, origin }
+        declaration
+    }
+
+    pub fn bind(origin: SectionProvenance) -> Self {
+        Self { declaration: Self::declaration(), origin }
     }
 }
 

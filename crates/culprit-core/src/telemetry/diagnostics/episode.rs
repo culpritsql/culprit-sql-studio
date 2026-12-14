@@ -170,6 +170,6 @@ impl culprit_protocol::CheckpointEpisode for DiagnosticEpisode {
     }
 
     fn visit_checkpoint_originals<'a>(&'a self, receipts: &mut RevisionEvidence<'a>) -> Result<()> {
-        self.visit_originals(None, receipts)
+        receipts.visit_episode(self, None)
     }
 }

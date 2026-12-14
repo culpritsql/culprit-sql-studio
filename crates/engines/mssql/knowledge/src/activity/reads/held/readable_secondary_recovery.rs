@@ -101,6 +101,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         };
         Ok(RecoveryRead {
             context,
+            focus: Box::new(original.into_owned()),
             observed_at: first.at.clone(),
             checked_until: end.as_ref().map_or(first.at.clone(), |end| end.at.clone()),
             binding,

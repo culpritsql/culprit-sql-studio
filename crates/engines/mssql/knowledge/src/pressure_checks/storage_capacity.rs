@@ -20,7 +20,7 @@ pub struct StorageCapacityDiagnosis {
 }
 
 impl StorageCapacityDiagnosis {
-    pub fn bind(readings: Contributed<Vec<AllocationReading>>) -> Self {
+    pub fn declaration() -> CheckDecl {
         let mut declaration =
             CheckDecl::new(CheckId::parse("storage-capacity").expect("declared check ID"), Category::Configuration);
         declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
@@ -32,7 +32,11 @@ impl StorageCapacityDiagnosis {
             })
         })];
         declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
-        Self { declaration, readings }
+        declaration
+    }
+
+    pub fn bind(readings: Contributed<Vec<AllocationReading>>) -> Self {
+        Self { declaration: Self::declaration(), readings }
     }
 }
 

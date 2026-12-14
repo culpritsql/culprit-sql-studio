@@ -13,7 +13,7 @@ use super::super::{
     RouteBindings,
     planning::{PreparedInvestigation, prepare},
 };
-use crate::capture_fixtures::investigations::investigation_fixture;
+use crate::capture_fixtures::investigations::{investigation_cost_record, investigation_fixture};
 use crate::collector::capture::CollectionAdmissionWindow;
 use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect;
@@ -636,19 +636,10 @@ impl Harness {
             };
         }
         seal(&mut outbox, activity.clone()).await;
-        let mut cost_frame = Frame { source: fixture.source.clone(), records: vec![fixture.record.record.clone()] };
-        cost_frame.source.target = source.target.clone();
-        if let Some(shared) = &shared {
-            cost_frame.source.target = shared.source.target.clone();
-            let TelemetryRecord::Operational(row) = &mut cost_frame.records[0] else { panic!() };
-            let culprit_core::ObservationBody::CounterSet(counters) = &mut row.body else { panic!() };
-            counters.scope = MeasurementScope::Server;
-            for sample in &mut counters.counters {
-                sample.scope = MeasurementScope::Server;
-            }
-            row.key = counters.key().unwrap();
-        }
-        let cost = seal(&mut outbox, cost_frame).await;
+        let mut cost_source = fixture.source.clone();
+        cost_source.target = shared.as_ref().map_or(&source.target, |frame| &frame.source.target).clone();
+        let cost_record = investigation_cost_record(&cost_source);
+        let cost = seal(&mut outbox, Frame { source: cost_source, records: vec![cost_record] }).await;
         let policies = DiagnosticPolicies::from_inventory(&inventory, "one").unwrap();
         drain_pending(&mut outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
         let mut recipe = fixture.recipe;

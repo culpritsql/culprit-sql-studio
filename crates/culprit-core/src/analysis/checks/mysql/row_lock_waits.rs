@@ -3,20 +3,17 @@
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_model::finding::{Category, CheckInfo};
+use culprit_model::finding::CheckInfo;
 use culprit_model::resources::signal_id;
-use culprit_model::{CheckId, t};
+use culprit_model::t;
 use culprit_mysql_knowledge::checks::RowLockWaitsDiagnosis;
 
 pub fn row_lock_waits_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    engines.restrict(CheckInfo {
-        id: CheckId::parse("row-lock-waits").expect("declared check ID"),
-        title: t!("check.row_lock_waits.info.title"),
-        category: Category::Queries,
-        engines: vec![culprit_portable_roster::engine_ids::MYSQL],
-        requires: vec![],
-        description: t!("check.row_lock_waits.info.description"),
-    })
+    RowLockWaitsDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.row_lock_waits.info.title"),
+        t!("check.row_lock_waits.info.description"),
+    )
 }
 
 check!(
@@ -27,12 +24,8 @@ check!(
     }],
 );
 
-pub(crate) fn bind() -> RowLockWaitsDiagnosis {
-    RowLockWaitsDiagnosis::bind()
-}
-
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&bind())
+    context.evaluate(&RowLockWaitsDiagnosis::bind())
 }
 
 #[cfg(test)]

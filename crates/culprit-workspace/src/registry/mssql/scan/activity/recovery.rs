@@ -382,3 +382,15 @@ async fn a_recovery_reader_cannot_relabel_the_selected_statement_with_another_va
     assert_eq!(trace.close_count(), 1);
     assert!(described.is_err());
 }
+
+#[tokio::test]
+async fn a_readable_secondary_cannot_run_a_reader_on_a_different_local_epoch() {
+    let mut request = recovery_request("AABB").await;
+    culprit_core::facts::mssql::recovery_request(&request).unwrap();
+    let CollectionSelection::SourceRead { execution, .. } = &mut request.selection else { panic!() };
+    let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!() };
+    let culprit_protocol::SourcePartition::InstanceLocal { epoch, .. } = &mut scope.partition else { panic!() };
+    *epoch = Some(digest(b"unrelated secondary incarnation"));
+    assert!(scope.is_valid());
+    assert!(culprit_core::facts::mssql::recovery_request(&request).is_err());
+}

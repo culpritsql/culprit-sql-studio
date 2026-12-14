@@ -22,7 +22,8 @@ pub struct DeadRowsDiagnosis {
 }
 
 impl DeadRowsDiagnosis {
-    pub fn bind(id: CheckId, holders: Contributed<Vec<OpenTransaction>>) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("dead-rows").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Maintenance);
         declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
         declaration.capabilities = &[Capability::TableStats];
@@ -30,7 +31,11 @@ impl DeadRowsDiagnosis {
             Requirement::Source("settings"),
             Requirement::Observed(|scan| scan.base().fields().tables.iter().any(|table| table.dead_rows.is_some())),
         ];
-        Self { declaration, holders }
+        declaration
+    }
+
+    pub fn bind(holders: Contributed<Vec<OpenTransaction>>) -> Self {
+        Self { declaration: Self::declaration(), holders }
     }
 }
 

@@ -109,7 +109,7 @@ where
             return Err(culprit_protocol::CollectionStop::InvalidPage.error());
         };
         report.readers = point.native_blocking_readers();
-        report.conflict_changes = point.conflict_changes()?;
+        report.conflict_changes = PostgresRecoveryEndpoint::conflict_changes(point)?;
         if point.before.is_some() && point.after.is_some() {
             report.summary = summary();
             report.investigation = investigation();
@@ -136,9 +136,8 @@ mod locks;
 pub use locks::{PostgresRelationLockMode, PostgresRelationLockTag};
 mod point;
 pub use point::{
-    ConflictCounter, MAX_RECOVERY_PROCESSES, MAX_RECOVERY_RELATION_EDGES, PostgresReadableSecondaryRecoveryPoint,
-    PostgresRecoveryEndpoint, PostgresRecoveryProcess, PostgresRecoveryRelationEdge, RecoveryConflicts, RecoveryReplay,
-    ReplayFacts,
+    ConflictCounter, MAX_RECOVERY_PROCESSES, MAX_RECOVERY_RELATION_EDGES, PostgresRecoveryEndpoint,
+    PostgresRecoveryProcess, PostgresRecoveryRelationEdge, RecoveryConflicts, RecoveryReplay, ReplayFacts,
 };
 
 fn oid(value: &str, positive: bool) -> bool {
@@ -173,8 +172,7 @@ pub type RecoveryEndpoint = PostgresRecoveryEndpoint<
     culprit_model::native_counters::NativeCounterSet,
     culprit_model::replication::NativeReplicationSample,
 >;
-pub type RecoveryRead = PostgresReadableSecondaryRecoveryPoint<
+pub type RecoveryRead = culprit_protocol::secondary_recovery::SecondaryRecoveryPoint<
     culprit_protocol::request_work::NativeRequestOrigin,
-    culprit_model::native_counters::NativeCounterSet,
-    culprit_model::replication::NativeReplicationSample,
+    RecoveryEndpoint,
 >;

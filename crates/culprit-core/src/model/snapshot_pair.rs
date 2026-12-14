@@ -412,6 +412,12 @@ impl SnapshotDraft {
         Snapshot::try_from(self.clone())
     }
 
+    /// The caller already borrows the original native observations. Drop the
+    /// temporary companions as soon as the complete pair passes validation.
+    pub(crate) fn checked_base(&self) -> Result<SnapshotBase> {
+        self.checked_pair().map(|pair| pair.base)
+    }
+
     pub fn mssql_suspect_pages(&self) -> Option<&SuspectPagesRead> {
         self.suspect_pages.as_ref()
     }

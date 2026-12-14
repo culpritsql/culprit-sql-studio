@@ -1,10 +1,12 @@
 //! One walk checks every original, including first, peak and capture-only proofs.
 //! The digest has its own stable input order, independent of the ancestry presentation order.
+use super::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, FocusIntent, RevisionEpisode};
 use crate::{
     DiagnosticAncestryReference, DiagnosticAncestryRole as Role, DiagnosticAncestryTarget as Target,
     DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
     custody::original_receipts::OriginalReceipts, invalid_page,
 };
+use crate::{DiagnosticRecoveryProof, source_read::SourceReadStageState};
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use std::collections::BTreeSet;
 
@@ -25,6 +27,11 @@ enum InputGroup {
     Investigation,
 }
 
+/// The native type chooses the rows. The protocol assigns their roles and wire order.
+pub trait DiagnosticReferences {
+    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef>;
+}
+
 #[derive(Default)]
 pub struct RevisionEvidence<'a> {
     originals: OriginalReceipts<'a>,
@@ -34,6 +41,59 @@ pub struct RevisionEvidence<'a> {
 }
 
 impl<'a> RevisionEvidence<'a> {
+    /// Checkpoint retention and immutable revisions use the same inventory of original evidence.
+    pub fn visit_episode<E: RevisionEpisode>(
+        &mut self,
+        episode: &'a E,
+        event: Option<&'a DiagnosticInvestigationEvent<E::Intent>>,
+    ) -> Result<()> {
+        let history = episode.history();
+        self.related(Role::FirstObservation, &history.first)?;
+        self.input(Role::LatestObservation, &history.latest)?;
+        if let Some(peak) = &history.peak {
+            self.related(Role::PeakObservation, peak)?;
+        }
+        self.inputs(Role::SignalEvidence, &history.signal)?;
+        if let Some(report) = &history.report {
+            self.inputs(Role::ReportedEvidence, report)?;
+        }
+        for stage in history.source_reads.iter() {
+            self.inputs(Role::SourceBasis, &stage.focus)?;
+            if let Some(result) = stage.result() {
+                self.capture(Role::SourceResult, result)?;
+            }
+            if let SourceReadStageState::Answered { answer } = &stage.state {
+                self.inputs(Role::AnswerEvidence, answer.as_ref())?;
+            }
+        }
+        if let Some(proof) = &history.recovery {
+            self.capture(Role::Recovery, proof.capture())?;
+            if let Some(reference) = proof.observation() {
+                self.input(Role::Recovery, reference)?;
+            }
+            if let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof {
+                self.related(Role::Recovery, parent)?;
+            }
+        }
+        if let Some(event) = event {
+            self.inputs(Role::Investigation, event.intent.as_ref())?;
+            if let Some(owner) = event.intent.shared_owner() {
+                self.input(Role::SharedExecutionOwner, owner)?;
+            }
+            if let DiagnosticInvestigationOutcome::Captured { capture } = &event.outcome {
+                self.capture(Role::Investigation, capture)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn inputs(&mut self, role: Role, source: &'a impl DiagnosticReferences) -> Result<()> {
+        for reference in source.references() {
+            self.input(role, reference)?;
+        }
+        Ok(())
+    }
+
     /// Reopen a standalone episode using exactly its recorded roles. It does not
     /// claim a sealed revision's supplemental inputs or investigation event.
     pub fn episode_links(episode: &'a impl crate::CheckpointEpisode) -> Result<Vec<DiagnosticAncestryReference<'a>>> {

@@ -3,12 +3,13 @@ use crate::timescale::jobs::evidence::{
     TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
 };
 use crate::{
-    secondary_recovery::{self, PostgresReadableSecondaryRecoveryPoint},
+    secondary_recovery::{self, PostgresRecoveryEndpoint},
     transaction_metadata::{self, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresTransactionMetadata},
 };
 use culprit_model::MeasurementScope;
 use culprit_model::i18n::ReportText;
 use culprit_protocol::StateSnapshotDescription;
+use culprit_protocol::secondary_recovery::SecondaryRecoveryPoint;
 use family_knowledge::maintenance_progress::MaintenanceProgressSnapshot;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -47,7 +48,7 @@ pub enum PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
     TimescaleContinuousAggregate(Box<TimescaleContinuousAggregate>),
     Retention(Box<RetentionObservation>),
     RetentionCoverage(RetentionCoverage),
-    ReadableSecondaryRecovery(Box<PostgresReadableSecondaryRecoveryPoint<Original, Conflicts, Replay>>),
+    ReadableSecondaryRecovery(Box<SecondaryRecoveryPoint<Original, PostgresRecoveryEndpoint<Conflicts, Replay>>>),
     CurrentRequestWork(Box<PostgresCopyWorkObservation>),
     MaintenanceProgress(Box<PostgresMaintenanceProgressObservation>),
     BlockingMaintenanceProgress(Box<PostgresMaintenanceProgressObservation>),

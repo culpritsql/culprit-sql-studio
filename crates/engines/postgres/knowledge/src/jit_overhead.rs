@@ -17,7 +17,7 @@ pub struct JitOverheadDiagnosis {
 }
 
 impl JitOverheadDiagnosis {
-    pub fn bind() -> Self {
+    pub fn declaration() -> CheckDecl {
         let mut declaration =
             CheckDecl::new(CheckId::parse("jit-overhead").expect("declared check ID"), Category::Queries);
         declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
@@ -27,7 +27,11 @@ impl JitOverheadDiagnosis {
                 workload.queries.iter().any(|query| query.costs.as_ref().is_some_and(|costs| costs.jit_ms.is_some()))
             })
         })];
-        Self { declaration }
+        declaration
+    }
+
+    pub fn bind() -> Self {
+        Self { declaration: Self::declaration() }
     }
 }
 

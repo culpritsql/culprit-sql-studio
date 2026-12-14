@@ -15,13 +15,18 @@ pub struct XidAgeDiagnosis {
 }
 
 impl XidAgeDiagnosis {
-    pub fn bind(id: CheckId, holders: Contributed<Vec<OpenTransaction>>) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("xid-age").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Maintenance);
         declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
         declaration.capabilities = &[Capability::TableStats];
         declaration.requires =
             &[Requirement::Observed(|scan| scan.base().fields().tables.iter().any(|table| table.xid_age.is_some()))];
-        Self { holders, declaration }
+        declaration
+    }
+
+    pub fn bind(holders: Contributed<Vec<OpenTransaction>>) -> Self {
+        Self { holders, declaration: Self::declaration() }
     }
 }
 

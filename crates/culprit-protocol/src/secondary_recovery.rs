@@ -1,5 +1,7 @@
 //! A recovery sample belongs to an observed read-only request on a qualified local member.
 //! Engines validate the pair of native endpoints before exposing the verified window.
+use crate::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
+use crate::request_work::NativeRequestOrigin;
 use crate::source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
 use crate::{DiagnosticEvidenceRef, NativeReadContext};
 use culprit_model::{
@@ -66,19 +68,62 @@ pub struct RecoveryRequest<'a> {
     pub database_writable: Option<bool>,
 }
 
-pub struct RecoverySelection<'a, Focus> {
-    pub context: &'a NativeReadContext,
-    pub focus: &'a Focus,
-    pub observed_at: &'a str,
-    pub checked_until: &'a str,
+/// Endpoints belong to one engine. The common receipt establishes whether both
+/// endpoints are required and which request, role and clocks they must attest.
+pub trait RecoveryEndpoint: Sized {
+    fn observed_at(&self) -> &str;
+    fn accepts<Focus>(window: &RecoveryWindow<'_, Focus>, pair: Option<(&Self, &Self)>) -> bool;
+    fn blocking_readers(&self, after: &Self, session: &NativeActivityIdentity) -> Vec<RecoveryReaderEvidence>;
+}
+
+/// The native reader keeps the exact origin it selected until the authenticated
+/// activity receipt is attached. Both phases carry the same endpoints and times.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields, bound(deserialize = "Focus: Deserialize<'de>, Endpoint: Deserialize<'de>"))]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct SecondaryRecoveryPoint<Focus, Endpoint> {
+    pub context: NativeReadContext,
+    pub focus: Box<Focus>,
+    pub observed_at: String,
+    pub checked_until: String,
     pub binding: FocusedRequestBinding,
     pub membership: FocusedRequestMembership,
     pub request_end: BlockingRequestState,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub before: Option<Box<Endpoint>>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub after: Option<Box<Endpoint>>,
 }
 
-impl<'a, Focus: RecoveryFocus> RecoverySelection<'a, Focus> {
-    pub fn bind(self) -> Option<RecoveryWindow<'a, Focus>> {
-        let context = self.context;
+impl<Endpoint> SecondaryRecoveryPoint<NativeRequestOrigin, Endpoint> {
+    pub fn bind_original<N: RequestSession, L: ActivityLock>(
+        self,
+        original: &ActivityRequestFocus<RequestPoint<N, L>>,
+    ) -> Result<SecondaryRecoveryPoint<ActivityRequestFocus<RequestPoint<N, L>>, Endpoint>>
+    where
+        RequestPoint<N, L>: Clone,
+    {
+        if self.focus.as_origin() != original.request_origin() {
+            return Err(crate::CollectionStop::SourceChanged.error());
+        }
+        Ok(SecondaryRecoveryPoint {
+            context: self.context,
+            focus: Box::new(original.clone()),
+            observed_at: self.observed_at,
+            checked_until: self.checked_until,
+            binding: self.binding,
+            membership: self.membership,
+            request_end: self.request_end,
+            before: self.before,
+            after: self.after,
+        })
+    }
+}
+
+impl<Focus: RecoveryFocus, Endpoint: RecoveryEndpoint> SecondaryRecoveryPoint<Focus, Endpoint> {
+    pub fn verified_window(&self) -> Option<RecoveryWindow<'_, Focus>> {
+        let context = &self.context;
         let request = self.focus.original_recovery_request(context)?;
         if !context.has_qualified_local_owner()
             || context.database_writable != Some(false)
@@ -90,12 +135,50 @@ impl<'a, Focus: RecoveryFocus> RecoverySelection<'a, Focus> {
         }
         ObservationBounds::new(request.observed_at, &context.observed_from)?;
         let capture = ObservationBounds::new(&context.observed_from, &context.observed_until)?;
-        let bounds = ObservationBounds::new(self.observed_at, self.checked_until)?;
-        (capture.contains(self.observed_at) && capture.contains(self.checked_until)).then_some(RecoveryWindow {
-            selection: self,
+        let bounds = ObservationBounds::new(&self.observed_at, &self.checked_until)?;
+        if !capture.contains(&self.observed_at) || !capture.contains(&self.checked_until) {
+            return None;
+        }
+        let window = RecoveryWindow {
+            context,
+            focus: self.focus.as_ref(),
+            membership: self.membership,
+            observed_at: &self.observed_at,
             request,
             bounds,
-        })
+        };
+        let pair = match (window.observed(), self.before.as_deref(), self.after.as_deref()) {
+            (false, None, None) => None,
+            (true, Some(first), Some(last))
+                if window.bounds.contains(first.observed_at()) && window.bounds.contains(last.observed_at()) =>
+            {
+                ObservationBounds::new(first.observed_at(), last.observed_at())?;
+                Some((first, last))
+            }
+            _ => return None,
+        };
+        Endpoint::accepts(&window, pair).then_some(window)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.verified_window().is_some()
+    }
+
+    pub fn key(&self) -> Result<String> {
+        self.verified_window().ok_or_else(|| crate::CollectionStop::InvalidPage.error())?.key()
+    }
+
+    /// The same statement must still be present at the final check. Neither
+    /// endpoint proves uninterrupted blocking between the two observations.
+    pub fn native_blocking_readers(&self) -> Vec<RecoveryReaderEvidence> {
+        if self.request_end != BlockingRequestState::SameStatement {
+            return vec![];
+        }
+        let Some(window) = self.verified_window() else { return vec![] };
+        match (&self.before, &self.after) {
+            (Some(before), Some(after)) => before.blocking_readers(after, window.session()),
+            _ => vec![],
+        }
     }
 
     fn valid_membership(&self) -> bool {
@@ -115,22 +198,25 @@ impl<'a, Focus: RecoveryFocus> RecoverySelection<'a, Focus> {
 }
 
 pub struct RecoveryWindow<'a, Focus> {
-    selection: RecoverySelection<'a, Focus>,
+    context: &'a NativeReadContext,
+    focus: &'a Focus,
+    observed_at: &'a str,
+    membership: FocusedRequestMembership,
     request: RecoveryRequest<'a>,
     bounds: ObservationBounds,
 }
 
 impl<'a, Focus> RecoveryWindow<'a, Focus> {
     pub fn context(&self) -> &'a NativeReadContext {
-        self.selection.context
+        self.context
     }
 
     pub fn focus(&self) -> &'a Focus {
-        self.selection.focus
+        self.focus
     }
 
     pub fn membership(&self) -> FocusedRequestMembership {
-        self.selection.membership
+        self.membership
     }
 
     pub fn observed(&self) -> bool {
@@ -156,7 +242,7 @@ impl<'a, Focus> RecoveryWindow<'a, Focus> {
             self.request.parent,
             self.request.key,
             self.request.statement,
-            self.selection.observed_at,
+            self.observed_at,
         ))
     }
 }

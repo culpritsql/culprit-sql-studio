@@ -87,17 +87,11 @@ pub trait SelectedRead {
     fn matches_activity_scope(&self, scope: &Self::Scope) -> bool;
 }
 
-/// Use the actual revision for both the original receipts and the enrolled reads.
-pub trait ReadEpisode<Focus, Answer>: RevisionEpisode<Stages = SourceReadStages<Focus, Answer>> {
-    fn read_stages(&self) -> &SourceReadStages<Focus, Answer> {
-        &self.history().source_reads
-    }
-    fn has_reusable_context(&self, focus: &Focus) -> bool;
-}
-
 /// Native proof required to attach an observation to its owner.
-pub trait ReadFocus<Answer>: SelectedRead + Clone + PartialEq {
-    type Episode: ReadEpisode<Self, Answer>;
+pub trait ReadFocus<Answer>:
+    SelectedRead + Clone + PartialEq + crate::diagnostic_revision::DiagnosticReferences
+{
+    type Episode: RevisionEpisode<Focus = Self, Answer = Answer>;
     const STAGE_LIMIT: usize;
 
     fn observation_ordinal(&self) -> ObservationOrdinal;
@@ -112,7 +106,7 @@ pub trait ReadFocus<Answer>: SelectedRead + Clone + PartialEq {
     fn requires_latest_original(&self) -> bool;
 }
 
-pub trait ReadAnswer {
+pub trait ReadAnswer: crate::diagnostic_revision::DiagnosticReferences {
     fn capture(&self) -> &DiagnosticCaptureRef;
 }
 

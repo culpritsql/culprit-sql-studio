@@ -23,7 +23,7 @@ impl<Focus> FocusPlan<Focus> {
     }
 }
 
-pub trait FocusIntent: serde::Serialize {
+pub trait FocusIntent: serde::Serialize + super::DiagnosticReferences {
     type Episode;
     fn is_valid(&self) -> bool;
     fn accepts_episode(&self, episode: &Self::Episode) -> bool;

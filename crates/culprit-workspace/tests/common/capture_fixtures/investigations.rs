@@ -98,21 +98,6 @@ pub fn investigation_fixture() -> InvestigationFixture {
             sources: vec![StateSourceCoverage::collected("fixture-native-cost".into(), 1)],
         }),
     };
-    let cost = NativeCounterSet {
-        ratios: Vec::new(),
-        ratio_gaps: Vec::new(),
-        identity: NativeIdentity::new("owned-native-observer"),
-        scope: MeasurementScope::Database,
-        counters: vec![NativeCounterSample::gauge(
-            "logical_reads",
-            12,
-            CounterUnit::Count,
-            MeasurementScope::Database,
-            "native-observer",
-            "logical_reads",
-        )],
-        properties: Default::default(),
-    };
     let record = ExportedRecord::new_in(
         &source,
         &CaptureIdentity {
@@ -123,11 +108,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
                 sequence: "1".into(),
             }),
         },
-        TelemetryRecord::Operational(culprit_core::Observation::sample(
-            source.source.clone(),
-            cost.key().unwrap(),
-            culprit_core::ObservationBody::CounterSet(Box::new(cost)),
-        )),
+        investigation_cost_record(&source),
         roster.require(&source.target.engine()).unwrap(),
     )
     .unwrap();
@@ -190,4 +171,29 @@ pub fn investigation_fixture() -> InvestigationFixture {
     let intent =
         DiagnosticInvestigationIntent::new(&episode, &recipe, focus, &component, &CollectionBudget::default()).unwrap();
     InvestigationFixture { intent, episode, recipe, source, record, baseline_source, baseline_record }
+}
+
+/// The gauge, counter set and observation all refer to the same measured resource.
+pub(crate) fn investigation_cost_record(source: &CollectionDescription) -> TelemetryRecord {
+    let scope = match &source.target {
+        culprit_protocol::CollectionTarget::Database(_) => MeasurementScope::Database,
+        culprit_protocol::CollectionTarget::Shared(_) => MeasurementScope::Server,
+        culprit_protocol::CollectionTarget::ConfiguredConnection(_) => panic!("a cost gauge requires a resource"),
+    };
+    let cost = NativeCounterSet {
+        ratios: Vec::new(),
+        ratio_gaps: Vec::new(),
+        identity: NativeIdentity::new("owned-native-observer"),
+        scope,
+        counters: vec![NativeCounterSample::gauge(
+            "logical_reads",
+            12,
+            CounterUnit::Count,
+            scope,
+            "native-observer",
+            "logical_reads",
+        )],
+        properties: Default::default(),
+    };
+    TelemetryRecord::Operational(culprit_core::Observation::from_counters(source.source.clone(), cost).unwrap())
 }

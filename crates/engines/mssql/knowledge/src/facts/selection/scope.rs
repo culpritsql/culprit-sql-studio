@@ -1,10 +1,7 @@
 //! Match a validated snapshot request to its admitted native scope.
 //! Exact receipt matching is separate from row coverage and source ownership.
 use crate::{dataset::MssqlDataset, facts::MssqlFact, resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE};
-use culprit_model::{
-    ObservationBounds,
-    coverage::{SourceState, StateSourceCoverage},
-};
+use culprit_model::coverage::{SourceState, StateSourceCoverage};
 use culprit_protocol::{
     CollectionSubject, DatasetFields, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition,
     StateSnapshotDescription,
@@ -48,9 +45,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<Request
             Self::PageWaitWritersScope { focus, .. } => followup(&focus.waiter.participant, &focus.page),
             Self::CacheEntryMemoryScope { focus } => {
                 self.snapshot_scope_covers_request(snapshot)
-                    && *target == focus.context.target
-                    && *partition == focus.context.partition
-                    && ObservationBounds::new(&focus.context.observed_until, &snapshot.observed_from).is_some()
+                    && focus.matches_capture(target, partition, &snapshot.observed_from)
                     && qualified()
             }
             Self::FocusedPageWaitScope { .. } => self.snapshot_scope_covers_request(snapshot) && qualified(),

@@ -12,7 +12,7 @@ use culprit_protocol::{
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 const MAX_FOCUSED_STAGES_PER_EPISODE: usize = NativeSchedule::MAX_FOCUSED_STAGES_PER_EPISODE;
-use culprit_model::MeasurementScope;
+use crate::capture_fixtures::investigations::investigation_cost_record;
 
 fn paired_intents() -> (DiagnosticInvestigationIntent, DiagnosticInvestigationIntent) {
     let fixture = investigation_fixture();
@@ -57,14 +57,7 @@ fn paired_intents() -> (DiagnosticInvestigationIntent, DiagnosticInvestigationIn
         member: Some(member.clone()),
         epoch: Some("owned-instance-generation".into()),
     };
-    let mut owner_record = fixture.record.record;
-    let TelemetryRecord::Operational(observation) = &mut owner_record else { panic!() };
-    let culprit_core::ObservationBody::CounterSet(counters) = &mut observation.body else { panic!() };
-    counters.scope = MeasurementScope::Server;
-    for sample in &mut counters.counters {
-        sample.scope = MeasurementScope::Server;
-    }
-    observation.key = counters.key().unwrap();
+    let owner_record = investigation_cost_record(&owner_source);
     let owner_row = ExportedRecord::new(&owner_source, &fixture.record.capture, owner_record).unwrap();
     let owner =
         DiagnosticEvidenceRef::from_export(&owner_source, &digest(b"owned-shared-baseline"), &owner_row, 0).unwrap();
