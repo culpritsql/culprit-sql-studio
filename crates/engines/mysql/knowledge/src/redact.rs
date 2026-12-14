@@ -1,15 +1,16 @@
 //! MySQL and MariaDB keyless redaction and sensitive-identity traversal for engine-owned telemetry facts.
 
-use culprit_model::redact::{
-    redact_native_identity, redact_resource_identity, visit_native_identity, visit_resource_identity,
-};
-use culprit_model::{SensitiveKind, StampLookup, message};
+use culprit_model::redact::{redact_native_identity, visit_native_identity, visit_resource_identity};
+use culprit_model::{NativeIdentity, SensitiveKind, SharedResourceIdentity, StampLookup, message};
 use culprit_protocol::redact::FactShareDisposition;
 
 use crate::facts::MysqlFact;
 use crate::jobs::ScheduledEventRecord;
 use crate::native_failures::error_log::MysqlErrorLogSnapshot;
+use crate::reads::{Flavor, sources::SESSION_MEMORY};
 use crate::session_memory::SessionMemorySnapshot;
+
+const SESSION_MEMORY_SOURCE: &str = SESSION_MEMORY.name;
 
 pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
     match source {
@@ -17,6 +18,7 @@ pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::Ca
             culprit_model::catalog_key!("view.jobs.invalid"),
             culprit_model::catalog_key!("view.mysql_events.sharing_withheld"),
         ],
+        SESSION_MEMORY_SOURCE => &[culprit_model::catalog_key!("view.session_memory.invalid_capture")],
         _ => &[],
     }
 }
@@ -80,11 +82,13 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
                 redact_error_log(evidence, lookup);
             }
             Self::SessionMemorySnapshot(evidence) => {
-                evidence.source = source_label(&evidence.source);
-                for row in &mut evidence.observations {
-                    row.source = source_label(&row.source);
+                if !redact_session_memory(evidence, lookup, source_label) {
+                    return FactShareDisposition::DropAndRecordUnavailable {
+                        order: 3,
+                        source: SESSION_MEMORY_SOURCE,
+                        message: message!("view.session_memory.invalid_capture"),
+                    };
                 }
-                redact_session_memory(evidence, lookup);
             }
             _ => {}
         }
@@ -92,10 +96,35 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
     }
 }
 
-pub fn redact_session_memory(evidence: &mut SessionMemorySnapshot, lookup: &StampLookup<'_>) {
-    redact_resource_identity(&mut evidence.resource, lookup);
+// The UUID qualifier refers to the same physical server as the resource's native ID.
+// Project the original value in that domain. Do not copy a different owner's ID into the row.
+fn redact_instance_reference(identity: &mut NativeIdentity, lookup: &StampLookup<'_>) {
+    let server = identity.qualifiers.remove_entry(crate::instance::member_field(Flavor::Mysql));
+    redact_native_identity(identity, lookup);
+    if let Some((name, uuid)) = server {
+        identity.qualifiers.insert(name, lookup.mask(SensitiveKind::NativeIdentity, &uuid));
+    }
+}
+
+fn redact_instance(resource: &mut SharedResourceIdentity, lookup: &StampLookup<'_>) {
+    redact_instance_reference(&mut resource.namespace, lookup);
+    redact_native_identity(&mut resource.native, lookup);
+}
+
+fn redact_session_memory(
+    evidence: &mut SessionMemorySnapshot,
+    lookup: &StampLookup<'_>,
+    mut source_label: impl FnMut(&str) -> String,
+) -> bool {
+    // A masked source, server or session key must never repair a mismatched original.
+    if !evidence.is_valid() {
+        return false;
+    }
+    evidence.source = source_label(&evidence.source);
+    redact_instance(&mut evidence.resource, lookup);
     for row in &mut evidence.observations {
-        redact_native_identity(&mut row.identity, lookup);
+        row.source = source_label(&row.source);
+        redact_instance_reference(&mut row.identity, lookup);
         if let Some(context) = &mut row.current_context {
             culprit_model::redact::redact_database_name(&mut context.database, lookup);
         }
@@ -106,6 +135,7 @@ pub fn redact_session_memory(evidence: &mut SessionMemorySnapshot, lookup: &Stam
                 && matches!(value.as_str(), "YES" | "NO")
         });
     }
+    evidence.is_valid()
 }
 
 pub fn visit_session_memory(evidence: &SessionMemorySnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
@@ -123,7 +153,7 @@ pub fn visit_session_memory(evidence: &SessionMemorySnapshot, visit: &mut dyn Fn
 pub fn redact_error_log(evidence: &mut MysqlErrorLogSnapshot, lookup: &StampLookup<'_>) {
     evidence.redact_for_sharing();
     if let Some(resource) = &mut evidence.resource {
-        redact_resource_identity(resource, lookup);
+        redact_instance(resource, lookup);
     }
 }
 
@@ -138,7 +168,7 @@ pub fn visit_error_log(evidence: &MysqlErrorLogSnapshot, visit: &mut dyn FnMut(S
 mod tests {
     use std::collections::BTreeMap;
 
-    use culprit_model::{NativeIdentity, RedactionStamps, RedactionToken, SharedResourceIdentity, SharedResourceKind};
+    use culprit_model::{RedactionStamps, RedactionToken, SharedResourceKind};
 
     use super::*;
 
@@ -159,7 +189,7 @@ mod tests {
         let resource = SharedResourceIdentity {
             engine: crate::ID,
             kind: SharedResourceKind::Instance,
-            namespace: NativeIdentity::new("mysql-cluster-private"),
+            namespace: NativeIdentity::new("mysql-cluster-private").qualified("server_uuid", "mysql-host-private"),
             native: NativeIdentity::new("mysql-host-private"),
         };
         let mut error_log = MysqlErrorLogSnapshot::from_observations(
@@ -182,7 +212,7 @@ mod tests {
             visit_session_memory(&session_memory, visit);
         });
         redact_error_log(&mut error_log, &stamps.lookup());
-        redact_session_memory(&mut session_memory, &stamps.lookup());
+        assert!(redact_session_memory(&mut session_memory, &stamps.lookup(), str::to_owned));
         assert_eq!(error_log.resource.as_ref(), Some(&session_memory.resource));
         let wire = format!(
             "{} {}",
