@@ -53,7 +53,12 @@ impl MssqlAnswer {
                 };
                 match result.record(observation)? {
                     Some(TelemetryRecord::ObjectDefinition(row)) => {
-                        row.retained_plan_incident(result.projection().source(), answer, roster)
+                        crate::telemetry::catalog::BoundPlan::retained_plan_incident(
+                            row,
+                            result.projection().source(),
+                            answer,
+                            roster,
+                        )
                     }
                     None => Ok(Explanation::default()),
                     _ => Err(locate_error!(invalid())),

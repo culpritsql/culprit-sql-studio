@@ -35,7 +35,7 @@ pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<Col
             if !keys.insert((&definition.source, &definition.key)) {
                 return Err(locate_error!(invalid()));
             }
-            let input = definition.bind_source(capture.source()).map_err(|_| locate_error!(invalid()))?;
+            let input = BoundPlan::bind(definition, capture.source()).map_err(|_| locate_error!(invalid()))?;
             selected.push((definition, input));
         }
     }
@@ -61,14 +61,14 @@ pub fn explain_cached_plan_original_in(
     captured_plan(source, definition, roster).map(|(_, entry)| entry)
 }
 
-impl ObjectDefinitionRecord {
+impl BoundPlan<'_> {
     pub(in crate::retained_synthesis) fn retained_plan_incident(
-        &self,
+        definition: &ObjectDefinitionRecord,
         source: &CollectionDescription,
         answer: &RelationalInputAnswer,
         roster: &Roster,
     ) -> Result<IncidentExplanation<crate::DerivedIncidentQuery>> {
-        let (BoundPlan::Statement(statement), entry) = captured_plan(source, self, roster)? else {
+        let (BoundPlan::Statement(statement), entry) = captured_plan(source, definition, roster)? else {
             return Err(locate_error!(invalid()));
         };
         let view = entry.plan.as_ref().map(|plan| crate::engines::PlanView::resolve(plan, roster)).transpose()?;
@@ -89,7 +89,7 @@ fn captured_plan<'a>(
     if !definition.is_valid() {
         return Err(locate_error!(invalid()));
     }
-    let input = definition.bind_source(source).map_err(|_| locate_error!(invalid()))?;
+    let input = BoundPlan::bind(definition, source).map_err(|_| locate_error!(invalid()))?;
     let engine = RetainedAccess::resolve(roster, source.target.engine())?;
     let entry = explain_definition(definition, &input, engine)?;
     Ok((input, entry))

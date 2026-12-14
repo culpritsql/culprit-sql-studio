@@ -860,6 +860,36 @@ async fn an_unsupported_companion_statement_still_has_to_belong_to_its_original_
 }
 
 #[tokio::test]
+async fn native_definition_keys_and_versions_cannot_be_resealed_after_substitution() {
+    let roster = crate::fixture_admission::fixture_roster();
+    for (source, rows) in [case(0), case(1), case(2)] {
+        let fixture = Fixture::new(source.clone(), rows.clone()).await;
+        let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
+        for row in &rows {
+            let original = definition(row);
+            let exported = ExportedRecord::new(&source, capture.capture(), row.clone()).unwrap();
+            let disclosed = definition(&exported.record);
+            assert!(disclosed.is_valid());
+            assert_eq!(disclosed.version, culprit_protocol::capture_digest(&disclosed.fact).unwrap());
+            assert_eq!(ExportedRecord::new(&source, capture.capture(), exported.record.clone()).unwrap(), exported);
+
+            let mut foreign_key = original.clone();
+            foreign_key.key = culprit_model::plan::digest(b"another-definition-key");
+            let mut foreign_version = original.clone();
+            foreign_version.version = culprit_model::plan::digest(b"another-definition-version");
+            for changed in [foreign_key, foreign_version] {
+                assert!(!changed.is_valid());
+                assert!(collected_resources::explain_cached_plan_original_in(&source, &changed, roster).is_err());
+                assert!(
+                    ExportedRecord::new(&source, capture.capture(), TelemetryRecord::ObjectDefinition(changed))
+                        .is_err()
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn cached_and_retained_explanations_reject_retagged_native_catalog_rows() {
     use crate::capture_fixtures::mssql_schema_catalogs::{MssqlSchemaCatalogCase, mssql_schema_catalog_evidence};
     let catalogs = mssql_schema_catalog_evidence(MssqlSchemaCatalogCase::Exact);
