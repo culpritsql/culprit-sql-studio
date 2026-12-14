@@ -35,6 +35,19 @@ pub struct RequestMemoryEvidence<'a, Request> {
 }
 
 impl<N: NativeSessionDetails, L: ActivityLock> RequestMemoryEvidence<'_, RequestPoint<N, L>> {
+    /// Archived headers have a declared native source independently of the
+    /// acquisition's label, including unavailable and genuinely empty populations.
+    pub fn explain_capture(
+        self,
+        source: &SourceOutcome,
+        engine: culprit_model::engine_access::EngineAccess,
+    ) -> culprit_model::Result<MemoryParticipantsReport> {
+        if source.source.as_str() != crate::sources::CURRENT_REQUEST_MEMORY.name {
+            return Err(culprit_model::locate_error!(culprit_protocol::CollectionStop::InvalidPage.error()));
+        }
+        self.explain_in(Some(source), engine)
+    }
+
     pub fn explain_in(
         self,
         source: Option<&SourceOutcome>,
