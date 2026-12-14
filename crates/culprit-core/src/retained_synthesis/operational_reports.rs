@@ -127,7 +127,7 @@ pub(super) struct SingleSource<'a> {
 }
 
 impl<'a> SingleSource<'a> {
-    fn coverage(source: &CollectionDescription) -> Result<&StateSourceCoverage> {
+    pub(super) fn coverage(source: &CollectionDescription) -> Result<&StateSourceCoverage> {
         // An empty acquisition still carries its dataset's engine claim.
         culprit_protocol::require_capture_owner(source, &source.target.engine())
             .map_err(|_| locate_error!(invalid()))?;
