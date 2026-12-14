@@ -166,7 +166,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CheckAssessment CheckStatus PostureSnapshot
     AnalysisStage AnalysisExtension PipelineProvenance AnalysisOrigin CollectionProvenance AnalysisProvenance
     FixWithholdingBasis HistoryBasis PresentationAspect RefinementDecision RefinementOutcome
-    EventKind EventSource EventAction EventLink ChangeRequest ChangeStatus PlanSwitch QueryChange
+    EventKind EventSource EventAction EventTable EventLink ChangeRequest ChangeStatus PlanSwitch QueryChange
     BlockingExplanation SourceNativeIntervalExplanation SourceConnectionExplanation
     ReadWorkExplanation ProviderReaderExplanation OriginalProbeResult ProbeOutcome
     JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment

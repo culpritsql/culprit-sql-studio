@@ -20,6 +20,7 @@ pub(crate) mod redact;
 mod safety;
 pub mod scanner;
 
+pub(crate) use inspect::table_refs_for_grammar;
 pub use inspect::{
     creates_index_for_grammar, creates_unfiltered_index_for_grammar, identifier_without_escapes,
     references_table_for_grammar, table_aliases_for_grammar, table_aliases_for_reading, tables_in_for_grammar,

@@ -69,7 +69,8 @@ pub fn identifier_without_escapes<'a>(token: &Token<'a>, grammar: &GrammarProfil
 
 pub fn tables_in_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for (name, _) in table_refs_for_grammar(text, grammar) {
+    for reference in table_refs_for_grammar(text, grammar) {
+        let name = reference.label();
         if !out.contains(&name) {
             out.push(name);
         }
@@ -87,28 +88,47 @@ pub fn table_aliases_for_reading(tokens: &[Token<'_>], grammar: &GrammarProfile)
     aliases(table_refs_for_reading(tokens, grammar))
 }
 
-fn aliases(refs: Vec<(String, Option<String>)>) -> Vec<(String, String)> {
-    refs.into_iter().filter_map(|(name, alias)| Some((alias?, name))).collect()
+/// Retain the component boundary until the caller chooses how to use the name.
+pub(crate) struct TableReference<'a> {
+    pub schema: Option<&'a str>,
+    pub name: &'a str,
+    alias: Option<&'a str>,
 }
 
-fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, Option<String>)> {
+impl TableReference<'_> {
+    fn label(&self) -> String {
+        match self.schema {
+            Some(schema) => format!("{schema}.{}", self.name).to_ascii_lowercase(),
+            None => self.name.to_ascii_lowercase(),
+        }
+    }
+}
+
+fn aliases(refs: Vec<TableReference<'_>>) -> Vec<(String, String)> {
+    refs.into_iter().filter_map(|row| Some((row.alias?.to_ascii_lowercase(), row.label()))).collect()
+}
+
+pub(crate) fn table_refs_for_grammar<'a>(text: &'a str, grammar: &GrammarProfile) -> Vec<TableReference<'a>> {
     let Some(tokens) = grammar.modes.iter().find_map(|m| lex_for_grammar(text, grammar, *m).ok()) else {
         return Vec::new();
     };
     table_refs_for_reading(&tokens, grammar)
 }
 
-fn table_refs_for_reading(tokens: &[Token<'_>], grammar: &GrammarProfile) -> Vec<(String, Option<String>)> {
+fn table_refs_for_reading<'a>(tokens: &[Token<'a>], grammar: &GrammarProfile) -> Vec<TableReference<'a>> {
     let mut out = Vec::new();
     visit_table_refs(tokens, grammar, |name, alias| {
-        // Display labels keep two parts, but all components have to be decodable.
-        let Some(parts) =
-            name.iter().step_by(2).map(|token| identifier_without_escapes(token, grammar)).collect::<Option<Vec<_>>>()
-        else {
-            return;
+        // Check every qualifier, retaining the final two components for relation matching.
+        let mut parts = name.iter().step_by(2).map(|token| identifier_without_escapes(token, grammar)).rev();
+        let Some(Some(name)) = parts.next() else { return };
+        let schema = match parts.next() {
+            Some(None) => return,
+            Some(Some(schema)) => Some(schema),
+            None => None,
         };
-        let table = parts[parts.len().saturating_sub(2)..].join(".").to_ascii_lowercase();
-        out.push((table, alias.map(str::to_ascii_lowercase)));
+        if parts.all(|part| part.is_some()) {
+            out.push(TableReference { schema, name, alias });
+        }
     });
     out
 }

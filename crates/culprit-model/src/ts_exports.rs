@@ -385,6 +385,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::events::EventKind::export(&config)?;
     crate::events::EventSource::export(&config)?;
     crate::events::EventAction::export(&config)?;
+    crate::events::EventTable::export(&config)?;
     crate::events::EventLink::export(&config)?;
     crate::changes::ChangeRequest::export(&config)?;
     crate::changes::ChangeStatus::export(&config)?;
