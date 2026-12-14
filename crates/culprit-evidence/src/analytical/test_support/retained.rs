@@ -61,6 +61,8 @@ pub enum OriginalRefusal {
     ForeignOwner,
     UnscopedSample,
     MssqlDataset,
+    CachedSample,
+    NormalizedRecord,
 }
 
 impl OriginalRefusal {
@@ -69,6 +71,8 @@ impl OriginalRefusal {
             Self::ForeignOwner => "telemetry.export.owner_matches_capture",
             Self::UnscopedSample => "telemetry.export.unscoped_operational_row_matches",
             Self::MssqlDataset => "telemetry.export.mssql_operational_row_matches_dataset",
+            Self::CachedSample => "telemetry.export.cached_sample_matches",
+            Self::NormalizedRecord => "telemetry.export.normalized_record_valid",
         };
         assert_eq!(
             refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),
