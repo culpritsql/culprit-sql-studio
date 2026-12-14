@@ -1591,7 +1591,7 @@ def streamed_dataset_bindings(engine, family, host, native_imports, syntax, know
     if (len(selector) < 3 or selector[0] != f"culprit_{engine}_knowledge" or selector[-1] != name
             or dict(module_imports(host)).get(name) != (f"culprit_{engine}", *selector[1:])):
         return {}
-    admit = "bind_catalog_capture" if family == "catalog" else "admit"
+    admit = "prepare_catalog_capture" if family == "catalog" else "admit"
     binder = f"{family}_dataset"
     if (not re.search(rf"\bplain_snapshot\(\s*{binder}\(read\)\s*\)", rust_function_body(host, admit))
             or not re.search(rf"\bdataset:\s*{binder}\(header\.read\)", rust_function_body(host, "description"))):
@@ -1660,10 +1660,27 @@ def installed_streamed_datasets(root, engine, rust, family):
     )
     if any(not re.search(pattern, source) for source, pattern in route):
         return set()
-    transfer = (r"\bbind_catalog_capture\(native,\s*request,\s*read\s*,?\s*\)",) if family == "catalog" else (
-        r"\bCacheBinding::admit\(request,\s*read\s*,?\s*\)", r"\bbinding\.bind\(reader,\s*request\s*,?\s*\)")
-    if any(not re.search(pattern, delegate) for pattern in transfer):
-        return set()
+    if family == "catalog":
+        admitted = re.search(
+            r"\blet (\w+)\s*=\s*(?:\w+::)*prepare_catalog_capture\(\s*request,\s*read\s*,?\s*\)\?;", delegate
+        )
+        opened = re.search(r"\blet (\w+)\s*=\s*self\.0\.open_catalog\(\s*read,\s*&request\.budget\b[^;]*\)\?;", delegate)
+        if not (admitted and opened and re.search(
+            rf"\bSnapshotSource::new\(\s*{opened[1]},\s*{admitted[1]},\s*request\s*,?\s*\)", delegate
+        )):
+            return set()
+    else:
+        admitted = re.search(
+            r"\blet \((\w+),\s*(\w+)\)\s*=\s*(?:\w+::)*CacheBinding::admit\(\s*request,\s*read\s*,?\s*\)\?;", delegate
+        )
+        opened = admitted and re.search(
+            rf"\blet (\w+)\s*=\s*self\.0\.open_cache\(\s*read,\s*&request\.budget,\s*{admitted[2]}\b[^;]*\)\?;",
+            delegate,
+        )
+        if not (admitted and opened and re.search(
+            rf"\bSnapshotSource::new\(\s*{opened[1]},\s*{admitted[1]},\s*request\s*,?\s*\)", delegate
+        )):
+            return set()
 
     # Resolve both a directly imported recipe and a recipe selected through
     # its imported module. It must come from the declaration bound to this IO.
@@ -1871,30 +1888,41 @@ def native_frozen_frame(syntax, provider, opening):
     return implementation[2] if re.search(read, observe) else None
 
 
-def frozen_projection_mapper(projection, binding, frame):
-    signature = (
-        rf"\bfn {binding}\s*\(\s*reader:\s*Box<dyn (?:\w+::)*NativeFrozenCapture<"
-        rf"\s*Frame\s*=\s*{frame}\s*,\s*Work\s*=\s*SourceReadMetrics\s*,?\s*>\s*>\s*,"
-        r"\s*request:\s*&(?:\w+::)*CollectionRequest\s*,?\s*\)"
+def frozen_projection_mapper(projection, binding, frame, arity=1):
+    signature = re.search(
+        rf"\bfn {binding}\s*\(("
+        r"(?:\s*\w+:\s*(?:\w+::)*\w+\s*,)?"
+        r"\s*request:\s*&(?:\w+::)*CollectionRequest"
+        r"(?:\s*,\s*\w+:\s*(?:\w+::)*\w+)?"
+        r"\s*,?\s*)\)\s*->\s*(?:\w+::)*Result<(?:\w+::)*FrozenBinding<\s*"
+        rf"{re.escape(frame)}\s*>>",
+        projection,
     )
-    if not re.search(signature, projection):
+    if not signature:
+        return ""
+    parameters = [part for _, part in comma_separated(signature[1]) if part.strip()]
+    if len(parameters) != arity:
         return ""
     publish = rust_function_body(projection, binding)
-    constructors = list(re.finditer(r"\bFrozenSource::(bind|bind_with_envelope)\s*\(", publish))
+    constructors = list(re.finditer(r"\bFrozenBinding::(new|with_envelope_bytes)\s*\(", publish))
     if len(constructors) != 1:
         return ""
     # Only the frame projection is supplied by the binding. Accounting is fixed by the native reader.
     start = constructors[0].end()
     end = after_balanced(publish, start, PARENTHESES, "(")
-    reader, _, callback_argument = publish[start:end - 1].partition(",")
-    if reader.strip() != "reader":
+    request_arg, _, callback_argument = publish[start:end - 1].partition(",")
+    request_expr = request_arg.strip()
+    if request_expr not in {"request", "request.clone()"} and not re.search(
+        rf"\blet (?:mut )?{re.escape(request_expr)}\s*=\s*"
+        r"(?:request\.clone\(\)|CollectionRequest\s*\{[^{}]*\.\.request\.clone\(\)\s*\})\s*;",
+        publish[:constructors[0].start()],
+    ):
         return ""
-    # Match the trailing request separately from the commas in a closure's parameters.
-    envelope = r",\s*super::STATE_RECORD_ENVELOPE" if constructors[0][1] == "bind_with_envelope" else ""
-    arguments = re.fullmatch(rf"(?s)\s*(.+),\s*&?request{envelope}\s*,?\s*", callback_argument)
-    if not arguments:
-        return ""
-    mapper = arguments[1].strip()
+    if constructors[0][1] == "with_envelope_bytes":
+        envelope_arg, _, callback_argument = callback_argument.partition(",")
+        if envelope_arg.strip() != "super::STATE_RECORD_ENVELOPE_BYTES":
+            return ""
+    mapper = callback_argument.strip().rstrip(",").strip()
     if re.fullmatch(r"\w+", mapper):
         return mapper
     forwarded = re.fullmatch(r"\|(\w+),\s*_\|\s*(\w+)\(\1\)", mapper)
@@ -2078,17 +2106,22 @@ def installed_frozen_datasets(root, engine, rust):
         if not selected:
             continue
         body = frozen_route_body(adapter, dispatch, route[1])
-        opening = re.search(r"let (\w+)\s*=\s*self\.0\.(open_\w+)\(", body)
-        if not opening:
-            continue
-        binding = re.search(
-            rf"\b(bind_\w+)\(\s*{opening[1]},\s*&?request\s*,?\s*\)", body[opening.end():]
+        prepared = re.search(
+            r"\blet (\w+)\s*=\s*(?:\w+::)*(prepare_\w+)\(\s*((?:\w+\s*,\s*)?&?request(?:\s*,\s*\w+)?)\s*,?\s*\)\?;",
+            body,
         )
-        if not binding or not (frame := native_frozen_frame(syntax, provider, opening[2])):
+        opening = re.search(r"\blet (\w+)\s*=\s*self\.0\.(open_\w+)\(", body)
+        if not (prepared and opening and re.search(
+            rf"\bFrozenSource::from_binding\(\s*{opening[1]},\s*{prepared[1]}\s*,?\s*\)",
+            body[max(prepared.end(), opening.end()):],
+        )):
+            continue
+        arity = len([part for _, part in comma_separated(prepared[3]) if part.strip()])
+        if not (frame := native_frozen_frame(syntax, provider, opening[2])):
             continue
         dataset = selected[1]
         for projection in projections:
-            mapper = frozen_projection_mapper(projection, binding[1], frame)
+            mapper = frozen_projection_mapper(projection, prepared[2], frame, arity)
             if not mapper:
                 continue
             emission = rf"\bStateSnapshotDescription\s*\{{\s*dataset:\s*SnapshotDataset::{dataset}\b"
@@ -2208,7 +2241,10 @@ def installed_page_datasets(root, engine, rust, host, provider, catalog, prepare
 
 
 def page_binding(host, binding):
-    start = re.search(rf"\bPageBinding<BuiltinCaptureFiles,\s*R>\s+for {re.escape(binding)}\b[^{{}};]*\{{", host)
+    start = re.search(
+        rf"\bPageBinding<BuiltinCaptureFiles,\s*\w+,\s*(?:[^<>{{}};]|<[^<>{{}};]*>)+>\s+for {re.escape(binding)}\b[^{{}};]*\{{",
+        host,
+    )
     if not start:
         return ""
     return host[start.end():after_balanced(host, start.end(), BRACES, "{") - 1]

@@ -136,7 +136,7 @@ class SignatureProbeTests(unittest.TestCase):
 
     def test_core_external_signatures(self):
         with current_check_dependencies(
-            "crates/culprit-core/Cargo.toml", "culprit_core", {"default", "locales"},
+            "crates/culprit-core/Cargo.toml", "culprit_core", set(),
             additional=(MODEL_ARTIFACT, POSTGRES_ARTIFACT),
         ) as args:
             check_success("admitted public API", ADMITTED_CALLS, args)
@@ -348,7 +348,7 @@ class SignatureProbeTests(unittest.TestCase):
 
     def test_plans_external_signatures(self):
         with current_check_dependencies(
-            "crates/culprit-core/Cargo.toml", "culprit_core", {"default", "locales"},
+            "crates/culprit-core/Cargo.toml", "culprit_core", set(),
             additional=(
                 ("culprit_plans", "crates/culprit-plans/Cargo.toml"),
                 ("culprit_portable_roster", "crates/culprit-portable-roster/Cargo.toml"),
