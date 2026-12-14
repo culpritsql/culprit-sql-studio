@@ -85,26 +85,20 @@ enum NativeSlot {
 }
 
 /// Typed setters must identify their engine even when the input is a clear.
-trait NativeFact: Into<EngineFact> {
-    const ENGINE: culprit_model::EngineId;
+trait NativeFact: Into<EngineFact> + culprit_model::EngineOwners<culprit_model::EngineId> {
+    const ENGINE: culprit_model::EngineId = Self::FIXED_OWNER.expect("a native fact must declare its engine");
 
     fn native_engine(&self) -> culprit_model::EngineId {
         Self::ENGINE
     }
 }
 
-impl NativeFact for MssqlFact {
-    const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::MSSQL;
-}
+impl<T> NativeFact for T where T: Into<EngineFact> + culprit_model::EngineOwners<culprit_model::EngineId> {}
 
 impl From<MssqlFact> for EngineFact {
     fn from(fact: MssqlFact) -> Self {
         Self::Mssql(fact)
     }
-}
-
-impl NativeFact for PostgresFact {
-    const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::POSTGRES;
 }
 
 impl From<PostgresFact> for EngineFact {
@@ -113,18 +107,10 @@ impl From<PostgresFact> for EngineFact {
     }
 }
 
-impl NativeFact for MysqlFact {
-    const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::MYSQL;
-}
-
 impl From<MysqlFact> for EngineFact {
     fn from(fact: MysqlFact) -> Self {
         Self::Mysql(fact)
     }
-}
-
-impl NativeFact for YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot> {
-    const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::YUGABYTE;
 }
 
 impl From<YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot>> for EngineFact {
@@ -133,18 +119,10 @@ impl From<YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot>> for Engin
     }
 }
 
-impl NativeFact for ClickhouseFact {
-    const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::CLICKHOUSE;
-}
-
 impl From<ClickhouseFact> for EngineFact {
     fn from(fact: ClickhouseFact) -> Self {
         Self::Clickhouse(fact)
     }
-}
-
-impl NativeFact for SqliteFact {
-    const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::SQLITE;
 }
 
 impl From<SqliteFact> for EngineFact {

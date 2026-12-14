@@ -18,6 +18,11 @@ pub const STANDBY_CONFLICTS: Source = Source {
     reads: culprit_model::key!("provider.postgres.source.standby_conflicts"),
     delivers: &[],
 };
+pub const CHECKSUM_FAILURES: Source = Source {
+    name: "checksum_failures",
+    reads: culprit_model::key!("provider.postgres.source.checksum_failures"),
+    delivers: &[],
+};
 pub const SEQUENCE_CAPACITY: Source = FamilyRead::Sequences.source();
 
 /// Statement statistics: runs, time, rows and buffers per normalized statement.
@@ -105,6 +110,7 @@ pub const ALL: &[Source] = &[
     ARCHIVER,
     SUBSCRIPTION_ERRORS,
     STANDBY_CONFLICTS,
+    CHECKSUM_FAILURES,
     SEQUENCE_CAPACITY,
     STATEMENTS,
     TABLES,

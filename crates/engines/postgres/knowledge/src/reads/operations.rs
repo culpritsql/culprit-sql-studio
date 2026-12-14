@@ -58,3 +58,6 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, database: &str) 
     }
     (operations, coverage)
 }
+
+#[cfg(test)]
+mod tests;
