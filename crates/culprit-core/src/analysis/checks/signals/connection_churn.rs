@@ -5,20 +5,15 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_checks::connection_churn::ConnectionChurnDiagnosis;
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, Engine, SnapshotBase, t};
-
-const ID: &str = "connection-churn";
+use culprit_model::finding::CheckInfo;
+use culprit_model::{Engine, SnapshotBase, t};
 
 pub fn connection_churn_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.connection_churn.info.title"),
-        category: Category::Configuration,
-        engines: engines.where_supported(|s| s.operational_signals),
-        requires: vec![],
-        description: t!("check.connection_churn.info.description"),
-    }
+    ConnectionChurnDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.connection_churn.info.title"),
+        t!("check.connection_churn.info.description"),
+    )
 }
 
 check!(
@@ -30,7 +25,7 @@ check!(
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> ConnectionChurnDiagnosis {
     let period = connection_period(source.wire(), source.engine())
         .map(|rate| Contributed::new(crate::analysis::portable::scan_origin(source, base), rate));
-    ConnectionChurnDiagnosis::bind(CheckId::parse(ID).expect("declared check ID"), period)
+    ConnectionChurnDiagnosis::bind(period)
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

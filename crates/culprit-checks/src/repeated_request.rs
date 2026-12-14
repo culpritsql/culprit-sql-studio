@@ -10,14 +10,6 @@ use culprit_model::{Capability, CheckId, Engine, FindingFacts, Fix, MetricKey, R
 const MIN_REPEATED_REQUESTS: u32 = 3;
 const MIN_CALLS_IN_ONE_REQUEST: u32 = 10;
 
-fn declaration(id: CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Queries);
-    declaration.applicability = Applicability::Where(supported);
-    declaration.capabilities = &[Capability::QueryLog];
-    declaration.requires = &[Requirement::Observed(has_request_counts)];
-    declaration
-}
-
 fn supported(engine: Engine) -> bool {
     engine.spec().check_support().btree_duplicate_or_fk
 }
@@ -33,8 +25,17 @@ fn queries<'s>(scan: &Scan<'s>) -> impl Iterator<Item = &'s culprit_model::workl
 pub struct RepeatedRequestDiagnosis(CheckDecl);
 
 impl RepeatedRequestDiagnosis {
-    pub fn new(id: CheckId) -> Self {
-        Self(declaration(id))
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("repeated-request").expect("declared check ID");
+        let mut declaration = CheckDecl::new(id, Category::Queries);
+        declaration.applicability = Applicability::Where(supported);
+        declaration.capabilities = &[Capability::QueryLog];
+        declaration.requires = &[Requirement::Observed(has_request_counts)];
+        declaration
+    }
+
+    pub fn bind() -> Self {
+        Self(Self::declaration())
     }
 }
 

@@ -242,30 +242,32 @@ fn regression_verdict<P, C, V, W>(case: &Regression<'_, P, C, V, W>) -> Verdict 
     }
 }
 
-pub fn declaration(id: CheckId) -> CheckDecl {
-    use culprit_check_kit::evidence::Requirement;
-    let mut declaration = CheckDecl::new(id, Category::Queries);
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().query_plans_or_regression);
-    declaration.refine_role = Some(FindingRole::Regression);
-    declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        scan.base().fields().workload.as_ref().is_some_and(|workload| {
-            workload.timeline.as_ref().is_some_and(|timeline| {
-                timeline.len() >= 4
-                    && !matches!(timeline.source, TimelineSource::SlowLog | TimelineSource::TerminalQueryLog)
-            })
-        }) && assesses_all_queries(scan, None, |query| query.trend.is_some())
-    })];
-    declaration
-}
-
 pub struct RegressionDiagnosis {
     declaration: CheckDecl,
 }
 
 impl RegressionDiagnosis {
-    pub fn bind(id: CheckId) -> Self {
-        Self { declaration: declaration(id) }
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("regression").expect("declared check ID");
+        use culprit_check_kit::evidence::Requirement;
+        let mut declaration = CheckDecl::new(id, Category::Queries);
+        declaration.applicability =
+            Applicability::Where(|engine| engine.spec().check_support().query_plans_or_regression);
+        declaration.refine_role = Some(FindingRole::Regression);
+        declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+        declaration.requires = &[Requirement::Observed(|scan| {
+            scan.base().fields().workload.as_ref().is_some_and(|workload| {
+                workload.timeline.as_ref().is_some_and(|timeline| {
+                    timeline.len() >= 4
+                        && !matches!(timeline.source, TimelineSource::SlowLog | TimelineSource::TerminalQueryLog)
+                })
+            }) && assesses_all_queries(scan, None, |query| query.trend.is_some())
+        })];
+        declaration
+    }
+
+    pub fn bind() -> Self {
+        Self { declaration: Self::declaration() }
     }
 }
 

@@ -139,14 +139,6 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, latest_only: bo
     out
 }
 
-pub fn declaration(id: CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Queries);
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().deadlocks);
-    declaration.dashboard_slot = Some(DashboardSignalSlot::Deadlocks);
-    declaration.requires = &[Requirement::Observed(complete_graph_history)];
-    declaration
-}
-
 fn complete_graph_history(scan: &Scan<'_>) -> bool {
     let base = scan.base();
     let unavailable = base
@@ -163,8 +155,17 @@ fn complete_graph_history(scan: &Scan<'_>) -> bool {
 pub struct DeadlocksDiagnosis(CheckDecl);
 
 impl DeadlocksDiagnosis {
-    pub fn new(id: CheckId) -> Self {
-        Self(declaration(id))
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("deadlocks").expect("declared check ID");
+        let mut declaration = CheckDecl::new(id, Category::Queries);
+        declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().deadlocks);
+        declaration.dashboard_slot = Some(DashboardSignalSlot::Deadlocks);
+        declaration.requires = &[Requirement::Observed(complete_graph_history)];
+        declaration
+    }
+
+    pub fn bind() -> Self {
+        Self(Self::declaration())
     }
 }
 
