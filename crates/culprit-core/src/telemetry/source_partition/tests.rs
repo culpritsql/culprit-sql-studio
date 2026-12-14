@@ -1,4 +1,4 @@
-use super::{CollectionDescription, SnapshotDataset, SourceObservation, SourcePartition, StateSourceCoverage};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, SourcePartition};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{ActivityObservation, ExportedRecord, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::identity::{DatabaseIdentity, SharedResourceKind};
@@ -6,7 +6,10 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceIdentity,
     SourceContinuity, TelemetryInterval,
 };
-use culprit_model::{MeasurementScope, coverage::SourceState};
+use culprit_model::{
+    MeasurementScope,
+    coverage::{SourceState, StateSourceCoverage},
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, QueryHistoryDescription};
