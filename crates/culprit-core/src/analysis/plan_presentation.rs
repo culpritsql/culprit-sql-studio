@@ -25,7 +25,7 @@ pub fn project_in(
         query_id: query.id.clone(),
         plan_id: query.plan_id.clone(),
     });
-    let runs = measured.map(|(query, unit)| crate::analysis::plan_runs::query_run_context(query, unit));
+    let runs = measured.map(|(query, unit)| culprit_checks::plan_runs::query_run_context(query, unit));
     culprit_checks::plan_presentation::project_in(input, measurement, runs.as_ref(), insights, PLAN_REGISTRATIONS)
 }
 

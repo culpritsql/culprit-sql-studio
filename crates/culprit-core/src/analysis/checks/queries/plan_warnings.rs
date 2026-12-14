@@ -1,10 +1,10 @@
 //! Bind admitted plans and their native warning evidence to the portable warning diagnosis.
 
-use super::{Capability, Category, CheckInfo, Finding, PlanWarning, check_query_plan, query_handle_of, t};
+use super::{Capability, Category, CheckInfo, Finding, query_handle_of, t};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_check_kit::{Contributed, Scan, plan_warnings::NativeNotice};
-use culprit_checks::plan_warnings::{PlanWarningsDiagnosis, WarningEvidence, WarningRead};
+use culprit_check_kit::{Contributed, Scan};
+use culprit_checks::plan_warnings::{PlanWarningsDiagnosis, WarningRead};
 
 const ID: &str = "plan-warnings";
 
@@ -30,65 +30,19 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Plan
     let mut readings = Vec::new();
     let plans = source.plans();
     let snapshot = source.wire();
-    let read_unit = source.engine().spec().statement_metrics().reads;
+    let native = crate::native_spec(source.engine());
     for (position, _) in scan.application_queries() {
         let query = &snapshot.queries()[position];
-        let Some(input) = check_query_plan(query, Some(plans)) else {
-            continue;
-        };
-        let view = input.admitted_view();
-        let owner = source.roster().require(&view.id()).expect("the plan already has its admitted owner");
-        let native_spec = crate::native_spec(owner);
-        let plan = input.wire();
-        let nodes = plan.nodes();
-        let insights = crate::analysis::plan_presentation::insights_in(input)
-            .map_or_else(|_| Vec::new(), |insights| insights.items);
-        let native = if owner == source.engine() {
-            native_spec.check_plan_warnings(
-                input.portable(),
-                query,
-                &insights,
-                &base.fields().statistics,
-                &base.fields().tables,
-            )
-        } else {
-            Default::default()
-        };
-        let culprit_check_kit::plan_warnings::NativeWarnings { conversion, statistics, feedback } = native;
-        if let Some((step, native)) = conversion {
-            readings.push(WarningRead { position, step, evidence: WarningEvidence::Native(NativeNotice::new(native)) });
-        }
-        for warning in [PlanWarning::Spill, PlanWarning::NoJoinPredicate, PlanWarning::MissingStatistics] {
-            let step = nodes.iter().find(|node| node.warnings.contains(&warning)).map(|node| node.id);
-            if step.is_none() && !plan.warnings.contains(&warning) {
-                continue;
-            }
-            let evidence = match warning {
-                PlanWarning::Spill => WarningEvidence::spill(
-                    culprit_plans::insights::spills_are_minor(plan),
-                    step.and_then(|step| {
-                        insights
-                            .iter()
-                            .find(|insight| {
-                                insight.rule == culprit_model::PortablePlanRule::Spill.id()
-                                    && insight.nodes.contains(&step)
-                            })
-                            .cloned()
-                    }),
-                    feedback.clone(),
-                ),
-                PlanWarning::NoJoinPredicate => WarningEvidence::Join {
-                    cheap: crate::analysis::plan_runs::runs_cheaply_in(input, query, read_unit),
-                },
-                PlanWarning::MissingStatistics => {
-                    statistics.clone().map_or(WarningEvidence::MissingStatistics, |native| {
-                        WarningEvidence::Native(NativeNotice::new(native))
-                    })
-                }
-                _ => unreachable!("only declared warnings are projected"),
-            };
-            readings.push(WarningRead { position, step, evidence });
-        }
+        readings.extend(WarningRead::from_query(
+            source.engine(),
+            position,
+            query,
+            plans,
+            culprit_portable_roster::PLAN_REGISTRATIONS,
+            |plan, insights| {
+                native.check_plan_warnings(plan, query, insights, &base.fields().statistics, &base.fields().tables)
+            },
+        ));
     }
     PlanWarningsDiagnosis::bind(
         culprit_model::CheckId::parse(ID).expect("declared check ID"),

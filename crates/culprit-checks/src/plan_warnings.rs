@@ -6,7 +6,7 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
     Scan, ScoreBasis, Tense, Verdict, Wording, Words,
     evidence::{Requirement, complete_workload, query_stopped},
-    plan_warnings::{NativeNotice, WarningAuthority},
+    plan_warnings::{NativeNotice, NativeWarnings, WarningAuthority},
     statement_handle::{Handle, capitalize},
     workload_finding::{QueryImpact, number, query_impact, severity_for_statement_share},
 };
@@ -18,22 +18,82 @@ use culprit_model::{
         QueryRef, Subject, SubjectKind, WorkloadDependency,
     },
     format, key,
-    plan::{PlanInsight, PlanWarning},
+    plan::{NativePlanFacts, PlanInsight, PlanWarning, PlanWarningSite, PlanWire},
     t,
-    workload::{QueryStat, Workload},
+    workload::{PlanVariant, QueryStat, Workload},
 };
 
 #[derive(EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct WarningRead {
-    pub position: usize,
-    pub step: Option<u32>,
-    pub evidence: WarningEvidence,
+    position: usize,
+    step: Option<u32>,
+    evidence: WarningEvidence,
+}
+
+impl WarningRead {
+    /// Keep a warning on the first operator that recorded it. A plan-only
+    /// warning remains valid but cannot identify an operator.
+    pub fn from_query<F: NativePlanFacts, E: EngineOwners<culprit_model::EngineId> + 'static, C, R, W>(
+        owner: culprit_model::Engine,
+        position: usize,
+        query: &QueryStat<PlanWire<F>, C, PlanVariant<R>, W>,
+        admission: culprit_model::CheckPlans<'_>,
+        registrations: &[culprit_model::plan::PlanRegistration<F, E>],
+        native: impl FnOnce(culprit_plans::insights::PlanInput<'_>, &[PlanInsight]) -> NativeWarnings,
+    ) -> impl Iterator<Item = Self> {
+        let Some(view) = culprit_check_kit::statement_handle::check_query_plan_view(query, Some(admission)) else {
+            return [None, None, None, None].into_iter().flatten();
+        };
+        let input = crate::plan_presentation::PlanInput::from_view(view);
+        let insights = crate::plan_presentation::insights_in(input, registrations)
+            .map_or_else(|_| Vec::new(), |insights| insights.items);
+        let plan = input.wire();
+        let nodes = plan.nodes();
+        let site = |warning| {
+            let node = nodes.iter().find(|node| node.warnings.contains(&warning)).map(|node| node.id);
+            (node.is_some() || plan.warnings.contains(&warning)).then_some(PlanWarningSite { warning, node })
+        };
+        let NativeWarnings { conversion, statistics, feedback } =
+            if owner.id() == plan.engine { native(input.portable(), &insights) } else { NativeWarnings::default() };
+        let conversion = conversion.map(|(step, native)| Self {
+            position,
+            step,
+            evidence: WarningEvidence::Native(NativeNotice::new(native)),
+        });
+        let spill = site(PlanWarning::Spill).map(|site| {
+            let insight = site.node.and_then(|step| {
+                insights.into_iter().find(|insight| {
+                    insight.rule == culprit_model::PortablePlanRule::Spill.id() && insight.nodes.contains(&step)
+                })
+            });
+            Self {
+                position,
+                step: site.node,
+                evidence: WarningEvidence::spill(culprit_plans::insights::spills_are_minor(plan), insight, feedback),
+            }
+        });
+        let join = site(PlanWarning::NoJoinPredicate).map(|site| Self {
+            position,
+            step: site.node,
+            evidence: WarningEvidence::Join {
+                cheap: crate::plan_runs::runs_cheaply_in(input, query, owner.spec().statement_metrics().reads),
+            },
+        });
+        let statistics = site(PlanWarning::MissingStatistics).map(|site| Self {
+            position,
+            step: site.node,
+            evidence: statistics.map_or(WarningEvidence::MissingStatistics, |native| {
+                WarningEvidence::Native(NativeNotice::new(native))
+            }),
+        });
+        [conversion, spill, join, statistics].into_iter().flatten()
+    }
 }
 
 #[derive(Clone, EngineOwners)]
 #[engine_owners(api = culprit_model)]
-pub enum WarningEvidence {
+enum WarningEvidence {
     Native(NativeNotice),
     Spill(SharedEvidence<SpillNotice>),
     Join { cheap: bool },
@@ -43,14 +103,14 @@ pub enum WarningEvidence {
 /// Keep the admitted plan insights together as they pass from the check input to the finding.
 #[derive(EngineOwners)]
 #[engine_owners(api = culprit_model)]
-pub struct SpillNotice {
+struct SpillNotice {
     minor: bool,
     insight: Option<PlanInsight>,
     feedback: Option<PlanInsight>,
 }
 
 impl WarningEvidence {
-    pub fn spill(minor: bool, insight: Option<PlanInsight>, feedback: Option<PlanInsight>) -> Self {
+    fn spill(minor: bool, insight: Option<PlanInsight>, feedback: Option<PlanInsight>) -> Self {
         Self::Spill(SharedEvidence(Arc::new(SpillNotice { minor, insight, feedback })))
     }
 }
