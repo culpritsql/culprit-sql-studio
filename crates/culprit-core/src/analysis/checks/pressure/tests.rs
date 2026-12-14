@@ -618,7 +618,7 @@ fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
     let window = |snapshot: &Snapshot| {
         let pair = snapshot.checked_pair().unwrap();
         let supplied = culprit_check_kit::Contributions::default();
-        let engine = crate::analysis::signals::test_access(snapshot).resolved();
+        let engine = crate::analysis::checks::signals::test_access(snapshot).resolved();
         let scan = culprit_check_kit::Scan::open(pair.base(), engine, &supplied).unwrap();
         DatabaseWaitWindow::for_scan(&scan)
     };

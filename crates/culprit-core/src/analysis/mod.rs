@@ -39,7 +39,7 @@ pub mod tuning {
     pub use super::checks::tuning::{query_family_info, tuning_advice_info};
     pub use super::views::tuning::explain;
 }
-pub(crate) use checks::{config, index_health, indexes, pressure, queries, signals};
+pub(crate) use checks::{config, index_health, indexes, pressure, queries};
 pub(crate) use views::{advisor, brief};
 pub use views::{
     backup_history, cache_entry_memory, cleanup, columnstore_rowgroups, compilation, completed_spills,
