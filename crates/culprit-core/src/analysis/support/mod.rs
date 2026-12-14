@@ -22,6 +22,7 @@ use culprit_model::format;
 #[cfg(test)]
 use culprit_model::key;
 
+use culprit_check_kit::evidence::requirements::workload_absence_problem;
 use culprit_check_kit::lock_advice::LockHolder;
 #[cfg(test)]
 use culprit_check_kit::workload_finding::QueryImpact;
@@ -91,7 +92,7 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
 pub(crate) fn index_work_is_material(snapshot: &Snapshot, queries: &[&QueryStat]) -> bool {
     culprit_check_kit::workload_finding::index_work_is_material(
         snapshot.workload.as_ref(),
-        snapshot.workload_absence_problem().is_none(),
+        workload_absence_problem(snapshot).is_none(),
         queries,
     )
 }
@@ -326,7 +327,7 @@ fn lock_advice(snapshot: &Snapshot, query: &QueryStat, waits: Option<f64>) -> cu
     culprit_check_kit::evidence::lock_advice(
         snapshot.workload.as_ref(),
         query,
-        snapshot.workload_absence_problem().is_none(),
+        workload_absence_problem(snapshot).is_none(),
         waits,
     )
 }

@@ -475,14 +475,10 @@ fn no_workload_reason<S: ScanEvidenceSource + ?Sized>(s: &S) -> String {
 }
 
 pub fn workload_absence_problem<S: ScanEvidenceSource + ?Sized>(s: &S) -> Option<String> {
-    let workload = s.workload()?;
-    source_failed(s, &[workload.evidence_source()]).or_else(|| {
-        workload
-            .population_catalog
-            .as_ref()
-            .filter(|catalog| catalog.is_valid() && !catalog.has_complete_membership())
-            .map(|_| t!("pipeline.note.runtime_population_observed"))
-    })
+    match super::workload_gap(s.workload()?, s.sources())? {
+        super::WorkloadGap::Source { name, outcome } => source_problem(std::slice::from_ref(outcome), &[name]),
+        super::WorkloadGap::ObservedPopulation => Some(t!("pipeline.note.runtime_population_observed")),
+    }
 }
 
 fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
