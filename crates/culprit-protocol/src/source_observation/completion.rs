@@ -3,9 +3,7 @@
 use super::{AcquisitionPolicy, ReadScope, SourceObservation};
 use crate::{
     CollectionTarget, DatasetFields, PagedCaptureHeader, QueryHistoryDescription, SnapshotCompletionHeader,
-    SourcePartition, StateSnapshotDescription, invalid_page,
-    source_read::{ReadQuestion, SourceReadExecutionScope},
-    subject::same_time,
+    SourcePartition, StateSnapshotDescription, invalid_page, source_read::ReadQuestion, subject::same_time,
 };
 use culprit_model::Result;
 
@@ -104,14 +102,11 @@ where
                 Some(SnapshotCompletionHeader::SourceRead { execution }),
             ) => {
                 let question = self.source_read_question().ok_or_else(invalid_page)?;
-                let owner =
-                    SourceReadExecutionScope::<<Fact::Question as ReadQuestion>::SharedAuthority>::from_context(
-                        question,
-                        &initial.execution,
-                    )?;
-                if !question.accepts_dataset(snapshot.dataset) {
-                    return Err(invalid_page());
-                }
+                let owner = question.execution_for(
+                    Some(snapshot.dataset),
+                    snapshot.sources.iter().map(|source| source.source.as_str()),
+                    &initial.execution,
+                )?;
                 if !owner.matches_context(&execution) {
                     return Ok(None);
                 }

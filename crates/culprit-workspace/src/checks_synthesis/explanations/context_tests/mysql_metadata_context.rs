@@ -10,6 +10,23 @@ use culprit_protocol::{
     SourcePartition,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
+#[test]
+fn an_empty_metadata_ticket_result_cannot_change_the_selected_source() {
+    let input = metadata_lock_original();
+    let (mut source, rows) = metadata_lock_context_result(&input.focus, &input.execution, Case::EndedRequest);
+    assert!(rows.is_empty());
+    assert!(source.partition_is_consistent());
+    assert!(source.observation.covers_request());
+    source.source = input.source.source;
+    assert!(!source.partition_is_consistent());
+    let culprit_core::telemetry::SourceObservation::Activity { snapshot, .. } = &mut source.observation else {
+        unreachable!()
+    };
+    snapshot.coverage.source = source.source.clone();
+    assert!(!source.observation.covers_request());
+    assert!(!source.partition_is_consistent());
+}
+
 async fn scenario(
     case: Case,
     sequence: u64,
