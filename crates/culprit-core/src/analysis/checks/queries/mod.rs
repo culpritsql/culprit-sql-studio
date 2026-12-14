@@ -2,8 +2,10 @@
 //! the worse, statements that got slower, runs that swing with their values, and spills to temporary files. What several of them share (how a slow log's time is named, the
 //! statement's shape) is here; each check is a file of its own.
 
+#[cfg(test)]
+use crate::SnapshotDraft as Snapshot;
 pub(crate) use crate::analysis::support::{check_query_plan, find_lock_holder_in, log_lock_waits};
-pub(crate) use crate::{Finding, QueryStat, SnapshotDraft as Snapshot};
+pub(crate) use crate::{Finding, QueryStat};
 pub(crate) use culprit_check_kit::lock_advice::LockHolder;
 #[cfg(test)]
 use culprit_model::Metric;
