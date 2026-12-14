@@ -581,6 +581,31 @@ def owner_impl_types(module):
             yield implementation.start(), path_parts(trait[0]), for_item[1]
 
 
+PLAN_OWNER_TYPES = {
+    "crates/culprit-model/src/plan/wire.rs": "PlanWire",
+    "crates/culprit-model/src/plan/portable.rs": "PortablePlan",
+    "crates/culprit-core/src/model/workload/native.rs": "PlanAttachment",
+}
+
+
+def verify_plan_owner_scopes(relative, module, rust):
+    """Only independent plans may introduce a second engine inside an admitted snapshot."""
+    path = relative.as_posix()
+    if path == "crates/culprit-model/engine-owners-derive/src/lib.rs":
+        return
+    scope = re.compile(r"\bengine_owners\s*\([^)]*\battachment\s*=[^)]*\)|(?:\.|::)\s*in_attachment\b")
+    for marker in scope.finditer(module.syntax):
+        if marker[0].startswith("engine_owners") and path in PLAN_OWNER_TYPES:
+            declaration = re.match(
+                r"\s*\]\s*(?:#\s*\[[^\]]*\]\s*)*(?:pub(?:\s*\([^)]*\))?\s+)?struct\s+(\w+)",
+                module.syntax[marker.end():],
+            )
+            if declaration and declaration[1] == PLAN_OWNER_TYPES[path]:
+                continue
+        raise RuntimeError(location(relative, rust.read(module.path).code, module.offset + marker.start(),
+                                    "only a typed plan attachment can declare an independent plan owner"))
+
+
 def verify_engine_owner_implementations(root, rust):
     # The model's scalar and container implementations are infrastructure. Its ID leaf claims itself.
     # This walk covers ordinary handwritten item headers. The derive's expanded fields are checked by rustc.
@@ -606,6 +631,7 @@ def verify_engine_owner_implementations(root, rust):
                 owners.update(added)
             for module in modules:
                 relative = module.path.relative_to(root)
+                verify_plan_owner_scopes(relative, module, rust)
                 for offset, path, item in owner_impl_types(module):
                     if path[-1] not in owners:
                         continue

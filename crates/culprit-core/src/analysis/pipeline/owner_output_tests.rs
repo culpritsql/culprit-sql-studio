@@ -10,10 +10,15 @@ use culprit_mssql_portable::reports::statements::{CachedStatementIdentity, State
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct FixedFinding(Finding);
+
+fn fixture_id() -> culprit_model::CheckId {
+    culprit_model::CheckId::parse("fixture-check").unwrap()
+}
+
 impl Check for FixedFinding {
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo {
         engines.restrict(CheckInfo {
-            id: culprit_model::CheckId::parse("fixture-check").expect("declared check ID"),
+            id: fixture_id(),
             title: String::new(),
             category: Category::Queries,
             engines: vec![culprit_portable_roster::engine_ids::SQLITE],
@@ -80,9 +85,77 @@ fn grant_reference() -> StatementGrantReference {
 }
 
 #[test]
-fn excluded_check_and_refine_output_stop_before_the_next_consumer() {
+fn an_extension_cannot_claim_another_checks_assessment_live_or_standalone() {
     let report: Report = serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.report.json")).unwrap();
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let owner = roster.require(&report.snapshot.server.engine).unwrap();
+    let engines = CheckEngines::Admitted(&roster);
+    let observed = Arc::new(AtomicBool::new(false));
+    let finding = report.findings[0].clone();
+    assert_ne!(finding.check, fixture_id());
+    let pipeline = Pipeline::builtin()
+        .without_checks()
+        .with_check_in(Arc::new(FixedFinding(finding)), engines)
+        .with_refine(Arc::new(Observe(observed.clone())));
+    let standalone = pipeline.checks()[0].run_in(&report.snapshot, EngineAccess::admitted(owner), engines.plans());
+    let live = pipeline.run_admitted(report.snapshot, &roster, owner);
+    let expected = culprit_model::Error::from(culprit_model::EngineRefusal::InvalidSource);
+    assert_eq!(standalone.unwrap_err().message, expected.message);
+    assert_eq!(live.unwrap_err().message, expected.message);
+    assert!(!observed.load(Ordering::Relaxed));
+}
+
+#[test]
+fn portable_check_output_requires_its_declaration_even_when_the_last_row_is_wrong() {
+    use culprit_check_kit::{CheckDecl, CheckText, Contributions, Scan};
+    struct Portable {
+        declaration: CheckDecl,
+        findings: Vec<culprit_check_kit::Finding>,
+    }
+
+    impl culprit_check_kit::Check for Portable {
+        fn declaration(&self) -> &CheckDecl {
+            &self.declaration
+        }
+
+        fn run(&self, _: &Scan<'_>) -> culprit_model::Result<Vec<culprit_check_kit::Finding>> {
+            Ok(self.findings.clone())
+        }
+    }
+
+    let report: Report = serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.report.json")).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let source = crate::ResolvedSnapshot::resolve(&report.snapshot, &roster).unwrap();
+    let input = crate::analysis::portable::ScanInputs::new(source).unwrap();
+    let supplied = Contributions::default();
+    let scan = input.scan(&supplied).unwrap();
+    let original = report.findings[0].clone().base.map_facts(|facts| facts.base);
+    assert_ne!(original.check, fixture_id());
+    let mut admitted = original.clone();
+    admitted.check = fixture_id();
+    // A finding family may deliberately differ from the owning check. Its family never proves check ownership.
+    let mut plugin = Portable {
+        declaration: CheckDecl::new(fixture_id(), Category::Queries, || CheckText {
+            title: "Test".into(),
+            description: "Test".into(),
+        }),
+        findings: vec![admitted.clone()],
+    };
+    assert_eq!(culprit_checks::analyze(&scan, &roster, &[&plugin]).unwrap(), vec![admitted]);
+    plugin.findings.push(original);
+    let standalone = culprit_checks::analyze(&scan, &roster, &[&plugin]);
+    let replay = crate::analysis::analyze_portable_snapshot(source, Contributions::default(), &[&plugin]);
+    let expected = culprit_model::Error::from(culprit_model::EngineRefusal::InvalidSource);
+    assert_eq!(standalone.unwrap_err().message, expected.message);
+    assert_eq!(replay.unwrap_err().message, expected.message);
+}
+
+#[test]
+fn excluded_check_and_refine_output_stop_before_the_next_consumer() {
+    let mut report: Report =
+        serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.report.json")).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    report.findings[0].base.check = fixture_id();
     let owner = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
     let expected =
         serde_json::to_value(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err()).unwrap();

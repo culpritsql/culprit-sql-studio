@@ -1453,6 +1453,34 @@ class EngineOwnerBoundaryTests(unittest.TestCase):
             (crate / "src/lib.rs").write_text("#[derive(culprit_core::EngineOwners)]\nstruct Example;")
             BOUNDARIES.verify_engine_owner_implementations(root, BOUNDARIES.RustSources(root))
 
+    def test_only_plan_values_can_start_an_independent_owner_scope(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            crate = root / "crates/culprit-model"
+            (crate / "src/plan").mkdir(parents=True)
+            (crate / "Cargo.toml").write_text('[package]\nname = "culprit-model"\n')
+            (crate / "src/lib.rs").write_text("mod plan;")
+            (crate / "src/plan.rs").write_text("mod wire;")
+            source = crate / "src/plan/wire.rs"
+            owner = """#[derive(EngineOwners)]
+                #[engine_owners(api = crate,
+                    attachment = Self::claimed_owner)]
+                #[ts(rename = "Plan")]
+            """
+            source.write_text(owner + "pub struct PlanWire<F>(F);")
+            BOUNDARIES.verify_engine_owner_implementations(root, BOUNDARIES.RustSources(root))
+            for invalid in (
+                owner + "pub struct DatabaseMeasurements;",
+                "fn evade(v: Visitor) { v.in_attachment(id, |_| Ok(())) }",
+                "fn evade(v: Visitor) { OwnerVisitor::in_attachment(v, id, |_| Ok(())) }",
+            ):
+                source.write_text(invalid)
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(RuntimeError, "independent plan owner"):
+                    BOUNDARIES.verify_engine_owner_implementations(root, BOUNDARIES.RustSources(root))
+            (crate / "src/lib.rs").write_text(owner + "pub struct PlanWire<F>(F);")
+            with self.assertRaisesRegex(RuntimeError, "independent plan owner"):
+                BOUNDARIES.verify_engine_owner_implementations(root, BOUNDARIES.RustSources(root))
+
     def test_owner_walk_refuses_split_impl_headers(self):
         self.assert_handwritten_implementation_refused("""
             struct Example;

@@ -32,11 +32,16 @@ The [new engine checklist](docs/ARCHITECTURE.md#adding-an-engine) covers registr
   through the host's roster and pass the admitted `Engine` or plan scope to generic code. Take plan policy from
   each plan's owner, and counter and catalog policy from the snapshot's owner. Keep saved plan admission,
   collection receipts and per-request language independent of process startup order.
+- Native facts in a snapshot must belong to its database engine. Declare the engine on each native
+  evidence type. Only independent plan attachments may set their own owner inside a snapshot. Test
+  borrowed and saved data with both engines installed, then repeat with the plan owner missing.
 
 ### Checks and evidence
 
 - Put shared rules in `culprit-checks` and engine-specific rules with their Knowledge owner. A
-  `culprit_check_kit::CheckDecl` names applicability, evidence and output roles. Decide typed cases from an
+  `culprit_check_kit::CheckDecl` names applicability, evidence and output roles and supplies localized
+  `CheckText` on demand. Register the owner's declaration directly with `check!` and add it to the
+  area's ordered list. Identity and eligibility must remain stable when the locale changes. Decide typed cases from an
   admitted `Scan`, set the verdict, then word the findings through `Wording`. Give each finding a stable ID, a
   human title, a plain-language summary, a safe fix and a way to verify it. For a report section, declare
   its sources and public fields with the owner, apply the Check Kit declaration on live and retained

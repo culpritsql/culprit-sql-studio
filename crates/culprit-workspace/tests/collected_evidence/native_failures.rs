@@ -114,6 +114,44 @@ async fn an_unpublished_capture_keeps_source_and_store_unknowns_visible_without_
     }
 }
 
+#[test]
+fn the_failure_receipt_requires_its_event_family_during_export_and_replay() {
+    use culprit_model::{CaptureIdentity, resources::SequenceCapacity};
+    let roster = culprit_portable_roster::builtin_roster();
+    let capture = CaptureIdentity { observation_id: "native-errors".into(), revision: None };
+    for (source, records) in native_failure_evidence_cases() {
+        let owner = roster.require(&source.target.engine()).unwrap();
+        let event = ExportedRecord::new_in(&source, &capture, records[0].clone(), owner).unwrap().record;
+        event.validate_retained_native_row(&source).unwrap();
+        let row = event.operational().unwrap();
+        let sequence = TelemetryRecord::Operational(culprit_core::Observation::sample(
+            row.source.clone(),
+            row.key.clone(),
+            culprit_core::ObservationBody::Sequence(SequenceCapacity {
+                name: "order_no".into(),
+                table: None,
+                current: "5".into(),
+                increment: "1".into(),
+                minimum: "1".into(),
+                maximum: "100".into(),
+                cycles: false,
+                allocated: true,
+            }),
+        ));
+        assert!(sequence.is_valid());
+        let mut operational = source.clone();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut operational.observation else { panic!() };
+        snapshot.dataset = SnapshotDataset::Operational;
+        let mut relabelled = event.clone();
+        let TelemetryRecord::Operational(other) = &mut relabelled else { panic!() };
+        other.identity = Some(culprit_model::NativeIdentity::new("second-acquisition"));
+        for (description, body) in [(&source, sequence), (&source, relabelled), (&operational, event)] {
+            assert!(ExportedRecord::new_in(description, &capture, body.clone(), owner).is_err());
+            assert!(body.validate_retained_native_row(description).is_err());
+        }
+    }
+}
+
 #[tokio::test]
 async fn wrong_dataset_or_resource_kind_cannot_acquire_native_error_semantics() {
     for (mut source, records) in native_failure_evidence_cases() {

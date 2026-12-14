@@ -1134,7 +1134,20 @@ knowledge. The native composition binds that knowledge to the matching owner.
 
 `culprit_model::SnapshotBase` carries the portable workload, plans, catalog, settings, counters and source
 coverage. Concrete native inputs are bound to that base and supply typed contributions. A generic check
-reads the admitted scan and the evidence it asks for. Types shown by the UI derive `ts_rs::TS`.
+reads the admitted scan and the evidence it asks for.
+
+The [snapshot constructor](../crates/culprit-core/src/model/snapshot_pair.rs) pairs one base with
+the native facts from its source. The [ownership traversal](../crates/culprit-model/src/engine_owners.rs)
+checks the source on live input, borrowed drafts and reopened data. Every nested native claim must
+match that engine, even when the roster knows both engines. For example, a SQL Server plan cache
+cannot be used as evidence in a PostgreSQL snapshot.
+
+An attached plan can come from a different parser. Its portable tree, wire record and native
+attachment each establish a separate owner scope. The traversal checks the plan's children under
+that owner and restores the snapshot's scope before visiting the next field. Both owners must be
+installed. The boundary check restricts independent scopes to these plan types.
+
+Types shown by the UI derive `ts_rs::TS`.
 From the repository root, run `python3 -B dev/generated_bindings.py --write` to regenerate
 `app/src/gen`. Each Rust writer exports to an empty staging directory. The assembler selects the
 canonical owner for each declaration and JSON catalog. Run the same command with `--check`
@@ -1306,7 +1319,9 @@ measurements to the known subset. An external `Refine` implementation returns it
 ### Checks
 
 A [Check Kit declaration](../crates/culprit-check-kit/src/check.rs) names the stable check ID,
-applicability, evidence requirements and presentation roles. A diagnosis takes an admitted `Scan`,
+applicability, evidence requirements and presentation roles. Built-in checks register that declaration
+directly. The declaration supplies a function that creates the localized title and description when
+requested. Admission and replay use the ID without rendering any text. A diagnosis takes an admitted `Scan`,
 decides typed cases from the evidence, determines the verdict, then words each finding through
 `Wording` and the [language catalogs](localization.md). The host supplies the ordered check list to
 `culprit_checks::analyze`. It can register an external Check Kit check through the same entry point.
@@ -1380,7 +1395,7 @@ from hot-row updates, and enabling insert pacing does not prove that remaining w
 | Counters are named for what they cover: performance_schema's start over when its statements are truncated, so where the statements begin well after the server started they are "since the server started or its performance_schema counters were last reset", with no length and no rate a day. "The previous scan" is the scan just before; a baseline further back is "the scan on Oct 15 at 09:32 UTC". | [`since_phrase`, `counters_measure_a_day`](../crates/culprit-check-kit/src/settings.rs) |
 | A number reads the same on every surface: the app's `format.ts` mirrors `culprit_model::format` (a tenth under 10 ms, ties rounded to even, a span of days never more than was counted and in hours under one), pinned on shared cases (`app/src/gen/format-cases.json`, checked by `bun run test`). | [`days`, `days_counted`](../crates/culprit-model/src/format.rs), [`days`, `daysCounted`](../app/src/lib/format.ts) |
 | A captured plan is compared with its own variant's runs and reads, where identified; statement totals across other variants prove no row misestimate for it. Many pages for one row can be large values or index maintenance, so pages alone never prove that a row estimate is wrong, establish a lookup count or justify statistics/index/forced-plan changes. A residual filter beside high page counts needs actual operator measurements first. A handful of runs with one outlier is said as their total and slowest run. Plans retained in the app keep the measurements they were opened with across later scans and connection/window switches. | [`captured_plan_variant`](../crates/culprit-model/src/workload.rs), [`cheap_plan_runs_in`](../crates/culprit-plans/src/insights/mod.rs), [`residual_read`](../crates/culprit-checks/src/heavy_query/fix.rs), [`finding_step_share`](../crates/culprit-checks/src/views/brief/plan_share.rs) |
-| A unique-key equality lookup's estimate of one row doesn't depend on statistics. Its stored XML alone is no reason to refresh them; statements that do rely on the stale statistics are linked as evidence. | [`only_unique_lookups`](../crates/culprit-core/src/analysis/checks/maintenance/stale_stats.rs) |
+| A unique-key equality lookup's estimate of one row doesn't depend on statistics. Its stored XML alone is no reason to refresh them; statements that do rely on the stale statistics are linked as evidence. | [`only_unique_lookups`](../crates/culprit-checks/src/stale_statistics.rs) |
 | Tables absent from a collected catalog, whose statements are all history, get no fix against those tables, on every query finding. A missing catalog proves no absence. | [`table_gone`](../crates/culprit-core/src/analysis/checks/indexes/mod.rs), [`try_table_gone_indexed`](../crates/culprit-checks/src/refine/mod.rs) |
 | A claim about a cause is the engine's own verdict, never inferred from a plan's shape ("stops a seek" needs SQL Server's Seek Plan warning). | [`implicit_conversion`](../crates/engines/mssql/portable/src/plan/rules/query.rs) |
 | A saved statistics warning describes compilation time, not current freshness. A seek key does not establish a histogram on that column (SQL Server builds it only on the first statistics key). Current catalog facts stay separate, and verification needs a newly compiled plan. A planner cost default alone justifies no setting change. | [`missing_statistics`](../crates/engines/mssql/portable/src/plan/rules/statistics.rs), [`warnings`](../crates/culprit-plans/src/insights/assessment.rs) |
