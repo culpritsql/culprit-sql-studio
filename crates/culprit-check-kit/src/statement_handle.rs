@@ -105,11 +105,18 @@ pub struct TableTarget {
     schema: String,
     table: String,
     unambiguous: bool,
+    unique_qualified_case: bool,
 }
 
 impl TableTarget {
     pub fn new(database: &str, schema: &str, table: &str, unambiguous: bool) -> Self {
-        Self { database: database.to_owned(), schema: schema.to_owned(), table: table.to_owned(), unambiguous }
+        Self {
+            database: database.to_owned(),
+            schema: schema.to_owned(),
+            table: table.to_owned(),
+            unambiguous,
+            unique_qualified_case: false,
+        }
     }
 
     /// Only a unique name in this database can bind an unqualified reference.
@@ -119,10 +126,23 @@ impl TableTarget {
         table: &str,
         names: impl Iterator<Item = (&'a str, &'a str)>,
     ) -> Self {
-        let mut candidates = names.filter(|(_, name)| name.eq_ignore_ascii_case(table));
-        let unambiguous = candidates.next().is_some_and(|(owner, _)| owner.eq_ignore_ascii_case(schema))
-            && candidates.next().is_none();
-        Self::new(database, schema, table, unambiguous)
+        let mut leaf_matches = 0usize;
+        let mut qualified_matches = 0usize;
+        for (owner, name) in names {
+            if name.eq_ignore_ascii_case(table) {
+                leaf_matches += 1;
+                if owner.eq_ignore_ascii_case(schema) {
+                    qualified_matches += 1;
+                }
+            }
+        }
+        Self {
+            database: database.to_owned(),
+            schema: schema.to_owned(),
+            table: table.to_owned(),
+            unambiguous: leaf_matches == 1 && qualified_matches == 1,
+            unique_qualified_case: qualified_matches == 1,
+        }
     }
 
     pub fn schema_table(&self) -> (&str, &str) {
@@ -154,8 +174,41 @@ impl TableTarget {
         }
     }
 
+    /// Match a plan relation under `grammar`'s identifier-case rules, permitting ASCII case
+    /// differences only where the engine folds identifier case and the catalog has one unique match.
+    pub fn matches_relation_for_grammar(
+        &self,
+        name: &culprit_model::PlanRelationName,
+        grammar: &GrammarProfile,
+    ) -> bool {
+        if self.matches_relation(name) {
+            return true;
+        }
+        if !grammar.catalog_identifier_case_may_be_ambiguous {
+            return false;
+        }
+        let table = name.relation.as_str();
+        match (&name.catalog, &name.schema) {
+            (Some(catalog), Some(schema)) => {
+                self.unique_qualified_case
+                    && catalog.as_str().eq_ignore_ascii_case(&self.database)
+                    && schema.as_str().eq_ignore_ascii_case(&self.schema)
+                    && table.eq_ignore_ascii_case(&self.table)
+            }
+            (None, Some(schema)) => {
+                self.unique_qualified_case
+                    && schema.as_str().eq_ignore_ascii_case(&self.schema)
+                    && table.eq_ignore_ascii_case(&self.table)
+            }
+            (None, None) => self.unambiguous && table.eq_ignore_ascii_case(&self.table),
+            (Some(_), None) => false,
+        }
+    }
+
     pub fn mentioned_in(&self, text: &str, grammar: &GrammarProfile) -> bool {
-        mentions_word(text, &self.table.to_ascii_lowercase())
+        let fast_check =
+            self.table.contains(['"', '`', ']', '\\']) || mentions_word(text, &self.table.to_ascii_lowercase());
+        fast_check
             && references_table_for_grammar(text, grammar, &self.database, &self.schema, &self.table, self.unambiguous)
     }
 
@@ -172,7 +225,8 @@ impl TableTarget {
         };
         let mut matched = None;
         for node in plan.nodes() {
-            if node.names.relation.as_ref().is_some_and(|relation| self.matches_relation(relation)) {
+            if node.names.relation.as_ref().is_some_and(|relation| self.matches_relation_for_grammar(relation, grammar))
+            {
                 if node.kind == NodeKind::Scan {
                     return Some(TableAccess::PlanScan);
                 }
@@ -569,5 +623,55 @@ mod tests {
         assert!(!custom.classifies("SELECT * FROM orders", grammar));
         assert!(!custom.classifies("SELECT * FROM catalog_runtime_view, orders", grammar));
         assert!(!culprit_model::MonitoringProfile::EMPTY.classifies("SELECT * FROM catalog_runtime_view", grammar));
+    }
+
+    #[test]
+    fn table_target_resolves_quoted_case_and_duplicate_schemas_independently_of_order() {
+        use culprit_model::{PlanRelationName, SqlIdent};
+
+        let sqlite_grammar = crate::tests::profile::sqlite_grammar();
+        let pg_grammar = crate::tests::profile::case_sensitive_grammar();
+
+        let rel = |schema: Option<&str>, name: &str| PlanRelationName {
+            catalog: None,
+            schema: schema.map(|s| SqlIdent::new(s).unwrap()),
+            relation: SqlIdent::new(name).unwrap(),
+        };
+
+        // Quoted names with embedded dots and doubled quotes match SQL text and decoded plan relations.
+        let special = [("main", r#"orders."2026""#)];
+        let target = TableTarget::from_catalog("demo.db", "main", r#"orders."2026""#, special.iter().copied());
+        assert!(target.mentioned_in(r#"SELECT * FROM "orders.""2026""""#, &sqlite_grammar));
+        assert!(target.mentioned_in(r#"SELECT * FROM [orders."2026"]"#, &sqlite_grammar));
+        assert!(target.matches_relation_for_grammar(&rel(None, r#"ORDERS."2026""#), &sqlite_grammar));
+        assert!(target.matches_relation_for_grammar(&rel(Some("MAIN"), r#"ORDERS."2026""#), &sqlite_grammar));
+        assert!(!target.matches_relation_for_grammar(&rel(Some("main"), r#"ORDERS."2026""#), &pg_grammar));
+
+        // Duplicate schemas reject unqualified references while keeping qualified matches in either catalog order.
+        let dup_a = [("main", "Orders"), ("archive", "orders")];
+        let dup_b = [("archive", "orders"), ("main", "Orders")];
+        for catalog in [&dup_a[..], &dup_b[..]] {
+            let main_target = TableTarget::from_catalog("demo.db", "main", "Orders", catalog.iter().copied());
+            assert!(!main_target.matches_relation_for_grammar(&rel(None, "Orders"), &sqlite_grammar));
+            assert!(!main_target.matches_relation_for_grammar(&rel(None, "orders"), &sqlite_grammar));
+            assert!(!main_target.mentioned_in("SELECT * FROM Orders", &sqlite_grammar));
+            assert!(main_target.matches_relation_for_grammar(&rel(Some("MAIN"), "orders"), &sqlite_grammar));
+            assert!(!main_target.matches_relation_for_grammar(&rel(Some("archive"), "orders"), &sqlite_grammar));
+        }
+
+        // Case-colliding tables in the same schema refuse non-exact case matches in either order.
+        let col_a = [("main", "Orders"), ("main", "orders")];
+        let col_b = [("main", "orders"), ("main", "Orders")];
+        for catalog in [&col_a[..], &col_b[..]] {
+            let upper = TableTarget::from_catalog("demo.db", "main", "Orders", catalog.iter().copied());
+            assert!(upper.matches_relation_for_grammar(&rel(Some("main"), "Orders"), &sqlite_grammar));
+            assert!(!upper.matches_relation_for_grammar(&rel(Some("main"), "ORDERS"), &sqlite_grammar));
+            assert!(!upper.matches_relation_for_grammar(&rel(Some("main"), "orders"), &sqlite_grammar));
+        }
+
+        // Missing catalog context never matches unqualified or case-folded plan relations.
+        let empty = TableTarget::from_catalog("demo.db", "main", "Orders", std::iter::empty());
+        assert!(!empty.matches_relation_for_grammar(&rel(None, "Orders"), &sqlite_grammar));
+        assert!(!empty.matches_relation_for_grammar(&rel(Some("main"), "orders"), &sqlite_grammar));
     }
 }

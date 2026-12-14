@@ -19,6 +19,18 @@ export const tableLabel = (t: TableName) => `${t.schema}.${t.name}`;
 const keyPart = (name: string) => encodeURIComponent(name).replaceAll(".", "%2E");
 export const tableKey = (t: TableName) => `${keyPart(t.schema)}.${keyPart(t.name)}`;
 
+/** Return a navigable table key only when the snapshot catalog uniquely contains that exact table. */
+export function catalogTableKey(tables: readonly TableName[] | undefined, schema: string, name: string): string | null {
+  if (!tables) return null;
+  let found: TableName | null = null;
+  for (const table of tables) {
+    if (!matchesTable(table, schema, name)) continue;
+    if (found) return null;
+    found = table;
+  }
+  return found ? tableKey(found) : null;
+}
+
 /** A table-level recommendation contributes one index to the advisor entry's add count. */
 export function isIndexAddition(finding: Finding): boolean {
   return finding.subject.kind === "table" && finding.facts?.index_advice === "add";
@@ -35,6 +47,8 @@ const bare = (column: string) =>
     .toLowerCase();
 
 export function tableFindings(report: Report, table: TableStat): Finding[] {
+  const tables = report.snapshot?.tables;
+  if (tables && catalogTableKey(tables, table.schema, table.name) === null) return [];
   return report.findings.filter((finding) => concernsTable(finding, table));
 }
 
@@ -92,8 +106,10 @@ export type Relation = { fk: ForeignKey; indexed: boolean | null };
 export function relations(report: Report, table: TableStat): { outgoing: Relation[]; incoming: ForeignKey[] } {
   const { foreign_keys } = report.snapshot;
   // Whether an index serves the key is the unindexed-foreign-key check's verdict (Summary.foreign_key_indexes).
-  const verdict = (fk: ForeignKey) =>
-    report.summary.foreign_key_indexes.find((v) => v.schema === fk.schema && v.table === fk.table && v.name === fk.name)?.indexed ?? null;
+  const verdict = (fk: ForeignKey) => {
+    const matches = report.summary.foreign_key_indexes.filter((v) => v.schema === fk.schema && v.table === fk.table && v.name === fk.name);
+    return matches.length === 1 ? matches[0]!.indexed : null;
+  };
   const outgoing = foreign_keys.filter((fk) => matchesTable(table, fk.schema, fk.table)).map((fk) => ({ fk, indexed: verdict(fk) }));
   const incoming = foreign_keys.filter((fk) => matchesTable(table, fk.ref_schema, fk.ref_table));
   return { outgoing, incoming };
@@ -102,9 +118,10 @@ export function relations(report: Report, table: TableStat): { outgoing: Relatio
 /** The foreign keys from a table (with whether an index serves each) and to it. */
 export type TableRelations = ReturnType<typeof relations>;
 
-/** Column name → the table it references through a single-column foreign key. */
+/** Column name → the table it references through an unambiguous single-column foreign key. */
 export function referenceOf(outgoing: Relation[], column: string): ForeignKey | null {
-  return outgoing.find(({ fk }) => fk.columns.length === 1 && fk.columns[0] === column)?.fk ?? null;
+  const matches = outgoing.filter(({ fk }) => fk.columns.length === 1 && fk.columns[0] === column);
+  return matches.length === 1 ? matches[0]!.fk : null;
 }
 
 
@@ -135,7 +152,8 @@ function renderMessage(msg: Message): string {
 
 /** Rebuilt or captured DDL for `table`, produced by the Rust dialect (`Summary.table_ddls`). */
 export function tableDdl(report: Report, table: Pick<TableStat, "schema" | "name" | "definition">): string {
-  const entry = report.summary.table_ddls?.find((d) => matchesTable(table, d.schema, d.table));
+  const entries = report.summary.table_ddls?.filter((d) => matchesTable(table, d.schema, d.table)) ?? [];
+  const entry = entries.length === 1 ? entries[0] : undefined;
   if (!entry) return table.definition ? `${table.definition.trimEnd().replace(/;$/, "")};` : "";
   return entry.items
     .map((item) => (item.sql != null ? item.sql : item.note ? sqlNote(renderMessage(item.note)) : ""))

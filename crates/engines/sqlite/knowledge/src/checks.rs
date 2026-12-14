@@ -145,6 +145,17 @@ pub fn decide_config<'a>(input: &ConfigInput<'a>) -> Vec<ConfigCase<'a>> {
     }
     if input.has_statistics {
         for table in input.tables.iter().filter(|table| !table.is_virtual()) {
+            let unique_table = input
+                .tables
+                .iter()
+                .filter(|other| {
+                    other.schema.eq_ignore_ascii_case(&table.schema) && other.name.eq_ignore_ascii_case(&table.name)
+                })
+                .count()
+                == 1;
+            if !unique_table {
+                continue;
+            }
             let missing = input
                 .indexes
                 .iter()

@@ -1,3 +1,4 @@
+import type { CatalogObjectRef } from "../gen/CatalogObjectRef";
 import type { Finding } from "../gen/Finding";
 import type { IndexStat } from "../gen/IndexStat";
 import type { TableStat } from "../gen/TableStat";
@@ -5,14 +6,34 @@ import { t } from "./i18n";
 
 type CatalogTable = Pick<IndexStat, "schema" | "table">;
 
-/** Supporting objects may span several tables. Only a unanimous owner can supply a table link. */
+function foreignKeyChildTable(refs: readonly CatalogObjectRef[]): CatalogTable | undefined {
+  let child: CatalogTable | undefined;
+  for (const ref of refs) {
+    if (ref.kind !== "foreign-key") continue;
+    if (child) return undefined;
+    child = { schema: ref.schema, table: ref.table };
+  }
+  if (!child) return undefined;
+  const recorded = refs.some((ref) => ref.kind === "table" && ref.schema === child.schema && ref.table === child.table);
+  return recorded ? child : undefined;
+}
+
+/** Supporting objects may span several tables. Only a unanimous owner or proven foreign-key child can supply a table link. */
 export function findingTable(finding: Finding): CatalogTable | undefined {
   if (finding.subject.kind !== "table" && finding.subject.kind !== "index") return undefined;
+  const refs = finding.facts?.catalog_refs ?? [];
+  if (
+    finding.subject.kind === "table" &&
+    finding.facts?.refine_role === "unindexed-foreign-key" &&
+    refs.some((ref) => ref.kind === "foreign-key")
+  ) {
+    return foreignKeyChildTable(refs);
+  }
   let owner: CatalogTable | undefined;
-  for (const ref of finding.facts?.catalog_refs ?? []) {
+  for (const ref of refs) {
     if (ref.kind === "sequence") continue;
     if (owner && (owner.schema !== ref.schema || owner.table !== ref.table)) return undefined;
-    owner = ref;
+    owner = { schema: ref.schema, table: ref.table };
   }
   return owner;
 }

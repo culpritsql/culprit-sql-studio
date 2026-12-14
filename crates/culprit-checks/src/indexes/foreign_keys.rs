@@ -252,6 +252,8 @@ fn canonical_fk_type(profile: &culprit_model::Profile, raw: &str) -> Option<Stri
 /// A foreign key column whose type differs from the parent column's it references.
 pub struct TypeMismatch<'s> {
     fk: &'s ForeignKey,
+    child_table: (&'s str, &'s str),
+    parent_table: (&'s str, &'s str),
     child: &'s ColumnInfo,
     parent: &'s ColumnInfo,
 }
@@ -266,13 +268,20 @@ fn fk_type_mismatches<'a>(
     if base.fields().columns.is_empty() {
         return Vec::new();
     }
+    let case_ambiguous = profile.grammar().catalog_identifier_case_may_be_ambiguous;
     let is_partition = |fk: &ForeignKey| base.table(&fk.schema, &fk.table).is_some_and(|t| t.partition_of.is_some());
     let find_col = |schema: &str, table: &str, col: &str| {
-        base.fields().columns.iter().find(|c| {
-            c.schema.eq_ignore_ascii_case(schema)
-                && c.table.eq_ignore_ascii_case(table)
-                && c.name.eq_ignore_ascii_case(col)
-        })
+        let mut matches = base.fields().columns.iter().filter(|c| {
+            if case_ambiguous {
+                c.schema.eq_ignore_ascii_case(schema)
+                    && c.table.eq_ignore_ascii_case(table)
+                    && c.name.eq_ignore_ascii_case(col)
+            } else {
+                c.schema == schema && c.table == table && c.name == col
+            }
+        });
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
     };
     let mut out: Vec<TypeMismatch> = Vec::new();
     for fk in enforced.iter().copied().filter(|fk| !is_partition(fk)) {
@@ -290,11 +299,23 @@ fn fk_type_mismatches<'a>(
             if c_canon == p_canon {
                 continue;
             }
+            let child_table = base
+                .table(&fk.schema, &fk.table)
+                .map(|t| (t.schema.as_str(), t.name.as_str()))
+                .unwrap_or((c_col.schema.as_str(), c_col.table.as_str()));
+            let parent_table = base
+                .table(&fk.ref_schema, &fk.ref_table)
+                .map(|t| (t.schema.as_str(), t.name.as_str()))
+                .unwrap_or((p_col.schema.as_str(), p_col.table.as_str()));
             // One finding a child column, whichever keys it is in.
-            if out.iter().any(|m| m.fk.schema == fk.schema && m.fk.table == fk.table && m.child.name == c_col.name) {
+            if out.iter().any(|m| {
+                m.child_table == child_table
+                    && (m.child.name == c_col.name
+                        || (case_ambiguous && m.child.name.eq_ignore_ascii_case(&c_col.name)))
+            }) {
                 continue;
             }
-            out.push(TypeMismatch { fk, child: c_col, parent: p_col });
+            out.push(TypeMismatch { fk, child_table, parent_table, child: c_col, parent: p_col });
         }
     }
     out
@@ -302,21 +323,19 @@ fn fk_type_mismatches<'a>(
 
 fn type_mismatch_finding_decision(m: &TypeMismatch<'_>) -> IndexDecision {
     let (fk, c_col, p_col) = (m.fk, m.child, m.parent);
+    let (child_schema, child_name) = m.child_table;
+    let (parent_schema, parent_name) = m.parent_table;
     let child = format!("{}.{}", fk.schema, fk.table);
     let id_key = format!("type-mismatch:{child}({})", c_col.name);
     let mut decision = IndexDecision::new(&id_key, subject(SubjectKind::Table, &child));
     decision.facts.catalog_refs = vec![
-        CatalogObjectRef::Table { schema: fk.schema.clone(), table: fk.table.clone() },
-        CatalogObjectRef::ForeignKey { schema: fk.schema.clone(), table: fk.table.clone(), name: fk.name.clone() },
+        CatalogObjectRef::Table { schema: child_schema.into(), table: child_name.into() },
+        CatalogObjectRef::ForeignKey { schema: child_schema.into(), table: child_name.into(), name: fk.name.clone() },
+        CatalogObjectRef::Column { schema: child_schema.into(), table: child_name.into(), column: c_col.name.clone() },
+        CatalogObjectRef::Table { schema: parent_schema.into(), table: parent_name.into() },
         CatalogObjectRef::Column {
-            schema: c_col.schema.clone(),
-            table: c_col.table.clone(),
-            column: c_col.name.clone(),
-        },
-        CatalogObjectRef::Table { schema: fk.ref_schema.clone(), table: fk.ref_table.clone() },
-        CatalogObjectRef::Column {
-            schema: p_col.schema.clone(),
-            table: p_col.table.clone(),
+            schema: parent_schema.into(),
+            table: parent_name.into(),
             column: p_col.name.clone(),
         },
     ];
@@ -406,29 +425,48 @@ fn uuid_text_indexed_columns<'a>(base: &'a SnapshotBase, profile: &culprit_model
         return Vec::new();
     }
     let Some(native) = profile.uuid_storage() else { return Vec::new() };
+    let case_ambiguous = profile.grammar().catalog_identifier_case_may_be_ambiguous;
     let mut out = Vec::new();
     for table in &base.fields().tables {
         if table.partition_of.is_some() {
             continue;
         }
+        let unique_table = !case_ambiguous
+            || base
+                .fields()
+                .tables
+                .iter()
+                .filter(|other| {
+                    other.schema.eq_ignore_ascii_case(&table.schema) && other.name.eq_ignore_ascii_case(&table.name)
+                })
+                .count()
+                == 1;
+        if !unique_table {
+            continue;
+        }
         let Some(rows) = table.rows.filter(|r| *r >= 100_000.0) else {
             continue;
+        };
+        let same_table = |schema: &str, name: &str| {
+            if case_ambiguous {
+                schema.eq_ignore_ascii_case(&table.schema) && name.eq_ignore_ascii_case(&table.name)
+            } else {
+                schema == table.schema && name == table.name
+            }
         };
         let is_indexed_or_fk = |col_name: &str| {
             base.indexes_on(&table.schema, &table.name)
                 .any(|idx| idx.key_names().iter().any(|k| k.eq_ignore_ascii_case(col_name)))
                 || base.fields().foreign_keys.iter().any(|fk| {
-                    fk.schema.eq_ignore_ascii_case(&table.schema)
-                        && fk.table.eq_ignore_ascii_case(&table.name)
-                        && fk.columns.iter().any(|c| c.eq_ignore_ascii_case(col_name))
+                    same_table(&fk.schema, &fk.table) && fk.columns.iter().any(|c| c.eq_ignore_ascii_case(col_name))
                 })
         };
-        for column in base.fields().columns.iter().filter(|c| {
-            c.schema.eq_ignore_ascii_case(&table.schema)
-                && c.table.eq_ignore_ascii_case(&table.name)
-                && is_uuid_text_column(c)
-                && is_indexed_or_fk(&c.name)
-        }) {
+        for column in base
+            .fields()
+            .columns
+            .iter()
+            .filter(|c| same_table(&c.schema, &c.table) && is_uuid_text_column(c) && is_indexed_or_fk(&c.name))
+        {
             out.push(UuidText { table, column, rows, native });
         }
     }
@@ -443,7 +481,7 @@ fn uuid_text_finding_decision(u: &UuidText<'_>) -> IndexDecision {
     let mut decision = IndexDecision::new(&id_key, subject(SubjectKind::Table, &qual));
     decision.facts.catalog_refs = vec![
         CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() },
-        CatalogObjectRef::Column { schema: col.schema.clone(), table: col.table.clone(), column: col.name.clone() },
+        CatalogObjectRef::Column { schema: table.schema.clone(), table: table.name.clone(), column: col.name.clone() },
     ];
     decision.confidence = Confidence::High;
     decision.metrics.push(IndexMetric::said(key!("common.metric.rows_in_table"), rows, Unit::Rows));
@@ -526,6 +564,8 @@ pub struct UnindexedKey<'s> {
     index_name: String,
     deletes_per_day: bool,
     fk: &'s ForeignKey,
+    child_table: (&'s str, &'s str),
+    parent_table: (&'s str, &'s str),
     rows: f64,
     /// The parent's deletes, each a full read of this table, where they come to an amount ([`FK_MEDIUM_PARENT_DELETES_A_DAY`]
     /// a day), and the days the counters cover.
@@ -568,7 +608,13 @@ fn unindexed_key<'s>(
         plans,
     );
     touching.retain(|read| !catalog.history(read.query));
+    let child_table = base
+        .table(&fk.schema, &fk.table)
+        .map(|t| (t.schema.as_str(), t.name.as_str()))
+        .unwrap_or((fk.schema.as_str(), fk.table.as_str()));
     let parent = base.table(&fk.ref_schema, &fk.ref_table);
+    let parent_table =
+        parent.map(|t| (t.schema.as_str(), t.name.as_str())).unwrap_or((fk.ref_schema.as_str(), fk.ref_table.as_str()));
     let quiet_parent = parent_quiet(parent.map(|row| (row.deletes, row.updates)), fk, catalog.usage().covers_week());
     let opt_in = profile.foreign_keys_opt_in_per_connection();
     let parent_deletes = parent.and_then(|t| t.deletes).filter(|d| *d > 0.0);
@@ -618,6 +664,8 @@ fn unindexed_key<'s>(
         index_name: generated_index_name(fk, profile),
         deletes_per_day: counter.say_per_day,
         fk,
+        child_table,
+        parent_table,
         rows,
         deletes: parent_deletes.filter(|_| measured).zip(counter.days),
         parent_cold,
@@ -640,18 +688,20 @@ fn create_sql(catalog: &AdmittedCatalog<'_>, key: &ForeignKey) -> Option<culprit
 
 fn unindexed_key_decision(k: &UnindexedKey<'_>) -> IndexDecision {
     let fk = k.fk;
+    let (child_schema, child_name) = k.child_table;
+    let (parent_schema, parent_name) = k.parent_table;
     let child = format!("{}.{}", fk.schema, fk.table);
     let key = culprit_check_kit::index_columns_subject_key(&child, &fk.columns);
     let mut decision = IndexDecision::new(key, subject(SubjectKind::Table, &child));
     decision.facts.index_keys = fk.columns.clone();
     decision.facts.catalog_refs = vec![
-        CatalogObjectRef::Table { schema: fk.schema.clone(), table: fk.table.clone() },
-        CatalogObjectRef::ForeignKey { schema: fk.schema.clone(), table: fk.table.clone(), name: fk.name.clone() },
+        CatalogObjectRef::Table { schema: child_schema.into(), table: child_name.into() },
+        CatalogObjectRef::ForeignKey { schema: child_schema.into(), table: child_name.into(), name: fk.name.clone() },
     ];
     for col in &fk.columns {
         decision.facts.catalog_refs.push(CatalogObjectRef::Column {
-            schema: fk.schema.clone(),
-            table: fk.table.clone(),
+            schema: child_schema.into(),
+            table: child_name.into(),
             column: col.clone(),
         });
     }
@@ -666,7 +716,7 @@ fn unindexed_key_decision(k: &UnindexedKey<'_>) -> IndexDecision {
         decision
             .facts
             .catalog_refs
-            .push(CatalogObjectRef::Table { schema: fk.ref_schema.clone(), table: fk.ref_table.clone() });
+            .push(CatalogObjectRef::Table { schema: parent_schema.into(), table: parent_name.into() });
     }
     decision.severity = k.severity;
     decision.confidence = k.confidence;
@@ -1256,8 +1306,9 @@ fn reads_whole(
             && !n.seek_predicate.as_deref().is_some_and(|s| names(s, false))
             && names(query_text, true)
     };
+    let grammar = input.policy().grammar();
     plan.nodes().into_iter().any(|n| {
-        if !n.names.relation.as_ref().is_some_and(|name| target.matches_relation(name)) {
+        if !n.names.relation.as_ref().is_some_and(|name| target.matches_relation_for_grammar(name, grammar)) {
             return false;
         }
         if n.facts().automatic_index.is_some() {

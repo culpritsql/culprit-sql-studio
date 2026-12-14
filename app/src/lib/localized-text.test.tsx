@@ -6,6 +6,7 @@ import type { NodeResources } from "../gen/NodeResources";
 import type { TerminationHistory } from "../gen/TerminationHistory";
 import type { TableStat } from "../gen/TableStat";
 import { Columns } from "../views/schema-table/Columns";
+import { Relations } from "../views/schema-table/Relations";
 import type { TableRelations } from "./schema-model";
 import { NodeResourcesView } from "../views/yugabyte/NodeResources";
 import { TerminationHistoryView } from "../views/yugabyte/TerminationHistory";
@@ -89,4 +90,34 @@ test("saved collection notes use their text at the schema metadata boundary", ()
   expect(html).toContain("raw &lt;script&gt;native-canary()&lt;/script&gt;");
   expect(html).not.toContain("<script>");
   expect(html).not.toContain("[object Object]");
+});
+
+test("schema columns and relations link only to uniquely present catalog tables", () => {
+  const orders = partial<TableStat>({ schema: "main", name: "orders" });
+  const customers = partial<TableStat>({ schema: "main", name: "Customers" });
+  const validFk = { schema: "main", table: "orders", name: "fk_cust", columns: ["customer_id"], ref_schema: "main", ref_table: "Customers", ref_columns: ["Id"] };
+  const danglingFk = { schema: "main", table: "orders", name: "fk_ghost", columns: ["ghost_id"], ref_schema: "main", ref_table: "missing.parent", ref_columns: [] };
+  const links: TableRelations = {
+    outgoing: [{ fk: validFk, indexed: true }, { fk: danglingFk, indexed: null }],
+    incoming: [],
+  };
+  const report = healthReportFixture({
+    snapshot: {
+      tables: [orders, customers],
+      columns: [
+        { schema: "main", table: "orders", name: "customer_id", data_type: "INTEGER", nullable: true, default: null, generated: false, ordinal: 1 },
+        { schema: "main", table: "orders", name: "ghost_id", data_type: "INTEGER", nullable: true, default: null, generated: false, ordinal: 2 },
+      ],
+    },
+  });
+  const colsHtml = renderToStaticMarkup(<Columns report={report} table={orders} indexes={[]} links={links} onOpenTable={() => {}} />);
+  expect(colsHtml).toContain('<button type="button" class="fk-link"');
+  expect(colsHtml).toContain("Customers.Id");
+  expect(colsHtml).toContain("missing.parent");
+  expect(colsHtml).not.toContain("undefined");
+  expect(colsHtml).toContain('<span class="fk-link muted"');
+
+  const relsHtml = renderToStaticMarkup(<Relations links={links} tables={[orders, customers]} onOpenTable={() => {}} />);
+  expect(relsHtml).toContain('<button type="button" class="rel-target" title="main.Customers">');
+  expect(relsHtml).toContain('<span class="mono rel-target muted" title="main.missing.parent">');
 });

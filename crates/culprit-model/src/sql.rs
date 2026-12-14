@@ -23,8 +23,9 @@ pub mod scanner;
 #[cfg(not(culprit_browser_catalog))]
 pub(crate) use inspect::table_refs_for_grammar;
 pub use inspect::{
-    creates_index_for_grammar, creates_unfiltered_index_for_grammar, identifier_without_escapes,
-    references_table_for_grammar, table_aliases_for_grammar, table_aliases_for_reading, tables_in_for_grammar,
+    StatementRelation, StatementTableRef, StatementTableRefs, creates_index_for_grammar,
+    creates_unfiltered_index_for_grammar, identifier_without_escapes, references_table_for_grammar,
+    statement_table_refs_for_grammar, table_aliases_for_grammar, table_aliases_for_reading, tables_in_for_grammar,
 };
 
 pub use pagination::{has_limit_for_grammar, limit_count_for_grammar, offset_count_for_grammar};

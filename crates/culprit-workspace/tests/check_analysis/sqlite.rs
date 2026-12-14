@@ -331,3 +331,156 @@ fn repeated_requests_say_what_the_log_shows_in_english() {
         ]
     );
 }
+
+#[test]
+fn sqlite_catalog_links_cover_quoted_case_duplicate_schemas_missing_context_and_reversed_order() {
+    use culprit_model::finding::CatalogObjectRef;
+    use culprit_model::{Capability, PlanRelationName, SqlIdent};
+
+    let analyze = |snapshot: Snapshot| {
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let advice =
+            culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(&report, &roster).unwrap());
+        (report, advice)
+    };
+
+    // 1. Quoted dotted table names, case-differing plan references, and ConfigCase::IndexStatistics catalog_refs.
+    let mut quoted = demo();
+    if !quoted.server.capabilities.contains(&Capability::Statistics) {
+        quoted.server.capabilities.push(Capability::Statistics);
+    }
+    for table in &mut quoted.tables {
+        if table.name == "orders" {
+            table.name = "Orders.Archive".into();
+        }
+    }
+    for col in &mut quoted.columns {
+        if col.table == "orders" {
+            col.table = "Orders.Archive".into();
+        }
+    }
+    for idx in &mut quoted.indexes {
+        if idx.table == "orders" {
+            idx.table = "Orders.Archive".into();
+            idx.base.has_statistics = Some(idx.name != "ix_orders_status");
+        } else {
+            idx.base.has_statistics = Some(true);
+        }
+    }
+    for fk in &mut quoted.foreign_keys {
+        if fk.table == "orders" {
+            fk.table = "Orders.Archive".into();
+        }
+        if fk.ref_table == "orders" {
+            fk.ref_table = "Orders.Archive".into();
+        }
+    }
+    for query in &mut quoted.workload.as_mut().unwrap().queries {
+        if let Some(plan) = query.plan.as_mut() {
+            plan.edit_portable(|portable| {
+                for node in [std::slice::from_mut(&mut portable.root)] {
+                    let mut stack = vec![&mut node[0]];
+                    while let Some(step) = stack.pop() {
+                        if step.names.relation.as_ref().is_some_and(|r| r.relation.as_str() == "orders") {
+                            step.names.relation = Some(PlanRelationName {
+                                catalog: None,
+                                schema: None,
+                                relation: SqlIdent::new("ORDERS.ARCHIVE").unwrap(),
+                            });
+                            step.object = Some("display.only.ignored".into());
+                        }
+                        if step.names.index.as_ref().is_some_and(|i| i.as_str() == "ix_orders_status_again") {
+                            step.names.index = Some(SqlIdent::new("IX_ORDERS_STATUS_AGAIN").unwrap());
+                        }
+                        stack.extend(&mut step.children);
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
+
+    let (report_fwd, advice_fwd) = analyze(quoted.clone());
+    let mut quoted_rev = quoted.clone();
+    quoted_rev.tables.reverse();
+    quoted_rev.indexes.reverse();
+    quoted_rev.columns.reverse();
+    quoted_rev.foreign_keys.reverse();
+    let (report_rev, advice_rev) = analyze(quoted_rev);
+
+    for report in [&report_fwd, &report_rev] {
+        let stats_finding = report
+            .findings
+            .iter()
+            .find(|f| f.id == "config:sqlite-statistics:main.Orders.Archive")
+            .expect("table-scoped SQLite index statistics finding");
+        assert_eq!(
+            stats_finding.facts.catalog_refs,
+            [
+                CatalogObjectRef::Table { schema: "main".into(), table: "Orders.Archive".into() },
+                CatalogObjectRef::Index {
+                    schema: "main".into(),
+                    table: "Orders.Archive".into(),
+                    index: "ix_orders_status".into(),
+                },
+            ]
+        );
+        assert_eq!(report.summary.index_usage.len(), 1);
+        assert_eq!(report.summary.index_usage[0].schema, "main");
+        assert_eq!(report.summary.index_usage[0].table, "Orders.Archive");
+        assert_eq!(report.summary.index_usage[0].index, "ix_orders_status_again");
+
+        let fk_finding = report
+            .findings
+            .iter()
+            .find(|f| f.id == "unindexed-fk:main.Orders.Archive(customer_id)")
+            .expect("foreign key finding matches case-folded unqualified SQLite plan steps");
+        assert_eq!(fk_finding.queries.len(), 3);
+    }
+    assert_eq!(
+        advice_fwd.candidates.iter().find(|c| c.table == "Orders.Archive").map(|c| (&c.schema, &c.finding_id)),
+        advice_rev.candidates.iter().find(|c| c.table == "Orders.Archive").map(|c| (&c.schema, &c.finding_id)),
+    );
+
+    // 2. Duplicate schemas (`main` + `temp`) with unqualified plan steps stay unlinked in both catalog orders.
+    let mut duplicate = quoted.clone();
+    duplicate.foreign_keys.clear();
+    let mut temp_orders = duplicate.tables.iter().find(|t| t.name == "Orders.Archive").unwrap().clone();
+    temp_orders.schema = "temp".into();
+    duplicate.tables.push(temp_orders);
+    let mut temp_idx = duplicate.indexes.iter().find(|i| i.name == "ix_orders_status_again").unwrap().clone();
+    temp_idx.schema = "temp".into();
+    duplicate.indexes.push(temp_idx);
+
+    let mut duplicate_rev = duplicate.clone();
+    duplicate_rev.tables.reverse();
+    duplicate_rev.indexes.reverse();
+    for snap in [duplicate, duplicate_rev] {
+        let (report, advice) = analyze(snap);
+        assert!(report.summary.index_usage.is_empty(), "ambiguous unqualified index usage must stay unlinked");
+        assert!(
+            advice.candidates.iter().all(|c| c.table != "Orders.Archive"),
+            "ambiguous unqualified automatic index across main and temp must not pick either schema"
+        );
+        let auto = report
+            .findings
+            .iter()
+            .find(|f| f.id.starts_with("plan-insights:automatic-index:query-"))
+            .expect("ambiguous automatic-index insight stays query-keyed without a catalog table ref");
+        assert!(auto.facts.catalog_refs.is_empty());
+    }
+
+    // 3. Missing catalog context never invents links from display text (`node.object`).
+    let mut missing = quoted;
+    missing.tables.clear();
+    missing.indexes.clear();
+    missing.columns.clear();
+    missing.foreign_keys.clear();
+    let (missing_report, missing_advice) = analyze(missing);
+    assert!(missing_report.summary.index_usage.is_empty());
+    assert!(missing_advice.candidates.is_empty());
+    assert!(missing_report.findings.iter().all(|f| f.facts.catalog_refs.is_empty()));
+}

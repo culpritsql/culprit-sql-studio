@@ -151,10 +151,10 @@ pub fn acquire(
             let mut indexes = HashSet::new();
             for stat in statistics {
                 if let Some(index) = stat.index {
-                    indexes.insert(index);
+                    indexes.insert(index.to_ascii_lowercase());
                 }
                 let count = stat.estimates[0].get() as f64;
-                let estimate = rows.entry(stat.table).or_insert(count);
+                let estimate = rows.entry(stat.table.to_ascii_lowercase()).or_insert(count);
                 *estimate = estimate.max(count);
             }
             Some(indexes)
@@ -166,18 +166,37 @@ pub fn acquire(
         }
         None => None,
     };
-    rows.extend(measured_rows);
+    for (name, count) in measured_rows {
+        rows.insert(name.to_ascii_lowercase(), count);
+    }
 
     let mut tables = Vec::new();
     let mut indexes = Vec::new();
     let mut columns = Vec::new();
-    let mut keys = Vec::new();
-    let definitions: HashMap<_, _> = objects
-        .iter()
-        .filter_map(|row| (row.kind == ObjectKind::Index).then_some((row.name.as_str(), row.definition.as_deref()?)))
-        .collect();
+    let mut raw_columns_by_table: Vec<(String, Vec<ColumnRow>)> = Vec::new();
+    let mut raw_foreign_keys_by_table: Vec<(String, Vec<ForeignKeyRow>)> = Vec::new();
+    let mut definitions = HashMap::<String, Option<&str>>::new();
+    for row in objects.iter().filter(|row| row.kind == ObjectKind::Index) {
+        let key = row.name.to_ascii_lowercase();
+        if let Some(sql) = row.definition.as_deref() {
+            definitions.entry(key).and_modify(|slot| *slot = None).or_insert(Some(sql));
+        } else {
+            definitions.insert(key, None);
+        }
+    }
+    let mut table_name_counts = HashMap::<String, usize>::new();
+    let mut object_name_counts = HashMap::<String, usize>::new();
+    for row in &objects {
+        *object_name_counts.entry(row.name.to_ascii_lowercase()).or_default() += 1;
+        if row.kind == ObjectKind::Table {
+            *table_name_counts.entry(row.name.to_ascii_lowercase()).or_default() += 1;
+        }
+    }
     for row in objects.iter().filter(|row| row.kind == ObjectKind::Table) {
         let name = &row.name;
+        let folded_table = name.to_ascii_lowercase();
+        let unique_table = table_name_counts.get(&folded_table) == Some(&1);
+        let unique_object = object_name_counts.get(&folded_table) == Some(&1);
         let table_columns = match catalog::columns(session, name) {
             Ok(columns) => columns,
             Err(error) if row.virtual_table => {
@@ -193,23 +212,37 @@ pub fn acquire(
         let has_pk = table_columns.iter().any(|column| column.primary_key_position > 0);
         let mut index_bytes = 0.0;
         if !row.virtual_table {
-            for index in catalog::indexes(session, name)? {
-                let sql = definitions.get(index.name.as_str()).copied();
-                let bytes = sizes.get(&index.name).copied();
+            let table_indexes = catalog::indexes(session, name)?;
+            let mut local_index_counts = HashMap::<String, usize>::new();
+            for index in &table_indexes {
+                *local_index_counts.entry(index.name.to_ascii_lowercase()).or_default() += 1;
+            }
+            for index in table_indexes {
+                let folded_index = index.name.to_ascii_lowercase();
+                let unique_index = local_index_counts.get(&folded_index) == Some(&1)
+                    && object_name_counts.get(&folded_index).is_none_or(|&count| count <= 1);
+                let sql = unique_index.then(|| definitions.get(&folded_index).copied().flatten()).flatten();
+                let bytes = unique_index.then(|| sizes.get(&folded_index).copied()).flatten();
                 let mut projected = project_index(index, row.without_rowid.unwrap_or(false), sql, bytes);
-                projected.has_statistics = analyzed_indexes.as_ref().map(|names| names.contains(&projected.name));
+                projected.has_statistics = unique_index
+                    .then(|| analyzed_indexes.as_ref().map(|names| names.contains(&folded_index)))
+                    .flatten();
                 index_bytes += projected.size_bytes.unwrap_or_default();
                 indexes.push(projected);
             }
         }
-        tables.push(table(row, rows.get(name).copied(), sizes.get(name).copied(), index_bytes, has_pk));
-        for column in table_columns.into_iter().filter(|column| column.hidden != 1) {
+        let table_rows = unique_table.then(|| rows.get(&folded_table).copied()).flatten();
+        let table_bytes = (unique_table && unique_object).then(|| sizes.get(&folded_table).copied()).flatten();
+        tables.push(table(row, table_rows, table_bytes, index_bytes, has_pk));
+        for column in table_columns.iter().filter(|column| column.hidden != 1).cloned() {
             columns.push(project_column(column)?);
         }
+        raw_columns_by_table.push((name.clone(), table_columns));
         if !row.virtual_table {
-            keys.extend(foreign_keys(session, name)?);
+            raw_foreign_keys_by_table.push((name.clone(), catalog::foreign_keys(session, name)?));
         }
     }
+    let keys = resolve_foreign_keys(&tables, &raw_columns_by_table, raw_foreign_keys_by_table);
     if let Err(error) = attach_triggers(session, &mut tables) {
         coverage.source_failed(&CATALOG_SOURCE, &error);
     }
@@ -292,18 +325,40 @@ pub fn acquire(
 type ObjectMeasurements = (HashMap<String, f64>, HashMap<String, f64>);
 
 fn object_sizes(objects: &[SchemaRow], rows: &[NativeRow]) -> Result<ObjectMeasurements> {
-    let without_rowid: HashSet<_> =
-        objects.iter().filter(|row| row.without_rowid == Some(true)).map(|row| row.name.as_str()).collect();
-    let mut measured = HashMap::new();
-    let mut counts = HashMap::new();
-    for row in rows {
-        let name = value(row, 0)?;
-        let bytes = catalog::field::<u64>(row, 1)? as f64;
-        let count = catalog::field::<u64>(row, if without_rowid.contains(name) { 3 } else { 2 })? as f64;
-        measured.insert(name.into(), bytes);
-        counts.insert(name.into(), count);
+    let mut without_rowid = HashMap::<String, Option<bool>>::new();
+    for row in objects {
+        let flag = row.without_rowid == Some(true);
+        without_rowid
+            .entry(row.name.to_ascii_lowercase())
+            .and_modify(|prev| {
+                if *prev != Some(flag) {
+                    *prev = None;
+                }
+            })
+            .or_insert(Some(flag));
     }
-    Ok((measured, counts))
+    let mut measured = HashMap::<String, Option<f64>>::new();
+    let mut counts = HashMap::<String, Option<f64>>::new();
+    for row in rows {
+        let name = value(row, 0)?.to_ascii_lowercase();
+        let bytes = catalog::field::<u64>(row, 1)? as f64;
+        let is_without_rowid = match without_rowid.get(&name).copied() {
+            Some(Some(flag)) => flag,
+            Some(None) => {
+                measured.insert(name.clone(), None);
+                counts.insert(name, None);
+                continue;
+            }
+            None => false,
+        };
+        let count = catalog::field::<u64>(row, if is_without_rowid { 3 } else { 2 })? as f64;
+        measured.entry(name.clone()).and_modify(|slot| *slot = None).or_insert(Some(bytes));
+        counts.entry(name).and_modify(|slot| *slot = None).or_insert(Some(count));
+    }
+    Ok((
+        measured.into_iter().filter_map(|(k, v)| Some((k, v?))).collect(),
+        counts.into_iter().filter_map(|(k, v)| Some((k, v?))).collect(),
+    ))
 }
 
 fn attach_triggers(session: &mut impl Session, tables: &mut [TableStat]) -> Result<()> {
@@ -343,13 +398,14 @@ fn attach_triggers(session: &mut impl Session, tables: &mut [TableStat]) -> Resu
         if event_words.iter().any(|w| w == "UPDATE") {
             events.push('U');
         }
-        if !events.is_empty()
-            && let Some(t) = tables.iter_mut().find(|t| t.name.eq_ignore_ascii_case(tbl))
-        {
-            t.storage
-                .get_or_insert_with(culprit_model::catalog::TableStorage::default)
-                .options
-                .push(options::trigger(name, &events));
+        if !events.is_empty() {
+            let mut matching = tables.iter_mut().filter(|t| t.schema == "main" && t.name.eq_ignore_ascii_case(tbl));
+            if let (Some(t), None) = (matching.next(), matching.next()) {
+                t.storage
+                    .get_or_insert_with(culprit_model::catalog::TableStorage::default)
+                    .options
+                    .push(options::trigger(name, &events));
+            }
         }
     }
     Ok(())
@@ -599,27 +655,68 @@ fn partial_filter(sql: &str) -> Option<String> {
     Some(sql[at + "WHERE".len()..].trim().trim_end_matches(';').trim().to_string())
 }
 
-fn foreign_keys(session: &mut impl Session, table: &str) -> Result<Vec<ForeignKey>> {
-    let mut groups: BTreeMap<u32, Vec<ForeignKeyRow>> = BTreeMap::new();
-    for row in catalog::foreign_keys(session, table)? {
-        groups.entry(row.id).or_default().push(row);
-    }
-    groups
-        .into_iter()
-        .map(|(id, rows)| {
-            let row = &rows[0];
+fn resolve_foreign_keys(
+    tables: &[TableStat],
+    columns_by_table: &[(String, Vec<ColumnRow>)],
+    foreign_keys_by_table: Vec<(String, Vec<ForeignKeyRow>)>,
+) -> Vec<ForeignKey> {
+    let unique_table_columns = |target: &str| -> Option<(&str, &[ColumnRow])> {
+        let mut matches = columns_by_table.iter().filter(|(name, _)| name.eq_ignore_ascii_case(target));
+        let (name, cols) = matches.next()?;
+        matches.next().is_none().then_some((name.as_str(), cols.as_slice()))
+    };
+    let unique_table_name = |target: &str| -> Option<&str> {
+        let mut matches = tables.iter().filter(|t| t.schema == "main" && t.name.eq_ignore_ascii_case(target));
+        let table = matches.next()?;
+        matches.next().is_none().then_some(table.name.as_str())
+    };
+    let canonical_column = |cols: &[ColumnRow], raw: &str| -> String {
+        let mut matches = cols.iter().filter(|c| c.hidden != 1 && c.name.eq_ignore_ascii_case(raw));
+        match (matches.next(), matches.next()) {
+            (Some(col), None) => col.name.clone(),
+            _ => raw.to_owned(),
+        }
+    };
+
+    let mut out = Vec::new();
+    for (table, table_fks) in foreign_keys_by_table {
+        let child_cols = unique_table_columns(&table).map(|(_, cols)| cols).unwrap_or(&[]);
+        let mut groups: BTreeMap<u32, Vec<ForeignKeyRow>> = BTreeMap::new();
+        for row in table_fks {
+            groups.entry(row.id).or_default().push(row);
+        }
+        for (id, mut rows) in groups {
+            rows.sort_by_key(|row| row.ordinal);
+            for row in &mut rows {
+                row.column = canonical_column(child_cols, &row.column);
+            }
+            let raw_parent = &rows[0].parent_table;
+            let parent_entry = unique_table_columns(raw_parent);
+            let canonical_parent = parent_entry
+                .map(|(name, _)| name.to_owned())
+                .or_else(|| unique_table_name(raw_parent).map(str::to_owned))
+                .unwrap_or_else(|| raw_parent.clone());
             let ref_columns = if rows.iter().all(|row| row.parent_column.is_some()) {
-                rows.iter().filter_map(|row| row.parent_column.clone()).collect()
-            } else {
-                catalog::columns(session, &row.parent_table)?
-                    .into_iter()
-                    .filter(|column| column.primary_key_position > 0)
-                    .map(|column| column.name)
+                let parent_cols = parent_entry.map(|(_, cols)| cols).unwrap_or(&[]);
+                rows.iter()
+                    .filter_map(|row| row.parent_column.as_deref())
+                    .map(|col| canonical_column(parent_cols, col))
                     .collect()
+            } else if let Some((_, parent_cols)) = parent_entry {
+                let mut pk_cols: Vec<&ColumnRow> =
+                    parent_cols.iter().filter(|col| col.primary_key_position > 0).collect();
+                pk_cols.sort_by_key(|col| col.primary_key_position);
+                pk_cols.into_iter().map(|col| col.name.clone()).collect()
+            } else {
+                Vec::new()
             };
-            Ok(project_foreign_key(table, id, &rows, ref_columns))
-        })
-        .collect()
+            for row in &mut rows {
+                row.parent_table.clone_from(&canonical_parent);
+            }
+            out.push(project_foreign_key(&table, id, &rows, ref_columns));
+        }
+    }
+    out
 }
 
 pub(crate) fn project_foreign_key(

@@ -21,7 +21,7 @@ struct Relation<'a> {
     rows: Option<f64>,
 }
 
-type Relations<'a> = HashMap<&'a str, HashMap<&'a str, Option<Relation<'a>>>>;
+type Relations<'a> = HashMap<(String, String), Option<Relation<'a>>>;
 
 /// The original schema and relation names qualify exact metadata. Access paths
 /// also support a unique unqualified name, with separate evidence for absence.
@@ -30,6 +30,7 @@ pub struct CatalogContext<'a> {
     database: &'a str,
     columns: Vec<CatalogColumn<'a>>,
     relations: Relations<'a>,
+    case_ambiguous: bool,
     tables: Vec<CatalogTable>,
     index_lookup: TableCatalogIndex,
     indexes: CatalogIndexes<'a>,
@@ -50,6 +51,7 @@ impl<'a> CatalogContext<'a> {
         indexes: impl Iterator<Item = SearchIndex<'a>>,
     ) -> Self {
         let numbers = owner.plan_policy().catalog_numbers();
+        let case_ambiguous = owner.grammar().catalog_identifier_case_may_be_ambiguous;
         let analysis = policies.plan_for_engine(owner);
         let mut indexes = indexes.peekable();
         let has_indexes = indexes.peek().is_some();
@@ -71,12 +73,13 @@ impl<'a> CatalogContext<'a> {
                 kind: table.kind.as_deref(),
                 rows: table.rows.filter(|value| value.is_finite() && *value >= 0.0),
             };
-            record(&mut relations, &table.schema, &table.name, original);
+            record(&mut relations, &table.schema, &table.name, case_ambiguous, original);
             for (schema, name) in chunks {
                 record(
                     &mut relations,
                     schema,
                     name,
+                    case_ambiguous,
                     Relation { parent: relation_name(table), kind: analysis.hypertable_chunk_table_kind, rows: None },
                 );
             }
@@ -99,6 +102,7 @@ impl<'a> CatalogContext<'a> {
             index_lookup,
             indexes,
             relations,
+            case_ambiguous,
             logical_rows: numbers.logical_table_row_estimates,
             parallel: numbers.parallel_settings.map(|names| parallel_settings(settings, names)),
             policies,
@@ -151,7 +155,8 @@ impl<'a> CatalogContext<'a> {
                 return None;
             }
             let schema = name.schema.as_ref()?.as_str();
-            self.relations.get(schema)?.get(name.relation.as_str())?.as_ref()
+            let key = relation_key(schema, name.relation.as_str(), self.case_ambiguous);
+            self.relations.get(&key)?.as_ref()
         });
         node.names.partition_parent = relation.and_then(|table| table.parent.clone());
         node.props.remove("Partition Of");
@@ -200,8 +205,21 @@ impl<'a> CatalogContext<'a> {
     }
 }
 
-fn record<'a>(relations: &mut Relations<'a>, schema: &'a str, name: &'a str, relation: Relation<'a>) {
-    relations.entry(schema).or_default().entry(name).and_modify(|previous| *previous = None).or_insert(Some(relation));
+fn relation_key(schema: &str, name: &str, case_ambiguous: bool) -> (String, String) {
+    if case_ambiguous { folded_key(schema, name) } else { (schema.to_owned(), name.to_owned()) }
+}
+
+fn record<'a>(
+    relations: &mut Relations<'a>,
+    schema: &'a str,
+    name: &'a str,
+    case_ambiguous: bool,
+    relation: Relation<'a>,
+) {
+    relations
+        .entry(relation_key(schema, name, case_ambiguous))
+        .and_modify(|previous| *previous = None)
+        .or_insert(Some(relation));
 }
 
 fn relation_name<S>(table: &TableStat<S>) -> Option<PlanRelationName> {
