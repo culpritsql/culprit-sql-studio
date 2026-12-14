@@ -23,7 +23,7 @@ impl<S: TelemetrySource> TelemetrySource for GuardedTelemetrySource<S> {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.guard.ensure_active()?;
         let description = self.inner.describe().await?;
-        let context = description.investigation_read_context()?;
+        let context = SourceObservation::investigation_read_context(&description)?;
         self.guard.bind_native(&context, self.guard.observed_generation())?;
         self.initial = Some(context);
         Ok(description)

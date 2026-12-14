@@ -48,6 +48,8 @@ pub trait SnapshotProof<D>: Sized {
     type Source;
     type Row;
     fn scope_database_writable(&self) -> Option<bool>;
+    /// Investigation scopes may override the snapshot role, including an explicit unknown.
+    fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>>;
 
     /// The caller has checked the requested dataset and bounded population.
     /// The owner verifies the native scope against this exact selection.

@@ -9,6 +9,33 @@ use culprit_model::{Result, SharedResourceKind};
 impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact: SnapshotProof<Dataset>>
     SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
 {
+    /// A guarded read needs the actual executor's role. An activity scope keeps its
+    /// original census clock, while a snapshot follow-up retains the execution header.
+    pub fn investigation_read_context(
+        source: &impl crate::activity::ActivityFocusSource<Observation = Self>,
+    ) -> Result<NativeReadContext> {
+        let observation = source.observation();
+        if let Self::Activity { .. } = observation {
+            return crate::ActivitySnapshotDescription::read_context(source);
+        }
+        if observation.engine_scope().is_some()
+            && let Some(execution) = observation.execution_context()
+        {
+            if !source.partition_is_consistent() || !execution.is_valid() {
+                return Err(invalid_page());
+            }
+            return Ok(execution.clone());
+        }
+        let mut context = Self::snapshot_read_context(source)?;
+        if let Self::Snapshot { header: None, scope: Some(scope), .. } = observation
+            && let Some(writable) =
+                scope.investigation_database_writable(matches!(context.target, CollectionTarget::Shared(_)))
+        {
+            context.database_writable = writable;
+        }
+        Ok(context)
+    }
+
     /// A snapshot inherits the recorded target and partition. Only a declared native role
     /// can distinguish a writable database from one whose role was not collected.
     pub fn snapshot_read_context(source: &impl CollectionSource<Observation = Self>) -> Result<NativeReadContext> {

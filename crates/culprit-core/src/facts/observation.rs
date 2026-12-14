@@ -77,6 +77,13 @@ impl SnapshotProof<SnapshotDataset> for EngineFact {
         }
     }
 
+    fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>> {
+        match self {
+            Self::Mssql(fact) => fact.investigation_database_writable(is_shared_target),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+        }
+    }
+
     fn matches_selection_scope(
         &self,
         source: &Self::Source,
