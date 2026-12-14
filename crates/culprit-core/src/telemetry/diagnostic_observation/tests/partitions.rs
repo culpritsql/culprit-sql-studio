@@ -94,7 +94,8 @@ fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy()
     let mut malformed = serde_json::to_value(&valid).unwrap();
     malformed["revision"] = serde_json::json!("0");
     assert_eq!(observe(|| serde_json::from_value::<DiagnosticEpisode>(malformed).is_err()), (true, 0, 0, 0));
-    let inconsistent = DiagnosticEpisode { id: culprit_model::plan::digest(b"another episode"), ..valid.clone() };
+    let mut inconsistent = valid.clone();
+    inconsistent.id = culprit_model::plan::digest(b"another episode");
     for (episode, valid_body) in [(valid, true), (inconsistent, false)] {
         let bytes = serde_json::to_vec(&episode).unwrap();
         let (decoded, membership, native, profile) =
@@ -168,7 +169,7 @@ fn a_stage_with_the_same_engine_still_needs_its_own_episode_and_original() {
     let refusal = excluding.resolve(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err();
     assert_eq!(observe(|| excluding.admit_value(&first)), (Err(ValueAdmissionError::Refused(refusal)), 1, 0, 0));
 
-    first.source_reads = second.source_reads;
+    first.source_reads = second.into_history().source_reads;
     for roster in [&full, &excluding] {
         assert_eq!(observe(|| roster.admit_value(&first)), (Err(ValueAdmissionError::InvalidValue), 0, 0, 0));
     }
