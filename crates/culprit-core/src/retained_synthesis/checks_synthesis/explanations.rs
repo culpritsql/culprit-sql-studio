@@ -135,10 +135,11 @@ fn from_report<'a>(
                 ..
             } = &episode.signal
             {
+                let native = incident.native();
                 let mut explanation = Explanation::from_messages(
-                    incident.title(),
-                    incident.next_step(episode.lifecycle),
-                    incident.verification(),
+                    native.title(),
+                    native.next_step(episode.lifecycle),
+                    native.verification(),
                 );
                 if let Some(detail) =
                     incident.describe_original(original.source(), &original.records()[position].row().record)

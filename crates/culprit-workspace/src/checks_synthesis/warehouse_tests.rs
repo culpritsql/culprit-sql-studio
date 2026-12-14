@@ -493,9 +493,10 @@ async fn archived_membership_failures_explain_the_native_verdict_and_recovery_wi
         let report = explanations::IncidentExplanations::new(&[&original])
             .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
             .unwrap();
-        assert_eq!(report.mechanism, Some(incident.title()));
-        assert_eq!(report.action, Some(incident.guidance()));
-        assert_eq!(report.verify, Some(incident.verification()));
+        let native = incident.native();
+        assert_eq!(report.mechanism, Some(native.title()));
+        assert_eq!(report.action, Some(native.guidance()));
+        assert_eq!(report.verify, Some(native.verification()));
         assert!(report.culprits.is_empty());
     }
 }

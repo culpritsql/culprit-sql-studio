@@ -1,7 +1,7 @@
 //! Positive provider verdicts from a sealed source. Classification never opens a connection.
 use super::{
-    CollectionDescription, CounterIncidentInterval, Deserialize, NativeRecordIdentity, ReplicationPressureTrigger,
-    Serialize, TS, TelemetryRecord,
+    CollectionDescription, CounterIncidentInterval, Deserialize, ReplicationPressureTrigger, Serialize, TS,
+    TelemetryRecord,
 };
 use crate::telemetry::StorageWaitObservation;
 use culprit_model::MeasurementScope;
@@ -13,7 +13,7 @@ use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 use culprit_postgres_knowledge::incident_history::counter_events::{
     FailurePopulation, qualified_sequence, recorded_failure,
 };
-use culprit_protocol::replication_pressure::ReplicationMeasurement;
+use culprit_protocol::diagnostic_revision::NativeIncident;
 use culprit_yugabyte_knowledge::diagnostic_incident::YugabyteDiagnosticIncident;
 use culprit_yugabyte_knowledge::{
     evidence::{YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE},
@@ -80,10 +80,14 @@ impl ProviderIncident {
         }
     }
 
-    pub(super) fn group_namespace(&self) -> Option<&'static str> {
+    /// Bind one concrete verdict once. Neither report consumers nor lifecycle rules dispatch by engine.
+    pub fn native(&self) -> &dyn NativeIncident {
         match self {
-            Self::Postgres(incident) => incident.group_namespace(),
-            _ => None,
+            Self::ReplicationPressure { trigger } => trigger.as_ref(),
+            Self::Postgres(incident) => incident,
+            Self::Mysql(incident) => incident,
+            Self::Yugabyte(incident) => incident,
+            Self::Mssql(incident) => incident,
         }
     }
 
@@ -113,26 +117,6 @@ impl ProviderIncident {
             Self::Mssql(incident) => ProviderIncidentSource::Mssql(incident.family()),
             Self::Yugabyte(_) => ProviderIncidentSource::YsqlOperational,
             Self::ReplicationPressure { trigger } => trigger.gauge.incident_source(),
-        }
-    }
-
-    pub(super) fn valid(&self) -> bool {
-        match self {
-            Self::ReplicationPressure { trigger } => trigger.is_valid(),
-            Self::Postgres(incident) => incident.is_valid(),
-            Self::Mysql(incident) => incident.is_valid(),
-            Self::Yugabyte(incident) => incident.is_valid(),
-            Self::Mssql(incident) => incident.is_valid(),
-        }
-    }
-
-    pub(super) fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
-        match self {
-            Self::ReplicationPressure { trigger } => trigger.gauge.accepts_identity(identity),
-            Self::Postgres(incident) => incident.accepts_identity(identity),
-            Self::Mysql(incident) => incident.accepts_identity(identity),
-            Self::Yugabyte(incident) => incident.accepts_identity(identity),
-            Self::Mssql(incident) => incident.accepts_identity(identity),
         }
     }
 
@@ -241,6 +225,6 @@ impl ProviderIncident {
             }
             _ => return None,
         };
-        (incident.source() == family && incident.valid()).then_some(incident)
+        (incident.source() == family && incident.native().is_valid()).then_some(incident)
     }
 }

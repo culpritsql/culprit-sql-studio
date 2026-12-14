@@ -3,21 +3,12 @@ use super::{
     YsqlStorageWaitEvidence, YugabyteDiagnosticIncident,
 };
 use culprit_model::i18n::Message;
-use culprit_protocol::{DiagnosticLifecycle, replication_pressure::ReplicationMeasurement};
 /// Additional operator guidance warranted by a verified original row.
 pub struct OriginalIncidentDetail {
     pub explanation: Message,
     pub investigation: Option<Message>,
 }
 impl ProviderIncident {
-    pub fn recorded_details(&self) -> Vec<Message> {
-        match self {
-            Self::Mysql(incident) => incident.recorded_details(),
-            Self::Postgres(incident) => incident.recorded_details(),
-            _ => Vec::new(),
-        }
-    }
-
     pub fn original_detail(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Option<String> {
         self.describe_original(source, record).map(|detail| detail.explanation.render())
     }
@@ -49,38 +40,5 @@ impl ProviderIncident {
             _ => None,
         }?;
         Some(OriginalIncidentDetail { explanation, investigation: None })
-    }
-
-    pub fn title(&self) -> Message {
-        match self {
-            Self::ReplicationPressure { trigger } => {
-                trigger.gauge.change(&trigger.subject, trigger.baseline.value.get(), trigger.confirmation.value.get())
-            }
-            Self::Postgres(incident) => incident.title(),
-            Self::Mysql(incident) => incident.title(),
-            Self::Yugabyte(incident) => incident.title(),
-            Self::Mssql(incident) => incident.title(),
-        }
-    }
-    pub fn next_step(&self, lifecycle: DiagnosticLifecycle) -> Message {
-        if lifecycle == DiagnosticLifecycle::Resolved { self.verification() } else { self.guidance() }
-    }
-    pub fn guidance(&self) -> Message {
-        match self {
-            Self::ReplicationPressure { trigger } => trigger.gauge.verification(),
-            Self::Postgres(incident) => incident.guidance(),
-            Self::Mysql(incident) => incident.guidance(),
-            Self::Yugabyte(incident) => incident.guidance(),
-            Self::Mssql(incident) => incident.guidance(),
-        }
-    }
-    pub fn verification(&self) -> Message {
-        match self {
-            Self::ReplicationPressure { trigger } => trigger.gauge.verification(),
-            Self::Postgres(incident) => incident.verification(),
-            Self::Mysql(incident) => incident.verification(),
-            Self::Yugabyte(incident) => incident.verification(),
-            Self::Mssql(incident) => incident.verification(),
-        }
     }
 }

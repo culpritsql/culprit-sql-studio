@@ -61,7 +61,7 @@ impl ProviderIncident {
             }
             _ => return None,
         };
-        (incident.source() == family && incident.valid()).then_some(incident)
+        (incident.source() == family && incident.native().is_valid()).then_some(incident)
     }
 }
 

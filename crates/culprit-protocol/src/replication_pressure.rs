@@ -1,4 +1,5 @@
 //! A replication-pressure episode retains its three source measurements unchanged.
+use crate::diagnostic_revision::{IncidentRecovery, NativeIncident};
 use crate::{DiagnosticEvidenceRef, NativeRecordIdentity, valid_key};
 use culprit_model::{Counter, NativeIdentity};
 use serde::{Deserialize, Serialize};
@@ -81,6 +82,32 @@ pub struct ReplicationPressureTrigger<Gauge> {
     pub baseline: ReplicationPressurePoint,
     pub increase: ReplicationPressurePoint,
     pub confirmation: ReplicationPressurePoint,
+}
+
+impl<Gauge: ReplicationMeasurement> NativeIncident for ReplicationPressureTrigger<Gauge> {
+    fn is_valid(&self) -> bool {
+        ReplicationPressureTrigger::is_valid(self)
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        self.gauge.accepts_identity(identity)
+    }
+
+    fn recovery_policy(&self) -> IncidentRecovery {
+        IncidentRecovery::CompleteScope
+    }
+
+    fn title(&self) -> culprit_model::i18n::Message {
+        self.gauge.change(&self.subject, self.baseline.value.get(), self.confirmation.value.get())
+    }
+
+    fn guidance(&self) -> culprit_model::i18n::Message {
+        self.gauge.verification()
+    }
+
+    fn verification(&self) -> culprit_model::i18n::Message {
+        self.gauge.verification()
+    }
 }
 
 impl<Gauge: ReplicationMeasurement> ReplicationPressureTrigger<Gauge> {

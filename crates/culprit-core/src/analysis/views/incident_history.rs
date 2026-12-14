@@ -42,10 +42,11 @@ impl ReportedEpisode for DiagnosticEpisode {
             ..
         } = &self.signal
         {
+            let native = incident.native();
             Some(if self.lifecycle == DiagnosticLifecycle::Resolved {
-                incident.verification()
+                native.verification()
             } else {
-                verdict.and_then(|v| v.investigation).unwrap_or_else(|| incident.next_step(self.lifecycle))
+                verdict.and_then(|v| v.investigation).unwrap_or_else(|| native.guidance())
             })
         } else {
             self.source_reads.iter().find_map(|stage| match &stage.state {
