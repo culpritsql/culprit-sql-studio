@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
 use culprit_protocol::TelemetryStream;
 
 use crate::capture_fixtures::database_properties::DatabasePropertiesCase;
@@ -20,12 +21,9 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.report.native_source.as_ref(), Some(&source.observation.snapshot().unwrap().sources[0]));
         assert_eq!(analysis.report.read_complete, Some(true));
-        let read = culprit_core::telemetry::database_properties_read(
-            &source,
-            rows.iter().map(|record| record.operational().unwrap()),
-            true,
-        )
-        .unwrap();
+        let read =
+            DatabasePropertiesRead::from_rows(&source, rows.iter().map(|record| record.operational().unwrap()), true)
+                .unwrap();
         let expected = culprit_mssql::catalog::database_properties::explain(
             &read,
             culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),

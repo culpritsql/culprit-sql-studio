@@ -1,6 +1,7 @@
 //! SQL Server telemetry capture scope, selection target, and row-admission helpers.
 
 use crate::telemetry::NativeDataset;
+use culprit_mssql::operations::current::points::CurrentPoint;
 
 use culprit_mssql::{
     plan_cache::memory::CacheEntryMemoryFocus, request_work::page_waits::capture::ActivityRequestSelector,
@@ -149,10 +150,10 @@ impl MssqlCaptureFact for MssqlFact {
             | Self::MssqlColumnstoreRowgroup(_)
             | Self::MssqlFullTextPopulation(_)
             | Self::MssqlBackupHistory(_) => source.selected_mssql_read().is_ok_and(|read| read.contains(self)),
-            Self::ConfiguredLogRateLimits(point) => source.accepts_current_point(point.as_ref()),
-            Self::DatabaseProperties(point) => source.accepts_current_point(point.as_ref()),
+            Self::ConfiguredLogRateLimits(point) => point.fits_source(source),
+            Self::DatabaseProperties(point) => point.fits_source(source),
             Self::MssqlDatabaseFile(point) => database_file_fits_source(point, source),
-            Self::MssqlInstanceResources(point) => source.accepts_current_point(point.as_ref()),
+            Self::MssqlInstanceResources(point) => point.fits_source(source),
             Self::PageWait(page) => crate::telemetry::page_wait_fits_source(page, source),
             _ => true,
         }

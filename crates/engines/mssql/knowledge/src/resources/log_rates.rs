@@ -1,11 +1,15 @@
 //! Native log-rate projections have a common column roster.
 use crate::row::{NativeRow, integer, invalid_data, optional_integer, optional_text};
-use crate::{facts::MssqlFact, operations::current::points::CurrentPoint};
+use crate::{
+    facts::{MssqlFact, snapshot::SnapshotSample},
+    operations::current::points::CurrentPoint,
+};
 use culprit_model::{
     EngineId, Error, OwnerVisitor, OwnerWalkResult, Result, StateSourceCoverage, locate_error,
     plan::digest,
     time::{ObservationBounds, canonical_time},
 };
+use culprit_protocol::captured_snapshot::OperationalSource;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -156,6 +160,19 @@ pub struct ConfiguredLogRateRead {
 impl ConfiguredLogRateRead {
     fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
         visitor.check_integrity(self.is_valid_read(false))
+    }
+
+    pub fn from_rows<'row, Request: 'row, Source, Row, Session: 'row>(
+        source: &Source,
+        rows: impl IntoIterator<Item = &'row Row>,
+        read_complete: bool,
+    ) -> Result<Self>
+    where
+        Source: OperationalSource<Row> + 'row,
+        Row: SnapshotSample<NativeFact = MssqlFact<Request, Source, Row, Session>> + 'row,
+    {
+        let (coverage, point) = ConfiguredLogRateLimits::recorded(source, rows)?;
+        Self::from_original(source.operational_context()?, coverage, point, read_complete)
     }
 
     pub fn from_original(

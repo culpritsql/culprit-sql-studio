@@ -8,11 +8,13 @@ use culprit_model::GenericSection;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{Result, engine_access::EngineAccess};
 use culprit_mssql::backup_history::BackupHistoryReport;
+use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
 use culprit_mssql::catalog::database_properties::DatabasePropertiesReport;
 use culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport;
 use culprit_mssql::catalog::interpretation::CatalogOriginal;
 use culprit_mssql::operations::full_text_populations::FullTextPopulationReport;
 use culprit_mssql::operations::{cdc::CdcReport, change_feed::ChangeFeedReport, table_memory::TableMemoryReport};
+use culprit_mssql::resources::log_rates::ConfiguredLogRateRead;
 use culprit_mssql::resources::performance::report::PerformanceCounterReport;
 use culprit_mssql::{
     catalog::database_properties::DatabasePropertiesObservation, operations::current::points::CurrentPoint,
@@ -34,14 +36,14 @@ use culprit_evidence::original_projection::state::reports::invalid_receipt;
 
 fn configured_rates(input: OperationalRows<'_>) -> Result<ConfiguredLogRateReport> {
     let source = input.selected(ConfiguredLogRateLimits::SOURCE)?;
-    let native = crate::telemetry::configured_log_rate_read(input.source, source.into_rows(), input.read_complete)
+    let native = ConfiguredLogRateRead::from_rows(input.source, source.into_rows(), input.read_complete)
         .map_err(invalid_receipt)?;
     culprit_mssql::configured_log_rates::explain(&native, input.read_complete).map_err(invalid_receipt)
 }
 
 fn database_properties(input: OperationalRows<'_>, access: EngineAccess) -> Result<DatabasePropertiesReport> {
     let source = input.selected(DatabasePropertiesObservation::SOURCE)?;
-    let native = crate::telemetry::database_properties_read(input.source, source.into_rows(), input.read_complete)
+    let native = DatabasePropertiesRead::from_rows(input.source, source.into_rows(), input.read_complete)
         .map_err(invalid_receipt)?;
     culprit_mssql::catalog::database_properties::explain(&native, access.resolved()).map_err(invalid_receipt)
 }

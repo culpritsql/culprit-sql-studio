@@ -5,6 +5,7 @@ use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::coverage::SourceState;
+use culprit_mssql::resources::log_rates::ConfiguredLogRateRead;
 use culprit_protocol::TelemetryStream;
 
 const FAMILIES: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -28,7 +29,8 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
             _ => None,
         });
         let read =
-            configured_log_rate_read(&source, rows.iter().map(|record| record.operational().unwrap()), true).unwrap();
+            ConfiguredLogRateRead::from_rows(&source, rows.iter().map(|record| record.operational().unwrap()), true)
+                .unwrap();
         assert_eq!(read.observation.as_deref(), point);
         let expected = culprit_mssql::configured_log_rates::explain(&read, true).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
@@ -112,8 +114,8 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
     else {
         panic!("the first shared case retains a native configuration point")
     };
-    let read =
-        configured_log_rate_read(&source, rows.iter().map(|record| record.operational().unwrap()), true).unwrap();
+    let read = ConfiguredLogRateRead::from_rows(&source, rows.iter().map(|record| record.operational().unwrap()), true)
+        .unwrap();
     assert_eq!(read.observation.as_ref(), Some(point));
     let database = source.target.database().unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();

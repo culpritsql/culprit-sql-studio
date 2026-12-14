@@ -8,6 +8,7 @@ use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{finding::FindingCause, locate_error};
 use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
+use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
 use culprit_mssql::dataset::{DatabaseAnalysis, DatasetRules};
 use culprit_mssql::operations::reads::cleanup::RetainedCleanup;
 use culprit_mssql::plan_cache::summary::PlanCacheSummary;
@@ -133,7 +134,7 @@ impl Snapshot {
         let Some(&(position, _)) = points.iter().find(|(_, row)| row.source == DATABASE_PROPERTIES_SOURCE) else {
             return Ok(());
         };
-        let properties = crate::telemetry::database_properties_read(original.source(), rows(), complete)?;
+        let properties = DatabasePropertiesRead::from_rows(original.source(), rows(), complete)?;
         if let Some(days) = properties.retained_integrity_check_days() {
             measured.record(FindingCause::IntegrityCheckAge, position);
             self.posture_or_insert_default()?.last_integrity_check_days = Some(days);
