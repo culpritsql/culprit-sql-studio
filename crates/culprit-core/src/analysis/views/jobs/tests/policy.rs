@@ -11,7 +11,7 @@ fn snapshot() -> Box<crate::SnapshotDraft> {
             .unwrap();
     let read = input();
     let database = read.context.target.database().unwrap().clone();
-    snapshot.server.engine = database.engine.clone();
+    assert_eq!(snapshot.server.engine, database.engine);
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database);
     snapshot
@@ -87,8 +87,18 @@ fn valid_foreign_job_namespaces_are_rejected_without_invalidating_independent_ar
         } else {
             replace_target(&mut snapshot, change);
         }
-        let read = snapshot.jobs_fact().unwrap().unwrap();
+        let read = snapshot
+            .observations
+            .iter()
+            .find(|row| row.source == TIMESCALE_JOBS_SOURCE)
+            .and_then(|row| row.body.engine_fact())
+            .unwrap();
         assert!(read.is_valid_jobs_read(), "{change}: the original source remains individually valid");
+        if change == "outer-engine" {
+            assert!(snapshot.jobs_fact().is_err());
+        } else {
+            assert_eq!(snapshot.jobs_fact().unwrap(), Some(read));
+        }
         let before = serde_json::to_value(read).unwrap();
         assert!(
             explain_snapshot(
@@ -245,11 +255,24 @@ fn live_timescale_coverage_distinguishes_denied_empty_missing_and_foreign_source
     }
 }
 
-#[test]
-fn a_foreign_jobs_fact_cannot_supply_a_live_section_under_the_full_roster() {
+fn mysql_with_foreign_jobs() -> crate::SnapshotDraft {
     let postgres = snapshot();
     let mut mysql = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
-    mysql.set_jobs_fact(postgres.jobs_fact().unwrap().cloned()).unwrap();
+    let before = mysql.observations.clone();
+    assert!(mysql.set_jobs_fact(postgres.jobs_fact().unwrap().cloned()).is_err());
+    assert_eq!(mysql.observations, before);
+
+    // Reproduce a corrupt saved payload without letting a duplicate mask the owner mismatch.
+    mysql.set_jobs_fact(None).unwrap();
+    let row = postgres.observations.iter().find(|row| row.source == TIMESCALE_JOBS_SOURCE).unwrap();
+    mysql.observations.push(row.clone());
+    assert!(mysql.jobs_fact().is_err());
+    mysql
+}
+
+#[test]
+fn a_foreign_jobs_fact_cannot_supply_a_live_section_under_the_full_roster() {
+    let mysql = mysql_with_foreign_jobs();
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&mysql.server.engine).unwrap();
     let error = crate::analysis::analyze_admitted(mysql, &[], &roster, owner).unwrap_err();
@@ -267,9 +290,7 @@ fn unavailable_coverage_cannot_mask_duplicate_or_foreign_jobs_evidence() {
     let access = culprit_model::engine_access::EngineAccess::admitted(owner);
     assert!(explain_snapshot(&duplicate, access, &roster).is_err());
 
-    let postgres = snapshot();
-    let mut mysql = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
-    mysql.set_jobs_fact(postgres.jobs_fact().unwrap().cloned()).unwrap();
+    let mut mysql = mysql_with_foreign_jobs();
     mysql.record_unavailable_evidence(MYSQL_SCHEDULED_EVENTS_SOURCE, culprit_model::message!("view.jobs.invalid"));
     mysql.record_unavailable_evidence(TIMESCALE_JOBS_SOURCE, culprit_model::message!("view.jobs.invalid"));
     let access = culprit_model::engine_access::EngineAccess::admitted(roster.require(&mysql.server.engine).unwrap());

@@ -12,6 +12,7 @@ use culprit_model::{
     waits::WaitClass,
     workload::StatementOrigin,
 };
+use culprit_portable_roster::engine_ids;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::{
     CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding,
@@ -19,9 +20,13 @@ use culprit_protocol::{
 };
 
 pub fn source() -> CollectionDescription {
+    history_source(engine_ids::POSTGRES)
+}
+
+fn history_source(engine: culprit_model::EngineId) -> CollectionDescription {
     let (mut manifest, _) = fixture();
     let CollectionTarget::Database(database) = &mut manifest.source.target else { panic!("database fixture") };
-    database.engine = culprit_portable_roster::engine_ids::POSTGRES;
+    database.engine = engine;
     manifest.source.source = "native-history-fixture".into();
     manifest.source.observation = SourceObservation::QueryHistory(QueryHistoryDescription {
         acquisition_owner: None,
@@ -46,8 +51,22 @@ pub fn source() -> CollectionDescription {
 }
 
 pub fn query_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    query_evidence_for(engine_ids::POSTGRES)
+}
+
+fn query_evidence_for(engine: culprit_model::EngineId) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (sql, plan, engine_version) = if engine == engine_ids::MSSQL {
+        (super::object_definitions::SQL, super::object_definitions::ESTIMATED_PLAN, "16.0.1000.6")
+    } else {
+        assert_eq!(engine, engine_ids::POSTGRES);
+        (
+            "SELECT payload FROM public.orders WHERE customer_id=9264 AND note='fixture-private-literal'",
+            r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#,
+            "18.1",
+        )
+    };
     let roster = culprit_portable_roster::builtin_roster();
-    let mut source = source();
+    let mut source = history_source(engine);
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
     history.dimensions.insert("execution_type".into(), vec!["0".into(), "3".into(), "4".into()]);
     let identity = NativeQueryIdentity {
@@ -69,7 +88,6 @@ pub fn query_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
             definition_id: Some(plan_identity.definition_id(&source).unwrap()),
         }),
     };
-    let sql = "SELECT payload FROM public.orders WHERE customer_id=9264 AND note='fixture-private-literal'";
     let mut records = vec![
         TelemetryRecord::QueryDefinition(QueryDefinition {
             id: identity.definition_id(&source).unwrap(),
@@ -86,11 +104,11 @@ pub fn query_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
             id: plan_identity.definition_id(&source).unwrap(),
             identity: plan_identity,
             query_definition_id: references.query.as_ref().unwrap().definition_id.clone(),
-            engine_version: Some("18.1".into()),
+            engine_version: Some(engine_version.into()),
             native_properties: [("native-plan-generation".into(), "5".into())].into(),
             source_text_bytes: None,
             plan: culprit_core::telemetry::plan_in(
-                r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#,
+                plan,
                 roster.require(&source.target.engine()).unwrap().plan_policy(),
             ),
         }),
@@ -240,7 +258,11 @@ pub fn query_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
 
 /// Same-category fragments retain different outcomes and native routing dimensions; no last/stddev representative.
 pub fn query_wait_fragment_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let (mut source, mut records) = query_evidence();
+    query_wait_fragments_for(engine_ids::POSTGRES)
+}
+
+pub fn query_wait_fragments_for(engine: culprit_model::EngineId) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (mut source, mut records) = query_evidence_for(engine);
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!("native query history") };
     history.waits = Some(wait_semantics(WaitCaptureState::Enabled));
     let mut fragment = records
@@ -262,7 +284,14 @@ pub fn query_wait_fragment_evidence() -> (CollectionDescription, Vec<TelemetryRe
 
 /// Exact endpoint/unknown-mean corpus shared by canonical SDK, local and both warehouse readers.
 pub fn query_runtime_fragment_evidence(missing_mean: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let (source, mut records) = query_evidence();
+    query_runtime_fragments_for(engine_ids::POSTGRES, missing_mean)
+}
+
+pub fn query_runtime_fragments_for(
+    engine: culprit_model::EngineId,
+    missing_mean: bool,
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (source, mut records) = query_evidence_for(engine);
     let first = records
         .iter()
         .find_map(|record| match record {

@@ -38,10 +38,10 @@ pub mod tvp_loops;
 
 const OBSERVED_FROM: &str = "2020-01-01T12:00:00Z";
 const OBSERVED_UNTIL: &str = "2020-01-01T12:00:01Z";
-const SQL: &str = "SELECT value FROM @Rows WHERE value = 9264";
+pub(super) const SQL: &str = "SELECT value FROM @Rows WHERE value = 9264";
 const RETAINED_PLAN: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT value FROM @Rows WHERE value = 9264" QueryHash="0x0123456789ABCDEF" StatementType="SELECT"><QueryPlan><RelOp NodeId="1" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="100"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="10000" ActualExecutions="1" /></RunTimeInformation><TableScan><Object Table="[@Rows]" /></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
 
-const ESTIMATED_PLAN: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT value FROM @Rows WHERE value = 9264" QueryHash="0x0123456789ABCDEF" StatementType="SELECT"><QueryPlan><RelOp NodeId="1" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="100"><TableScan><Object Table="[@Rows]" /></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+pub(super) const ESTIMATED_PLAN: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT value FROM @Rows WHERE value = 9264" QueryHash="0x0123456789ABCDEF" StatementType="SELECT"><QueryPlan><RelOp NodeId="1" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="100"><TableScan><Object Table="[@Rows]" /></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
 
 /// The first case has native module metadata; the second is retained XML without any borrowed module header.
 /// Later cases cover generic formats, changed definition versions and independent native visibility states.

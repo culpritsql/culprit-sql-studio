@@ -30,14 +30,11 @@ use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 const FROM: &str = "2026-11-15T12:00:00.123456Z";
 const UNTIL: &str = "2026-11-15T12:00:01.123456Z";
 fn resolved(report: &Report) -> ResolvedSnapshot<'_> {
-    static ROSTER: std::sync::LazyLock<culprit_model::Roster> =
-        std::sync::LazyLock::new(culprit_portable_roster::builtin_roster);
-    ResolvedSnapshot::open(&report.snapshot, &ROSTER, ROSTER.require(&report.snapshot.server.engine).unwrap()).unwrap()
+    crate::fixture_admission::admit_snapshot(&report.snapshot)
 }
 
 fn publish(output: &mut Value, report: &Report) -> culprit_model::error::Result<()> {
-    let snapshot = resolved(report);
-    let admitted = crate::resolve_report(report, snapshot.roster())?;
+    let admitted = crate::resolve_report(report, crate::fixture_admission::fixture_roster())?;
     ReportSections::retained(&admitted)?.write_json(output, Some(JOB_ENTRY_LIMIT));
     Ok(())
 }
@@ -123,7 +120,7 @@ fn report() -> Box<Report> {
         5432,
         None,
     );
-    report.snapshot.server.engine = database.engine.clone();
+    assert_eq!(report.snapshot.server.engine, database.engine);
     report.snapshot.server.database = database.database.clone();
     report.snapshot.bind_identity(database.clone());
     let mut observations = (0..8).map(state).collect::<Vec<_>>();
@@ -181,7 +178,12 @@ fn report() -> Box<Report> {
         state: SourceState::Collected,
         reason: None,
     });
-    let snapshot = resolved(&report);
+    install_job_history(&mut report);
+    report
+}
+
+fn install_job_history(report: &mut Report) {
+    let snapshot = resolved(report);
     let history = culprit_core::analysis::jobs::explain_snapshot(
         snapshot.wire(),
         culprit_model::engine_access::EngineAccess::admitted(snapshot.engine()),
@@ -189,7 +191,6 @@ fn report() -> Box<Report> {
     )
     .unwrap();
     set_section!(report, Shared::JobHistory, history.map(Box::new));
-    report
 }
 #[test]
 fn jobs_recompute_raw_points_keep_full_counts_and_bound_presentation_without_physical_context() {
@@ -303,7 +304,19 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
         identity.engine = report.snapshot.server.engine.clone();
         identity.database.clone_from(&report.snapshot.server.database);
         report.rebind_section_provenance();
-        assert!(report.snapshot.jobs_fact().unwrap().unwrap().is_valid_jobs_read());
+        let raw = report
+            .snapshot
+            .observations
+            .iter()
+            .find(|row| row.source == TIMESCALE_JOBS_SOURCE)
+            .and_then(|row| row.body.engine_fact())
+            .unwrap();
+        assert!(raw.is_valid_jobs_read());
+        if changed == "engine" {
+            assert!(report.snapshot.jobs_fact().is_err());
+        } else {
+            assert_eq!(report.snapshot.jobs_fact().unwrap(), Some(raw));
+        }
         assert!(report.sections.job_history().is_some(), "a stale cached view must not admit foreign facts");
         let mut output = json!({});
         let refusal = publish(&mut output, &report).unwrap_err();
@@ -352,8 +365,11 @@ fn source_only_failure_remains_explicit_and_a_stale_cached_view_cannot_resurrect
 
 #[test]
 fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current_definitions() {
-    let mut report = report();
-    report.snapshot.server.engine = culprit_portable_roster::engine_ids::MSSQL;
+    let mut report: Box<Report> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/mssql-demo.report.json"
+    )))
+    .unwrap();
     report.snapshot.identity = None;
     report.rebind_section_provenance();
     let member = SharedResourceIdentity {
@@ -475,6 +491,7 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
             read_complete: true,
         })))
         .unwrap();
+    install_job_history(&mut report);
     report.edit_fixture(
         |s| match s {
             culprit_core::ReportSection::Shared { detail: culprit_core::SharedDetail::JobHistory(value), .. } => {

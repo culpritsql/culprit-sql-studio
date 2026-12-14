@@ -22,7 +22,7 @@ const WAITED: &str = key!("check.network_wait.metric.recorded");
 const ROWS: &str = key!("check.network_wait.metric.rows");
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(
+    CheckDecl::new(
         CheckId::parse("network-wait").expect("declared check ID"),
         Category::Queries,
         &[Requirement::Query(QueryMeasure::Waits(culprit_model::waits::WaitClass::Network))],
@@ -30,8 +30,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             title: culprit_model::t!("check.network_wait.info.title"),
             description: culprit_model::t!("check.network_wait.info.description"),
         },
-    );
-    declaration
+    )
 });
 
 pub struct NetworkWaitDiagnosis;

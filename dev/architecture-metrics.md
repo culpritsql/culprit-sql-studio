@@ -15,7 +15,7 @@ The source inventory uses the boundary checker's engine and product spellings. I
 
 Each production Rust package outside the engine directories also reports `code_lines`. The count includes nonblank lines of reachable Rust syntax after removing comments, documentation attributes, test-only code and literal contents. A multiline SQL string can match an engine name in the inventory without counting its SQL text as Rust. A line with a declaration or delimiter still counts. This is a source measure before macro expansion. It uses the same module selection across revisions.
 
-Use `--include-paths` to include `code_lines_by_path` for each package. To examine Core, read `outside_engine_directories.production.culprit-core.code_lines` in the JSON report. Compare that number with the previous revision measured by the same command. Check the owner of the changed operation before assessing the architectural impact of a reduction.
+Use `--include-paths` to include `code_lines_by_path` for each package. To examine Core, read `outside_engine_directories.production.culprit-core.code_lines` in the JSON report. Compare that number with the previous revision measured by the same command. Use the count to locate code to review. Acceptance depends on the [ownership of each decision](../docs/ARCHITECTURE.md#reviewing-a-change-that-crosses-engines), the dependencies in the shared packages and the scope of a real change. Keep necessary typed bindings in their composition root.
 
 If the experiment commits are available locally, record the files changed against each first parent.
 

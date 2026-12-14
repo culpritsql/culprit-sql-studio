@@ -190,9 +190,10 @@ mod tests {
         assert_eq!(report.sections.group_replication().unwrap()[0].sources[0].state, SourceState::Unavailable);
 
         let narrow = culprit_portable_roster::builtin_subset(&[POSTGRES]).unwrap();
-        let error = crate::ResolvedSnapshot::resolve(&snapshot, &narrow).err().unwrap();
-        let excluded = narrow.require(&MYSQL).unwrap_err();
-        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(excluded).unwrap());
+        assert_eq!(
+            crate::ResolvedSnapshot::resolve(&snapshot, &narrow).err(),
+            Some(narrow.resolve(&MYSQL).unwrap_err())
+        );
 
         let mut foreign = crate::analysis::waits::snapshot_with(POSTGRES);
         attach(&mut foreign);

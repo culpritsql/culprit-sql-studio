@@ -1142,6 +1142,12 @@ checks the source on live input, borrowed drafts and reopened data. Every nested
 match that engine, even when the roster knows both engines. For example, a SQL Server plan cache
 cannot be used as evidence in a PostgreSQL snapshot.
 
+[Draft accessors](../crates/culprit-core/src/facts/singleton.rs) check a native read's owner,
+envelope and uniqueness before lending it. A typed replacement or clear for the wrong engine
+returns an error and leaves the original intact. A historical read selected for a scan keeps its
+own time bounds and database identity. It still needs the engine admitted for that scan. A
+server-wide reading also retains its native measurement scope.
+
 An attached plan can come from a different parser. Its portable tree, wire record and native
 attachment each establish a separate owner scope. The traversal checks the plan's children under
 that owner and restores the snapshot's scope before visiting the next field. Both owners must be
@@ -1327,6 +1333,11 @@ decides typed cases from the evidence, determines the verdict, then words each f
 `culprit_checks::analyze`. It can register an external Check Kit check through the same entry point.
 
 Engine knowledge declares which sources and fields a section may publish. Check Kit applies that declaration to live or retained observations. The resulting `GenericSection` or `JobsSection<JobEntryRow>` carries its source status, limitations and qualified rows. CLI and MCP share Model’s public section projection, which withholds the original database address. Desktop Health reads the same typed sections and renders each source’s coverage alongside the observations.
+
+All 73 built-in checks register one typed set of requirements. For example, a scan without settings
+cannot establish that configuration is healthy. Native callbacks supply the observations which the
+declaration needs. The shared evaluator applies the same requirements during detection and when a
+saved scan is assessed again.
 
 The shared evidence evaluator checks sources and measurements. An unavailable mandatory source
 blocks a complete assessment regardless of requirement order. Partial evidence may support a
@@ -1639,13 +1650,28 @@ and [measurement commands](../dev/architecture-metrics.md).
 | Measurement | Result on the merged tree |
 |---|---|
 | Engine names | The same production walk found zero occurrences in CLI, MCP, desktop, Archive Web and Plans. It counted 8,702 in 627 Core files, 1,467 in 122 Workspace files and 13 in two Model files. This inventory includes catalog keys and names used in registration. A match needs an ownership review before it can establish a misplaced decision. |
-| Core size | 94,547 nonblank production code lines in 939 reachable files after excluding tests, comments, documentation and literal contents. The design calls for a thin composition layer of about 10,000 lines. Substantial work remains in telemetry, report views, analysis and retained synthesis. |
+| Core size | 94,547 nonblank production code lines in 939 reachable files after excluding tests, comments, documentation and literal contents. This historical count includes engine bindings and shared policy. The ownership review below distinguishes their responsibilities. |
 | One-line SQLite edit | The unchanged check reused all 403 compiler artifacts. The metadata timeout edit rebuilt seven packages in the ordinary development profile. SQLite Knowledge, its provider, Core, Workspace, CLI, MCP and Archive Web rebuilt. The five other providers, Cloud and Query Log stayed fresh. The experiment restored the source immediately. |
 
-The most useful next measure is whether an engine change stays local. Review the typed inputs at each
-remaining boundary before moving a rule. The owner should make the decision once, and the consumer
-should receive the evidence or wording it needs. Keep native interpretation with the engine, shared
-evidence rules with Evidence, and assembly of the selected implementations in Core.
+### Reviewing a change that crosses engines
+
+Trace one field from acquisition to a saved report and back. The [provider review](../REVIEW.md)
+lists the questions to ask. These examples show what stays shared and where to make a change.
+
+| Change | Owner and verification |
+|---|---|
+| An engine exposes a new measurement | Its provider reads it. Knowledge validates identity, scope, units, coverage and reset. Check a complete read, a partial read and a read carrying another source's identity. Replay must preserve each outcome. |
+| A reader is cancelled or expires | [Read](../crates/culprit-read/src/snapshot.rs) owns the page lifecycle. The engine supplies the native operation and the binding to its result. Check cancellation while waiting and at the final page. |
+| A report needs a different row order | [Evidence](../crates/culprit-evidence/src/original_projection/state.rs) authenticates the stream and original ordinals before any grouping or display limit. The report owner orders the admitted rows. Two originals claiming one position must fail. |
+| A diagnostic signal ends | The engine interprets recovery evidence. [Protocol](../crates/culprit-protocol/src/diagnostic_revision/history.rs) owns the episode history and checks the transition. A replay must require the same observations and capture clocks as a live update. |
+| A new owner joins the roster | Core binds the native types to the roster. Workspace selects providers and adapters. Use the external engine harness and inspect the files and packages affected by a small edit. |
+
+The [boundary checker](../dev/check-boundaries.py) follows normal and build dependencies from
+18 shared packages, including optional and target-specific paths. These packages must stay free of
+Core, the concrete roster, engine codecs, Knowledge and providers. The browser intentionally includes
+all six portable engines. The composition roots can name their implementations. When a binding
+starts interpreting a counter or deciding which evidence is sufficient, move that rule to its owner
+and verify all consumers through the same declaration.
 
 ## Why this shape
 
