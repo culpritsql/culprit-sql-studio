@@ -172,6 +172,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
                 continue;
             }
             let queries = queries.collect();
+            let finding_id = finding_link(&g.schema, &g.table);
             let db_time_share = self.workload.and_then(|w| query_impact(w, &g.queries)).map(|impact| impact.share);
             let table_rows = self.table_rows(&g.schema, &g.table);
             let (writes_per_day, write_cost) = self.writes(&g.schema, &g.table);
@@ -211,7 +212,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
                 table_rows,
                 writes_per_day,
                 write_cost,
-                finding_id: finding_link(&g.plan_table),
+                finding_id,
             });
         }
     }
