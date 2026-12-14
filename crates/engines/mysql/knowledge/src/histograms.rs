@@ -100,7 +100,7 @@ pub fn histogram_steps(base: &SnapshotBase, query: &str, plan: &PortablePlan) ->
         .collect()
 }
 
-pub fn declaration() -> CheckDecl {
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
         CheckDecl::new(CheckId::parse("missing-histogram").expect("declared check ID"), Category::Maintenance);
     declaration.refine_role = Some(FindingRole::MissingHistogram);
@@ -108,9 +108,7 @@ pub fn declaration() -> CheckDecl {
     declaration.applicability = Applicability::Engines(ENGINES);
     declaration.requires = &[Requirement::Observed(|scan| scan.base().fields().histograms.is_some())];
     declaration
-}
-
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(declaration);
+});
 
 pub struct HistogramDiagnosis {
     queries: Contributed<Vec<HistogramQuery>>,

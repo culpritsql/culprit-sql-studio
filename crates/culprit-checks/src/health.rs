@@ -162,13 +162,14 @@ mod tests {
     use super::{apply_grade, graded_check};
     use culprit_check_kit::SignalGradeKind;
     use culprit_model::resources::{Signal, SignalStatus, SignalUnit};
-    use culprit_model::{CheckId, Severity, SignalScope, t};
+    use culprit_model::{Severity, SignalScope, t};
 
     #[test]
     fn declared_signal_key_governs_current_grade_and_zero_queue() {
-        let decl = crate::worker_pressure::declaration(CheckId::parse("worker-pressure").unwrap());
+        let decl: &culprit_check_kit::CheckDecl = &crate::worker_pressure::DECLARATION;
+        assert_eq!(decl.id, "worker-pressure");
         let key = decl.graded_signal.as_ref().expect("declared graded signal").key.as_str();
-        let declarations = [&decl];
+        let declarations = [decl];
         let mut signal = Signal::new(key, "test", 4.0, SignalUnit::Count, SignalScope::Now);
         signal.measurement_scope = Some(culprit_model::MeasurementScope::Database);
         assert_eq!(graded_check(&signal.key, declarations), Some((&declarations[0].id, SignalGradeKind::Queue)));

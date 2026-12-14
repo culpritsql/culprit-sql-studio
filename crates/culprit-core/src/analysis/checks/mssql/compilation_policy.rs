@@ -4,25 +4,17 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, ResolvedSnapshot, source_id};
 use culprit_check_kit::Scan;
-use culprit_model::{
-    finding::{Category, CheckInfo},
-    key, t,
-};
+use culprit_model::{finding::CheckInfo, key, t};
 use culprit_mssql::pressure_checks::{
-    compilation_policy::{CompilationPolicyDiagnosis, ID},
-    compilation_queue::CompilationQueueDiagnosis,
-    compilations,
+    compilation_policy::CompilationPolicyDiagnosis, compilation_queue::CompilationQueueDiagnosis, compilations,
 };
 
 pub fn compilation_policy_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    engines.restrict(CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.compilation_policy.info.title"),
-        category: Category::Queries,
-        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
-        requires: vec![],
-        description: t!("check.compilation_policy.info.description"),
-    })
+    culprit_mssql::pressure_checks::compilation_policy::DECLARATION.info(
+        engines.roster().engines(),
+        t!("check.compilation_policy.info.title"),
+        t!("check.compilation_policy.info.description"),
+    )
 }
 
 check!(

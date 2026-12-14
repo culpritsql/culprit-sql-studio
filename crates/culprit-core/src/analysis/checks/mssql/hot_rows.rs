@@ -1,10 +1,7 @@
 //! Qualify index counter deltas and statement links for the SQL Server owner.
 
 use crate::analysis::checks::context::CheckContext;
-use culprit_model::{
-    finding::{Category, CheckInfo},
-    t,
-};
+use culprit_model::{finding::CheckInfo, t};
 
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, SnapshotDraft as Snapshot};
@@ -12,17 +9,12 @@ use culprit_check_kit::Contributed;
 use culprit_mssql::catalog::index_operations::contention::{history::IndexPopulation, workload::IndexWorkload};
 use culprit_mssql::hot_rows::{ContentionRead, HotRowsDiagnosis};
 
-const ID: &str = "hot-rows";
-
 pub fn hot_rows_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    engines.restrict(CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.hot_rows.info.title"),
-        category: Category::Indexes,
-        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
-        requires: vec![],
-        description: t!("check.hot_rows.info.description"),
-    })
+    culprit_mssql::hot_rows::DECLARATION.info(
+        engines.roster().engines(),
+        t!("check.hot_rows.info.title"),
+        t!("check.hot_rows.info.description"),
+    )
 }
 
 check!(

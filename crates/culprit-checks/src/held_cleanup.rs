@@ -17,14 +17,16 @@ use culprit_model::resources::{
 use culprit_model::{
     CheckId, CleanupEvidence, Engine, EngineRefusal, Fix, MetricKey, Result, ServerInfo, Severity, Unit, format, key, t,
 };
+use std::sync::LazyLock;
 
 const OLDEST_TRANSACTION: &str = "oldest-transaction";
 const OPEN: &str = key!("check.held_cleanup.metric.open");
 const VERSIONS: &str = key!("check.held_cleanup.metric.version_store");
 const BEHIND: &str = key!("check.held_cleanup.metric.behind");
 
-pub fn declaration(id: CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Maintenance);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("held-cleanup").expect("declared check ID"), Category::Maintenance);
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
     // A selected holder does not establish that the holder population was fully measured.
     declaration.requires = &[Requirement::Observed(|_| false)];
@@ -34,7 +36,7 @@ pub fn declaration(id: CheckId) -> CheckDecl {
         Some(GradedSignal { key: MetricKey::parse(OLDEST_TRANSACTION).expect("a valid signal key") });
     declaration.signal_grade_kind = SignalGradeKind::CleanupHolder;
     declaration
-}
+});
 
 /// Transaction distance that raises a replication slot's cleanup finding to High.
 const SLOT_FAR_BEHIND: f64 = 100_000_000.0;
@@ -85,25 +87,20 @@ enum Holding {
 }
 
 pub struct HeldCleanupDiagnosis {
-    declaration: &'static CheckDecl,
     evidence: Contributed<Vec<RetainedCleanup>>,
     words: Option<CleanupWords>,
 }
 
 impl HeldCleanupDiagnosis {
-    pub fn bind(
-        declaration: &'static CheckDecl,
-        evidence: Contributed<Vec<RetainedCleanup>>,
-        words: Option<CleanupWords>,
-    ) -> Self {
-        Self { declaration, evidence, words }
+    pub fn bind(evidence: Contributed<Vec<RetainedCleanup>>, words: Option<CleanupWords>) -> Self {
+        Self { evidence, words }
     }
 }
 
 impl Diagnosis for HeldCleanupDiagnosis {
     type Case<'s> = HeldCleanup;
     fn declaration(&self) -> &CheckDecl {
-        self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

@@ -59,16 +59,14 @@ pub(crate) struct GrantWords {
     pub verify: Message,
 }
 
-pub fn declaration() -> CheckDecl {
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(CheckId::parse("memory-grant").expect("declared check ID"), Category::Queries);
     declaration.applicability = Applicability::Engines(&OWNERS);
     declaration.requires = &[Requirement::Observed(|_| false)];
     declaration
-}
+});
 
 static OWNERS: [culprit_model::EngineId; 1] = [crate::ID];
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(declaration);
-
 pub struct MemoryGrantDiagnosis<'a>(Contributed<Vec<RetainedEntry<'a>>>);
 
 impl<'a> MemoryGrantDiagnosis<'a> {

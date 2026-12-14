@@ -3,37 +3,22 @@
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::Check as _;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_model::{
-    CheckId,
-    finding::{Category, CheckInfo},
-    t,
-};
-
-pub(crate) use culprit_mssql::last_actual_plans::LastActualPlans as PortableLastActualPlans;
+use culprit_model::{finding::CheckInfo, t};
+use culprit_mssql::last_actual_plans::LastActualPlans;
 
 pub(crate) const CHECKS: &[crate::analysis::checks::BuiltinCheck] = &[&LastActualPlansCheck];
 
 pub fn last_actual_plans_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    let declaration = PortableLastActualPlans.declaration();
-    CheckInfo {
-        id: CheckId::parse("last-actual-plans").expect("declared check ID"),
-        category: Category::Configuration,
-        engines: engines
-            .roster()
-            .engines()
-            .filter(|owner| declaration.applies(*owner))
-            .map(|owner| owner.id())
-            .collect(),
-        requires: vec![],
-        title: t!("check.last_actual_plans.info.title"),
-        description: t!("check.last_actual_plans.info.description"),
-    }
+    culprit_mssql::last_actual_plans::DECLARATION.info(
+        engines.roster().engines(),
+        t!("check.last_actual_plans.info.title"),
+        t!("check.last_actual_plans.info.description"),
+    )
 }
 
 check!(LastActualPlansCheck: last_actual_plans_info, kit = run, evidence = &[Evidence::Settings, Evidence::Query(QueryMeasure::Work)]);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&PortableLastActualPlans)
+    context.evaluate(&LastActualPlans)
 }
