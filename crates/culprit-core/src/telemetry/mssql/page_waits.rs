@@ -1,12 +1,11 @@
 //! Bind the native page evidence to the exact host capture.
 use super::{CollectionDescription, SnapshotDataset};
+use crate::telemetry::ActivityObservation;
 use crate::telemetry::NativeDataset;
-use crate::telemetry::{ActivityFrameEvidence, ActivityObservation};
 use culprit_model::ObservationBounds;
 #[cfg(test)]
 use culprit_model::wait_resources::WaitResourceKind;
-use culprit_mssql::page_wait_blocking::OriginalFrame;
-use culprit_mssql::request_work::page_waits::focus::{PageActivityFrame, PageCapture};
+use culprit_mssql::request_work::page_waits::focus::PageCapture;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
@@ -41,23 +40,6 @@ impl PageCapture<ActivityObservation> for CollectionDescription {
 
     fn observed_role(&self) -> culprit_model::Result<Option<bool>> {
         self.snapshot_read_context().map(|context| context.database_writable)
-    }
-}
-
-impl PageActivityFrame<ActivityObservation> for ActivityFrameEvidence<'_> {
-    fn activity_source(&self) -> &impl culprit_protocol::activity::ActivityFocusSource {
-        self.source()
-    }
-
-    fn page_activity(&self) -> OriginalFrame<'_, ActivityObservation> {
-        OriginalFrame {
-            source: &self.source().source,
-            native: self.native(),
-            context: self.context(),
-            index: self.index(),
-            references: self.references(),
-            read_complete: self.read_complete(),
-        }
     }
 }
 

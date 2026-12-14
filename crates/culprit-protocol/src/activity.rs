@@ -32,6 +32,8 @@ pub use focus::{
     ActivityFocusSource, ActivityRequestFocus, ActivityWaitFocus, OriginalActivity, RequestPoint, RequestSession,
     SnapshotSelectionFocus,
 };
+mod frame;
+pub use frame::{ActivityFrameEvidence, ActivityFrameRow, ActivityFrameSource};
 mod index;
 pub use index::{ActivityFrameEntry, ActivityFrameParticipant, ActivityIndex};
 pub mod selection;
