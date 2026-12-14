@@ -8,10 +8,13 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, DiagnosticLifecycle,
-    MAX_DIAGNOSTIC_EPISODES, OutboxCaptureState, collector_fleet::DiagnosticAttemptReceipt,
+    MAX_DIAGNOSTIC_EPISODES, OutboxCaptureState, collector_diagnostics::CheckedTransition,
+    diagnostic_revision::RevisionEvidence,
 };
 mod originals;
+use culprit_protocol::DiagnosticEvidenceRef;
 use originals::CommitOriginals;
+use std::collections::HashSet;
 
 // A revision retains the raw roster both as report references and as its immutable input inventory.
 const DIAGNOSTIC_PAGE_BYTES: u32 = 512 * 1024;
@@ -54,34 +57,18 @@ pub(super) fn diagnostic_request(
     })
 }
 
-fn diagnostic_attempts(update: &DiagnosticUpdate) -> impl Iterator<Item = &DiagnosticAttemptReceipt> {
-    update.revisions.iter().filter_map(|revision| revision.investigation.as_ref()?.attempt.as_ref())
-}
-
+/// Saved-route authority is the intersection of the input and every retained original.
+/// The checkpoint and terminal history can reference captures absent from the changed rows.
 fn diagnostic_originals<'a>(
-    input: &'a DiagnosticInput,
     update: &'a DiagnosticUpdate,
-) -> impl Iterator<Item = String> + 'a {
-    let episodes = update
-        .checkpoint
-        .episodes
-        .iter()
-        .chain(&update.historical_episodes)
-        .chain(update.revisions.iter().map(|revision| &revision.episode));
-    let recoveries = episodes
-        .clone()
-        .filter_map(|episode| episode.recovery.as_ref())
-        .map(|recovery| recovery.capture().capture.observation_id.clone());
-    let investigations = diagnostic_attempts(update)
-        .filter(|attempt| attempt.manifest_sha256.is_some())
-        .map(|attempt| attempt.capture.observation_id.clone());
-    let references = episodes
-        .flat_map(super::journal::episode_references)
-        .chain(update.revisions.iter().flat_map(|revision| &revision.inputs));
-    std::iter::once(input.parent.capture.observation_id.clone())
-        .chain(recoveries)
-        .chain(investigations)
-        .chain(references.map(|reference| reference.capture_ref().capture.observation_id))
+    transition: &CheckedTransition<'a, DiagnosticEpisode>,
+) -> Result<BTreeSet<String>> {
+    let mut ids = BTreeSet::from([update.checkpoint.input.capture.observation_id.as_str()]);
+    ids.extend(transition.capture_ids());
+    for episode in update.checkpoint.episodes.iter().chain(&update.historical_episodes) {
+        ids.extend(RevisionEvidence::episode_links(episode)?.into_iter().map(|link| link.observation_id()));
+    }
+    Ok(ids.into_iter().map(str::to_owned).collect())
 }
 
 impl Files {
@@ -121,14 +108,20 @@ impl Files {
         } else {
             None
         };
-        self.validate_diagnostic_update(&input, &update)?;
+        let originals = self.validate_diagnostic_update(&input, &update)?;
         let controller_target = input.controller_target()?.clone();
         let request = diagnostic_request(&input, &update, &controller_target)?;
         let parts = checkpoint_parts(&update.checkpoint, &request.budget)?;
         let binding = self
-            .inherited_binding(diagnostic_originals(&input, &update))?
+            .inherited_binding(originals)?
             // An allocation-only attempt is useful in trusted history but cannot convey saved-route authority.
-            .filter(|_| diagnostic_attempts(&update).all(|attempt| attempt.manifest_sha256.is_some()));
+            .filter(|_| {
+                update
+                    .revisions
+                    .iter()
+                    .filter_map(|revision| revision.investigation.as_ref()?.attempt.as_ref())
+                    .all(|attempt| attempt.manifest_sha256.is_some())
+            });
         let source = CollectionDescription {
             partition: culprit_protocol::SourcePartition::Target,
             target: controller_target,
@@ -199,7 +192,11 @@ impl Files {
         Ok(identity)
     }
 
-    fn validate_diagnostic_update(&mut self, input: &DiagnosticInput, update: &DiagnosticUpdate) -> Result<()> {
+    fn validate_diagnostic_update(
+        &mut self,
+        input: &DiagnosticInput,
+        update: &DiagnosticUpdate,
+    ) -> Result<BTreeSet<String>> {
         let mut originals = CommitOriginals::new(
             self.diagnostic_input(&input.parent.capture.observation_id, input.controller_version)?,
         )?;
@@ -220,10 +217,12 @@ impl Files {
         })?;
         // A later investigation advances one episode from an acknowledged baseline. Closed siblings from that
         // same baseline still authenticate its input, but only the episodes being revised belong to this commit.
+        let revised = acknowledged
+            .then(|| update.revisions.iter().map(|revision| revision.episode.id.as_str()).collect::<BTreeSet<_>>());
         let expected_history = input
             .historical_episodes
             .iter()
-            .filter(|prior| !acknowledged || update.revisions.iter().any(|revision| revision.episode.id == prior.id));
+            .filter(|prior| revised.as_ref().is_none_or(|ids| ids.contains(prior.id.as_str())));
         if !update.historical_episodes.iter().eq(expected_history) {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
@@ -235,30 +234,19 @@ impl Files {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         if !valid_digest(&update.step_id)
-            || !update.checkpoint.is_valid()
             || update.checkpoint.input != input.parent
             || update.checkpoint.target != *current.controller_target()?
             || update.checkpoint.controller_version != input.controller_version
-            || update.revisions.len() > MAX_DIAGNOSTIC_EPISODES
-            || encode(update)?.len() > 2 * MAX_CHECKPOINT_BYTES
+            || culprit_model::serialization::json_size(update, 2 * MAX_CHECKPOINT_BYTES).is_err()
         {
             return Err(locate_error!(integrity()));
         }
-        super::journal::validate_transition(current.checkpoint.as_ref(), update)?;
+        let transition = super::journal::validate_transition(current.checkpoint.as_ref(), update)?;
         let intent = current.investigation_intent()?;
         if let Some(intent) = intent {
             self.verify_investigation_intent(intent)?;
         }
-        let mut known: BTreeSet<String> = current.rows.iter().map(|row| row.reference.key()).collect::<Result<_>>()?;
-        // `current` was reconstructed by the Files owner and compared with the supplied input above.
-        // Reconciled terminal priors have the same authenticated reference standing as checkpoint priors.
-        for previous in
-            current.checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes).chain(&current.historical_episodes)
-        {
-            for reference in super::journal::episode_references(previous) {
-                known.insert(reference.key()?);
-            }
-        }
+        let current_rows = current.rows.iter().map(|row| &row.reference).collect::<HashSet<_>>();
         let paired_original =
             if let Some(activity) = current.source.page_wait_targets().and_then(|capture| capture.original_activity) {
                 Some(self.verified_page_task_activity(activity)?.0)
@@ -286,47 +274,14 @@ impl Files {
             if revision.previous_revision.is_none() {
                 validate_new_episode(&current, &revision.episode, original_frame.as_ref(), original_source.as_ref())?;
             }
-            if !revision.is_valid()
-                || revision.controller_version != input.controller_version
-                || revision.analyzed_at != update.analyzed_at
-                || revision.episode.scope.target.telemetry_id()? != current.controller_target()?.telemetry_id()?
-                || intent.is_some_and(|intent| !intent.permits_result_episode(&revision.episode))
-            {
+            if intent.is_some_and(|intent| !intent.permits_result_episode(&revision.episode)) {
                 return Err(locate_error!(integrity()));
             }
-            if let Some(intent) = intent
-                && let Some(owner) = &intent.shared_owner
-                && (!revision.inputs.contains(intent.focus.parent()) || !revision.inputs.contains(owner))
-            {
-                return Err(locate_error!(integrity()));
-            }
-            for reference in &revision.inputs {
-                if !known.contains(&reference.key()?) {
-                    let (source, row) = originals.reference(self, reference)?;
-                    let shared_intent = revision.investigation.as_ref().map(|event| event.intent.as_ref()).or(intent);
-                    let shared_owner = shared_intent.is_some_and(|intent| {
-                        intent.matches_episode(&revision.episode)
-                            && intent.shared_owner.as_deref() == Some(reference)
-                            && intent.matches_shared_owner(source, row)
-                    });
-                    if source.target.telemetry_id()? != revision.episode.scope.target.telemetry_id()? && !shared_owner {
-                        return Err(locate_error!(integrity()));
-                    }
-                    known.insert(reference.key()?);
-                }
-            }
-            for reference in
-                [&revision.episode.first, &revision.episode.latest].into_iter().chain(revision.episode.peak.iter())
-            {
-                if !known.contains(&reference.key()?) {
-                    return Err(locate_error!(integrity()));
-                }
-            }
+            let prior = transition.previous(&revision.episode.id);
+            self.validate_revision_inputs(&mut originals, &current_rows, prior, revision, intent)?;
             if let Some(report) = &revision.episode.report {
-                let previous_report = current
-                    .checkpoint
-                    .as_ref()
-                    .and_then(|checkpoint| checkpoint.episodes.iter().find(|episode| episode.id == revision.episode.id))
+                let previous_report = prior
+                    .filter(|episode| episode.retained_in_checkpoint())
                     .and_then(|episode| episode.report.as_ref());
                 if previous_report != Some(report) {
                     let report_input =
@@ -368,7 +323,6 @@ impl Files {
                     }
                 }
             }
-            let prior = current.previous_episode(&revision.episode.id);
             self.validate_source_read_revision(prior, revision, source_read_result.as_ref(), &current)?;
             if revision.episode.lifecycle == DiagnosticLifecycle::Resolved
                 && prior.is_none_or(|episode| episode.lifecycle != DiagnosticLifecycle::Resolved)
@@ -401,6 +355,51 @@ impl Files {
                         return Err(locate_error!(integrity()));
                     }
                 }
+            }
+        }
+        diagnostic_originals(update, &transition)
+    }
+
+    /// Reuse a receipt only for the episode whose predecessor authenticated it. A sibling
+    /// on the same checkpoint can have a different authorized shared execution owner.
+    fn validate_revision_inputs(
+        &mut self,
+        originals: &mut CommitOriginals,
+        current: &HashSet<&DiagnosticEvidenceRef>,
+        prior: Option<&DiagnosticEpisode>,
+        revision: &DiagnosticRevision,
+        intent: Option<&DiagnosticInvestigationIntent>,
+    ) -> Result<()> {
+        if let Some(intent) = intent
+            && let Some(owner) = &intent.shared_owner
+            && (!revision.inputs.contains(intent.focus.parent()) || !revision.inputs.contains(owner))
+        {
+            return Err(locate_error!(integrity()));
+        }
+        let mut known = HashSet::new();
+        if let Some(previous) = prior {
+            known.extend(RevisionEvidence::episode_links(previous)?.into_iter().filter_map(|link| link.record()));
+        }
+        let shared_intent = revision.investigation.as_ref().map(|event| event.intent.as_ref()).or(intent);
+        for reference in &revision.inputs {
+            if current.contains(reference) || known.contains(reference) {
+                continue;
+            }
+            let (source, row) = originals.reference(self, reference)?;
+            let shared_owner = shared_intent.is_some_and(|intent| {
+                intent.matches_episode(&revision.episode)
+                    && intent.shared_owner.as_deref() == Some(reference)
+                    && intent.matches_shared_owner(source, row)
+            });
+            if source.target.telemetry_id()? != revision.episode.scope.target.telemetry_id()? && !shared_owner {
+                return Err(locate_error!(integrity()));
+            }
+            known.insert(reference);
+        }
+        let episode = &revision.episode;
+        for reference in [&episode.first, &episode.latest].into_iter().chain(episode.peak.iter()) {
+            if !current.contains(reference) && !known.contains(reference) {
+                return Err(locate_error!(integrity()));
             }
         }
         Ok(())

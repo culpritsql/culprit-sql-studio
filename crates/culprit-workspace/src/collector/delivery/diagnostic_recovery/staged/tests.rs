@@ -245,7 +245,7 @@ fn shared_recovery_requires_its_episode_and_cross_target_references_require_ever
     );
 
     let reference = intent.focus.parent().key().unwrap();
-    let episodes = BTreeSet::from([episode.id.clone(), other.id.clone()]);
+    let episodes = BTreeSet::from([episode.id.as_str(), other.id.as_str()]);
     let mut authorized = BTreeMap::from([(episode.id.clone(), BTreeSet::from([reference.clone()]))]);
     let remote = &fixture.owner_source.target;
     let target = &fixture.investigation.baseline_source.target;
@@ -254,7 +254,7 @@ fn shared_recovery_requires_its_episode_and_cross_target_references_require_ever
         validate_reference_target(remote, target, &episodes, &authorized, &reference).unwrap_err(),
         "delivery.staged_diagnostics.reference_target_authorized",
     );
-    authorized.insert(other.into_history().id, BTreeSet::from([reference.clone()]));
+    authorized.insert(other.id.clone(), BTreeSet::from([reference.clone()]));
     assert!(validate_reference_target(remote, target, &episodes, &authorized, &reference).is_ok());
 }
 

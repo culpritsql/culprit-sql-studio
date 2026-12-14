@@ -39,15 +39,22 @@ fn one_ancestry_walk_preserves_original_positions_and_independent_first_latest_p
     assert!(selected(DiagnosticAncestryRole::Input, &result));
     assert_eq!(result.row_ordinal, 17, "the walk does not reindex original stream positions");
 }
-#[test]
-fn qualified_recovery_names_its_empty_capture_without_manufacturing_a_representative_row() {
+fn closed_revision() -> crate::telemetry::DiagnosticRevision {
     let mut row = revision();
+    row.controller_version = crate::telemetry::DIAGNOSTIC_CONTROLLER_VERSION;
     let empty = reference("qualified-empty-original").capture_ref();
     row.episode.lifecycle = DiagnosticLifecycle::Resolved;
     row.episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     row.episode.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
-    row.episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: empty.clone() });
+    row.episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: empty });
     row.id = row.expected_id().unwrap();
+    row
+}
+
+#[test]
+fn qualified_recovery_names_its_empty_capture_without_manufacturing_a_representative_row() {
+    let mut row = closed_revision();
+    let empty = reference("qualified-empty-original").capture_ref();
     assert!(row.is_valid());
     let links = row.referenced_evidence().unwrap();
     assert!(links.iter().any(|link| link.role == DiagnosticAncestryRole::Recovery
@@ -65,4 +72,73 @@ fn qualified_recovery_names_its_empty_capture_without_manufacturing_a_representa
 
     row.id = digest(b"tampered revision body");
     assert!(row.referenced_evidence().is_err());
+}
+
+#[test]
+fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_episode() {
+    use crate::telemetry::DiagnosticRevision;
+    use crate::{collector_diagnostics::DiagnosticUpdate, telemetry::DiagnosticCheckpoint};
+    use culprit_protocol::{collector_diagnostics::UpdateViolation, diagnostic_revision::TransitionViolation};
+    let prior = super::episode();
+    let row =
+        DiagnosticRevision::between(Some(&prior), closed_revision().episode, "2026-11-14T08:01:00Z").unwrap().unwrap();
+    let previous = DiagnosticCheckpoint {
+        controller_version: row.controller_version,
+        target: prior.scope.target.clone(),
+        input: prior.latest.capture_ref(),
+        episodes: vec![prior],
+    };
+    assert!(!row.episode.retained_in_checkpoint());
+    let update = DiagnosticUpdate {
+        step_id: digest(b"episode transition"),
+        analyzed_at: row.analyzed_at.clone(),
+        checkpoint: DiagnosticCheckpoint {
+            controller_version: row.controller_version,
+            target: row.episode.scope.target.clone(),
+            input: reference("qualified-empty-original").capture_ref(),
+            episodes: vec![],
+        },
+        revisions: vec![row],
+        historical_episodes: vec![],
+    };
+    let transition = update.checked_transition(Some(&previous)).unwrap();
+    assert_eq!(transition.capture_ids().collect::<Vec<_>>(), ["baseline", "qualified-empty-original"]);
+    assert_eq!(transition.previous(&update.revisions[0].episode.id), previous.episodes.first());
+    assert_eq!(
+        update.checked_transition(None).err(),
+        Some(UpdateViolation::Transition(TransitionViolation::PreviousRevision))
+    );
+}
+
+#[test]
+fn transition_requires_a_matching_checkpoint_history_membership_and_analysis_clock() {
+    use crate::{
+        collector_diagnostics::DiagnosticUpdate,
+        telemetry::{DiagnosticCheckpoint, DiagnosticRevision},
+    };
+    use culprit_protocol::collector_diagnostics::UpdateViolation;
+    let row = DiagnosticRevision::between(None, super::episode(), "2026-11-14T08:01:00Z").unwrap().unwrap();
+    let mut update = DiagnosticUpdate {
+        step_id: digest(b"first observation"),
+        analyzed_at: row.analyzed_at.clone(),
+        checkpoint: DiagnosticCheckpoint {
+            controller_version: row.controller_version,
+            target: row.episode.scope.target.clone(),
+            input: row.episode.latest.capture_ref(),
+            episodes: vec![],
+        },
+        revisions: vec![row],
+        historical_episodes: vec![],
+    };
+    assert_eq!(update.checked_transition(None).err(), Some(UpdateViolation::Checkpoint));
+    update.checkpoint.episodes.push(update.revisions[0].episode.clone());
+    assert!(update.checked_transition(None).is_ok());
+    update.historical_episodes.push(update.revisions[0].episode.clone());
+    assert_eq!(update.checked_transition(None).err(), Some(UpdateViolation::History));
+    update.historical_episodes.clear();
+    update.revisions.push(update.revisions[0].clone());
+    assert_eq!(update.checked_transition(None).err(), Some(UpdateViolation::Revision));
+    update.revisions.pop();
+    update.analyzed_at = culprit_model::UtcInstant::parse("2026-11-14T08:01:00.000000001Z").unwrap();
+    assert_eq!(update.checked_transition(None).err(), Some(UpdateViolation::Revision));
 }
