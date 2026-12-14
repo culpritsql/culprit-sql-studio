@@ -4,53 +4,25 @@ use crate::{ConnectionSecurity, ConnectionSecurityInfo, ResolvedConnection};
 use culprit_model::{
     connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec},
     error::{Error, Result},
-    message, t,
+    t,
 };
 use culprit_protocol::connection::ConnectionSpec;
 
 pub(super) use culprit_protocol::connection::route_default;
-use culprit_protocol::connection::{
-    effective_raw_mode, requires_verified_tls, resolve_ca_option, resolve_flag_option, resolve_single_option,
-    unknown_raw_mode, validate_declared_options,
-};
 #[cfg(not(target_family = "wasm"))]
 use culprit_protocol::connection::{exclusive_ca_hint, resolve_raw_mode};
+use culprit_protocol::connection::{
+    requires_verified_tls, resolve_ca_option, resolve_flag_option, resolve_single_option, saved_route_mode,
+    validate_declared_options,
+};
 
 /// Describe the options and defaults for a route using the supplied TLS descriptor.
 pub fn describe_connection_security(
     security: &ConnectionSecuritySpec,
     spec: &ConnectionSpec,
 ) -> Result<ConnectionSecurityInfo> {
-    let requires_verified_tls = requires_verified_tls(spec);
-    let (default_mode, _) = route_default(security, spec);
-    let mut raw: Option<&str> = None;
-    let mut requested: Option<&ConnectionSecurityMode> = None;
-    for (key, value) in &spec.options {
-        if !key.eq_ignore_ascii_case(&security.mode_option)
-            && !security.mode_aliases.iter().any(|name| key.eq_ignore_ascii_case(name))
-        {
-            continue;
-        }
-        if value.trim().is_empty() {
-            return Err(unknown_raw_mode(security, &security.mode_option));
-        }
-        let parsed = security.raw_mode(value);
-        match (raw, requested, parsed) {
-            (None, _, _) => {
-                raw = Some(value);
-                requested = parsed;
-            }
-            (Some(_), Some(existing), Some(next)) if existing.value == next.value => {}
-            (Some(existing), None, None) if existing.eq_ignore_ascii_case(value) => {}
-            _ => {
-                return Err(Error::invalid(message!(
-                    "core.connection_security.conflicting_option",
-                    option = &security.mode_option
-                )));
-            }
-        }
-    }
-    let mode = raw.map(|value| requested.map_or_else(|| value.to_owned(), |mode| mode.value.clone()));
+    let route = saved_route_mode(security, spec)?;
+    let mode = route.configured.map(str::to_owned);
     let trust_server_certificate = match security.trust_certificate_option.as_deref() {
         Some(target) => resolve_flag_option(spec, &[target])?.unwrap_or(false),
         None => false,
@@ -63,17 +35,11 @@ pub fn describe_connection_security(
         .transpose()?
         .flatten()
         .map(|(_, value)| value.to_owned());
-    let effective_mode = match (raw, requested) {
-        // An existing row can still be displayed so it can be repaired.
-        (Some(unlisted), None) if !requires_verified_tls => unlisted.to_owned(),
-        _ => effective_raw_mode(security, spec, requested)
-            .map_or_else(|| default_mode.to_owned(), |mode| mode.value.clone()),
-    };
     Ok(ConnectionSecurityInfo {
         settings: ConnectionSecurity { mode, ca_certificate, trust_server_certificate, certificate_hostname },
-        default_mode: default_mode.into(),
-        effective_mode,
-        requires_verified_tls,
+        default_mode: route.default.to_owned(),
+        effective_mode: route.effective.to_owned(),
+        requires_verified_tls: route.requires_verified_tls,
     })
 }
 

@@ -183,7 +183,7 @@ pub fn route_default<'a>(security: &'a ConnectionSecuritySpec, spec: &Connection
     (mode, local)
 }
 
-pub fn effective_raw_mode<'a>(
+fn effective_raw_mode<'a>(
     security: &'a ConnectionSecuritySpec,
     spec: &ConnectionSpec,
     requested: Option<&'a ConnectionSecurityMode>,
@@ -194,34 +194,95 @@ pub fn effective_raw_mode<'a>(
     })
 }
 
-/// Resolve any explicit raw TLS mode options across declared aliases.
-/// Refuses blank/empty values, unrecognized mode values, and conflicting aliases.
+/// A saved row can contain a mode the current descriptor does not support.
+/// Only an editor may display that value. Opening or reviewing the route requires a known mode.
+enum ModeUse {
+    Edit,
+    Validate,
+}
+
+struct ExplicitMode<'profile, 'route> {
+    raw: &'route str,
+    declared: Option<&'profile ConnectionSecurityMode>,
+}
+
+impl ExplicitMode<'_, '_> {
+    fn agrees_with(&self, other: &Self) -> bool {
+        match (self.declared, other.declared) {
+            (Some(first), Some(next)) => first.value == next.value,
+            (None, None) => self.raw.eq_ignore_ascii_case(other.raw),
+            _ => false,
+        }
+    }
+}
+
+fn mode_option<'a>(security: &'a ConnectionSecuritySpec, key: &str) -> Option<&'a str> {
+    std::iter::once(&security.mode_option)
+        .chain(&security.mode_aliases)
+        .find(|name| key.eq_ignore_ascii_case(name))
+        .map(String::as_str)
+}
+
+fn explicit_mode<'profile, 'route>(
+    security: &'profile ConnectionSecuritySpec,
+    spec: &'route ConnectionSpec,
+    purpose: ModeUse,
+) -> Result<Option<ExplicitMode<'profile, 'route>>> {
+    let mut selected: Option<ExplicitMode<'_, '_>> = None;
+    for (key, raw) in &spec.options {
+        let Some(option) = mode_option(security, key) else { continue };
+        let declared = security.raw_mode(raw);
+        match purpose {
+            ModeUse::Validate if raw.trim().is_empty() || declared.is_none() => {
+                return Err(unknown_raw_mode(security, option));
+            }
+            ModeUse::Edit if raw.trim().is_empty() => {
+                return Err(unknown_raw_mode(security, &security.mode_option));
+            }
+            _ => {}
+        }
+        let candidate = ExplicitMode { raw, declared };
+        if let Some(first) = &selected {
+            if !first.agrees_with(&candidate) {
+                return Err(conflicting_option(&security.mode_option));
+            }
+        } else {
+            selected = Some(candidate);
+        }
+    }
+    Ok(selected)
+}
+
+/// Display-only projection of the saved mode. Drivers must use resolve_raw_mode.
+pub struct SavedRouteMode<'a> {
+    pub configured: Option<&'a str>,
+    pub default: &'a str,
+    pub effective: &'a str,
+    pub requires_verified_tls: bool,
+}
+
+pub fn saved_route_mode<'a>(
+    security: &'a ConnectionSecuritySpec,
+    spec: &'a ConnectionSpec,
+) -> Result<SavedRouteMode<'a>> {
+    let selection = explicit_mode(security, spec, ModeUse::Edit)?;
+    let requested = selection.as_ref().and_then(|mode| mode.declared);
+    let configured = selection.map(|mode| mode.declared.map_or(mode.raw, |known| known.value.as_str()));
+    let (default, _) = route_default(security, spec);
+    let requires_verified_tls = requires_verified_tls(spec);
+    let effective = match (configured, requested) {
+        (Some(unlisted), None) if !requires_verified_tls => unlisted,
+        _ => effective_raw_mode(security, spec, requested).map_or(default, |mode| mode.value.as_str()),
+    };
+    Ok(SavedRouteMode { configured, default, effective, requires_verified_tls })
+}
+
+/// Resolve only declared TLS modes, without applying route or authentication defaults.
 pub fn resolve_explicit_raw_mode<'a>(
     descriptor: &'a ConnectionSecuritySpec,
     spec: &ConnectionSpec,
 ) -> Result<Option<&'a ConnectionSecurityMode>> {
-    let mut selected: Option<&ConnectionSecurityMode> = None;
-    for (key, value) in &spec.options {
-        let option = if key.eq_ignore_ascii_case(&descriptor.mode_option) {
-            descriptor.mode_option.as_str()
-        } else if let Some(alias) = descriptor.mode_aliases.iter().find(|name| key.eq_ignore_ascii_case(name)) {
-            alias.as_str()
-        } else {
-            continue;
-        };
-        if value.trim().is_empty() {
-            return Err(unknown_raw_mode(descriptor, option));
-        }
-        let mode = descriptor.raw_mode(value).ok_or_else(|| unknown_raw_mode(descriptor, option))?;
-        if let Some(existing) = selected {
-            if existing.value != mode.value {
-                return Err(conflicting_option(&descriptor.mode_option));
-            }
-        } else {
-            selected = Some(mode);
-        }
-    }
-    Ok(selected)
+    Ok(explicit_mode(descriptor, spec, ModeUse::Validate)?.and_then(|mode| mode.declared))
 }
 
 /// Resolve declared raw modes before applying an authentication or route default.
@@ -398,8 +459,7 @@ pub fn validate_declared_options(profile: &culprit_model::Profile, spec: &Connec
     let mut seen_non_security: std::collections::BTreeMap<&'static str, &str> = std::collections::BTreeMap::new();
     for (key, value) in &spec.options {
         let is_security = security.as_ref().is_some_and(|sec| {
-            key.eq_ignore_ascii_case(&sec.mode_option)
-                || sec.mode_aliases.iter().any(|name| key.eq_ignore_ascii_case(name))
+            mode_option(sec, key).is_some()
                 || key.eq_ignore_ascii_case(&sec.ca_option)
                 || sec.ca_aliases.iter().any(|name| key.eq_ignore_ascii_case(name))
                 || sec.trust_certificate_option.as_deref().is_some_and(|name| key.eq_ignore_ascii_case(name))
@@ -517,6 +577,39 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_saved_modes_are_repairable_without_authorizing_the_route() {
+        let security = test_security_spec();
+        let mut spec = ConnectionSpec { host: "localhost".into(), auth: AuthKind::PASSWORD, ..Default::default() };
+        spec.options.insert("ssl-mode".into(), "unlisted-471".into());
+        spec.options.insert("SSL_MODE".into(), "UNLISTED-471".into());
+        let saved = saved_route_mode(&security, &spec).unwrap();
+        assert_eq!(saved.configured, Some("UNLISTED-471"));
+        assert_eq!(saved.effective, "UNLISTED-471");
+        assert_eq!(saved.default, "disabled");
+        assert!(!saved.requires_verified_tls);
+        assert!(resolve_explicit_raw_mode(&security, &spec).is_err());
+        assert!(resolve_raw_mode(&security, &spec).is_err());
+
+        spec.auth = AuthKind::AWS_IAM;
+        let saved = saved_route_mode(&security, &spec).unwrap();
+        assert_eq!(saved.configured, Some("UNLISTED-471"));
+        assert_eq!(saved.effective, "verify_identity");
+        assert_eq!(saved.default, "verify_identity");
+        assert!(saved.requires_verified_tls);
+        assert!(resolve_raw_mode(&security, &spec).is_err());
+
+        for conflicting in [" ", "another-private-value", "disabled"] {
+            spec.options.insert("ssl-mode".into(), conflicting.into());
+            let Err(rejected) = saved_route_mode(&security, &spec) else { panic!("cannot choose one stored spelling") };
+            assert_eq!(rejected.code, ErrorCode::InvalidInput);
+            let error = serde_json::to_string(&rejected).unwrap();
+            assert!(!error.contains("471"));
+            assert!(!error.contains("another-private-value"));
+            assert!(resolve_raw_mode(&security, &spec).is_err());
+        }
+    }
+
+    #[test]
     fn resolve_raw_mode_rejects_conflicting_mode_aliases_on_every_auth_kind() {
         let security = test_security_spec();
         for (auth, first, second) in [
@@ -530,6 +623,7 @@ mod tests {
             let err = resolve_raw_mode(&security, &spec)
                 .expect_err("conflicting mode aliases must be rejected regardless of auth kind");
             assert_eq!(err.code, ErrorCode::InvalidInput);
+            assert!(saved_route_mode(&security, &spec).is_err());
         }
 
         // Agreeing aliases resolve normally.
@@ -537,6 +631,10 @@ mod tests {
             ConnectionSpec { host: "db.example.test".into(), auth: AuthKind::PASSWORD, ..Default::default() };
         agreeing.options.insert("ssl-mode".into(), "verify_identity".into());
         agreeing.options.insert("ssl_mode".into(), "VERIFY_IDENTITY".into());
-        assert_eq!(resolve_raw_mode(&security, &agreeing).unwrap().value, "verify_identity");
+        let strict = resolve_raw_mode(&security, &agreeing).unwrap();
+        assert_eq!(strict.value, "verify_identity");
+        let saved = saved_route_mode(&security, &agreeing).unwrap();
+        assert_eq!(saved.configured, Some(strict.value.as_str()));
+        assert_eq!(saved.effective, strict.value.as_str());
     }
 }
