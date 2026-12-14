@@ -1,7 +1,6 @@
 //! SQL Server telemetry capture scope, selection target, and row-admission helpers.
 
 use crate::telemetry::NativeDataset;
-use culprit_mssql::operations::current::points::CurrentPoint;
 
 use culprit_mssql::{
     plan_cache::memory::CacheEntryMemoryFocus, request_work::page_waits::capture::ActivityRequestSelector,
@@ -122,41 +121,11 @@ impl MssqlCaptureFact for MssqlFact {
     }
 
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
-        match self {
-            Self::HyperscaleLogComponent(_)
-            | Self::MssqlQueryCompilation(_)
-            | Self::MssqlOutOfMemory(_)
-            | Self::MssqlMissingIndex(_)
-            | Self::MssqlIndexOperations(_)
-            | Self::MssqlAgentJob(_)
-            | Self::MssqlAgentStep(_)
-            | Self::MssqlAgentHistory(_)
-            | Self::MssqlAgentContext(_)
-            | Self::PageTaskHolders(_)
-            | Self::PageWaitWriters(_)
-            | Self::CompilerWaiter(_)
-            | Self::MssqlCacheEntryMemory(_)
-            | Self::MssqlCdc(_)
-            | Self::MssqlChangeFeed(_)
-            | Self::ExecutionGrant(_)
-            | Self::TaskSpace(_)
-            | Self::CurrentRequestWork(_) => false,
-            Self::ReadableSecondaryRecovery(point) => {
-                point.verified_window().is_some_and(|window| source.matches_recovery(&window))
-            }
-            Self::MssqlWorkerStarvation(point) => worker_point_fits_source(point, source),
-            Self::MssqlCurrentExecutionProfile(point) => execution_profile_fits_source(point, source),
-            Self::MssqlTableMemory(_)
-            | Self::MssqlColumnstoreRowgroup(_)
-            | Self::MssqlFullTextPopulation(_)
-            | Self::MssqlBackupHistory(_) => source.selected_mssql_read().is_ok_and(|read| read.contains(self)),
-            Self::ConfiguredLogRateLimits(point) => point.fits_source(source),
-            Self::DatabaseProperties(point) => point.fits_source(source),
-            Self::MssqlDatabaseFile(point) => database_file_fits_source(point, source),
-            Self::MssqlInstanceResources(point) => point.fits_source(source),
-            Self::PageWait(page) => crate::telemetry::page_wait_fits_source(page, source),
-            _ => true,
-        }
+        source
+            .observation
+            .snapshot_dataset()
+            .and_then(|dataset| dataset.try_map_native(NativeDataset::mssql))
+            .is_some_and(|dataset| self.fits_ordinary_snapshot(dataset, source))
     }
 }
 

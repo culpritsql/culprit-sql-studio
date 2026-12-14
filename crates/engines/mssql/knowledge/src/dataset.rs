@@ -129,7 +129,20 @@ impl DatasetRules for MssqlDataset {
             Self::Cdc => UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::Cdc),
             Self::ChangeFeed => UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::ChangeFeed),
             Self::SuspectPages | Self::DatabasePerformanceCounters | Self::BackupHistory => UnscopedRead::Refused,
-            Self::PageWaitTargets if plain_snapshot => UnscopedRead::Refused,
+            Self::PageWaitTargets
+            | Self::PageTaskHolders
+            | Self::PageWaitWriters
+            | Self::ColumnstoreRowgroups
+            | Self::TableMemory
+            | Self::FullTextPopulations
+            | Self::CacheEntryMemory
+            | Self::CompilerAdmission
+            | Self::WorkerStarvation
+            | Self::CurrentExecutionProfile
+                if plain_snapshot =>
+            {
+                UnscopedRead::Refused
+            }
             _ => UnscopedRead::Standard,
         }
     }

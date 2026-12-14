@@ -42,6 +42,16 @@ pub trait StatementSource: CapturedSource + CollectionSource {
     fn plain_cache_header(&self) -> bool;
 }
 
+impl<Request, Source, Row, Session> crate::facts::MssqlFact<Request, Source, Row, Session> {
+    pub(crate) fn cache_measurement(&self) -> Option<CacheRead> {
+        match self {
+            Self::MssqlCachedRuntime(_) => Some(CacheRead::Runtime),
+            Self::MssqlStatementGrants(_) => Some(CacheRead::StatementGrants),
+            _ => None,
+        }
+    }
+}
+
 impl CacheRead {
     /// Runtime observations can name a different physical source from the logical reader.
     /// Statement grants are an instance-local read with a fixed, single native source.
@@ -66,11 +76,8 @@ impl CacheRead {
         fact: Option<&crate::facts::MssqlFact<Request, Source, Row, Session>>,
         sample: culprit_protocol::ObservedSample<'_>,
     ) -> bool {
-        use crate::facts::MssqlFact;
-        let point = match fact {
-            Some(MssqlFact::MssqlCachedRuntime(_)) => Self::Runtime,
-            Some(MssqlFact::MssqlStatementGrants(_)) => Self::StatementGrants,
-            _ => return source.cache_read().is_none(),
+        let Some(point) = fact.and_then(crate::facts::MssqlFact::cache_measurement) else {
+            return source.cache_read().is_none();
         };
         point.accepts_sample(source, sample)
     }

@@ -90,9 +90,7 @@ pub use mssql::{
     suspect_page_sample, table_memory_context, table_memory_from_capture, table_memory_from_original,
     validate_change_capture, worker_point_fits_source,
 };
-pub(crate) use mssql::{
-    component_read, database_file_fits_source, retained_suspect_pages_from_captured, selected_suspect_pages_description,
-};
+pub(crate) use mssql::{component_read, retained_suspect_pages_from_captured, selected_suspect_pages_description};
 pub use mssql::{full_text_point_fits_source, instance_resource_read, table_memory_point_fits_source};
 pub use mysql::MetadataLockContextReceipt;
 pub use mysql::{
@@ -153,7 +151,7 @@ pub use source_read::{
 mod state;
 mod statement_counters;
 mod storage;
-pub use storage::{OperationalSpaceExt, StorageRead};
+pub use storage::StorageRead;
 mod subject;
 mod task_space;
 mod tuning;

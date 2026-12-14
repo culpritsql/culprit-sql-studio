@@ -64,6 +64,30 @@ impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<Request
         }
     }
 
+    /// Only the ordinary snapshot families are eligible here. Focused, scoped and
+    /// question responses must have been accepted by their own original receipts.
+    pub fn fits_ordinary_snapshot(&self, dataset: DatasetFields<MssqlDataset>, source: &Source) -> bool
+    where
+        Source: OperationalSource<Row> + crate::resources::space::read::StorageSource,
+    {
+        use crate::{operations::current::points::CurrentPoint, resources::space::read::StorageRow};
+        match self {
+            Self::ConfiguredLogRateLimits(point) => point.fits_source(source),
+            Self::DatabaseProperties(point) => point.fits_source(source),
+            Self::MssqlInstanceResources(point) => point.fits_source(source),
+            Self::MssqlDatabaseFile(file) => StorageRow::DatabaseFile(file).fits_source(source),
+            Self::Queue(_) | Self::FileIo(_) => dataset == DatasetFields::Operational,
+            Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_) => {
+                matches!(dataset, DatasetFields::Cleanup | DatasetFields::Operational)
+            }
+            Self::MssqlExtendedEvent(_) => dataset == DatasetFields::NativeFailures,
+            _ => {
+                self.cache_measurement().map(|read| read.dataset()).or_else(|| self.retained_catalog_dataset())
+                    == Some(dataset)
+            }
+        }
+    }
+
     pub fn database_counter_read<'a, D: From<MssqlDataset> + PartialEq>(
         &'a self,
         snapshot: &'a StateSnapshotDescription<DatasetFields<D>>,
