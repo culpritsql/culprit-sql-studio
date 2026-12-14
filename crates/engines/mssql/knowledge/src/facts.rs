@@ -33,7 +33,6 @@ use crate::resources::session_read::MssqlSessionReadWork;
 use crate::resources::session_read::qualification::accounting::MssqlQualificationReadWork;
 use crate::workload_advice::capture::TuningEvidence;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
-use culprit_model::plan::DefinitionPayload;
 use culprit_model::resources::FileIoCounters;
 use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
 use culprit_protocol::{
@@ -929,8 +928,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
         }
     }
 
-    pub fn current_request_statement(&self) -> Option<&DefinitionPayload> {
-        if let Self::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
+    pub fn current_request_work(&self) -> Option<&MssqlCurrentRequestWorkObservation> {
+        if let Self::CurrentRequestWork(point) = self { Some(point) } else { None }
     }
 
     /// Range, source validation and publication all require the same native header.

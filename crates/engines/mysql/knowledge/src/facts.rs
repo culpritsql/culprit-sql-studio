@@ -1,5 +1,5 @@
 //! The closed MySQL and MariaDB catalog. The host supplies authenticated carrier types.
-use culprit_model::{MeasurementScope, plan::DefinitionPayload};
+use culprit_model::MeasurementScope;
 use culprit_protocol::capture_history::RecordedRead;
 use culprit_protocol::{NativeReadContext, StateSnapshotDescription};
 use serde::{Deserialize, Serialize};
@@ -203,13 +203,9 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
     }
 
     pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>) {
-        if let Some(statement) = self.current_request_statement() {
-            fields.add(culprit_protocol::DefinitionContentKind::Sql, "statement", statement);
+        if let Some(point) = self.statement_event_work() {
+            fields.add(culprit_protocol::DefinitionContentKind::Sql, "statement", &point.statement);
         }
-    }
-
-    pub fn current_request_statement(&self) -> Option<&DefinitionPayload> {
-        if let Self::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
     }
 
     pub fn metadata_lock_context(&self) -> Option<&MetadataLockContextDescription<Focus>> {

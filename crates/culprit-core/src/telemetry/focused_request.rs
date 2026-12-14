@@ -58,9 +58,6 @@ impl crate::Observation {
             return false;
         }
         let Some(fact) = self.body.engine_fact() else { return false };
-        match profile {
-            Some(profile) => fact.matches_current_request_work_snapshot(profile, context, result),
-            None => fact.matches_maintenance_progress_snapshot(context, result),
-        }
+        fact.matches_request_point(context, profile, result)
     }
 }
