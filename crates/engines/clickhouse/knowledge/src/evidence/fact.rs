@@ -1,4 +1,4 @@
-use culprit_model::{MeasurementScope, Result, error_detail::CollectionStop, plan::DefinitionPayload};
+use culprit_model::{MeasurementScope, Result, error_detail::CollectionStop};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -185,8 +185,8 @@ impl ClickhouseFact {
         }
     }
 
-    pub fn current_request_statement(&self) -> Option<&DefinitionPayload> {
-        if let Self::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
+    pub fn current_request_work(&self) -> Option<&CurrentRequestWork> {
+        if let Self::CurrentRequestWork(point) = self { Some(point) } else { None }
     }
 }
 
@@ -201,7 +201,7 @@ mod tests {
     use culprit_model::{
         Counter, EngineId,
         engine_owners::{EngineOwners, OwnerVisitor, OwnerWalkError},
-        plan::PayloadUnavailable,
+        plan::{DefinitionPayload, PayloadUnavailable},
     };
 
     fn request_work() -> CurrentRequestWork {

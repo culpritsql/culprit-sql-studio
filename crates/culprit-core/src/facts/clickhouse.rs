@@ -3,7 +3,7 @@
 use crate::telemetry::SnapshotInput;
 use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseObservation};
 
-use culprit_protocol::{CollectionSubject, NativeReadContext};
+use culprit_protocol::CollectionSubject;
 
 use crate::facts::EngineFact;
 use crate::telemetry::*;
@@ -37,12 +37,6 @@ pub(super) trait CaptureEnvelope {
     fn is_recorded_execution_selection(&self, dataset: SnapshotDataset) -> bool;
     fn matches_recorded_execution_scope(&self, dataset: SnapshotDataset, scope: &DiagnosticScope) -> bool;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
-    fn matches_current_request_work_snapshot(
-        &self,
-        profile: CurrentRequestWorkProfile,
-        context: &NativeReadContext,
-        result: &FocusedRequestResult,
-    ) -> bool;
     fn request_work_entry(
         &self,
         context: &culprit_protocol::NativeReadContext,
@@ -115,16 +109,6 @@ impl CaptureEnvelope for ClickhouseFact {
             ClickhouseFact::Observation(point) => validation::point_fits(point, source),
             ClickhouseFact::CurrentRequestWork(_) | ClickhouseFact::ClickHouseInvestigationScope { .. } => false,
         }
-    }
-
-    fn matches_current_request_work_snapshot(
-        &self,
-        profile: CurrentRequestWorkProfile,
-        context: &NativeReadContext,
-        result: &FocusedRequestResult,
-    ) -> bool {
-        let ClickhouseFact::CurrentRequestWork(point) = self else { return false };
-        profile == CurrentRequestWorkProfile::ClickHouseProcess && result.matches_work(context, point.as_ref())
     }
 
     fn request_work_entry(

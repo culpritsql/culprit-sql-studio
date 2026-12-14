@@ -16,7 +16,7 @@ use culprit_model::{
     replication::NativeReplicationSample,
     time::ObservationBounds,
 };
-use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext};
+use culprit_protocol::ActivitySnapshotDescription;
 
 use crate::facts::EngineFact;
 use crate::telemetry::*;
@@ -67,7 +67,6 @@ pub(super) trait PostgresRecords {
     ) -> culprit_model::error::Result<Option<bool>>;
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
     fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
-    fn current_request_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload>;
     fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
     fn is_valid_focused_blocking_scope(
@@ -75,19 +74,10 @@ pub(super) trait PostgresRecords {
         snapshot: &ActivitySnapshotDescription,
         result: &ActivityBlockingFocusResult,
     ) -> bool;
-    fn maintenance_point(&self) -> Option<&PostgresMaintenanceProgressObservation>;
     fn maintenance_progress_entry(
         &self,
         limitations: &mut Vec<String>,
     ) -> culprit_model::Result<crate::MaintenanceProgressEntry>;
-    fn matches_current_request_work_snapshot(
-        &self,
-        profile: CurrentRequestWorkProfile,
-        context: &NativeReadContext,
-        result: &FocusedRequestResult,
-    ) -> bool;
-    fn matches_maintenance_progress_snapshot(&self, context: &NativeReadContext, result: &FocusedRequestResult)
-    -> bool;
     fn matches_selection_scope(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn request_work_entry(
@@ -143,10 +133,6 @@ impl PostgresRecords for PostgresFact {
         }
     }
 
-    fn current_request_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload> {
-        if let PostgresFact::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
-    }
-
     fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool {
         match (dataset, self) {
             (SnapshotDataset::ReadableSecondaryRecovery, PostgresFact::ReadableSecondaryRecovery(point)) => {
@@ -193,13 +179,6 @@ impl PostgresRecords for PostgresFact {
         }
     }
 
-    fn maintenance_point(&self) -> Option<&PostgresMaintenanceProgressObservation> {
-        match self {
-            PostgresFact::MaintenanceProgress(row) => Some(row),
-            _ => None,
-        }
-    }
-
     fn maintenance_progress_entry(
         &self,
         limitations: &mut Vec<String>,
@@ -211,31 +190,6 @@ impl PostgresRecords for PostgresFact {
         let entry = crate::analysis::maintenance_progress::entry_from_postgres(row)?;
         Self::collect_maintenance_limitations([self], limitations);
         Ok(entry)
-    }
-
-    fn matches_current_request_work_snapshot(
-        &self,
-        profile: CurrentRequestWorkProfile,
-        context: &NativeReadContext,
-        result: &FocusedRequestResult,
-    ) -> bool {
-        match self {
-            PostgresFact::CurrentRequestWork(point) => {
-                profile == CurrentRequestWorkProfile::PostgresCopy && result.matches_work(context, point.as_ref())
-            }
-            _ => false,
-        }
-    }
-
-    fn matches_maintenance_progress_snapshot(
-        &self,
-        context: &NativeReadContext,
-        result: &FocusedRequestResult,
-    ) -> bool {
-        match self {
-            PostgresFact::MaintenanceProgress(point) => postgres_maintenance_matches(point, context, result),
-            _ => false,
-        }
     }
 
     fn matches_selection_scope(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool {

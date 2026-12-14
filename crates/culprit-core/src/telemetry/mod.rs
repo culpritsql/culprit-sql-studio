@@ -238,10 +238,8 @@ pub(crate) use jobs::{
     agent_accepts_row, agent_metadata_matches_source, event_metadata_matches_snapshot, timescale_metadata_accepts,
     timescale_metadata_matches_snapshot, timescale_metadata_matches_source,
 };
+pub(crate) use maintenance_progress::maintenance_matches_waiter;
 pub use maintenance_progress::{MaintenanceProgressSnapshot, bind_postgres_maintenance, bind_yugabyte_maintenance};
-pub(crate) use maintenance_progress::{
-    maintenance_matches_waiter, postgres_maintenance_matches, yugabyte_maintenance_matches,
-};
 pub use monitoring::SourceProfileAdmission;
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
