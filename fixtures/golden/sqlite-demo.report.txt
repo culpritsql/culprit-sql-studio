@@ -291,7 +291,7 @@ insight automatic-index · low severity · impact a fixed weight
   detail: No index on orders fits this join, so SQLite builds one on customer_id for each run and throws it away.
   fix: Create that index once, so the work happens one time instead of on every run.
   sql:
-      CREATE INDEX IF NOT EXISTS "ix_orders_customer_id"
+      CREATE INDEX IF NOT EXISTS "main"."ix_orders_customer_id"
           ON "orders" ("customer_id");
       -- SQLite builds an index under the database's write lock: writers wait until it finishes.
   verify: Explain again: no AUTOMATIC INDEX, and a SEARCH using the new index.

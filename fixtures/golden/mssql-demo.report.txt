@@ -1462,9 +1462,10 @@ metrics:
   - Log written: 232 MB
   - Share of log: 83%
   - Per row: 7.9 KB
-fix: Nothing to change: archive.wide isn't in the database's catalog any more, so it was dropped or renamed since these statements ran. If the application now uses other tables, scan those before making a change.
+fix: Log this heavy usually means wide rows rewritten whole, many indexes updated, or one transaction per row. Batch writes into transactions of about a thousand rows, and update only the columns that change.
 verify:
-  1. Nothing to check: the tables are gone. If these statements return against replacement tables, scan those to see what needs a change.
+  1. Re-scan later: if it hasn't run again, there is nothing to do.
+  2. Re-scan: its share of the transaction log and the bytes per row should drop.
 caveats:
   - This statement ran once in the last 5 hours. One run shows what it cost, not that it will run again: an export, a backfill or a query someone ran by hand looks like this. It needs work only if it keeps running.
 queries:
@@ -1494,11 +1495,12 @@ brief:
 
     ## Suggested fix
 
-    Nothing to change: archive.wide isn't in the database's catalog any more, so it was dropped or renamed since these statements ran. If the application now uses other tables, scan those before making a change.
+    Log this heavy usually means wide rows rewritten whole, many indexes updated, or one transaction per row. Batch writes into transactions of about a thousand rows, and update only the columns that change.
 
     ## How to verify
 
-    - Nothing to check: the tables are gone. If these statements return against replacement tables, scan those to see what needs a change.
+    - Re-scan later: if it hasn't run again, there is nothing to do.
+    - Re-scan: its share of the transaction log and the bytes per row should drop.
 
     ## Caveats
 
