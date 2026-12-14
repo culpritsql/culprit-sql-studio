@@ -4,13 +4,13 @@ use crate::{
     ActivityCaptureHeader, CollectionBudget, CollectionRequestFields, DatasetFields, DiagnosticScopeKey,
     NativeDatasetRules, PagedCaptureHeader, SnapshotCaptureHeader, SourcePartition, SourceReadHeader,
     activity::ActivityFocusSource,
-    collection_selection::{CollectionSelection, SelectedRead},
+    collection_selection::CollectionSelection,
     invalid_page,
     source_observation::{
         AcquisitionPolicy, ActivityScope, BlockingReceipt, ReadScope, RequestReceipt, SampleScope, SnapshotProof,
         SourceObservation,
     },
-    source_read::{ReadQuestion, SharedReadAuthority, SourceReadExecutionScope},
+    source_read::{ReadQuestion, SelectedRead, SharedReadAuthority, SourceReadExecutionScope},
 };
 use culprit_model::{Result, locate_error};
 
@@ -36,7 +36,7 @@ where
         request: &CollectionRequestFields<CollectionSelection<D, Row, Target, Focus, Execution<Fact::Question>>>,
     ) -> Result<()>
     where
-        Focus: SelectedRead<D, Question = Fact::Question, Scope = Fact>,
+        Focus: SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,
     {
         let CollectionSelection::SourceRead { focus, execution } = &request.selection else {
             return Err(invalid_read_shape());
@@ -71,13 +71,13 @@ where
     fn matches_snapshot_read(
         &self,
         source: &impl ActivityFocusSource,
-        focus: &impl SelectedRead<D, Question = Fact::Question>,
+        focus: &impl SelectedRead<Dataset = D, Question = Fact::Question>,
         expected: &Execution<Fact::Question>,
         budget: &CollectionBudget,
     ) -> Result<()> {
         let (dataset, rows, header) = self.snapshot_read_header()?;
         let (target, partition) = source.target_partition();
-        let question = focus.selected_question();
+        let question = focus.question();
         if self.source_read_question() != Some(question) {
             return Err(locate_error!(invalid_page(), "telemetry.request.snapshot_read_question_matches"));
         }
@@ -108,7 +108,7 @@ where
     fn matches_activity_read(
         &self,
         source: &impl ActivityFocusSource,
-        focus: &impl SelectedRead<D, Question = Fact::Question, Scope = Fact>,
+        focus: &impl SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,
         expected: &Execution<Fact::Question>,
         budget: &CollectionBudget,
     ) -> Result<()> {
@@ -117,7 +117,7 @@ where
         else {
             return Err(invalid_read_shape());
         };
-        let question = focus.selected_question();
+        let question = focus.question();
         if self.source_read_question() != Some(question) {
             return Err(locate_error!(invalid_page(), "telemetry.request.activity_read_question_matches"));
         }

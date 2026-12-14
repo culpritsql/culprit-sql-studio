@@ -1,11 +1,11 @@
-use super::{DiagnosticEvidenceRef, Serialize, SourceReadQuestion, SourceReadStage};
+use super::{DiagnosticEvidenceRef, Serialize, SourceReadQuestion, SourceReadStage, SourceReadStages};
 use crate::telemetry::DiagnosticEpisode;
 
 impl DiagnosticEpisode {
     /// Prefer transient current evidence when its actual selected route passes the existing admission owner.
     /// Unsupported/unqualified routes still fall through; this ordering grants no native work or new budget.
     pub fn source_read_admission_order(&self) -> Vec<&SourceReadStage> {
-        self.source_reads.admission_order(self.lifecycle, |focus| self.source_read_context_reuse(focus).is_some())
+        SourceReadStages::admission_order(self)
     }
 }
 

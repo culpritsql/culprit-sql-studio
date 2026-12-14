@@ -59,14 +59,7 @@ impl DiagnosticEpisode {
             }
             _ => StoredReport::Analysis(report),
         });
-        ReadProgress {
-            question,
-            lifecycle: self.lifecycle,
-            analysis: self.analysis,
-            issue: self.issue.as_ref(),
-            report,
-            stages: &self.source_reads,
-        }
+        ReadProgress { question, episode: self, analysis: self.analysis, issue: self.issue.as_ref(), report }
     }
 
     pub(in crate::telemetry) fn owes_primary_analysis(&self) -> bool {
@@ -74,16 +67,14 @@ impl DiagnosticEpisode {
     }
 
     pub fn has_owed_question(&self) -> bool {
-        self.read_progress().has_owed_question(|focus| self.source_read_context_reuse(focus).is_some())
+        self.read_progress().has_owed_question()
     }
 
     /// One terminal sibling never changes another question's owed work.
     pub fn needs_question(&self, focus: &DiagnosticFocus) -> bool {
         self.matches_focus(focus)
             && match focus {
-                DiagnosticFocus::SourceRead { focus } => self.source_reads.get_focus(focus).is_some_and(|stage| {
-                    stage.owes_work(self.lifecycle) && self.source_read_context_reuse(focus).is_none()
-                }),
+                DiagnosticFocus::SourceRead { focus } => self.read_progress().needs_question(focus),
                 _ => self.owes_primary_analysis(),
             }
     }
@@ -92,9 +83,7 @@ impl DiagnosticEpisode {
         if !self.is_valid() || !focus.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        Ok(self.source_reads.needs_admission(focus, self.lifecycle)
-            && focus.qualifies_for_enrollment(&self.source_reads, self)
-            && self.source_read_context_reuse(focus).is_none())
+        Ok(self.read_progress().needs_admission(focus))
     }
 
     /// Reuse the exact caller-authenticated original receipt for this selected question.
@@ -144,7 +133,7 @@ impl DiagnosticEpisode {
         Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::SourceRead { focus: Box::new(focus.clone()) })))
     }
     pub fn enroll_source_read(&self, focus: SourceReadFocus) -> Result<Self> {
-        if !self.is_valid() || !focus.is_valid() || !focus.qualifies_for_enrollment(&self.source_reads, self) {
+        if !self.is_valid() || !self.read_progress().qualifies_for_enrollment(&focus) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let stage = SourceReadStage { focus, state: SourceReadStageState::Pending };
@@ -155,12 +144,9 @@ impl DiagnosticEpisode {
         }
         Ok(next)
     }
-    fn permits_source_read_state(&self, focus: &SourceReadFocus, state: &SourceReadStageState) -> bool {
-        !matches!(state, SourceReadStageState::Collecting) || self.source_read_context_reuse(focus).is_none()
-    }
 
     pub fn transition_source_read(&self, focus: &SourceReadFocus, state: SourceReadStageState) -> Result<Self> {
-        if !self.is_valid() || !self.permits_source_read_state(focus, &state) {
+        if !self.is_valid() || !self.read_progress().context_permits(focus, &state) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let mut next = self.clone();
@@ -227,10 +213,7 @@ impl DiagnosticEpisode {
         self.source_reads.iter().filter_map(SourceReadStage::result)
     }
     pub fn accepts_source_read_transition(&self, next: &Self) -> bool {
-        self.read_progress().accepts_transition(&next.read_progress(), |stage| {
-            stage.focus.qualifies_for_enrollment(&self.source_reads, next)
-                && self.permits_source_read_state(&stage.focus, &stage.state)
-        })
+        self.read_progress().accepts_transition(&next.read_progress())
     }
 }
 

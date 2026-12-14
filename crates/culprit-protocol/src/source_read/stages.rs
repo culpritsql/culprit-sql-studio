@@ -2,8 +2,8 @@
 //! must prove that every required prior observation already exists.
 use std::marker::PhantomData;
 
-use super::{ObservationOrdinal, ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
-use crate::{DiagnosticLifecycle, invalid_page};
+use super::{ObservationOrdinal, ReadEpisode, ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
+use crate::{DiagnosticLifecycle, diagnostic_revision::RevisionEpisode, invalid_page};
 use culprit_model::Result;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -84,14 +84,14 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
     }
 
     /// Reorder pending siblings without changing the saved order or granting a route.
-    pub fn admission_order(
-        &self,
-        lifecycle: DiagnosticLifecycle,
-        reusable: impl Fn(&Focus) -> bool,
-    ) -> Vec<&SourceReadStage<Focus, Answer>> {
-        let mut stages = self
+    pub fn admission_order(episode: &Focus::Episode) -> Vec<&SourceReadStage<Focus, Answer>> {
+        let lifecycle = episode.history().lifecycle;
+        let mut stages = episode
+            .read_stages()
             .iter()
-            .filter(|stage| stage.needs_admission() && stage.owes_work(lifecycle) && !reusable(&stage.focus))
+            .filter(|stage| {
+                stage.needs_admission() && stage.owes_work(lifecycle) && !episode.has_reusable_context(&stage.focus)
+            })
             .collect::<Vec<_>>();
         for from in 1..stages.len() {
             let Some(sibling) = stages[from].focus.question().admit_before() else { continue };
@@ -102,13 +102,19 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
         stages
     }
 
+    /// The newest original may be required at enrollment. Once verified, a later
+    /// observation cannot invalidate or silently replace that immutable prerequisite.
+    pub(super) fn qualifies_for_enrollment(&self, focus: &Focus, episode: &Focus::Episode) -> bool {
+        self.get_focus(focus).is_some()
+            || super::belongs_to_episode(focus, episode)
+                && (!focus.requires_latest_original() || focus.basis() == episode.history().latest)
+    }
+
     pub fn needs_admission(&self, focus: &Focus, lifecycle: DiagnosticLifecycle) -> bool {
         focus.question().can_start_during(lifecycle)
             && match self.get_focus(focus) {
                 Some(stage) => stage.needs_admission(),
-                None => {
-                    self.has_room_for(focus) && focus.accepts(&SourceReadStageState::Pending) && focus.follows(self)
-                }
+                None => self.has_room_for(focus) && focus.is_valid() && focus.follows(self),
             }
     }
 

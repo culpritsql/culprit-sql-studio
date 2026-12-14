@@ -3,7 +3,7 @@
 use crate::{
     DatasetFields, DiagnosticCaptureRef, SourcePartition, TelemetryCollection,
     activity::{ActivityRequestFocus, ActivityWaitFocus, SnapshotSelectionFocus},
-    source_read::ReadQuestion,
+    source_read::{ReadQuestion, SelectedRead},
 };
 use culprit_model::CaptureIdentity;
 use serde::{Deserialize, Serialize};
@@ -31,17 +31,6 @@ pub trait SelectionTarget<Row> {
     ) -> bool;
     fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus<Row>>;
     fn selection_requires_authenticated_parent(&self) -> bool;
-}
-
-/// Bind an observed source question to the authority that can execute it.
-pub trait SelectedRead<D> {
-    type Question: ReadQuestion<Dataset = DatasetFields<D>>;
-    type Scope;
-    fn selected_question(&self) -> Self::Question;
-    fn basis(&self) -> &crate::DiagnosticEvidenceRef;
-    fn validated_target(&self) -> Option<&crate::CollectionTarget>;
-    fn selection_key(&self) -> culprit_model::Result<String>;
-    fn matches_activity_scope(&self, scope: &Self::Scope) -> bool;
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -159,10 +148,10 @@ impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus
     pub fn collection(&self) -> TelemetryCollection<DatasetFields<D>>
     where
         D: Copy,
-        Focus: SelectedRead<D>,
+        Focus: SelectedRead<Dataset = D>,
     {
         match self {
-            Self::SourceRead { focus, .. } => focus.selected_question().contract().collection(),
+            Self::SourceRead { focus, .. } => focus.question().contract().collection(),
             Self::QueryHistory { .. } => TelemetryCollection::QueryHistory,
             Self::ResourceHistory { .. } => TelemetryCollection::ResourceHistory,
             Self::DeadlockHistory { .. } => TelemetryCollection::DeadlockHistory,
