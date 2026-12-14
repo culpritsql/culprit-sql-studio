@@ -9,7 +9,8 @@ use culprit_protocol::reports::commit_pipeline::{
     MAX_COMMIT_PIPELINE_FACTS,
 };
 use culprit_protocol::{
-    ActivitySnapshotDescription, ActivityWaitClass, DiagnosticEvidenceRef, activity::ActivityPoint,
+    ActivityWaitClass, DiagnosticEvidenceRef, NativeRecordIdentity,
+    activity::{ActivityFrameEvidence, ActivityLock, ActivityPoint, ActivitySession},
 };
 use culprit_protocol::{CollectionStop, CollectionTarget, DiagnosticCaptureRef, NativeReadContext, SourcePartition};
 
@@ -21,34 +22,44 @@ pub use samples::OperationalSample;
 pub use words::{FactSummary, render};
 
 /// Scope and generation claims come from the complete native frame, never from a single row.
-pub struct Primary<'a, Session, Lock> {
-    pub primary: &'a DiagnosticEvidenceRef,
-    pub native: &'a ActivitySnapshotDescription,
-    pub actor: &'a ActivityPoint<Session, Lock>,
-    pub context: NativeReadContext,
-    pub read_complete: bool,
-    pub frame_qualified: bool,
-    pub session_qualified: bool,
-    pub observed_rows: usize,
+pub struct Primary<'a, Session, Lock, Source> {
+    primary: &'a DiagnosticEvidenceRef,
+    frame: &'a ActivityFrameEvidence<'a, ActivityPoint<Session, Lock>, Source>,
+    actor: &'a ActivityPoint<Session, Lock>,
 }
 
-impl<Session, Lock> Primary<'_, Session, Lock> {
+impl<'a, Session: ActivitySession, Lock: ActivityLock, Source> Primary<'a, Session, Lock, Source> {
+    /// Resolve the exact receipt first. A partial read can identify an actor,
+    /// but cannot authorize a stage from that actor's wait.
+    pub fn from_frame(
+        frame: &'a ActivityFrameEvidence<'a, ActivityPoint<Session, Lock>, Source>,
+        primary: &'a DiagnosticEvidenceRef,
+    ) -> Result<Self> {
+        let NativeRecordIdentity::Activity(key) = &primary.native_key else {
+            return Err(locate_error!(invalid()));
+        };
+        let row =
+            frame.row(key).filter(|row| row.reference == Some(primary)).ok_or_else(|| locate_error!(invalid()))?;
+        Ok(Self { primary, frame, actor: row.observation })
+    }
+
     pub fn report<Fact>(
         self,
         classify: impl FnOnce(&str) -> Option<CommitPipelineStage>,
     ) -> Result<CommitPipelineReport<Fact>> {
-        let actor = self.actor;
+        let Self { primary, frame, actor } = self;
+        let native = frame.native();
         let native_wait = actor.wait.as_ref().and_then(|wait| wait.native_type.clone());
-        let qualified = self.read_complete
-            && self.frame_qualified
-            && self.context.has_qualified_local_owner()
-            && self.session_qualified
+        let qualified = frame.read_complete()
+            && frame.is_qualified()
+            && frame.context().has_qualified_local_owner()
+            && frame.has_session_generation_authority(&actor.key.session)
             && actor.key.request.is_some()
             && actor.statement_identity.is_some()
             && !actor.idle
             && !matches!(actor.scope, ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference)
-            && matches!(self.native.coverage.state, SourceState::Collected | SourceState::Partial)
-            && self.native.coverage.error_code != Some(ErrorCode::PermissionDenied);
+            && matches!(native.coverage.state, SourceState::Collected | SourceState::Partial)
+            && native.coverage.error_code != Some(ErrorCode::PermissionDenied);
         let stage = qualified
             .then(|| {
                 native_wait.as_deref().and_then(classify).or_else(|| {
@@ -61,13 +72,13 @@ impl<Session, Lock> Primary<'_, Session, Lock> {
             })
             .flatten();
         Ok(CommitPipelineReport {
-            original: self.primary.clone(),
-            context: self.context,
-            observed_at: self.native.at.clone(),
-            source_state: self.native.coverage.state,
-            read_complete: self.read_complete,
-            native_rows: self.native.native_rows,
-            observed_rows: u32::try_from(self.observed_rows).map_err(|_| locate_error!(invalid()))?,
+            original: primary.clone(),
+            context: frame.context().clone(),
+            observed_at: native.at.clone(),
+            source_state: native.coverage.state,
+            read_complete: frame.read_complete(),
+            native_rows: native.native_rows,
+            observed_rows: u32::try_from(frame.index().by_key().len()).map_err(|_| locate_error!(invalid()))?,
             actor: actor.key.clone(),
             statement: actor.statement_identity.clone(),
             native_wait,
