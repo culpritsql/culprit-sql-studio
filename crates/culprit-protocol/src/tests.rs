@@ -509,6 +509,8 @@ fn export_protocol_declarations() {
     CollectedEvidenceMetrics::export(&config).unwrap();
     CollectedWindowInput::export(&config).unwrap();
     collected_window::CollectedWindowComparison::<()>::export(&config).unwrap();
+    collected_window::CollectedWindowSection::<(), (), ()>::export(&config).unwrap();
+    collected_window::CollectedQueryWindowAnalysis::<(), (), ()>::export(&config).unwrap();
     CollectedWindowGap::export(&config).unwrap();
     CollectedWindowSupersession::export(&config).unwrap();
     CollectedComparisonGap::export(&config).unwrap();

@@ -5,7 +5,6 @@ import { PlanView } from "../../components/PlanView";
 import type { WarehouseWindowReport } from "../../gen/WarehouseWindowReport";
 import type { WindowPublishedFinding } from "../../gen/WindowPublishedFinding";
 import type { WindowPublishedChange } from "../../gen/WindowPublishedChange";
-import type { CollectedWindowSection } from "../../gen/CollectedWindowSection";
 import { ObservationList } from "../../components/ObservationList";
 import { ChangesSummary } from "../../components/WhatChanged";
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
@@ -66,7 +65,8 @@ function Change({ row, onArtifacts }: { row: WindowPublishedChange; onArtifacts?
       <NativeValue label={t("ui.window.event_until")} value={event.until == null ? null : text(event.until)} /></dl>
   </article>;
 }
-function NativeSection({ section }: { section: CollectedWindowSection }) {
+type EvaluatedWindow = Extract<WarehouseWindowReport["workload"], { kind: "evaluated" }>;
+function NativeSection({ section }: { section: EvaluatedWindow["analysis"]["sections"][number] }) {
   const totals = section.analysis.runtime_totals, workload = section.analysis.workload;
   return <article className="operational-card">
     <p>{t("window.cli.native_section", { from: section.observed.from, until: section.observed.until })}</p>

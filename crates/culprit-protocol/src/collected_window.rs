@@ -1,7 +1,10 @@
 //! Whole native intervals and their coverage travel unchanged through replay and comparison.
-use crate::{DiagnosticCaptureRef, PublishedResourceWindow};
+use crate::{
+    DiagnosticCaptureRef, PublishedResourceWindow, collected_analysis::CollectedQueryAnalysisResult,
+    derived_diagnosis::DerivedInputReference,
+};
 use culprit_model::{
-    derived_diagnosis::{CollectedQueryInput, CollectedQueryPopulation},
+    derived_diagnosis::{CollectedQueryInput, CollectedQueryPopulation, DerivedContextIssue},
     time::TelemetryInterval,
 };
 use serde::Serialize;
@@ -81,6 +84,34 @@ pub struct CollectedWindowComparison<Identity> {
     pub recent_inputs: Vec<DiagnosticCaptureRef>,
     pub changes: Option<culprit_model::changes::Changes<Identity>>,
     pub gaps: Vec<CollectedComparisonGap>,
+}
+
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct CollectedWindowSection<Workload, Finding, Identity> {
+    pub analysis_id: String,
+    pub scope_id: String,
+    /// Original namespace/member generation is known. This grants no current/native read authority.
+    pub native_scope_qualified: bool,
+    pub population: CollectedQueryPopulation,
+    /// Whole native intervals; an edge is never prorated to the requested time.
+    pub observed: PublishedResourceWindow,
+    pub inputs: Vec<CollectedWindowInput>,
+    pub catalog_inputs: Vec<DerivedInputReference>,
+    pub context_issues: Vec<DerivedContextIssue>,
+    pub analysis: CollectedQueryAnalysisResult<Workload, Finding>,
+    /// Whole, compatible native periods use the same original statistics and existing change rules.
+    pub comparison: CollectedWindowComparison<Identity>,
+}
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct CollectedQueryWindowAnalysis<Workload, Finding, Identity> {
+    pub rules_version: String,
+    pub requested: PublishedResourceWindow,
+    /// No joint total across sections. Each carries its own compatible source/native execution population.
+    pub sections: Vec<CollectedWindowSection<Workload, Finding, Identity>>,
+    pub superseded: Vec<CollectedWindowSupersession>,
+    pub gaps: Vec<CollectedWindowGap>,
 }
 
 impl CollectedComparisonGap {
