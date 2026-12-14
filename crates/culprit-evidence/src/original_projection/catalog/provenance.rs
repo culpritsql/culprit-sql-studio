@@ -65,22 +65,15 @@ impl CatalogProvenance {
     }
 
     fn positions(&self, objects: &[CatalogObjectRef]) -> Result<BTreeSet<(u16, u32, usize)>> {
-        let mut positions = BTreeSet::new();
-        for object in objects {
-            let Some(rows) = self.objects.get(object) else { continue };
-            for &(input, position) in rows {
-                let ordinal = self
-                    .inputs
-                    .get(&input)
-                    .and_then(|bound| bound.ordinals.get(position))
-                    .ok_or_else(|| locate_error!(invalid()))?;
-                positions.insert((input, *ordinal, position));
-                if positions.len() > MAX_DERIVED_REFERENCES {
-                    return Err(DeliveryProblem::Capacity.error());
-                }
-            }
-        }
-        Ok(positions)
+        let rows = objects.iter().filter_map(|object| self.objects.get(object)).flatten();
+        super::super::finding::selected_positions(rows.map(|&(input, position)| {
+            let ordinal = self
+                .inputs
+                .get(&input)
+                .and_then(|bound| bound.ordinals.get(position))
+                .ok_or_else(|| locate_error!(invalid()))?;
+            Ok((input, *ordinal, position))
+        }))
     }
 
     /// Keep a query's measured inputs first, followed by the companion rows that

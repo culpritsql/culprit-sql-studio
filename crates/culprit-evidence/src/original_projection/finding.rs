@@ -10,7 +10,7 @@ use culprit_model::{
     plan::deadlock::DeadlockGroup,
 };
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, RetainedRecord,
     derived_diagnosis::{DerivedQuery, MAX_DERIVED_REFERENCES},
 };
 use culprit_protocol::{
@@ -112,7 +112,7 @@ pub struct OperationalEvidence {
 }
 
 impl OperationalEvidence {
-    pub fn bind<D: culprit_protocol::RetainedRecord>(original: &OriginalProjection<'_, D>) -> Self {
+    pub fn bind<D: RetainedRecord>(original: &OriginalProjection<'_, D>) -> Self {
         Self { capture: original.original().clone(), measured: Vec::new(), groups: BTreeMap::new() }
     }
 
@@ -124,7 +124,7 @@ impl OperationalEvidence {
         self.groups.entry(group).or_default().push(position);
     }
 
-    pub fn references<D: culprit_protocol::RetainedRecord>(
+    pub fn references<D: RetainedRecord>(
         &self,
         original: &OriginalProjection<'_, D>,
         facts: &FindingFacts,
@@ -136,15 +136,27 @@ impl OperationalEvidence {
         let measured =
             self.measured.iter().filter_map(|&(role, position)| (facts.cause == Some(role)).then_some(position));
         let graphs = facts.deadlock_group().and_then(|group| self.groups.get(group)).into_iter().flatten().copied();
-        let positions = selected_positions(measured.chain(graphs).chain(additional))?;
-        positions.into_iter().map(|position| original.reference(position)).collect()
+        let selected = measured.chain(graphs).chain(additional).map(|position| {
+            let row = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
+            let stream = row.row().record.stream();
+            let input = original
+                .selected_streams()
+                .position(|selected| selected == stream)
+                .ok_or_else(|| locate_error!(invalid()))?;
+            Ok((input, row.row_ordinal(), position))
+        });
+        selected_positions(selected)?.into_iter().map(|(_, _, position)| original.reference(position)).collect()
     }
 }
 
-fn selected_positions(positions: impl IntoIterator<Item = usize>) -> Result<BTreeSet<usize>> {
+/// A finding preserves the declared input order, then native row order within
+/// each input. A delivery position selects the receipt but cannot rank it.
+pub(super) fn selected_positions<Input: Ord>(
+    positions: impl Iterator<Item = Result<(Input, u32, usize)>>,
+) -> Result<BTreeSet<(Input, u32, usize)>> {
     let mut selected = BTreeSet::new();
     for position in positions {
-        selected.insert(position);
+        selected.insert(position?);
         if selected.len() > MAX_DERIVED_REFERENCES {
             return Err(DeliveryProblem::Capacity.error());
         }
@@ -193,8 +205,9 @@ mod tests {
     #[test]
     fn operational_links_keep_original_order_and_never_publish_a_bounded_prefix_as_complete() {
         let all = 0..MAX_DERIVED_REFERENCES;
-        let positions = selected_positions(all.clone().rev().chain([0, 1, 0])).unwrap();
-        assert!(positions.into_iter().eq(all));
-        assert!(selected_positions(0..=MAX_DERIVED_REFERENCES).is_err());
+        let position = |ordinal: usize| Ok((0, ordinal as u32, MAX_DERIVED_REFERENCES - ordinal));
+        let positions = selected_positions(all.clone().rev().chain([0, 1, 0]).map(position)).unwrap();
+        assert!(positions.into_iter().map(|(_, ordinal, _)| ordinal as usize).eq(all));
+        assert!(selected_positions((0..=MAX_DERIVED_REFERENCES).map(position)).is_err());
     }
 }
