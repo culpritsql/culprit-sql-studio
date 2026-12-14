@@ -127,6 +127,24 @@ fn a_database_compiler_queue_links_recent_memory_heavy_compiles_as_candidates_wi
 }
 
 #[test]
+fn the_compiler_queue_also_requires_an_unambiguous_count() {
+    for wrong_unit in [false, true] {
+        let mut snapshot = observed_queue();
+        let row = &mut snapshot.pressure.as_mut().unwrap().signals[0];
+        if wrong_unit {
+            row.unit = SignalUnit::Milliseconds;
+        } else {
+            row.value = 1.5;
+        }
+        assert!(crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot).is_empty());
+    }
+    let mut snapshot = observed_queue();
+    let readings = &mut snapshot.pressure.as_mut().unwrap().signals;
+    readings.push(readings[0].clone());
+    assert!(crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot).is_empty());
+}
+
+#[test]
 fn shared_unknown_execution_or_empty_queues_do_not_establish_database_compiler_pressure() {
     for scope in [None, Some(MeasurementScope::Server), Some(MeasurementScope::Pool)] {
         let mut snapshot = observed_queue();

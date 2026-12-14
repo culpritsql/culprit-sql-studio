@@ -137,6 +137,51 @@ fn memory_waits_need_an_amount_not_only_a_share() {
 // C4: one query seen waiting once is a moment to watch, like THREADPOOL; RESOURCE_SEMAPHORE since the start
 // tells the grant story, at most Medium.
 #[test]
+fn active_queues_require_one_current_database_count() {
+    use culprit_model::MeasurementScope::{Database, Server};
+    use culprit_model::resources::signal_id::{MEMORY_GRANTS_PENDING, THREADPOOL_WAITING};
+    for key in [THREADPOOL_WAITING, MEMORY_GRANTS_PENDING] {
+        let decide = |signals| {
+            let mut s = with_signals(culprit_portable_roster::engine_ids::MSSQL, signals);
+            s.waits.clear();
+            if key == THREADPOOL_WAITING { worker_pressure(&s) } else { memory_queue(&s) }
+        };
+        let queue = |scope, basis, unit, value| Signal {
+            measurement_scope: Some(basis),
+            ..Signal::new(key, key, value, unit, scope)
+        };
+        let current = queue(SignalScope::Now, Database, SignalUnit::Count, 6.0);
+        assert_eq!(decide(vec![current.clone()]).len(), 1);
+        for unqualified in [
+            queue(SignalScope::Cumulative, Database, SignalUnit::Count, 6.0),
+            queue(SignalScope::SinceStartup, Database, SignalUnit::Count, 6.0),
+            queue(SignalScope::Now, Server, SignalUnit::Count, 6.0),
+            queue(SignalScope::Now, Database, SignalUnit::Milliseconds, 6.0),
+            queue(SignalScope::Now, Database, SignalUnit::Count, 1.5),
+        ] {
+            assert!(decide(vec![unqualified.clone()]).is_empty(), "{key} {unqualified:?}");
+            assert!(decide(vec![current.clone(), unqualified.clone()]).is_empty(), "{key} duplicate");
+            assert!(decide(vec![unqualified, current.clone()]).is_empty(), "{key} reordered duplicate");
+        }
+    }
+}
+
+#[test]
+fn resettable_worker_and_grant_wait_totals_do_not_borrow_server_uptime() {
+    use culprit_model::resources::signal_id::{GRANT_WAIT_MS, THREADPOOL_WAIT_MS};
+    let waits = [THREADPOOL_WAIT_MS, GRANT_WAIT_MS].map(|key| Signal {
+        measurement_scope: Some(culprit_model::MeasurementScope::Database),
+        ..Signal::new(key, key, 72.0 * 120_000.0, SignalUnit::Milliseconds, SignalScope::Cumulative)
+    });
+    let mut snapshot = with_signals(culprit_portable_roster::engine_ids::MSSQL, waits.to_vec());
+    let owner = crate::analysis::test_engine_access(&snapshot).resolved();
+    snapshot.server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlDatabase), owner).unwrap();
+    snapshot.waits.clear();
+    assert!(worker_pressure(&snapshot).is_empty());
+    assert!(memory_queue(&snapshot).is_empty());
+}
+
+#[test]
 fn a_single_pending_grant_is_low_and_grant_history_is_at_most_medium() {
     let s = with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![sig("memory-grants-pending", 1.0)]);
     let f = memory_queue(&s);
