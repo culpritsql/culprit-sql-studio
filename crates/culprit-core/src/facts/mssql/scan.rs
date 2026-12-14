@@ -2,12 +2,11 @@
 use super::{MssqlFact, bind_operational_scan};
 use crate::telemetry::NativeDataset;
 use crate::{
-    Observation, ObservationBody, ResourceSample, SnapshotNative, operations::IndexUsageScope, source_id,
-    telemetry::CompilerAdmissionSnapshot,
+    Observation, ObservationBody, ResourceSample, SnapshotNative, source_id, telemetry::CompilerAdmissionSnapshot,
 };
 use culprit_model::posture::PostureSnapshot;
 use culprit_model::{Coverage, MeasurementScope, SnapshotBaseFields};
-use culprit_mssql::scan::{MssqlScanOriginals, ScanIndexUsageScope};
+use culprit_mssql::scan::MssqlScanOriginals;
 use culprit_mssql::{
     agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE, catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
 };
@@ -110,9 +109,7 @@ pub fn bind_performance_counters(
 
 impl SnapshotNative {
     pub fn bind_mssql_scan(&mut self, base: &mut SnapshotBaseFields, originals: MssqlScanOriginals) -> Coverage {
-        let index_usage_scope = match originals.index_usage_scope() {
-            ScanIndexUsageScope::ConnectedMember => IndexUsageScope::ConnectedMember,
-        };
+        let index_usage_scope = originals.index_usage_scope();
         if let Some(read) = originals.indexed_views {
             self.record_mssql(
                 culprit_model::coverage::sources::INDEXES,

@@ -1,4 +1,5 @@
 //! The typed output of a database scan before the host attaches its analyzed plans.
+use culprit_model::catalog::IndexUsageScope;
 use culprit_model::{DatabaseLocation, Result, SnapshotBase, waits::ActivityHistory};
 use culprit_protocol::CollectionStop;
 
@@ -11,6 +12,17 @@ pub enum IndexPopulation {
     #[default]
     Unqualified,
     ObservedMembers,
+}
+
+impl IndexPopulation {
+    /// A current inventory cannot prove complete membership throughout the counter period.
+    pub fn usage_scope(self) -> Option<IndexUsageScope> {
+        match self {
+            Self::LocalMember => Some(IndexUsageScope::ConnectedMember),
+            Self::ObservedMembers => Some(IndexUsageScope::ObservedMembers),
+            Self::Unqualified => None,
+        }
+    }
 }
 
 pub type YugabyteWorkload = culprit_model::workload::Workload<

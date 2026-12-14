@@ -10,7 +10,6 @@ use super::{Acquisition, SnapshotAcquisition, require_source_ownership};
 use crate::{
     ConnectionOutcomeSnapshot, Observation, ObservationBody, Snapshot, SnapshotNative,
     facts::{EngineFact, MysqlFact},
-    operations::IndexUsageScope,
     source_id,
     telemetry::{ReplicationSnapshot, StatementCounterSnapshot, bind_event_acquisition, mysql_channel_observation},
     waits::PressureNative,
@@ -92,7 +91,7 @@ impl TryFrom<MysqlAcquisition> for Snapshot {
         native.observations.extend(early_work);
         native.observations.push(Observation::database(
             culprit_model::coverage::sources::INDEXES,
-            ObservationBody::IndexUsageScope(IndexUsageScope::ConnectedMember),
+            ObservationBody::IndexUsageScope(MysqlAcquisition::INDEX_USAGE_SCOPE),
         ));
         let ScanOperations { redo_waits, allocators, cluster } = operations;
         if let Some(counter) = redo_waits {

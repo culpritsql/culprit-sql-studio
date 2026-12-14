@@ -938,7 +938,7 @@ fn azure_index_recommendations_say_what_they_would_add() {
         drop_why,
     ]);
     // This positive word fixture explicitly supplies complete native read-member coverage.
-    s.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::AllReadMembers));
+    s.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::AllReadMembers));
     let priority = s.indexes.iter_mut().find(|i| i.name == "ix_support_tickets_priority").unwrap();
     priority.definition =
         Some("CREATE INDEX [ix_support_tickets_priority] ON [shop].[support_tickets] ([priority])".into());
@@ -1210,7 +1210,7 @@ fn tuning_cannot_choose_between_conflicting_definitions_of_the_same_named_index(
     drop.kind = "DropIndex".into();
     drop.index.as_mut().unwrap().name = Some("ix_orders_channel".into());
     let mut snapshot = recommended(vec![drop]);
-    snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::AllReadMembers));
+    snapshot.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::AllReadMembers));
     assert!(advice(&snapshot)[0].fix.as_ref().unwrap().sql.is_some());
 
     let mut other = snapshot.indexes.iter().find(|index| index.name == "ix_orders_channel").unwrap().clone();

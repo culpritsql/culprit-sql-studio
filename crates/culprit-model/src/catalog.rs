@@ -158,6 +158,20 @@ pub fn table_row_bytes(
     }
 }
 
+/// Native index-usage population, independent of the connected member's current role or uptime.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum IndexUsageScope {
+    /// Every member serving reads throughout the recorded counter period contributed qualified usage counters.
+    AllReadMembers,
+    /// Qualified counters from the members in the current native inventory. Historical membership is unknown.
+    ObservedMembers,
+    /// Usage is local to the connected native member. Other readers remain unobserved.
+    ConnectedMember,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct IndexStat {

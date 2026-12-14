@@ -5,20 +5,6 @@ use culprit_model::{FileKind, resources::FileScope};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// Native index-usage population, independent of the connected member's current role or uptime.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum IndexUsageScope {
-    /// Every member serving reads throughout the recorded counter period contributed qualified usage counters.
-    AllReadMembers,
-    /// Qualified counters from the members in the current native inventory. Historical membership is unknown.
-    ObservedMembers,
-    /// Usage is local to the connected native member; other readers remain unobserved.
-    ConnectedMember,
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
