@@ -18,8 +18,9 @@ pub fn maintenance_blocking_in(
     {
         return Err(locate_error!(invalid()));
     }
-    let activity = super::activity::CapturedActivity::new(blocking)?;
-    let frame = activity.frame()?;
+    let original = blocking.activity_original()?;
+    let activity = super::activity::recorded(&original)?;
+    let frame = super::activity::frame(&activity)?;
     let observation = progress.observation_reference()?;
     admit_selected(maintenance, roster)?;
     admit_selected(blocking, roster)?;

@@ -190,18 +190,10 @@ fn project_at(
     )
 }
 
-#[tokio::test]
-async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_victim_and_never_a_later_actor() {
-    let mut input =
-        crate::capture_fixtures::page_task_holders::page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
-    let TelemetryRecord::Activity(waiter) = &mut input.activity_rows[0] else { panic!() };
-    native_caller(waiter);
-    let changed_source = input.activity_source.clone();
-    let mut changed_records = input.activity_rows.clone();
-    let activity = retained(input.activity_source, input.activity_rows, 850_001).await;
-    let pages = retained(input.page_source, input.page_rows, 850_002).await;
-    let original = activity.verified_original().unwrap();
-    let page = pages.verified_original().unwrap();
+fn task_episode(
+    original: &dyn culprit_evidence::original_projection::OriginalProjection<NativeProjection>,
+    page: &dyn culprit_evidence::original_projection::OriginalProjection<NativeProjection>,
+) -> DiagnosticEpisode {
     let TelemetryRecord::Activity(waiter) = &original.records()[0].row().record else { panic!() };
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -216,12 +208,12 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
     let task = point.task_wait.as_ref().unwrap();
     let parent = original.reference(0).unwrap();
     let page_reference = page.reference(0).unwrap();
-    let episode = DiagnosticEpisode::start(
+    DiagnosticEpisode::start(
         original.source().diagnostic_scope().unwrap(),
         DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
             key: waiter.key.clone(),
             statement_identity: waiter.statement_identity.clone().unwrap(),
-            parent: Box::new(parent.clone()),
+            parent: Box::new(parent),
             page: Box::new(page_reference.clone()),
             task: Box::new(task.clone()),
             database_writable: true,
@@ -229,7 +221,62 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
         culprit_model::UtcInstant::parse(&task.observed_at).unwrap(),
         page_reference,
     )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn each_reopened_task_prerequisite_checks_the_native_role_before_a_holder_report_exists() {
+    let input = crate::capture_fixtures::page_task_holders::page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
+    let activity = retained(input.activity_source, input.activity_rows, 850_021).await;
+    let pages = retained(input.page_source, input.page_rows, 850_022).await;
+    let original = activity.verified_original().unwrap();
+    let page = pages.verified_original().unwrap();
+    let authentic = task_episode(&original, &page);
+    assert!(authentic.report.is_none());
+    let mut substituted = authentic.signal.clone();
+    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { database_writable, .. }) = &mut substituted
+    else {
+        panic!()
+    };
+    *database_writable = !*database_writable;
+    let forged = DiagnosticEpisode::start(
+        authentic.scope.clone(),
+        substituted,
+        authentic.first_seen_at.clone(),
+        authentic.first.clone(),
+    )
     .unwrap();
+    let roster = crate::fixture_admission::fixture_roster();
+    let mut accepted = Vec::new();
+    for (name, selected) in [("activity", &original), ("page", &page)] {
+        let inputs = [selected as &dyn culprit_evidence::original_projection::OriginalProjection<NativeProjection>];
+        let replay = IncidentExplanations::new(&inputs);
+        replay.for_episode_in(&authentic, roster).unwrap();
+        match replay.for_episode_in(&forged, roster) {
+            Ok(_) => accepted.push(name),
+            Err(error) => {
+                assert_eq!(error.detail, culprit_model::error_detail::DeliveryProblem::Integrity.error().detail)
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "reopened captures accepted a different role: {accepted:?}");
+}
+
+#[tokio::test]
+async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_victim_and_never_a_later_actor() {
+    let mut input =
+        crate::capture_fixtures::page_task_holders::page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
+    let TelemetryRecord::Activity(waiter) = &mut input.activity_rows[0] else { panic!() };
+    native_caller(waiter);
+    let changed_source = input.activity_source.clone();
+    let mut changed_records = input.activity_rows.clone();
+    let activity = retained(input.activity_source, input.activity_rows, 850_001).await;
+    let pages = retained(input.page_source, input.page_rows, 850_002).await;
+    let original = activity.verified_original().unwrap();
+    let page = pages.verified_original().unwrap();
+    let TelemetryRecord::Activity(waiter) = &original.records()[0].row().record else { panic!() };
+    let parent = original.reference(0).unwrap();
+    let episode = task_episode(&original, &page);
     let mut wrong_statement = episode.signal.clone();
     let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { statement_identity, .. }) = &mut wrong_statement
     else {
@@ -243,6 +290,11 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
         episode.first.clone(),
     )
     .unwrap();
+    let replay = |point: &DiagnosticEpisode| {
+        IncidentExplanations::new(&[&original]).for_episode_in(point, crate::fixture_admission::fixture_roster())
+    };
+    replay(&episode).unwrap();
+    assert!(replay(&wrong_episode).is_err());
     let revisions = history(episode, 850_003).await;
     let output = project(&[&revisions, &activity, &pages], vec![]).unwrap();
     let incident = &output.incidents[0];

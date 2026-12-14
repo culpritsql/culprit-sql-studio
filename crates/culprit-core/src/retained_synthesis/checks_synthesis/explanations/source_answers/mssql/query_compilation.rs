@@ -8,12 +8,11 @@ use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{engine_access::EngineAccess, locate_error};
 use culprit_mssql::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationSelection};
 
-pub fn append(
+pub(super) fn explain(
     result: &AnswerCapture<'_>,
     answer: &QueryCompilationAnswer,
     roster: &Roster,
-    explanation: &mut Explanation,
-) -> Result<()> {
+) -> Result<Explanation> {
     let result_original = result.projection();
     let (outcome, observations) = CapturedRows::<crate::Observation>::verified_observations(
         result_original,
@@ -33,12 +32,9 @@ pub fn append(
     if let QueryCompilationSelection::Observed { observation, .. } = &answer.selection
         && result.position(observation)?.is_none()
     {
-        return Ok(());
+        return Ok(Explanation::default());
     }
-    explanation.merge_followup(
-        answer
-            .retained_explanation(report, outcome.state)
-            .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?,
-    );
-    Ok(())
+    answer
+        .retained_explanation(report, outcome.state)
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
 }
