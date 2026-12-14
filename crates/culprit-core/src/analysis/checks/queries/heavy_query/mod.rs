@@ -43,9 +43,13 @@ pub(crate) fn heavy_query(snapshot: &Snapshot) -> Vec<Finding> {
     super::super::test_kit_run(&HeavyQueryCheck, snapshot)
 }
 
-pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, catalog: AdmittedCatalog<'a>) -> HeavyDiagnosis<'a> {
+pub(crate) fn bind<'a>(
+    source: ResolvedSnapshot<'a>,
+    catalog: AdmittedCatalog<'a>,
+) -> culprit_model::Result<HeavyDiagnosis<'a>> {
     let plans = source.plans();
-    HeavyDiagnosis::bind(
+    culprit_check_kit::statement_handle::verify_plan_rows(catalog.base(), source.wire().queries())?;
+    Ok(HeavyDiagnosis::bind(
         culprit_model::CheckId::parse(portable::ID).expect("declared check ID"),
         plans,
         catalog,
@@ -53,12 +57,12 @@ pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, catalog: AdmittedCatalog<'a
         query_handle_of,
         super::recorded_waits::wait_source_label,
         crate::native_spec(source.engine()).waits().history,
-    )
+    ))
 }
 
 fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, scan)?;
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, catalog))
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, catalog)?)
 }
 
 struct Readings<'a> {

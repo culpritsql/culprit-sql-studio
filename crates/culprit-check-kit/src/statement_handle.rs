@@ -210,6 +210,36 @@ pub fn first_verb(text: &str) -> Option<(usize, &'static str)> {
         .min_by_key(|(at, _)| *at)
 }
 
+/// Statement positions are local to the admitted workload. A later source
+/// can have the same acquisition ID while naming different statements or plans.
+pub fn same_statement<P, C, V, W, Q, D, X, Y>(query: &QueryStat<P, C, V, W>, original: &QueryStat<Q, D, X, Y>) -> bool {
+    query.id == original.id
+        && query.query_hash == original.query_hash
+        && query.native_identity == original.native_identity
+        && query.text == original.text
+        && query.plan_id == original.plan_id
+        && query.native_plan_identity == original.native_plan_identity
+        && query.plan.is_some() == original.plan.is_some()
+}
+
+/// Verify the complete positional join before any plan can contribute to
+/// a finding. Roster admission still determines which plans supply evidence.
+pub fn verify_plan_rows<F: NativePlanFacts, C, V, W>(
+    base: &culprit_model::SnapshotBase,
+    originals: &[QueryStat<PlanWire<F>, C, V, W>],
+) -> culprit_model::Result<()> {
+    let queries = base.queries();
+    if queries.len() != originals.len()
+        || queries.iter().zip(originals).any(|(query, original)| {
+            !same_statement(query, original)
+                || query.plan.as_ref().map(|plan| &plan.engine) != original.plan.as_ref().map(|plan| &plan.engine)
+        })
+    {
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
+    }
+    Ok(())
+}
+
 /// A preparation step can replace a plan after pipeline admission, and a public check can be
 /// called directly. In either case a plan refused by the roster cannot provide query evidence.
 pub fn check_query_plan_view<'a, F: NativePlanFacts, C, V, W>(
