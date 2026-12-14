@@ -262,6 +262,35 @@ async fn postgres_wal_points_keep_zero_unknown_reset_and_mysql_totals_do_not_inv
 }
 
 #[tokio::test]
+async fn commit_wait_authority_requires_the_exact_primary_receipt_and_complete_activity_frame() {
+    use culprit_core::analysis::commit_pipeline::explain_in;
+    let captures = captures(Case::Exact, 1_184_500).await;
+    let original = captures[0].verified_original().unwrap();
+    let mut inputs = super::super::commit_pipeline::inputs(&[&original], original.original()).unwrap();
+    let reference = original.reference(0).unwrap();
+    let owner = crate::fixture_admission::fixture_engine(original.source().target.engine());
+    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
+
+    let complete = explain_in(&inputs, &reference, access).unwrap();
+    assert!(complete.stage.is_some());
+    inputs[0].read_complete = false;
+    let partial = explain_in(&inputs, &reference, access).unwrap();
+    assert_eq!(partial.original, reference);
+    assert_eq!(partial.actor, complete.actor);
+    assert_eq!(partial.observed_rows, complete.observed_rows);
+    assert!(!partial.read_complete);
+    assert_eq!(partial.stage, None);
+
+    inputs[0].read_complete = true;
+    let mut changed = reference.clone();
+    changed.payload_sha256 = digest(b"another-original-activity-body");
+    assert!(changed.is_valid());
+    assert!(explain_in(&inputs, &changed, access).is_err());
+    inputs[0].rows[0].reference = changed.clone();
+    assert!(explain_in(&inputs, &changed, access).is_err());
+}
+
+#[tokio::test]
 async fn missing_body_and_altered_exact_row_reference_cannot_supply_complete_context_or_current_cause() {
     let captures = captures(Case::Exact, 1_184_000).await;
     let originals = captures.iter().map(|capture| capture.verified_original().unwrap()).collect::<Vec<_>>();
