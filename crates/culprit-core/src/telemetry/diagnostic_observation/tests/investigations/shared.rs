@@ -498,6 +498,37 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
 }
 
 #[test]
+fn the_analysis_entry_point_refuses_an_unrelated_intent_on_an_ordinary_activity_capture() {
+    use crate::collector_diagnostics::DiagnosticAnalysisInput;
+    use crate::telemetry::DIAGNOSTIC_CONTROLLER_VERSION;
+    use culprit_protocol::collector_fleet::ActivityPolicy;
+
+    let shared = shared_scenario();
+    let intent = shared.intent();
+    let (source, parent, rows) = baseline(2, false, &shared.member);
+    assert!(rows.is_empty());
+    assert!(!intent.matches_result_source(&source));
+    let analyze = |investigation| {
+        DiagnosticAnalysisInput {
+            original_activity: None,
+            source: &source,
+            parent: &parent,
+            controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+            investigation,
+            rows: &[],
+            checkpoint: None,
+            original_history: None,
+            historical_episodes: &[],
+            counter_predecessors: &[],
+            replication_predecessors: &[],
+        }
+        .analyze(&ActivityPolicy::default(), "2020-01-01T01:00:00Z")
+    };
+    assert!(analyze(None).is_ok());
+    assert!(analyze(Some(&intent)).is_err());
+}
+
+#[test]
 fn shared_focus_interpreter_cannot_resolve_a_wait_after_the_admitted_server_restarted() {
     use crate::telemetry::FocusedAnalysisInput;
 
