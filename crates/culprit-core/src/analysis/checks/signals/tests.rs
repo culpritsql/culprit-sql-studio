@@ -734,9 +734,14 @@ fn a_single_lock_escalation_is_high() {
 }
 
 /// `s` with explicit per-index counter points from 06:00, never an ambiguous table total assigned to one index.
-fn with_earlier_scan(mut s: Snapshot, counts: &[(&str, f64)], started_at: Option<&str>) -> Snapshot {
+fn with_earlier_scan(s: Snapshot, counts: &[(&str, f64)], started_at: Option<&str>) -> Snapshot {
+    with_earlier_scan_at(s, "2026-10-11T06:00:00Z", counts, started_at)
+}
+
+fn with_earlier_scan_at(mut s: Snapshot, taken_at: &str, counts: &[(&str, f64)], started_at: Option<&str>) -> Snapshot {
     let mut earlier = s.clone();
-    earlier.taken_at = "2026-10-11T06:00:00Z".into();
+    earlier.id = format!("baseline-{taken_at}");
+    earlier.taken_at = taken_at.into();
     if let Some(at) = started_at {
         earlier.server.started_at = Some(at.into());
     }
@@ -895,25 +900,41 @@ fn all_timespan_windows_require_baseline_to_cover_the_window_before_silencing_es
         (7 * 1440, "2026-10-30T19:00:00Z", "2026-10-24T12:00:00Z"),
         (30 * 1440, "2026-10-28T12:00:00Z", "2026-10-01T12:00:00Z"),
     ] {
-        let mut s = with_earlier_scan(base.clone(), &[("pk_orders", 40.0)], None);
-        s.options = Some(
+        let mut selected = base.clone();
+        selected.options = Some(
             culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(window_minutes).unwrap(),
         );
 
         // A baseline covering only a fraction of the selected window must never silence escalations into History.
-        s.escalations_before.as_mut().unwrap().taken_at = partial_at.into();
-        let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+        let partial = with_earlier_scan_at(selected.clone(), partial_at, &[("pk_orders", 40.0)], None);
+        let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &partial)[0];
         assert_eq!(f.severity, Severity::High, "window {window_minutes}m should keep active escalations High");
         assert!(f.is_actionable(), "window {window_minutes}m");
         assert!(!f.title.contains(", no observed increase since "), "window {window_minutes}m: {}", f.title);
 
         // When the baseline covers the full selected window with zero delta, it is History.
-        s.escalations_before.as_mut().unwrap().taken_at = full_at.into();
-        let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+        let full = with_earlier_scan_at(selected, full_at, &[("pk_orders", 40.0)], None);
+        let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &full)[0];
         assert_eq!(f.severity, Severity::Low, "window {window_minutes}m with full baseline should be Low");
         assert_eq!(f.actionability, culprit_model::finding::Actionability::History, "window {window_minutes}m");
         assert!(f.title.contains(", no observed increase since "), "window {window_minutes}m: {}", f.title);
     }
+}
+
+#[test]
+fn an_escalation_baseline_cannot_extend_the_window_beyond_its_source_scan() {
+    let mut snapshot = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
+    snapshot.options =
+        Some(culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(60).unwrap());
+    let mut observed = with_earlier_scan_at(snapshot, "2026-10-11T12:00:00Z", &[("pk_orders", 2.0)], None);
+    let counters = observed.index_counters();
+    assert_eq!(observed.escalations_before.as_ref().unwrap().since(&counters, "dbo", "orders"), Some(0.0));
+    observed.escalations_before.as_mut().unwrap().taken_at = "2026-10-11T06:00:00Z".into();
+    assert_eq!(observed.escalations_before.as_ref().unwrap().since(&observed.index_counters(), "dbo", "orders"), None);
+    let finding = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &observed)[0];
+    assert_eq!(finding.severity, Severity::High);
+    assert!(finding.is_actionable());
+    assert!(!finding.title.contains(", no observed increase since "));
 }
 
 #[test]

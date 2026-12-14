@@ -145,6 +145,37 @@ mod tests {
         assert!(french.starts_with("Query Store a vu la requête 8 s’exécuter avec le plan 8"), "{french}");
     }
     #[test]
+    fn plan_correction_requires_one_observed_actual_state() {
+        use crate::analysis::portable::ScanInputs;
+        use culprit_mssql::workload_advice::{AutomaticTuningOption, TuningAdvice};
+
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+        let mut snapshot = replaced();
+        let mut observed = |options| {
+            snapshot.tuning = Some(TuningAdvice { automatic_tuning: options, ..Default::default() });
+            let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+            let inputs = ScanInputs::new(source).unwrap();
+            let contributions = inputs.contributions(Default::default()).unwrap();
+            inputs.scan(&contributions).unwrap().automatic_plan_correction()
+        };
+        let option = |name: &str, desired: &str, actual: &str| AutomaticTuningOption {
+            name: name.into(),
+            desired: desired.into(),
+            actual: actual.into(),
+            reason: None,
+        };
+        let on = option("force_last_good_plan", "OFF", "on");
+        let off = option("FORCE_LAST_GOOD_PLAN", "ON", "OFF");
+        let unrelated = option("CREATE_INDEX", "ON", "ON");
+        assert_eq!(observed(vec![unrelated.clone()]), None);
+        assert_eq!(observed(vec![on.clone()]), Some(true));
+        assert_eq!(observed(vec![unrelated, off.clone()]), Some(false));
+        assert_eq!(observed(vec![option("FORCE_LAST_GOOD_PLAN", "ON", "UNKNOWN")]), None);
+        assert_eq!(observed(vec![on.clone(), off.clone()]), None);
+        assert_eq!(observed(vec![off, on]), None);
+    }
+
+    #[test]
     fn registered_plan_and_tuning_roles_agree_across_live_replay_and_portable_checks() {
         use crate::analysis::Pipeline;
         use crate::analysis::portable::ScanInputs;

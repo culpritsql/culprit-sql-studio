@@ -112,8 +112,7 @@ pub(super) fn heavy_remedy<'a>(
         return (Remedy::Session, Shows::FewerRuns);
     }
     if let Some((input, node)) = hot {
-        let plan = input.wire();
-        if let Some(step) = scan_step(proof, plan, node, q, kind) {
+        if let Some(step) = scan_step(proof, input, node, q, kind) {
             return (Remedy::ScanStep(step), Shows::CheaperRuns);
         }
         // A covering index or a sorted index only where the plan's own rule says the step is worth it: covering a
@@ -234,7 +233,7 @@ pub enum ScanStep<'a> {
 /// few rows where the filtered-scan check would suggest an index. None when the plan says none of these.
 pub(super) fn scan_step<'a>(
     proof: &QueryProof,
-    plan: &'a Plan,
+    input: PlanInput<'a>,
     node: &'a PlanNode,
     q: &QueryStat,
     kind: StatementKind,
@@ -242,6 +241,7 @@ pub(super) fn scan_step<'a>(
     if node.kind != NodeKind::Scan || node.predicate.is_none() {
         return None;
     }
+    let plan = input.wire();
     let table = node.object.as_deref();
     // An index only where the filtered-scan check would suggest one: enough rows, a filter that keeps few by an
     // estimate that isn't a guess, columns an index can seek on, and no index already leading with them.
@@ -261,6 +261,9 @@ pub(super) fn scan_step<'a>(
                     if returned * MISESTIMATE_FACTOR < k
                         && (kind != StatementKind::Aggregate || !matches!(narrowing, Narrowing::Unseen)) =>
                 {
+                    if matches!(narrowing, Narrowing::OrAcrossTables(_)) {
+                        rewrite::rewrite_nodes(input, &q.text, kind)?;
+                    }
                     Some(ScanStep::NarrowedLater { plan, table, kept, returned, narrowing })
                 }
                 // About as many as the scan keeps: what the caller asks for. Without the rows the runs return,

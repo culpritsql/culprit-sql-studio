@@ -34,6 +34,21 @@ pub(super) fn narrowing_above(plan: &Plan, id: u32) -> Narrowing<'_> {
     }
 }
 
+/// Rewriting the statement changes both sides of the join. A mixed query
+/// still counts as workload, but its application scan cannot authorize a
+/// UNION rewrite involving an engine-owned relation.
+pub(super) fn rewrite_nodes<'a>(input: PlanInput<'a>, text: &str, kind: StatementKind) -> Option<Vec<&'a PlanNode>> {
+    let policy = input.policy();
+    if !matches!(kind, StatementKind::Read | StatementKind::Aggregate) || policy.is_monitoring_text(text) {
+        return None;
+    }
+    let nodes = input.wire().nodes();
+    if nodes.iter().any(|node| node.kind == NodeKind::Modify || policy.is_system_node(node)) {
+        return None;
+    }
+    Some(nodes)
+}
+
 impl<'a, Rows> RewriteCatalog<'a, Rows>
 where
     Rows: Clone + Iterator<Item = SearchIndex<'a>>,
@@ -179,23 +194,10 @@ where
         kind: StatementKind,
     ) -> Option<PlanInsight> {
         let plan = input.wire();
-        if !matches!(kind, StatementKind::Read | StatementKind::Aggregate)
-            || input.policy().is_monitoring_text(&query.text)
-        {
-            return None;
-        }
         let returned = query.rows_handled_per_execution();
-        let nodes = plan.nodes();
-        if nodes.iter().any(|n| n.kind == NodeKind::Modify) {
-            return None;
-        }
-        let mut scans: Vec<_> = nodes
+        let mut scans: Vec<_> = rewrite_nodes(input, &query.text, kind)?
             .into_iter()
-            .filter(|n| {
-                n.kind == NodeKind::Scan
-                    && n.reads_table_whole()
-                    && n.object.as_deref().is_some_and(|o| !input.is_system_object(o))
-            })
+            .filter(|n| n.kind == NodeKind::Scan && n.reads_table_whole() && n.object.is_some())
             .collect();
         scans.sort_by(|a, b| b.table_rows.unwrap_or(0.0).total_cmp(&a.table_rows.unwrap_or(0.0)));
         for node in scans {
