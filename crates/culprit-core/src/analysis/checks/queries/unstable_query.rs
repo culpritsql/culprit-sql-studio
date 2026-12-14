@@ -88,6 +88,32 @@ mod tests {
     /// The PostgreSQL demo with its query 3432126458605143571 made `text`, an insert of its values into
     /// order_items whose runs swing: 9,900 at 2 ms and 100 at 5 s. order_items gets a unique key on the order and
     /// the product, which the insert sets.
+    #[test]
+    fn admitted_foreign_values_plan_cannot_supply_local_waits_or_reject_workload_timing() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut snapshot = unstable_insert(SKIPS_EXISTING);
+        let query =
+            snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "3432126458605143571").unwrap();
+        query.plan = Some(values_plan(&culprit_portable_roster::engine_ids::MYSQL, "public.order_items"));
+        let diagnose = |input: &Snapshot| {
+            let source = crate::ResolvedSnapshot::resolve(input, &roster).unwrap();
+            let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+            let contributions = culprit_check_kit::Contributions::default();
+            let scan = inputs.scan(&contributions).unwrap();
+            super::run(source, &scan)
+                .unwrap()
+                .into_iter()
+                .find(|f| f.id == "unstable-query:3432126458605143571")
+                .expect("measured variation")
+        };
+        let observed = diagnose(&snapshot);
+        snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "3432126458605143571").unwrap().plan =
+            None;
+        let absent = diagnose(&snapshot);
+        assert_eq!(observed.summary, absent.summary);
+        assert_eq!(observed.fix, absent.fix);
+    }
+
     fn unstable_insert(text: &str) -> Snapshot {
         let mut s = fixture("postgres-demo.json");
         let (runs, slow) = (10_000.0, 100.0);

@@ -227,7 +227,7 @@ fn rejected_original_positions_distinguish_the_rule_and_keep_the_shared_error() 
     let ordinal_error = wrong_ordinal.captured_references().unwrap_err();
     let ordinal_locator = ordinal_error.diagnostic().unwrap().locator().unwrap();
     let (module, line) = ordinal_locator.rsplit_once(':').unwrap();
-    assert_eq!(module, "culprit_core::telemetry::captured_snapshot");
+    assert_eq!(module, "culprit_protocol::captured_snapshot");
     assert!(line.parse::<u32>().unwrap() > 0);
 
     let mut wrong_digest = original;

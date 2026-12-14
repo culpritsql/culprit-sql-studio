@@ -1,0 +1,113 @@
+//! A registration chooses the dataset and subject once. Focused requests must also
+//! carry the original native statement and, for metadata tickets, a local reader.
+use super::{BlockingRequest, CaptureSelection, ReadKind};
+use crate::{
+    blocking_capture::BlockingDetail, capture_dataset::MysqlCaptureDataset, invalid,
+    source_question::MetadataLockSelection,
+};
+use culprit_model::Result;
+use culprit_protocol::{
+    CollectionRequestFields, CollectionSubject, DatasetFields, LocalResourceReadScope,
+    activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    collection_selection::CollectionSelection,
+    source_read::{SelectedRead, SourceReadExecutionScope},
+};
+
+type Selection<D, Row, Target, Focus, Shared> =
+    CollectionSelection<D, Row, Target, Focus, SourceReadExecutionScope<Shared>>;
+
+type Request<D, N, L, Target, Focus, Shared> =
+    CollectionRequestFields<Selection<D, RequestPoint<N, L>, Target, Focus, Shared>>;
+
+impl ReadKind {
+    pub fn capture_selection<D, N, L, Target, Focus, Shared>(
+        self,
+        request: &Request<D, N, L, Target, Focus, Shared>,
+    ) -> Result<CaptureSelection>
+    where
+        D: Copy + PartialEq + From<MysqlCaptureDataset>,
+        N: RequestSession,
+        L: ActivityLock,
+        Focus: SelectedRead<Dataset = D> + MetadataLockSelection<RequestPoint<N, L>>,
+    {
+        if !self.accepts_subject(&request.subject) || self.collection() != request.selection.collection() {
+            return Err(invalid());
+        }
+        let selection = &request.selection;
+        match (self, selection) {
+            (Self::Activity, CollectionSelection::Activity { focus: None }) => Ok(CaptureSelection::Activity),
+            (Self::DeadlockHistory, CollectionSelection::DeadlockHistory { from, until }) => {
+                Ok(CaptureSelection::DeadlockHistory { from: from.clone(), until: until.clone() })
+            }
+            (Self::Blocking, _) => BlockingDetail::Blocking.selection(selection).ok_or_else(invalid)?.capture(),
+            (Self::MetadataLocks, _) => {
+                BlockingDetail::MetadataLocks.selection(selection).ok_or_else(invalid)?.capture()
+            }
+            (Self::CurrentRequestWork, _) => {
+                let focus = selection.database_request_focus(DatasetFields::CurrentRequestWork).ok_or_else(invalid)?;
+                if !focus.is_valid()
+                    || focus.target.engine() != crate::ID
+                    || !crate::request_work::matches_identity(
+                        &focus.original.key,
+                        focus.original.scope,
+                        &focus.statement_identity,
+                    )
+                {
+                    return Err(invalid());
+                }
+                Ok(CaptureSelection::CurrentRequestWork(Box::new(focus.request_origin().into_owned())))
+            }
+            (kind, CollectionSelection::Snapshot { input: None, .. }) => kind.plain_snapshot(&request.subject),
+            _ => Err(invalid()),
+        }
+    }
+
+    fn plain_snapshot(self, subject: &CollectionSubject) -> Result<CaptureSelection> {
+        match self {
+            Self::RuntimeDistributions => Ok(CaptureSelection::RuntimeDistributions),
+            Self::Jobs => Ok(CaptureSelection::Jobs),
+            Self::Snapshot(kind) => Ok(CaptureSelection::Paged(kind)),
+            Self::Instance(read) => {
+                let CollectionSubject::Shared { resource } = subject else { return Err(invalid()) };
+                Ok(CaptureSelection::Instance { identity: resource.clone(), read })
+            }
+            _ => Err(invalid()),
+        }
+    }
+}
+
+/// Acquisition and publication open the same parent and local execution pair.
+pub struct BlockingSelection<'a, Row, Focus> {
+    pub focus: &'a ActivityRequestFocus<Row>,
+    pub metadata: Option<(&'a Focus, &'a LocalResourceReadScope)>,
+}
+
+impl BlockingDetail {
+    pub fn selection<D, Row, Target, Focus: MetadataLockSelection<Row>, Shared>(
+        self,
+        selection: &Selection<D, Row, Target, Focus, Shared>,
+    ) -> Option<BlockingSelection<'_, Row, Focus>> {
+        match (self, selection) {
+            (Self::Blocking, CollectionSelection::Activity { focus: Some(focus) }) => {
+                Some(BlockingSelection { focus, metadata: None })
+            }
+            (Self::MetadataLocks, CollectionSelection::SourceRead { focus, execution }) => {
+                let SourceReadExecutionScope::Local(local) = execution.as_ref() else { return None };
+                Some(BlockingSelection { focus: focus.metadata_lock_request()?, metadata: Some((focus, local)) })
+            }
+            _ => None,
+        }
+    }
+}
+
+impl<N: RequestSession, L: ActivityLock, Focus> BlockingSelection<'_, RequestPoint<N, L>, Focus> {
+    fn capture(self) -> Result<CaptureSelection> {
+        let focus = self.focus;
+        if !focus.is_blocking_focus() {
+            return Err(invalid());
+        }
+        let execution = self.metadata.map(|(_, local)| local.clone());
+        let request = BlockingRequest::from_origin(&focus.source, focus.request_origin(), execution)?;
+        Ok(CaptureSelection::Blocking(Box::new(request)))
+    }
+}

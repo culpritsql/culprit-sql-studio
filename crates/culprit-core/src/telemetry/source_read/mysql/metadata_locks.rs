@@ -30,6 +30,21 @@ impl CollectionDescription {
     }
 }
 
+impl culprit_mysql_knowledge::source_question::MetadataLockSelection<crate::telemetry::ActivityObservation>
+    for SourceReadFocus
+{
+    fn metadata_lock_request(&self) -> Option<&ActivityRequestFocus> {
+        if self.question != SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext) || !self.is_valid() {
+            return None;
+        }
+        let SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait { request }) = &self.prerequisite
+        else {
+            return None;
+        };
+        (request.parent == *self.basis && request.target == self.target).then_some(request)
+    }
+}
+
 impl SourceReadFocus {
     pub fn for_metadata_lock_request(request: ActivityRequestFocus) -> Result<Self> {
         let focus = Self {
@@ -44,16 +59,6 @@ impl SourceReadFocus {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(focus)
-    }
-    pub fn metadata_lock_request(&self) -> Option<&ActivityRequestFocus> {
-        if self.question != SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext) || !self.is_valid() {
-            return None;
-        }
-        let SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait { request }) = &self.prerequisite
-        else {
-            return None;
-        };
-        (request.parent == *self.basis && request.target == self.target).then_some(request)
     }
     pub(in crate::telemetry::source_read) fn from_metadata_lock_activity(
         episode: &DiagnosticEpisode,

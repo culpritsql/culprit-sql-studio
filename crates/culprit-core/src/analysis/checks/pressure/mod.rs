@@ -2,18 +2,20 @@
 //! back, results the application reads slowly, cloud tier limits, forced checkpoints and row-lock waits. Pure functions
 //! of the snapshot's waits, pressure signals and resource samples.
 
-pub(crate) use crate::{Finding, Pressure, SnapshotDraft as Snapshot};
-pub(crate) use culprit_check_kit::settings::parse_epoch_seconds;
+#[cfg(test)]
+pub(crate) use crate::Pressure;
+pub(crate) use crate::{Finding, SnapshotDraft as Snapshot};
 #[cfg(test)]
 pub(crate) use culprit_model::finding::Confidence;
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
 #[cfg(test)]
 pub(crate) use culprit_model::waits::WaitClass;
+pub(crate) use culprit_model::{engine_access::EngineAccess, t};
+#[cfg(test)]
 pub(crate) use culprit_model::{
-    engine_access::EngineAccess,
+    format,
     resources::{SignalStatus, SignalUnit},
 };
-pub(crate) use culprit_model::{format, t};
 
 pub(crate) mod health;
 pub(crate) mod held_cleanup;

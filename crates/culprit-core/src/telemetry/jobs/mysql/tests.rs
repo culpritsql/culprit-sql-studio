@@ -91,13 +91,9 @@ fn source(read: &MysqlEventsSnapshot) -> CollectionDescription {
     }
 }
 
-#[test]
-fn retained_event_capture_rejects_the_whole_original_when_the_wire_budget_is_too_small() {
-    use crate::read_adapter::bind_mysql_frozen;
-    use crate::telemetry::{CollectionRequest, CollectionSelection};
-    use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, jobs::EventAcquisition};
-    use culprit_protocol::{CollectionBudget, CollectionSubject};
-    use culprit_protocol::{CollectionStop, Sample};
+fn acquired_events() -> culprit_mysql_knowledge::jobs::EventAcquisition {
+    use culprit_mysql_knowledge::jobs::EventAcquisition;
+    use culprit_protocol::Sample;
 
     let original = read();
     let observation = original.observations.into_iter().next().unwrap();
@@ -122,6 +118,40 @@ fn retained_event_capture_rejects_the_whole_original_when_the_wire_budget_is_too
         observations,
     };
     assert!(acquisition.is_valid_read(true));
+    acquisition
+}
+
+#[test]
+fn the_scan_and_retained_bindings_cannot_replace_the_native_event_sample_clock() {
+    use crate::read_adapter::bind_mysql_frozen;
+    use crate::telemetry::{CollectionRequest, CollectionSelection};
+    use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
+    use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject};
+
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
+        budget: CollectionBudget::default(),
+    };
+    let mut acquisition = acquired_events();
+    super::check_mysql_event_wire_size(&acquisition, &request.budget).unwrap();
+    // Both timestamps are inside the native read. Only one belongs to this event.
+    acquisition.observations[0].observed_at = culprit_model::UtcInstant::parse("2026-11-20T12:00:02Z").unwrap();
+    assert!(!acquisition.is_valid_read(true));
+    let scan = super::check_mysql_event_wire_size(&acquisition, &request.budget);
+    let retained = bind_mysql_frozen(FrozenCapture::ScheduledEvents(Box::new(acquisition)), &request);
+    for failure in [scan.err(), retained.err()] {
+        assert_eq!(CollectionStop::from_error(&failure.unwrap()), CollectionStop::InvalidPage);
+    }
+}
+
+#[test]
+fn retained_event_capture_rejects_the_whole_original_when_the_wire_budget_is_too_small() {
+    use crate::read_adapter::bind_mysql_frozen;
+    use crate::telemetry::{CollectionRequest, CollectionSelection};
+    use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
+    use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject};
+    let acquisition = acquired_events();
     let mut request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),

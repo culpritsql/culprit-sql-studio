@@ -1,5 +1,6 @@
 //! Grade tier-limited resources from their selected period and observed accounting population.
 
+use super::utilization::{Dimension, Resource};
 use culprit_check_kit::{CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement};
 use culprit_model::finding::{Category, Confidence, FindingRole, SubjectKind};
 use culprit_model::resources::{DataIoAccounting, ResourceSample};
@@ -42,21 +43,7 @@ impl Diagnosis for TierLimitDiagnosis {
 
 culprit_check_kit::diagnose!(TierLimitDiagnosis);
 
-/// A resource Azure caps per tier.
-#[derive(Clone, Copy)]
-enum Resource {
-    LogWrite,
-    Cpu,
-    DataFileIo,
-    ComputeLocalSsdIo,
-    Workers,
-}
-
 impl Resource {
-    /// In the order their findings are listed.
-    const ALL: [Resource; 5] =
-        [Resource::LogWrite, Resource::Cpu, Resource::DataFileIo, Resource::ComputeLocalSsdIo, Resource::Workers];
-
     /// Its finding's key.
     fn key(self) -> &'static str {
         match self {
@@ -64,23 +51,6 @@ impl Resource {
             Resource::Cpu => "cpu",
             Resource::DataFileIo | Resource::ComputeLocalSsdIo => "data-io",
             Resource::Workers => "workers",
-        }
-    }
-
-    fn matches_accounting(self, accounting: Option<DataIoAccounting>) -> bool {
-        match self {
-            Self::DataFileIo => accounting == Some(DataIoAccounting::DataFiles),
-            Self::ComputeLocalSsdIo => accounting == Some(DataIoAccounting::ComputeLocalSsd),
-            Self::LogWrite | Self::Cpu | Self::Workers => true,
-        }
-    }
-
-    fn pick(self) -> fn(&ResourceSample) -> Option<f64> {
-        match self {
-            Resource::LogWrite => |s| s.log_write_pct,
-            Resource::Cpu => |s| s.cpu_pct,
-            Resource::DataFileIo | Resource::ComputeLocalSsdIo => |s| s.data_io_pct,
-            Resource::Workers => |s| s.workers_pct,
         }
     }
 }
@@ -103,22 +73,18 @@ fn tier_limits(samples: &[ResourceSample]) -> Vec<TierLimit> {
         return Vec::new();
     }
     let accounting = ResourceSample::common_data_io_accounting(samples);
-    Resource::ALL
+    // Keep diagnostic ordering independent of the dashboard gauge order.
+    [Dimension::LogWrite, Dimension::Cpu, Dimension::DataIo, Dimension::Workers]
         .into_iter()
-        .filter(|resource| resource.matches_accounting(accounting))
-        .filter_map(|resource| {
-            let pick = resource.pick();
-            let usage =
-                super::utilization::resource_usage(samples.iter().map(|sample| (sample.at.as_str(), pick(sample))))?;
-            if !usage.measured || usage.at_limit < 0.10 {
-                return None;
-            }
+        .filter_map(|dimension| {
+            let resource = dimension.resource(accounting)?;
+            let usage = dimension.measure(samples)?;
             Some(TierLimit {
                 resource,
                 at_limit: usage.at_limit,
                 peak: usage.peak,
                 hours: usage.hours,
-                severity: if usage.at_limit >= 0.3 { Severity::High } else { Severity::Medium },
+                severity: usage.alert()?,
             })
         })
         .collect()

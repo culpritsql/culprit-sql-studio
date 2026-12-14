@@ -120,6 +120,11 @@ impl<Evidence> MysqlAnswer<Evidence> {
     }
 }
 
+/// Only the owner of the source-read union can open a checked metadata-lock prerequisite.
+pub trait MetadataLockSelection<Row> {
+    fn metadata_lock_request(&self) -> Option<&ActivityRequestFocus<Row>>;
+}
+
 pub trait MysqlMetadataLockFocus {
     fn is_metadata_lock_focus(&self) -> bool;
 }
