@@ -237,7 +237,7 @@ fn restored_health_samples_keep_native_time_and_close_at_the_settled_clock() {
     let original = database_capture(node_minute(minute, Some(0.0)).into());
     let row = &original.rows[0];
     let source = ObservedSourceId::new(row.source.as_str());
-    let sample = || ObservedSample { source: &source, key: &row.key, identity: None, window: None };
+    let sample = || ObservedSample::plain(&source, &row.key, culprit_model::MeasurementScope::Server);
     let restored =
         Operational::bind_snapshot(original.description.clone(), [(sample(), Some(&row.row))], true).unwrap();
     assert_eq!(restored.rows[0].observed_at.as_str(), UNTIL);
@@ -246,6 +246,9 @@ fn restored_health_samples_keep_native_time_and_close_at_the_settled_clock() {
     let frame = &original.description;
     assert!(check_operational(&restored, &frame.target, &frame.partition, &roster()).is_ok());
     assert!(Operational::bind_snapshot(frame.clone(), [(sample(), None)], true).is_err());
+    let mut relabelled = sample();
+    relabelled.scope = culprit_model::MeasurementScope::Database;
+    assert!(Operational::bind_snapshot(frame.clone(), [(relabelled, Some(&row.row))], true).is_err());
     let repeated = [(sample(), Some(&row.row)), (sample(), Some(&row.row))];
     assert!(Operational::bind_snapshot(frame.clone(), repeated, false).is_err());
     let mut wrong = frame.clone();

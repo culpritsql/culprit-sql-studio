@@ -322,8 +322,8 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
     let retry_data = |engine, source: &str, sample: &culprit_protocol::StatementCounterSample| {
         let source = culprit_protocol::ObservedSourceId::new(source);
         let key = sample.key().unwrap();
-        let envelope = culprit_protocol::ObservedSample { source: &source, key: &key, window: None, identity: None };
-        let point = culprit_protocol::StatementPoint::bind(envelope, sample.scope, sample).unwrap();
+        let envelope = culprit_protocol::ObservedSample::plain(&source, &key, sample.scope);
+        let point = culprit_protocol::StatementPoint::bind(envelope, sample).unwrap();
         culprit_core::native_spec(engine).statement_retries(&point)
     };
     assert!(retry_data(native_engine, "foreign-statement-source", sample).is_none());

@@ -193,10 +193,16 @@ fn an_admitted_statement_keeps_outcomes_and_work_on_the_original_scope_and_sourc
         metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 8192 }, 23),
     ]);
     let key = sample.key().unwrap();
-    let envelope = |key| crate::ObservedSample { source: &source, key, identity: None, window: None };
-    assert!(crate::StatementPoint::bind(envelope("another-statement"), sample.scope, &sample).is_none());
-    assert!(crate::StatementPoint::bind(envelope(&key), culprit_model::MeasurementScope::Node, &sample).is_none());
-    let point = crate::StatementPoint::bind(envelope(&key), sample.scope, &sample).unwrap();
+    let envelope = |key| crate::ObservedSample::plain(&source, key, sample.scope);
+    assert!(crate::StatementPoint::bind(envelope("another-statement"), &sample).is_none());
+    let mut other_scope = envelope(&key);
+    other_scope.scope = culprit_model::MeasurementScope::Node;
+    assert!(crate::StatementPoint::bind(other_scope, &sample).is_none());
+    let mut conflicting = envelope(&key);
+    let unrelated = culprit_model::NativeIdentity::new("other-statement");
+    conflicting.identity = Some(&unrelated);
+    assert!(crate::StatementPoint::bind(conflicting, &sample).is_none());
+    let point = crate::StatementPoint::bind(envelope(&key), &sample).unwrap();
     let (work, outcomes) = point.measurements(None::<()>).unwrap();
     assert_eq!(point.source(), &source);
     assert_eq!(outcomes.errors, Some(Counter::new(u64::MAX)));

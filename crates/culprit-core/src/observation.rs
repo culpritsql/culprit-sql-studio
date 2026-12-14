@@ -127,13 +127,8 @@ impl Observation {
     /// Borrow a plain keyed counter sample. Additional acquisition coordinates describe a different envelope.
     pub(crate) fn plain_counter_sample(&self, source: &str) -> Option<&NativeCounterSet> {
         let ObservationBody::CounterSet(point) = &self.body else { return None };
-        (self.source == source
-            && self.scope == point.scope
-            && self.identity.is_none()
-            && self.window.is_none()
-            && self.coverage.is_none()
-            && self.key == point.key().ok()?)
-        .then_some(point)
+        (self.source == source && self.observed_sample().is_plain_at(point.scope) && self.key == point.key().ok()?)
+            .then_some(point)
     }
 
     pub fn from_counters(source: impl Into<SourceId>, counters: NativeCounterSet) -> Result<Self> {
@@ -195,6 +190,8 @@ impl Observation {
         culprit_protocol::ObservedSample {
             source: &self.source,
             key: &self.key,
+            scope: self.scope,
+            coverage: self.coverage.as_ref(),
             identity: self.identity.as_ref(),
             window: self.window.as_ref(),
         }
@@ -202,24 +199,18 @@ impl Observation {
 
     pub(crate) fn statement_point(&self) -> Option<culprit_protocol::StatementPoint<'_>> {
         let ObservationBody::StatementCounters(sample) = &self.body else { return None };
-        culprit_protocol::StatementPoint::bind(self.observed_sample(), self.scope, sample)
+        culprit_protocol::StatementPoint::bind(self.observed_sample(), sample)
     }
 
     pub fn is_valid_sample(&self) -> bool {
         let sample = self.observed_sample();
         match &self.body {
             ObservationBody::StatementCounters(_) => self.statement_point().is_some(),
-            ObservationBody::Engine(fact) => {
-                fact.sample_payload().is_some_and(|owner| sample.matches_payload(self.scope, owner))
-            }
+            ObservationBody::Engine(fact) => fact.sample_payload().is_some_and(|owner| sample.matches_payload(owner)),
             ObservationBody::DeclaredSample(point) => {
-                sample.is_valid()
+                sample.is_plain_at(MeasurementScope::Database)
                     && point.is_valid()
                     && point.coordinates() == (self.source.as_str(), self.key.as_str())
-                    && self.scope == MeasurementScope::Database
-                    && self.identity.is_none()
-                    && self.window.is_none()
-                    && self.coverage.is_none()
             }
             body => sample.is_valid() && self.scope == body.sample_scope() && body.accepts_portable_sample(&sample),
         }

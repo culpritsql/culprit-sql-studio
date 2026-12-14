@@ -54,7 +54,7 @@ impl crate::Observation {
         profile: Option<CurrentRequestWorkProfile>,
         result: &FocusedRequestResult,
     ) -> bool {
-        if !result.accepts_sample(source, self.observed_sample(), self.scope) || !self.is_valid() {
+        if !result.accepts_sample(source, self.observed_sample()) || !self.is_valid() {
             return false;
         }
         let Some(fact) = self.body.engine_fact() else { return false };

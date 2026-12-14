@@ -191,7 +191,7 @@ fn tables<'a>(
     let mut database = None;
     for row in observations {
         let CatalogObservation::Table(observed, table) = row? else { return Err(locate_error!(invalid())) };
-        if !observed.is_valid()
+        if !observed.is_plain_at(culprit_model::MeasurementScope::Database)
             || observed.source.as_str() != CatalogRead::Tables.source()
             || !table.is_valid()
             || !table.identity.key().is_ok_and(|key| key == observed.key)
@@ -211,7 +211,9 @@ fn indexes<'a>(
     let mut rows = Vec::with_capacity(observations.len());
     for row in observations {
         let CatalogObservation::Index(observed, index) = row? else { return Err(locate_error!(invalid())) };
-        if !observed.is_valid() || observed.source.as_str() != CatalogRead::Indexes.source() {
+        if !observed.is_plain_at(culprit_model::MeasurementScope::Database)
+            || observed.source.as_str() != CatalogRead::Indexes.source()
+        {
             return Err(locate_error!(invalid()));
         }
         rows.push((observed.key, index));
