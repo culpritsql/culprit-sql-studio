@@ -246,21 +246,21 @@ impl<'a> StagedDiagnostics<'a> {
                 }
                 continue;
             }
+            if !episode.matches_recovery_header(proof, &capture.source, proof.capture(), intent) {
+                return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_matches_source"));
+            }
             if matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) && intent.is_none() {
                 activity.entry(key).or_default().push((episode, proof));
                 continue;
             }
-            if matches!(capture.source.target, CollectionTarget::Shared(_)) {
-                let intent = validate_shared_recovery_intent(intent, episode)?;
-                reopen_recovery(store, capture).await?;
-                authenticate_investigation_intent(store, &capture.contract, intent, authenticated).await?;
-                authorize_shared_owner(shared_references, intent)?;
-            }
             let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof else {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_is_focused"));
             };
-            if !episode.matches_recovery_header(proof, &capture.source, proof.capture(), intent) {
-                return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_matches_source"));
+            if matches!(capture.source.target, CollectionTarget::Shared(_)) {
+                reopen_recovery(store, capture).await?;
+                let intent = validate_shared_recovery_intent(intent, episode)?;
+                authenticate_investigation_intent(store, &capture.contract, intent, authenticated).await?;
+                authorize_shared_owner(shared_references, intent)?;
             }
             let parent_key = range_id_for(&manifest.contract, &parent.capture)?;
             if !manifests.contains_key(&parent_key) {
@@ -275,7 +275,7 @@ impl<'a> StagedDiagnostics<'a> {
             let recovered = reopen_recovery(store, capture).await?;
             let rows = input_rows(&recovered)?;
             let frame = ActivityFrameEvidence::new(&capture.source, &activity_rows(&rows)?, true)?;
-            if claims.into_iter().any(|(episode, proof)| !episode.accepts_activity_recovery(proof, &frame)) {
+            if claims.into_iter().any(|(episode, proof)| !episode.matches_activity_roster(proof, &frame)) {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.activity_recovery_matches_roster"));
             }
         }
