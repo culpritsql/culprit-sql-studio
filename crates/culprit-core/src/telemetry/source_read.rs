@@ -8,7 +8,6 @@ use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 
 mod question;
-mod receipts;
 #[macro_use]
 mod answer;
 pub use answer::SourceReadAnswer;
@@ -242,7 +241,7 @@ impl SourceReadFocus {
         self.is_valid()
             && self.target.same_resource(&source.target)
             && self.original_condition_matches(source, &row.record)
-            && receipts::verify_export(source, &self.basis, row).is_ok()
+            && self.basis.validate_export(source, row).is_ok()
     }
 
     fn matches_original_with(

@@ -22,6 +22,7 @@ mod partition;
 mod publication;
 mod range;
 mod request_match;
+mod response;
 mod window;
 pub use binding::*;
 pub use publication::PublishedReadKeys;

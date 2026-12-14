@@ -3,8 +3,8 @@ use super::{
     ActivityObservation, ActivityRequestFocus, ActivityScopeBasis, ActivityWaitFocus, CollectionDescription,
     CollectionStop, DiagnosticEvidenceRef, DiagnosticFocus, ObservationBounds, Result,
 };
-use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::{DiagnosticActivityRow, DiagnosticEpisode, DiagnosticScope, DiagnosticSignal};
+use crate::telemetry::{ExportedRecord, MssqlDiagnosticSignal, TelemetryRecord};
 use culprit_model::error::Error;
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 mod mssql;
@@ -43,25 +43,45 @@ impl DiagnosticEpisode {
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<Option<ActivityRequestFocus>> {
-        let scope = self.original_activity_scope(source, original, reference)?;
-        if !scope.same_scope(&self.scope) {
+        DiagnosticActivityRow { reference, observation: original }.verify(source, &reference.capture_ref())?;
+        self.request_from_verified_activity(source, original, reference)
+    }
+
+    /// The export includes independently supplied version, capture and row identifiers.
+    /// Authenticate those with the row before using the same scope and participant checks.
+    pub(in crate::telemetry) fn request_from_activity_export(
+        &self,
+        source: &CollectionDescription,
+        reference: &DiagnosticEvidenceRef,
+        row: &ExportedRecord,
+    ) -> Result<Option<ActivityRequestFocus>> {
+        let TelemetryRecord::Activity(observation) = &row.record else { return Ok(None) };
+        reference.validate_export(source, row)?;
+        self.request_from_verified_activity(source, observation, reference)
+    }
+
+    fn request_from_verified_activity(
+        &self,
+        source: &CollectionDescription,
+        original: &ActivityObservation,
+        reference: &DiagnosticEvidenceRef,
+    ) -> Result<Option<ActivityRequestFocus>> {
+        if !self.activity_scope_for_trigger(source, original)?.same_scope(&self.scope) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         ActivityRequestFocus::from_original(source, original, reference)
     }
 
-    fn original_activity_scope(
+    fn activity_scope_for_trigger(
         &self,
         source: &CollectionDescription,
         original: &ActivityObservation,
-        reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticScope> {
         let native = source
             .observation
             .activity()
             .filter(|snapshot| snapshot.is_valid())
             .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        DiagnosticActivityRow { reference, observation: original }.verify(source, &reference.capture_ref())?;
         if self.signal.activity_key() != Some(&original.key)
             || !ObservationBounds::new(&self.first_seen_at, &self.last_seen_at)
                 .is_some_and(|bounds| bounds.contains(&native.at))
@@ -91,7 +111,8 @@ impl DiagnosticEpisode {
         if !self.owes_primary_analysis() {
             return Ok(PageWaitFocusPlan::NotRequired);
         }
-        let scope = self.original_activity_scope(source, original, reference)?;
+        DiagnosticActivityRow { reference, observation: original }.verify(source, &reference.capture_ref())?;
+        let scope = self.activity_scope_for_trigger(source, original)?;
         if scope.source != self.scope.source
             || scope.target.telemetry_id()? != self.scope.target.telemetry_id()?
             || scope.population != self.scope.population

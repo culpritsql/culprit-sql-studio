@@ -38,6 +38,7 @@ pub trait SelectedRead<D> {
     type Question: ReadQuestion<Dataset = DatasetFields<D>>;
     type Scope;
     fn selected_question(&self) -> Self::Question;
+    fn basis(&self) -> &crate::DiagnosticEvidenceRef;
     fn validated_target(&self) -> Option<&crate::CollectionTarget>;
     fn selection_key(&self) -> culprit_model::Result<String>;
     fn matches_activity_scope(&self, scope: &Self::Scope) -> bool;

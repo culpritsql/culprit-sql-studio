@@ -1,7 +1,7 @@
 //! A result-output request can ask about its reservation; the answer never identifies a slow client or network cause.
 use super::MssqlPrerequisite;
 use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::source_read::{answer::snapshot::SourceReadSnapshot, invalid};
+use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, ExecutionGrantObservation, ExportedRecord,
     SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
@@ -84,7 +84,7 @@ impl SourceReadFocus {
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<OutputGrantRetentionAnswer> {
         let request = self.output_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let result = self.snapshot_result(
+        let result = self.read_result(
             SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
             original_source,
             original,
@@ -102,9 +102,9 @@ impl SourceReadFocus {
     }
 }
 
-impl<'a> SourceReadSnapshot<'a> {
+impl<'a> SourceReadResponse<'a> {
     pub(super) fn grant_rows(&self) -> Result<Vec<(&'a DiagnosticEvidenceRef, &'a ExecutionGrantObservation)>> {
-        if self.records as usize > MAX_REQUEST_MEMORY_OBSERVATIONS {
+        if self.rows.declared() as usize > MAX_REQUEST_MEMORY_OBSERVATIONS {
             return Err(culprit_model::locate_error!(invalid()));
         }
         self.points()

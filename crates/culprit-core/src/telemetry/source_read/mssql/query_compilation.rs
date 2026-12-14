@@ -1,7 +1,7 @@
 //! Authenticate the historical runtime receipt and the selected compilation capture before
 //! binding their retained native query candidates.
 use super::TelemetryRecord;
-use crate::telemetry::source_read::{answer::snapshot::SourceReadSnapshot, invalid};
+use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
     compilation_counter_point,
@@ -31,7 +31,7 @@ impl SourceReadFocus {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<QueryCompilationAnswer> {
-        let result = self.snapshot_result(
+        let result = self.read_result(
             SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
             original_source,
             original,
@@ -54,7 +54,7 @@ impl SourceReadFocus {
         let selection = QueryCompilationSelection::from_candidates(
             query,
             capture,
-            result.records,
+            result.rows.declared(),
             result.compilation_candidates(),
         )?;
         QueryCompilationAnswer::from_runtime(
@@ -67,7 +67,7 @@ impl SourceReadFocus {
     }
 }
 
-impl<'a> SourceReadSnapshot<'a> {
+impl<'a> SourceReadResponse<'a> {
     pub(super) fn compilation_candidates(
         &self,
     ) -> impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, CompilationCounterPoint)>> + '_ {

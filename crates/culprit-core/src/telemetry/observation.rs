@@ -22,6 +22,10 @@ impl culprit_protocol::collection_selection::SelectedRead<super::NativeDataset> 
         self.question
     }
 
+    fn basis(&self) -> &culprit_protocol::DiagnosticEvidenceRef {
+        &self.basis
+    }
+
     fn validated_target(&self) -> Option<&CollectionTarget> {
         self.is_valid().then_some(&self.target)
     }
