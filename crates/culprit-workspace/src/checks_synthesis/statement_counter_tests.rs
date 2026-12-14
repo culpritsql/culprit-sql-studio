@@ -73,7 +73,7 @@ fn evidence(complete: bool, calls: u64) -> (CollectionDescription, Vec<Telemetry
             StatementCounter {
                 key: RuntimeMetricKey::Duration,
                 unit: RuntimeMetricUnit::Milliseconds,
-                total: MeasurementValue::Real(if calls == "0" { 0.0 } else { 20.0 }),
+                total: MeasurementValue::Real(if calls == 0 { 0.0 } else { 20.0 }),
             },
         ],
         distributions: vec![],
