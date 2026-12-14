@@ -2,7 +2,6 @@
 
 use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::query_handle_of;
 use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::regression::RegressionDiagnosis;
@@ -29,15 +28,8 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::Timeline)],
 );
 
-fn portable_query_handle(q: &culprit_model::workload::QueryStat) -> String {
-    query_handle_of(q).words()
-}
-
 pub(crate) fn bind() -> RegressionDiagnosis {
-    RegressionDiagnosis::bind(
-        culprit_model::CheckId::parse("regression").expect("declared check ID"),
-        portable_query_handle,
-    )
+    RegressionDiagnosis::bind(culprit_model::CheckId::parse("regression").expect("declared check ID"))
 }
 
 fn run(_: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Result<Vec<Finding>> {

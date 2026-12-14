@@ -7,7 +7,7 @@ use culprit_check_kit::{
     Scan, ScoreBasis, Tense, Verdict, Wording, Words,
     evidence::{Requirement, complete_workload, query_stopped},
     plan_warnings::{NativeNotice, NativeWarnings, WarningAuthority},
-    statement_handle::{Handle, capitalize},
+    statement_handle::capitalize,
     workload_finding::{QueryImpact, number, query_impact, severity_for_statement_share},
 };
 use culprit_model::{
@@ -118,11 +118,10 @@ impl WarningEvidence {
 pub struct PlanWarningsDiagnosis {
     decl: CheckDecl,
     readings: Contributed<Vec<WarningRead>>,
-    handle: fn(&QueryStat) -> Handle,
 }
 
 impl PlanWarningsDiagnosis {
-    pub fn bind(id: CheckId, readings: Contributed<Vec<WarningRead>>, handle: fn(&QueryStat) -> Handle) -> Self {
+    pub fn bind(id: CheckId, readings: Contributed<Vec<WarningRead>>) -> Self {
         let mut decl = CheckDecl::new(id, Category::Queries);
         decl.applicability = Applicability::Where(|owner| owner.spec().check_support().query_plans_or_regression);
         decl.capabilities = &[Capability::QueryPlans];
@@ -134,7 +133,7 @@ impl PlanWarningsDiagnosis {
                     && workload.queries.iter().any(|query| query.plan.is_some())
             })
         })];
-        Self { decl, readings, handle }
+        Self { decl, readings }
     }
 }
 
@@ -265,7 +264,7 @@ impl Diagnosis for PlanWarningsDiagnosis {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(wording, case, self.handle)
+        words(wording, case)
     }
 }
 
@@ -354,8 +353,8 @@ fn decision(case: WarningCase<'_>) -> Decision<WarningCase<'_>> {
     }
 }
 
-fn words(wording: &Wording<'_>, case: &WarningCase<'_>, handle: fn(&QueryStat) -> Handle) -> Words {
-    let query = handle(case.query).words();
+fn words(wording: &Wording<'_>, case: &WarningCase<'_>) -> Words {
+    let query = wording.query_handle_of(case.query).words();
     let tense = if case.past { "past" } else { "present" };
     let mut f = Words::default();
     match &case.warned {

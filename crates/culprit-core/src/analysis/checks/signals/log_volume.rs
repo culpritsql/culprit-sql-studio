@@ -24,13 +24,7 @@ pub fn log_volume_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 check!(LogVolumeCheck: log_volume_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::LogBytes)]);
 
 pub(crate) fn bind<'s>(source: crate::ResolvedSnapshot<'s>, catalog: AdmittedCatalog<'s>) -> LogVolumeDiagnosis<'s> {
-    LogVolumeDiagnosis::bind(
-        CheckId::parse(ID).expect("declared check ID"),
-        source.policies(),
-        source.plans(),
-        catalog,
-        crate::analysis::support::query_handle_of,
-    )
+    LogVolumeDiagnosis::bind(CheckId::parse(ID).expect("declared check ID"), source.policies(), source.plans(), catalog)
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {

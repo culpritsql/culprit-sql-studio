@@ -17,9 +17,7 @@ pub use culprit_model::format::{short_when, when_phrase};
 use culprit_model::workload::{
     PER_DAY_MIN_HOURS, PlanVariant, QueryStat, QueryTrend, Timeline, TimelineSource, VariantIdentity, Workload,
 };
-use culprit_model::{
-    CheckId, Fix, MetricKey, Profile, Result, ServerInfo, Severity, Unit, WorkloadKind, format, key, t,
-};
+use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, Unit, WorkloadKind, format, key, t};
 
 /// A bucket counts as slow at 1.5× the old average; most buckets after the change must be slow, few before it.
 const SLOW_BUCKET: f64 = 1.5;
@@ -263,12 +261,11 @@ pub fn declaration(id: CheckId) -> CheckDecl {
 
 pub struct RegressionDiagnosis {
     declaration: CheckDecl,
-    handle: fn(&QueryStat) -> String,
 }
 
 impl RegressionDiagnosis {
-    pub fn bind(id: CheckId, handle: fn(&QueryStat) -> String) -> Self {
-        Self { declaration: declaration(id), handle }
+    pub fn bind(id: CheckId) -> Self {
+        Self { declaration: declaration(id) }
     }
 }
 
@@ -296,14 +293,7 @@ impl Diagnosis for RegressionDiagnosis {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &Regression<'_>) -> Words {
-        words(
-            case,
-            wording.server(),
-            wording.profile(),
-            time_basis(case.workload_kind),
-            case.automatic_plan_correction,
-            self.handle,
-        )
+        words(case, wording, time_basis(case.workload_kind), case.automatic_plan_correction)
     }
 }
 
@@ -366,12 +356,12 @@ fn decision<'s>(case: Regression<'s>) -> Decision<Regression<'s>> {
 
 fn words(
     regression: &Regression<'_>,
-    server: &ServerInfo,
-    profile: &Profile,
+    wording: &Wording<'_>,
     time: String,
     automatic_correction: Option<bool>,
-    handle: fn(&QueryStat) -> String,
 ) -> Words {
+    let server = wording.server();
+    let profile = wording.profile();
     let Regression { query: q, shift: s, since, .. } = regression;
     let since = *since;
     let when = when_phrase(since);
@@ -385,7 +375,7 @@ fn words(
             when = server.started_at.as_deref().map(when_phrase).unwrap_or_default()
         ));
     }
-    let query = capitalize(&handle(q));
+    let query = capitalize(&wording.query_handle_of(q).words());
     words.title = match &regression.plan {
         Some(_) => t!("check.regression.title.plan_changed", query = query, factor = factor, when = when.clone()),
         None => t!("check.regression.title", query = query, factor = factor, when = when.clone()),

@@ -6,7 +6,7 @@ use culprit_check_kit::{
     evidence::{Requirement, assesses_all_queries, complete_workload, lock_advice, query_stopped},
     lock_advice::CaptureWords,
     query_health::{ErrorAdvice, FailureSource, LockQuestion, NativeFailure, StatementError, per_execution},
-    statement_handle::{Handle, capitalize},
+    statement_handle::capitalize,
     workload_finding::{number, statement_evidence, workload_at_least, workload_ran_phrase},
 };
 use culprit_model::{
@@ -23,16 +23,10 @@ pub struct FailureDiagnosis<'a> {
     declaration: CheckDecl,
     policies: &'a AnalysisPolicies,
     capture_waits: CaptureWords,
-    handle: fn(&QueryStat) -> Handle,
 }
 
 impl<'a> FailureDiagnosis<'a> {
-    pub fn bind(
-        id: CheckId,
-        policies: &'a AnalysisPolicies,
-        capture_waits: CaptureWords,
-        handle: fn(&QueryStat) -> Handle,
-    ) -> Self {
+    pub fn bind(id: CheckId, policies: &'a AnalysisPolicies, capture_waits: CaptureWords) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().failing_query);
         declaration.dashboard_slot = Some(DashboardSignalSlot::FailingQuery);
@@ -42,7 +36,7 @@ impl<'a> FailureDiagnosis<'a> {
                 query.costs.as_ref().and_then(QueryCosts::unfinished).is_some()
             })
         })];
-        Self { declaration, policies, capture_waits, handle }
+        Self { declaration, policies, capture_waits }
     }
 }
 
@@ -223,7 +217,7 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
     let FailingRuns { question, costs, unfinished, rate, aborted, failed, timeout, .. } = runs;
     let q = question.query;
     let (unfinished, rate, aborted, failed, timeout) = (*unfinished, *rate, *aborted, *failed, *timeout);
-    let handle = capitalize(&(diagnosis.handle)(q).words());
+    let handle = capitalize(&wording.query_handle_of(q).words());
     // How often, as the title's select reads it: on every run, or a share of the time.
     let (how_often, share) = (if every_run(rate) { "every" } else { "share" }, format::percent(rate));
     // A statement that stopped running is told in the past.

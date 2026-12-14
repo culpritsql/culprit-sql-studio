@@ -114,17 +114,16 @@ impl PlanInsightReading {
 pub struct PlanInsightsDiagnosis {
     declaration: CheckDecl,
     readings: Contributed<Vec<PlanInsightReading>>,
-    handle: fn(&QueryStat) -> Handle,
 }
 
 impl PlanInsightsDiagnosis {
-    pub fn bind(id: CheckId, readings: Contributed<Vec<PlanInsightReading>>, handle: fn(&QueryStat) -> Handle) -> Self {
+    pub fn bind(id: CheckId, readings: Contributed<Vec<PlanInsightReading>>) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().btree_duplicate_or_fk);
         declaration.capabilities = &[Capability::QueryPlans];
         declaration.refine_role = Some(FindingRole::PlanInsights);
         declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
-        Self { declaration, readings, handle }
+        Self { declaration, readings }
     }
 }
 
@@ -275,8 +274,8 @@ impl Diagnosis for PlanInsightsDiagnosis {
         }
     }
 
-    fn word(&self, _: &Wording<'_>, case: &InsightGroup<'_>) -> Words {
-        words(case, (self.handle)(case.query), i18n::t(case.first.label, &[]))
+    fn word(&self, wording: &Wording<'_>, case: &InsightGroup<'_>) -> Words {
+        words(case, wording.query_handle_of(case.query), i18n::t(case.first.label, &[]))
     }
 }
 

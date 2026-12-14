@@ -6,7 +6,7 @@
 pub(crate) use crate::Finding;
 #[cfg(test)]
 pub(crate) use crate::SnapshotDraft as Snapshot;
-pub(crate) use crate::analysis::support::{log_lock_waits, query_handle_of};
+pub(crate) use crate::analysis::support::log_lock_waits;
 #[cfg(test)]
 pub(crate) use culprit_model::Severity;
 #[cfg(test)]

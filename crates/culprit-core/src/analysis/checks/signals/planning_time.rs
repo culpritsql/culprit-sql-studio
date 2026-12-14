@@ -39,7 +39,6 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Plan
     PlanningTimeDiagnosis::bind(
         CheckId::parse(ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, scan.base()), memory),
-        crate::analysis::support::query_handle_of,
         crate::native_spec(source.engine()).waits().history,
     )
 }

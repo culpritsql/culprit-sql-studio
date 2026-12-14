@@ -1,6 +1,6 @@
 //! Bind admitted plans and their native warning evidence to the portable warning diagnosis.
 
-use super::{Capability, Category, CheckInfo, Finding, query_handle_of, t};
+use super::{Capability, Category, CheckInfo, Finding, t};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
@@ -51,7 +51,6 @@ pub(crate) fn bind(
     Ok(PlanWarningsDiagnosis::bind(
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, base), readings),
-        query_handle_of,
     ))
 }
 

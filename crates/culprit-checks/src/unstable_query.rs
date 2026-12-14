@@ -9,7 +9,7 @@ use culprit_check_kit::{
     lock_advice::{CaptureWords, LockHolder},
     query_health::totals_basis,
     recorded_waits::{IntervalHistoryPolicy, WaitSource},
-    statement_handle::{Handle, capitalize},
+    statement_handle::capitalize,
     workload_finding::{number, query_impact, rate_per_day_of},
 };
 use culprit_model::{
@@ -33,7 +33,6 @@ type PlanOwners = BTreeMap<usize, EngineId>;
 pub struct UnstableDiagnosis {
     decl: CheckDecl,
     plan_owners: Contributed<PlanOwners>,
-    handle: fn(&QueryStat) -> Handle,
     capture_waits: CaptureWords,
     wait_source: fn(WaitSource, &str) -> String,
     local_waits: Option<fn() -> String>,
@@ -44,7 +43,6 @@ impl UnstableDiagnosis {
     pub fn bind(
         id: CheckId,
         plan_owners: Contributed<PlanOwners>,
-        handle: fn(&QueryStat) -> Handle,
         capture_waits: CaptureWords,
         wait_source: fn(WaitSource, &str) -> String,
         local_waits: Option<fn() -> String>,
@@ -55,7 +53,7 @@ impl UnstableDiagnosis {
         decl.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.stddev_time_ms.is_some() && query.max_time_ms.is_some())
         })];
-        Self { decl, plan_owners, handle, capture_waits, wait_source, local_waits, history }
+        Self { decl, plan_owners, capture_waits, wait_source, local_waits, history }
     }
 }
 
@@ -302,7 +300,7 @@ fn words(wording: &Wording<'_>, case: &UnstableQuery<'_>, guidance: &UnstableDia
     let tense = if case.stopped { "past" } else { "present" };
     f.title = t!(
         "check.unstable_query.title",
-        query = capitalize(&(guidance.handle)(q).words()),
+        query = capitalize(&wording.query_handle_of(q).words()),
         tense = tense,
         mean = format::duration(workload.statement_mean_ms(q)),
         max = format::duration(case.max)
@@ -572,7 +570,7 @@ impl<'a> WriteWaits<'a> {
                 summary.push(t!(
                     "check.unstable_query.fix.successor",
                     query = &q.id,
-                    handle = (diagnosis.handle)(q).words()
+                    handle = wording.query_handle_of(q).words()
                 ));
                 if let Some(ms) = q.max_time_ms {
                     summary.push(t!("check.unstable_query.fix.successor_slowest", slowest = format::duration(ms)));
