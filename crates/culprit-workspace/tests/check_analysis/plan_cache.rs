@@ -63,7 +63,7 @@ fn single_use_plan_advice_requires_an_unambiguous_off_setting_at_the_native_scop
         let mut reference = source.clone();
         reference.settings.push(enabled.clone());
         let safe = cache(&reference);
-        let parameterize = safe.fix.unwrap();
+        let parameterize = safe.fix.as_ref().unwrap();
         assert!(parameterize.sql.is_none());
         for rows in [
             vec![],
@@ -76,7 +76,7 @@ fn single_use_plan_advice_requires_an_unambiguous_off_setting_at_the_native_scop
             observed.settings.extend(rows);
             let advice = cache(&observed);
             assert_eq!(advice.summary, safe.summary, "{name}");
-            let fix = advice.fix.unwrap();
+            let fix = advice.fix.as_ref().unwrap();
             assert!(fix.sql.is_none(), "{name}");
             assert_eq!(fix.summary, parameterize.summary);
         }
