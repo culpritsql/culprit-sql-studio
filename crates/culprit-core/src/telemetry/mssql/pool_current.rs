@@ -6,7 +6,6 @@ use culprit_model::identity::SharedResourceKind;
 use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_wait_authority};
 use culprit_protocol::CollectionStop;
 use culprit_protocol::wait_semantics::WaitCounterObservation;
-mod native;
 
 use culprit_mssql::resources::pool::MssqlPoolCurrentAuthority;
 pub fn mssql_pool_current_authority(source: &CollectionDescription) -> Result<Option<&MssqlPoolCurrentAuthority>> {

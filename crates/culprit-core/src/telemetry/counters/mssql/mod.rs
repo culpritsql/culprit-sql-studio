@@ -1,7 +1,7 @@
 //! Bind the selected processor population to the exact database engine, instance and source.
 mod process_cpu;
 use crate::telemetry::{CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation};
-use culprit_mssql::resources::processor_capture::ProcessorRead;
+use culprit_mssql::resources::{processor_capture::ProcessorRead, sample::ResourceSample};
 pub use process_cpu::cpu_profile_header_is_valid;
 
 impl CollectionDescription {

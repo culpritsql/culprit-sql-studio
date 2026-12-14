@@ -18,6 +18,7 @@ pub mod pool;
 pub mod processor;
 pub mod processor_capture;
 pub mod readable_history;
+pub mod sample;
 pub mod session_read;
 pub mod space;
 pub mod tempdb_metadata_memory;
