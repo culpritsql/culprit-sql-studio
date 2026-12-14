@@ -4,7 +4,9 @@ import { QueryHistoryEmpty } from "../components/QueryHistoryEmpty";
 import { WorkloadUnlock } from "../components/WorkloadUnlock";
 import type { Report } from "../gen/Report";
 import type { Tile } from "../gen/Tile";
-import { partial } from "../test/fixtures";
+import { fromRust, partial } from "../test/fixtures";
+import { Queries } from "../views/Queries";
+import demo from "../../../fixtures/demo/pg-demo.report.json";
 import { GROUP_A, POPULATIONS } from "../test/populations";
 import { openQuery, StatisticsTile } from "../views/dashboard/Tiles";
 import { language, setLanguage, t } from "./i18n";
@@ -111,6 +113,29 @@ test("dashboard navigation requests a plan only for a unique nonblank query in t
       expect(takePlanRead(["shop", "r", "Q", "two", "plan"])).toBe(true);
       expect(takePlanRead(["shop", "r", "Q", "two", "plan"])).toBe(false);
     }
+  } finally {
+    setState(before);
+  }
+});
+
+test("the query list preserves ambiguous rows without selecting either plan or an unrelated fallback", () => {
+  const before = getState();
+  const report = fromRust<Report>(demo);
+  const workload = report.snapshot.workload!;
+  const source = workload.queries.find((query) => query.plan)!;
+  const peer = { ...source, text: "select unplanned_peer", plan: null };
+  const unrelated = { ...source, id: "unique" };
+  try {
+    setState({ query: source.id });
+    for (const rows of [[source, peer], [peer, source]]) {
+      workload.queries = [...rows, unrelated];
+      const markup = renderToStaticMarkup(<Queries report={report} />);
+      expect(markup).toContain(t("ui.queries.no_match"));
+      expect(markup.match(/<tr aria-disabled="true"/g)).toHaveLength(2);
+      expect(markup).not.toContain('class="row selected"');
+    }
+    setState({ query: unrelated.id });
+    expect(renderToStaticMarkup(<Queries report={report} />)).toContain('class="row selected"');
   } finally {
     setState(before);
   }

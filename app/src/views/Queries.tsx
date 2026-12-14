@@ -11,7 +11,7 @@ import { PlanForcingStatus } from "../components/PlanForcingStatus";
 import { QueryCostsPanel } from "../components/QueryCostsPanel";
 import { NativeQueryWork } from "./engine-panels";
 import { RESOURCE_MEASURES, formatResource, hasExecutionWindow, hasStorageEntries, isResourceMeasure, readsPerRun, resourceLabel, resourceValue, type ResourceMeasure } from "./query-measurements";
-import type { QueryStat } from "../lib/report-workload";
+import { queryLookup, type QueryStat } from "../lib/report-workload";
 import type { Plan } from "../gen/Plan";
 import type { Report } from "../gen/Report";
 import { api, operationError, type ApiError } from "../lib/api";
@@ -33,7 +33,7 @@ import { slot, withElements } from "../lib/message-parts";
 import { QueryHistoryEmpty } from "../components/QueryHistoryEmpty";
 
 const PAGE_SIZE = 100;
-type QueryEntry = { query: QueryStat; figures: Figures; search: string };
+type QueryEntry = { position: number; query: QueryStat; figures: Figures; search: string };
 
 type SortKey = "share" | "runs" | "avg" | "max" | "rows" | "reads" | ResourceMeasure;
 
@@ -137,7 +137,9 @@ export function Queries({ report }: { report: Report }) {
   const tableRef = useRef<HTMLDivElement>(null);
 
   const deferredFilter = useDeferredValue(filter);
-  const entries = useMemo<QueryEntry[]>(() => (workload?.queries ?? []).map((query) => ({
+  const byId = useMemo(() => queryLookup(workload?.queries), [workload]);
+  const entries = useMemo<QueryEntry[]>(() => (workload?.queries ?? []).map((query, position) => ({
+    position,
     query,
     figures: figures(report, query),
     search: `${query.text} ${query.id} ${query.object_name ?? ""}`.toLowerCase(),
@@ -145,22 +147,32 @@ export function Queries({ report }: { report: Report }) {
   const rows = useMemo(() => {
     const q = deferredFilter.trim().toLowerCase();
     return entries.filter((entry) => !q || entry.search.includes(q))
-      .sort((a, b) => value(b, sort) - value(a, sort)).map((entry) => entry.query);
+      .sort((a, b) => value(b, sort) - value(a, sort));
   }, [entries, sort, deferredFilter]);
 
-  const currentIndex = Math.max(0, rows.findIndex((q) => q.id === selected));
-  const current = rows[currentIndex] ?? null;
-  const pageStart = Math.floor(currentIndex / PAGE_SIZE) * PAGE_SIZE;
+  // Filtering can hide an ambiguous peer but cannot make the remaining ID safe for a plan request.
+  const selectedQuery = byId(selected);
+  const at = rows.findIndex((entry) => entry.query === selectedQuery);
+  const currentIndex = selected !== null && !selectedQuery ? -1
+    : at >= 0 ? at : rows.findIndex(({ query }) => byId(query.id));
+  const current = rows[currentIndex]?.query;
+  const pageStart = Math.floor(Math.max(currentIndex, 0) / PAGE_SIZE) * PAGE_SIZE;
   const pageRows = rows.slice(pageStart, pageStart + PAGE_SIZE);
   const regressed = useMemo(() => regressedQueryIds(report.findings), [report.findings]);
 
-  const select = (index: number) => {
-    const next = rows[Math.min(rows.length - 1, Math.max(0, index))];
-    if (next) setState({ query: next.id });
+  const select = (index: number, step: 1 | -1 = 1) => {
+    const start = Math.min(rows.length - 1, Math.max(0, index));
+    for (let cursor = start; cursor >= 0 && cursor < rows.length; cursor += step) {
+      const next = byId(rows[cursor]!.query.id);
+      if (next) {
+        setState({ query: next.id });
+        return;
+      }
+    }
   };
-  const move = (delta: number) => select(currentIndex + delta);
+  const move = (delta: number) => select(currentIndex + delta, delta < 0 ? -1 : 1);
   useHotkeys({ j: () => move(1), k: () => move(-1), ArrowDown: () => move(1), ArrowUp: () => move(-1),
-    PageDown: () => move(PAGE_SIZE), PageUp: () => move(-PAGE_SIZE), Home: () => select(0), End: () => select(rows.length - 1),
+    PageDown: () => move(PAGE_SIZE), PageUp: () => move(-PAGE_SIZE), Home: () => select(0), End: () => select(rows.length - 1, -1),
     "/": () => searchRef.current?.focus() });
 
   useEffect(() => {
@@ -212,12 +224,11 @@ export function Queries({ report }: { report: Report }) {
               </tr>
             </thead>
             <tbody>
-              {pageRows.map((q) => {
-                // As the report states it: over Culprit's scans where they measured it.
-                const f = figures(report, q);
+              {pageRows.map(({ query: q, position, figures: f }) => {
+                const addressable = byId(q.id) === q;
                 const share = f.share;
                 return (
-                  <tr key={q.id} className={`row ${q.id === current?.id ? "selected" : ""}`} onClick={() => setState({ query: q.id })}>
+                  <tr key={position} aria-disabled={!addressable || undefined} className={`row ${q === current ? "selected" : ""}`} onClick={addressable ? () => setState({ query: q.id }) : undefined}>
                     <td>
                       <span className="sharecell" title={f.over ? t("ui.common.over", { over: f.over }) : undefined}>
                         <span className="bar">
@@ -230,7 +241,7 @@ export function Queries({ report }: { report: Report }) {
                       <QueryCell q={q} />
                     </td>
                     <td className="trendcell col-trend">
-                      <Sparkline query={q} timeline={workload.timeline} alert={regressed.has(q.id)} />
+                      <Sparkline query={q} timeline={workload.timeline} alert={addressable && regressed.has(q.id)} />
                     </td>
                     {resourceSort && <td className="r">{formatResource(q, resourceSort)}</td>}
                     <td className="r">
