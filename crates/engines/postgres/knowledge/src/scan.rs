@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use culprit_model::{
     DatabaseLocation, Result, SnapshotBase,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, StatisticsInfo, TableStat},
+    events::EventTable,
     resources::{OperationalCounter, SequenceCapacity},
 };
 use culprit_protocol::CollectionStop;
@@ -109,14 +110,14 @@ pub type PostgresStatement = culprit_model::workload::QueryStat<crate::plan_capt
 /// PostgreSQL timestamps from the configuration reload and index commit records.
 pub enum CatalogChange {
     ConfigurationReloaded { at: String },
-    IndexCreated { at: String, table: String, index: String },
+    IndexCreated { at: String, table: EventTable, index: String },
 }
 
 impl CatalogChange {
     pub fn subject(&self) -> String {
         match self {
             Self::ConfigurationReloaded { .. } => "reload".into(),
-            Self::IndexCreated { table, index, .. } => format!("{table}.{index}"),
+            Self::IndexCreated { table, index, .. } => table.object_subject(index),
         }
     }
 
@@ -124,7 +125,7 @@ impl CatalogChange {
         match self {
             Self::ConfigurationReloaded { .. } => culprit_model::message!("provider.postgres.change.reload"),
             Self::IndexCreated { table, index, .. } => {
-                culprit_model::message!("provider.postgres.change.index", index = index, table = table)
+                culprit_model::message!("provider.postgres.change.index", index = index, table = table.qualified())
             }
         }
     }
@@ -189,7 +190,7 @@ mod tests {
 
         let index = CatalogChange::IndexCreated {
             at: "2026-01-01T00:00:00Z".into(),
-            table: "public.orders".into(),
+            table: EventTable::new("public", "orders"),
             index: "idx_orders_date".into(),
         };
         assert_eq!(index.subject(), "public.orders.idx_orders_date");
@@ -218,7 +219,7 @@ mod tests {
         assert_eq!(index_event.action, CatalogEventAction::Created);
         assert_eq!(index_event.subject, "public.orders.idx_orders_date");
         assert_eq!(index_event.at, "2026-01-01T00:00:00Z");
-        assert_eq!(index_event.table.as_deref(), Some("public.orders"));
+        assert_eq!(index_event.table, Some(EventTable::new("public", "orders")));
         assert_eq!(index_event.object.as_deref(), Some("idx_orders_date"));
         assert!(index_event.detail.is_none());
     }
