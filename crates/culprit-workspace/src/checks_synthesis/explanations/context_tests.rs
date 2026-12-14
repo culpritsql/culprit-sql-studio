@@ -33,6 +33,31 @@ use crate::capture_fixtures::page_writers::PageWriterCase;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 
+/// The response alone proves whether its task population was capped. A saved
+/// contradiction must fail evidence admission before rendering any participant.
+fn assert_reopened_task_limit(episode: &DiagnosticEpisode, result: &EvidenceCapture, question: MssqlQuestion) {
+    use culprit_model::error_detail::DeliveryProblem;
+
+    let original = result.verified_original().unwrap();
+    let replay = |saved: &DiagnosticEpisode| {
+        IncidentExplanations::new(&[&original]).for_episode_in(saved, crate::fixture_admission::fixture_roster())
+    };
+    replay(episode).unwrap();
+    let mut changed = episode.clone();
+    let mut stages = changed.source_reads.iter().cloned().collect::<Vec<_>>();
+    let stage = stages.iter_mut().find(|row| row.focus.question == SourceReadQuestion::Mssql(question)).unwrap();
+    let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!() };
+    let limited = match answer.as_mut() {
+        SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(answer)) => &mut answer.evidence.tasks_limited,
+        SourceReadAnswer::Mssql(MssqlAnswer::WorkerStarvation(answer)) => &mut answer.evidence.tasks_limited,
+        _ => panic!(),
+    };
+    *limited = !*limited;
+    changed.source_reads = culprit_core::telemetry::SourceReadStages::from_stages(stages).unwrap();
+    let Err(error) = replay(&changed) else { panic!("saved limit contradicted the authenticated response") };
+    assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
+}
+
 fn native_caller(request: &mut ActivityObservation) {
     request.client = Some(ActivityClient {
         application: Some("db-reported-application".into()),
