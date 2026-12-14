@@ -143,7 +143,7 @@ fn plan_insights_say_what_the_plans_show_in_english() {
         note: SQLite builds a throwaway index on every run because none fits\n\
         note: SQLite builds a throwaway index on every run because none fits\n\
         fix: Create that index once, so the work happens one time instead of on every run.\n\
-        sql: CREATE INDEX IF NOT EXISTS \"ix_orders_customer_id\"\n    ON \"orders\" (\"customer_id\");\n\
+        sql: CREATE INDEX IF NOT EXISTS \"main\".\"ix_orders_customer_id\"\n    ON \"orders\" (\"customer_id\");\n\
         -- SQLite builds an index under the database's write lock: writers wait until it finishes.\n\
         verify: Explain again: no AUTOMATIC INDEX, and a SEARCH using the new index.\n\
         verify: Re-scan: this finding is gone."]
