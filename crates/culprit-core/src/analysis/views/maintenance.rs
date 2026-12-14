@@ -20,7 +20,7 @@ pub(super) fn explain_frame<'a>(
     frame: &ActivityFrameEvidence<'a>,
     rows: &[ActivityFrameRow<'a>],
 ) -> Result<MaintenanceReport> {
-    maintenance::explain(super::activity_read(frame), rows.iter().map(|row| row.observation))
+    maintenance::explain(frame, rows.iter().map(|row| row.observation))
 }
 
 #[cfg(test)]

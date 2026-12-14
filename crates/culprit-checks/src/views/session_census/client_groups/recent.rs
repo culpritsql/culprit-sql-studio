@@ -1,9 +1,10 @@
 //! A named filter selects sessions from one original census, independently of query work.
 use super::{
-    ActivityRead, ClientSession, MAX_PRESENTED_CLIENT_GROUPS, RecentClientDisposition, RecentPolicy,
+    ActivityFrameEvidence, ClientSession, MAX_PRESENTED_CLIENT_GROUPS, RecentClientDisposition, RecentPolicy,
     SessionCensusClientGroups, SessionClientDatabase, entry, format, groups, t,
 };
 use culprit_protocol::ActivityPopulation;
+use culprit_protocol::activity::ActivityFrameEntry;
 use culprit_protocol::reports::session_census_report::{RecentClientPopulationCoverage, SessionCensusRecentClients};
 
 struct SelectedSessions<'source, 'session, R> {
@@ -27,8 +28,8 @@ impl<'source: 'session, 'session, R: 'session> SelectedSessions<'source, 'sessio
         selection
     }
 }
-pub(super) fn explain<Row, R>(
-    frame: &ActivityRead<'_, '_, Row>,
+pub(super) fn explain<Row: ActivityFrameEntry, R, Source>(
+    frame: &ActivityFrameEvidence<'_, Row, Source>,
     sessions: &[ClientSession<'_, R>],
     observed: u32,
     policy: &RecentPolicy<R>,
@@ -82,38 +83,41 @@ pub(super) fn explain<Row, R>(
     })
 }
 
-fn coverage<Row, R>(
-    frame: &ActivityRead<'_, '_, Row>,
+fn coverage<Row: ActivityFrameEntry, R, Source>(
+    frame: &ActivityFrameEvidence<'_, Row, Source>,
     sessions: &[ClientSession<'_, R>],
     observed: u32,
 ) -> RecentClientPopulationCoverage {
     use RecentClientPopulationCoverage::*;
-    if !frame.qualified || !frame.read_complete {
+    if !frame.is_qualified() || !frame.read_complete() {
         return UnverifiedOriginalCensus;
     }
     if observed > 0 && !sessions.iter().any(|session| session.recent.is_some()) {
         return NativeRecencyUnavailable;
     }
-    let context = &frame.context;
+    let context = frame.context();
     if !context.has_qualified_local_owner()
         || (context.target.database().is_some() && context.database_writable.is_none())
     {
         return UnverifiedOriginalCensus;
     }
-    if frame.native.population != ActivityPopulation::UserSessionsCurrentRequestsAndBlockers
+    if frame.native().population != ActivityPopulation::UserSessionsCurrentRequestsAndBlockers
         || includes_uncovered_database(frame, sessions)
     {
         return OriginalPopulationSubset;
     }
-    if !frame.native.coverage.complete_scope {
+    if !frame.native().coverage.complete_scope {
         return PartialOriginalCensus;
     }
     CompleteOriginalCensus
 }
 /// A request in this DB can belong to a session whose default DB is elsewhere. Its context is useful,
 /// but the selected-DB query never declared a full idle-session census of that other database.
-fn includes_uncovered_database<Row, R>(frame: &ActivityRead<'_, '_, Row>, sessions: &[ClientSession<'_, R>]) -> bool {
-    let Some(target) = frame.context.target.database() else { return false };
+fn includes_uncovered_database<Row: ActivityFrameEntry, R, Source>(
+    frame: &ActivityFrameEvidence<'_, Row, Source>,
+    sessions: &[ClientSession<'_, R>],
+) -> bool {
+    let Some(target) = frame.context().target.database() else { return false };
     sessions.iter().any(|session| {
         matches!(&session.facts.key.database,
         SessionClientDatabase::CurrentSession { name, .. } if name.as_deref() != Some(target.database.as_str()))
@@ -142,8 +146,8 @@ fn coverage_message(coverage: RecentClientPopulationCoverage) -> culprit_model::
         NativeRecencyUnavailable => culprit_model::message!("view.session_census.recent.coverage.unavailable"),
     }
 }
-fn view_source<Row>(
-    frame: &ActivityRead<'_, '_, Row>,
+fn view_source<Row: ActivityFrameEntry, Source>(
+    frame: &ActivityFrameEvidence<'_, Row, Source>,
     coverage: RecentClientPopulationCoverage,
     selected: u32,
     unknown: u32,
@@ -162,7 +166,7 @@ fn view_source<Row>(
         coverage_message(coverage)
     };
     Ok(culprit_model::coverage::SourceOutcome {
-        source: frame.native.coverage.source_id()?,
+        source: frame.native().coverage.source_id()?,
         state,
         reason: Some(culprit_model::LocalizedText::new(reason)),
     })
